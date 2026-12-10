@@ -1,12 +1,26 @@
 //! Taffeta core types shared by every engine.
 //!
-//! Planned contents:
-//! - vector math (re-exported `nalgebra`), rays, coordinate frames with
-//!   tilts, decenters and coordinate breaks;
-//! - materials (dispersion models, refractiveindex.info data);
-//! - the composition traits every surface is built from, after Optiland's
-//!   design: `Geometry` (sag, normal, intersection), `Interaction`
-//!   (refract / reflect / diffract), `Coating` (R/T per angle, wavelength
-//!   and polarization) and `PhaseProfile` (e.g. linear gratings).
+//! Units: lengths in mm, wavelengths in nm, angles in radians.
+//!
+//! Contents so far: rays ([`types`]), the vector laws of reflection,
+//! refraction and diffraction ([`snell`]), single-interface Fresnel
+//! coefficients ([`fresnel`]), apertures ([`aperture`]), the [`Geometry`]
+//! trait with conics ([`geometry`]) and the error type ([`error`]).
+//!
+//! Planned: coordinate frames, aspheres and freeforms, materials, and the
+//! remaining composition traits after Optiland's design: `Interaction`,
+//! `Coating` and `PhaseProfile`.
 
 pub use nalgebra;
+
+pub mod aperture;
+pub mod error;
+pub mod fresnel;
+pub mod geometry;
+pub mod snell;
+pub mod types;
+
+pub use aperture::Aperture;
+pub use error::{Error, Result};
+pub use geometry::{Conic, Geometry};
+pub use types::{Hit, Ray, Vec2, Vec3};

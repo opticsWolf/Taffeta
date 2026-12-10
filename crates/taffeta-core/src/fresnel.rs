@@ -1,0 +1,156 @@
+// Adapted from tpt-optics @ 2169dbe, crates/tpt-optics-core/src/fresnel.rs (MIT OR Apache-2.0),
+// and OpticsLab @ c17e08a, crates/optics-core/src/fresnel.rs (MIT OR Apache-2.0).
+//! Fresnel coefficients of a single planar interface.
+//!
+//! Indices are complex, `n + ik` with `k >= 0` for absorbing media, so the
+//! same formulas cover dielectrics, metals and total internal reflection.
+//! Multilayer coatings are handled by navette, not here.
+
+use nalgebra::Complex;
+
+/// Complex refractive index `n + ik`.
+pub type Index = Complex<f64>;
+
+/// Complex Fresnel amplitude coefficients.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Amplitudes {
+    /// s (TE) reflection amplitude.
+    pub rs: Complex<f64>,
+    /// p (TM) reflection amplitude.
+    pub rp: Complex<f64>,
+    /// s transmission amplitude.
+    pub ts: Complex<f64>,
+    /// p transmission amplitude.
+    pub tp: Complex<f64>,
+    /// Complex cosine of the transmitted angle.
+    pub cos_t: Complex<f64>,
+}
+
+/// Amplitude coefficients for light from `n1` onto `n2` with real
+/// incidence cosine `cos_i` (taken as its absolute value).
+#[must_use]
+pub fn amplitudes(n1: Index, n2: Index, cos_i: f64) -> Amplitudes {
+    let c1 = Complex::new(cos_i.abs().min(1.0), 0.0);
+    let s1 = Complex::new((1.0 - c1.re * c1.re).max(0.0).sqrt(), 0.0);
+    let s2 = s1 * n1 / n2;
+    // Principal root: Im(cos_t) >= 0, the decaying branch for n + ik.
+    let c2 = (Complex::new(1.0, 0.0) - s2 * s2).sqrt();
+    let a = n1 * c1;
+    let b = n2 * c2;
+    let rs = (a - b) / (a + b);
+    let rp = (n2 * c1 - n1 * c2) / (n2 * c1 + n1 * c2);
+    let ts = (a * 2.0) / (a + b);
+    let tp = (a * 2.0) / (n2 * c1 + n1 * c2);
+    Amplitudes { rs, rp, ts, tp, cos_t: c2 }
+}
+
+/// Power coefficients for one interface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Power {
+    /// s reflectance.
+    pub rs: f64,
+    /// p reflectance.
+    pub rp: f64,
+    /// s transmittance (power flux through the interface).
+    pub ts: f64,
+    /// p transmittance.
+    pub tp: f64,
+}
+
+impl Power {
+    /// Unpolarized reflectance.
+    #[must_use]
+    pub fn r(&self) -> f64 {
+        0.5 * (self.rs + self.rp)
+    }
+    /// Unpolarized transmittance.
+    #[must_use]
+    pub fn t(&self) -> f64 {
+        0.5 * (self.ts + self.tp)
+    }
+}
+
+/// Reflectance and transmittance from a transparent medium `n1` (real)
+/// onto `n2`, which may absorb.
+///
+/// Transmittance is the power flux leaving the interface into `n2`; it is
+/// zero under total internal reflection.
+#[must_use]
+pub fn power(n1: f64, n2: Index, cos_i: f64) -> Power {
+    let n1c = Complex::new(n1, 0.0);
+    let a = amplitudes(n1c, n2, cos_i);
+    let c1 = cos_i.abs().min(1.0);
+    // Normal flux ratio: Re(n2 cos_t) / (n1 cos_i) for s, Re(conj(n2) cos_t) / (n1 cos_i) for p.
+    let denom = n1 * c1;
+    let (fs, fp) = if denom > 0.0 {
+        ((n2 * a.cos_t).re / denom, (n2.conj() * a.cos_t).re / denom)
+    } else {
+        (0.0, 0.0)
+    };
+    Power {
+        rs: a.rs.norm_sqr(),
+        rp: a.rp.norm_sqr(),
+        ts: (a.ts.norm_sqr() * fs).max(0.0),
+        tp: (a.tp.norm_sqr() * fp).max(0.0),
+    }
+}
+
+/// Brewster angle `atan(n2/n1)` in radians.
+#[must_use]
+pub fn brewster_angle(n1: f64, n2: f64) -> f64 {
+    (n2 / n1).atan()
+}
+
+/// Critical angle for TIR from `n1` into `n2` in radians, if `n1 > n2`.
+#[must_use]
+pub fn critical_angle(n1: f64, n2: f64) -> Option<f64> {
+    (n1 > n2).then(|| (n2 / n1).asin())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn re(n: f64) -> Index {
+        Complex::new(n, 0.0)
+    }
+
+    #[test]
+    fn normal_incidence_glass() {
+        let p = power(1.0, re(1.5), 1.0);
+        assert!((p.rs - 0.04).abs() < 1e-12 && (p.rp - 0.04).abs() < 1e-12);
+        assert!((p.r() + p.t() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn energy_conserved_dielectric() {
+        for deg in [0.0_f64, 15.0, 30.0, 45.0, 60.0, 75.0, 89.0] {
+            let p = power(1.0, re(1.7), deg.to_radians().cos());
+            assert!((p.rs + p.ts - 1.0).abs() < 1e-12, "s at {deg}");
+            assert!((p.rp + p.tp - 1.0).abs() < 1e-12, "p at {deg}");
+        }
+    }
+
+    #[test]
+    fn brewster_zeroes_rp() {
+        let th = brewster_angle(1.0, 1.5);
+        assert!(power(1.0, re(1.5), th.cos()).rp < 1e-20);
+    }
+
+    #[test]
+    fn tir_is_total() {
+        let th = critical_angle(1.5, 1.0).unwrap_or_default() + 0.1;
+        let p = power(1.5, re(1.0), th.cos());
+        assert!((p.rs - 1.0).abs() < 1e-12 && (p.rp - 1.0).abs() < 1e-12);
+        assert!(p.ts.abs() < 1e-12 && p.tp.abs() < 1e-12);
+    }
+
+    #[test]
+    fn metal_absorbs() {
+        // Aluminium near 550 nm, n ≈ 0.96 + 6.69i: R ≈ 0.916 at normal incidence.
+        let p = power(1.0, Complex::new(0.96, 6.69), 1.0);
+        let expect = ((0.96_f64 - 1.0).powi(2) + 6.69 * 6.69) / ((0.96_f64 + 1.0).powi(2) + 6.69 * 6.69);
+        assert!((p.r() - expect).abs() < 1e-12);
+        assert!((p.r() + p.t() - 1.0).abs() < 1e-12);
+    }
+}
