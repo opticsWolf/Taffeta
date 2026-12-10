@@ -1,0 +1,16 @@
+[package]
+name         = "taffeta-materials"
+description  = "Taffeta materials: navette-backed dispersion, tables, air, thermal and catalog readers"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+
+[dependencies]
+taffeta-core  = { workspace = true }
+navette       = { workspace = true }
+ndarray       = { workspace = true }
+serde_yaml_ng = "0.10"
+thiserror     = { workspace = true }
+
+[lints]
+workspace = true

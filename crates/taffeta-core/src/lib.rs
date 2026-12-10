@@ -17,7 +17,11 @@
 //! [`Coating`] and [`Aperture`], and a [`Frame`], after Optiland's design.
 //! Diffractive interactions carry a [`PhaseProfile`] ([`phase`]).
 //!
-//! Planned: materials.
+//! Materials ([`material`]) are a [`material::Material`] trait answering a
+//! complex index per wavelength, a [`material::MaterialLibrary`] registry and
+//! the Fraunhofer [`material::lines`]. The dispersion formulas, tables, air,
+//! thermal coefficients and catalog readers live in `taffeta-materials`, which
+//! evaluates them through navette and adapts them to the trait.
 
 pub use nalgebra;
 
@@ -40,7 +44,7 @@ pub use error::{Error, Result};
 pub use frame::{CoordinateBreak, Frame};
 pub use geometry::{Conic, Geometry};
 pub use interaction::{Branch, BranchKind, Interaction};
-pub use material::{Environment, Material};
+pub use material::{Constant, Environment, Material, MaterialLibrary, Vacuum};
 pub use phase::PhaseProfile;
 pub use surface::{Outgoing, Surface, SurfaceHit};
 pub use types::{Hit, Ray, Vec2, Vec3};

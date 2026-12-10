@@ -89,6 +89,8 @@ pub mod lines {
     pub const C: f64 = 656.2725;
     /// Mercury g line.
     pub const G: f64 = 435.8343;
+    /// Mercury i line.
+    pub const I: f64 = 365.0146;
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ members = [
     "crates/taffeta-core",
     "crates/taffeta-seq",
     "crates/taffeta-coatings",
+    "crates/taffeta-materials",
     "crates/taffeta-waveguide",
     "crates/taffeta",
 ]
@@ -21,6 +22,7 @@ serde     = { version = "1", features = ["derive"] }
 thiserror = "2"
 rayon     = "1"
 navette   = "0.10.0"
+ndarray   = "0.15"
 
 taffeta-core      = { path = "crates/taffeta-core" }
 taffeta-seq       = { path = "crates/taffeta-seq" }

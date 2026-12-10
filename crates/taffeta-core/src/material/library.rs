@@ -1,0 +1,220 @@
+// Adapted from tpt-optics @ 2169dbe, crates/tpt-optics-core/src/material.rs (MIT OR Apache-2.0).
+//! A named registry of materials: `name → material`.
+//!
+//! Lookup ignores case, because Zemax, Schott and a designer's spreadsheet do
+//! not agree on capitalisation, and a miss reports the closest name it has, so
+//! `N-BK77` says "did you mean N-BK7?" instead of just failing. An alias (a
+//! second name for one material, such as `BK7` for `N-BK7`) resolves to the
+//! same [`Arc`], so a system that references both spellings shares one model.
+//!
+//! Changes from tpt's `MaterialDatabase`: entries are `Arc<dyn Material>`
+//! rather than a concrete `Material` type, so formula, tabulated, thermal and
+//! absorbing materials all live in the same registry; the constructor drops
+//! the `Kelvin` reference temperature (a [`crate::material::Environment`]
+//! carries it now); and the built-in reference set is
+//! `taffeta_materials::presets()` rather than a method here, so this crate
+//! needs neither navette nor a dispersion formula.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::error::{Error, Result};
+use crate::material::Material;
+
+/// How many edits away a suggested name may be.
+const SUGGESTION_DISTANCE: usize = 2;
+
+/// A registry of named materials.
+#[derive(Debug, Clone, Default)]
+pub struct MaterialLibrary {
+    entries: BTreeMap<String, Arc<dyn Material>>,
+}
+
+impl MaterialLibrary {
+    /// An empty registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Insert a material under its own name, replacing a name that exists.
+    pub fn insert(&mut self, material: Arc<dyn Material>) {
+        let key = material.name().to_ascii_lowercase();
+        self.entries.insert(key, material);
+    }
+
+    /// Insert a material under another name, keeping the material's own name
+    /// for display.
+    pub fn insert_as(&mut self, name: &str, material: Arc<dyn Material>) {
+        self.entries.insert(name.to_ascii_lowercase(), material);
+    }
+
+    /// Look up by name, ignoring case.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Material>> {
+        self.entries.get(&name.to_ascii_lowercase()).map(Arc::clone)
+    }
+
+    /// Look up by name, with a "did you mean" suggestion on a miss.
+    ///
+    /// # Errors
+    /// [`Error::MaterialNotFound`], whose message names the closest entry
+    /// within two edits if there is one.
+    pub fn require(&self, name: &str) -> Result<Arc<dyn Material>> {
+        if let Some(material) = self.get(name) {
+            return Ok(material);
+        }
+        let detail = match self.closest_name(name) {
+            Some(suggestion) => format!("{name} (did you mean \"{suggestion}\"?)"),
+            None => name.to_string(),
+        };
+        Err(Error::MaterialNotFound(detail))
+    }
+
+    /// The registered name closest to `query`, ignoring case, within two
+    /// edits.
+    #[must_use]
+    pub fn closest_name(&self, query: &str) -> Option<&str> {
+        self.closest_name_within(query, SUGGESTION_DISTANCE)
+    }
+
+    /// The registered name closest to `query`, ignoring case, if it is within
+    /// `max_distance` edits.
+    #[must_use]
+    pub fn closest_name_within(&self, query: &str, max_distance: usize) -> Option<&str> {
+        let query = query.to_ascii_lowercase();
+        self.entries
+            .iter()
+            .map(|(key, material)| (edit_distance(&query, key), material.name()))
+            .filter(|(distance, _)| *distance <= max_distance)
+            .min_by_key(|(distance, _)| *distance)
+            .map(|(_, name)| name)
+    }
+
+    /// The display names of the registered materials, sorted and without
+    /// duplicates: two spellings of one glass are listed once.
+    #[must_use]
+    pub fn names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.entries.values().map(|material| material.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// The number of names, aliases included.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// True when nothing is registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Levenshtein distance between two strings, counted in characters.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    for (i, character_a) in a.chars().enumerate() {
+        let mut current = Vec::with_capacity(b.len() + 1);
+        current.push(i + 1);
+        for (j, character_b) in b.iter().enumerate() {
+            let substitution = previous[j] + usize::from(character_a != *character_b);
+            current.push(substitution.min(previous[j + 1] + 1).min(current[j] + 1));
+        }
+        previous = current;
+    }
+    previous[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::material::Constant;
+
+    use super::*;
+
+    fn require(library: &MaterialLibrary, name: &str) -> Arc<dyn Material> {
+        match library.require(name) {
+            Ok(material) => material,
+            Err(error) => panic!("{name} must be registered: {error}"),
+        }
+    }
+
+    /// A small catalog: a constant per name, with `BK7` as an alias of N-BK7.
+    ///
+    /// Constants keep this crate free of a dispersion model; the published
+    /// fits live in `taffeta_materials::presets()`.
+    fn sample_library() -> MaterialLibrary {
+        let mut library = MaterialLibrary::new();
+        for (name, n) in [("N-BK7", 1.5168), ("N-SF11", 1.7847), ("F2", 1.6200), ("fused silica", 1.4585)] {
+            library.insert(Arc::new(Constant::real(name, n)));
+        }
+        let bk7 = require(&library, "N-BK7");
+        library.insert_as("BK7", bk7);
+        library
+    }
+
+    #[test]
+    fn lookup_ignores_case() {
+        // Zemax and catalog files do not agree on capitalisation.
+        let mut library = MaterialLibrary::new();
+        library.insert(Arc::new(Constant::real("N-SF11", 1.78)));
+        assert!(library.get("n-sf11").is_some());
+        assert!(library.get("N-SF11").is_some());
+        assert!(library.get("N-SF12").is_none());
+        assert_eq!(library.len(), 1);
+        assert!(!library.is_empty());
+    }
+
+    #[test]
+    fn insert_replaces_a_name_and_aliases_share_one_material() {
+        let mut library = MaterialLibrary::new();
+        library.insert(Arc::new(Constant::real("test", 1.5)));
+        library.insert(Arc::new(Constant::real("test", 2.5)));
+        assert_eq!(library.len(), 1);
+        let replaced = library.get("test").map(|material| material.n(500.0)).unwrap_or_default();
+        assert!((replaced - 2.5).abs() < 1e-15);
+
+        let glass: Arc<dyn Material> = Arc::new(Constant::real("N-BK7", 1.5168));
+        library.insert(Arc::clone(&glass));
+        library.insert_as("BK7", glass);
+        assert_eq!(library.len(), 3);
+        // Both names reach the same material, whose display name is its own.
+        assert_eq!(library.get("bk7").map(|material| material.name().to_string()), Some("N-BK7".to_string()));
+        assert_eq!(library.names(), vec!["N-BK7", "test"]);
+    }
+
+    #[test]
+    fn a_near_miss_suggests_the_closest_name() {
+        let library = sample_library();
+        let error = library.require("n-bk77").err().map(|error| error.to_string()).unwrap_or_default();
+        assert!(error.contains("did you mean"), "{error}");
+        assert!(error.contains("N-BK7"), "{error}");
+        assert_eq!(library.closest_name("n-bk7"), Some("N-BK7"));
+        assert_eq!(library.closest_name("bk8"), Some("N-BK7"));
+    }
+
+    #[test]
+    fn no_suggestion_for_an_unrelated_name() {
+        let library = sample_library();
+        assert_eq!(library.closest_name("unobtainium"), None);
+        assert!(library.closest_name_within("unobtainium", 20).is_some());
+        assert_eq!(library.closest_name_within("unobtainium", 3), None);
+        let error = library.require("unobtainium").err().map(|error| error.to_string()).unwrap_or_default();
+        assert!(error.contains("material not found"), "{error}");
+        assert!(!error.contains("did you mean"), "{error}");
+    }
+
+    #[test]
+    fn a_material_is_usable_like_any_other() {
+        let mut library = MaterialLibrary::new();
+        library.insert(Arc::new(Constant::real("soda lime", 1.523_345)));
+        let material = require(&library, "SODA LIME");
+        assert!((material.n(589.0) - 1.523_345).abs() < 1e-12);
+        assert!(material.nk_checked(589.0).is_ok());
+        assert_eq!(library.names(), vec!["soda lime"]);
+    }
+}
