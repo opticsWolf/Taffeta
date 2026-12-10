@@ -14,7 +14,11 @@ use crate::fresnel::{self, Index, Power};
 pub trait Coating: Send + Sync + core::fmt::Debug {
     /// Response for light arriving from `n1` onto `n2` with incidence cosine
     /// `cos_i`, at vacuum wavelength `wavelength_nm`.
-    fn response(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index) -> Power;
+    ///
+    /// `front` is true when the ray arrives from the surface's front (local
+    /// −z) side. A layer stack is listed from the front, so a ray from the
+    /// back sees the layers in reverse order.
+    fn response(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Power;
 }
 
 /// The uncoated interface: Fresnel equations with complex indices.
@@ -22,7 +26,7 @@ pub trait Coating: Send + Sync + core::fmt::Debug {
 pub struct FresnelCoating;
 
 impl Coating for FresnelCoating {
-    fn response(&self, cos_i: f64, _wavelength_nm: f64, n1: Index, n2: Index) -> Power {
+    fn response(&self, cos_i: f64, _wavelength_nm: f64, n1: Index, n2: Index, _front: bool) -> Power {
         fresnel::power(n1.re, n2, cos_i)
     }
 }
@@ -46,7 +50,7 @@ impl IdealCoating {
 }
 
 impl Coating for IdealCoating {
-    fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index) -> Power {
+    fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Power {
         let (r, t) = (self.reflectance, self.transmittance);
         Power { rs: r, rp: r, ts: t, tp: t }
     }

@@ -51,7 +51,7 @@ impl Context<'_> {
     #[must_use]
     pub fn coating_split(&self) -> Option<(f64, f64)> {
         self.coating.map(|c| {
-            let p = c.response(self.cos_i(), self.wavelength_nm, self.n1, self.n2);
+            let p = c.response(self.cos_i(), self.wavelength_nm, self.n1, self.n2, self.hit.front_face);
             (p.r(), p.t())
         })
     }
