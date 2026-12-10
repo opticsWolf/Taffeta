@@ -1,0 +1,304 @@
+// Follows Optiland, optiland/surfaces/standard_surface.py (`Surface`,
+// `_TracingCoordinator`): translated, not copied.
+//! A surface: geometry + interaction + coating + aperture, placed by a frame.
+//!
+//! The pipeline per ray is Optiland's: localize → intersect → check the
+//! aperture → interact → globalize. A "diffractive mirror with a tilt and an
+//! annular aperture" is data, not a new type.
+//!
+//! The surface does not know materials. The caller passes the complex
+//! indices on both sides at the ray's wavelength: `n1` where the ray comes
+//! from, `n2` on the other side.
+
+use std::sync::Arc;
+
+use crate::aperture::Aperture;
+use crate::coating::Coating;
+use crate::error::Result;
+use crate::fresnel::Index;
+use crate::frame::Frame;
+use crate::geometry::Geometry;
+use crate::interaction::{Branch, BranchKind, Context, Interaction};
+use crate::types::{Hit, Ray};
+
+/// An optical surface.
+#[derive(Debug, Clone)]
+pub struct Surface {
+    /// Shape in the local frame.
+    pub geometry: Arc<dyn Geometry>,
+    /// Physics at the surface.
+    pub interaction: Arc<dyn Interaction>,
+    /// Power split; `None` is an ideal surface.
+    pub coating: Option<Arc<dyn Coating>>,
+    /// Clear aperture in local (x, y); `None` is unbounded.
+    pub aperture: Option<Aperture>,
+    /// Placement of the local frame in global coordinates.
+    pub frame: Frame,
+}
+
+/// Where a ray met a surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceHit {
+    /// The hit in global coordinates.
+    pub global: Hit,
+    /// The hit in the surface's local frame.
+    pub local: Hit,
+    /// The incoming ray in the local frame.
+    pub local_ray: Ray,
+    /// Whether the hit lies outside the aperture.
+    pub vignetted: bool,
+}
+
+/// One outgoing ray, in global coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Outgoing {
+    /// The new ray, starting at the hit, with its energy scaled by the branch weight.
+    pub ray: Ray,
+    /// How it was produced.
+    pub kind: BranchKind,
+}
+
+impl Surface {
+    /// A surface at the global origin with no coating or aperture.
+    #[must_use]
+    pub fn new(geometry: Arc<dyn Geometry>, interaction: Arc<dyn Interaction>) -> Self {
+        Self { geometry, interaction, coating: None, aperture: None, frame: Frame::identity() }
+    }
+
+    /// Sets the coating.
+    #[must_use]
+    pub fn with_coating(mut self, coating: Arc<dyn Coating>) -> Self {
+        self.coating = Some(coating);
+        self
+    }
+
+    /// Sets the aperture.
+    #[must_use]
+    pub fn with_aperture(mut self, aperture: Aperture) -> Self {
+        self.aperture = Some(aperture);
+        self
+    }
+
+    /// Sets the placement.
+    #[must_use]
+    pub fn with_frame(mut self, frame: Frame) -> Self {
+        self.frame = frame;
+        self
+    }
+
+    /// Intersects a global ray. See [`Geometry::intersect`] for how `t_min`
+    /// and the aperture pick among roots; `hit.t` may be below `t_min` for a
+    /// virtual surface.
+    ///
+    /// # Errors
+    /// Propagates frame conversion errors (non-finite rays).
+    pub fn intersect(&self, ray: &Ray, t_min: f64) -> Result<Option<SurfaceHit>> {
+        let local_ray = self.frame.to_local_ray(ray)?;
+        let Some(local) = self.geometry.intersect(&local_ray, t_min, self.aperture.as_ref()) else {
+            return Ok(None);
+        };
+        let vignetted = self.aperture.as_ref().is_some_and(|a| !a.contains(local.point.x, local.point.y));
+        Ok(Some(SurfaceHit { global: self.frame.to_global_hit(&local), local, local_ray, vignetted }))
+    }
+
+    /// Applies the interaction at `hit` and appends the outgoing rays,
+    /// primary first.
+    ///
+    /// # Errors
+    /// Propagates ray construction errors (non-finite results).
+    pub fn interact(&self, hit: &SurfaceHit, n1: Index, n2: Index, out: &mut Vec<Outgoing>) -> Result<()> {
+        let ray = &hit.local_ray;
+        let ctx = Context {
+            direction: ray.direction,
+            hit: &hit.local,
+            n1,
+            n2,
+            wavelength_nm: ray.wavelength_nm,
+            coating: self.coating.as_deref(),
+        };
+        let mut branches: Vec<Branch> = Vec::with_capacity(2);
+        self.interaction.interact(&ctx, &mut branches);
+        for b in branches {
+            let dir = self.frame.to_global_direction(b.direction);
+            let ray = Ray::new(hit.global.point, dir, ray.wavelength_nm, ray.energy * b.weight)?;
+            out.push(Outgoing { ray, kind: b.kind });
+        }
+        Ok(())
+    }
+
+    /// Intersects and interacts in one call. Returns the hit (or `None` on a
+    /// miss); vignetted rays are still interacted, and the caller decides
+    /// whether to keep them.
+    ///
+    /// # Errors
+    /// See [`Surface::intersect`] and [`Surface::interact`].
+    pub fn trace(&self, ray: &Ray, t_min: f64, n1: Index, n2: Index, out: &mut Vec<Outgoing>) -> Result<Option<SurfaceHit>> {
+        let Some(hit) = self.intersect(ray, t_min)? else {
+            return Ok(None);
+        };
+        self.interact(&hit, n1, n2, out)?;
+        Ok(Some(hit))
+    }
+
+    /// Paraxial power in 1/mm for the given indices.
+    #[must_use]
+    pub fn paraxial_power(&self, n1: f64, n2: f64, wavelength_nm: f64) -> f64 {
+        self.interaction.paraxial_power(self.geometry.paraxial_curvature(), n1, n2, wavelength_nm)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coating::{FresnelCoating, IdealCoating};
+    use crate::geometry::Conic;
+    use crate::interaction::{Diffractive, Reflective, Refractive, TableEfficiency, ThinLens};
+    use crate::phase::{LinearGrating, RadialPhase};
+    use crate::snell::Side;
+    use crate::types::Vec3;
+    use nalgebra::Complex;
+
+    type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
+
+    fn re(n: f64) -> Index {
+        Complex::new(n, 0.0)
+    }
+
+    fn z_ray(x: f64, y: f64, z: f64) -> Result<Ray> {
+        Ray::new(Vec3::new(x, y, z), Vec3::z(), 550.0, 1.0)
+    }
+
+    fn trace_one(s: &Surface, ray: &Ray, n1: f64, n2: f64) -> core::result::Result<(SurfaceHit, Vec<Outgoing>), Box<dyn std::error::Error>> {
+        let mut out = Vec::new();
+        let hit = s.trace(ray, 1e-9, re(n1), re(n2), &mut out)?.ok_or("miss")?;
+        Ok((hit, out))
+    }
+
+    #[test]
+    fn ideal_refraction_keeps_power() -> TestResult {
+        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
+            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 10.0))?);
+        let (hit, out) = trace_one(&s, &z_ray(1.0, 2.0, 0.0)?, 1.0, 1.5)?;
+        assert!((hit.global.point - Vec3::new(1.0, 2.0, 10.0)).norm() < 1e-12);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].kind, BranchKind::Refracted);
+        assert!((out[0].ray.energy - 1.0).abs() < 1e-15);
+        Ok(())
+    }
+
+    #[test]
+    fn fresnel_branching_splits_power() -> TestResult {
+        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
+            .with_coating(Arc::new(FresnelCoating));
+        let (_, out) = trace_one(&s, &z_ray(0.0, 0.0, -1.0)?, 1.0, 1.5)?;
+        assert_eq!(out.len(), 2);
+        assert!((out[0].ray.energy - 0.96).abs() < 1e-12);
+        assert_eq!(out[1].kind, BranchKind::Reflected);
+        assert!((out[1].ray.energy - 0.04).abs() < 1e-12);
+        assert!((out[1].ray.direction + Vec3::z()).norm() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn tir_is_a_branch() -> TestResult {
+        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()));
+        let d = Vec3::new(0.8, 0.0, 0.6); // 53° > 41.8° critical angle
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -1.0), d, 550.0, 1.0)?;
+        let (_, out) = trace_one(&s, &ray, 1.5, 1.0)?;
+        assert_eq!(out[0].kind, BranchKind::TotalInternalReflection);
+        assert!((out[0].ray.direction - Vec3::new(0.8, 0.0, -0.6)).norm() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn fold_mirror_sends_z_to_y() -> TestResult {
+        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(Reflective::default()))
+            .with_frame(Frame::from_tilts_deg(Vec3::new(0.0, 0.0, 5.0), 45.0, 0.0, 0.0)?);
+        let (hit, out) = trace_one(&s, &z_ray(0.0, 0.0, 0.0)?, 1.0, 1.0)?;
+        assert!((hit.global.point - Vec3::new(0.0, 0.0, 5.0)).norm() < 1e-12);
+        assert!((out[0].ray.direction - Vec3::y()).norm() < 1e-12);
+        // The frame's own fold helper agrees.
+        assert!((s.frame.folded(out[0].ray.direction)?.axis() - Vec3::y()).norm() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn partial_mirror_branches() -> TestResult {
+        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(Reflective { branching: true }))
+            .with_coating(Arc::new(IdealCoating::splitter(0.2)));
+        let (_, out) = trace_one(&s, &z_ray(0.0, 0.0, -1.0)?, 1.5, 1.5)?;
+        assert_eq!(out.len(), 2);
+        assert!((out[0].ray.energy - 0.2).abs() < 1e-12 && out[0].kind == BranchKind::Reflected);
+        assert!((out[1].ray.energy - 0.8).abs() < 1e-12 && out[1].kind == BranchKind::Refracted);
+        Ok(())
+    }
+
+    #[test]
+    fn vignetting_is_reported() -> TestResult {
+        let s = Surface::new(Arc::new(Conic::sphere(50.0)?), Arc::new(Refractive::default()))
+            .with_aperture(Aperture::circular(5.0));
+        let (inside, _) = trace_one(&s, &z_ray(0.0, 3.0, -5.0)?, 1.0, 1.5)?;
+        let (outside, _) = trace_one(&s, &z_ray(0.0, 7.0, -5.0)?, 1.0, 1.5)?;
+        assert!(!inside.vignetted && outside.vignetted);
+        Ok(())
+    }
+
+    #[test]
+    fn grating_couples_into_waveguide() -> TestResult {
+        // In-coupler: 380 nm pitch on n = 1.8 glass at 532 nm; order +1 is guided.
+        let g = Diffractive {
+            phase: Arc::new(LinearGrating::along_x(380e-6)),
+            side: Side::Transmit,
+            design_order: 1,
+            orders: vec![-1, 0, 1, 2],
+            efficiency: Some(Arc::new(TableEfficiency { orders: vec![(0, 0.5), (1, 0.3), (-1, 0.1), (2, 0.1)] })),
+        };
+        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(g));
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -1.0), Vec3::z(), 532.0, 1.0)?;
+        let mut out = Vec::new();
+        s.trace(&ray, 1e-9, re(1.0), re(1.8), &mut out)?.ok_or("miss")?;
+        // Order 2 is evanescent (2·532/380 = 2.8 > 1.8) and is dropped.
+        let orders: Vec<_> = out.iter().map(|o| o.kind).collect();
+        assert_eq!(orders[0], BranchKind::Diffracted { order: 1, side: Side::Transmit });
+        assert_eq!(out.len(), 3);
+        assert!((1.8 * out[0].ray.direction.x - 532.0 / 380.0).abs() < 1e-12);
+        assert!((out[0].ray.energy - 0.3).abs() < 1e-12);
+        // Guided: TIR at a glass/air face parallel to the grating.
+        let back = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
+            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 1.0))?);
+        let (_, out2) = trace_one(&back, &out[0].ray, 1.8, 1.0)?;
+        assert_eq!(out2[0].kind, BranchKind::TotalInternalReflection);
+        Ok(())
+    }
+
+    #[test]
+    fn thin_lens_focuses() -> TestResult {
+        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(ThinLens { focal_length_mm: 40.0 }));
+        let (_, out) = trace_one(&s, &z_ray(0.0, 4.0, -10.0)?, 1.0, 1.0)?;
+        let r = out[0].ray;
+        let t = (40.0 - r.origin.z) / r.direction.z;
+        assert!(r.at(t).y.abs() < 1e-12);
+        assert!((s.paraxial_power(1.0, 1.0, 550.0) - 0.025).abs() < 1e-15);
+        Ok(())
+    }
+
+    #[test]
+    fn diffractive_lens_focuses_paraxially() -> TestResult {
+        let f = 100.0;
+        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(Diffractive::ideal(Arc::new(RadialPhase::lens(f, 550.0)), Side::Transmit, 1)));
+        let (_, out) = trace_one(&s, &z_ray(0.0, 0.5, -1.0)?, 1.0, 1.0)?;
+        let r = out[0].ray;
+        let t = (f - r.origin.z) / r.direction.z;
+        assert!(r.at(t).y.abs() < 1e-4, "y at focus {}", r.at(t).y);
+        assert!((s.paraxial_power(1.0, 1.0, 550.0) - 1.0 / f).abs() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn mirror_paraxial_power() -> TestResult {
+        let s = Surface::new(Arc::new(Conic::sphere(-200.0)?), Arc::new(Reflective::default()));
+        // Concave toward incoming light (R < 0): converging, f = 100 mm.
+        assert!((s.paraxial_power(1.0, 1.0, 550.0) - 0.01).abs() < 1e-15);
+        Ok(())
+    }
+}

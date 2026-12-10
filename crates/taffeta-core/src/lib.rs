@@ -12,21 +12,33 @@
 //! ([`geometry::newton`]); [`frame`] places surfaces with frames and
 //! coordinate breaks.
 //!
-//! Planned: materials, and the remaining composition traits after Optiland's
-//! design: `Interaction`, `Coating` and `PhaseProfile`.
+//! A [`Surface`] composes a [`Geometry`], an [`Interaction`] (refractive,
+//! reflective, diffractive, thin lens, pass-through, absorbing), an optional
+//! [`Coating`] and [`Aperture`], and a [`Frame`], after Optiland's design.
+//! Diffractive interactions carry a [`PhaseProfile`] ([`phase`]).
+//!
+//! Planned: materials.
 
 pub use nalgebra;
 
 pub mod aperture;
+pub mod coating;
 pub mod error;
 pub mod frame;
 pub mod fresnel;
 pub mod geometry;
+pub mod interaction;
+pub mod phase;
 pub mod snell;
+pub mod surface;
 pub mod types;
 
 pub use aperture::Aperture;
+pub use coating::Coating;
 pub use error::{Error, Result};
 pub use frame::{CoordinateBreak, Frame};
 pub use geometry::{Conic, Geometry};
+pub use interaction::{Branch, BranchKind, Interaction};
+pub use phase::PhaseProfile;
+pub use surface::{Outgoing, Surface, SurfaceHit};
 pub use types::{Hit, Ray, Vec2, Vec3};
