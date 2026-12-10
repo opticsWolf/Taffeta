@@ -4,10 +4,25 @@
 //! and it does not know about apertures, materials or placement; those
 //! belong to the surface. The trait follows Optiland's `BaseGeometry`
 //! (`optiland/geometries/base.py`), translated rather than copied.
+//!
+//! Shapes: [`Conic`]; [`Asphere`] with even and odd terms; [`Biconic`] and
+//! [`Toroidal`]; the freeforms [`XyPolynomial`] and [`Zernike`] (Noll
+//! indices); and the Forbes orthogonal aspheres [`ForbesQcon`] and
+//! [`ForbesQbfs`]. Every freeform intersects through the shared [`newton`]
+//! iteration, seeded on the exact root of its conic base.
 
+mod asphere;
+mod biconic;
 mod conic;
+mod forbes;
+pub mod newton;
+mod polynomial;
 
+pub use asphere::Asphere;
+pub use biconic::{Biconic, Toroidal};
 pub use conic::Conic;
+pub use forbes::{ForbesQbfs, ForbesQcon};
+pub use polynomial::{XyPolynomial, XyTerm, Zernike, noll_to_nm};
 
 use crate::aperture::Aperture;
 use crate::types::{Hit, Ray, Vec3};
