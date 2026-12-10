@@ -1,0 +1,13 @@
+[package]
+name         = "taffeta-seq"
+description  = "Taffeta sequential ray tracer for lens and mirror systems"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+
+[dependencies]
+taffeta-core = { workspace = true }
+thiserror    = { workspace = true }
+
+[lints]
+workspace = true

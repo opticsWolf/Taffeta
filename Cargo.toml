@@ -1,7 +1,37 @@
-[package]
-name = "taffeta"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+resolver = "3"
+members = [
+    "crates/taffeta-core",
+    "crates/taffeta-seq",
+    "crates/taffeta-coatings",
+    "crates/taffeta-waveguide",
+    "crates/taffeta",
+]
+# Vendored upstream sources: read-only material to copy code from, not built.
+exclude = ["OpticsLab", "tpt-optics"]
 
-[dependencies]
-navette = "0.10.0"
+[workspace.package]
+version      = "0.1.0"
+edition      = "2024"
+rust-version = "1.88" # navette's MSRV
+
+[workspace.dependencies]
+nalgebra  = { version = "0.33", features = ["serde-serialize"] }
+serde     = { version = "1", features = ["derive"] }
+thiserror = "2"
+rayon     = "1"
+navette   = "0.10.0"
+
+taffeta-core      = { path = "crates/taffeta-core" }
+taffeta-seq       = { path = "crates/taffeta-seq" }
+taffeta-coatings  = { path = "crates/taffeta-coatings" }
+taffeta-waveguide = { path = "crates/taffeta-waveguide" }
+
+[workspace.lints.rust]
+unsafe_code  = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro   = "warn"

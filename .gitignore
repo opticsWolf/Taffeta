@@ -1,1 +1,7 @@
 /target
+**/target
+
+# Local tool state
+.gossamer_cache/
+.coderadar/
+.coderadar.toml

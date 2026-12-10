@@ -1,0 +1,14 @@
+[package]
+name         = "taffeta-coatings"
+description  = "navette-backed coatings and thin films for Taffeta surfaces"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+
+[dependencies]
+taffeta-core = { workspace = true }
+navette      = { workspace = true }
+thiserror    = { workspace = true }
+
+[lints]
+workspace = true
