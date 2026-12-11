@@ -39,4 +39,6 @@ and its clear semi-diameters define the displayed surfaces.
 | `pollster` | Wait for GPU device initialization |
 | `image` | Pixel buffer for GPUI image compositing and PNG screenshots |
 
-Both viewer crates are opt-in workspace members.
+Both viewer crates live in `viewer/`, a side project with its own Cargo
+workspace, outside the engine's workspace. Build and run from `viewer/`:
+`cargo run --release -p taffeta-viewer`.

@@ -1,0 +1,31 @@
+# The Taffeta viewer: a side project, kept out of the main workspace.
+#
+# It has its own workspace and lock file so that its UI stack (gpui-kit, wgpu)
+# never enters the engine's build, tests or dependency tree. It uses the engine
+# crates by path, read-only. Build and run from this folder:
+#
+#     cargo run --release -p taffeta-viewer
+[workspace]
+resolver = "3"
+members = ["taffeta-view", "taffeta-viewer"]
+
+[workspace.package]
+version      = "0.1.0"
+edition      = "2024"
+rust-version = "1.88"
+license      = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+taffeta           = { path = "../crates/taffeta" }
+taffeta-core      = { path = "../crates/taffeta-core" }
+taffeta-seq       = { path = "../crates/taffeta-seq" }
+taffeta-waveguide = { path = "../crates/taffeta-waveguide" }
+
+[workspace.lints.rust]
+unsafe_code  = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro   = "warn"

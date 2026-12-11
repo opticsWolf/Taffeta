@@ -75,12 +75,14 @@ so the picked point and normal are exact.
 
 | crate | what | depends on | in `default-members` |
 |---|---|---|---|
-| `crates/taffeta-view` | UI-free: scene extraction from Taffeta systems, tessellation, lens solids, ray polylines, camera maths, picking | taffeta-core, -seq, -waveguide, taffeta | no |
-| `crates/taffeta-viewer` | the app binary: gpui-kit shell, off-screen wgpu renderer, panels | taffeta-view, gpui-kit, wgpu, bytemuck, glam, pollster | no |
+| `viewer/taffeta-view` | UI-free: scene extraction from Taffeta systems, tessellation, lens solids, ray polylines, camera maths, picking | taffeta-core, -seq, -waveguide, taffeta | no |
+| `viewer/taffeta-viewer` | the app binary: gpui-kit shell, off-screen wgpu renderer, panels | taffeta-view, gpui-kit, wgpu, bytemuck, glam, pollster | no |
 
-Both crates are workspace members, kept out of `default-members` like
-`taffeta-py`. A plain `cargo test` therefore never builds a GPU stack, and the
-optics CI stays as fast as it is.
+Both crates live in `viewer/`, a side project with its own Cargo workspace and
+lock file (decided by the owner at the merge, 2026-12-11). The root workspace
+excludes the folder, so `cargo test --workspace` never builds a GPU stack, and the
+engine's dependency tree has no gpui-kit or wgpu in it. The viewer uses the engine
+crates by path; build it from `viewer/` with `cargo run --release -p taffeta-viewer`.
 
 ## Milestones
 
@@ -88,7 +90,7 @@ Each milestone ends with:
 - `cargo clippy -p taffeta-view -p taffeta-viewer --all-targets` clean;
 - `cargo test -p taffeta-view` green;
 - the app building and starting;
-- a dated entry in `crates/taffeta-viewer/PROGRESS.md`: what works, a
+- a dated entry in `viewer/taffeta-viewer/PROGRESS.md`: what works, a
   screenshot path if one was taken, and what is next.
 
 ### V0: scaffold
