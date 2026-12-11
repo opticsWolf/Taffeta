@@ -12,6 +12,8 @@ members = [
     # member so `cargo build`/`cargo check --workspace` covers it, and out of
     # `default-members` so a plain `cargo build`/`cargo test` never needs Python.
     "crates/taffeta-py",
+    "crates/taffeta-view",
+    "crates/taffeta-viewer",
 ]
 # What `cargo build` and `cargo test` build when no package is named: the Rust
 # crates only. See `crates/taffeta-py/README.md` for why `taffeta-py` stays out.

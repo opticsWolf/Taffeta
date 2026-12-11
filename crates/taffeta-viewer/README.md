@@ -1,0 +1,19 @@
+# Taffeta Viewer
+
+Run the viewer with `cargo run -p taffeta-viewer --release`.
+Drag with the left button to orbit, drag with the middle or right button to pan,
+scroll to zoom and press **F** to fit.
+
+## Dependencies
+
+| Crate | Purpose |
+|---|---|
+| `taffeta-core` | Shared double-precision vector and matrix types in the UI-free library |
+| `taffeta-view` | Camera and optical display data |
+| `gpui-kit` | Native window, input, image compositing and widgets |
+| `wgpu` | Off-screen 3-D rendering |
+| `bytemuck` | GPU buffer serialization |
+| `pollster` | Wait for GPU device initialization |
+| `image` | Pixel buffer for GPUI image compositing |
+
+Both viewer crates are opt-in workspace members.
