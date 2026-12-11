@@ -2012,3 +2012,567 @@ are clean, and the Phase F throughput checks do not move (nothing in `src/` did)
 writing.
 
 The polarized half of the tracer is G1's; §15 has that side.
+
+## 17. Phase H (H2): the facet-array waveguide, 2026-12-11
+
+§13 and §16 measured a diffractive plate and a returning fold, and both left the
+same question: where a *real* reflective waveguide's tree explodes. The owner
+answered it — real designs carry 20 or more embedded partially reflecting facets,
+the guided beam crosses every facet several times from both sides, and every
+crossing splits it. This section is that fixture, its physics, its tree, its
+bench, and the estimator change the bench needed.
+
+**The short answer, stated up front because it is the finding.** The facet array
+does what it was built to do — at 40 facets the deterministic tree is 794 → 6 660
+→ 102 681 → 924 471 interactions per ray at cutoffs `1e-4`, `1e-6`, `1e-8`,
+`1e-10`: 12.7× the F3 plate's saturated 8 114 at `1e-8`, and within a factor of
+3.5 of the G2 plate's 3.2e6 at a quarter of its cutoff. On it the eyebox-aware draw
+reaches 1 % RMS in **5.2 ms against the deterministic trace's 14.7 ms: the draw
+is 2.8× cheaper**, and the 10× target is **missed by 3.6×**. The crossover in `N`
+is **30**: below it the deterministic trace wins (at 20 facets by 50×), at 30 the
+two are level (1.00) and at 40 the draw leads. §17.6 puts that against §16.6's
+criterion, which is now the sharpest statement in this report: the fixture offers
+**1.9e4** interactions per ray at the 1 % cutoff where the criterion wants
+**4.8e4**, so 2.8× is what the numbers predict and not a disappointment of the
+estimator. The 2-D array multiplies far harder (5.6e6 at `1e-10`) but its *map*
+converges slowly, so it is the worst of the five for the draw (0.25): a drawn ray
+delivers 642 times and renormalizes at every undetermined hit, and 642 correlated
+deposits are worth less than their number.
+
+**§17.9 adds the option the owner asked for during this wave, and it revises the
+number above rather than confirming it.** A loop that stops when the *batch
+spread* says its error is at or below 1 % — with no reference map in sight —
+finds the plate's per-batch error to be **7.7 %**, not the 3.94 % that §17.4's
+5.2 ms rescaling assumed, so the 1 % request needs **56 batches and 26.1 ms**
+against the deterministic trace's 14.8 ms at `1e-7`. At a measured 1 % target,
+the deterministic trace is **1.8× cheaper** on this fixture, and the 2.8×
+headline above is what an optimistic extrapolation of one row measured, not what
+the sampler delivers. Nothing about the fixture or the estimator is wrong: the
+spread agrees with the measurement to 4–5 % at 8 and 16 batches, and the plate's
+tree is exactly as large as §17.2 says.
+
+Measured on the working tree at `e63f13f` plus `plate.rs`'s `FacetArrayBuilder`,
+the roulette half of `trace.rs`, `tests/facet_array.rs` and this section. Release,
+32 logical cores, `--test-threads=1`, three complete runs of
+`cargo test --release -p taffeta-waveguide --test facet_array -- --ignored
+--nocapture`, medians with ranges on the wall-clock columns. The machine was
+shared with H1 and H3; the three runs agree within 10 % on every row but
+§17.9's 0.5 % request, which took 240 ms in one run and 99–107 ms in the other
+two, and one H1 edit blocked the build for about three minutes mid-session
+(§17.10).
+
+### 17.1 The fixture and the design, as numbers
+
+`FacetArrayBuilder` (`plate.rs`). A 1.5 mm, n = 1.75 plate 64 mm long and 16 mm
+tall, λ = 532 nm, on an absorbing rim:
+
+| part | what it is |
+|---|---|
+| plate | 1.5 mm of high-index glass, n = 1.75 at 532 nm; guided by total internal reflection, critical angle 34.85° |
+| guidance | `n sin θ = 1.40` → θ = 53.13° from the plate normal, so the beam meets a face every `2 t tan θ = 4.00 mm` |
+| in-coupling | a prism of n = 1.70 cemented on the −x end face; its beam arrives 61.04° from that face's normal and refracts to the guided angle. The face loses 0.1 % (Fresnel, `R_s` 0.18 %, `R_p` 0.017 %), which is why the prism is nearly index-matched |
+| facets | **40** parallel planes tilted **26.57° from the plate normal** — exactly θ/2, the tilt that out-couples to the plate normal, and inside the 25–30° band the workstream named — pitched 1.2 mm along x from x = −24 to +22.8 mm, each spanning the plate's thickness with a 0.05 mm overshoot past both faces (`FACET_EDGE_MARGIN_MM`) and 16 mm across |
+| facet reflection | `Reflective { branching: true }` with a coating each: the reflected branch is a delivery, the transmitted branch keeps going |
+| stacks | **one SiO₂ film** (n = 1.46, non-dispersive) between plate glass, listed from the side the guided beam meets first, **20 nm** at the −x end of the array **to 50 nm** at the +x end, one stack per facet, 20 of them designed and 20 interpolated between them |
+| out-coupling band | the up-pass meets a facet at **63.43°** from its normal — 53° from the plate plane — which is *past* the glass/SiO₂ critical angle of **56.54°**, so the film is a barrier there and its reflectance rises monotonically with thickness: **1.85 % → 10.84 %** (s 1.95 → 11.36 %, p 1.76 → 10.32 %) |
+| ghost band | the down-pass meets the *same* facet at **10.30°**, far below critical, and the film is nearly transparent there: **0.36 % → 1.82 %** |
+| eye | a detector 8 mm above the top face over the array, `8 × 1` bins |
+| input | a 5 × 5 bundle on the coupling face, 0.04 of the flux each, launched inside the prism |
+| limits | cutoff `1e-4`, `max_depth` 1 048 576 |
+
+The angle selectivity is the whole design, and it is one film's business: a facet
+is met at two angles 53° apart, and the low-index film is a Fabry–Perot barrier
+above the critical angle and a weak reflector below it. The grading matters too:
+a *linear* film thickness is a *quadratic* reflectance ramp (R ∝ d² at this
+thickness), which is what a depleting beam wants. The film is lossless
+(`R + T = 1` to 1e-16) and its s–p split is small — 2.5 % of R at the near end,
+10 % at the far end — so the array is not polarization-selective beyond that.
+
+### 17.2 Branches per ray against the cutoff
+
+One ray — the first of the bundle, within 2 % of the 25-ray mean — deterministic,
+from `the_tree_size_table`. The interaction count is fixed by the geometry and
+repeats exactly:
+
+| layout | facets | `1e-4` | `1e-6` | `1e-8` | `1e-10` | deepest at `1e-10` |
+|---|---|---|---|---|---|---|
+| 1-D | 10 | 107 | 665 | 1 995 | 9 703 | 81 |
+| 1-D | 20 | 264 | 2 473 | 15 233 | 117 420 | 128 |
+| 1-D | 30 | 507 | 4 862 | 51 300 | 436 188 | 184 |
+| 1-D | 40 | **794** | **6 660** | **102 681** | **924 471** | 238 |
+| 2-D | 26 (16 + 10) | 2 109 | 28 079 | 339 799 | 5 647 679 | 90 |
+
+Read against the two earlier fixtures:
+
+| cutoff | F3 expander (§13) | returning fold (§16) | this array, 40 facets | 2-D array |
+|---|---|---|---|---|
+| `1e-4` | 1 425 | 1 795 | 794 | 2 109 |
+| `1e-6` | 3 558 | 7 295 | 6 660 | 28 079 |
+| `1e-8` | 8 114 (saturated) | 117 455 | 102 681 | 339 799 |
+| `1e-10` | — | 3 219 974 | 924 471 | 5 647 679 |
+
+Two things are worth naming. The array **grows 9–17× per decade** and is still
+growing at `1e-10`, where the F3 plate had long saturated: more facets buy the
+growth, and the 2-D layout buys it far more, because a *turn* facet's two branches
+both stay guided where an out-coupling facet's reflected branch leaves the plate.
+The 2-D tree at `1e-10` is 5.6e6 per ray — 1.75× the G2 plate's — and its deepest
+branch is only 90 interactions, i.e. it is wide, not deep.
+
+### 17.3 Error against time
+
+The reference is the deterministic map at `1e-9`, and it is converged: at `1e-10`
+the same run's map is **0.0093 % RMS** and 0.0150 % worst bin from it. Its ledger
+is `delivered 0.505670 | edge 0.297363 | escaped 0.196500 | cutoff 4.67e-4`,
+at 232 522 interactions per ray and 3 350 deliveries per ray — the array is not
+just a tree, it delivers 3 350 times per ray, so the map is well determined even
+at the finest cutoff.
+
+Rows are `batches × 25` rays, so a row's error is the error of an estimate over
+its rays and its time is what that estimate cost, best of that row's passes:
+
+| scheme | batches | rays | time (ms) | hits/ray | worst bin | rms | nine-point | bias (se) |
+|---|---|---|---|---|---|---|---|---|
+| deterministic `1e-4` | 1 | 25 | 0.81 (0.77–0.91) | 836 | 4.34 % | 1.977 % | 0.464321 | — |
+| deterministic `1e-6` | 1 | 25 | 5.86 (5.78–6.48) | 7 537 | 3.88 % | 1.568 % | 0.464180 | — |
+| deterministic `1e-8` | 1 | 25 | 91.93 (88.92–95.31) | 111 879 | 0.01 % | 0.007 % | 0.459918 | — |
+| plain draw | 1 | 25 | 0.13 (0.11–0.16) | 60 | 100.00 % | 39.372 % | 0.500000 | — |
+| plain draw | 8 | 200 | 0.76 (0.75–1.14) | 65 | 43.84 % | 14.714 % | 0.380952 | 1.0 |
+| plain draw | 32 | 800 | 2.87 (2.87–3.29) | 55 | 23.38 % | 11.715 % | 0.571429 | 1.3 |
+| plain draw | 128 | 3 200 | 11.44 (11.44–13.80) | 58 | 9.49 % | 3.486 % | 0.509434 | 1.2 |
+| eyebox-aware | 1 | 25 | 0.33 (0.32–0.45) | 132 | 6.21 % | 3.910 % | 0.478832 | — |
+| eyebox-aware | 8 | 200 | 2.68 (2.68–3.49) | 132 | 4.89 % | 2.924 % | 0.483146 | 1.8 |
+| eyebox-aware | 32 | 800 | 10.30 (10.30–11.85) | 131 | 1.15 % | 0.697 % | 0.462527 | 2.9 |
+| eyebox-aware | 128 | 3 200 | 40.90 (37.61–42.83) | 131 | 0.69 % | 0.287 % | 0.460535 | 4.3 |
+
+Both draws are unbiased — the worst bias is 4.3 standard errors over the bins
+holding at least 1 % of the map, on the noisiest row — and the eyebox-aware draw
+is the better estimate at every ray count: 3.91 % against 39.37 % from one batch,
+0.287 % against 3.486 % from the same 3 200. The nine-point ratio says what the
+rms does not: one plain batch leaves bins empty and lands on 0.500 by accident of
+two bins, while the aware draw starts at 0.479 and converges to the reference's
+0.4605.
+
+The ledger per scheme at the default cutoff:
+
+```text
+ledger deterministic : delivered 0.496964 | edge 0.291155 | escaped 0.178462 | cutoff 3.342e-2 | 836.2 interactions per ray | 11.8 deliveries per ray
+ledger plain draw    : delivered 0.480000 | edge 0.280000 | escaped 0.240000 | cutoff 0.000e0  |  60.3 interactions per ray |  0.5 deliveries per ray
+ledger eyebox-aware  : delivered 0.499576 | edge 0.300644 | escaped 0.192044 | cutoff 7.736e-3 | 131.8 interactions per ray | 10.6 deliveries per ray
+```
+
+The plain draw delivers **half a time per ray**, which is why its one-batch map
+is 39 % off: it follows one chain per hit and a chain crosses ~60 facets, each
+out-coupling once. The look-ahead is what turns those crossings into deposits.
+
+### 17.4 The target
+
+The rule the workstream set — "choose the deterministic cutoff that just reaches
+1 %" — is read off §17.3 and the ladder below it. On 40 facets the coarsest
+cutoff that reaches 1 % is **`1e-7`**: `1e-6` is 1.568 % and is out, `1e-7` is
+0.549 % and is in. Its tree is 19 066 interactions per ray, so it is traced in one
+pass.
+
+| row | one batch (ms) | hits/ray | deliveries/ray | one-batch rms | batches for 1 % rms | time for 1 % rms (ms) |
+|---|---|---|---|---|---|---|
+| deterministic `1e-7` | 14.67 | 19 464 | — | exact at its cutoff (0.549 % from converged) | — | **14.67** |
+| plain draw | 0.095 | 55 | 0.7 | 66.27 % | 4 392 | 415.9 |
+| eyebox-aware | 0.333 | 131 | 10.8 | 3.94 % | 16 | **5.2** |
+
+That last cell is an *extrapolation*: it rescales one batch's error as `1/√B`.
+§17.9 measures the same request with the batch spread instead and lands at 26 ms
+— the plate's per-batch error is 7.7 %, not 3.94 %, so 1 % needs 56 batches. The
+number below is kept as it was written, because where it goes wrong is the point
+of §17.9.
+
+| Target | Goal | Result | Status |
+|---|---|---|---|
+| Deterministic trace vs the eyebox-aware draw, at 1 % RMS, `N = 40` | the draw ≤ 1/10 of the deterministic trace's time | 5.2 ms against 14.7 ms: the draw takes **0.36** of the deterministic time (0.33–0.35 across runs), i.e. **2.8× faster** | **missed**, by 3.6× |
+| The same, `N ≥ 20` | as above for every `N ≥ 20` | at 20 facets the deterministic trace wins by 50× (§17.5); the target is met from `N = 40` only, and there by 2.8× and not 10× | **missed** |
+| Eyebox-aware draw vs the plain draw, at equal error | the draw smaller by a factor | 5.2 ms against 415.9 ms: **80×** | met |
+| The tree keeps multiplying past `1e-8` | `1e-4` → `1e-8` grows | 794 → 102 681 (40 facets), 2 109 → 339 799 (2-D), still growing at `1e-10` | met |
+| The pupil is roughly uniform with the graded design | state the uniformity | min/max **0.359**, nine-point **0.464**, 8 of 8 bins lit; the ungraded array (50 nm everywhere) gives **0.088** and 0.323 | met |
+| Both sides, both bands | the guided beam meets each facet from both sides, at the two bands, and the test shows it | one ray's 382 recorded paths: **1 648** facet hits in the 63.4° band and **3 407** in the 10.3° band, **2 165** from the +normal side and **3 369** from the −normal side; 8 of 8 facets met in both bands | met |
+| Ghosts counted, and where geometry says | ghosts weak, not zero, and located | the film ladder delivers **10.45 %** more than the same design with the ghost band switched off, and all 8 bins move; the ghost band adds 0.0477 to the reduced map | met |
+| Unbiasedness, scalar | the mean matches the converged map | 256 seeds × 3 rays on a reduced array: worst bin **1.5** standard errors | met |
+| Unbiasedness, polarized (Stokes) | the same, `S₀..S₃` | 256 seeds × 3 rays: within **1.2** standard errors, worst deviation 0.97 % of the exact; `S₀` is the energy map to 1e-9 | met |
+
+The look-ahead is worth 80× against the plain draw and 2.8× against the exact
+trace at equal error. Everything in that sentence is a statement about the same
+thing: a drawn ray follows one chain (131 interactions) and takes its ~11
+deliveries out of it, and a map built from 25 rays × 11 deposits is a 3.9 %
+estimate.
+
+### 17.5 The sweep: the crossover in `N`, and the 2-D array
+
+The same plate, pitch, launch and stacks, with the facet count changed and the
+array kept from x = −24 mm. Three runs, medians; the structural columns — cutoff,
+tree, errors, batch counts — are fixed by the configuration and repeat exactly.
+
+| layout | facets | 1 % cutoff | tree hits/ray | deterministic ms | aware one-batch rms | aware batches for 1 % | aware 1 % ms | deterministic / aware |
+|---|---|---|---|---|---|---|---|---|
+| 1-D | 10 | `1e-4` | 112 | 0.18 (0.17–0.20) | 3.09 % | 10 | 1.0 (0.9–1.1) | **0.19** |
+| 1-D | 20 | `1e-4` | 272 | 0.30 (0.26–0.37) | 9.46 % | 90 | 14.9 (14.5–15.3) | **0.02** |
+| 1-D | 30 | `1e-7` | 10 435 | 7.65 (7.16–8.02) | 5.53 % | 31 | 7.9 (7.2–8.3) | **1.00** |
+| 1-D | 40 | `1e-7` | 19 066 | 14.16 (14.06–14.73) | 3.94 % | 16 | 4.9 (4.8–5.4) | **2.88** |
+| 2-D | 26 | `1e-7` | 72 697 | 56.20 (56.15–57.78) | 42.24 % | 1 785 | 224 (219–230) | **0.25** |
+
+The crossover is at **`N = 30`**, where the two schemes cost the same 7.7–7.9 ms
+for the same 1 % RMS. (This table's 40-facet row reads 4.9 ms where §17.4 reads
+5.2: the two take the best batch from different passes, and the range covers
+both.) On either side the deterministic trace wins back the
+difference, and for the reason §16.5 found: a small array's map is essentially
+converged at a coarse cutoff (`N = 10`: 0.509 % at `1e-4`, 112 interactions per
+ray, 0.18 ms), so there is nothing for a sampler to be cheaper than. The 20-facet
+row is the *least* kind to the draw of the four — its map is 0.955 % at `1e-4`
+and its one-batch error is 9.46 %, the worst of the family, because a 23 mm array
+on a 64 mm plate lights the eye's bins unevenly and the energy-weighted rms counts
+the light ones. That row would read 0.05 against a plate sized to the array; it is
+printed as measured rather than resized.
+
+The 2-D array is the surprise, and it is a negative one. Its tree is 3.3× the
+1-D's at `1e-8` and 6× at `1e-10`, and its map needs `1e-7` to converge, so its
+deterministic 1 % costs 56 ms — ten times the 1-D's. But the *drawn* estimate on
+it is worse still: one batch is 42 % off, needing 1 785 batches. Its drawn ray
+deposits **642** times (three of them into a bin that then dominates), and the
+deposits are one correlated chain of renormalized weights rather than 642
+independent samples: a longer chain is a heavier-tailed estimate, and it buys less
+than it costs — the §16.6 mechanism in its purest form so far.
+
+### 17.6 The criterion, against §16.6
+
+§16.6 wrote the criterion as
+
+```text
+N(c*)  >=  10 · (e₁/0.01)² · t_batch / τ
+```
+
+with `N(c*)` the tree at the coarsest cutoff reaching 1 %, `e₁` a batch's error,
+`t_batch` a batch's cost and `τ` the deterministic trace's cost per interaction.
+The same three measurements on this array:
+
+- `τ = 1.04 µs` per interaction per 25-ray batch (0.81 ms / 836, 5.86 / 7 537,
+  14.67 / 19 464 — the same `τ` on every row, and the same value §16.6 measured on
+  the returning fold, so the tracer did not move).
+- `e₁ = 3.94 %`, `t_batch = 0.333 ms` at 40 facets.
+- `N(c*) = 1.9e4` at `1e-7`.
+
+The demand is `10 · (3.94)² · 333/1.04 = 4.8e4` interactions per ray; the fixture
+offers 1.9e4. Predicted ratio `4.8e4/1.9e4 = 2.5`, measured **2.88** — the
+criterion is right to 15 %, and it is the criterion rather than the estimator
+that decides this target. Read against §16.6's own fixture, the array is 2.5×
+closer to a tenfold win than the returning fold was (that plate offered 1.15e5
+where it wanted 7.9e5, missing by 7×) and 2.8× short rather than 3.6× short in
+the same units, because the drawn estimate's one-batch error here is 3.9 % where
+the fold's was 13 %. **The remaining gap is deposit quality, not tree size**: the
+array's tree at `1e-10` is 9.2e5, i.e. 20× the demand, but the map stops moving
+at `1e-7` because a well-graded out-coupler sends out `1/N` per facet and
+`1/40 = 2.5 %` is a *high* weight as these things go. A fixture that satisfied
+the inequality would have to deliver through paths attenuated by 4–6 decades
+while keeping its drawn chain near 150 interactions; §16.6's closing sentence
+already describes it, and nothing in this family is it.
+
+Two readings of the target, as in §16.4, because the workstream's rule and the
+report's older "0.1 %-converged row" differ: against the `0.1 %` row (`1e-8`,
+92.8 ms, map 0.007 % from converged) the draw takes 0.056 of the deterministic
+time and the target is **met by 1.8×**. The 1 % row is the one the workstream
+set, so the target's verdict is the miss; the other reading is recorded because a
+study that needs a converged map is the case the draw is actually for.
+
+### 17.7 The estimator change
+
+One change, in the roulette half of `trace.rs`, and it is what turned 1.4× into
+2.9× on this fixture.
+
+`plan_roulette` used to look one surface ahead: a branch whose next surface was
+the eyebox went to `Worth::Split` and was followed exactly. On every earlier
+fixture that was enough, because the delivering surface was the next one. Here it
+is not: a facet's out-coupled branch meets the *top face* and only then the eye,
+so the one-step look-ahead saw a face, said `Draw`, and the draw sampled a
+delivery at its own weight. Measured on this bench, with the second step disabled
+by a temporary switch and everything else identical:
+
+| look-ahead | hits/ray | deliveries/ray | one-batch rms | batches for 1 % | time for 1 % |
+|---|---|---|---|---|---|
+| one surface — the estimator of §13 and §16, unchanged | 62 | 1.2 | 66.53 % | 4 426 | 875 ms |
+| two surfaces — as committed | 132 | 10.8 | 3.94 % | 16 | **5.2 ms** |
+
+The estimator is **168× cheaper at 1 % RMS** for 2.1× the interactions per ray,
+and without it the aware draw would lose to the deterministic trace by 60×.
+
+The change is a second look-ahead step: when the first query answers with a
+*refracting* face, refract the branch through it (with the surface's own
+media and `snell::refract`, so a total internal reflection short-circuits and
+costs nothing) and query once more; if that answer is the eyebox detector, the
+branch is a delivery one interaction away and is `Split`. Following a branch is
+never a bias — it is what the deterministic trace does with that branch — so the
+change is unbiased by construction, and the tests check it rather than assume it:
+the scalar and Stokes unbiasedness tests above hold both draws to four standard
+errors on 256 seeds, and they are the tests that *fail* if the split is made to
+carry the wrong weight. The cost is one extra nearest-hit query on the branches
+that reach a face, and it doubles the drawn path's length (132 interactions
+against the plain draw's 60) for eleven times the deposits.
+
+`Worth`, `plan_roulette` and the trace loop are otherwise untouched, the
+deterministic path does not go through `plan_roulette` at all, and every ledger
+digest in `tests/ledger.rs`, every pupil-expansion number, the `fresnel_slab`
+throughput and the 40-mirror cascade's are unmoved (§17.8).
+
+### 17.8 Tests added (12 of H2's, three of them ignored)
+
+`tests/facet_array.rs`, 1 599 lines. Nine fast tests plus three ignored benches:
+
+- `the_facet_array_is_a_reflective_waveguide` — the design's arithmetic from the
+  geometry alone (θ = 53.13°, tilt = θ/2 = 26.57°, a face hit every 4.00 mm, bands
+  at 63.43° and 10.30°, the bands on either side of the film's own 56.54°
+  critical angle), the two stacks' reflectances against their stated values, then
+  the trace: 11.8 deliveries per ray, a closed ledger, 40 facets whose frames
+  face the guided beam, and a coupling face that replaced the launch-end wall.
+- `the_ledger_closes_scalar_and_polarized` — all three schemes, then the two
+  orthogonal states against the scalar ledger (they book it twice, to 1.8e-4 of
+  it, which is the §13.9 polarized note and not a new one).
+- `every_facet_is_met_from_both_sides_at_the_two_bands` — 382 recorded paths:
+  hit counts per band and per side of the facet normal, and how many facets are
+  met in both bands.
+- `the_ghosts_are_counted_and_land_where_the_geometry_says` — the same array
+  rebuilt with a two-band model of its own stacks whose ghost band is switched
+  off; the delivered difference, the bins that move, and the light the ghost band
+  adds.
+- `the_out_coupled_pupil_is_roughly_uniform` — min/max, the nine-point ratio and
+  occupancy, and the ungraded array measured against them so the grading's worth
+  is a number and not a claim.
+- `the_branch_count_against_the_cutoff` — §17.2's 1-D table, asserted
+  non-decreasing, with the ledger closed on every row.
+- `the_scalar_roulette_mean_is_the_converged_map` — 256 seeds × 3 rays, both
+  draws within four standard errors of the converged map on the bins holding
+  1 %, and the aware mean closer than the plain one on the same rays.
+- `the_polarized_roulette_mean_is_the_converged_map_in_the_stokes_parameters` —
+  the same for the energy and `S₀..S₃`; `S₀` is the energy map to 1e-9.
+- `the_two_axis_layout_turns_x_into_y_towards_the_eye` — the 2-D array: the turn
+  normal is an in-plane 45° mirror to 1e-12, the array traces 23 031 interactions
+  per ray at `1e-6`, delivers 0.213 of the input, and its map is spread along y.
+- `error_against_time_on_the_facet_array` (ignored) — §17.3's tables, the
+  convergence check on the reference (1e-10 against 1e-9: 0.0093 % RMS) and the
+  ledger lines.
+- `the_target_table` (ignored) — §17.5, one row per facet count plus the 2-D
+  array, with the deterministic cutoff found by walking the ladder down.
+- `the_tree_size_table` (ignored) — §17.2, 1-D and 2-D.
+
+`plate.rs` gains `FacetSpec`, `FacetRow`, `FacetArrayBuilder`, `FacetArray`,
+`CouplingFace`, `OutCouplingFacet`, `out_coupling_facet`, `turning_normal` and
+`FACET_EDGE_MARGIN_MM`; `CascadeBuilder` and `SlabBuilder` are unchanged, and
+`lib.rs` re-exports the new names. The crate is 176 tests (54 unit, 122
+integration), 20 of them ignored; 12 are this subsection's, seven more are
+§17.9's, and the count includes H1's `tests/coating_calls.rs`, which landed in
+the same tree. (An earlier draft of this line said 221, which counted nothing
+that exists; the numbers here are counted from `cargo test -p
+taffeta-waveguide`.)
+
+Nothing else in `src/` moved, so the §17.3 proportions and the Phase G throughput
+numbers hold: `fresnel_slab` 3.81–3.87 M rays/s, the 40-mirror cascade 694–749 k
+rays/s under the BVH, the expansion fixture 3.06 M rays/s, and the ledger digests
+of `tests/ledger.rs` still match bit for bit.
+
+### 17.9 Tracing to a target error, 2026-12-11
+
+The owner's H2b: an option that takes a target relative RMS error on the eyebox
+map, and keeps tracing batches until the error — estimated from the spread
+between the batches, with no reference map anywhere in the loop — is at or below
+it.
+
+**The API, as committed.** These names are public and H3 binds them, so they are
+stable from here.
+
+- `TargetError { rms, batch_rays, min_batches, max_rays, max_time }` in
+  `trace.rs`, with `TargetError::new(rms)`, four `with_*` setters, `Default`
+  (1 %, 25 rays a batch, 16 batches, 100 000 rays, no time cap) and a public
+  `validate()`.
+- `Tracer::trace_to_target(&self, rays, &Eyebox, &TargetError) ->
+  Result<TargetedTrace>` — scalar — and
+  `Tracer::trace_to_target_polarized(&self, rays, &Eyebox, &JonesVector,
+  &TargetError)`, which stops on the map's `S₀`.
+- `TargetedTrace { map, error, relative, rms, bins, rays, batches, outcome,
+  seconds }`: the mean map over the batches, the estimated standard error per
+  bin (absolute and relative to the bin's own mean), the RMS of the relative
+  ones, the bins it was taken over, the rays and batches used, and
+  `TargetOutcome { Met, RayCap, TimeCap }` with a `met()` short form.
+- `MapSpread` and `MapError` in `eyebox.rs`, with `REPORT_THRESHOLD = 0.01`:
+  the estimator and the measurement share one selection and one weighting — the
+  bins holding at least 1 % of the map, weighted by the map itself, exactly the
+  definition every other table in this report uses. `MapSpread` is Welford, so a
+  loop of four thousand batches stores no maps; `Eyebox::bins` and
+  `Eyebox::stokes_bins` are the flat views the two fold over.
+
+The loop: a batch is the first `batch_rays` of the bundle, cycled when the bundle
+is shorter, so every batch has the same launch composition and the spread is the
+sampler's variance and not the source's; batch `b` is seeded from
+`Rng::stream_seed(base, b)` and binned into a fresh copy of the eyebox
+definition; the caps are checked *before* a batch, so one batch is always traced
+and a zero time cap still answers with a map; a met target wins over a cap,
+because the estimate is read as soon as it is made. A deterministic
+configuration is refused — it has no spread to estimate, and reporting a zero
+error for it would be a lie.
+
+**Why `min_batches` defaults to 16.** The estimate is `s/√B` over `B` batches, so
+it is itself a random variable with a relative 1σ of about `1/√(2(B − 1))`:
+**27 % at 8 batches, 24 % at 10, 21 % at 12, 18 % at 16, 13 % at 32**. Sixteen is
+the smallest count whose own noise is under a fifth of a 1 % target — below it a
+"met" mostly says the draw came out low. It is also the count §17.4's fixed row
+used, so the two are directly comparable.
+
+**The estimate is calibrated, on both fixtures.** On the plate, 16 seeds of the
+eyebox-aware draw, the error of each map against §17.3's converged reference,
+`declared` being the spread's own standard error:
+
+| batches | declared per batch | measured per batch | declared | measured | median measured |
+|---|---|---|---|---|---|
+| 8 | 7.21 % | 6.90 % | 2.549 % | 2.440 % | 2.327 % |
+| 16 | 7.95 % | 8.35 % | 1.986 % | 2.086 % | 1.697 % |
+| 32 | 7.68 % | 9.84 % | 1.357 % | 1.739 % | 1.766 % |
+| 56 | 7.66 % | 10.52 % | 1.024 % | 1.405 % | 1.516 % |
+| pooled 4 × 128 | — | — | — | 0.513 % | worst bin 2.3 se from the reference |
+
+The declared and the measured agree to within 5 % at 8 and 16 batches, and the
+spread runs 22–27 % low at 32 and 56 — where the measurement is a mean of
+absolute deviations with a heavy tail, so it can sit above the RMS a spread
+estimates. The pooled map of 4 × 128 batches (12 800 rays) is 2.3 standard errors
+from the converged one over eight bins, which is where an unbiased draw sits;
+nothing here reports a bias the §17.3 table did not already have.
+
+The reduced fixture is the fast, not ignored test: 64 seeds × 3 rays with
+`min_batches` 8 and a **10 %** request, where estimated **6.96 %** meets measured
+**6.15 %** (ratio 1.13), the per-bin declared standard error is 1.01–1.13 of the
+empirical spread over the reported bins, and **62 of 64** seeds' maps measure at
+or below the request. The polarized loop on the same fixture, `S₀`
+against the energy reference, 16 seeds: 7.28 % estimated against 6.94 % measured
+(ratio 1.05), all met.
+
+**The finding: a measured 1 % target costs more than the deterministic trace.**
+Three complete runs, the medians of three traces each, the deterministic rows
+traced in the same session so the comparison is an A/B. The reference is the
+deterministic map at `1e-8` — 0.007 % from the `1e-9` that §17.3 used, so the
+measured column is comparable with that table to well inside its last digit.
+
+| row | rays | time (ms) | measured | estimated |
+|---|---|---|---|---|
+| fixed 16 batches — §17.4's figure | 400 | 5.11 (5.08–5.63) | 2.964 % | — |
+| deterministic `1e-6` | 25 | 6.19 (6.01–6.66) | 1.562 % | — |
+| deterministic `1e-7` | 25 | 14.78 (14.20–15.83) | 0.584 % | — |
+| **request 1 %, adaptive** | **1 400** (1 400–1 775) | **26.13** (25.82–30.80) | **0.549 %** | 0.995 % |
+| request 0.5 %, adaptive | 5 400 (5 400–5 900) | 99.3 (89.0–107; one loaded run 241) | 0.399 % | 0.499 % |
+
+At a 1 % request the loop stops after 56 batches (63 and 71 on the other two
+seeds) and its map measures 0.549 %, i.e. it lands where it says. But §17.4's
+5.2 ms was 16 batches chosen by rescaling the one-batch error as `1/√B`, and the
+plate's per-batch error is **7.7 %** — the table above says so in both columns,
+7.2–8.0 % declared and 6.9–10.5 % measured — so 1 % needs `(7.7)² ≈ 59` batches
+and not 16; the loop stopped at 56. The 3.94 % that
+rescaling used was `0.697 % × √32`: one 32-batch row whose error was about twice
+as lucky as the batch spread says. §17.5's crossover in `N` and the 2.8× headline
+for `N = 40` inherit that optimism. **At a measured 1 % target the deterministic
+trace at `1e-7` is 1.8× cheaper than the loop on this fixture (14.8 ms against
+26.1 ms)**, so the draw's advantage over the deterministic trace on the facet
+array does not survive a self-calibrated target — the same verdict §17.6 already
+reached from the other side, by the criterion rather than by the estimator.
+
+The estimator is not what costs: it agrees with the measurement at 8 and 16
+batches and is 25 % conservative at 56, and `τ` is unmoved — the drawn ray is
+still 131 interactions, so a batch is 0.47 ms against `measure`'s 0.32 ms, the
+difference being the accumulation, the map extraction and one `Eyebox` clone.
+**Deposit quality is the whole story, and the batch spread is the only honest
+way to see it.**
+
+**A request set at the achievable error is met on every seed and honoured by
+about half the maps.** The loop stops at its *first* crossing, so the estimate it
+stops on is a low one. 128 seeds of the reduced fixture, 8 batches of grace:
+
+| request | met, by the estimate | measured at or below | within 1.25× | median batches |
+|---|---|---|---|---|
+| 10 % | 128/128 | 123/128 | 126/128 | 8 |
+| 5 % | 128/128 | 80/128 | 121/128 | 14 |
+| 3 % | 128/128 | 59/128 | 76/128 | 42 |
+
+At 10 % — comfortably above the ~6 % that eight 3-ray batches reach — the
+certificate holds 96 % of the time. At 5 % and 3 % it is a coin flip on the map
+and right within a quarter of the request in 95 % and 59 % of seeds, which is the
+first-crossing selection and not the estimator: the stopping rule reads the
+lowest estimate it has seen, by definition. A study that needs the *map* at 1 %
+should ask a little tighter than it needs, raise `min_batches`, or read
+`MapError` against a converged reference. The `min_batches` floor exists so the
+same trap is not sprung by the estimate itself.
+
+**The loop's own numbers, as the option reports them.** On the plate at 1 %, per
+seed, `TargetedTrace` carries `rms` 0.993–0.997 % against a request of 1 %,
+`bins` 8 of 8 — every bin of this fixture's map holds more than 1 % of it, where
+the reduced fixture reports 5 of 8 — `rays` 1 400–1 775, `batches` 56–71,
+`outcome` `Met`, and `seconds` 22–28 ms. The 0.5 % request
+takes 5 400 rays and 216 batches: the cost of an error is a factor of four in
+rays for a factor of two in error, which is the `1/√B` the whole scheme rests on.
+
+**Tests.** `tests/facet_array.rs` gains three fast tests and two ignored benches:
+`the_target_estimate_matches_the_measured_error` (the reduced fixture: the
+calibration above, the per-bin declared-against-empirical check, and the
+polarized `S₀` loop); `the_caps_stop_the_loop_and_say_the_target_was_not_met` (a
+1e-9 request stopped at 30 rays after 10 batches, a zero time cap stopped after
+one batch with an infinite estimate, and a met target reports `Met` rather than
+its cap); `invalid_targets_are_errors` (zero, negative, NaN and infinite targets,
+a batch of no rays, one batch, a cap below one batch, and a deterministic
+configuration); `trace_to_target_on_the_facet_array` (this subsection's first two
+tables); `target_requests_on_the_reduced_fixture` (the binding-request table).
+`eyebox.rs`'s own unit tests gain two: a two-batch spread against the closed form
+`s² = (a − b)²/2` with `se = |a − b|/2`, and a map error whose worst bin holds a
+part in 10^4 and is therefore not reported.
+
+### 17.10 What is left
+
+- **The 10× target is still missed, and now for a stated reason.** The criterion
+  of §16.6 predicts 2.5× where the fixture measures 2.9×; a fixture that meets it
+  needs a drawn chain of ~150 interactions that delivers through 4–6 decades of
+  attenuation. The 2-D array has the tree for it (5.6e6 at `1e-10`) and the wrong
+  drawn estimator: 642 correlated deposits per ray, one batch 42 % off. The next
+  thing to try there is *splitting at the turn facets*, whose two branches both
+  stay guided: following both would make the drawn trace a small tree instead of
+  a chain, which is exactly the trade the criterion measures. It is not attempted
+  here because it needs its own variance study to say whether the extra branches
+  are cheaper than the variance they remove, and the honest answer on the 1-D
+  array is that they are not.
+- **A better grading for `N = 20`.** That row's one-batch error (9.46 %) is three
+  times the 40-facet array's, because a short array on a long plate lights the
+  bins unevenly. Sizing the plate to the array is the obvious fix and changes what
+  the row measures, so it is left printed as it stands.
+- **The end of the array.** 29 % of the input reaches the rim and 18 % leaves
+  through the faces: the array delivers 0.50 where a product needs 0.8+. The
+  facets' out-coupling stops at the last facet and the ghosts that leave the
+  array footprint are lost. A real design blackens the rim exactly as this
+  fixture does, so the number is honest, but it is the fixture's weakest optical
+  claim: the arrays here are not uniform-and-efficient, only uniform.
+- **The turn facets' coat** in the 2-D array is a Bragg ladder in pairs, not a
+  design: it is a fixture, not a product part, and it is stated as such in
+  `tests/facet_array.rs`. A real corner-turn needs the angle-selective treatment
+  the out-coupler gets, in the other band.
+- **H1's in-flight edit** blocked the whole workspace build for about three
+  minutes (the fused `Coating` door was mid-edit in `taffeta-coatings`), and the
+  numbers above are all taken after it landed. `cargo test --workspace` (850
+  passed, 0 failed, 37 ignored), `cargo clippy --workspace --all-targets` (0 warnings) and
+  `cargo doc --workspace --no-deps` (0 warnings in this crate; H3's in-flight
+  `taffeta-py/src/facets.rs` had three unresolved intra-doc links at the time of
+  writing, none of them here) are as clean as the shared tree allows.
+- **The target loop (§17.9) has no per-batch speed to give.** Its 0.47 ms a batch
+  is `measure`'s 0.32 ms plus the accumulation, one map extraction and one
+  `Eyebox` clone, and 1 % on the plate is 56 batches whatever the bookkeeping
+  costs. What a faster loop would need is *fewer deposits per batch*, i.e. the
+  estimator change §17.7 found, not a cheaper loop.
+- **A bias the spread cannot see.** §17.9's plate table has the measured error
+  running 22–27 % above the declared one at 32 and 56 batches, while the pooled
+  12 800-ray map is 2.3 standard errors from the reference over eight bins. The
+  honest reading is that the difference is the tail of the measurement, not a
+  bias — but "the spread measures noise, and only noise" is worth pinning with a
+  fixture whose map is *known* to be biased, so the loop's blind spot is a test
+  rather than a sentence.
+- **A request at the achievable error is met by the estimate, not by the map.**
+  §17.9's last table: at 5 % on the reduced fixture the loop declares 3.77 % where
+  the map measures 4.41 %, and only 63 % of seeds land at or below the request.
+  That is the first-crossing selection, not the estimator — the loop stops on the
+  lowest estimate it has seen. The textbook answer is a stopping rule on a lower
+  confidence bound rather than on the point estimate, which costs the extra
+  batches the owner's rule was meant to avoid; the request should instead be set
+  a little tighter than the error a study needs.

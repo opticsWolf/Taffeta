@@ -1940,3 +1940,227 @@ The workspace is green: `cargo test --workspace` 827 passing, 0 failed,
 re-export) and the new test file; `taffeta-waveguide`'s `src/path.rs` (one field),
 `src/trace.rs` (three writes of it) and the new test file; `taffeta`'s new test
 file; and this section plus §15 of the waveguide report. Nothing was committed.
+
+## 14. Phase H (H1): one coating answer per hit, 2026-12-11
+
+A coated hit asked its coating twice: once in the interaction, for the powers that
+make the branch weights, and once in `branch_amplitudes`, for the field — and the
+second one *per branch*, so a splitting face paid it twice over. Phase G's review
+priced that at "15 of the 22 ns in `branch_amplitudes`". This wave gives the trait
+one fused door, has the interaction answer through it and carry the amplitudes on
+the branch, and leaves every digest where it was.
+
+### 14.1 The door
+
+`taffeta_core::coating`:
+
+```rust
+fn answer(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool,
+          amplitudes: &mut Option<Amplitudes>) -> Power;      // default: response + amplitudes
+```
+
+The powers are the return value; the amplitudes are written into the caller's slot
+when the coating has them to give. That shape is the wave's one hard-won decision:
+
+- **A returned struct is too big to survive a trait object.** The obvious door is
+  `-> CoatingAnswer { power, amplitudes }`, which is what the plan sketched. It is
+  120 bytes, and through a `dyn Coating` that is a memory return plus a copy at
+  every call site — 11 ns more than `response` alone, measured. The first
+  implementation did exactly that and made the scalar path 11 ns/hit slower while
+  making the polarized one no faster: `CoatingAnswer` was dropped again and the
+  amplitudes became a slot.
+- **The default asks the two older doors**, so a coating written against
+  `response`/`amplitudes` answers with the numbers each would have given, at the
+  cost it always had. A coating whose amplitudes come out of the same evaluation
+  overrides it. Three do:
+
+| Coating | One evaluation is | Before (two calls) | After |
+|---|---|---|---|
+| `FresnelCoating` | one `fresnel::amplitudes_and_power` | 30.7 ns | **19.8 ns** |
+| `NavetteCoating` | one `sample` — a hash lookup, or a 4.8 µs solve | lookup + lookup, or solve + solve | one of either |
+| `CoatingLut` | one `cell()` then `power_at` **and** `complex_at` | two cell searches | one |
+
+`the_shape_of_a_coating_door` measures the bare interface both ways in one run
+(1e6 calls, `dyn`, interleaved by construction): `response` 17.7, `amplitudes` 20.3,
+**`response` then `amplitudes` 30.7**, **`answer` 19.8** — 10.9 ns per coated hit.
+
+The LUT is the one that does not get the powers for free: the table blends `R` and
+the absorptance as real channels and the amplitudes as complex ones, and the two
+interpolations do not agree to the bit (`jones`' documentation says so). So the
+fused door keeps *both* — bit-identical powers from `power_at`, bit-identical
+amplitudes from `complex_at` — and saves the second cell search, not the
+arithmetic. Nothing was re-pinned for it.
+
+### 14.2 How the interaction knows, and what a hit asks now
+
+Whether the amplitudes are wanted is a property of the **trace**, not of the hit,
+and an `Interaction` only ever sees one hit. Two ways to tell it were considered
+and one was taken:
+
+- **A field on `Context`.** Rejected: the context is rebuilt for every hit, and
+  every wrapper in the workspace (`Coated`, the waveguide's `Regional`, the
+  grating wrappers) would have to forward one more field for the trace's wish to
+  arrive. A wrapper that forgot would silently cost a second evaluation.
+- **A thread-scoped request.** Taken: `coating::want_amplitudes()` opens a scope
+  for the trace, `coating::amplitudes_wanted()` is what an interaction reads, and
+  the guard restores what it found (nested traces work). It is a *cost* request
+  and never a correctness one — outside the scope the coating is asked for its
+  powers and the polarization trace asks for the field by the older door, which is
+  exactly what happened before this wave. Both polarized tracers open it:
+  `taffeta_seq::trace_polarized` and the waveguide's `trace_polarized_with` (per
+  thread, so a rayon batch sets it on each worker).
+
+**Superseded in the Phase H review (H1b, 2026-12-11): the request is now a field on
+`Context`.** The objection above does not hold: every wrapper in the workspace
+builds its inner context by struct update (`Context { coating, ..*ctx }`), so a
+new field is forwarded with no code, and a wrapper cannot drop it. The thread-local
+had the opposite failure: a trace that hands work to a thread that did not open the
+scope silently pays the second evaluation.
+
+- `interaction::Answer { Powers, PowersAndAmplitudes }` is the field, and it
+  defaults to `Powers`.
+- `Context::new(..)` builds a powers-only context, and `.with_amplitudes()` asks
+  for both.
+- Each tracer chooses once: the two polarized tracers build every context with
+  `.with_amplitudes()`, and the scalar ones with `Context::new`.
+- The interaction and `branch_amplitudes` read `ctx.wants_amplitudes()`.
+- `want_amplitudes`, `AmplitudesWanted` and `amplitudes_wanted` are removed.
+
+Verification:
+- the counting tests are unchanged and pass: one coating evaluation per hit, in
+  both tracers, polarized and scalar;
+- every digest is unchanged;
+- 849 tests pass. The one fewer than H1's count is the removed scope's doctest.
+
+Calls per coated hit, by mode and coating:
+
+| Hit | Before | After |
+|---|---|---|
+| bare interface, scalar | 1 `fresnel::amplitudes_and_power` | 1 (unchanged) |
+| bare interface, polarized | 1 in the interaction + 1 per branch | **1** |
+| coating, scalar | 1 `response` | **1 `response`** (unchanged: the door is not asked) |
+| coating, polarized | 1 `response` + 1 `amplitudes` per branch | **1 `answer`** |
+| coating, TIR, scalar | 0 (a TIR needs no powers) | 0 (unchanged) |
+| coating, TIR, polarized | 1 `amplitudes` + 1 `response` | **1 `answer`** |
+| diffraction order, either | 0 | 0 (unchanged: a branch with no interface) |
+
+`branch_amplitudes` reads the pair the branch carries and asks the coating nothing.
+It still knows the difference between *the coating had no amplitudes* (clause 2 of
+its rule: `√weight`) and *nobody asked*: inside the scope an answer that carries no
+pair is the coating's own `None`; outside it, the door is asked, which is the old
+behaviour and what a test that builds its own `Context` gets. No `bool` had to be
+added to `InterfaceAnswer`, so `Branch` is the size it was.
+
+### 14.3 The numbers
+
+Release, one machine, eight runs where the number is a ratio and three interleaved
+pairs where it is a per-hit cost. **The machine was shared for the whole window**
+with another worker's release builds (H2), so the run-to-run spread is three to
+four times what the Phase G report quotes; every table says what that costs the
+conclusion.
+
+Per coated hit, one build, three interleaved A/B pairs of `the_cost_of_a_coated_hit`
+(the "before" column is the same binary with the amplitude scope closed, which
+takes the two-call path; medians of three):
+
+| Coating | scalar before | scalar after | polarized before | polarized after | saving |
+|---|---|---|---|---|---|
+| bare Fresnel | 365.3 ns | 359.0 ns | 553.3 ns | **543.9 ns** | 1.7 % |
+| navette AR, no cache (2 solves) | 4886 ns | 5008 ns | 9499.8 ns | **5204.9 ns** | **45 %** |
+| navette AR, cached | 407.2 ns | 397.1 ns | 648.3 ns | **599.8 ns** | 7.5 % |
+| LUT of the same AR | 392.8 ns | 395.3 ns | 662.4 ns | **626.1 ns** | 5.5 % |
+
+The scalar column is unmoved, as designed: it never asks for a field, and for the
+LUT and the navette stack that is one blend or one solve it does not pay.
+
+Sequential Cooke, polarized against scalar (`the_cost_of_a_polarized_trace_against_a_scalar_one`):
+
+| | Phase G baseline | Now |
+|---|---|---|
+| ratio | 1.40× (1.37–1.42) | **1.42× median (1.36–1.43, 8 runs)** |
+| polarized | 564–573 k rays/s | 547–569 k rays/s |
+| scalar | 781–812 k rays/s | 773–804 k rays/s |
+
+**Target ≤ 1.35×: missed**, and this is what the measurement says about it. In one
+build, the fused path against the two-call path on this very bench is 4.7 % faster
+(48.2 ms against 50.6 ms medians, fused faster in all five pairs), which is what
+7 hits × 10.9 ns of a 1.79 µs ray predicts. But the Phase G baseline is also inside
+that 4.7 %: the bare interface's two evaluations were *already* being merged by the
+optimizer in this trace, so the door's saving on a Fresnel-only fixture is a
+fraction of what the F1 review expected, and 4 % is the resolution this shared
+machine gives eight runs. The honest statement: **the coating door is no longer the
+reason the ratio sits at 1.4×; at 10.9 ns a hit against a 74 ns surface there are
+not 15 ns a hit to be had on this fixture.** What the door does buy is the cost of
+coatings whose two doors each do real work — 45 % per hit on a solving navette
+stack, 5–8 % on a table — which is what a real design's coated faces carry.
+
+Not slower — and here the shared machine has the last word. The scalar path is
+structurally identical to what it was: one `response` call, no amplitude slot, no
+fused door (`Refractive` and `Reflective` ask `Context::interface_power` unless
+the context wants amplitudes — `coating::amplitudes_wanted` before H1b), and the LUT and navette stacks are asked through
+the same doors as before. The fragment measurement agrees: `interact
+(Refractive)` is 40.7–42.7 ns/op against 41.5 before this wave
+(`polarized_stages`), and `coating.amplitudes (dyn)` 14.1–14.4 against 14.3.
+The whole-trace numbers in this session are not usable for this claim:
+
+| Measurement | Baseline (Phase G, quiet) | This session (shared machine) |
+|---|---|---|
+| Fresnel slab, scalar | 3.80 M rays/s | 2.15–3.94 M, the same fixture swinging 80 % between consecutive runs |
+| 40-mirror cascade, default search | 696 k rays/s | 421–693 k, likewise; its mirrors are `IdealCoating`, whose scalar path this wave does not touch at all |
+| Seq Cooke, scalar | 781–812 k rays/s | 773–804 k |
+| Waveguide expansion plate, polarized/scalar | 1.61× | 1.45× median (1.32–1.65, 8 runs) |
+
+A quiet-machine rerun by the coordinator is the check that matters for this table;
+nothing here says the scalar path moved, and the two fragment numbers say it did
+not.
+
+### 14.4 Digests
+
+Every digested number is where it was, bit for bit:
+
+- the waveguide ledger (`tests/ledger.rs`) and polarized digests: unchanged, no word re-pinned;
+- the seq polarized bench sums, printed by the bench itself: Σ 17962.333335 (scalar) and
+  Σ 17965.294341 (polarized) before and after;
+- the coated-plate fixture sums of this wave's own bench, Σ 4268.476934 / 4268.478305
+  (Fresnel), 4537.042005 / 4537.042644 (LUT), 907.408784 / 907.408911 (cached navette),
+  identical in both A/B arms;
+- the LUT's `fallbacks()` count on that fixture: 0 both ways.
+
+That is the shape of the claim: the fused doors return the **same** numbers the two
+older doors did (`power_at` for the LUT's powers, `sample.power()` for navette's,
+`amplitudes_and_power` for the bare interface, which `fresnel` already pins against
+`power` bit for bit), so nothing rounds differently — there is simply one evaluation
+where there were two.
+
+### 14.5 Tests
+
+Three in `taffeta-core`, one of them rewritten: `one_interface_evaluation_per_hit_answers_every_branch_of_it`
+now opens the scope and expects one `response` **and one** `amplitudes` call for a
+two-branch hit, reading the branches without asking again;
+`a_scalar_trace_asks_a_coating_for_its_powers_alone` pins that the fused door is not
+used outside the scope; `a_fused_coating_is_evaluated_once_per_hit_in_both_modes`
+counts the door a fused coating is asked through, in both modes, and pins the cost
+of *not* saying so (one evaluation per branch).
+
+Counting coatings, one per crate, with `AtomicUsize` counters and no sleeping:
+
+| Test | What it shows |
+|---|---|
+| `taffeta-seq` `a_coated_hit_asks_the_coating_once` | 127 rays through two coated faces: 254 evaluations, 0 amplitude asks scalar; 254 evaluations, 254 amplitude asks polarized |
+| `taffeta-waveguide` `a_splitting_face_asks_the_coating_once` | a two-branch split: 1 evaluation, 0 amplitude asks scalar; 1 evaluation, 1 amplitude ask polarized |
+| `taffeta-waveguide` `a_total_internal_reflection_asks_the_coating_once_in_polarized_mode_only` | a 7-bounce zig-zag: 0 evaluations scalar (a TIR needs no powers), one per bounce polarized |
+
+Two `#[ignore]`d benches, both `--release --ignored --nocapture`:
+`the_cost_of_a_coated_hit` (the four-coating table above, polarized and scalar, plus
+each coating's doors on their own) and `the_shape_of_a_coating_door` (the 1e6-call
+interleaved A/B). Both print one grep-able line per row.
+
+Workspace after the wave: **845 tests pass, 0 failed**, `cargo clippy --workspace
+--all-targets` 0 warnings, `cargo doc --workspace` 0 warnings from this wave's files
+(3 remain in `taffeta-py`, about another worker's in-flight facet array, not these
+files). Files this wave touched: `taffeta-core`'s `coating.rs`, `interaction.rs` and
+`polarization/transfer.rs`; `taffeta-coatings`' `coating.rs` and `lut.rs`;
+`taffeta-seq`'s `src/polarized.rs` (one scope), `Cargo.toml` (a `taffeta-coatings`
+dev-dependency) and the new `tests/coating_cost.rs`; `taffeta-waveguide`'s
+`src/trace.rs` (one scope, in the polarized loop) and the new
+`tests/coating_calls.rs`; and this section. Nothing was committed.

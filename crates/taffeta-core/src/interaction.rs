@@ -23,6 +23,17 @@
 //! carry its own [`Coating`], which [`Surface::interact`](crate::surface::Surface::interact)
 //! prefers over the surface's. That is how one face carries regions that need
 //! different coatings.
+//!
+//! # One interface evaluation, and what it carries
+//!
+//! A branch's weight *is* the interface's two channel powers averaged, so every
+//! refracting or reflecting interaction evaluates its interface once
+//! ([`Context::interface_into`], or [`Context::interface_power`] when only the
+//! powers are wanted) and carries what it learned on the [`Branch`]'s
+//! [`InterfaceAnswer`]. The amplitudes ride along when the trace will read them —
+//! a polarization trace says so with [`Context::answer`] — which is what
+//! lets [`branch_amplitudes`](crate::polarization::branch_amplitudes) answer
+//! without asking the coating again.
 
 use std::sync::Arc;
 
@@ -31,6 +42,27 @@ use crate::fresnel::{self, Index};
 use crate::phase::PhaseProfile;
 use crate::snell::{self, Bend, Side};
 use crate::types::{Hit, Vec3};
+
+/// What a trace reads from an interface: the powers alone, or the amplitudes too.
+///
+/// It is a property of the *trace*, chosen once when it starts and copied into
+/// every [`Context`] it builds. A scalar trace reads only the branch weights,
+/// and asking a coating with an expensive amplitude model for its field (a LUT
+/// blends a second grid, a navette stack solves) would make it pay for a field
+/// nobody reads. A polarization trace asks for both, and the interaction then
+/// evaluates the interface once and carries the amplitudes on the branches.
+///
+/// Wrappers forward it for free: a regional interaction, a [`Coated`] wrapper
+/// or a grating builds its inner context as `Context { coating, ..*ctx }`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Answer {
+    /// The channel powers only, which is all a scalar trace reads.
+    #[default]
+    Powers,
+    /// The powers and the amplitudes, from one evaluation: what a polarization
+    /// trace reads.
+    PowersAndAmplitudes,
+}
 
 /// Everything an interaction may use, in the surface's local frame.
 #[derive(Debug, Clone, Copy)]
@@ -47,6 +79,40 @@ pub struct Context<'a> {
     pub wavelength_nm: f64,
     /// The surface's coating, if any.
     pub coating: Option<&'a dyn Coating>,
+    /// What the trace reads from the interface; see [`Answer`].
+    pub answer: Answer,
+}
+
+impl<'a> Context<'a> {
+    /// A context that asks the interface for its powers only ([`Answer::Powers`]).
+    #[must_use]
+    #[inline]
+    pub fn new(
+        direction: Vec3,
+        hit: &'a Hit,
+        n1: Index,
+        n2: Index,
+        wavelength_nm: f64,
+        coating: Option<&'a dyn Coating>,
+    ) -> Self {
+        Self { direction, hit, n1, n2, wavelength_nm, coating, answer: Answer::Powers }
+    }
+
+    /// The same context, asking for the amplitudes too
+    /// ([`Answer::PowersAndAmplitudes`]).
+    #[must_use]
+    #[inline]
+    pub fn with_amplitudes(self) -> Self {
+        Self { answer: Answer::PowersAndAmplitudes, ..self }
+    }
+
+    /// Whether the trace reads the amplitudes, so that a coated hit asks
+    /// [`Coating::answer`] instead of [`Coating::response`].
+    #[must_use]
+    #[inline]
+    pub fn wants_amplitudes(&self) -> bool {
+        self.answer == Answer::PowersAndAmplitudes
+    }
 }
 
 impl Context<'_> {
@@ -70,7 +136,8 @@ impl Context<'_> {
     ///
     /// These are the powers an interaction's branch weights are averages of, so
     /// every refracting or reflecting hit asks for them whether or not a
-    /// polarization trace will.
+    /// polarization trace will; it is the door a scalar trace uses, because it
+    /// returns 32 bytes rather than carrying a field.
     #[must_use]
     #[inline]
     pub fn interface_power(&self) -> fresnel::Power {
@@ -90,21 +157,37 @@ impl Context<'_> {
         (p.r(), p.t())
     }
 
-    /// The bare interface's amplitudes **and** powers, from one
-    /// [`fresnel::amplitudes`] evaluation, or `None` on a coated surface — a
-    /// coating's amplitudes are the coating's to answer.
+    /// The interface's channel powers for this hit, and its amplitudes, written
+    /// into `amplitudes`: **one** evaluation either way.
     ///
-    /// This is the split a refracting interaction has to compute whatever
-    /// happens next: its branch weights are these powers averaged, so the
-    /// amplitudes behind them come free. Carrying them on the
-    /// [`Branch`] is what lets a polarization trace apply the hit without
-    /// asking the interface again for each of its branches.
-    #[must_use]
+    /// On a bare interface the two come out of one
+    /// [`fresnel::amplitudes_and_power`], which is the same work as the powers
+    /// alone. On a coated one this is [`Coating::answer`], the fused door.
+    /// [`Self::interface_power`] is the powers-only door a scalar trace asks
+    /// instead, and the interaction chooses between them by
+    /// [`Self::wants_amplitudes`].
+    ///
+    /// The amplitudes are an out-slot rather than half of a returned struct
+    /// because the call is made through a trait object: a returned
+    /// [`Amplitudes`](fresnel::Amplitudes) is 80 bytes, and 80 bytes through a
+    /// vtable costs more than the second evaluation the fused door saves.
     #[inline]
-    pub fn bare_interface(&self) -> Option<(fresnel::Amplitudes, fresnel::Power)> {
-        self.coating
-            .is_none()
-            .then(|| fresnel::amplitudes_and_power(self.n1, self.n2, self.cos_i()))
+    pub fn interface_into(&self, amplitudes: &mut Option<fresnel::Amplitudes>) -> fresnel::Power {
+        match self.coating {
+            Some(coating) => coating.answer(
+                self.cos_i(),
+                self.wavelength_nm,
+                self.n1,
+                self.n2,
+                self.hit.front_face,
+                amplitudes,
+            ),
+            None => {
+                let (given, power) = fresnel::amplitudes_and_power(self.n1, self.n2, self.cos_i());
+                *amplitudes = Some(given);
+                power
+            }
+        }
     }
 }
 
@@ -141,20 +224,22 @@ impl BranchKind {
 }
 
 /// What the interaction that produced a [`Branch`] already knows about its
-/// interface: the power each channel carries, and, on a bare interface, the
-/// amplitude each applies.
+/// interface: the power each channel carries, and the amplitude each applies
+/// when the door that answered gave them.
 ///
 /// A refracting or reflecting interaction has to evaluate the interface to have
 /// a branch weight at all, because its weights *are* those two powers averaged.
 /// Carrying that much lets
 /// [`branch_amplitudes`](crate::polarization::branch_amplitudes) answer from it:
-/// one interface evaluation per hit instead of one per branch, which is where a
-/// polarization trace's Fresnel work went three times over.
+/// one interface evaluation per hit instead of one per branch and one per
+/// coating door, which is where a polarization trace's Fresnel work went three
+/// times over.
 ///
-/// Only what the interaction had to compute is carried. A coating's response is
-/// carried (the interaction asked for it); the coating's amplitudes are not
-/// (asking would make the *scalar* trace pay for a call only the polarized one
-/// needs), so a `None` [`Self::amplitudes`] leaves those to the coating.
+/// A coating is asked for its amplitudes only when the trace says it will read
+/// them ([`Context::answer`]), so a `None` here means either that the trace is
+/// scalar and nothing was asked, or that the coating has no amplitudes to give
+/// (an idealized split, a bare power model) — which of the two
+/// `branch_amplitudes` knows from the same context.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InterfaceAnswer {
     /// This branch's two amplitudes — `(r_s, r_p)` on a reflected branch,
@@ -165,24 +250,37 @@ pub struct InterfaceAnswer {
 }
 
 impl InterfaceAnswer {
-    /// The bare interface's answer for one branch, from the amplitudes and
-    /// powers [`Context::bare_interface`] gives.
+    /// The answer for one branch, from the powers the interaction was given and
+    /// the amplitudes it was given with them, if any.
     #[must_use]
     #[inline]
-    pub fn bare(amplitudes: &fresnel::Amplitudes, power: fresnel::Power, side: Side) -> Self {
-        let pair = match side {
-            Side::Reflect => (amplitudes.rs, amplitudes.rp),
-            Side::Transmit => (amplitudes.ts, amplitudes.tp),
-        };
-        Self { amplitudes: Some(pair), power }
+    pub fn from_interface(
+        power: fresnel::Power,
+        amplitudes: Option<&fresnel::Amplitudes>,
+        side: Side,
+    ) -> Self {
+        Self {
+            amplitudes: amplitudes.map(|amplitudes| InterfaceAnswer::pair(amplitudes, side)),
+            power,
+        }
     }
 
-    /// A coating's answer: the response it gave, and no amplitudes — those are
-    /// the coating's to answer if they are wanted.
+    /// A powers-only answer: what a coating that was not asked for its
+    /// amplitudes leaves behind.
     #[must_use]
     #[inline]
     pub fn coating(power: fresnel::Power) -> Self {
         Self { amplitudes: None, power }
+    }
+
+    /// The `(s, p)` pair of `amplitudes` on `side`.
+    #[must_use]
+    #[inline]
+    pub fn pair(amplitudes: &fresnel::Amplitudes, side: Side) -> (Index, Index) {
+        match side {
+            Side::Reflect => (amplitudes.rs, amplitudes.rp),
+            Side::Transmit => (amplitudes.ts, amplitudes.tp),
+        }
     }
 
     /// The power each channel carries on `side`: `(s, p)`.
@@ -376,19 +474,24 @@ impl Interaction for Refractive {
             }),
             Some(t_dir) => {
                 // One interface evaluation for the whole hit: its powers are the
-                // branch weights, and what else the door gave — a bare
-                // interface's amplitudes — rides along on the branches, so a
-                // polarization trace reads the answer instead of asking for it
-                // once per branch.
-                let bare = ctx.bare_interface();
-                let power = match &bare {
-                    Some((_, power)) => *power,
-                    None => ctx.interface_power(),
+                // branch weights, and what else the door gave — the amplitudes,
+                // when the trace will read them — rides along on the branches,
+                // so a polarization trace reads the answer instead of asking for
+                // it once per branch.
+                let mut amplitudes = None;
+                // A bare interface gives its amplitudes with its powers whatever
+                // the trace, so it always takes the fused form; a coating is
+                // asked for them only when the trace will read them, because its
+                // amplitudes cost it real work — a LUT blends a second grid, a
+                // navette stack solves.
+                let power = if ctx.coating.is_none() || ctx.wants_amplitudes() {
+                    ctx.interface_into(&mut amplitudes)
+                } else {
+                    ctx.interface_power()
                 };
                 let (r, t) = (power.r(), power.t());
-                let answer = |side: Side| match &bare {
-                    Some((amplitudes, power)) => InterfaceAnswer::bare(amplitudes, *power, side),
-                    None => InterfaceAnswer::coating(power),
+                let answer = |side: Side| {
+                    InterfaceAnswer::from_interface(power, amplitudes.as_ref(), side)
                 };
                 out.push(Branch {
                     direction: t_dir,
@@ -431,16 +534,26 @@ impl Interaction for Reflective {
         let d = ctx.direction;
         let n = ctx.hit.normal;
         // A mirror without a coating is ideal, so there is no interface to
-        // evaluate; with one, the response it gives is both the weights here and
+        // evaluate; with one, the answer it gives is both the weights here and
         // what a polarization trace would ask for, so it is asked for once.
-        let answer = ctx.coating.map(|_| InterfaceAnswer::coating(ctx.interface_power()));
-        let split = answer.map(|a| (a.power.r(), a.power.t()));
+        let mut amplitudes = None;
+        let power = match ctx.coating {
+            None => None,
+            // Same rule as `Refractive`: the fused door only when the field will
+            // be read, so a scalar trace asks for the powers and nothing else.
+            Some(_) if ctx.wants_amplitudes() => Some(ctx.interface_into(&mut amplitudes)),
+            Some(_) => Some(ctx.interface_power()),
+        };
+        let split = power.map(|p| (p.r(), p.t()));
         let r = split.map_or(1.0, |(r, _)| r);
+        let answer = |side: Side| {
+            power.map(|power| InterfaceAnswer::from_interface(power, amplitudes.as_ref(), side))
+        };
         out.push(Branch {
             direction: snell::reflect(&d, &n),
             weight: r,
             kind: BranchKind::Reflected,
-            interface: answer,
+            interface: answer(Side::Reflect),
         });
         if let (true, Some((_, t))) = (self.branching, split)
             && t > 0.0
@@ -450,7 +563,7 @@ impl Interaction for Reflective {
                 direction: t_dir,
                 weight: t,
                 kind: BranchKind::Refracted,
-                interface: answer,
+                interface: answer(Side::Transmit),
             });
         }
     }
@@ -803,6 +916,7 @@ mod tests {
             n2: re(1.5),
             wavelength_nm: 550.0,
             coating: None,
+            answer: crate::interaction::Answer::Powers,
         };
         let mut out = Vec::new();
         coated.interact(&ctx, &mut out);
@@ -825,6 +939,7 @@ mod tests {
             n2: re(1.0),
             wavelength_nm: 532.0,
             coating: None,
+            answer: crate::interaction::Answer::Powers,
         };
         let diffractive = Diffractive {
             phase: grating(grating_mm),
@@ -861,6 +976,7 @@ mod tests {
             n2: re(1.0),
             wavelength_nm: 500.0,
             coating: None,
+            answer: crate::interaction::Answer::Powers,
         };
         let diffractive = Diffractive {
             phase: grating(1.0e-3),
@@ -893,6 +1009,7 @@ mod tests {
             n2: re(1.0),
             wavelength_nm: 532.0,
             coating: None,
+            answer: crate::interaction::Answer::Powers,
         };
         let diffractive = Diffractive::ideal(grating(grating_mm), Side::Transmit, 0);
         let mut out = Vec::new();

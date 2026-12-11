@@ -1859,6 +1859,41 @@ impl Coating for CoatingLut {
             ))
         })
     }
+
+    /// One cell search for both readings, and the exact solve once when the
+    /// cell misses.
+    ///
+    /// The powers are [`Self::response`]'s to the bit: the table stores `R` and
+    /// the absorptance per node and blends *those*, while the amplitudes are a
+    /// separate blend of the complex nodes, whose moduli are not the same
+    /// interpolation. So the fused door keeps both — `power_at` for the powers
+    /// and `complex_at` for the field — and saves the cell search that the
+    /// second door used to pay for, not the arithmetic.
+    ///
+    /// A scalar trace does not come here at all: it asks [`Self::response`],
+    /// whose single blend is what the second grid read is measured against.
+    fn answer(
+        &self,
+        cos_i: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+        amplitudes: &mut Option<Amplitudes>,
+    ) -> Power {
+        match self.inner.cell(cos_i, wavelength_nm, n1, n2, front) {
+            Some(cell) => {
+                let [rs, rp, ts, tp] = self.inner.complex_at(&cell);
+                *amplitudes = Some(field_amplitudes((rs, rp, ts, tp), cos_i, n1, n2));
+                self.inner.power_at(&cell)
+            }
+            None => {
+                self.inner.fallbacks.fetch_add(1, Ordering::Relaxed);
+                // A query outside the grid: the exact solve answers, once.
+                self.inner.exact.answer(cos_i, wavelength_nm, n1, n2, front, amplitudes)
+            }
+        }
+    }
 }
 
 #[cfg(test)]

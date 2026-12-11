@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, Coated, OrderEfficiency, Reflective, Refractive};
+use taffeta_core::nalgebra::Rotation3;
 use taffeta_core::phase::LinearGrating;
 use taffeta_core::{Aperture, Coating, Frame, Interaction, Material, Surface, Vec3};
 
@@ -751,6 +752,578 @@ impl CascadeBuilder {
             }
         }
         Ok(Cascade { scene, bottom, top, mirrors, walls })
+    }
+}
+
+/// One plane facet embedded in a slab: a tilted partial mirror the guided beam
+/// crosses, and the beam it crosses is split by `coating`.
+///
+/// The facet is a rectangle in its own frame: `half_span_mm` along
+/// [`FacetSpec::in_plane`] and `half_length_mm` along `normal × in_plane`. Which
+/// side the coating calls its front is the side [`FacetSpec::normal`] points
+/// along, so a facet whose normal faces the guided beam has its stack listed
+/// from the side the guided beam meets first.
+#[derive(Debug, Clone)]
+pub struct FacetSpec {
+    /// Centre in the plate's frame, mm.
+    pub center: Vec3,
+    /// Half-extent along [`FacetSpec::in_plane`], mm.
+    pub half_span_mm: f64,
+    /// Half-extent along `normal × in_plane`, mm.
+    pub half_length_mm: f64,
+    /// The face normal: the coating's front points this way.
+    pub normal: Vec3,
+    /// An in-plane direction, the axis of [`FacetSpec::half_span_mm`]. It is
+    /// projected onto the facet's plane, so it only has to be transverse
+    /// enough to define an axis.
+    pub in_plane: Vec3,
+    /// What splits the beam where the guided light crosses this facet.
+    pub coating: Arc<dyn Coating>,
+}
+
+impl FacetSpec {
+    /// A facet at `center` of the given half-sizes and orientation.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if a half-size is not positive and finite,
+    /// or if `normal` and `in_plane` do not span a plane.
+    pub fn new(
+        center: Vec3,
+        half_span_mm: f64,
+        half_length_mm: f64,
+        normal: Vec3,
+        in_plane: Vec3,
+        coating: Arc<dyn Coating>,
+    ) -> Result<Self> {
+        Ok(Self {
+            center,
+            half_span_mm: positive(half_span_mm, "facet half-span")?,
+            half_length_mm: positive(half_length_mm, "facet half-length")?,
+            normal: unit(normal, "facet normal")?,
+            in_plane: unit(in_plane, "facet in-plane axis")?,
+            coating,
+        })
+    }
+
+    /// The facet's frame: local +z is the normal, local x is `in_plane`
+    /// projected onto the facet's plane, local y completes the right-handed
+    /// set.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `in_plane` is parallel to the normal.
+    fn frame(&self) -> Result<Frame> {
+        let z = self.normal;
+        let x = unit(self.in_plane - z * self.in_plane.dot(&z), "facet in-plane axis")?;
+        let y = z.cross(&x);
+        let rotation = Rotation3::from_matrix_unchecked(taffeta_core::nalgebra::Matrix3::from_columns(&[x, y, z]));
+        Ok(Frame::from_rotation(self.center, &rotation)?)
+    }
+
+    /// The scene surface this facet becomes.
+    ///
+    /// # Errors
+    /// Propagates frame construction errors.
+    fn surface(&self, name: &str, plate_material: &Arc<dyn Material>) -> Result<SceneSurface> {
+        let surface = Surface::new(
+            Arc::new(Conic::plane()),
+            Arc::new(Reflective { branching: true }),
+        )
+        .with_frame(self.frame()?)
+        .with_aperture(Aperture::rectangular(self.half_span_mm, self.half_length_mm))
+        .with_coating(self.coating.clone());
+        Ok(SceneSurface::new(surface, plate_material.clone(), plate_material.clone()).named(name))
+    }
+}
+
+/// One row of parallel facets inside a slab.
+///
+/// This is the stipple of a reflective waveguide: `count` copies of one facet,
+/// each with its own coating, spaced `pitch_mm` apart from `first_center` along
+/// `step`. A row is a 1-D out-coupler; two rows at right angles in one plate are
+/// the 2-D expander (`tests/facet_array.rs` and §17 of the milestone report).
+#[derive(Debug, Clone)]
+pub struct FacetRow {
+    /// Centre of the first facet in the plate's frame, mm.
+    pub first_center: Vec3,
+    /// The direction the row steps along; need not be unit.
+    pub step: Vec3,
+    /// Centre-to-centre spacing along `step`, mm.
+    pub pitch_mm: f64,
+    /// Facets in the row.
+    pub count: usize,
+    /// The facets' shared face normal; the coating's front points this way.
+    pub normal: Vec3,
+    /// Half-extent across the row, along `normal × through`, mm. (`through` is
+    /// the plate's thickness direction projected onto the facet.)
+    pub half_length_mm: f64,
+    /// One coating per facet, in row order.
+    pub coatings: Vec<Arc<dyn Coating>>,
+}
+
+impl FacetRow {
+    /// A row of `count` facets from `coatings`.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the pitch or the half-length is not
+    /// positive, if `step` or `normal` is degenerate, or if the coatings do not
+    /// number one per facet.
+    pub fn new(
+        first_center: Vec3,
+        step: Vec3,
+        pitch_mm: f64,
+        count: usize,
+        normal: Vec3,
+        half_length_mm: f64,
+        coatings: Vec<Arc<dyn Coating>>,
+    ) -> Result<Self> {
+        if count == 0 {
+            return Err(Error::InvalidParameter("a facet row needs at least one facet".into()));
+        }
+        if coatings.len() != count {
+            return Err(Error::InvalidParameter(format!(
+                "a facet row of {count} needs one coating per facet, got {}",
+                coatings.len()
+            )));
+        }
+        Ok(Self {
+            first_center,
+            step: unit(step, "facet row step")?,
+            pitch_mm: positive(pitch_mm, "facet row pitch")?,
+            count,
+            normal: unit(normal, "facet normal")?,
+            half_length_mm: positive(half_length_mm, "facet half-length")?,
+            coatings,
+        })
+    }
+
+    /// The row's facets, each spanning the plate's thickness.
+    ///
+    /// The span through the thickness is derived, not asked for: a facet's
+    /// `through` direction is the plate normal projected onto the facet, and the
+    /// half-span is `(t/2)/|through · ẑ|` plus [`FACET_EDGE_MARGIN_MM`], so the
+    /// facet reaches the two large faces however steeply it is tilted. A facet
+    /// that must stop short of a face is a [`FacetSpec`] of its own.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if a facet would be parallel to the plate's
+    /// faces, where that projection has no direction.
+    fn facets(&self, thickness_mm: f64) -> Result<Vec<FacetSpec>> {
+        let z = Vec3::z();
+        let projection = z - self.normal * self.normal.dot(&z);
+        let along_thickness = projection.norm();
+        if along_thickness <= 1e-9 {
+            return Err(Error::InvalidParameter(
+                "a facet parallel to the plate's faces has no thickness to span".into(),
+            ));
+        }
+        let through = projection / along_thickness;
+        let half_span = thickness_mm / 2.0 / along_thickness + FACET_EDGE_MARGIN_MM;
+        let mut facets = Vec::with_capacity(self.count);
+        for (index, coating) in self.coatings.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let offset = self.pitch_mm * index as f64;
+            facets.push(FacetSpec::new(
+                self.first_center + self.step * offset,
+                half_span,
+                self.half_length_mm,
+                self.normal,
+                through,
+                coating.clone(),
+            )?);
+        }
+        Ok(facets)
+    }
+}
+
+/// How far past the two large faces a [`FacetRow`]'s facets reach, mm.
+///
+/// A facet that stops exactly on a face can lose the hit that grazes it; the
+/// overshoot is inside the plate's faces and changes no aperture the beam can
+/// reach, because the parts of the facet beyond a face are outside the slab.
+pub const FACET_EDGE_MARGIN_MM: f64 = 0.05;
+
+/// The in-coupling prism of a reflective waveguide.
+///
+/// The prism is a medium of its own on the outside of one end face of the
+/// plate, which is what lets the guided beam exceed the ambient critical angle:
+/// air can carry `n sin θ ≤ 1` into the plate and the design wants more. The
+/// builder installs a refractive face between the prism and the plate and
+/// derives the direction the launch rays must have inside the prism
+/// ([`FacetArray::input_direction`]); the prism's own entrance face is a flat
+/// window and is not modelled.
+#[derive(Debug, Clone)]
+pub struct CouplingFace {
+    /// The prism's material, on the outside of the end face.
+    pub prism: Arc<dyn Material>,
+    /// Wedge tilt of the end face about y, degrees: 0 is a square-cut end, a
+    /// positive tilt leans the face's normal up.
+    pub tilt_deg: f64,
+    /// The guided beam's in-plane momentum `n sin θ` inside the plate.
+    pub guided_momentum: f64,
+    /// Design wavelength, nm: the index the launch direction is derived at.
+    pub wavelength_nm: f64,
+}
+
+/// A built facet-array waveguide.
+#[derive(Debug)]
+pub struct FacetArray {
+    /// The scene: the two large faces, the facets, the in-coupling face and the
+    /// edge walls.
+    pub scene: Scene,
+    /// Surface id of the bottom face.
+    pub bottom: usize,
+    /// Surface id of the top face.
+    pub top: usize,
+    /// Surface ids of the facets, in the order they were added.
+    pub facets: Vec<usize>,
+    /// Surface id of the in-coupling face, when one was asked for.
+    pub coupler: Option<usize>,
+    /// Surface ids of the edge walls, indexed by [`Edge::index`]; `None` where
+    /// no wall was built, which is the launch end when a coupler replaces it.
+    pub walls: [Option<usize>; 4],
+    /// The direction the launch rays must have inside the prism, when a
+    /// [`CouplingFace`] was built.
+    pub input_direction: Option<Vec3>,
+    /// The guided beam's design direction inside the plate (unit, in the plate's
+    /// frame), when a [`CouplingFace`] was built.
+    pub guided_direction: Option<Vec3>,
+    /// Plate thickness, mm.
+    pub thickness_mm: f64,
+}
+
+impl FacetArray {
+    /// Surface id of one edge wall, or `None` when that edge has no wall.
+    #[must_use]
+    pub fn wall(&self, edge: Edge) -> Option<usize> {
+        self.walls[edge.index()]
+    }
+
+    /// The guided beam's design angle from the plate normal, radians, when a
+    /// [`CouplingFace`] was built.
+    #[must_use]
+    pub fn guided_angle_rad(&self) -> Option<f64> {
+        self.guided_direction.map(|d| d.z.clamp(-1.0, 1.0).acos())
+    }
+}
+
+/// A slab whose pupil expansion is a row of tilted partial mirrors inside it:
+/// the reflective waveguide family.
+///
+/// The slab guides by total internal reflection between two large faces —
+/// [`Refractive`] faces that branch, so the guided beam's own Fresnel split is
+/// traced and its escape is in the ledger — and the facets are [`Reflective`]
+/// surfaces with a coating each, which split every crossing into a reflected
+/// part (towards the eye, or back into the guide) and a transmitted part that
+/// keeps going. Where [`CascadeBuilder`] makes a ladder the beam walks once,
+/// this makes the array a beam crosses repeatedly, from both sides: that is the
+/// design that has 20 or more facets in it, and the one whose ray tree
+/// multiplies.
+///
+/// Nothing here decides the geometry's physics for the caller: the tilt, the
+/// pitch and the reflectances are given, and [`out_coupling_facet`] derives the
+/// tilt that sends a guided beam at the plate normal.
+///
+/// # Design numbers that work (see `tests/facet_array.rs`, report §17)
+///
+/// A 2.0 mm slab of n = 1.75 at λ = 532 nm, guided by `n sin θ = 1.40`
+/// (θ = 53.13°), with facets tilted 26.57° from the plate normal — exactly
+/// θ/2, the tilt that out-couples to the plate normal — pitched 2.0 mm along x,
+/// each carrying one SiO2 film between 10 nm and 250 nm thick, in air with an
+/// in-coupling prism of n = 1.70 on the −x end face.
+#[derive(Debug, Clone)]
+pub struct FacetArrayBuilder {
+    /// Material between the faces.
+    plate_material: Arc<dyn Material>,
+    /// Material outside.
+    ambient: Arc<dyn Material>,
+    /// Thickness in mm.
+    thickness_mm: f64,
+    /// Face half-width in mm.
+    half_width_mm: f64,
+    /// Face half-height in mm.
+    half_height_mm: f64,
+    /// Facets, in insertion order.
+    facets: Vec<FacetSpec>,
+    /// The in-coupling face, if any.
+    coupler: Option<CouplingFace>,
+    /// Coating on both faces, if any.
+    face_coating: Option<Arc<dyn Coating>>,
+    /// Edge treatment of the side walls.
+    walls: EdgeWalls,
+    /// Name prefix.
+    name: String,
+}
+
+impl FacetArrayBuilder {
+    /// A slab of `thickness_mm` with no facets yet.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the thickness is not positive and finite.
+    pub fn new(
+        plate_material: Arc<dyn Material>,
+        ambient: Arc<dyn Material>,
+        thickness_mm: f64,
+    ) -> Result<Self> {
+        Ok(Self {
+            plate_material,
+            ambient,
+            thickness_mm: positive(thickness_mm, "plate thickness")?,
+            half_width_mm: 10.0,
+            half_height_mm: 5.0,
+            facets: Vec::new(),
+            coupler: None,
+            face_coating: None,
+            walls: EdgeWalls::default(),
+            name: "facets".to_string(),
+        })
+    }
+
+    /// Sets the face half-sizes in mm.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if either is not positive and finite.
+    pub fn size(mut self, half_width_mm: f64, half_height_mm: f64) -> Result<Self> {
+        self.half_width_mm = positive(half_width_mm, "face half-width")?;
+        self.half_height_mm = positive(half_height_mm, "face half-height")?;
+        Ok(self)
+    }
+
+    /// Names the surfaces `name.bottom`, `name.top`, `name.facet<i>`,
+    /// `name.coupler` and `name.edge.<edge>`.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// Adds one facet.
+    #[must_use]
+    pub fn facet(mut self, spec: FacetSpec) -> Self {
+        self.facets.push(spec);
+        self
+    }
+
+    /// Adds a row of parallel facets, each spanning the plate's thickness.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the row is degenerate; see
+    /// [`FacetRow::new`] and its span rule.
+    pub fn row(mut self, row: FacetRow) -> Result<Self> {
+        self.facets.extend(row.facets(self.thickness_mm)?);
+        Ok(self)
+    }
+
+    /// Puts an in-coupling prism on the `−x` end face: a refractive face
+    /// between the prism and the plate, in place of that edge's wall.
+    #[must_use]
+    pub fn coupler(mut self, spec: CouplingFace) -> Self {
+        self.coupler = Some(spec);
+        self
+    }
+
+    /// Coats both large faces (an AR stack, or an ideal splitter for a study
+    /// that should see only the facets).
+    #[must_use]
+    pub fn coat_faces(mut self, coating: Arc<dyn Coating>) -> Self {
+        self.face_coating = Some(coating);
+        self
+    }
+
+    /// Sets the edge treatment of the side walls.
+    ///
+    /// A built array has an absorbing rim unless told otherwise, as
+    /// [`SlabBuilder`] does, because a plate whose guided light leaves silently
+    /// through the rim reports an efficiency no part would have. The launch end
+    /// has no wall when a [`CouplingFace`] is set: the coupling face closes it.
+    #[must_use]
+    pub fn walls(mut self, walls: EdgeWalls) -> Self {
+        self.walls = walls;
+        self
+    }
+
+    /// One large face.
+    fn face_surface(&self, face: Face) -> Result<SceneSurface> {
+        let (z_mm, front, back) = match face {
+            Face::Bottom => (0.0, self.ambient.clone(), self.plate_material.clone()),
+            Face::Top => (self.thickness_mm, self.plate_material.clone(), self.ambient.clone()),
+        };
+        // Branching: the guided beam's total internal reflection *is* this
+        // surface, so the face cannot be a pass-through.
+        let mut surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
+            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z_mm))?)
+            .with_aperture(Aperture::rectangular(self.half_width_mm, self.half_height_mm));
+        if let Some(coating) = &self.face_coating {
+            surface = surface.with_coating(coating.clone());
+        }
+        let side = match face {
+            Face::Bottom => "bottom",
+            Face::Top => "top",
+        };
+        Ok(SceneSurface::new(surface, front, back).named(format!("{}.{side}", self.name)))
+    }
+
+    /// The in-coupling face and the directions it implies.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the momentum does not fit the plate, or
+    /// if the prism cannot carry the refracted beam.
+    fn coupler_surface(&self, spec: &CouplingFace) -> Result<(SceneSurface, Vec3, Vec3)> {
+        let n_plate = self.plate_material.nk(spec.wavelength_nm).re;
+        let n_prism = spec.prism.nk(spec.wavelength_nm).re;
+        if !(0.0..1.0).contains(&(spec.guided_momentum / n_plate)) {
+            return Err(Error::InvalidParameter(format!(
+                "a guided momentum of {} does not fit a plate of index {n_plate}",
+                spec.guided_momentum
+            )));
+        }
+        let sine = spec.guided_momentum / n_plate;
+        let guided = Vec3::new(sine, 0.0, (1.0 - sine * sine).sqrt());
+        let tilt = spec.tilt_deg.to_radians();
+        let outward = Vec3::new(-tilt.cos(), 0.0, tilt.sin());
+        let input = taffeta_core::snell::refract(&guided, &outward, n_plate, n_prism).ok_or_else(|| {
+            Error::InvalidParameter(format!(
+                "a prism of index {n_prism} cannot carry the beam the plate's {n_plate} refracts"
+            ))
+        })?;
+        // The face spans the thickness, centred on the plate's mid-plane.
+        let half_span = self.thickness_mm / 2.0 / tilt.cos() + FACET_EDGE_MARGIN_MM;
+        let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
+            .with_frame(Frame::looking_along(
+                Vec3::new(-self.half_width_mm, 0.0, self.thickness_mm / 2.0),
+                outward,
+            )?)
+            .with_aperture(Aperture::rectangular(half_span, self.half_height_mm));
+        // The prism is outside, so it is on the face's front (−z) side.
+        let face = SceneSurface::new(surface, spec.prism.clone(), self.plate_material.clone())
+            .named(format!("{}.coupler", self.name));
+        Ok((face, input, guided))
+    }
+
+    /// Builds the scene.
+    ///
+    /// # Errors
+    /// Propagates frame construction errors.
+    pub fn build(self) -> Result<FacetArray> {
+        let mut scene = Scene::new();
+        let bottom = scene.push(self.face_surface(Face::Bottom)?);
+        let top = scene.push(self.face_surface(Face::Top)?);
+        let mut facets = Vec::with_capacity(self.facets.len());
+        for (index, spec) in self.facets.iter().enumerate() {
+            facets.push(scene.push(spec.surface(&format!("{}.facet{index}", self.name), &self.plate_material)?));
+        }
+        let mut coupler = None;
+        let mut input_direction = None;
+        let mut guided_direction = None;
+        if let Some(spec) = &self.coupler {
+            let (face, input, guided) = self.coupler_surface(spec)?;
+            coupler = Some(scene.push(face));
+            input_direction = Some(input);
+            guided_direction = Some(guided);
+        }
+        let mut walls = [None; 4];
+        if !self.walls.is_open() {
+            let outline = Outline {
+                half_width_mm: self.half_width_mm,
+                half_height_mm: self.half_height_mm,
+                thickness_mm: self.thickness_mm,
+            };
+            for edge in Edge::ALL {
+                // The coupling face closes the launch end; a wall there would be
+                // a second surface in the same place.
+                if edge == Edge::MinusX && coupler.is_some() {
+                    continue;
+                }
+                walls[edge.index()] = Some(scene.push(self.walls.surface(
+                    edge,
+                    &self.name,
+                    outline,
+                    &self.plate_material,
+                    &self.ambient,
+                )?));
+            }
+        }
+        Ok(FacetArray {
+            scene,
+            bottom,
+            top,
+            facets,
+            coupler,
+            walls,
+            input_direction,
+            guided_direction,
+            thickness_mm: self.thickness_mm,
+        })
+    }
+}
+
+/// The orientation of a facet that out-couples a guided beam to the plate
+/// normal, and the tilt it implies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OutCouplingFacet {
+    /// The face normal, oriented against the guided beam so the coating's front
+    /// is the side the guided light meets first.
+    pub normal: Vec3,
+    /// The in-plane direction that crosses the plate's thickness: the facet's
+    /// long axis.
+    pub through: Vec3,
+    /// Tilt of the facet from the plate normal, radians — half the guided
+    /// angle.
+    pub tilt_rad: f64,
+}
+
+/// The facet that out-couples a beam guided along `+x` to the plate normal.
+///
+/// The reflection bisects the guided direction and `+z`, so the facet's normal
+/// is `normalize(ẑ − d)` and its tilt from the plate normal is `θ/2`, with
+/// `sin θ = guided_sin` the beam's in-plane momentum over the plate's index.
+/// This is the whole geometry of a reflective waveguide's out-coupler: at
+/// `guided_sin = 1.40/1.75` the tilt is 26.57°, and the guided beam meets the
+/// facet at `90° − θ/2` on its way up (63.43°) and at `θ + θ/2` — the same
+/// facet, from the other band — on its way down (10.33°, since 90° − 79.7°).
+///
+/// # Errors
+/// [`Error::InvalidParameter`] if `guided_sin` is outside `[0, 1)`, where there
+/// is no guided beam to out-couple.
+pub fn out_coupling_facet(guided_sin: f64) -> Result<OutCouplingFacet> {
+    if !(0.0..1.0).contains(&guided_sin) {
+        return Err(Error::InvalidParameter(format!(
+            "a guided sine of {guided_sin} is outside [0, 1)"
+        )));
+    }
+    let guided = Vec3::new(guided_sin, 0.0, (1.0 - guided_sin * guided_sin).sqrt());
+    let normal = unit(Vec3::z() - guided, "out-coupling normal")?;
+    let through = unit(Vec3::z() - normal * normal.dot(&Vec3::z()), "out-coupling through")?;
+    Ok(OutCouplingFacet { normal, through, tilt_rad: 0.5 * guided_sin.clamp(-1.0, 1.0).asin() })
+}
+
+/// The normal of a plane that reflects `incoming` onto `outgoing`, oriented
+/// against the incoming beam.
+///
+/// A reflection leaves the mean of the two directions fixed, so the normal is
+/// the bisector `normalize(outgoing − incoming)` — and since it points back
+/// along the incoming beam, the coating it carries is listed from the side that
+/// beam meets first.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] if the two directions are the same, where there
+/// is no reflection, or if either is degenerate.
+pub fn turning_normal(incoming: Vec3, outgoing: Vec3) -> Result<Vec3> {
+    let incoming = unit(incoming, "incoming direction")?;
+    let outgoing = unit(outgoing, "outgoing direction")?;
+    unit(outgoing - incoming, "reflection bisector")
+}
+
+/// A unit vector, or an error naming what was degenerate.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] if the vector is not finite or has no length.
+fn unit(value: Vec3, what: &str) -> Result<Vec3> {
+    if !value.iter().all(|c| c.is_finite()) {
+        return Err(Error::InvalidParameter(format!("{what} must be finite, got {value:?}")));
+    }
+    match value.try_normalize(0.0) {
+        Some(unit) => Ok(unit),
+        None => Err(Error::InvalidParameter(format!("{what} has no direction"))),
     }
 }
 

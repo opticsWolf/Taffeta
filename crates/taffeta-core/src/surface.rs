@@ -153,14 +153,16 @@ impl Surface {
     #[inline]
     fn interact_checked(&self, hit: &SurfaceHit, n1: Index, n2: Index, out: &mut Vec<Outgoing>) -> Result<()> {
         let ray = &hit.local_ray;
-        let ctx = Context {
-            direction: ray.direction,
-            hit: &hit.local,
+        // The scalar door: it returns rays with energies, no field, so it asks
+        // the interface for its powers only.
+        let ctx = Context::new(
+            ray.direction,
+            &hit.local,
             n1,
             n2,
-            wavelength_nm: ray.wavelength_nm,
-            coating: self.interaction.coating().or(self.coating.as_deref()),
-        };
+            ray.wavelength_nm,
+            self.interaction.coating().or(self.coating.as_deref()),
+        );
         let mut branches: Vec<Branch> = BRANCH_BUFFER.with(Cell::take);
         self.interaction.interact(&ctx, &mut branches);
         let mut outcome = Ok(());

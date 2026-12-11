@@ -262,6 +262,7 @@ fn the_stages_of_the_cooke_trace() {
                     n2: at.n2,
                     wavelength_nm: at.local_ray.wavelength_nm,
                     coating: None,
+                    answer: taffeta_core::interaction::Answer::Powers,
                 };
                 pool.clear();
                 s.surface.interaction.interact(&ctx, &mut pool);
@@ -495,6 +496,7 @@ fn the_stages_of_the_cooke_trace_in_situ() {
                     n2,
                     wavelength_nm: PRIMARY_NM,
                     coating: None,
+                    answer: taffeta_core::interaction::Answer::Powers,
                 };
                 pool.clear();
                 s.surface.interaction.interact(&ctx, &mut pool);

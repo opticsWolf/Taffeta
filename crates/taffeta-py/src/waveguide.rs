@@ -11,8 +11,10 @@
 //! borrow the Rust API makes, made explicitly.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use numpy::{IntoPyArray, PyArray2, PyReadonlyArray2};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use taffeta::core::coating::IdealCoating;
 use taffeta::core::fresnel::Index;
@@ -33,12 +35,14 @@ use taffeta::waveguide::plate::{
 use taffeta::waveguide::scene::{Scene, SceneSurface};
 use taffeta::waveguide::source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
 use taffeta::waveguide::trace::{
-    PolarizedTraceResult, TraceConfig, TraceMode, TraceResult, Tracer as SeqTracer,
+    PolarizedTraceResult, TargetError as SeqTargetError, TargetOutcome as SeqTargetOutcome,
+    TargetedTrace as SeqTargetedTrace, TraceConfig, TraceMode, TraceResult,
+    Tracer as SeqTracer,
 };
 use taffeta::waveguide::{GratingSpec as SeqGratingSpec, SubBin};
 
 use crate::coatings::Coat;
-use crate::convert::{array1, array1_i64, array2, borrowed_rows};
+use crate::convert::{array1, array1_i64, array2, array2_flat, borrowed_rows};
 use crate::error;
 use crate::materials::Material;
 
@@ -82,6 +86,13 @@ impl Face {
 pub struct Edge {
     /// The engine's edge.
     inner: SeqEdge,
+}
+
+impl Edge {
+    /// The engine's edge, for a builder in another module of this crate.
+    pub(crate) fn engine(&self) -> SeqEdge {
+        self.inner
+    }
 }
 
 #[pymethods]
@@ -406,7 +417,7 @@ impl Detector {
 impl Detector {
     /// The scene surface this detector is: a plane that absorbs, in air, marked
     /// as a detector and windowed to the rectangle asked for.
-    fn surface(&self) -> PyResult<SceneSurface> {
+    pub(crate) fn surface(&self) -> PyResult<SceneSurface> {
         let frame = Frame::translation(Vec3::new(0.0, 0.0, self.z_mm)).map_err(error::core)?;
         let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
             .with_frame(frame)
@@ -1190,6 +1201,44 @@ impl Config {
         Self { inner: TraceConfig::roulette(seed) }
     }
 
+    /// A Russian-roulette configuration that knows where the eye is: a draw with a
+    /// base seed and the detector an eyebox sits on.
+    ///
+    /// This is the third scheme of a waveguide study. `deterministic` follows every
+    /// branch and is exact at its cutoff; `roulette(seed)` follows one chain per
+    /// hit, drawn by weight; `eyebox_aware(seed, detector)` follows the branches
+    /// that can reach the eye instead of drawing for them, so the deliveries that
+    /// matter are not left to chance. The two steps of that look-ahead are the
+    /// tracer's own (`TraceConfig.look_ahead`), not a setting: a branch that lands
+    /// on the detector, or on a face it refracts through onto the detector, is
+    /// followed exactly, which is what the deterministic trace does with it, so it
+    /// costs no bias.
+    ///
+    /// Several batches over the same rays with different seeds are independent
+    /// draws; their mean is the estimate and their spread is its error.
+    #[staticmethod]
+    #[pyo3(signature = (seed, detector))]
+    fn eyebox_aware(seed: u64, detector: usize) -> Self {
+        Self { inner: TraceConfig::roulette(seed).with_eyebox(detector) }
+    }
+
+    /// The same limits as a roulette draw with this base seed.
+    ///
+    /// It keeps the cutoff, the depth limit and the interaction cap, so a study
+    /// that compares an exact trace with a drawn one configures those once; the
+    /// mode and the seed are what change. `draw(seed).with_eyebox(detector)` is the
+    /// eyebox-aware draw, `draw(seed)` alone the plain one.
+    #[must_use]
+    fn draw(&self, seed: u64) -> Self {
+        Self {
+            inner: TraceConfig {
+                mode: TraceMode::RussianRoulette,
+                seed,
+                ..self.inner.clone()
+            },
+        }
+    }
+
     /// Records up to `count` paths per trace.
     #[must_use]
     fn recording(&self, count: usize) -> Self {
@@ -1214,6 +1263,25 @@ impl Config {
         Self { inner: self.inner.clone().with_eyebox(detector) }
     }
 
+    /// The base seed of the per-ray streams: each ray's stream is a function of
+    /// this and the ray's index in the batch, so a seed and a batch are a
+    /// reproducible draw.
+    #[must_use]
+    fn with_seed(&self, seed: u64) -> Self {
+        Self { inner: TraceConfig { seed, ..self.inner.clone() } }
+    }
+
+    /// The safety cap on the interactions of one trace; a branch still alive when
+    /// it is reached is booked as cutoff.
+    ///
+    /// It is a cap and not a limit on the physics: a facet array at a fine cutoff
+    /// carries thousands of branches per ray, and the count per *branch* is what
+    /// `max_depth` limits.
+    #[must_use]
+    fn with_max_interactions(&self, count: usize) -> Self {
+        Self { inner: TraceConfig { max_interactions: count, ..self.inner.clone() } }
+    }
+
     /// `"deterministic"` or `"roulette"`.
     #[getter]
     fn mode(&self) -> &'static str {
@@ -1235,10 +1303,38 @@ impl Config {
         self.inner.max_depth
     }
 
+    /// The cap on the interactions of one trace.
+    #[getter]
+    fn max_interactions(&self) -> usize {
+        self.inner.max_interactions
+    }
+
     /// The base seed of the per-ray streams.
     #[getter]
     fn seed(&self) -> u64 {
         self.inner.seed
+    }
+
+    /// The detector an eyebox sits on, or `None` for a weight-proportional draw.
+    #[getter]
+    fn eyebox(&self) -> Option<usize> {
+        self.inner.eyebox
+    }
+
+    /// What a roulette trace looks ahead with: `"two_surface"` when an eyebox is
+    /// declared, `"none"` otherwise.
+    ///
+    /// A draw follows a branch exactly when it can deliver: one that lands on the
+    /// detector, and one that refracts through the next face onto it. Following is
+    /// what the deterministic trace does with that branch, so the shorter path
+    /// costs no bias and removes the variance of sampling for it. It is not a
+    /// switch; declaring the eyebox is what turns it on.
+    #[getter]
+    fn look_ahead(&self) -> &'static str {
+        match (self.inner.mode, self.inner.eyebox) {
+            (TraceMode::RussianRoulette, Some(_)) => "two_surface",
+            _ => "none",
+        }
     }
 }
 
@@ -1727,6 +1823,119 @@ impl Polarized {
     }
 }
 
+/// What a trace to a target error produced.
+///
+/// The map is the mean over the batches the loop traced. `error` is the
+/// estimated standard error of that mean, taken from the spread between the
+/// batches and from nothing else, and `relative` is the same per bin over the
+/// bin's own mean. That estimate is an internal consistency statement about the
+/// draw, not a bound on its bias: a spread of zero means the batches agreed, not
+/// that they are right.
+///
+/// `rms` is the estimated relative RMS error over the bins holding at least 1 %
+/// of the map — the definition the Rust report's tables use — and it is `inf`
+/// when the estimate cannot be made at all (fewer than two batches, or a map so
+/// flat that no bin holds 1 % of it), so a caller never reads "no information"
+/// as "met".
+#[pyclass(module = "taffeta", name = "TargetedTrace")]
+pub struct Targeted {
+    /// The engine's answer.
+    inner: SeqTargetedTrace,
+    /// The accumulator's `(bins_x, bins_y)`, so a flat map comes back shaped.
+    bins: (usize, usize),
+}
+
+#[pymethods]
+impl Targeted {
+    /// The mean map over the batches, `bins_y` rows of `bins_x` bins.
+    #[getter]
+    fn map(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        self.channel(py, &self.inner.map, "the mean map")
+    }
+
+    /// The estimated standard error of the mean, per bin, as energy.
+    #[getter]
+    fn error(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        self.channel(py, &self.inner.error, "the error map")
+    }
+
+    /// The same error relative to each bin's own mean, zero where it is not
+    /// positive.
+    #[getter]
+    fn relative(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        self.channel(py, &self.inner.relative, "the relative error map")
+    }
+
+    /// The estimated relative RMS error over the reported bins; `inf` when it
+    /// cannot be estimated.
+    #[getter]
+    fn rms(&self) -> f64 {
+        self.inner.rms
+    }
+
+    /// How many bins the RMS was taken over.
+    #[getter]
+    fn reported_bins(&self) -> usize {
+        self.inner.bins
+    }
+
+    /// Rays traced, `batches × batch_rays`.
+    #[getter]
+    fn rays(&self) -> usize {
+        self.inner.rays
+    }
+
+    /// Batches traced.
+    #[getter]
+    fn batches(&self) -> usize {
+        self.inner.batches
+    }
+
+    /// Why the loop stopped: `"met"`, `"ray_cap"` or `"time_cap"`.
+    #[getter]
+    fn outcome(&self) -> &'static str {
+        match self.inner.outcome {
+            SeqTargetOutcome::Met => "met",
+            SeqTargetOutcome::RayCap => "ray_cap",
+            SeqTargetOutcome::TimeCap => "time_cap",
+        }
+    }
+
+    /// Whether the target was met rather than capped.
+    #[getter]
+    fn met(&self) -> bool {
+        self.inner.met()
+    }
+
+    /// Wall-clock seconds the loop took, accumulation included.
+    #[getter]
+    fn seconds(&self) -> f64 {
+        self.inner.seconds
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<TargetedTrace {} batches, {} rays, rms {:.4} over {} bins, {} after {:.3} s>",
+            self.inner.batches,
+            self.inner.rays,
+            self.inner.rms,
+            self.inner.bins,
+            self.outcome(),
+            self.inner.seconds
+        )
+    }
+}
+
+impl Targeted {
+    /// One of the flat estimates, as a `bins_y × bins_x` array.
+    ///
+    /// # Errors
+    /// [`PyValueError`] when the estimate is not one map of the accumulator.
+    fn channel(&self, py: Python<'_>, values: &[f64], what: &str) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(py, values.to_vec(), self.bins.1, self.bins.0, what)
+    }
+}
+
 /// A branching tracer over one configuration.
 #[pyclass(module = "taffeta", name = "Tracer")]
 pub struct Tracer {
@@ -1919,6 +2128,187 @@ impl Tracer {
             .collect::<(Vec<_>, Vec<_>)>();
         Ok((Polarized::new(first, None), Polarized::new(second, None)))
     }
+
+    /// Traces batches of rays until the eyebox map's estimated relative RMS error
+    /// is at or below `target_rms`, or a cap is reached.
+    ///
+    /// This is the roulette that decides for itself how many rays it needs. Each
+    /// batch is traced under a seed of its own — every batch is an independent
+    /// estimate of the same map — and binned into a fresh copy of `eyebox`, so
+    /// `eyebox` is a *definition* here and is left as it was. The mean and the
+    /// estimated standard error of that mean are updated batch by batch, and once
+    /// `min_batches` are in, the loop stops as soon as the standard error's
+    /// relative RMS over the bins holding 1 % of the map is at or below the
+    /// target. There is no reference map: the loop knows nothing but its own
+    /// batches, which is what makes it usable where the deterministic trace is
+    /// too expensive to be the answer.
+    ///
+    /// The rays of a batch are the first `batch_rays` of the bundle, cycled when
+    /// the bundle is shorter, so every batch has the same launch composition and
+    /// the spread between batches is the sampler's alone. Every traced ray is
+    /// booked to field 0 and wavelength 0, so `eyebox` must hold one field and
+    /// one wavelength.
+    ///
+    /// `min_batches` is what makes "met" mean something: the estimated standard
+    /// error of `B` batches is itself a random variable with a relative 1σ of
+    /// about `1/√(2(B − 1))` — 18 % at 16 batches, 13 % at 32 — so a target that
+    /// exactly matches the achievable error is met on about half the runs. A
+    /// setting below the trustworthiness the caller wants is allowed; it is their
+    /// estimate to trust.
+    ///
+    /// The configuration must be a draw (`TraceConfig.draw`,
+    /// `TraceConfig.roulette` or `TraceConfig.eyebox_aware`); add
+    /// `with_eyebox(detector)` to have the look-ahead, which is worth an order of
+    /// magnitude on a facet array.
+    ///
+    /// # Errors
+    /// `ValueError` if a target setting is out of range, if the configuration is
+    /// not a draw, or if `eyebox` is not a single field and wavelength;
+    /// [`WaveguideError`][crate::error::WaveguideError] for a scene the engine
+    /// refuses.
+    #[pyo3(signature = (plate, origins, directions, wavelength_nm, eyebox, target_rms = 0.01, energy = 1.0, batch_rays = 25, min_batches = 16, max_rays = 100_000, max_time = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn trace_to_target(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        origins: PyReadonlyArray2<'_, f64>,
+        directions: PyReadonlyArray2<'_, f64>,
+        wavelength_nm: f64,
+        eyebox: &Eye,
+        target_rms: f64,
+        energy: f64,
+        batch_rays: usize,
+        min_batches: usize,
+        max_rays: usize,
+        max_time: Option<f64>,
+    ) -> PyResult<Targeted> {
+        let rays = crate::convert::rays(
+            borrowed_rows(&origins, 3, "origins")?,
+            borrowed_rows(&directions, 3, "directions")?,
+            wavelength_nm,
+            energy,
+        )?;
+        let target = target_error(target_rms, batch_rays, min_batches, max_rays, max_time)?;
+        single_slot(eyebox)?;
+        let traced = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene)
+                    .trace_to_target(&rays, &eyebox.inner, &target)
+                    .map_err(error::parameter)
+            })
+        })??;
+        Ok(Targeted { inner: traced, bins: (eyebox.inner.bins_x, eyebox.inner.bins_y) })
+    }
+
+    /// [`Tracer::trace_to_target`] on the **field**, stopping on the map's `S₀`,
+    /// the energy it delivers cell by cell.
+    ///
+    /// `jones` is carried through every batch, so this reaches a target for one
+    /// input state; an unpolarized beam is the incoherent sum of the two states of
+    /// an orthogonal pair, which is two loops and an addition. The accumulator is
+    /// given a Stokes map whatever its definition was built with, and the estimate
+    /// comes from `S₀` rather than from scalar branch weights.
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_to_target`], plus the polarized trace's own.
+    #[pyo3(signature = (plate, origins, directions, wavelength_nm, eyebox, target_rms = 0.01, energy = 1.0, jones = (1.0, 0.0), batch_rays = 25, min_batches = 16, max_rays = 100_000, max_time = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn trace_to_target_polarized(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        origins: PyReadonlyArray2<'_, f64>,
+        directions: PyReadonlyArray2<'_, f64>,
+        wavelength_nm: f64,
+        eyebox: &Eye,
+        target_rms: f64,
+        energy: f64,
+        jones: (f64, f64),
+        batch_rays: usize,
+        min_batches: usize,
+        max_rays: usize,
+        max_time: Option<f64>,
+    ) -> PyResult<Targeted> {
+        let rays = crate::convert::rays(
+            borrowed_rows(&origins, 3, "origins")?,
+            borrowed_rows(&directions, 3, "directions")?,
+            wavelength_nm,
+            energy,
+        )?;
+        let state = jones_vector(jones)?;
+        let target = target_error(target_rms, batch_rays, min_batches, max_rays, max_time)?;
+        single_slot(eyebox)?;
+        let traced = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene)
+                    .trace_to_target_polarized(&rays, &eyebox.inner, &state, &target)
+                    .map_err(error::parameter)
+            })
+        })??;
+        Ok(Targeted { inner: traced, bins: (eyebox.inner.bins_x, eyebox.inner.bins_y) })
+    }
+}
+
+/// The target and its limits, as the engine's type.
+///
+/// # Errors
+/// [`PyValueError`] for a setting the loop refuses; the engine checks the same
+/// numbers, and checking them here names the argument rather than the field.
+fn target_error(
+    rms: f64,
+    batch_rays: usize,
+    min_batches: usize,
+    max_rays: usize,
+    max_time: Option<f64>,
+) -> PyResult<SeqTargetError> {
+    let mut target = SeqTargetError::new(rms);
+    target.batch_rays = batch_rays;
+    target.min_batches = min_batches;
+    target.max_rays = max_rays;
+    if let Some(seconds) = max_time {
+        let time = Duration::try_from_secs_f64(seconds).map_err(|_| {
+            PyValueError::new_err(format!(
+                "a time cap is a finite, non-negative number of seconds, got {seconds}"
+            ))
+        })?;
+        target.max_time = Some(time);
+    }
+    target.validate().map_err(error::parameter)?;
+    Ok(target)
+}
+
+/// Rejects an accumulator a target loop cannot report on.
+///
+/// # Errors
+/// [`PyValueError`] unless the eyebox holds one field and one wavelength — a
+/// target loop books every ray to field 0 and wavelength 0, so the map it
+/// reports is one slot, and a shaped array of several slots would say nothing —
+/// and unless it is empty, because the loop bins into a *copy* of the definition
+/// and keeps what the copy already held: an accumulator with a map in it would
+/// offset every batch, and the mean it reported would be that offset plus the
+/// estimate.
+fn single_slot(eyebox: &Eye) -> PyResult<()> {
+    if eyebox.inner.n_fields != 1 || eyebox.inner.n_wavelengths != 1 {
+        return Err(PyValueError::new_err(format!(
+            "a trace to a target books field 0 and wavelength 0 only; \
+             the eyebox holds {} fields and {} wavelengths",
+            eyebox.inner.n_fields, eyebox.inner.n_wavelengths
+        )));
+    }
+    let binned = eyebox.inner.bins().iter().any(|bin| *bin != 0.0)
+        || eyebox
+            .inner
+            .stokes_bins()
+            .is_some_and(|cells| cells.iter().any(|cell| cell.s0 != 0.0));
+    if binned {
+        return Err(PyValueError::new_err(
+            "a trace to a target bins into fresh copies of its eyebox, so the eyebox \
+             it is given must be an empty definition; take a new one with \
+             Eyebox.new (or from_source) and accumulate nothing into it",
+        ));
+    }
+    Ok(())
 }
 
 /// The four channels of one accumulator map, `S0` through `S3`.
@@ -1961,7 +2351,7 @@ fn jones_vector(jones: (f64, f64)) -> PyResult<JonesVector> {
     Ok(JonesVector::from_sp(Index::new(jones.0, 0.0), Index::new(jones.1, 0.0)))
 }
 
-/// Runs `body` on the scene of a `Plate` or a `Cascade`.
+/// Runs `body` on the scene of a `Plate`, a `Cascade` or a `FacetArray`.
 fn with_scene<T>(    plate: &Bound<'_, PyAny>,
     body: impl FnOnce(&Scene) -> T,
 ) -> PyResult<T> {
@@ -1971,8 +2361,11 @@ fn with_scene<T>(    plate: &Bound<'_, PyAny>,
     if let Ok(cascade) = plate.extract::<PyRef<'_, Cascade>>() {
         return Ok(body(cascade.scene()));
     }
+    if let Ok(array) = plate.extract::<PyRef<'_, crate::facets::FacetArray>>() {
+        return Ok(body(array.scene()));
+    }
     Err(error::argument(
-        "expected a Plate or a Cascade from a slab or cascade builder",
+        "expected a Plate, a Cascade or a FacetArray from a waveguide builder",
     ))
 }
 
@@ -2073,6 +2466,25 @@ impl Eye {
         Ok(())
     }
 
+    /// Bins a batch traced from explicit rays, as field 0 and wavelength 0.
+    ///
+    /// `Tracer.trace` takes origins and directions, not a source grid, so its
+    /// batch carries no field or wavelength index; this is the door for it. Use
+    /// [`Eye::accumulate`] when the rays came from a `SourceGrid` and the map is
+    /// per field and per wavelength.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a scene the engine
+    /// refuses.
+    fn accumulate_rays(&mut self, plate: &Bound<'_, PyAny>, batch: &Batch) -> PyResult<()> {
+        with_scene(plate, |scene| -> PyResult<()> {
+            for result in &batch.results {
+                self.inner.accumulate(scene, result, 0, 0).map_err(error::waveguide)?;
+            }
+            Ok(())
+        })?
+    }
+
     /// Bins a batch traced polarized, so each cell also collects a Stokes vector.
     ///
     /// The accumulator must have been built with [`Eye::with_stokes`], which is
@@ -2099,6 +2511,28 @@ impl Eye {
         })?;
         result.map_err(error::waveguide)?;
         Ok(())
+    }
+
+    /// Bins a polarized batch traced from explicit rays, as field 0 and wavelength
+    /// 0: [`Eye::accumulate_rays`] for a field trace.
+    ///
+    /// The accumulator must have been built with [`Eye::with_stokes`], as for
+    /// [`Eye::accumulate_polarized`].
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a scene the engine
+    /// refuses.
+    fn accumulate_polarized_rays(
+        &mut self,
+        plate: &Bound<'_, PyAny>,
+        batch: &Polarized,
+    ) -> PyResult<()> {
+        with_scene(plate, |scene| -> PyResult<()> {
+            for trace in &batch.traces {
+                self.inner.accumulate(scene, trace, 0, 0).map_err(error::waveguide)?;
+            }
+            Ok(())
+        })?
     }
 
     /// The map of one field and wavelength, as `bins_y` rows of `bins_x` bins.
@@ -2295,6 +2729,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Batch>()?;
     m.add_class::<RayBatch>()?;
     m.add_class::<Tracer>()?;
+    m.add_class::<Targeted>()?;
     m.add_class::<Eye>()?;
     m.add_class::<Step>()?;
     m.add_class::<Record>()?;

@@ -116,6 +116,7 @@
 //! identical from run to run.
 
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
@@ -127,7 +128,8 @@ use taffeta_core::polarization::{
 };
 use taffeta_core::{Frame, Outgoing, Ray, Vec3};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::eyebox::{Eyebox, MapSpread};
 use crate::path::{PathRecord, PathStep};
 use crate::rng::Rng;
 use crate::scene::{Scene, SurfaceRole};
@@ -230,6 +232,186 @@ impl TraceConfig {
     pub fn with_eyebox(mut self, detector: usize) -> Self {
         self.eyebox = Some(detector);
         self
+    }
+}
+
+/// A target relative RMS error on an eyebox map, and the limits of the loop that
+/// reaches it.
+///
+/// [`Tracer::trace_to_target`] traces batches of [`TargetError::batch_rays`]
+/// roulette rays, averages their maps, and stops when the *estimated* error —
+/// the standard error of that mean, taken from the spread between the batches
+/// and from nothing else — is at or below [`TargetError::rms`]. The RMS is over
+/// the bins holding at least 1 % of the map
+/// ([`REPORT_THRESHOLD`](crate::eyebox::REPORT_THRESHOLD)), the definition the
+/// report's §17 tables use, so the number a loop reports and the number a bench
+/// measures are the same number.
+///
+/// # The defaults, and why `min_batches` is 16
+///
+/// The estimated standard error of `B` batches is `s/√B` with `s` a sample
+/// standard deviation over `B` batches, so the estimate is itself a random
+/// variable with a relative 1σ of about `1/√(2(B − 1))`: **27 % at 8 batches,
+/// 24 % at 10, 21 % at 12, 18 % at 16, 13 % at 32**. Sixteen is the smallest
+/// default whose own noise is under a fifth of a 1 % target, i.e. the smallest
+/// count at which "met" is a statement about the map rather than about the draw
+/// that happened to come out low. Stopping earlier is allowed — set `min_batches` — at the
+/// cost of that trustworthiness, and it is the reason a target that exactly
+/// matches the achievable error is met on about half of the runs and not on the
+/// other half: the estimate straddles it, by construction and not by defect.
+///
+/// The defaults are 1 % RMS, 25 rays a batch, 16 batches, 100 000 rays and no
+/// time cap; [`TargetError::new`] and the `with_*` setters change them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetError {
+    /// Target relative RMS error, as a fraction: `0.01` is 1 %.
+    pub rms: f64,
+    /// Rays in one batch. A batch is the same launch rays every time, cycled
+    /// from the start of the bundle if it is shorter, so the spread between
+    /// batches is the sampler's variance and not the source's.
+    pub batch_rays: usize,
+    /// Batches traced before the estimate is trusted; at least two, since one
+    /// batch has no spread.
+    pub min_batches: usize,
+    /// Hard cap on the rays the loop traces.
+    pub max_rays: usize,
+    /// Hard cap on the loop's wall-clock time; `None` for no time cap.
+    pub max_time: Option<Duration>,
+}
+
+impl Default for TargetError {
+    fn default() -> Self {
+        Self {
+            rms: 0.01,
+            batch_rays: 25,
+            min_batches: 16,
+            max_rays: 100_000,
+            max_time: None,
+        }
+    }
+}
+
+impl TargetError {
+    /// A target of `rms` with the default loop (25 rays a batch, 16 batches,
+    /// 100 000 rays, no time cap); see [`TargetError`] for the fields.
+    #[must_use]
+    pub fn new(rms: f64) -> Self {
+        Self { rms, ..Self::default() }
+    }
+
+    /// The rays of one batch.
+    #[must_use]
+    pub fn with_batch_rays(mut self, rays: usize) -> Self {
+        self.batch_rays = rays;
+        self
+    }
+
+    /// The batches to trace before the estimate is trusted.
+    #[must_use]
+    pub fn with_min_batches(mut self, batches: usize) -> Self {
+        self.min_batches = batches;
+        self
+    }
+
+    /// The ray cap.
+    #[must_use]
+    pub fn with_max_rays(mut self, rays: usize) -> Self {
+        self.max_rays = rays;
+        self
+    }
+
+    /// The wall-clock cap.
+    #[must_use]
+    pub fn with_max_time(mut self, time: Duration) -> Self {
+        self.max_time = Some(time);
+        self
+    }
+
+    /// Checks the loop can run at all.
+    ///
+    /// [`Tracer::trace_to_target`] checks this itself; calling it up front only
+    /// moves the error.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `rms` is not positive and finite, if a
+    /// batch holds no rays, if fewer than two batches are asked for (a spread
+    /// needs two), or if the ray cap is below one batch.
+    pub fn validate(&self) -> Result<()> {
+        crate::error::positive(self.rms, "target relative rms")?;
+        if self.batch_rays == 0 {
+            return Err(Error::InvalidParameter("a batch needs at least one ray".into()));
+        }
+        if self.min_batches < 2 {
+            return Err(Error::InvalidParameter(format!(
+                "a spread needs at least two batches, got {}",
+                self.min_batches
+            )));
+        }
+        if self.max_rays < self.batch_rays {
+            return Err(Error::InvalidParameter(format!(
+                "max_rays {} is below one batch of {} rays",
+                self.max_rays, self.batch_rays
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Why a [`Tracer::trace_to_target`] loop stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetOutcome {
+    /// The estimated relative RMS is at or below the target.
+    Met,
+    /// The loop reached [`TargetError::max_rays`] first.
+    RayCap,
+    /// The loop reached [`TargetError::max_time`] first.
+    TimeCap,
+}
+
+impl TargetOutcome {
+    /// Whether the target was met rather than capped.
+    #[must_use]
+    pub fn met(&self) -> bool {
+        matches!(self, Self::Met)
+    }
+}
+
+/// What a trace to a target error produced.
+///
+/// The map is the mean over the batches, and the error is the estimated standard
+/// error of that mean — an internal consistency statement, not a bound on the
+/// sampler's bias.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetedTrace {
+    /// The mean map over the batches, laid out like
+    /// [`Eyebox::bins`]: `[slot][iy * bins_x + ix]`, or the `S₀` bins of a
+    /// polarized run.
+    pub map: Vec<f64>,
+    /// Estimated standard error of the mean, per bin, in energy.
+    pub error: Vec<f64>,
+    /// The same relative to each bin's mean, zero where the mean is not positive.
+    pub relative: Vec<f64>,
+    /// Estimated relative RMS error over the bins holding at least 1 % of the
+    /// map; [`f64::INFINITY`] when it cannot be estimated.
+    pub rms: f64,
+    /// Bins that RMS was taken over.
+    pub bins: usize,
+    /// Rays traced, `batches × TargetError::batch_rays`.
+    pub rays: usize,
+    /// Batches traced.
+    pub batches: usize,
+    /// Whether the target was met, or which cap stopped the loop.
+    pub outcome: TargetOutcome,
+    /// Wall-clock seconds the loop took, accumulation included.
+    pub seconds: f64,
+}
+
+impl TargetedTrace {
+    /// Whether the target was met rather than capped; the short form of
+    /// [`TargetedTrace::outcome`].
+    #[must_use]
+    pub fn met(&self) -> bool {
+        self.outcome.met()
     }
 }
 
@@ -539,14 +721,15 @@ impl<'a> Tracer<'a> {
             // through `Surface::interact`: that one builds a branch list of its
             // own on every call, which is a heap allocation per hit.
             check_indices(n1, n2)?;
-            let ctx = Context {
-                direction: hit.local_ray.direction,
-                hit: &hit.local,
+            // The scalar trace reads branch weights only: powers, no field.
+            let ctx = Context::new(
+                hit.local_ray.direction,
+                &hit.local,
                 n1,
                 n2,
-                wavelength_nm: item.ray.wavelength_nm,
-                coating: surface.interaction.coating().or(surface.coating.as_deref()),
-            };
+                item.ray.wavelength_nm,
+                surface.interaction.coating().or(surface.coating.as_deref()),
+            );
             branches.clear();
             surface.interaction.interact(&ctx, branches);
             outgoing.clear();
@@ -708,20 +891,172 @@ impl<'a> Tracer<'a> {
             })
             .collect()
     }
+
+    /// Traces batches of roulette rays until the eyebox map's **estimated**
+    /// relative RMS error is at or below `target.rms`, or a cap is reached.
+    ///
+    /// Each batch is traced under a seed of its own — every batch is an
+    /// independent estimate of the same map — and binned into a fresh copy of
+    /// `eyebox`. The mean and the standard error of the mean are updated batch by
+    /// batch ([`MapSpread`]), and once [`TargetError::min_batches`] batches are in,
+    /// the loop stops as soon as that standard error's relative RMS is at or
+    /// below the target. There is no reference map here: the loop knows nothing
+    /// but its own batches, which is what makes it usable on a design whose
+    /// deterministic trace is too expensive to be the answer.
+    ///
+    /// Every traced ray is booked to field 0 and wavelength 0 of `eyebox`, as the
+    /// report's bench does, so the call is for one field and wavelength at a
+    /// time. The eyebox-aware look-ahead is whatever the configuration says:
+    /// [`TraceConfig::with_eyebox`] to have it, and it is worth 80× against the
+    /// plain draw at equal error on a facet array (`tests/facet_array.rs`, report
+    /// §17.4).
+    ///
+    /// The rays of a batch are the first [`TargetError::batch_rays`] of `rays`,
+    /// cycled when the bundle is shorter, so every batch has the same launch
+    /// composition and the spread between batches is the sampler's alone.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `target` does not validate or the
+    /// configuration is not [`TraceMode::RussianRoulette`]; and whatever the
+    /// traces raise.
+    pub fn trace_to_target(
+        &self,
+        rays: &[Ray],
+        eyebox: &Eyebox,
+        target: &TargetError,
+    ) -> Result<TargetedTrace> {
+        let batch = batch_of(rays, target)?;
+        self.to_target(eyebox, target, |config, accumulator| {
+            let results = Tracer::new(self.scene, config).trace(&batch)?;
+            for result in &results {
+                accumulator.accumulate(self.scene, result, 0, 0)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// [`Tracer::trace_to_target`] on the **field**, stopping on the map's
+    /// `S₀` — the energy it delivers, cell by cell.
+    ///
+    /// `state` is carried through every batch, so this reaches a target for one
+    /// input state; an unpolarized beam is the incoherent sum of the two states
+    /// of [`JonesVector::orthogonal_pair`], which is two loops and an addition.
+    /// The accumulator is given a Stokes map whatever the caller's `eyebox` was
+    /// built with, and the estimate is taken from `S₀`, not from the scalar
+    /// branch weights.
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_to_target`], plus the polarized trace's own.
+    pub fn trace_to_target_polarized(
+        &self,
+        rays: &[Ray],
+        eyebox: &Eyebox,
+        state: &JonesVector,
+        target: &TargetError,
+    ) -> Result<TargetedTrace> {
+        let batch = batch_of(rays, target)?;
+        let state = *state;
+        self.to_target(&eyebox.clone().with_stokes(), target, |config, accumulator| {
+            let results = Tracer::new(self.scene, config).trace_polarized(&batch, &state)?;
+            for result in &results {
+                accumulator.accumulate(self.scene, &result.trace, 0, 0)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The loop both target methods share: one batch, one map, one update.
+    ///
+    /// `batch` traces a batch under the seed it is handed and bins it into the
+    /// accumulator it is handed, which is a clean copy of `eyebox`'s definition.
+    fn to_target<F>(&self, eyebox: &Eyebox, target: &TargetError, mut batch: F) -> Result<TargetedTrace>
+    where
+        F: FnMut(&TraceConfig, &mut Eyebox) -> Result<()>,
+    {
+        target.validate()?;
+        if self.config.mode != TraceMode::RussianRoulette {
+            return Err(Error::InvalidParameter(format!(
+                "a target error is a roulette option, but the mode is {:?}",
+                self.config.mode
+            )));
+        }
+        let started = Instant::now();
+        let mut spread = MapSpread::new(eyebox.bins().len());
+        let mut rays = 0;
+        let mut batches = 0;
+        let outcome = loop {
+            // The caps are checked before a batch, not during it: a loop over a
+            // target always traces at least one batch, so a zero time cap still
+            // answers with a map and a spread.
+            if batches > 0
+                && let Some(limit) = target.max_time
+                && started.elapsed() >= limit
+            {
+                break TargetOutcome::TimeCap;
+            }
+            if rays + target.batch_rays > target.max_rays {
+                break TargetOutcome::RayCap;
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let seed = Rng::stream_seed(self.config.seed, batches as u64);
+            let config = TraceConfig { seed, ..self.config.clone() };
+            let mut accumulator = eyebox.clone();
+            batch(&config, &mut accumulator)?;
+            spread.push(&batch_map(&accumulator))?;
+            batches += 1;
+            rays += target.batch_rays;
+            if batches >= target.min_batches && spread.rms() <= target.rms {
+                break TargetOutcome::Met;
+            }
+        };
+        Ok(TargetedTrace {
+            map: spread.mean().to_vec(),
+            error: spread.standard_error(),
+            relative: spread.relative(),
+            rms: spread.rms(),
+            bins: spread.reported_bins(),
+            rays,
+            batches,
+            outcome,
+            seconds: started.elapsed().as_secs_f64(),
+        })
+    }
+}
+
+/// The rays of one batch: `target.batch_rays` of `rays`, cycled from the start
+/// when the bundle is shorter.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] if the bundle is empty.
+fn batch_of(rays: &[Ray], target: &TargetError) -> Result<Vec<Ray>> {
+    if rays.is_empty() {
+        return Err(Error::InvalidParameter("a trace to a target needs at least one ray".into()));
+    }
+    Ok((0..target.batch_rays).map(|index| rays[index % rays.len()]).collect())
+}
+
+/// The map a batch is averaged from: the energy bins of a scalar accumulator, or
+/// the `S₀` bins of a polarized one.
+fn batch_map(accumulator: &Eyebox) -> Vec<f64> {
+    accumulator
+        .stokes_bins()
+        .map_or_else(|| accumulator.bins().to_vec(), |stokes| stokes.iter().map(|s| s.s0).collect())
 }
 
 /// What a roulette hit is worth doing with one of its branches.
 ///
 /// The draw is the only thing that makes a roulette trace differ from run to run,
 /// so anything that can be settled without a draw is settled without one: a
-/// branch that ends at the eyebox is *followed*, and a branch that can deliver
-/// nothing is *booked*. Neither is a guess — both are what the deterministic
-/// trace does with that branch — so dropping the draw there costs no bias and
-/// removes the variance it would have contributed.
+/// branch that ends at the eyebox is *followed*, a branch that refracts through
+/// the next face onto the eyebox is *followed* too, and a branch that can deliver
+/// nothing is *booked*. None is a guess — each is what the deterministic trace
+/// does with that branch — so dropping the draw there costs no bias and removes
+/// the variance it would have contributed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Worth {
-    /// Followed exactly: the next surface is the eyebox detector, and a
-    /// terminal delivery is worth every branch it costs.
+    /// Followed exactly: the next surface is the eyebox detector, or the surface
+    /// after it is, so following costs one or two interactions and delivers for
+    /// certain.
     Split,
     /// Not followed, and booked as [`TraceResult::edge`]: the next surface is
     /// an absorbing side wall, so the branch delivers nothing and its energy
@@ -736,10 +1071,18 @@ enum Worth {
 
 /// What a roulette trace should do with `ray`, one of the branches of a hit.
 ///
-/// One nearest-hit query — the query the branch itself would need — is enough to
-/// say whether the branch is worth following exactly, worth drawing for, or worth
-/// neither. The query is only a look-ahead: `Draw` is what an unrecognised answer
-/// becomes, so the draw stays exactly the weight-proportional one it was.
+/// One nearest-hit query — the query the branch itself would need — says whether
+/// the branch is worth following exactly, worth drawing for, or worth neither.
+/// Where that query answers with a refracting face, a second one asks where the
+/// refracted ray goes: a branch that leaves a face onto the eyebox is a delivery
+/// one interaction away, and an embedded partial mirror's out-coupled beam is
+/// always such a branch (`oct_...`/`facet` in `plate.rs`: the facet reflects, the
+/// face refracts, the eye receives). Sampling for it at its own weight would
+/// leave the map built from the few draws that happened to click; following it
+/// costs two interactions and removes that variance entirely.
+///
+/// The query is only a look-ahead: `Draw` is what an unrecognised answer becomes,
+/// so the draw stays exactly the weight-proportional one it was.
 fn plan_roulette(
     scene: &Scene,
     config: &TraceConfig,
@@ -747,7 +1090,7 @@ fn plan_roulette(
     t_min: f64,
     scratch: &mut Vec<usize>,
 ) -> Result<Worth> {
-    let Some((id, _)) = scene.nearest(ray, t_min, scratch)? else {
+    let Some((id, hit)) = scene.nearest(ray, t_min, scratch)? else {
         return Ok(Worth::Escape);
     };
     if config.eyebox == Some(id) {
@@ -764,7 +1107,25 @@ fn plan_roulette(
     {
         return Ok(Worth::Edge);
     }
-    Ok(Worth::Draw)
+    let Some(eyebox) = config.eyebox else {
+        return Ok(Worth::Draw);
+    };
+    // A branch that lands on the detector through the next face is a delivery
+    // two interactions away. Nothing else is followed through a face here: an
+    // unrecognised answer stays a draw.
+    if surface.surface.interaction.kind() != InteractionKind::Refract {
+        return Ok(Worth::Draw);
+    }
+    let (n1, n2) = surface.media(hit.global.front_face, ray.wavelength_nm);
+    let Some(direction) = taffeta_core::snell::refract(&ray.direction, &hit.local.normal, n1.re, n2.re)
+    else {
+        return Ok(Worth::Draw);
+    };
+    let through = Ray::new(hit.global.point, direction, ray.wavelength_nm, ray.energy)?;
+    match scene.nearest(&through, t_min, scratch)? {
+        Some((next, _)) if next == eyebox => Ok(Worth::Split),
+        _ => Ok(Worth::Draw),
+    }
 }
 
 /// Index of the branch a weight-proportional draw at `u` on `[0, total)` picks,
@@ -1138,14 +1499,11 @@ impl Tracer<'_> {
             // amplitudes behind a grating's order are the order's efficiency,
             // not the Fresnel reflectivity of the face it rides.
             let kind = surface.interaction.kind_at(&hit.local.point);
-            let ctx = Context {
-                direction: hit.local_ray.direction,
-                hit: &hit.local,
-                n1,
-                n2,
-                wavelength_nm: item.ray.wavelength_nm,
-                coating,
-            };
+            // One coating answer per hit: this trace reads the amplitudes, so
+            // the interaction asks the coating for them in the same evaluation
+            // that gives the branch weights.
+            let ctx = Context::new(hit.local_ray.direction, &hit.local, n1, n2, item.ray.wavelength_nm, coating)
+                .with_amplitudes();
             branches.clear();
             surface.interaction.interact(&ctx, branches);
             out.interactions += 1;

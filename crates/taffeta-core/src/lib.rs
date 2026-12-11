@@ -52,7 +52,7 @@ pub use coating::Coating;
 pub use error::{Error, Result};
 pub use frame::{CoordinateBreak, Frame};
 pub use geometry::{Conic, Geometry};
-pub use interaction::{Branch, BranchKind, Coated, Interaction, InteractionKind};
+pub use interaction::{Answer, Branch, BranchKind, Coated, Interaction, InteractionKind};
 pub use material::{Constant, Environment, Material, MaterialLibrary, Vacuum};
 pub use phase::PhaseProfile;
 pub use surface::{Outgoing, Surface, SurfaceHit};

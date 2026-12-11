@@ -42,16 +42,20 @@
 //! The interaction that produced a branch had to evaluate the interface to have a
 //! weight at all, because the weight *is* the two channel powers averaged. What it
 //! computed rides on the [`Branch`] as an
-//! [`InterfaceAnswer`](crate::interaction::InterfaceAnswer) — the powers always, and
-//! the amplitudes too on a bare interface, where they came free with the powers.
-//! [`branch_amplitudes`] reads that first, so a two-branch hit evaluates the bare
-//! interface once instead of three times and asks a coating for its response once
-//! instead of twice.
+//! [`InterfaceAnswer`](crate::interaction::InterfaceAnswer) — the powers always,
+//! and the amplitudes too on a bare interface, where they came free with the
+//! powers, **and on a coating when the trace said it would read them**
+//! ([`Context::answer`](crate::interaction::Context::answer)).
+//! [`branch_amplitudes`] reads that first, so a hit evaluates its interface once:
+//! before the fused door a two-branch coated hit cost three coating evaluations
+//! and a sequential one cost two.
 //!
-//! Only what the interaction already had is carried. A coating's *amplitudes* are
-//! not: asking for them in the interaction would make the scalar trace pay for a
-//! call only a polarization trace needs, so they are still asked for per branch
-//! (which is one call per branch, not two).
+//! What the trace reads is what is asked for. A scalar trace never wants the
+//! field, so its interaction asks a coating for the powers alone and pays nothing
+//! for amplitudes it will not read; the same context field tells this door that
+//! an answer carrying no pair means the coating had none (clause 2) rather than
+//! that nobody asked — and with a powers-only context, the coating is asked
+//! here, which is what a caller holding its own [`Context`] gets.
 //!
 //! There is one more way into clause 2, and it is a guard rather than a rule: an
 //! amplitudes answer that carries *no* power while the branch carries some — the
@@ -96,8 +100,8 @@
 
 use nalgebra::Matrix3;
 
-use crate::fresnel::{self, Index};
 use crate::frame::Frame;
+use crate::fresnel::{self, Index};
 use crate::interaction::{Branch, BranchKind, Context, InterfaceAnswer, InteractionKind};
 use crate::snell::Side;
 use crate::types::Vec3;
@@ -312,29 +316,47 @@ pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: Intera
     let cos_i = ctx.cos_i();
     // The interaction that made the branch has usually answered the interface
     // already — it had to, to have a weight at all — so a carrier on the branch
-    // is the first door. What a carrier cannot hold is a coating's amplitudes,
-    // which are the coating's to answer; the powers come with it.
+    // is the first door, and when the context asks for amplitudes it carries
+    // the coating's amplitudes too: one coating evaluation per hit, in total.
     let (source, raw, p_s, p_p) = match ctx.coating {
         Some(coating) => {
-            let Some(amplitudes) =
-                coating.amplitudes(cos_i, ctx.wavelength_nm, ctx.n1, ctx.n2, ctx.hit.front_face)
-            else {
-                // A coating with no amplitudes is a bare power split (clause 2).
-                return scalar();
-            };
-            let power = branch.interface.as_ref().map_or_else(
-                || coating.response(cos_i, ctx.wavelength_nm, ctx.n1, ctx.n2, ctx.hit.front_face),
-                |carried| carried.power,
-            );
-            let (p_s, p_p) = match side {
+            let channel_powers = |power: &fresnel::Power| match side {
                 Side::Reflect => (power.rs, power.rp),
                 Side::Transmit => (power.ts, power.tp),
             };
-            let raw = match side {
-                Side::Reflect => (amplitudes.rs, amplitudes.rp),
-                Side::Transmit => (amplitudes.ts, amplitudes.tp),
-            };
-            (AmplitudeSource::Coating, raw, p_s, p_p)
+            let carried = branch.interface.as_ref();
+            match carried.map(|answer| (answer.amplitudes, answer.power)) {
+                // What the interaction was given rides on the branch: the
+                // coating's own pair, for this side of the hit.
+                Some((Some(raw), power)) => {
+                    let (p_s, p_p) = channel_powers(&power);
+                    (AmplitudeSource::Coating, raw, p_s, p_p)
+                }
+                // An answer with no pair on it. When the context asked for one, that
+                // is the coating's own `None` — a bare power split, clause 2 —
+                // and asking again would buy a second evaluation of an answer
+                // that has already been given.
+                Some((None, _)) if ctx.wants_amplitudes() => return scalar(),
+                // Otherwise the interaction was never asked for the field: ask
+                // now, by the fused door, so this is still one evaluation.
+                _ => {
+                    let mut given = None;
+                    let power =
+                        coating.answer(cos_i, ctx.wavelength_nm, ctx.n1, ctx.n2, ctx.hit.front_face, &mut given);
+                    let Some(amplitudes) = given else {
+                        // A coating with no amplitudes is a bare power split
+                        // (clause 2).
+                        return scalar();
+                    };
+                    let (p_s, p_p) = channel_powers(&carried.map_or(power, |answer| answer.power));
+                    (
+                        AmplitudeSource::Coating,
+                        InterfaceAnswer::pair(&amplitudes, side),
+                        p_s,
+                        p_p,
+                    )
+                }
+            }
         }
         None => {
             // The carrier is read rather than copied: it is the biggest thing on
@@ -415,7 +437,7 @@ mod tests {
         n2: Index,
         coating: Option<&'a dyn Coating>,
     ) -> Context<'a> {
-        Context { direction, hit, n1, n2, wavelength_nm: 550.0, coating }
+        Context::new(direction, hit, n1, n2, 550.0, coating)
     }
 
     /// The branches an interaction produces for a context.
@@ -478,19 +500,20 @@ mod tests {
 
     #[test]
     fn one_interface_evaluation_per_hit_answers_every_branch_of_it() {
-        // The refracting interaction needs the powers to have weights at all, and
-        // it carries them on both branches; the polarization trace therefore asks
-        // the coating for nothing but its amplitudes, once per branch. Before the
-        // carrier existed this hit cost three `response` calls and two
-        // `amplitudes` calls.
+        // With a context that asks for amplitudes the interaction asks the coating once, for
+        // the powers *and* the amplitudes, and each branch reads its own side of
+        // that one answer: the hit costs one `response` call and one
+        // `amplitudes` call (the default door, which is what this coating has),
+        // however many branches it emits. Before the fused door it cost three
+        // `response` calls and two `amplitudes` calls.
         let counting = CountingCoating::default();
         let direction = Vec3::new(0.3, 0.0, -1.0).normalize();
         let h = hit_axis(direction);
-        let c = context(direction, &h, re(1.0), re(1.5), Some(&counting));
+        let c = context(direction, &h, re(1.0), re(1.5), Some(&counting)).with_amplitudes();
         let out = branches(&Refractive { branching: true }, &c);
         assert_eq!(out.len(), 2, "a branching refraction emits the reflection too");
         assert_eq!(counting.response_calls.load(core::sync::atomic::Ordering::Relaxed), 1);
-        assert_eq!(counting.amplitudes_calls.load(core::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(counting.amplitudes_calls.load(core::sync::atomic::Ordering::Relaxed), 1);
         for branch in &out {
             let a = branch_amplitudes(&c, branch, InteractionKind::Refract);
             assert_eq!(a.source, AmplitudeSource::Coating);
@@ -503,10 +526,132 @@ mod tests {
             assert!((a.s.norm_sqr() - want_s).abs() < 1e-15, "s {} vs {want_s}", a.s.norm_sqr());
             assert!((a.p.norm_sqr() - want_p).abs() < 1e-15, "p {} vs {want_p}", a.p.norm_sqr());
         }
-        // The powers were not asked for a second time: only the amplitudes were,
-        // once per branch, and that is the coating's own answer to give.
+        // Reading the branches asked nothing else of the coating.
         assert_eq!(counting.response_calls.load(core::sync::atomic::Ordering::Relaxed), 1);
-        assert_eq!(counting.amplitudes_calls.load(core::sync::atomic::Ordering::Relaxed), 2);
+        assert_eq!(counting.amplitudes_calls.load(core::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_scalar_trace_asks_a_coating_for_its_powers_alone() {
+        // A powers-only context wants no field, so the fused door must not
+        // compute it: one `response`, no `amplitudes` call. This is the whole
+        // reason the request travels on the context — a scalar trace must not pay for
+        // an amplitude model it will never read.
+        let counting = CountingCoating::default();
+        let direction = Vec3::new(0.3, 0.0, -1.0).normalize();
+        let h = hit_axis(direction);
+        let c = context(direction, &h, re(1.0), re(1.5), Some(&counting));
+        assert!(!c.wants_amplitudes(), "a new context asks for the powers only");
+        let out = branches(&Refractive { branching: true }, &c);
+        assert_eq!(out.len(), 2);
+        assert_eq!(counting.response_calls.load(core::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(counting.amplitudes_calls.load(core::sync::atomic::Ordering::Relaxed), 0);
+        // And the branches say so: a powers-only answer carries no pair.
+        for branch in &out {
+            let carried = branch.interface.unwrap_or_else(|| panic!("no carrier"));
+            assert!(carried.amplitudes.is_none());
+        }
+    }
+
+    /// A coating whose amplitudes come out of the same evaluation as its powers,
+    /// which is what `FresnelCoating`, `NavetteCoating` and `CoatingLut` all do.
+    /// It counts every door it is asked through, so a test can see which one a
+    /// hit used and how many times.
+    #[derive(Debug, Default)]
+    struct FusedCoating {
+        power_asks: core::sync::atomic::AtomicUsize,
+        evaluations: core::sync::atomic::AtomicUsize,
+        amplitudes_asked: core::sync::atomic::AtomicUsize,
+    }
+
+    impl FusedCoating {
+        fn count(counter: &core::sync::atomic::AtomicUsize) -> usize {
+            counter.load(core::sync::atomic::Ordering::Relaxed)
+        }
+
+        fn amplitudes() -> fresnel::Amplitudes {
+            fresnel::Amplitudes {
+                rs: Index::new(0.2, 0.0),
+                rp: phased(0.141_421_356_237_309_5, 0.4),
+                ts: Index::new(0.979_795_918_482_902_6, 0.0),
+                tp: phased(0.989_949_493_711_180_2, -0.2),
+                cos_t: Index::new(1.0, 0.0),
+            }
+        }
+
+        fn power() -> fresnel::Power {
+            fresnel::Power { rs: 0.04, rp: 0.02, ts: 0.96, tp: 0.98 }
+        }
+    }
+
+    impl Coating for FusedCoating {
+        fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> fresnel::Power {
+            self.power_asks.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            FusedCoating::power()
+        }
+
+        fn answer(
+            &self,
+            _cos_i: f64,
+            _wavelength_nm: f64,
+            _n1: Index,
+            _n2: Index,
+            _front: bool,
+            amplitudes: &mut Option<fresnel::Amplitudes>,
+        ) -> fresnel::Power {
+            self.evaluations.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            self.amplitudes_asked.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            *amplitudes = Some(FusedCoating::amplitudes());
+            FusedCoating::power()
+        }
+    }
+
+    #[test]
+    fn a_fused_coating_is_evaluated_once_per_hit_in_both_modes() {
+        // Which door a hit uses, and how often. With a powers-only context the
+        // trace is scalar: one `response`, and the fused door is not asked at
+        // all — its 120-byte answer would cost more than the powers it carries.
+        // With amplitudes asked for, the hit asks the fused door once, and every branch
+        // reads its pair out of that one answer.
+        for polarized in [false, true] {
+            let fused = FusedCoating::default();
+            let direction = Vec3::new(0.3, 0.0, -1.0).normalize();
+            let h = hit_axis(direction);
+            let scalar = context(direction, &h, re(1.0), re(1.5), Some(&fused));
+            let c = if polarized { scalar.with_amplitudes() } else { scalar };
+            let out = branches(&Refractive { branching: true }, &c);
+            assert_eq!(
+                FusedCoating::count(&fused.evaluations),
+                usize::from(polarized),
+                "polarized {polarized}: one fused evaluation per hit"
+            );
+            assert_eq!(
+                FusedCoating::count(&fused.power_asks),
+                usize::from(!polarized),
+                "polarized {polarized}: the scalar door asks for the powers alone"
+            );
+            for branch in &out {
+                let a = branch_amplitudes(&c, branch, InteractionKind::Refract);
+                assert_eq!(a.source, AmplitudeSource::Coating, "polarized {polarized}");
+            }
+            if polarized {
+                // Every branch read its side of the one answer: nothing more was
+                // asked of the coating.
+                assert_eq!(FusedCoating::count(&fused.evaluations), 1, "polarized: still one evaluation");
+                assert_eq!(FusedCoating::count(&fused.power_asks), 0, "polarized: response untouched");
+                assert_eq!(FusedCoating::count(&fused.amplitudes_asked), 1, "polarized: one field");
+            } else {
+                // With a powers-only context the door that reads the branches cannot know
+                // that the hit already answered: it asks again, once per branch.
+                // A scalar trace never reads the branches, which is why it does
+                // not pay this.
+                assert_eq!(
+                    FusedCoating::count(&fused.evaluations),
+                    out.len(),
+                    "scalar: one evaluation per branch"
+                );
+            }
+        }
     }
 
     #[test]

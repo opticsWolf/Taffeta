@@ -1078,6 +1078,190 @@ class CascadeBuilder:
     def named(self, name: str) -> CascadeBuilder: ...
     def build(self) -> Cascade: ...
 
+class FacetSpec:
+    """One plane facet embedded in a slab: a tilted partial mirror."""
+
+    def __init__(
+        self,
+        center_mm: tuple[float, float, float],
+        half_span_mm: float,
+        half_length_mm: float,
+        normal: tuple[float, float, float],
+        in_plane: tuple[float, float, float],
+        coating: Coating,
+    ) -> None: ...
+    @property
+    def center(self) -> tuple[float, float, float]:
+        """The centre in the plate's frame, mm."""
+
+    @property
+    def half_span_mm(self) -> float:
+        """The half-extent along ``in_plane``, mm."""
+
+    @property
+    def half_length_mm(self) -> float:
+        """The half-extent along ``normal × in_plane``, mm."""
+
+    @property
+    def normal(self) -> tuple[float, float, float]:
+        """The face normal: the coating's front points this way."""
+
+    @property
+    def in_plane(self) -> tuple[float, float, float]:
+        """An in-plane direction, the axis of ``half_span_mm``."""
+
+class FacetRow:
+    """One row of parallel facets inside a slab: the stipple of a reflective guide."""
+
+    def __init__(
+        self,
+        first_center_mm: tuple[float, float, float],
+        step: tuple[float, float, float],
+        pitch_mm: float,
+        normal: tuple[float, float, float],
+        half_length_mm: float,
+        coatings: Sequence[Coating],
+    ) -> None:
+        """One facet per coating, in row order; the count is the list's length."""
+
+    @property
+    def first_center(self) -> tuple[float, float, float]:
+        """The centre of the first facet in the plate's frame, mm."""
+
+    @property
+    def step(self) -> tuple[float, float, float]:
+        """The direction the row steps along, unit."""
+
+    @property
+    def pitch_mm(self) -> float:
+        """The centre-to-centre spacing along ``step``, mm."""
+
+    @property
+    def normal(self) -> tuple[float, float, float]:
+        """The facets' shared face normal; the coating's front points this way."""
+
+    @property
+    def half_length_mm(self) -> float:
+        """The half-extent across the row, mm."""
+
+    def __len__(self) -> int:
+        """How many facets the row holds."""
+
+class CouplingFace:
+    """The in-coupling prism of a reflective waveguide, on the ``-x`` end face."""
+
+    def __init__(
+        self,
+        prism: Material,
+        guided_momentum: float,
+        wavelength_nm: float,
+        tilt_deg: float = 0.0,
+    ) -> None: ...
+    @property
+    def tilt_deg(self) -> float:
+        """Wedge tilt of the end face about y, degrees."""
+
+    @property
+    def guided_momentum(self) -> float:
+        """The guided beam's in-plane momentum ``n sin θ`` inside the plate."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The design wavelength, nm."""
+
+class FacetArrayBuilder:
+    """A slab whose pupil expansion is a row of tilted partial mirrors inside it."""
+
+    def __init__(self, plate: Material, ambient: Material, thickness_mm: float) -> None: ...
+    def size(self, half_width_mm: float, half_height_mm: float) -> FacetArrayBuilder: ...
+    def named(self, name: str) -> FacetArrayBuilder: ...
+    def facet(self, spec: FacetSpec) -> FacetArrayBuilder:
+        """Appends one facet."""
+
+    def row(self, row: FacetRow) -> FacetArrayBuilder:
+        """Appends a row of parallel facets, each spanning the plate's thickness."""
+
+    def coupler(self, spec: CouplingFace) -> FacetArrayBuilder:
+        """Puts an in-coupling prism on the ``-x`` end face."""
+
+    def coat_faces(self, coating: Coating) -> FacetArrayBuilder: ...
+    def walls(self, walls: EdgeWalls) -> FacetArrayBuilder: ...
+    def build(self) -> FacetArray: ...
+
+class FacetArray:
+    """A built facet-array waveguide, with the ids of its surfaces."""
+
+    @property
+    def bottom(self) -> int: ...
+    @property
+    def top(self) -> int: ...
+    @property
+    def facets(self) -> list[int]:
+        """Surface ids of the facets, in the order they were added."""
+
+    @property
+    def coupler(self) -> int | None:
+        """Surface id of the in-coupling face, or ``None`` without a prism."""
+
+    @property
+    def walls(self) -> list[int | None]:
+        """Surface ids of the edge walls in ``Edge`` order, ``None`` where absent."""
+
+    def wall(self, edge: Edge) -> int | None:
+        """The surface id of one edge wall."""
+
+    @property
+    def input_direction(self) -> tuple[float, float, float] | None:
+        """The direction the launch rays must have inside the prism."""
+
+    @property
+    def guided_direction(self) -> tuple[float, float, float] | None:
+        """The guided beam's design direction inside the plate, unit."""
+
+    @property
+    def guided_angle_rad(self) -> float | None:
+        """The guided beam's design angle from the plate normal, radians."""
+
+    @property
+    def thickness_mm(self) -> float:
+        """The plate thickness, mm."""
+
+    def add_detector(self, detector: Detector) -> int:
+        """Adds a detector to the scene and returns its surface id."""
+
+    def __len__(self) -> int:
+        """The number of surfaces in the scene."""
+
+class OutCouplingFacet:
+    """The orientation of a facet that out-couples a guided beam to the plate normal."""
+
+    @property
+    def normal(self) -> tuple[float, float, float]:
+        """The face normal, oriented against the guided beam."""
+
+    @property
+    def through(self) -> tuple[float, float, float]:
+        """The in-plane direction that crosses the plate's thickness."""
+
+    @property
+    def tilt_rad(self) -> float:
+        """Tilt from the plate normal, radians: half the guided angle."""
+
+    @property
+    def tilt_deg(self) -> float:
+        """The same tilt in degrees."""
+
+def out_coupling_facet(guided_sin: float) -> OutCouplingFacet:
+    """The facet that out-couples a beam guided along ``+x`` to the plate normal."""
+
+def turning_normal(
+    incoming: tuple[float, float, float], outgoing: tuple[float, float, float]
+) -> tuple[float, float, float]:
+    """The normal of a plane that reflects ``incoming`` onto ``outgoing``."""
+
+def equal_output_reflectances(n: int) -> list[float]:
+    """Reflectances that make ``n`` cascaded mirrors deliver equal output."""
+
 class FieldGrid:
     """A field grid: the angles the source samples."""
 
@@ -1178,6 +1362,13 @@ class TraceConfig:
     def roulette(seed: int) -> TraceConfig:
         """A Russian-roulette configuration with a base seed."""
 
+    @staticmethod
+    def eyebox_aware(seed: int, detector: int) -> TraceConfig:
+        """A draw that knows where the eye is: roulette with the eyebox declared."""
+
+    def draw(self, seed: int) -> TraceConfig:
+        """The same limits as a roulette draw with this base seed."""
+
     def recording(self, count: int) -> TraceConfig:
         """Records up to ``count`` paths per trace."""
 
@@ -1189,6 +1380,12 @@ class TraceConfig:
 
     def with_eyebox(self, detector: int) -> TraceConfig:
         """Declares the detector an eyebox sits on."""
+
+    def with_seed(self, seed: int) -> TraceConfig:
+        """The base seed of the per-ray streams."""
+
+    def with_max_interactions(self, count: int) -> TraceConfig:
+        """The safety cap on the interactions of one trace."""
 
     @property
     def mode(self) -> str:
@@ -1203,8 +1400,20 @@ class TraceConfig:
         """The interaction limit of one branch."""
 
     @property
+    def max_interactions(self) -> int:
+        """The cap on the interactions of one trace."""
+
+    @property
     def seed(self) -> int:
         """The base seed of the per-ray streams."""
+
+    @property
+    def eyebox(self) -> int | None:
+        """The detector an eyebox sits on, or ``None`` for a plain draw."""
+
+    @property
+    def look_ahead(self) -> str:
+        """``"two_surface"`` with an eyebox declared, ``"none"`` otherwise."""
 
 class WaveguideBatch:
     """What each input ray of a waveguide trace became, as arrays."""
@@ -1404,7 +1613,7 @@ class Tracer:
     def __init__(self, config: TraceConfig) -> None: ...
     def trace(
         self,
-        plate: Plate | Cascade,
+        plate: Plate | Cascade | FacetArray,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -1412,15 +1621,19 @@ class Tracer:
     ) -> WaveguideBatch:
         """Traces a batch of ``(n, 3)`` rays through a plate or a cascade."""
 
-    def trace_rays(self, plate: Plate | Cascade, batch: RayBatch) -> WaveguideBatch:
+    def trace_rays(
+        self, plate: Plate | Cascade | FacetArray, batch: RayBatch
+    ) -> WaveguideBatch:
         """Traces a batch that is already built: the engine's own call."""
 
-    def trace_source(self, plate: Plate | Cascade, source: SourceGrid) -> WaveguideBatch:
+    def trace_source(
+        self, plate: Plate | Cascade | FacetArray, source: SourceGrid
+    ) -> WaveguideBatch:
         """Traces every ray a source grid launches, keeping its indices."""
 
     def trace_polarized(
         self,
-        plate: Plate | Cascade,
+        plate: Plate | Cascade | FacetArray,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -1431,7 +1644,7 @@ class Tracer:
 
     def trace_polarized_source(
         self,
-        plate: Plate | Cascade,
+        plate: Plate | Cascade | FacetArray,
         source: SourceGrid,
         jones: tuple[float, float] = (1.0, 0.0),
     ) -> PolarizedWaveguideBatch:
@@ -1439,12 +1652,101 @@ class Tracer:
 
     def trace_polarized_unpolarized(
         self,
-        plate: Plate | Cascade,
+        plate: Plate | Cascade | FacetArray,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
     ) -> tuple[PolarizedWaveguideBatch, PolarizedWaveguideBatch]:
         """The two orthogonal states an unpolarized beam is decomposed into."""
+
+    def trace_to_target(
+        self,
+        plate: Plate | Cascade | FacetArray,
+        origins: npt.NDArray[np.float64],
+        directions: npt.NDArray[np.float64],
+        wavelength_nm: float,
+        eyebox: Eyebox,
+        target_rms: float = 0.01,
+        energy: float = 1.0,
+        batch_rays: int = 25,
+        min_batches: int = 16,
+        max_rays: int = 100_000,
+        max_time: float | None = None,
+    ) -> TargetedTrace:
+        """Traces batches of rays until the map's estimated error is at or below ``target_rms``.
+
+        Each batch is an independent draw of ``batch_rays`` rays (cycled from the
+        bundle when it is shorter) and is binned into a fresh copy of ``eyebox``,
+        so ``eyebox`` must be an empty definition with one field and one
+        wavelength — a map already in it would offset every batch. ``energy`` is
+        the flux each ray carries, as in :meth:`Tracer.trace`. The configuration
+        must be a draw; add ``with_eyebox`` for the look-ahead.
+        """
+
+    def trace_to_target_polarized(
+        self,
+        plate: Plate | Cascade | FacetArray,
+        origins: npt.NDArray[np.float64],
+        directions: npt.NDArray[np.float64],
+        wavelength_nm: float,
+        eyebox: Eyebox,
+        target_rms: float = 0.01,
+        energy: float = 1.0,
+        jones: tuple[float, float] = (1.0, 0.0),
+        batch_rays: int = 25,
+        min_batches: int = 16,
+        max_rays: int = 100_000,
+        max_time: float | None = None,
+    ) -> TargetedTrace:
+        """``trace_to_target`` on the field, stopping on the map's ``S0``.
+
+        ``jones`` is carried through every batch, so this reaches a target for one
+        input state; the estimate comes from ``S0``, the energy delivered cell by
+        cell, rather than from scalar branch weights.
+        """
+
+class TargetedTrace:
+    """What a trace to a target error produced: the mean map and its estimate."""
+
+    @property
+    def map(self) -> npt.NDArray[np.float64]:
+        """The mean map over the batches, ``(bins_y, bins_x)``."""
+
+    @property
+    def error(self) -> npt.NDArray[np.float64]:
+        """The estimated standard error of the mean, per bin, as energy."""
+
+    @property
+    def relative(self) -> npt.NDArray[np.float64]:
+        """The same error relative to each bin's own mean."""
+
+    @property
+    def rms(self) -> float:
+        """The estimated relative RMS error over the reported bins; ``inf`` when unknown."""
+
+    @property
+    def reported_bins(self) -> int:
+        """How many bins the RMS was taken over."""
+
+    @property
+    def rays(self) -> int:
+        """Rays traced, ``batches × batch_rays``."""
+
+    @property
+    def batches(self) -> int:
+        """Batches traced."""
+
+    @property
+    def outcome(self) -> str:
+        """Why the loop stopped: ``"met"``, ``"ray_cap"`` or ``"time_cap"``."""
+
+    @property
+    def met(self) -> bool:
+        """Whether the target was met rather than capped."""
+
+    @property
+    def seconds(self) -> float:
+        """Wall-clock seconds the loop took, accumulation included."""
 
 class Eyebox:
     """A detector-plane accumulator: bins, efficiency and uniformity."""
@@ -1478,11 +1780,25 @@ class Eyebox:
     def with_stokes(self) -> Eyebox:
         """Also accumulates the Stokes parameters of the delivered light."""
 
-    def accumulate(self, plate: Plate | Cascade, batch: WaveguideBatch) -> None:
+    def accumulate(
+        self, plate: Plate | Cascade | FacetArray, batch: WaveguideBatch
+    ) -> None:
         """Bins a batch traced from a source grid."""
 
-    def accumulate_polarized(self, plate: Plate | Cascade, batch: PolarizedWaveguideBatch) -> None:
+    def accumulate_rays(
+        self, plate: Plate | Cascade | FacetArray, batch: WaveguideBatch
+    ) -> None:
+        """Bins a batch traced from explicit rays, as field 0 and wavelength 0."""
+
+    def accumulate_polarized(
+        self, plate: Plate | Cascade | FacetArray, batch: PolarizedWaveguideBatch
+    ) -> None:
         """Bins a batch traced polarized, so each cell also collects a Stokes vector."""
+
+    def accumulate_polarized_rays(
+        self, plate: Plate | Cascade | FacetArray, batch: PolarizedWaveguideBatch
+    ) -> None:
+        """The same for a polarized batch traced from explicit rays."""
 
     def stokes_map(
         self, field: int, wavelength: int

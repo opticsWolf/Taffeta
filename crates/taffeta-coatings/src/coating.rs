@@ -592,4 +592,33 @@ impl Coating for NavetteCoating {
             .map(|sample| sample.power())
             .map_err(CoreCoatingError::from)
     }
+
+    /// One solve for both doors: the sample is the answer, and the powers and
+    /// the amplitudes are two readings of it.
+    ///
+    /// A cached sample is a hash lookup, so the second reading is cheaper than
+    /// the second solve it saves; a *cold* one is the whole navette solve, which
+    /// is what a polarization trace used to pay twice per hit.
+    fn answer(
+        &self,
+        cos_i: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+        amplitudes: &mut Option<Amplitudes>,
+    ) -> Power {
+        match self.sample(cos_i, wavelength_nm, n1, n2, front) {
+            Ok(sample) => {
+                *amplitudes = Some(field_amplitudes(sample.amplitudes(), cos_i, n1, n2));
+                sample.power()
+            }
+            Err(error) => {
+                // The bare-interface stand-in, by the same fused door: it costs
+                // one Fresnel evaluation, as the two doors above cost two.
+                self.record(&error);
+                self.fallback.answer(cos_i, wavelength_nm, n1, n2, front, amplitudes)
+            }
+        }
+    }
 }

@@ -584,6 +584,7 @@ mod tests {
             n2: re(1.0),
             wavelength_nm: 532.0,
             coating: None,
+            answer: taffeta_core::interaction::Answer::Powers,
         };
         model.efficiency(order, Side::Transmit, &ctx)
     }
@@ -624,6 +625,7 @@ mod tests {
             n2: re(1.0),
             wavelength_nm: 532.0,
             coating: None,
+            answer: taffeta_core::interaction::Answer::Powers,
         };
         let mut out = Vec::new();
         grating.interact(&ctx, &mut out);
@@ -652,6 +654,7 @@ mod tests {
             n2: re(1.0),
             wavelength_nm: 532.0,
             coating: None,
+            answer: taffeta_core::interaction::Answer::Powers,
         };
         let mut out = Vec::new();
         grating.interact(&ctx, &mut out);

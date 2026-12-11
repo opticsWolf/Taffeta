@@ -32,7 +32,11 @@
 //! - [`eyebox`] — detector-plane accumulation, with optional cloud-in-cell
 //!   sub-bin deposition ([`SubBin`]), **Stokes parameters**
 //!   ([`Eyebox::with_stokes`](eyebox::Eyebox::with_stokes)) and the efficiency
-//!   and uniformity metrics an eyebox study reports.
+//!   and uniformity metrics an eyebox study reports, plus the estimators that say
+//!   how far a map still is from where it is going ([`MapSpread`],
+//!   [`MapError`]) and the loop that traces until it gets there
+//!   ([`Tracer::trace_to_target`](trace::Tracer::trace_to_target),
+//!   [`TargetError`]).
 //! - [`path`] — [`PathRecord`]: which surfaces, which branch
 //!   kinds, how many TIRs, which orders.
 //! - [`grating`] — [`Regional`] footprints on a face,
@@ -40,8 +44,10 @@
 //!   and graded efficiency profiles in one dimension ([`Table1D`]) or two
 //!   ([`Table2D`], [`SeparableProfile`]).
 //! - [`plate`] — the slab builder with in-coupler / fold / out-coupler
-//!   regions and its four edge walls ([`EdgeWalls`]), plus the cascaded
-//!   partial-mirror builder, which takes the same rim ([`CascadeBuilder::walls`]).
+//!   regions and its four edge walls ([`EdgeWalls`]), the cascaded
+//!   partial-mirror builder, which takes the same rim ([`CascadeBuilder::walls`]),
+//!   and the reflective facet array ([`FacetArrayBuilder`]): tilted embedded
+//!   partial mirrors a guided beam crosses from both sides.
 //! - [`source`] — collimated field × pupil × wavelength grids with radiometric
 //!   flux weights.
 //!
@@ -76,19 +82,21 @@ pub mod trace;
 
 pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
 pub use error::{Error, Result};
-pub use eyebox::{Eyebox, SubBin, Uniformity};
+pub use eyebox::{Eyebox, MapError, MapSpread, REPORT_THRESHOLD, SubBin, Uniformity};
 pub use grating::{
     GradeMode, GradedEfficiency, GradedProfile, GuidedGrating, LinearRamp, Regional,
     SeparableProfile, Table1D, Table2D, UniformProfile,
 };
 pub use path::{PathRecord, PathStep};
 pub use plate::{
-    Cascade, CascadeBuilder, Edge, EdgeWalls, Face, GratingSpec, MirrorSpec, Plate, SlabBuilder,
-    WallBehaviour, equal_output_reflectances,
+    Cascade, CascadeBuilder, CouplingFace, Edge, EdgeWalls, FACET_EDGE_MARGIN_MM, Face, FacetArray,
+    FacetArrayBuilder, FacetRow, FacetSpec, GratingSpec, MirrorSpec, OutCouplingFacet, Plate,
+    SlabBuilder, WallBehaviour, equal_output_reflectances, out_coupling_facet, turning_normal,
 };
 pub use rng::Rng;
 pub use scene::{BroadPhase, LinearScan, Scene, SceneSurface, SurfaceRole};
 pub use source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
 pub use trace::{
-    DetectorHit, PolarizedTraceResult, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
+    DetectorHit, PolarizedTraceResult, TargetError, TargetOutcome, TargetedTrace, TraceConfig,
+    TraceMode, TraceResult, Tracer, launch_basis,
 };

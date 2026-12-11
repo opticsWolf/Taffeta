@@ -19,7 +19,7 @@
 //! thing they are good for.
 
 use pyo3::create_exception;
-use pyo3::exceptions::PyException;
+use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 
 create_exception!(
@@ -53,6 +53,19 @@ pub fn seq(error: impl std::fmt::Display) -> PyErr {
 /// A waveguide-engine error.
 pub fn waveguide(error: impl std::fmt::Display) -> PyErr {
     WaveguideError::new_err(error.to_string())
+}
+
+/// A waveguide error whose `InvalidParameter` is a `ValueError`.
+///
+/// It is the split `convert` makes for arrays: an argument Python can see and
+/// correct is a `ValueError`, and a scene, a source or a trace the engine
+/// refuses stays a `WaveguideError`. The facet builders and the trace-to-target
+/// loop are the callers.
+pub fn parameter(error: taffeta::waveguide::Error) -> PyErr {
+    match error {
+        taffeta::waveguide::Error::InvalidParameter(message) => PyValueError::new_err(message),
+        other => waveguide(other),
+    }
 }
 
 /// A coating error.

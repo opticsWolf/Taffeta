@@ -24,6 +24,7 @@ CASES = [
     ("cooke_analysis.py", "paraxial: EFL 50.001386 mm"),
     ("waveguide_eyebox.py", "eyebox: 2 of 36 bins lit"),
     ("coating_reflectance.py", "the single film at the design point: R 0.01260079"),
+    ("facet_waveguide.py", "uniformity: min 0.0354 max 0.0988, min/max 0.358"),
 ]
 
 
@@ -53,7 +54,7 @@ def test_an_example_runs_and_prints_the_engines_numbers(
     assert "Traceback" not in result.stderr
 
 
-def test_the_examples_are_the_three_the_changelog_names() -> None:
+def test_the_examples_are_the_four_the_changelog_names() -> None:
     """The folder holds exactly the scripts the README and the changelog list."""
     scripts = sorted(path.name for path in EXAMPLES.glob("*.py"))
     assert scripts == sorted(name for name, _ in CASES)

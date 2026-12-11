@@ -149,6 +149,7 @@ impl Sample {
             n2: self.n2,
             wavelength_nm: LAMBDA_NM,
             coating: Some(&COATING),
+            answer: taffeta_core::interaction::Answer::Powers,
         }
     }
 
@@ -199,6 +200,7 @@ fn harvest(system: &ResolvedSystem, ray: &Ray) -> core::result::Result<Vec<Sampl
             n2: n_next,
             wavelength_nm: LAMBDA_NM,
             coating,
+            answer: taffeta_core::interaction::Answer::Powers,
         };
         let mut branches = Vec::new();
         s.surface.interaction.interact(&ctx, &mut branches);
@@ -375,6 +377,7 @@ fn the_cost_of_each_stage_of_a_polarized_surface() -> TestResult {
                 n2: sample.n2,
                 wavelength_nm: LAMBDA_NM,
                 coating: None,
+                answer: taffeta_core::interaction::Answer::Powers,
             };
             for branch in &sample.branches {
                 let a = branch_amplitudes(&ctx, branch, sample.kind);

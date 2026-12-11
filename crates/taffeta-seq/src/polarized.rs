@@ -460,14 +460,11 @@ fn trace_polarized_state(
         // `Surface::interact` resolves it: the interaction's own wins over the
         // surface's.
         let coating: Option<&dyn Coating> = s.surface.interaction.coating().or(s.surface.coating.as_deref());
-        let ctx = Context {
-            direction: hit.local_ray.direction,
-            hit: &hit.local,
-            n1: n_current,
-            n2: n_next,
-            wavelength_nm,
-            coating,
-        };
+        // One coating answer per hit: this trace reads the amplitudes, so the
+        // interaction asks the coating for them in the same evaluation that
+        // gives the branch weights.
+        let ctx = Context::new(hit.local_ray.direction, &hit.local, n_current, n_next, wavelength_nm, coating)
+            .with_amplitudes();
         branches.clear();
         s.surface.interaction.interact(&ctx, &mut branches);
         // Held by reference: a `Branch` carries its interface answer inline, so

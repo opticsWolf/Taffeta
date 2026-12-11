@@ -16,4 +16,5 @@ workspace = true
 
 [dev-dependencies]
 taffeta-materials = { workspace = true }
+taffeta-coatings  = { workspace = true }
 rayon             = { workspace = true }

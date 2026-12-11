@@ -9,11 +9,11 @@
 //! polarization-resolved (Jones) form of the same hit is
 //! [`Coating::amplitudes`].
 //!
-//! # Two doors and a stricter one
+//! # Three doors, and the one a hit uses
 //!
 //! [`Coating::response`] answers with a [`Power`] and cannot fail, so a
 //! coating that cannot serve a query has to decide by itself how to degrade.
-//! Two doors make that visible instead of implicit:
+//! Two further doors make that visible instead of implicit:
 //!
 //! - [`Coating::amplitudes`] answers with the four complex amplitudes
 //!   [`fresnel::Amplitudes`] carries — what a Jones or polarization
@@ -25,9 +25,47 @@
 //!
 //! Both have defaults: `amplitudes` is `None`, and `try_response` wraps
 //! `response` in `Ok`. A coating that can fail overrides the second; a coating
-//! that knows its amplitudes overrides the first. The three doors answer the
-//! same ray, so a caller can use `response` for throughput, `amplitudes` for
-//! polarization and `try_response` where a silent fallback would be a bug.
+//! that knows its amplitudes overrides the first.
+//!
+//! # One answer per hit
+//!
+//! A hit needs the powers *and*, if a polarization trace is following it, the
+//! amplitudes: the powers are the branch weights, the amplitudes the field.
+//! Asking the two doors separately made the coating answer the same interface
+//! twice. [`Coating::answer`] is the fused door — one evaluation that returns
+//! the powers and writes the amplitudes into a slot the caller holds — and it is
+//! what an interaction calls.
+//!
+//! Its default calls `response` and `amplitudes`, so a coating written against
+//! the older doors keeps working unchanged: same numbers. A coating that can
+//! produce both at once overrides it, and the hit then evaluates the interface
+//! once ([`FresnelCoating`] does: its powers *are* the flux arithmetic on its
+//! amplitudes).
+//!
+//! ## Who chooses the door
+//!
+//! Whether the amplitudes are wanted is a property of the *trace*, not of the
+//! hit: a scalar trace reads only the branch weights, so asking a coating with
+//! an expensive amplitude model — `taffeta-coatings`' `CoatingLut` blends a
+//! second grid — would make it pay for a field nobody reads. So a scalar trace
+//! keeps asking [`Coating::response`], the door that returns a [`Power`] and
+//! nothing else, and only a trace that will read the field asks
+//! [`Coating::answer`]. Through a trait object that distinction is worth real
+//! time: the fused answer is 120 bytes against `Power`'s 32, and the extra
+//! memory traffic costs more than the second Fresnel evaluation it saves.
+//!
+//! The trace chooses once, when it starts, and copies the choice into every
+//! [`Context`](crate::interaction::Context) it builds as its
+//! [`Answer`](crate::interaction::Answer). Wrappers —
+//! [`Coated`](crate::interaction::Coated), a regional interaction, a grating —
+//! build their inner context as `Context { coating, ..*ctx }`, so the choice
+//! reaches the interaction with no forwarding code. A context built with
+//! [`Context::new`](crate::interaction::Context::new) asks for the powers only,
+//! which is what happened before this door existed: a cost, never a wrong
+//! number. The polarization tracer's
+//! [`branch_amplitudes`](crate::polarization::branch_amplitudes) reads the same
+//! field to know that an answer carrying no amplitudes means the coating had
+//! none, rather than that nobody asked.
 
 use crate::fresnel::{self, Amplitudes, Index, Power};
 
@@ -70,6 +108,7 @@ impl CoatingError {
     }
 }
 
+/// One coating's answer for one hit: the powers, and the amplitudes behind them.
 /// Power reflectance and transmittance of a surface.
 pub trait Coating: Send + Sync + core::fmt::Debug {
     /// Response for light arriving from `n1` onto `n2` with incidence cosine
@@ -118,6 +157,41 @@ pub trait Coating: Send + Sync + core::fmt::Debug {
     ) -> Result<Power, CoatingError> {
         Ok(self.response(cos_i, wavelength_nm, n1, n2, front))
     }
+
+    /// The powers **and** the amplitudes of one hit, from one evaluation of the
+    /// interface — the door a polarization trace's interaction calls.
+    ///
+    /// The amplitudes are written into `amplitudes`, which is left alone by a
+    /// coating that has none to give; the powers come back as the return value.
+    /// That split is not an aesthetic choice: a coating is reached through a
+    /// trait object, and a returned `Amplitudes`-sized struct costs more than
+    /// the second evaluation it saves, while 32 bytes come back in registers.
+    /// Measured on the bare interface, the fused door is 13 ns against the 24 ns
+    /// of [`Self::response`] followed by [`Self::amplitudes`].
+    ///
+    /// The default asks the two older doors, one after the other, so a coating
+    /// that overrides neither still answers, with the numbers each door would
+    /// have given. A coating whose amplitudes come out of the same evaluation as
+    /// its powers overrides this and answers once: that is the whole point of
+    /// the door, and the reason a coated hit costs one coating evaluation
+    /// instead of two.
+    ///
+    /// A scalar trace does not call this door; it calls [`Self::response`], and
+    /// the interaction decides which one by the context's
+    /// [`Answer`](crate::interaction::Answer).
+    fn answer(
+        &self,
+        cos_i: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+        amplitudes: &mut Option<Amplitudes>,
+    ) -> Power {
+        let power = self.response(cos_i, wavelength_nm, n1, n2, front);
+        *amplitudes = self.amplitudes(cos_i, wavelength_nm, n1, n2, front);
+        power
+    }
 }
 
 /// The uncoated interface: Fresnel equations with complex indices.
@@ -132,6 +206,29 @@ impl Coating for FresnelCoating {
 
     fn amplitudes(&self, cos_i: f64, _wavelength_nm: f64, n1: Index, n2: Index, _front: bool) -> Option<Amplitudes> {
         Some(fresnel::amplitudes(n1, n2, cos_i))
+    }
+
+    /// One [`fresnel::amplitudes_and_power`]: the bare interface's powers *are*
+    /// the flux arithmetic on its amplitudes, so the fused door costs what
+    /// [`Self::response`] costs and the amplitudes come with it.
+    ///
+    /// The powers are `response`'s bit for bit — the same function the same way
+    /// round — for a real incident index, which is every medium the crate
+    /// models (an absorbing body is a coating's business, not a medium's). See
+    /// [`fresnel::amplitudes_and_power`].
+    #[inline]
+    fn answer(
+        &self,
+        cos_i: f64,
+        _wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        _front: bool,
+        out: &mut Option<Amplitudes>,
+    ) -> Power {
+        let (amplitudes, power) = fresnel::amplitudes_and_power(n1, n2, cos_i);
+        *out = Some(amplitudes);
+        power
     }
 }
 

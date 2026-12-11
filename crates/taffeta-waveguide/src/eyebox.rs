@@ -46,6 +46,203 @@ use crate::trace::TraceResult;
 /// ratio, i.e. 10 %, 50 % and 90 % of each axis.
 const NINE_POINT: [f64; 3] = [0.1, 0.5, 0.9];
 
+/// The share of a map a bin must carry to be reported by [`MapError`] and
+/// [`MapSpread`]: 1 %.
+///
+/// A bin holding a part in 10^4 of the map is a handful of rare deposits, and an
+/// error measured on it measures the handful rather than the map. The threshold
+/// is the one the report's §17 tables use, and it is applied to the *reference*
+/// of an error and to the *mean* of a spread.
+pub const REPORT_THRESHOLD: f64 = 0.01;
+
+/// The error of one eyebox map against another.
+///
+/// The error of a bin is relative to the reference's own energy, and the rows
+/// are reduced over the bins holding at least [`REPORT_THRESHOLD`] of the
+/// reference, so a dark corner neither hides nor manufactures an error.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MapError {
+    /// Energy-weighted RMS relative error over the reported bins.
+    pub rms: f64,
+    /// Worst relative error over the same bins.
+    pub worst: f64,
+    /// Bins the two were taken over.
+    pub bins: usize,
+}
+
+impl MapError {
+    /// The error of `map` against `reference`, over the bins holding at least
+    /// [`REPORT_THRESHOLD`] of the reference's energy.
+    ///
+    /// The RMS weights each bin's squared relative error by the reference's
+    /// energy in it and divides by the reference's total, so it is the
+    /// fractional error of the whole map that the reported bins account for.
+    #[must_use]
+    pub fn of(map: &[f64], reference: &[f64]) -> Self {
+        let total: f64 = reference.iter().sum();
+        let threshold = REPORT_THRESHOLD * total;
+        let mut worst: f64 = 0.0;
+        let mut weighted = 0.0;
+        let mut bins = 0;
+        for (&value, &exact) in map.iter().zip(reference) {
+            if total <= 0.0 || exact <= 0.0 || exact < threshold {
+                continue;
+            }
+            let relative = (value - exact).abs() / exact;
+            worst = worst.max(relative);
+            weighted += exact * relative * relative;
+            bins += 1;
+        }
+        Self { rms: if total > 0.0 { (weighted / total).sqrt() } else { 0.0 }, worst, bins }
+    }
+}
+
+/// The spread of a set of eyebox maps, accumulated batch by batch: their mean,
+/// and the estimated standard error of that mean.
+///
+/// This is what makes an error *knowable*: a roulette map carries no exact
+/// answer to compare itself with, so the only honest statement about its error
+/// is the one the batches make between themselves. The mean of `B` independent
+/// batches has a variance `s²/B` per bin, with `s²` the sample variance over the
+/// batches, and the RMS of the per-bin relative errors is the number
+/// [`TargetError`](crate::trace::TargetError) can be held to.
+///
+/// The estimator is Welford's, so a long loop neither stores its batches nor
+/// loses precision to a sum of squares.
+///
+/// Nothing here is a statement about the *bias* of a draw: a spread of zero
+/// means every batch agreed, not that they are right. The bias is a property of
+/// the sampler, and `tests/facet_array.rs` measures it against a converged
+/// deterministic map.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MapSpread {
+    /// Batches accumulated.
+    batches: usize,
+    /// Their mean, bin by bin.
+    mean: Vec<f64>,
+    /// Their summed squared deviations from the mean, bin by bin.
+    m2: Vec<f64>,
+}
+
+impl MapSpread {
+    /// An accumulator for maps of `bins` bins.
+    #[must_use]
+    pub fn new(bins: usize) -> Self {
+        Self { batches: 0, mean: vec![0.0; bins], m2: vec![0.0; bins] }
+    }
+
+    /// Folds one more batch in.
+    ///
+    /// # Errors
+    /// [`Error::ShapeMismatch`] if `map` is not as long as the accumulator.
+    pub fn push(&mut self, map: &[f64]) -> Result<()> {
+        if map.len() != self.mean.len() {
+            return Err(Error::ShapeMismatch(format!(
+                "a map of {} bins against an accumulator of {}",
+                map.len(),
+                self.mean.len()
+            )));
+        }
+        self.batches += 1;
+        #[allow(clippy::cast_precision_loss)]
+        let count = self.batches as f64;
+        for (index, slot) in self.mean.iter_mut().enumerate() {
+            let delta = map[index] - *slot;
+            *slot += delta / count;
+            self.m2[index] += delta * (map[index] - *slot);
+        }
+        Ok(())
+    }
+
+    /// Batches folded in.
+    #[must_use]
+    pub fn batches(&self) -> usize {
+        self.batches
+    }
+
+    /// The mean map.
+    #[must_use]
+    pub fn mean(&self) -> &[f64] {
+        &self.mean
+    }
+
+    /// The estimated standard error of the mean, per bin.
+    ///
+    /// Zero for every bin until two batches have been folded in: one batch has
+    /// no spread to estimate, which is why
+    /// [`TargetError::min_batches`](crate::trace::TargetError::min_batches) has a
+    /// floor.
+    #[must_use]
+    pub fn standard_error(&self) -> Vec<f64> {
+        (0..self.mean.len()).map(|index| self.error_at(index)).collect()
+    }
+
+    /// The estimated standard error of the mean relative to the bin's own mean,
+    /// per bin; zero where the bin's mean is not positive.
+    #[must_use]
+    pub fn relative(&self) -> Vec<f64> {
+        self.mean
+            .iter()
+            .enumerate()
+            .map(|(index, mean)| {
+                if *mean > 0.0 { self.error_at(index) / mean } else { 0.0 }
+            })
+            .collect()
+    }
+
+    /// Bins holding at least [`REPORT_THRESHOLD`] of the mean map, i.e. the ones
+    /// [`MapSpread::rms`] is taken over.
+    #[must_use]
+    pub fn reported_bins(&self) -> usize {
+        let total: f64 = self.mean.iter().sum();
+        if total <= 0.0 {
+            return 0;
+        }
+        let threshold = REPORT_THRESHOLD * total;
+        self.mean.iter().filter(|mean| **mean > 0.0 && **mean >= threshold).count()
+    }
+
+    /// The estimated relative RMS error of the mean map, over the bins holding
+    /// at least [`REPORT_THRESHOLD`] of it.
+    ///
+    /// [`f64::INFINITY`] when the estimate cannot be made — fewer than two
+    /// batches, an empty map, or a map so flat that no bin holds 1 % of it
+    /// (more than a hundred bins is enough) — so a caller comparing it with a
+    /// target never reads "no information" as "met".
+    #[must_use]
+    pub fn rms(&self) -> f64 {
+        if self.batches < 2 {
+            return f64::INFINITY;
+        }
+        let total: f64 = self.mean.iter().sum();
+        if total <= 0.0 {
+            return f64::INFINITY;
+        }
+        let threshold = REPORT_THRESHOLD * total;
+        let mut weighted = 0.0;
+        let mut bins = 0;
+        for (index, mean) in self.mean.iter().enumerate() {
+            if *mean <= 0.0 || *mean < threshold {
+                continue;
+            }
+            let relative = self.error_at(index) / mean;
+            weighted += mean * relative * relative;
+            bins += 1;
+        }
+        if bins == 0 { f64::INFINITY } else { (weighted / total).sqrt() }
+    }
+
+    /// The standard error of one bin, `sqrt(m2 / (B (B − 1)))`.
+    fn error_at(&self, index: usize) -> f64 {
+        if self.batches < 2 {
+            return 0.0;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let count = self.batches as f64;
+        (self.m2.get(index).copied().unwrap_or(0.0) / (count * (count - 1.0))).sqrt()
+    }
+}
+
 /// How a detector hit is deposited into the eyebox map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SubBin {
@@ -414,6 +611,24 @@ impl Eyebox {
             .ok_or_else(|| Error::InvalidParameter("map slice outside the accumulator".into()))
     }
 
+    /// Every bin of the accumulator, laid out `[slot][iy * bins_x + ix]` with
+    /// `slot = field * n_wavelengths + wavelength`.
+    ///
+    /// The one-map accessors ([`Eyebox::map`], [`Eyebox::stokes_map`]) are what a
+    /// study reads; this is what a cross-map estimator
+    /// ([`MapSpread`], [`MapError`]) folds over.
+    #[must_use]
+    pub fn bins(&self) -> &[f64] {
+        &self.bins
+    }
+
+    /// Every Stokes bin of the accumulator, laid out like [`Eyebox::bins`], or
+    /// `None` when it was built without [`Eyebox::with_stokes`].
+    #[must_use]
+    pub fn stokes_bins(&self) -> Option<&[Stokes]> {
+        self.stokes.as_deref()
+    }
+
     /// Total energy delivered to the detector for one field and wavelength,
     /// including hits outside the eyebox extent.
     ///
@@ -676,6 +891,48 @@ mod tests {
         assert!((eyebox.efficiency(0, 0)? - 1.0).abs() < 1e-12);
         assert!(eyebox.map(0, 0)?.iter().all(|v| *v == 0.0));
         Ok(())
+    }
+
+    #[test]
+    fn a_spread_of_two_maps_has_the_sample_variance_in_closed_form() -> Result<()> {
+        // For two batches the sample variance is (a − b)²/2, so the standard
+        // error of their mean is |a − b|/2 — no statistics library needed to know
+        // the right answer.
+        let mut spread = MapSpread::new(2);
+        spread.push(&[1.0, 2.0])?;
+        spread.push(&[3.0, 2.0])?;
+        let error = spread.standard_error();
+        assert!((error[0] - 1.0).abs() < 1e-15, "{error:?}");
+        assert!(error[1].abs() < 1e-15, "{error:?}");
+        assert!((spread.mean()[0] - 2.0).abs() < 1e-15);
+        assert_eq!(spread.batches(), 2);
+        // Both bins hold half of the mean map, so both are reported: bin 0 is out
+        // by half its own value and bin 1 is exact.
+        assert_eq!(spread.reported_bins(), 2);
+        let expected = (0.5 * 0.25_f64).sqrt();
+        assert!((spread.rms() - expected).abs() < 1e-15, "{}", spread.rms());
+        // One batch has no spread, and says so rather than reporting zero error.
+        let mut single = MapSpread::new(1);
+        single.push(&[1.0])?;
+        assert!(single.rms().is_infinite());
+        assert_eq!(single.standard_error(), vec![0.0]);
+        assert!(single.push(&[1.0, 2.0]).is_err(), "the width is not negotiable");
+        Ok(())
+    }
+
+    #[test]
+    fn a_map_error_is_relative_to_the_reference_and_reported_where_the_light_is() {
+        // Bin 0 is out by 10 %, bin 1 exactly; both hold light, so the RMS weights
+        // the first by its own energy.
+        let error = MapError::of(&[1.1, 2.0], &[1.0, 2.0]);
+        assert_eq!(error.bins, 2);
+        assert!((error.worst - 0.1).abs() < 1e-15);
+        assert!((error.rms - (0.01 / 3.0_f64).sqrt()).abs() < 1e-15, "{}", error.rms);
+        // A bin holding a part in 10^4 of the map is not reported at all, however
+        // wrong it is.
+        let dark = MapError::of(&[1.0, 5.0], &[1.0, 1e-4]);
+        assert_eq!(dark.bins, 1);
+        assert!(dark.worst.abs() < 1e-15);
     }
 
     #[test]

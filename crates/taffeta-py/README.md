@@ -93,7 +93,7 @@ print(imported.report)      # one line per approximation the import made
 
 ## Examples
 
-Three runnable scripts, no arguments, printing the numbers and plotting only if
+Four runnable scripts, no arguments, printing the numbers and plotting only if
 matplotlib is installed (`pip install matplotlib`; without it they say they are
 skipping the plot and carry on):
 
@@ -102,12 +102,13 @@ skipping the plot and carry on):
 | `examples/cooke_analysis.py` | Seidel sums, a 15-term Zernike fit, the spot radii at 0°, 14° and 20°, and the PSF and MTF of the Cooke triplet |
 | `examples/waveguide_eyebox.py` | a 1-D pupil expander: its energy ledger, the eyebox map and uniformity, and the two polarization states' Stokes maps |
 | `examples/coating_reflectance.py` | a quarter-wave MgF₂ anti-reflection film and a six-pair TiO₂/SiO₂ Bragg mirror, solved over angle and wavelength |
+| `examples/facet_waveguide.py` | a reflective facet array: 40 tilted partial mirrors, one graded SiO₂ film each, its ledger, the out-coupled uniformity, the eyebox-aware draw against the exact trace, and the Stokes sums |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
 ```
 
-`tests/test_examples.py` runs all three as subprocesses, with the plotting
+`tests/test_examples.py` runs all four as subprocesses, with the plotting
 backend pinned, so they cannot rot.
 
 ## API reference
@@ -132,10 +133,10 @@ from the stub, which is the one drift nobody would notice.
 |---|---|
 | `Cargo.toml` | the `cdylib` crate: `taffeta`, `pyo3` (abi3-py310), `numpy` |
 | `pyproject.toml` | the maturin build: `python-source`, `module-name`, licence files |
-| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `coatings`, `studies` |
+| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `coatings`, `studies` |
 | `python/taffeta/` | the package: `__init__.py`, `_taffeta.pyi` and `py.typed` |
 | `tests/` | pytest, run against a built wheel |
-| `examples/` | the three scripts above |
+| `examples/` | the four scripts above |
 | `docs/render_api_reference.py` | the API reference generator |
 | `CHANGELOG.md` | what 0.1.0 and 0.2.0 carry |
 
@@ -268,9 +269,16 @@ Parseval identity) against `tests/psf_mtf.rs`; `test_coatings.py` grew the
 behaviour, the TIR retardance, the coated-face polarized trace, the eyebox
 Stokes maps and the path records. `test_overhead.py` gained the diffraction-MTF
 measurement, against the same crate's ignored cost test. `test_examples.py` runs
-the three examples.
+the four examples.
 
-65 tests today. They read the repository's fixtures, so they are run from a
+Plan Phase H added `test_facets.py`, which reproduces the facet-array fixture of
+`crates/taffeta-waveguide/tests/facet_array.rs`: the design's arithmetic, the
+ledger's buckets, the out-coupled uniformity against the ungraded control, the
+two draws' means held to four standard errors of the converged map, scalar and
+Stokes, and the trace-to-target loop — a 5 % request reports met with an
+estimated RMS under it, and the settings and accumulators it must refuse.
+
+77 tests today. They read the repository's fixtures, so they are run from a
 checkout even when the wheel under test was installed elsewhere.
 
 ## CI

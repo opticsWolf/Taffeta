@@ -823,6 +823,7 @@ name = "taffeta-seq"
 version = "0.1.0"
 dependencies = [
  "rayon",
+ "taffeta-coatings",
  "taffeta-core",
  "taffeta-materials",
  "thiserror",
