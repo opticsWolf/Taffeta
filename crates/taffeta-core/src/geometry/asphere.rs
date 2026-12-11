@@ -27,7 +27,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, make_hit, newton};
+use super::{Geometry, bounds, horner, make_hit, newton};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
 use crate::types::{Hit, Ray};
@@ -98,6 +98,31 @@ impl Asphere {
     fn base_conic(&self) -> Option<super::Conic> {
         super::Conic::from_curvature(self.curvature, self.conic_constant).ok()
     }
+
+    /// A `z`-slab that contains every sag of the shape, over the disc its own
+    /// base conic is defined on.
+    ///
+    /// The conic bounds the base ([`bounds::conic_sheet_slab`]); the even and
+    /// odd series are then bounded by their coefficients' magnitudes at the rim.
+    /// `None` when the base sheet is unbounded and a term is non-zero.
+    fn domain_slab(&self) -> Option<bounds::SagSlab> {
+        let (low, high, radius) = bounds::conic_sheet_slab(self.curvature, self.conic_constant)?;
+        let spare =
+            self.even_coefficients.iter().all(|&a| a == 0.0) && self.odd_coefficients.is_empty();
+        if !radius.is_finite() {
+            // The whole plane: the base is flat and only departure-free is
+            // bounded.
+            return spare.then(|| bounds::SagSlab::new(low, high, radius));
+        }
+        let r2 = radius * radius;
+        let departure = r2 * bounds::abs_series(&self.even_coefficients, r2)
+            + if self.odd_coefficients.is_empty() {
+                0.0
+            } else {
+                radius * bounds::abs_series(&self.odd_coefficients, r2)
+            };
+        Some(bounds::SagSlab::new(low - departure, high + departure, radius))
+    }
 }
 
 fn validate(curvature: f64, conic_constant: f64, even: &[f64], odd: &[f64]) -> Result<()> {
@@ -112,6 +137,21 @@ fn validate(curvature: f64, conic_constant: f64, even: &[f64], odd: &[f64]) -> R
     Ok(())
 }
 
+impl Asphere {
+    /// The intersection behind both `Geometry` doors: the miss test over
+    /// `region`, then the Newton solve.
+    fn solve(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>, region: bounds::Region) -> Option<Hit> {
+        if bounds::misses(ray, t_min, self.domain_slab(), aperture, region) {
+            return None;
+        }
+        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
+        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
+        let point = ray.at(t);
+        let normal = self.normal(&point)?;
+        Some(make_hit(ray, t, point, normal))
+    }
+}
+
 impl Geometry for Asphere {
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let r2 = x * x + y * y;
@@ -119,18 +159,16 @@ impl Geometry for Asphere {
             return None;
         }
         let base = self.base_conic()?.sag(x, y)?;
-        let mut even = 0.0;
-        let mut power = r2;
-        for &a in &self.even_coefficients {
-            even += a * power;
-            power *= r2;
-        }
-        let mut odd = 0.0;
-        let mut power = r2.sqrt();
-        for &b in &self.odd_coefficients {
-            odd += b * power;
-            power *= r2;
-        }
+        // The even series is r²·(A_2 + A_4·r² + A_6·r⁴ + …) and the odd one is
+        // r·(B_1 + B_3·r² + B_5·r⁴ + …): both are Horner walks in r², the odd
+        // one scaled by r. See [`horner`](super::horner) for the rounding this
+        // moves and the `mul_add` policy.
+        let even = r2 * horner::eval(&self.even_coefficients, r2);
+        let odd = if self.odd_coefficients.is_empty() {
+            0.0
+        } else {
+            r2.sqrt() * horner::eval(&self.odd_coefficients, r2)
+        };
         Some(base + even + odd)
     }
 
@@ -142,14 +180,11 @@ impl Geometry for Asphere {
         let (mut zx, mut zy) = self.base_conic()?.sag_gradient(x, y)?;
 
         // d/dx A_2i (x²+y²)^i = 2i·A_2i·(x²+y²)^(i−1)·x: no division by r, so
-        // the gradient is exact at the vertex.
-        let mut power = 1.0;
-        for (i, &a) in self.even_coefficients.iter().enumerate() {
-            let n = 2.0 * (i + 1) as f64;
-            zx += n * a * power * x;
-            zy += n * a * power * y;
-            power *= r2;
-        }
+        // the gradient is exact at the vertex. The sum without the x and y
+        // factors is one Horner walk in r², shared by both axes.
+        let even = 2.0 * horner::weighted(&self.even_coefficients, r2);
+        zx += even * x;
+        zy += even * y;
 
         let r = r2.sqrt();
         let first = self.odd_coefficients.first().copied().unwrap_or(0.0);
@@ -162,23 +197,22 @@ impl Geometry for Asphere {
             zx += first * x / r;
             zy += first * y / r;
         }
-        // d/dx B_j (x²+y²)^((2j−1)/2) = (2j−1)·B_j·x·(x²+y²)^(j−1).
-        let mut power = r;
-        for (j, &b) in self.odd_coefficients.iter().enumerate().skip(1) {
-            let n = (2 * j + 1) as f64;
-            zx += n * b * power * x;
-            zy += n * b * power * y;
-            power *= r2;
+        // d/dx B_j (x²+y²)^((2j+1)/2) = (2j+1)·B_j·r·(x²+y²)^(j−1)·x.
+        let mut odd = 0.0;
+        for (j, &b) in self.odd_coefficients.iter().enumerate().skip(1).rev() {
+            odd = horner::step(odd, r2, (2 * j + 1) as f64 * b);
         }
+        zx += odd * r * x;
+        zy += odd * r * y;
         Some((zx, zy))
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
-        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
-        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
-        let point = ray.at(t);
-        let normal = self.normal(&point)?;
-        Some(make_hit(ray, t, point, normal))
+        self.solve(ray, t_min, aperture, bounds::Region::Domain)
+    }
+
+    fn intersect_in_aperture(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
+        self.solve(ray, t_min, aperture, bounds::Region::Aperture)
     }
 
     fn paraxial_curvature(&self) -> f64 {
@@ -192,6 +226,7 @@ impl Geometry for Asphere {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::{Rng, Worst, check_slab};
     use super::*;
     use crate::types::{Vec3, lines};
 
@@ -213,6 +248,139 @@ mod tests {
         let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN))
             / (2.0 * h);
         (dx, dy)
+    }
+
+    /// The pre-Phase-I sag, verbatim: the reference the Horner walk must match.
+    fn term_by_term_sag(g: &Asphere, x: f64, y: f64) -> Option<f64> {
+        let r2 = x * x + y * y;
+        if !r2.is_finite() {
+            return None;
+        }
+        let base = g.base_conic()?.sag(x, y)?;
+        let mut even = 0.0;
+        let mut power = r2;
+        for &a in &g.even_coefficients {
+            even += a * power;
+            power *= r2;
+        }
+        let mut odd = 0.0;
+        let mut power = r2.sqrt();
+        for &b in &g.odd_coefficients {
+            odd += b * power;
+            power *= r2;
+        }
+        Some(base + even + odd)
+    }
+
+    /// The pre-Phase-I gradient, verbatim.
+    fn term_by_term_gradient(g: &Asphere, x: f64, y: f64) -> Option<(f64, f64)> {
+        let r2 = x * x + y * y;
+        if !r2.is_finite() {
+            return None;
+        }
+        let (mut zx, mut zy) = g.base_conic()?.sag_gradient(x, y)?;
+        let mut power = 1.0;
+        for (i, &a) in g.even_coefficients.iter().enumerate() {
+            let n = 2.0 * (i + 1) as f64;
+            zx += n * a * power * x;
+            zy += n * a * power * y;
+            power *= r2;
+        }
+        let r = r2.sqrt();
+        let first = g.odd_coefficients.first().copied().unwrap_or(0.0);
+        if first != 0.0 {
+            if r < VERTEX_RADIUS {
+                return None;
+            }
+            zx += first * x / r;
+            zy += first * y / r;
+        }
+        let mut power = r;
+        for (j, &b) in g.odd_coefficients.iter().enumerate().skip(1) {
+            let n = (2 * j + 1) as f64;
+            zx += n * b * power * x;
+            zy += n * b * power * y;
+            power *= r2;
+        }
+        Some((zx, zy))
+    }
+
+    #[test]
+    fn horner_matches_the_term_by_term_form() -> TestResult {
+        let mut rng = Rng::new(0x0dd_0dd);
+        // A sag below a micron and a slope below 0.01 are held to an absolute
+        // bound: their terms are of order a millimetre and 0.2, so a value that
+        // has cancelled to that size cannot carry 1e-12 relative to itself.
+        let (mut sag, mut gradient) = (Worst::above(1e-3), Worst::above(1e-2));
+        for _ in 0..200 {
+            let radius = rng.range(20.0, 500.0) * if rng.signed() < 0.0 { -1.0 } else { 1.0 };
+            let conic = rng.range(-3.0, 1.0);
+            let even: Vec<f64> = (0..(rng.unit() * 5.0) as usize).map(|i| rng.coefficient(-(4 + 2 * i as i32))).collect();
+            let odd: Vec<f64> =
+                (0..(rng.unit() * 4.0) as usize).map(|i| rng.coefficient(-(5 + 2 * i as i32))).collect();
+            let g = Asphere::from_radius(radius, conic, even)?.with_odd_terms(odd)?;
+            for _ in 0..20 {
+                // Inside the base conic's sheet, and off the cone point.
+                let x = rng.signed() * radius.abs() * 0.8;
+                let y = rng.signed() * radius.abs() * 0.8;
+                let (Some(new), Some(old)) = (g.sag(x, y), term_by_term_sag(&g, x, y)) else {
+                    continue;
+                };
+                assert!(sag.record(new, old) <= 1e-12, "sag at ({x}, {y}): {new} vs {old}");
+                let (Some((nx, ny)), Some((ox, oy))) =
+                    (g.sag_gradient(x, y), term_by_term_gradient(&g, x, y))
+                else {
+                    continue;
+                };
+                assert!(gradient.record(nx, ox) <= 1e-12, "dz/dx at ({x}, {y}): {nx} vs {ox}");
+                assert!(gradient.record(ny, oy) <= 1e-12, "dz/dy at ({x}, {y}): {ny} vs {oy}");
+            }
+        }
+        assert!(sag.compared > 1_000 && gradient.compared > 1_000, "{sag:?} {gradient:?}");
+        println!("asphere horner: {sag:?}, gradient {gradient:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_slab_covers_every_sag() -> TestResult {
+        let mut rng = Rng::new(0x51ab);
+        let mut checked = 0_usize;
+        let mut bounded = 0_usize;
+        for _ in 0..10 {
+            let radius = rng.range(15.0, 200.0) * if rng.signed() < 0.0 { -1.0 } else { 1.0 };
+            let g = Asphere::from_radius(
+                radius,
+                rng.range(-0.9, 1.0),
+                vec![rng.coefficient(-5), rng.coefficient(-8), rng.coefficient(-11)],
+            )?
+            .with_odd_terms(vec![rng.coefficient(-6), rng.coefficient(-11)])?;
+            let Some(slab) = g.domain_slab() else { continue };
+            bounded += 1;
+            checked += check_slab(&slab, |x, y| g.sag(x, y));
+            // The ray test may reject only a ray the slab does not reach, so a
+            // line through the slab must be kept.
+            let ray = ray([0.0, 0.0, slab.low - 5.0], [0.0, 0.0, 1.0])?;
+            assert!(bounds::reaches(&ray, 1e-9, &slab));
+        }
+        assert_eq!(bounded, 10, "a bounded base sheet must always give a slab");
+        assert!(checked > 100_000, "only {checked} sag points were checked");
+        println!("asphere slab: {checked} sag points inside the bound over {bounded} shapes");
+        Ok(())
+    }
+
+    #[test]
+    fn an_unbounded_sheet_has_no_slab() -> TestResult {
+        // A paraboloid or hyperboloid base grows without bound in r, and a flat
+        // base with a departure grows with the polynomial: no bound, no cull.
+        assert!(Asphere::from_radius(90.0, -1.0, vec![1e-6])?.domain_slab().is_none());
+        assert!(Asphere::from_radius(70.0, -2.5, vec![])?.domain_slab().is_none());
+        assert!(Asphere::from_curvature(0.0, 0.0, vec![1e-8])?.domain_slab().is_none());
+        // A bare plane is one value over the whole plane, which is a bound.
+        let plane = Asphere::from_radius(f64::INFINITY, 0.0, vec![])?.domain_slab();
+        let plane = plane.ok_or("a plane has a slab")?;
+        assert!(plane.radius_mm.is_infinite());
+        assert!(plane.low <= 0.0 && plane.high >= 0.0);
+        Ok(())
     }
 
     #[test]

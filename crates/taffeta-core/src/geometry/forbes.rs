@@ -26,7 +26,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, make_hit, newton};
+use super::{Geometry, bounds, make_hit, newton};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
 use crate::types::{Hit, Ray};
@@ -36,7 +36,10 @@ const FLAT: f64 = 1e-15;
 /// Radii below this (mm) are at the vertex.
 const VERTEX_RADIUS: f64 = 1e-12;
 
-/// `Q_m^con(u)` and `dQ_m/du` from the forward recurrence of the source.
+/// `Q_m^con(u)` and `dQ_m/du` for one `m`, from the forward recurrence of the
+/// source. The reference form for the tests, which check [`q_series`] against
+/// it term by term; the evaluation itself walks the recurrence once.
+#[cfg(test)]
 fn q_con(m: usize, u: f64) -> (f64, f64) {
     if m == 0 {
         return (1.0, 0.0);
@@ -63,6 +66,41 @@ fn q_con(m: usize, u: f64) -> (f64, f64) {
     (q_prev1, dq_prev1)
 }
 
+/// `Σ a_m Q_m(u)` and `Σ a_m dQ_m/du` in one walk of the recurrence.
+///
+/// The source summed term by term and restarted the recurrence at `Q_0` for
+/// every `m`, which is `O(m²)`; carrying the two previous `Q`s costs one
+/// multiply-add pair per coefficient. Same operations in the same order, so the
+/// values are bit for bit those of the restarted form.
+fn q_series(coefficients: &[f64], u: f64) -> (f64, f64) {
+    let sqrt_19 = 19.0_f64.sqrt();
+    let (mut q_prev2, mut dq_prev2) = (1.0, 0.0);
+    let (mut q_prev1, mut dq_prev1) = ((13.0 - 16.0 * u) / sqrt_19, -16.0 / sqrt_19);
+    let (mut sum, mut sum_slope) = (0.0, 0.0);
+    for (m, &a) in coefficients.iter().enumerate() {
+        let (q, dq) = match m {
+            0 => (q_prev2, dq_prev2),
+            1 => (q_prev1, dq_prev1),
+            _ => {
+                let kf = m as f64;
+                let c_k = 2.0 * (kf - 1.0) / (2.0 * kf + 1.0);
+                let d_k = (1.0 - 2.0 * u) * (2.0 * kf - 1.0) / kf;
+                let dd_k = -2.0 * (2.0 * kf - 1.0) / kf;
+                let q = d_k * q_prev1 - c_k * q_prev2;
+                let dq = dd_k * q_prev1 + d_k * dq_prev1 - c_k * dq_prev2;
+                q_prev2 = q_prev1;
+                dq_prev2 = dq_prev1;
+                q_prev1 = q;
+                dq_prev1 = dq;
+                (q, dq)
+            }
+        };
+        sum += a * q;
+        sum_slope += a * dq;
+    }
+    (sum, sum_slope)
+}
+
 /// Conic sag at `r`, and its radial slope where that slope is finite.
 fn conic_sag_slope(curvature: f64, conic_constant: f64, r: f64) -> Option<(f64, Option<f64>)> {
     if curvature.abs() < FLAT {
@@ -84,16 +122,61 @@ fn departure(r_max_mm: f64, coefficients: &[f64], r: f64) -> Option<(f64, f64)> 
     if u.is_nan() || u > 1.0 {
         return None;
     }
-    let (mut sum, mut sum_slope) = (0.0, 0.0);
-    for (m, &a) in coefficients.iter().enumerate() {
-        let (q, dq) = q_con(m, u);
-        sum += a * q;
-        sum_slope += a * dq;
-    }
+    let (sum, sum_slope) = q_series(coefficients, u);
     let one_minus_u = 1.0 - u;
     let slope_in_u = (1.0 - 2.0 * u) * sum + u * one_minus_u * sum_slope;
     let du_dr = 2.0 * r / (r_max_mm * r_max_mm);
     Some((u * one_minus_u * sum, slope_in_u * du_dr))
+}
+
+/// `Σ |a_m|·max|Q_m|` over `u ∈ [0, 1]`, an upper bound on `|Σ a_m Q_m(u)|`.
+///
+/// The recurrence's own magnitudes bound them: `|Q_1| = |13−16u|/√19 ≤ 13/√19`
+/// and `|d_k| = |1−2u|(2k−1)/k ≤ (2k−1)/k` on `[0, 1]`.
+fn q_bound(coefficients: &[f64]) -> f64 {
+    let sqrt_19 = 19.0_f64.sqrt();
+    let (mut previous2, mut previous1) = (1.0_f64, 13.0 / sqrt_19);
+    let mut bound = 0.0;
+    for (m, &a) in coefficients.iter().enumerate() {
+        let magnitude = match m {
+            0 => previous2,
+            1 => previous1,
+            _ => {
+                let kf = m as f64;
+                let c_k = 2.0 * (kf - 1.0) / (2.0 * kf + 1.0);
+                let d_k = (2.0 * kf - 1.0) / kf;
+                let next = d_k * previous1 + c_k * previous2;
+                previous2 = previous1;
+                previous1 = next;
+                next
+            }
+        };
+        bound += a.abs() * magnitude;
+    }
+    bound
+}
+
+/// The `z`-slab of a Forbes surface: the base conic over the disc it is defined
+/// on, plus `u(1−u)Σa_mQ_m(u)` bounded by [`q_bound`] (its own factor peaks at
+/// `u = 1/2`, where `u(1−u) = 1/4`).
+fn departure_slab(
+    curvature: f64,
+    conic_constant: f64,
+    r_max_mm: f64,
+    coefficients: &[f64],
+) -> Option<bounds::SagSlab> {
+    // The shape is defined over `r <= r_max`, which a base conic's own sheet may
+    // cut short (or not: a paraboloid or hyperboloid base is still monotone over
+    // the finite disc, so it is bounded there even though its sheet never ends).
+    let radius = match bounds::conic_sheet_slab(curvature, conic_constant) {
+        Some((_, _, sheet)) => sheet.min(r_max_mm),
+        None => r_max_mm,
+    };
+    // `z_base` is monotone in `r`, so its extremes over the disc are the vertex
+    // and the rim.
+    let (rim, _) = conic_sag_slope(curvature, conic_constant, radius)?;
+    let departure = 0.25 * q_bound(coefficients);
+    Some(bounds::SagSlab::new(rim.min(0.0) - departure, rim.max(0.0) + departure, radius))
 }
 
 fn validate(curvature: f64, r_max_mm: f64, coefficients: &[f64]) -> Result<()> {
@@ -163,10 +246,31 @@ impl ForbesQcon {
         super::Conic::from_curvature(self.curvature, self.conic_constant).ok()
     }
 
+    /// A `z`-slab containing every sag over the disc `r <= r_max` the departure
+    /// is defined on. See [`Asphere::domain_slab`](super::Asphere).
+    fn domain_slab(&self) -> Option<bounds::SagSlab> {
+        departure_slab(self.curvature, self.conic_constant, self.r_max_mm, &self.coefficients)
+    }
+
     fn parts(&self, r: f64) -> Option<(f64, Option<f64>)> {
         let (base, slope) = conic_sag_slope(self.curvature, self.conic_constant, r)?;
         let (departure, departure_slope) = departure(self.r_max_mm, &self.coefficients, r)?;
         Some((base + departure, slope.map(|s| s + departure_slope)))
+    }
+}
+
+impl ForbesQcon {
+    /// The intersection behind both `Geometry` doors: the miss test over
+    /// `region`, then the Newton solve.
+    fn solve(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>, region: bounds::Region) -> Option<Hit> {
+        if bounds::misses(ray, t_min, self.domain_slab(), aperture, region) {
+            return None;
+        }
+        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
+        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
+        let point = ray.at(t);
+        let normal = self.normal(&point)?;
+        Some(make_hit(ray, t, point, normal))
     }
 }
 
@@ -192,11 +296,11 @@ impl Geometry for ForbesQcon {
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
-        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
-        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
-        let point = ray.at(t);
-        let normal = self.normal(&point)?;
-        Some(make_hit(ray, t, point, normal))
+        self.solve(ray, t_min, aperture, bounds::Region::Domain)
+    }
+
+    fn intersect_in_aperture(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
+        self.solve(ray, t_min, aperture, bounds::Region::Aperture)
     }
 
     fn paraxial_curvature(&self) -> f64 {
@@ -245,10 +349,31 @@ impl ForbesQbfs {
         super::Conic::from_curvature(self.curvature, 0.0).ok()
     }
 
+    /// A `z`-slab containing every sag over the disc `r <= r_max`. See
+    /// [`Asphere::domain_slab`](super::Asphere).
+    fn domain_slab(&self) -> Option<bounds::SagSlab> {
+        departure_slab(self.curvature, 0.0, self.r_max_mm, &self.coefficients)
+    }
+
     fn parts(&self, r: f64) -> Option<(f64, Option<f64>)> {
         let (base, slope) = conic_sag_slope(self.curvature, 0.0, r)?;
         let (departure, departure_slope) = departure(self.r_max_mm, &self.coefficients, r)?;
         Some((base + departure, slope.map(|s| s + departure_slope)))
+    }
+}
+
+impl ForbesQbfs {
+    /// The intersection behind both `Geometry` doors: the miss test over
+    /// `region`, then the Newton solve.
+    fn solve(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>, region: bounds::Region) -> Option<Hit> {
+        if bounds::misses(ray, t_min, self.domain_slab(), aperture, region) {
+            return None;
+        }
+        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
+        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
+        let point = ray.at(t);
+        let normal = self.normal(&point)?;
+        Some(make_hit(ray, t, point, normal))
     }
 }
 
@@ -274,11 +399,11 @@ impl Geometry for ForbesQbfs {
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
-        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
-        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
-        let point = ray.at(t);
-        let normal = self.normal(&point)?;
-        Some(make_hit(ray, t, point, normal))
+        self.solve(ray, t_min, aperture, bounds::Region::Domain)
+    }
+
+    fn intersect_in_aperture(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
+        self.solve(ray, t_min, aperture, bounds::Region::Aperture)
     }
 
     fn paraxial_curvature(&self) -> f64 {
@@ -292,6 +417,7 @@ impl Geometry for ForbesQbfs {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::{Rng, Worst, check_slab};
     use super::*;
     use crate::types::{Vec3, lines};
 
@@ -323,6 +449,135 @@ mod tests {
         // The explicit first two terms agree with the recurrence's seeds.
         assert!((q_con(1, 0.0).0 - 13.0 / 19.0_f64.sqrt()).abs() < 1e-15);
         assert!((q_con(1, 1.0).0 + 3.0 / 19.0_f64.sqrt()).abs() < 1e-15);
+    }
+
+    /// The pre-Phase-I departure, verbatim: the recurrence restarted for every
+    /// `m`.
+    fn term_by_term_departure(r_max_mm: f64, coefficients: &[f64], r: f64) -> Option<(f64, f64)> {
+        let u = (r / r_max_mm) * (r / r_max_mm);
+        if u.is_nan() || u > 1.0 {
+            return None;
+        }
+        let (mut sum, mut sum_slope) = (0.0, 0.0);
+        for (m, &a) in coefficients.iter().enumerate() {
+            let (q, dq) = q_con(m, u);
+            sum += a * q;
+            sum_slope += a * dq;
+        }
+        let one_minus_u = 1.0 - u;
+        let slope_in_u = (1.0 - 2.0 * u) * sum + u * one_minus_u * sum_slope;
+        let du_dr = 2.0 * r / (r_max_mm * r_max_mm);
+        Some((u * one_minus_u * sum, slope_in_u * du_dr))
+    }
+
+    #[test]
+    fn the_single_recurrence_walk_matches_the_restarted_one() {
+        let mut rng = Rng::new(0x0f_b1a5);
+        let (mut value, mut slope) = (Worst::above(1e-6), Worst::above(1e-6));
+        for _ in 0..100 {
+            let r_max = rng.range(5.0, 40.0);
+            let coefficients: Vec<f64> =
+                (0..(1.0 + rng.unit() * 12.0) as usize).map(|m| rng.coefficient(-(3 + m as i32))).collect();
+            for _ in 0..20 {
+                let r = rng.range(0.0, r_max);
+                let new = departure(r_max, &coefficients, r);
+                let old = term_by_term_departure(r_max, &coefficients, r);
+                let (Some((new_value, new_slope)), Some((old_value, old_slope))) = (new, old) else {
+                    continue;
+                };
+                // The same multiply-adds in the same order: bit for bit.
+                assert_eq!(new_value.to_bits(), old_value.to_bits(), "value at r = {r}");
+                assert_eq!(new_slope.to_bits(), old_slope.to_bits(), "slope at r = {r}");
+                value.record(new_value, old_value);
+                slope.record(new_slope, old_slope);
+            }
+        }
+        assert!(value.compared > 1_000, "{value:?}");
+        println!("forbes departure: {value:?} bit for bit, slope {slope:?}");
+    }
+
+    /// What the single recurrence walk buys over the restarted one.
+    ///
+    /// `#[ignore]`d: run in release with `--ignored --nocapture
+    /// --test-threads=1`.
+    #[test]
+    #[ignore = "cost measurement, run in release with --ignored --nocapture"]
+    fn the_cost_of_the_single_walk() -> TestResult {
+        let runs = 21;
+        let batch = 5_000;
+        // A twelve-term Forbes surface, the top of the range a design uses.
+        let coefficients: Vec<f64> = (0..12_i32).map(|m| 1e-3 / 3f64.powi(m)).collect();
+        let r_max = 20.0;
+        let mut rng = Rng::new(0xfeed);
+        let radii: Vec<f64> = (0..batch).map(|_| rng.range(0.0, r_max)).collect();
+        let mut single = Vec::new();
+        let mut restarted = Vec::new();
+        for _ in 0..runs {
+            let start = std::time::Instant::now();
+            for &r in &radii {
+                std::hint::black_box(departure(r_max, &coefficients, r));
+            }
+            single.push(start.elapsed().as_secs_f64() * 1e9 / batch as f64);
+            let start = std::time::Instant::now();
+            for &r in &radii {
+                std::hint::black_box(term_by_term_departure(r_max, &coefficients, r));
+            }
+            restarted.push(start.elapsed().as_secs_f64() * 1e9 / batch as f64);
+        }
+        single.sort_by(f64::total_cmp);
+        restarted.sort_by(f64::total_cmp);
+        let (one, many) = (single[runs / 2], restarted[runs / 2]);
+        println!("forbes departure, 12 coefficients, {batch} radii per run, {runs} runs, ns/call:");
+        println!("  one walk of the recurrence {one:8.2}   ({:.2}–{:.2})", single[0], single[runs - 1]);
+        println!("  a restart per term         {many:8.2}   ({:.2}–{:.2})", restarted[0], restarted[runs - 1]);
+        println!("  saved                      {:8.2}   ({:.1}×)", many - one, many / one);
+        assert!(one < many, "the single walk must be cheaper");
+        Ok(())
+    }
+
+    #[test]
+    fn the_departure_bound_bounds_the_departure() {
+        let mut rng = Rng::new(0x1234_5678);
+        for _ in 0..200 {
+            let r_max = rng.range(5.0, 40.0);
+            let coefficients: Vec<f64> =
+                (0..(1.0 + rng.unit() * 12.0) as usize).map(|m| rng.coefficient(-(2 + m as i32))).collect();
+            let bound = 0.25 * q_bound(&coefficients);
+            for _ in 0..40 {
+                let r = rng.range(0.0, r_max);
+                let Some((value, _)) = departure(r_max, &coefficients, r) else {
+                    panic!("r = {r} is inside r_max");
+                };
+                assert!(
+                    value.abs() <= bound * (1.0 + 1e-12),
+                    "departure {value} at r = {r} exceeds its bound {bound}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_slab_covers_every_sag() -> TestResult {
+        let mut rng = Rng::new(0xf0be5);
+        let (mut checked, mut bounded) = (0_usize, 0_usize);
+        for _ in 0..10 {
+            let radius = rng.range(20.0, 300.0) * if rng.signed() < 0.0 { -1.0 } else { 1.0 };
+            let r_max = rng.range(5.0, 40.0);
+            let coefficients: Vec<f64> =
+                (0..3_i32).map(|m| rng.coefficient(-(3 + m))).collect();
+            let conic = ForbesQcon::from_radius(radius, rng.range(-2.0, 0.5), r_max, coefficients.clone())?;
+            let Some(slab) = conic.domain_slab() else { continue };
+            bounded += 1;
+            checked += check_slab(&slab, |x, y| conic.sag(x, y));
+            let bfs = ForbesQbfs::from_radius(radius, r_max, coefficients)?;
+            let Some(slab) = bfs.domain_slab() else { continue };
+            bounded += 1;
+            checked += check_slab(&slab, |x, y| bfs.sag(x, y));
+        }
+        assert_eq!(bounded, 20, "a Forbes surface is bounded over its own r_max");
+        assert!(checked > 100_000, "only {checked} sag points were checked");
+        println!("forbes slab: {checked} sag points inside the bound over {bounded} shapes");
+        Ok(())
     }
 
     #[test]

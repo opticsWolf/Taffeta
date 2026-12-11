@@ -2164,3 +2164,478 @@ files). Files this wave touched: `taffeta-core`'s `coating.rs`, `interaction.rs`
 dev-dependency) and the new `tests/coating_cost.rs`; `taffeta-waveguide`'s
 `src/trace.rs` (one scope, in the polarized loop) and the new
 `tests/coating_calls.rs`; and this section. Nothing was committed.
+
+## 15. Phase I (I-geo): Horner and miss culling, 2026-12-11
+
+Tier 1's two geometry items, in `taffeta-core/src/geometry/**` only: every sag
+polynomial is a Horner recurrence, and every Newton-solved shape can prove a miss
+before the solver runs. No public type or trait changed; the new modules are
+private. **No digest moved and nothing was re-pinned**: the whole workspace suite
+passes, including the waveguide ledger and polarized digests, the sequential OPD,
+PSF and polarized digests, and the Optiland comparison tests at their tolerances.
+
+### 15.1 What changed, per shape
+
+| File | Was | Now |
+|---|---|---|
+| `asphere.rs` `sag` | even terms summed as `A_2i·r^2i` with a running `power = r²`; odd terms with `power = r` | `r²·(A_2 + A_4·r² + …)` and `r·(B_1 + B_3·r² + …)`: one Horner walk in `r²` each, the odd series scaled by `r` |
+| `asphere.rs` `sag_gradient` | walked a power chain and spent two multiplies per term per axis | one shared walk (`Σ 2(i+1)·A_2i·r^2i` as a single factor for `x` and `y`) plus `x·r·Σ(2j+1)·B_j·r^(2j−2)` for the odd terms |
+| `polynomial.rs` `XyPolynomial` | `coefficient · x.powi(i) · y.powi(j)` per term, two `powi` calls with a runtime exponent | a `Powers` table filled once per evaluation up to the largest power in the term list; degrees above 16 keep a `powi` fallback, so arbitrary orders stay correct |
+| `polynomial.rs` Zernike `radial` | `ρ.powi(n−2k)` and three `factorial` calls per term | `ρ^m·Q(ρ²)` with `Q` and `Q′` from one simultaneous Horner; coefficients from `C(n, s)` and the ratio `c_{k+1} = −c_k((n+m)/2−k)((n−m)/2−k)/((n−k)(k+1))` |
+| `forbes.rs` `departure` | the `Q_m` recurrence restarted at `m = 0` for every coefficient: `O(m²)` steps | one walk of the same recurrence, accumulating `Σa_mQ_m` and `Σa_mQ′_m`: `O(m)`, **bit for bit** the old numbers |
+| `biconic.rs` | — | nothing to do: the biconic and toroid sags are closed forms, not series |
+| `conic.rs` | — | nothing to do: one term, and its intersection is analytic |
+
+Two points that are choices rather than translations:
+
+- **`mul_add` only where the target has FMA.** `horner::step` is
+  `if cfg!(target_feature = "fma") { acc.mul_add(base, c) } else { acc*base + c }`.
+  On this machine's default x86-64 target the flag is off and `mul_add` measured
+  **1.5–2.2× the plain form** (§15.3), because it is a libm call there. With
+  `-C target-feature=+fma` the same code folds to one instruction and measured
+  0.78× the term-by-term form on an eleven-term series, so this is also what I1's
+  `target-cpu=x86-64-v3` candidate would collect.
+- **A parity-mismatched Zernike pair now answers zero.** `R_n^m` exists only where
+  `n` and `|m|` share parity; the old integer division quietly evaluated a
+  different polynomial there (e.g. `ρ` for `n = 1, m = 0`). No surface reaches it:
+  `noll_to_nm` only produces matching parities. It is documented on `radial`, and
+  the test asserts the zero.
+
+### 15.2 Accuracy evidence
+
+The old evaluations are kept verbatim in the test modules and compared against the
+new ones on random coefficients and radii:
+
+| Test | Compared | Worst difference |
+|---|---|---|
+| `horner::the_horner_form_matches_the_term_by_term_form` | 200 random series, value and derivative, 200 points each | 10 ULP, 1.3e-15 relative |
+| `asphere::horner_matches_the_term_by_term_form` | 200 random aspheres (even and odd), 3793 sags and 7586 gradients | 1.3e-14 (sag), 5.2e-14 (gradient) |
+| `polynomial::the_cached_powers_match_the_pow_i_form` | 100 random XY polynomials, 1993 sags and 3986 gradients | 2.6e-14 / 2.5e-14 |
+| `polynomial::the_radial_horner_matches_the_factorial_form` | every `(n, \|m\|)` to n = 14 at 8 radii, 1024 values | 1.7e-14 relative to the coefficient scale |
+| `forbes::the_single_recurrence_walk_matches_the_restarted_one` | 2000 departures and slopes | **bit for bit** |
+
+The comparisons are relative to the values, with an absolute floor where a sum has
+cancelled — a gradient built from terms of order 0.2 cannot carry `1e-12` of
+relative accuracy once it has cancelled to `1e-5`, and the floor states that
+(`test_support::Worst::above`).
+
+End to end, a probe over 13 shapes, 49 points and 240 rays (3146 printed values:
+sag, gradient, and every field of the hit including the normal, with and without
+three aperture shapes) came out **identical for all three conics, both biconics,
+the toroid, the XY polynomial and both Forbes shapes, and within 4.5e-16 for the
+aspheres and 1.7e-16 for the Zernike** — two ULPs, no hit/miss status change
+anywhere. That is also the cull's evidence at the same time: it ran on every one of
+those calls.
+
+### 15.3 What Horner costs and buys per call
+
+Release, 21 interleaved runs of 2000 points each, median with the run range;
+another worker was building at the same time, so absolute numbers wobble by a few
+per cent but the pairs do not cross. Every variant does the same base-conic work,
+so a row differs only in how the series is summed.
+
+| Five-term even asphere, ns/call | | Eleven-term | |
+|---|---|---|---|
+| term by term, sag | 5.20 (5.20–5.30) | term by term, sag | 6.55 (6.50–6.60) |
+| Horner `a·r² + c`, sag | **4.70 (4.70–4.80)**, 0.91× | Horner `a·r² + c`, sag | **6.10 (6.05–6.20)**, 0.93× |
+| Horner with `mul_add`, sag | 8.85 (8.70–15.65), 1.67× | Horner with `mul_add`, sag | 14.95 (14.65–17.15), 2.21× |
+| term by term, gradient | 6.50 (6.45–6.55) | term by term, gradient | 11.35 (11.25–14.25) |
+| Horner, gradient | **6.35 (6.30–6.45)**, 0.98× | Horner, gradient | **10.65 (10.55–17.05)**, 0.94× |
+| sag + gradient, term by term | 11.70 | sag + gradient, term by term | 17.90 |
+| sag + gradient, Horner | **11.05**, 5.6 % saved | sag + gradient, Horner | **16.75**, 6.4 % saved |
+
+So a Newton step's sag-plus-gradient pair is 5–6 % cheaper here, and the win grows
+with the number of terms because the old form walks a power chain *and* a term sum.
+With FMA in the target (`RUSTFLAGS="-C target-feature=+fma"`) the `mul_add` form
+measured 5.30 against 6.80 ns on the eleven-term series — 22 % rather than 7 %.
+
+The Forbes departure is the large one, because the old form was quadratic in the
+coefficient count:
+
+| Forbes departure, 12 coefficients, ns/call | |
+|---|---|
+| one walk of the recurrence | **34.5 (34.4–34.9)** |
+| a restart per term | 172.2 (171.4–172.7) |
+| saved | **137.7 (5.0×)** |
+
+### 15.4 Miss culling before Newton
+
+`geometry/bounds.rs`. Each shape answers `domain_slab()`: a `z`-slab `[low, high]`
+that provably contains every sag of the shape over a disc of radius `radius_mm` of
+its own frame, plus that disc. Then `bounds::misses(ray, t_min, slab, aperture)` is
+one line at the top of the shape's `intersect`, and the Newton solver is skipped
+when the ray's **line** cannot reach the slab inside the disc: it is intersected
+with the slab's `z`-range and with the disc's cylinder, and only an empty overlap
+rejects the ray.
+
+The bounds are rigorous, not sampled:
+
+| Shape | Disc | `z`-bound |
+|---|---|---|
+| `Asphere`, `XyPolynomial`, `Zernike` | the base conic's sheet, `r ≤ 1/(\|c\|√(1+k))` | the conic's rim sag (monotone, so the extremes are the vertex and the rim) plus `Σ\|A_2i\|·R^2i·R²`, `Σ\|B_j\|·R^(2j+1)`, `Σ\|C_j\|·N·Σ_k\|c_k\|·ρ^(n−2k)`, or `Σ\|A_ij\|·R^(i+j)` |
+| `ForbesQcon`, `ForbesQbfs` | `min(r_max, conic sheet)` | the base conic's rim plus `¼·Σ\|a_m\|·max\|Q_m\|` over `u ∈ [0,1]`, from the recurrence's own magnitudes |
+| a bare plane anywhere | the whole plane | the single value `0` |
+| `Biconic`, `Toroidal` | — | **none yet**: their sheets need more care than they are worth on the freeform path, so they take no cull |
+| any shape whose sheet or polynomial is unbounded in `r` | — | none: no slab, no cull (a paraboloid or hyperboloid base, or a flat base with a departure) |
+
+Every bound is padded by `1e-12` of its own scale so a bound that rounds down by a
+few ULPs cannot reject a real hit, and non-finite inputs answer "keep the solver".
+
+Tests, in `geometry/cull_tests.rs` and the shapes' own modules:
+
+| Test | What it pins |
+|---|---|
+| `the_cull_never_changes_an_answer` | 21 000 trials over 13 shapes × 6 apertures × 3 `t_min`: the culled and the unculled answer are the same hit **bit for bit** or both `None`; counts the hits (14 000+) and the culls (2 000+) so it cannot pass vacuously |
+| `the_cull_holds_the_near_edge_grid` | 138 000 trials on a dense grid across the aperture edge at three distances, the case a too-small margin would break |
+| `the_slab_covers_every_sag` (asphere, polynomial, Forbes) | 100 000+ sags per shape family on a grid plus a 720-point rim walk, all inside the slab — the rigor half |
+| `bounds::*` | the ray test itself: passing lines, tangent lines, lines behind the launch point, an infinite disc, non-finite rays |
+| `an_unbounded_sheet_has_no_slab`, `a_flat_base_with_terms_has_no_slab` | the shapes that must *not* be culled |
+
+The A/B runs through a `cfg(test)` switch that turns the test off for the calling
+thread (`bounds::set_enabled`), so a test can ask for both answers on the same ray;
+a release build has no switch and the branch folds away.
+
+### 15.5 What the cull saves
+
+One `intersect` is one Newton solve when it is not culled. Release, 721 rays per
+row, three runs, identical every run:
+
+| Shape | Ray set | Hits | Culled | Share saved |
+|---|---|---|---|---|
+| asphere | lens fan inside the aperture | 721 | 0 | 0 % |
+| asphere | freeform scene, half the rays wide | 572 | 149 | **20.7 %** |
+| asphere | stray light, random directions in a 200 mm box | 267 | 301 | **41.7 %** |
+| XY polynomial | lens fan / freeform / stray | 721 / 671 / 341 | 0 / 50 / 222 | 0 / 6.9 / 30.8 % |
+| Zernike | lens fan / freeform / stray | 721 / 556 / 264 | 0 / 165 / 332 | 0 / 22.9 / 46.0 % |
+| Forbes Qcon | lens fan / freeform / stray | 721 / 357 / 9 | 0 / 364 / 710 | 0 / 50.5 / 98.5 % |
+
+In every row the culled count is exactly the miss count: the cull catches *all* of
+the misses on these sets, and the solver never runs for one.
+
+Per-ray cost on an asphere with a 10 mm aperture, 21 interleaved runs of 200 rays:
+
+| ns per `intersect` | Median (range over three runs) |
+|---|---|
+| hit, culled | 109.0–112.5 |
+| hit, unculled | 100.0–104.0 |
+| **the bound's cost on a hit** | **+8.5 to +9.0 ns (8.5 %)** |
+| miss, unculled | 28.0–29.0 |
+| miss, culled | 21.5–22.0 |
+| **saved on a miss** | **6.5–7.0 ns (23–24 %)** |
+
+So the cull pays for itself at the break-even of about one miss in thirteen, and
+the executes-direction gate the plan suggested is not needed as written: on a lens
+bench where every ray hits, the share is 0 % and the cost is the 8.5 % above, which
+is only paid on surfaces whose shape is Newton-solved at all. The sequential Cooke
+pays **nothing**: it is all conics, `Conic::intersect` is analytic and untouched, so
+its Newton count and its share are 0.
+
+### 15.6 What the cull may not do, and the one open decision
+
+The plan's form was "prove the ray cannot hit the surface *inside its aperture*".
+That is not sound under the current contracts, and the difference is measurable:
+
+- `Geometry::intersect`'s contract is that the aperture only *ranks* roots: a hit
+  outside the clear aperture is still returned, flagged `vignetted`, and the
+  sequential tracer records it as `BlockReason::Aperture` with its segment, OPL and
+  incidence angle. Rejecting those rays would turn those records into
+  `BlockReason::Miss`.
+- The same goes for a hit behind the launch point: `missing_ray_and_backward_fallback`
+  pins that a backward ray still gets its virtual hit.
+
+So the shipped test bounds the shape's **defined domain** and never looks at
+`t_min`. Two `const`s hold the alternative for the review, both documented in
+`bounds.rs`:
+
+| Policy | Share saved (freeform / stray) | Behaviour change |
+|---|---|---|
+| `CLIP_TO_APERTURE = false` (shipped) | 6.9–50.5 % / 30.8–98.5 % | none |
+| `CLIP_TO_APERTURE = true` (measured, not shipped) | **72.0–74.2 % / 95.3–99.3 %** | 235 of 721 freeform rays and 235 of 721 stray rays that return a hit today return `None`: a sequential trace records `Miss` where it records `Aperture` |
+| `REQUIRE_FORWARD_HITS = false` (shipped) | — | none |
+| `REQUIRE_FORWARD_HITS = true` (measured, not shipped) | small, on rays that have left the surface behind | the geometry-level answer for a backward ray becomes `None`; no *trace* changes, because both tracers already treat `t < 0` as a miss |
+
+Flipping the first one is a one-line change plus re-recorded expectations, and it is
+the coordinator's call: it is a visible change in `TraceResult`, not a rounding one,
+so it is not re-pinnable under the same rule as a digest.
+
+**Decided in review (2026-12-11): the split.** The `CLIP_TO_APERTURE` constant is
+gone. The region is now chosen per call (`bounds::Region`) by the door the caller
+uses:
+
+- `Geometry::intersect` / `Surface::intersect` cull over the shape's domain, as
+  shipped. The sequential tracers use them, so a vignetted ray still records
+  `BlockReason::Aperture`.
+- `Geometry::intersect_in_aperture` / `Surface::intersect_in_aperture` cull over
+  the aperture. The waveguide's scene search (`scene::consider`) uses them. It
+  drops every vignetted hit anyway, so no waveguide answer changes and every
+  digest stays where it was.
+
+`cull_tests::the_aperture_cull_only_drops_vignetted_hits` checks the aperture door
+against the unculled solver over the same shapes, apertures, random and corner
+rays, plus a near-edge grid. It finds the same answer bit for bit, or `None` where
+the solver's hit lies outside the aperture. The share table now prints both
+regions: 72.0–74.2 % (freeform) and 95.3–99.3 % (stray) on the aperture door.
+
+### 15.7 Workspace after this wave
+
+**887 tests pass, 0 failed, 42 ignored** (80 of them in `geometry::`, 4 ignored cost
+tests there); `cargo clippy --workspace --all-targets` 0 warnings from these files
+(the one then left in I-num's in-flight `tests/path_length.rs` is fixed; 0 after
+both workers landed);
+`cargo doc --workspace` 0 warnings. Files this wave touched: `taffeta-core`'s
+`geometry/{asphere,polynomial,forbes,mod}.rs`, the new
+`geometry/{horner,bounds,cull_tests,test_support}.rs`, and this section. Nothing
+was committed, and `taffeta-core`'s public surface is unchanged.
+
+## 16. Phase I (I-num): compensated path length and self-intersection, 2026-12-11
+
+Tier 1's two numerical items, in the two tracers' path-length and
+self-intersection code and nowhere else:
+
+- **I3, compensated path length**: `taffeta_core::compensated::CompensatedSum`
+  (Neumaier), used for the sequential optical path and for a waveguide path
+  record's two lengths, and a **chief-ray-relative** OPD accumulation that never
+  forms the two large totals it subtracts.
+- **I4, self-intersection by surface identity**: the waveguide's fixed `t_min` of
+  1e-9 mm is replaced by the surface's own identity — a surface that cannot be met
+  twice by a straight ray is left out of the search by id — plus, only for a
+  surface that *can* be met again, a floor of eight ulps of the hit point's own
+  coordinates (`Ray::origin_resolution`). `TraceConfig::t_min` stays as an override
+  and as the A/B switch.
+
+**No digest moved and nothing was re-pinned.** The whole workspace suite passes,
+including `tests/ledger.rs`'s waveguide digests, the 40-mirror cascade, the facet
+array, `tests/polarized.rs`'s Stokes sums and every sequential OPD, PSF, Seidel and
+Zernike pin. The geometry wave (I-geo) landed in `geometry/` while this was in
+flight; the two touch disjoint files, and the numbers below are all taken after
+both.
+
+### 16.1 What changed
+
+| Where | Was | Now |
+|---|---|---|
+| new `taffeta-core/src/compensated.rs` | — | `CompensatedSum`: Neumaier's step (`(a−(s−b))+b` with the larger magnitude first), `value()`, `plain()` for the value a `+=` would hold, `add`, `of`, `FromIterator`; an infinity passes through instead of poisoning the compensation with a NaN |
+| `taffeta-core/src/types.rs` | — | `Ray::origin_resolution()` and `SELF_HIT_ULPS = 8`; see §16.4 |
+| `taffeta-seq/src/trace.rs` | `opl_mm += n·t`, `path_mm += t` | the same two sums on `CompensatedSum`; `trace_into` takes `reference: Option<&[f64]>`, and each segment then contributes `n·(t − t_chief)`, the difference the OPD is made of |
+| `taffeta-seq/src/analysis/opd.rs` | `OPD = [OPL(chief) − n′R] − [OPL(ray) − n′t] − offset` | `OPD = −ΔOPL + n′·(t − R) − offset`, with `ΔOPL` accumulated segment by segment against the chief (`TraceBuffers::trace_to_image_relative`), and `t − R` formed as `along + (along² − |Δ|²)/(root + R)` so the radius never meets a subtraction of its own size |
+| `taffeta-waveguide/src/path.rs` | a step carried point, direction, energy, field | also `segment_mm` and `n_before`; `PathRecord::path_mm()` and `PathRecord::opl_mm()` are the compensated totals, accumulated once in the readout so recording off costs nothing |
+| `taffeta-waveguide/src/scene.rs` | `t_min` only | `Rehit::{Never, Possible}` per `SceneSurface`, `SceneSurface::{with_rehit, rejoinable}`, and `Scene::nearest_avoiding(ray, t_min, skip, scratch)`; `BroadPhase::nearest_avoiding` with a default body, so an outside implementation keeps working |
+| `taffeta-waveguide/src/bvh.rs` | `consider` with `t_min` | `consider(..., skip, best)`: a skipped surface is not even intersected; the box tests and the pruning are unchanged, so the answer is the reference scan's hit minus that one surface |
+| `taffeta-waveguide/src/trace.rs` | `cfg.t_min` at every hop | `Forward { t_min, skip }`, resolved once per hop from the configuration and the surface the ray has just left; both pending stacks carry `from: Option<usize>`, and the roulette look-ahead obeys the same rule |
+
+Public API additions only: `CompensatedSum`, `Ray::origin_resolution`,
+`TraceBuffers::trace_to_image_relative`, `Scene::nearest_avoiding`,
+`BroadPhase::nearest_avoiding`, `SceneSurface::{rehit, with_rehit, rejoinable}`,
+`Rehit`, `PathStep::{segment_mm, n_before}`, `PathRecord::{path_mm, opl_mm}`.
+Nothing was removed.
+
+**`TraceConfig::t_min`'s default moved from 1e-9 to 0.0**, and it is now an
+*override*: a positive value restores the pre-Phase-I behaviour exactly (one fixed
+floor, every surface considered), and that is what the A/B benchmarks below use.
+
+### 16.2 Accuracy: the trace's own sum
+
+`crates/taffeta-seq/tests/path_length.rs::a_long_path_is_the_correctly_rounded_sum_of_its_segments`
+builds 32 planes of 40π mm and up in an index-1.5 glass: 6.3 m of path, 9 236.4 mm
+of optical path, 32 segments of 190–400 mm. The gaps are deliberately not dyadic
+and not equal — a stack of identical, round segments sums exactly and hides the
+whole question. The reference is Shewchuk's `two_sum` accumulation over the
+segments the trace itself produced, i.e. the exact sum of the same `f64`s.
+
+| Sum of the same 32 segments | Error against the exact sum |
+|---|---|
+| plain `+=`, which is what the tracer did | **3.638e-12 mm** (1.8 ulp of the 9 236.4 mm total) |
+| `CompensatedSum::value()`, i.e. `TraceResult::opl_mm` | **0.0 mm** (bit-exact) |
+
+The test asserts `> 1e-12 mm` for the plain sum and `≤ 2 ulp` for the traced one,
+so a change that loses the compensation fails rather than drifts. The geometric
+path is summed the same way and checked against the exact sum of the segments.
+
+The same measurement on the waveguide:
+`crates/taffeta-waveguide/tests/path_length.rs` guides a ray 666 times across a 1 m
+plate of n = 1.75 glass at 45° — 1 411.7 mm of path, 2 470.5 mm of optical path —
+and records the path that reaches the far-end detector.
+
+| Sum of the same 666 segments | Error against the exact sum |
+|---|---|
+| plain `+=` | **3.183e-12 mm** |
+| `PathRecord::opl_mm()` | **0.0 mm** (bit-exact) |
+
+That record's own fields are checked against the points it carries as well: the
+sum of `|step.point − previous point|` agrees with `path_mm()` to 1e-9 relative,
+and every step's `n_before` is 1.75, so `opl_mm/path_mm` is the plate's index to
+1e-9.
+
+### 16.3 The OPD: what the reference-relative accumulation does, and what it cannot
+
+The OPD is a difference of two optical paths of tens of millimetres read to a
+fraction of a nanometre, so *where* the difference is taken decides how many digits
+survive. Before Phase I it was taken between two totals; every sample therefore
+carried the rounding of two sums of the whole path. It is now taken segment by
+segment: `TraceBuffers::trace_to_image_relative` subtracts the chief ray's segment
+on the same surface from this ray's, and the trace accumulates those differences.
+
+Three consequences, each measured:
+
+1. **The Cooke's OPD is unchanged.** 127 hexapolar samples of the Cooke triplet at
+   full field, compared against the old formula rebuilt verbatim in the test from
+   the same traced rays (two plain totals, the old `t` root, the old sign): the
+   worst difference over the 127 samples is **1.062e-14 mm = 1.807e-11 waves**,
+   against the 1.9e-13 mm (3.2e-10 waves) that the old formula's own rounding
+   allows. The RMS the analysis reports is still **1.522141 waves**, the number
+   `optiland_cooke.rs` and `seidel_zernike.rs` pin against Optiland at 5e-3 waves.
+2. **The OPD bundle costs nothing for it.** `the_cost_of_a_chief_relative_opd`
+   traces the Cooke's 721 rays through `trace_to_image` and through
+   `trace_to_image_relative` alternately, five pairs, four rounds each:
+   absolute **1 010.7–1 012.4 ns/ray**, chief-relative **1 006.0–1 017.0 ns/ray**,
+   ratios **0.994, 1.001, 1.005**. The extra subtraction per surface is inside the
+   noise of the trace it lives in.
+3. **The reference sphere, not the summation, is the floor on a long path.**
+   `a_long_path_wavefront_keeps_its_digits` puts a spherical mirror behind 40
+   reference planes (4 222.9 mm of optical path, 42 segments) and compares the
+   shipped OPD, the old formula and an exactly-summed reference: the old formula is
+   off by **9.095e-13 mm (1.548e-9 waves)** and the shipped one by
+   **6.576e-13 mm (1.119e-9 waves)**. Both are at the same floor, and that floor is
+   `ε·R`: the reference sphere's radius is a single `f64` of ~2.5 m, so `t − R` is
+   good to 5.6e-13 mm however it is formed. The test asserts that the shipped value
+   is not *worse* than the plain totals it replaced and is under 2e-9 waves; it
+   does not claim the femto-scale.
+
+The `t − R` rewrite is what keeps the sphere's term from re-introducing the
+cancellation the relative accumulation just removed, and the compensated sum
+underneath is the one §16.2 measures.
+
+### 16.4 The self-intersection rule, and its numbers
+
+A non-sequential search has no order to rely on: at every hop it asks every surface
+for its nearest hit, and the surface the ray is standing on answers at zero. The old
+guard was `t_min = 1e-9 mm`. The rule now is:
+
+- **by identity.** `Rehit::of(&Surface)` classifies a surface once, when the
+  `SceneSurface` is built: `Never` when its vertex curvature is exactly zero *and*
+  its sag and sag gradient are exactly zero at the nine points of its aperture
+  footprint (four corners, four edge midpoints, centre). Every surface
+  `SlabBuilder`, `CascadeBuilder` and `FacetArrayBuilder` make is a plane over its
+  aperture, so every one of them is `Never`, and skipping it is exact: a straight
+  ray meets a plane once.
+- **by scale, otherwise.** A surface that can be met again — a sphere, a freeform —
+  stays in the search, held off by `Ray::origin_resolution()`: `8 · ulp(max |p|) /
+  |d|`, eight ulps of the hit point's largest coordinate over the direction's
+  length. The eight cover the five to seven roundings a hit point goes through
+  (`origin + t·d`, the frame's local→global, the next surface's global→local, and
+  the normal), with one spare. At 100 mm that is 1.8e-13 mm; at 1e4 mm, 1.8e-11 mm.
+
+The **gap** is the sharp end, and it is a physics bug, not a rounding one. Two
+planes 1e-10 mm apart — a cemented interface, a film, a facet ending on a face — are
+invisible to the old floor: the tracer looks past the second one and reports the ray
+as escaped. `a_gap_thinner_than_the_old_floor_is_crossed` traces exactly that
+scene with both rules:
+
+| Rule | Absorbed | Escaped |
+|---|---|---|
+| fixed `t_min = 1e-9` | 0.0 | **1.0** (the gap was invisible) |
+| identity + ulp floor | **1.0** | 0.0 |
+
+The **far-coordinate** direction of the same bug is *not* reproducible on the
+fixtures this crate builds, and the measurement is worth recording rather than
+asserting:
+
+| Coordinates (mm) | Measured re-hit (mm) | `origin_resolution` (mm) | Old 1e-9 floor |
+|---|---|---|---|
+| 51 | 6.983e-15 | 9.291e-14 | excludes it |
+| 1.005e4 | 1.560e-13 | 1.786e-11 | excludes it |
+
+The re-hit parameter grows with the coordinates — 22× from 51 mm to 10 m — but a
+`f64` only resolves more than a nanometre past about 1e8 mm, so the old floor would
+have had to be 1e5× wrong at a realistic scale to re-hit. What the ULP floor buys is
+therefore not a fixed bug but a bound: it sits 13–115× above the measured re-hit at
+every scale, so it is safe *by construction* rather than by a constant that happens
+to be large enough. A plane answers `t = 0` exactly (its local `z` is a difference
+of two exactly representable numbers), which is why the identity rule, and not the
+floor, is what makes a plane leaveable.
+
+**The classification can be overridden**: `SceneSurface::with_rehit(Rehit::Possible)`
+keeps a surface in the search whatever its shape says. `Rehit::Possible` is always
+safe — it costs one intersection per hop — and the nine-point planarity test would
+need a freeform that is exactly zero on all nine points to be wrong, which is
+documented on `Rehit::of`.
+
+### 16.5 Overhead, and the speed-up that came free
+
+**The path length**: measured fragment by fragment, in one release process, over
+65 536 terms and 200 rounds, three runs:
+
+| | Per term | Per Cooke ray (7 surfaces) |
+|---|---|---|
+| plain `+=` | 0.697–0.710 ns | 4.9–5.0 ns |
+| `CompensatedSum::add` | 1.056–1.067 ns | 7.4–7.5 ns |
+| difference | **+0.35 ns** | **+2.4–2.6 ns of a 1 377–1 602 ns trace (0.15–0.19 %)** |
+
+`the_cost_of_the_compensated_path` prints that line. The branch is a select on the
+larger magnitude rather than a jump, which is why it is 1.5× a plain add and not
+three times it. On the waveguide side the accumulation happens in
+`PathRecord::path_mm`/`opl_mm`, i.e. once per *record* and never while recording is
+off, so the hot loop is untouched.
+
+**The search**: leaving a surface out by id removes one intersection per hop, and on
+the builders' scenes that is worth more than the bookkeeping costs. Interleaved A/B,
+one process, five pairs alternating which rule goes first, 2 000 rays each
+(`the_cost_of_leaving_the_surface_just_touched`, two runs):
+
+| Fixture | Old floor, ns/ray | Identity rule, ns/ray | Ratio |
+|---|---|---|---|
+| 40-mirror cascade, 25 % splitters | 2 287.7 (2 202.8–2 400.1) | 2 036.4 (1 884.2–2 170.2) | **0.890** |
+| the same, second run | 2 992.6 (2 633.8–3 677.6) | 2 561.7 (2 482.5–2 757.3) | **0.856** |
+| facet array, 8 facets | 1 538 116.7 (1 473 889.9–2 337 687.1) | 1 337 645.0 (1 309 498.2–2 042 379.1) | **0.870** |
+| the same, second run | 1 570 289.0 (1 542 772.6–1 977 941.1) | 1 404 207.6 (1 363 333.5–1 691 391.6) | **0.894** |
+
+So the identity rule is **11–14 % faster** on both fixtures, not merely free. The
+absolute columns move by 30 % between the two runs — another worker was benchmarking
+the same machine — which is exactly why the ratio is taken inside one process and
+both orders are measured. The same test also asserts that the two rules produce the
+same `interactions` and bit-identical `delivered` energy on every one of the 2 000
+rays, and `the_rule_does_not_change_a_built_fixture` compares the two searches hop
+by hop on 200 rays through a facet array, `t` bit for bit: the rule changes *where
+the search looks*, never what it finds.
+
+### 16.6 What did not move
+
+- Every waveguide digest and ledger: `tests/ledger.rs`, the 40-mirror cascade, the
+  facet array (§17's numbers), the graded 2-D expander, the polarized Stokes sums
+  (`Σ 151.980000` scalar and polarized, `tests/polarized.rs`), the roulette
+  look-ahead's ledgers and `trace_to_target`'s calibration. Nothing was re-pinned.
+- Every sequential pin: the OPD RMS/PV and Zernike fits against Optiland, the
+  Seidel sums, the PSF/MTF comparisons, the telecentric and aiming tests.
+- The head-line speeds, within the noise of a busy machine: Fresnel slab
+  **4.02 M rays/s** (Phase H: 3.73–3.84 M), waveguide polarized/scalar **1.37×**
+  (Phase H: 1.38×), seq polarized/scalar 1.54× (Phase H: 1.46×, noisy), the 127-ray
+  analysis 0.454 ms and the 721-ray one 1.201 ms (Phase F/G: 0.43–0.46 and
+  0.43–0.48 ms on a quiet machine; the 721-ray number here is ray-on-ray
+  contention, and the coordinator's quiet re-measure is the one to quote).
+
+### 16.7 Workspace after this wave
+
+`cargo test --workspace`: **893 passed, 0 failed**, 44 ignored (cost and bench
+tests, this section's three included). `cargo clippy --workspace --all-targets`: 0
+warnings.
+`cargo doc --workspace --no-deps`: 0 warnings. Files this wave touched:
+`taffeta-core/src/{compensated.rs (new), types.rs, lib.rs}` (one `pub mod` line),
+`taffeta-seq/src/{trace.rs, analysis/opd.rs}`,
+`taffeta-waveguide/src/{trace.rs, path.rs, scene.rs, bvh.rs, lib.rs}` (one
+re-export), the new `taffeta-seq/tests/path_length.rs` and
+`taffeta-waveguide/tests/{path_length.rs, self_intersection.rs}`, and this section.
+Nothing was committed.
+
+Open after this wave:
+
+- **The OPD's long-path floor is the reference radius, not the sum.** `t − R` is
+  `ε·R`; carrying the radius as a double-double, or reporting the OPD against a
+  plane in the telecentric case, would be the next digit. Nothing in a design budget
+  needs it yet.
+- **`SceneSurface::rehit` is sampled, not proved.** A `Geometry` that promises
+  planarity over its aperture (or a curvature bound, which I-geo's `bounds.rs` is
+  halfway to) would make the classification exact rather than a nine-point sample.
+  The override covers the gap.
+- **The far-coordinate half of I4 is a bound, not a bug fixed.** See the table in
+  §16.4: the old floor was 1e5× away from failing at a realistic scale, and the
+  number to watch is the 13–115× margin `origin_resolution` keeps.

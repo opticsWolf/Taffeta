@@ -25,13 +25,153 @@
 //! [`Scene::use_linear_scan`] pins the reference scan (for A/B comparisons, or
 //! for a freeform finer than the hierarchy's sampled bounds), and
 //! [`Scene::build_bvh`] builds the tree eagerly, outside a timed region.
+//!
+//! # Leaving the surface the ray just touched
+//!
+//! A search with no order has one thing to get right that a sequential trace
+//! does not: the ray stands *on* the surface it has just left, and that surface
+//! is the nearest thing to it at a parameter of zero. Until Phase I the guard was
+//! a fixed [`TraceConfig::t_min`](crate::TraceConfig::t_min) of 1e-9 mm, which is
+//! wrong at both ends — it skips a real hit across a gap thinner than 1e-9 mm (a
+//! cemented interface, a film, a facet a tenth of a nanometre off a face) and it
+//! fails to separate a genuine re-hit from rounding a metre out, where a
+//! coordinate's own last digit is 2e-12 mm. The guard is now the surface's own
+//! identity plus the ray's own coordinates:
+//!
+//! - a surface that cannot be met twice by a straight ray — a plane over its
+//!   aperture, which is every face, mirror and facet of the builders in this
+//!   crate — is left out of the search by id ([`Rehit::Never`], and
+//!   [`Scene::nearest_avoiding`]); that is exact, and it is also the only way to
+//!   leave a plane at all, because a plane answers `t = 0` to a ray standing on
+//!   it;
+//! - a surface that can be met again (a curved one, a freeform) stays in the
+//!   search and is held off by [`Ray::origin_resolution`]: eight ulps of the hit
+//!   point's largest coordinate, over the ray's direction. At 100 mm that is
+//!   1.8e-13 mm, at 10 m it is 1.8e-11 mm, and it is a distance the scene's own
+//!   coordinates can resolve at both.
+//!
+//! `docs/milestone-2-report.md` §18 has the measurements, and
+//! `tests/self_intersection.rs` the two regressions the fixed epsilon had.
 
 use std::sync::{Arc, OnceLock};
 
-use taffeta_core::{fresnel::Index, Material, Ray, Surface, SurfaceHit};
+use taffeta_core::{fresnel::Index, Geometry, Material, Ray, Surface, SurfaceHit};
 
 use crate::bvh::{Bvh, DEFAULT_MIN_SURFACES};
 use crate::error::Result;
+
+/// Whether a ray that has just left a surface can meet it again.
+///
+/// The non-sequential search has no order to rely on: it asks every surface for
+/// its nearest hit at every hop, so the surface a ray has *just* left is a
+/// candidate for the very next hit, at a parameter of zero. A search needs a
+/// bound to reject that, and the bound is not a fixed number:
+///
+/// - a plane cannot be met twice by a straight ray at all — and a plane returns
+///   its own vertex plane's root, `t = 0`, every time it is asked — so the
+///   surface is left out of the search by identity ([`Rehit::Never`]);
+/// - a curved surface can be re-hit, so a floor scaled to the ray's own
+///   coordinates is used instead ([`Rehit::Possible`], and
+///   [`Ray::origin_resolution`]).
+///
+/// The classification is made once, when the [`SceneSurface`] is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rehit {
+    /// A ray that has left this surface cannot meet it again: its shape is
+    /// plane over the whole aperture. Leaving it out of the next search is then
+    /// exact, not an approximation, and it is also the only way a plane can be
+    /// left at all — a plane answers `t = 0` to the ray standing on it.
+    Never,
+    /// The ray may meet this surface again — a sphere it crosses, a concave
+    /// surface it turned back into, a freeform — so the surface stays in the
+    /// search and the bound is [`Ray::origin_resolution`]: a few ulps of the
+    /// hit point's own magnitude, not a fixed distance.
+    Possible,
+}
+
+impl Rehit {
+    /// The classification of a surface, from its own shape.
+    ///
+    /// A surface is [`Rehit::Never`] when it is plane over its aperture, which
+    /// this decides from two exact facts and a sample:
+    ///
+    /// 1. its vertex curvature is exactly zero — a conic, an asphere, a Forbes
+    ///    surface with any curvature at all is caught here, exactly;
+    /// 2. its sag and its sag gradient are exactly zero at each corner, each edge
+    ///    midpoint and the centre of its aperture footprint — which catches every
+    ///    shape that carries a term, exactly, for every shape whose sag depends
+    ///    on the radius alone or is a low-order polynomial in `x` and `y`.
+    ///
+    /// A freeform engineered to vanish on those nine points would be classified
+    /// as a plane and its re-hits skipped. That is a design nobody builds, and
+    /// [`SceneSurface::with_rehit`] overrides the answer either way; when in
+    /// doubt the classification can be made [`Rehit::Possible`], which is always
+    /// safe (it only costs one intersection per hop).
+    ///
+    /// A surface with no aperture is sampled over a 2 mm footprint instead: a
+    /// plane is plane everywhere, and any shape with curvature is caught by the
+    /// first test.
+    #[must_use]
+    pub fn of(surface: &Surface) -> Self {
+        if surface.geometry.paraxial_curvature() != 0.0 {
+            return Self::Possible;
+        }
+        let [x0, x1, y0, y1] = surface
+            .aperture
+            .as_ref()
+            .and_then(footprint)
+            .unwrap_or([-1.0, 1.0, -1.0, 1.0]);
+        let (mid_x, mid_y) = (0.5 * (x0 + x1), 0.5 * (y0 + y1));
+        let geometry: &dyn Geometry = surface.geometry.as_ref();
+        for (x, y) in [
+            (x0, y0),
+            (x1, y0),
+            (x0, y1),
+            (x1, y1),
+            (mid_x, y0),
+            (mid_x, y1),
+            (x0, mid_y),
+            (x1, mid_y),
+            (mid_x, mid_y),
+        ] {
+            if geometry.sag(x, y) != Some(0.0) || geometry.sag_gradient(x, y) != Some((0.0, 0.0)) {
+                return Self::Possible;
+            }
+        }
+        Self::Never
+    }
+}
+
+/// The aperture's local (x, y) footprint as `[x0, x1, y0, y1]`.
+///
+/// The rectangle the shape fits in, decentre included: an over-large footprint
+/// only loosens a bound, never makes it wrong. `None` for an aperture whose
+/// extent is not a finite number.
+pub(crate) fn footprint(aperture: &taffeta_core::Aperture) -> Option<[f64; 4]> {
+    use taffeta_core::aperture::ApertureShape;
+    let (half_x, half_y) = match &aperture.shape {
+        ApertureShape::Circular { radius_mm } => (*radius_mm, *radius_mm),
+        ApertureShape::Rectangular { half_width_mm, half_height_mm } => {
+            (*half_width_mm, *half_height_mm)
+        }
+        ApertureShape::Elliptical { semi_axis_x_mm, semi_axis_y_mm } => {
+            (*semi_axis_x_mm, *semi_axis_y_mm)
+        }
+        ApertureShape::Annular { outer_radius_mm, .. } => (*outer_radius_mm, *outer_radius_mm),
+        ApertureShape::Polygonal { vertices } => {
+            let half_x = vertices.iter().map(|(x, _)| x.abs()).fold(0.0, f64::max);
+            let half_y = vertices.iter().map(|(_, y)| y.abs()).fold(0.0, f64::max);
+            (half_x, half_y)
+        }
+    };
+    let rect = [
+        aperture.decenter_x_mm - half_x,
+        aperture.decenter_x_mm + half_x,
+        aperture.decenter_y_mm - half_y,
+        aperture.decenter_y_mm + half_y,
+    ];
+    rect.iter().all(|value| value.is_finite()).then_some(rect)
+}
 
 /// What a surface contributes to the energy ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,13 +204,38 @@ pub struct SceneSurface {
     pub role: SurfaceRole,
     /// Optional name, for reports.
     pub name: Option<String>,
+    /// Whether a ray that has just left this surface can meet it again.
+    ///
+    /// Decided from the shape when the surface is built
+    /// ([`Rehit::of`]), and overridable with [`SceneSurface::with_rehit`].
+    pub rehit: Rehit,
 }
 
 impl SceneSurface {
     /// A surface between two media.
     #[must_use]
     pub fn new(surface: Surface, front: Arc<dyn Material>, back: Arc<dyn Material>) -> Self {
-        Self { surface, front, back, role: SurfaceRole::Optical, name: None }
+        let rehit = Rehit::of(&surface);
+        Self { surface, front, back, role: SurfaceRole::Optical, name: None, rehit }
+    }
+
+    /// Declares whether a ray that has left this surface can meet it again.
+    ///
+    /// The default is the shape's own answer ([`Rehit::of`]). A caller that knows
+    /// better — a freeform whose shape is plane on the sample a classification
+    /// can see, or a shape a model deliberately spreads — says so here, and the
+    /// tracer follows the declaration.
+    #[must_use]
+    pub fn with_rehit(mut self, rehit: Rehit) -> Self {
+        self.rehit = rehit;
+        self
+    }
+
+    /// Whether a ray that has just left this surface can meet it again, in the
+    /// short form the tracer reads on every hop.
+    #[must_use]
+    pub fn rejoinable(&self) -> bool {
+        self.rehit == Rehit::Possible
     }
 
     /// Sets the role in the energy ledger.
@@ -119,8 +284,15 @@ impl SceneSurface {
 /// whose default body is "take the candidates, then intersect each of them and
 /// keep the closest", and [`BroadPhase::candidates`], the plain candidate list
 /// that body is written in terms of. An implementation with a tree overrides
-/// [`BroadPhase::nearest`] so it can also stop walking once nothing left can
-/// win; one without a tree only has to say "everything".
+/// [`BroadPhase::nearest_avoiding`] so it can also stop walking once nothing left
+/// can win; one without a tree only has to say "everything".
+///
+/// [`BroadPhase::nearest_avoiding`] is the same query with one surface *left out*
+/// — the one the ray has just come from, when it cannot be met again
+/// ([`Rehit`]). Leaving a surface out must not change any other part of the
+/// answer, so an implementation that cannot work around a skipped surface
+/// cheaply may simply test it and ignore it; both paths answer with the
+/// reference scan's hit.
 pub trait BroadPhase: Send + Sync + core::fmt::Debug {
     /// What the search is called, for a report or a log line.
     fn name(&self) -> &'static str;
@@ -135,8 +307,8 @@ pub trait BroadPhase: Send + Sync + core::fmt::Debug {
 
     /// The nearest surface the ray meets at or beyond `t_min`, with its id.
     ///
-    /// The default intersects every candidate from [`BroadPhase::candidates`];
-    /// this is the reference answer the tracer is calibrated against.
+    /// The default is [`BroadPhase::nearest_avoiding`] with nothing to avoid: the
+    /// reference answer the tracer is calibrated against.
     ///
     /// # Errors
     /// Propagates frame conversion errors from
@@ -148,8 +320,30 @@ pub trait BroadPhase: Send + Sync + core::fmt::Debug {
         t_min: f64,
         scratch: &mut Vec<usize>,
     ) -> Result<Option<(usize, SurfaceHit)>> {
+        self.nearest_avoiding(surfaces, ray, t_min, None, scratch)
+    }
+
+    /// The nearest surface the ray meets at or beyond `t_min`, with `skip` left
+    /// out of the search entirely.
+    ///
+    /// `skip` is the surface the ray has just left, and the caller only passes one
+    /// it has established cannot be met again ([`Rehit::Never`]); the answer is
+    /// then the same hit the reference scan gives, with one surface removed from
+    /// the candidates. The default intersects every candidate from
+    /// [`BroadPhase::candidates`] except that one.
+    ///
+    /// # Errors
+    /// As [`BroadPhase::nearest`].
+    fn nearest_avoiding(
+        &self,
+        surfaces: &[SceneSurface],
+        ray: &Ray,
+        t_min: f64,
+        skip: Option<usize>,
+        scratch: &mut Vec<usize>,
+    ) -> Result<Option<(usize, SurfaceHit)>> {
         self.candidates(surfaces.len(), ray, scratch);
-        nearest_in(surfaces, scratch.iter().copied(), ray, t_min)
+        nearest_in(surfaces, scratch.iter().copied(), ray, t_min, skip)
     }
 }
 
@@ -170,14 +364,15 @@ impl BroadPhase for LinearScan {
     /// Every surface, in id order, with no candidate list in between: this is
     /// the search the tracer is calibrated against, so it is the one place worth
     /// keeping the vector of ids out of the loop.
-    fn nearest(
+    fn nearest_avoiding(
         &self,
         surfaces: &[SceneSurface],
         ray: &Ray,
         t_min: f64,
+        skip: Option<usize>,
         _scratch: &mut Vec<usize>,
     ) -> Result<Option<(usize, SurfaceHit)>> {
-        nearest_in(surfaces, 0..surfaces.len(), ray, t_min)
+        nearest_in(surfaces, 0..surfaces.len(), ray, t_min, skip)
     }
 }
 
@@ -188,15 +383,25 @@ impl BroadPhase for LinearScan {
 /// the order the candidates come in. Two hits at exactly the same `t` resolve to
 /// the lower surface id, which is what a scan over ascending ids does with a
 /// strict `<`.
+///
+/// `skip` is compared before anything else: a surface the ray has just left and
+/// cannot meet again is not even intersected, which is the whole point of
+/// carrying its id this far.
 pub(crate) fn consider(
     surfaces: &[SceneSurface],
     id: usize,
     ray: &Ray,
     t_min: f64,
+    skip: Option<usize>,
     best: &mut Option<(usize, SurfaceHit)>,
 ) -> Result<()> {
+    if skip == Some(id) {
+        return Ok(());
+    }
     let Some(scene_surface) = surfaces.get(id) else { return Ok(()) };
-    let Some(hit) = scene_surface.surface.intersect(ray, t_min)? else { return Ok(()) };
+    // A vignetted hit is dropped just below, so the geometry may prove the
+    // miss over the aperture alone and skip its solver.
+    let Some(hit) = scene_surface.surface.intersect_in_aperture(ray, t_min)? else { return Ok(()) };
     if hit.vignetted || hit.global.t < t_min {
         return Ok(());
     }
@@ -216,10 +421,11 @@ pub(crate) fn nearest_in(
     ids: impl Iterator<Item = usize>,
     ray: &Ray,
     t_min: f64,
+    skip: Option<usize>,
 ) -> Result<Option<(usize, SurfaceHit)>> {
     let mut best: Option<(usize, SurfaceHit)> = None;
     for id in ids {
-        consider(surfaces, id, ray, t_min, &mut best)?;
+        consider(surfaces, id, ray, t_min, skip, &mut best)?;
     }
     Ok(best)
 }
@@ -392,6 +598,25 @@ impl Scene {
     /// Propagates frame conversion errors from [`Surface::intersect`].
     pub fn nearest(&self, ray: &Ray, t_min: f64, scratch: &mut Vec<usize>) -> Result<Option<(usize, SurfaceHit)>> {
         self.broad_phase().nearest(&self.surfaces, ray, t_min, scratch)
+    }
+
+    /// [`Scene::nearest`], with one surface left out of the search.
+    ///
+    /// `skip` is the surface the ray has just left, and the caller passes one only
+    /// when it cannot be met again ([`Rehit::Never`]) — the tracer's own rule is
+    /// in `trace::Forward`. Everything else is unchanged: the answer is the
+    /// nearest hit among the remaining surfaces, ties to the lower id included.
+    ///
+    /// # Errors
+    /// See [`Scene::nearest`].
+    pub fn nearest_avoiding(
+        &self,
+        ray: &Ray,
+        t_min: f64,
+        skip: Option<usize>,
+        scratch: &mut Vec<usize>,
+    ) -> Result<Option<(usize, SurfaceHit)>> {
+        self.broad_phase().nearest_avoiding(&self.surfaces, ray, t_min, skip, scratch)
     }
 
     /// The nearest surface index the ray meets, without the hit.

@@ -154,8 +154,25 @@ pub struct TraceConfig {
     pub energy_cutoff: f64,
     /// Maximum number of interactions along one branch.
     pub max_depth: u32,
-    /// Distance in mm the next surface must lie beyond, to avoid re-hitting
-    /// the surface a ray just left.
+    /// A fixed floor, in mm, on the distance to the next surface — or zero, the
+    /// default, for the automatic rule.
+    ///
+    /// Before Phase I this was `1e-9` and was the *only* guard against a ray
+    /// re-hitting the surface it had just left. A fixed epsilon is wrong at both
+    /// ends: it skips a real hit across a gap thinner than itself (a cemented
+    /// interface, a thin film, a facet ending on a face), and it fails to
+    /// separate a genuine re-hit from rounding a long way from the origin. The
+    /// default is now the surface's **identity** — a surface that cannot be met
+    /// twice by a straight ray is left out of the search by id
+    /// ([`Rehit`](crate::scene::Rehit)) — plus, only for a surface that can be
+    /// met again, [`Ray::origin_resolution`]: eight ulps of the hit point's own
+    /// largest coordinate. `tests/self_intersection.rs` has both regressions.
+    ///
+    /// Set a positive value to get the old behaviour back exactly: one fixed
+    /// floor and every surface considered. That is kept as an override because
+    /// it is also the A/B switch — the two rules answer bit-identically on the
+    /// builders in this crate, and a scene that relied on the floor still has
+    /// it.
     pub t_min: f64,
     /// Base seed of the per-ray random streams.
     pub seed: u64,
@@ -180,7 +197,7 @@ impl Default for TraceConfig {
             mode: TraceMode::Deterministic,
             energy_cutoff: 1e-12,
             max_depth: 64,
-            t_min: 1e-9,
+            t_min: 0.0,
             seed: 0x5EED_0001,
             max_paths: 0,
             max_interactions: 1_000_000,
@@ -657,6 +674,55 @@ struct Pending {
     tir: u32,
     /// The last step of its path, or [`PathLink::NONE`] unless recording.
     path: PathLink,
+    /// The surface it has just left, if any: the one the next search keeps out
+    /// unless it can be met again (see [`Forward`]).
+    from: Option<usize>,
+}
+
+/// How far the next surface must be, and which one to leave out.
+///
+/// The pair the tracer hands the search at every hop, resolved once from the
+/// configuration and the ray that is standing on the surface it has just left:
+///
+/// - an explicit [`TraceConfig::t_min`] is the caller's floor and every surface
+///   is considered, which is the behaviour before Phase I, kept as an override;
+/// - otherwise the surface just left is skipped by id when it cannot be met
+///   again ([`Rehit::Never`] — a plane, and that is every builder in this
+///   crate), and the floor is zero: nothing else needs one, and a zero floor is
+///   what lets a second surface at the same vertex — a cemented interface, a
+///   facet ending on a face — be met at `t = 0`;
+/// - a surface that *can* be met again stays in the search, held off by
+///   [`Ray::origin_resolution`]: eight ulps of the hit point's own magnitude,
+///   which is a distance the scene can resolve there and no more.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Forward {
+    /// Nearest parameter the search may answer with, mm.
+    t_min: f64,
+    /// Surface to leave out of the search.
+    skip: Option<usize>,
+}
+
+impl Forward {
+    /// The rule for a ray whose next hit is being searched.
+    ///
+    /// `from` is the surface the ray has just left, or `None` at the launch.
+    fn of(scene: &Scene, config: &TraceConfig, from: Option<usize>, ray: &Ray) -> Self {
+        if config.t_min > 0.0 {
+            // The override: one fixed floor, every surface considered, as before
+            // Phase I. `tests/self_intersection.rs` uses it as the A/B switch,
+            // and a caller that relied on the old bound keeps it.
+            return Self { t_min: config.t_min, skip: None };
+        }
+        match from {
+            Some(id) if scene.surface(id).is_some_and(|surface| !surface.rejoinable()) => {
+                // Nothing else is within reach of the floor at this point, and a
+                // zero floor is what lets the surface *behind* this one — a
+                // cemented interface, a facet ending on a face — be met at `t = 0`.
+                Self { t_min: 0.0, skip: Some(id) }
+            }
+            _ => Self { t_min: ray.origin_resolution(), skip: None },
+        }
+    }
 }
 
 /// A tracer over one scene with one configuration.
@@ -695,7 +761,7 @@ impl<'a> Tracer<'a> {
         let LoopScratch { candidates, branches, outgoing, pending, paths, plans, .. } = scratch;
         pending.clear();
         paths.clear();
-        pending.push(Pending { ray: *ray, depth: 0, tir: 0, path: PathLink::NONE });
+        pending.push(Pending { ray: *ray, depth: 0, tir: 0, path: PathLink::NONE, from: None });
         let mut out = TraceResult { input: ray.energy, ..TraceResult::default() };
 
         while let Some(item) = pending.pop() {
@@ -710,7 +776,10 @@ impl<'a> Tracer<'a> {
                 out.cutoff += energy;
                 continue;
             }
-            let Some((id, hit)) = self.scene.nearest(&item.ray, cfg.t_min, candidates)? else {
+            let forward = Forward::of(self.scene, cfg, item.from, &item.ray);
+            let Some((id, hit)) =
+                self.scene.nearest_avoiding(&item.ray, forward.t_min, forward.skip, candidates)?
+            else {
                 out.escaped += energy;
                 continue;
             };
@@ -790,7 +859,7 @@ impl<'a> Tracer<'a> {
                 TraceMode::RussianRoulette => {
                     for branch in outgoing.iter() {
                         let plan = if cfg.eyebox.is_some() {
-                            plan_roulette(self.scene, cfg, &branch.ray, cfg.t_min, candidates)?
+                            plan_roulette(self.scene, cfg, &branch.ray, id, candidates)?
                         } else {
                             Worth::Draw
                         };
@@ -857,6 +926,8 @@ impl<'a> Tracer<'a> {
                             energy: child.energy,
                             point: hit.global.point,
                             direction: child.direction,
+                            segment_mm: (hit.global.point - item.ray.origin).norm(),
+                            n_before: n1.re,
                             field: None,
                         },
                     )
@@ -868,6 +939,7 @@ impl<'a> Tracer<'a> {
                     depth: item.depth + 1,
                     tir: item.tir + u32::from(is_tir),
                     path,
+                    from: Some(id),
                 });
             }
         }
@@ -1087,10 +1159,13 @@ fn plan_roulette(
     scene: &Scene,
     config: &TraceConfig,
     ray: &Ray,
-    t_min: f64,
+    from: usize,
     scratch: &mut Vec<usize>,
 ) -> Result<Worth> {
-    let Some((id, hit)) = scene.nearest(ray, t_min, scratch)? else {
+    // The branch stands on `from`, the surface its parent has just hit, so the
+    // look-ahead obeys exactly the rule the trace itself applies to this branch.
+    let forward = Forward::of(scene, config, Some(from), ray);
+    let Some((id, hit)) = scene.nearest_avoiding(ray, forward.t_min, forward.skip, scratch)? else {
         return Ok(Worth::Escape);
     };
     if config.eyebox == Some(id) {
@@ -1122,7 +1197,11 @@ fn plan_roulette(
         return Ok(Worth::Draw);
     };
     let through = Ray::new(hit.global.point, direction, ray.wavelength_nm, ray.energy)?;
-    match scene.nearest(&through, t_min, scratch)? {
+    // The refracted ray has just left this same surface, so the look-ahead obeys
+    // the same rule the trace will: the surface is left out when it cannot be met
+    // again, and the floor is the refracted origin's own resolution otherwise.
+    let onward = Forward::of(scene, config, Some(id), &through);
+    match scene.nearest_avoiding(&through, onward.t_min, onward.skip, scratch)? {
         Some((next, _)) if next == eyebox => Ok(Worth::Split),
         _ => Ok(Worth::Draw),
     }
@@ -1250,6 +1329,8 @@ struct PolarizedPending {
     tir: u32,
     /// The last step of its path, or [`PathLink::NONE`] unless recording.
     path: PathLink,
+    /// The surface it has just left, if any; see [`Forward`].
+    from: Option<usize>,
 }
 
 /// The state a trace resolves last: its field, the chain of operators behind it
@@ -1463,6 +1544,7 @@ impl Tracer<'_> {
             depth: 0,
             tir: 0,
             path: PathLink::NONE,
+            from: None,
         });
         let mut out = TraceResult { input: root.energy, ..TraceResult::default() };
         let mut input_basis: Option<(Vec3, Vec3)> = None;
@@ -1486,7 +1568,10 @@ impl Tracer<'_> {
                 out.cutoff += energy;
                 continue;
             }
-            let Some((id, hit)) = self.scene.nearest(&item.ray, cfg.t_min, candidates)? else {
+            let forward = Forward::of(self.scene, cfg, item.from, &item.ray);
+            let Some((id, hit)) =
+                self.scene.nearest_avoiding(&item.ray, forward.t_min, forward.skip, candidates)?
+            else {
                 out.escaped += energy;
                 continue;
             };
@@ -1564,6 +1649,8 @@ impl Tracer<'_> {
                                     energy: power,
                                     point: hit.global.point,
                                     direction: child.direction,
+                                    segment_mm: (hit.global.point - item.ray.origin).norm(),
+                                    n_before: n1.re,
                                     field: Some(child.field),
                                 },
                             )
@@ -1578,6 +1665,7 @@ impl Tracer<'_> {
                             depth: item.depth + 1,
                             tir: item.tir + u32::from(is_tir),
                             path,
+                            from: Some(id),
                         });
                     }
                 }
@@ -1598,7 +1686,7 @@ impl Tracer<'_> {
                                 direction: child.direction,
                                 ..item.ray
                             };
-                            plan_roulette(self.scene, cfg, &probe, cfg.t_min, candidates)?
+                            plan_roulette(self.scene, cfg, &probe, id, candidates)?
                         } else {
                             Worth::Draw
                         };
@@ -1697,6 +1785,8 @@ impl Tracer<'_> {
                             energy: child_power,
                             point: hit.global.point,
                             direction: child.direction,
+                            segment_mm: (hit.global.point - item.ray.origin).norm(),
+                            n_before: n1.re,
                             field: Some(child_field),
                         },
                     )
@@ -1718,6 +1808,7 @@ impl Tracer<'_> {
                     depth: item.depth + 1,
                     tir: item.tir + u32::from(is_tir),
                     path,
+                    from: Some(id),
                 });
             }
         }

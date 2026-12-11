@@ -86,11 +86,10 @@
 //! (`docs/milestone-2-report.md` §10.2). The linear scan is always available, and
 //! always the definition of the right answer.
 
-use taffeta_core::aperture::ApertureShape;
-use taffeta_core::{Aperture, Geometry, Ray, SurfaceHit, Vec3};
+use taffeta_core::{Geometry, Ray, SurfaceHit, Vec3};
 
 use crate::error::Result;
-use crate::scene::{BroadPhase, SceneSurface, consider, nearest_in};
+use crate::scene::{BroadPhase, SceneSurface, consider, footprint, nearest_in};
 
 /// Samples per axis used to hull the sag of a curved surface.
 const SAMPLES: usize = 33;
@@ -390,32 +389,6 @@ pub fn surface_bounds(scene_surface: &SceneSurface) -> SurfaceBound {
         return unbounded;
     };
     SurfaceBound { aabb: Some(aabb), kind: if flat { BoundKind::Flat } else { BoundKind::Sampled } }
-}
-
-/// The aperture's local (x, y) footprint as `[x0, x1, y0, y1]`.
-///
-/// The rectangle the shape fits in, decentre included: an over-large footprint
-/// only makes a box looser, never wrong. `None` for an aperture whose extent is
-/// not a finite number.
-fn footprint(aperture: &Aperture) -> Option<[f64; 4]> {
-    let (half_x, half_y) = match &aperture.shape {
-        ApertureShape::Circular { radius_mm } => (*radius_mm, *radius_mm),
-        ApertureShape::Rectangular { half_width_mm, half_height_mm } => (*half_width_mm, *half_height_mm),
-        ApertureShape::Elliptical { semi_axis_x_mm, semi_axis_y_mm } => (*semi_axis_x_mm, *semi_axis_y_mm),
-        ApertureShape::Annular { outer_radius_mm, .. } => (*outer_radius_mm, *outer_radius_mm),
-        ApertureShape::Polygonal { vertices } => {
-            let half_x = vertices.iter().map(|(x, _)| x.abs()).fold(0.0, f64::max);
-            let half_y = vertices.iter().map(|(_, y)| y.abs()).fold(0.0, f64::max);
-            (half_x, half_y)
-        }
-    };
-    let rect = [
-        aperture.decenter_x_mm - half_x,
-        aperture.decenter_x_mm + half_x,
-        aperture.decenter_y_mm - half_y,
-        aperture.decenter_y_mm + half_y,
-    ];
-    rect.iter().all(|value| value.is_finite()).then_some(rect)
 }
 
 /// The axis of the largest component of `extent`.
@@ -741,21 +714,22 @@ impl BroadPhase for Bvh {
         }
     }
 
-    fn nearest(
+    fn nearest_avoiding(
         &self,
         surfaces: &[SceneSurface],
         ray: &Ray,
         t_min: f64,
+        skip: Option<usize>,
         _scratch: &mut Vec<usize>,
     ) -> Result<Option<(usize, SurfaceHit)>> {
         // Below the crossover, and for a ray the box test cannot be trusted
         // with, the reference scan answers: same loop, no tree.
         if self.nodes.is_empty() || !testable(ray) {
-            return nearest_in(surfaces, 0..surfaces.len(), ray, t_min);
+            return nearest_in(surfaces, 0..surfaces.len(), ray, t_min, skip);
         }
         let mut best: Option<(usize, SurfaceHit)> = None;
         for &id in &self.always {
-            consider(surfaces, id, ray, t_min, &mut best)?;
+            consider(surfaces, id, ray, t_min, skip, &mut best)?;
         }
         let reciprocal = Reciprocal::new(ray);
         let mut stack: [(usize, f64); MAX_STACK] = [(0, 0.0); MAX_STACK];
@@ -778,7 +752,7 @@ impl BroadPhase for Bvh {
                 NodeKind::Leaf { start, count } => {
                     for &id in &self.order[start..start + count] {
                         if self.reaches(id, ray, &reciprocal, t_min) {
-                            consider(surfaces, id, ray, t_min, &mut best)?;
+                            consider(surfaces, id, ray, t_min, skip, &mut best)?;
                         }
                     }
                 }
@@ -809,7 +783,7 @@ impl BroadPhase for Bvh {
         let limit = best.as_ref().map_or(f64::INFINITY, |(_, hit)| hit.global.t);
         for wide in &self.wide {
             if wide.reaches(ray, &reciprocal, t_min, limit) {
-                consider(surfaces, wide.id, ray, t_min, &mut best)?;
+                consider(surfaces, wide.id, ray, t_min, skip, &mut best)?;
             }
         }
         Ok(best)

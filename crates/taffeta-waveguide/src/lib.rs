@@ -94,7 +94,7 @@ pub use plate::{
     SlabBuilder, WallBehaviour, equal_output_reflectances, out_coupling_facet, turning_normal,
 };
 pub use rng::Rng;
-pub use scene::{BroadPhase, LinearScan, Scene, SceneSurface, SurfaceRole};
+pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
 pub use source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
 pub use trace::{
     DetectorHit, PolarizedTraceResult, TargetError, TargetOutcome, TargetedTrace, TraceConfig,

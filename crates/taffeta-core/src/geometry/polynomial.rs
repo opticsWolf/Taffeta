@@ -33,7 +33,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, make_hit, newton};
+use super::{Geometry, bounds, make_hit, newton};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
 use crate::types::{Hit, Ray};
@@ -57,6 +57,53 @@ impl XyTerm {
     #[must_use]
     pub const fn new(x_power: u32, y_power: u32, coefficient: f64) -> Self {
         Self { x_power, y_power, coefficient }
+    }
+}
+
+/// The largest power [`Powers`] keeps; higher ones fall back to `powi`.
+const MAX_CACHED_POWER: u32 = 16;
+
+/// Powers of `x` and `y`, filled once per evaluation.
+///
+/// An XY polynomial's terms repeat the same few powers (`x²`, `x⁴`, `x²y²`), so
+/// one pass to the largest power in the term list replaces a runtime `powi`
+/// call per axis per term with a multiply and an array read. A degree above
+/// [`MAX_CACHED_POWER`] — far outside any freeform a design carries — falls
+/// back to `powi` so arbitrary orders stay correct.
+struct Powers {
+    x: f64,
+    y: f64,
+    xs: [f64; MAX_CACHED_POWER as usize + 1],
+    ys: [f64; MAX_CACHED_POWER as usize + 1],
+}
+
+impl Powers {
+    fn for_terms(terms: &[XyTerm], x: f64, y: f64) -> Self {
+        let mut max_x = 0;
+        let mut max_y = 0;
+        for term in terms {
+            max_x = max_x.max(term.x_power);
+            max_y = max_y.max(term.y_power);
+        }
+        let mut powers =
+            Self { x, y, xs: [1.0; MAX_CACHED_POWER as usize + 1], ys: [1.0; MAX_CACHED_POWER as usize + 1] };
+        for power in 1..=max_x.min(MAX_CACHED_POWER) {
+            powers.xs[power as usize] = powers.xs[power as usize - 1] * x;
+        }
+        for power in 1..=max_y.min(MAX_CACHED_POWER) {
+            powers.ys[power as usize] = powers.ys[power as usize - 1] * y;
+        }
+        powers
+    }
+
+    #[inline]
+    fn x(&self, power: u32) -> f64 {
+        self.xs.get(power as usize).copied().unwrap_or_else(|| self.x.powi(power as i32))
+    }
+
+    #[inline]
+    fn y(&self, power: u32) -> f64 {
+        self.ys.get(power as usize).copied().unwrap_or_else(|| self.y.powi(power as i32))
     }
 }
 
@@ -108,43 +155,88 @@ impl XyPolynomial {
     fn base_conic(&self) -> Option<super::Conic> {
         super::Conic::from_curvature(self.curvature, self.conic_constant).ok()
     }
+
+    /// A `z`-slab containing every sag over the disc the base conic is defined
+    /// on. See [`Asphere::domain_slab`](super::Asphere).
+    fn domain_slab(&self) -> Option<bounds::SagSlab> {
+        let (low, high, radius) = bounds::conic_sheet_slab(self.curvature, self.conic_constant)?;
+        if self.terms.is_empty() {
+            return Some(bounds::SagSlab::new(low, high, radius));
+        }
+        if !radius.is_finite() {
+            return None;
+        }
+        let departure = abs_terms(&self.terms, radius);
+        Some(bounds::SagSlab::new(low - departure, high + departure, radius))
+    }
+}
+
+/// `Σ |A_ij|·R^(i+j)`: the largest value the polynomial's terms can reach on
+/// the disc of radius `R`.
+fn abs_terms(terms: &[XyTerm], radius: f64) -> f64 {
+    let mut bound = 0.0;
+    let mut powers = [1.0_f64; MAX_CACHED_POWER as usize + 1];
+    for power in 1..=MAX_CACHED_POWER {
+        powers[power as usize] = powers[power as usize - 1] * radius;
+    }
+    for term in terms {
+        let degree = term.x_power + term.y_power;
+        let power = match powers.get(degree as usize) {
+            Some(&power) => power,
+            None => radius.powi(i32::try_from(degree).unwrap_or(i32::MAX)),
+        };
+        bound += term.coefficient.abs() * power;
+    }
+    bound
+}
+
+impl XyPolynomial {
+    /// The intersection behind both `Geometry` doors: the miss test over
+    /// `region`, then the Newton solve.
+    fn solve(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>, region: bounds::Region) -> Option<Hit> {
+        if bounds::misses(ray, t_min, self.domain_slab(), aperture, region) {
+            return None;
+        }
+        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
+        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
+        let point = ray.at(t);
+        let normal = self.normal(&point)?;
+        Some(make_hit(ray, t, point, normal))
+    }
 }
 
 impl Geometry for XyPolynomial {
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let base = self.base_conic()?.sag(x, y)?;
         let mut poly = 0.0;
+        let powers = Powers::for_terms(&self.terms, x, y);
         for term in &self.terms {
-            poly += term.coefficient * x.powi(term.x_power as i32) * y.powi(term.y_power as i32);
+            poly += term.coefficient * powers.x(term.x_power) * powers.y(term.y_power);
         }
         Some(base + poly)
     }
 
     fn sag_gradient(&self, x: f64, y: f64) -> Option<(f64, f64)> {
         let (mut zx, mut zy) = self.base_conic()?.sag_gradient(x, y)?;
+        let powers = Powers::for_terms(&self.terms, x, y);
         for term in &self.terms {
+            let c = term.coefficient;
             if term.x_power > 0 {
-                zx += term.coefficient
-                    * f64::from(term.x_power)
-                    * x.powi(term.x_power as i32 - 1)
-                    * y.powi(term.y_power as i32);
+                zx += c * f64::from(term.x_power) * powers.x(term.x_power - 1) * powers.y(term.y_power);
             }
             if term.y_power > 0 {
-                zy += term.coefficient
-                    * f64::from(term.y_power)
-                    * x.powi(term.x_power as i32)
-                    * y.powi(term.y_power as i32 - 1);
+                zy += c * f64::from(term.y_power) * powers.x(term.x_power) * powers.y(term.y_power - 1);
             }
         }
         Some((zx, zy))
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
-        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
-        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
-        let point = ray.at(t);
-        let normal = self.normal(&point)?;
-        Some(make_hit(ray, t, point, normal))
+        self.solve(ray, t_min, aperture, bounds::Region::Domain)
+    }
+
+    fn intersect_in_aperture(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
+        self.solve(ray, t_min, aperture, bounds::Region::Aperture)
     }
 
     fn paraxial_curvature(&self) -> f64 {
@@ -218,6 +310,29 @@ impl Zernike {
         super::Conic::from_curvature(self.curvature, self.conic_constant).ok()
     }
 
+    /// A `z`-slab containing every sag over the disc the base conic is defined
+    /// on. See [`Asphere::domain_slab`](super::Asphere).
+    ///
+    /// A Zernike term is `C_j·N·R_n^|m|(ρ)·cos|sin(mθ)`, so it is bounded by
+    /// `|C_j|·N·Σ_k|c_k|·ρ^(n−2k)` at `ρ = R/r_norm`.
+    fn domain_slab(&self) -> Option<bounds::SagSlab> {
+        let (low, high, radius) = bounds::conic_sheet_slab(self.curvature, self.conic_constant)?;
+        if self.coefficients.is_empty() {
+            return Some(bounds::SagSlab::new(low, high, radius));
+        }
+        if !radius.is_finite() {
+            return None;
+        }
+        let rho = radius / self.norm_radius_mm;
+        let mut departure = 0.0;
+        for &(j, c) in &self.coefficients {
+            let Some((n, m)) = noll_to_nm(j) else { continue };
+            let m_abs = m.unsigned_abs();
+            departure += c.abs() * normalization(n, m_abs) * radial_bound(n, m_abs, rho);
+        }
+        Some(bounds::SagSlab::new(low - departure, high + departure, radius))
+    }
+
     /// Zernike part of the surface: `(z, ∂z/∂x, ∂z/∂y)` in mm.
     fn zernike_part(&self, x: f64, y: f64) -> (f64, f64, f64) {
         let rn = self.norm_radius_mm;
@@ -264,6 +379,21 @@ impl Zernike {
     }
 }
 
+impl Zernike {
+    /// The intersection behind both `Geometry` doors: the miss test over
+    /// `region`, then the Newton solve.
+    fn solve(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>, region: bounds::Region) -> Option<Hit> {
+        if bounds::misses(ray, t_min, self.domain_slab(), aperture, region) {
+            return None;
+        }
+        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
+        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
+        let point = ray.at(t);
+        let normal = self.normal(&point)?;
+        Some(make_hit(ray, t, point, normal))
+    }
+}
+
 impl Geometry for Zernike {
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let base = self.base_conic()?.sag(x, y)?;
@@ -279,11 +409,11 @@ impl Geometry for Zernike {
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
-        let seed = newton::seed(ray, t_min, aperture, self.base_conic())?;
-        let t = newton::refine(ray, seed, |x, y| self.sag(x, y), |x, y| self.sag_gradient(x, y))?;
-        let point = ray.at(t);
-        let normal = self.normal(&point)?;
-        Some(make_hit(ray, t, point, normal))
+        self.solve(ray, t_min, aperture, bounds::Region::Domain)
+    }
+
+    fn intersect_in_aperture(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
+        self.solve(ray, t_min, aperture, bounds::Region::Aperture)
     }
 
     fn paraxial_curvature(&self) -> f64 {
@@ -317,31 +447,84 @@ fn normalization(n: u32, m_abs: u32) -> f64 {
     if m_abs == 0 { f64::from(n + 1).sqrt() } else { f64::from(2 * n + 2).sqrt() }
 }
 
-fn factorial(n: i32) -> f64 {
-    (1..=n).fold(1.0, |acc, k| acc * f64::from(k))
+/// `C(n, k)` in f64: an integer, exact for the radial orders a Zernike surface
+/// uses (`C(n, k) < 2^53`).
+fn binomial(n: u32, k: u32) -> f64 {
+    let k = k.min(n.saturating_sub(k));
+    let mut acc = 1.0;
+    for i in 0..k {
+        acc = acc * f64::from(n - i) / f64::from(i + 1);
+    }
+    acc
+}
+
+/// `Σ_k |c_k|·|ρ|^(n−2k)`, an upper bound on `|R_n^|m|(ρ)|`.
+///
+/// The coefficient magnitudes come from the same ratio as [`radial`]; every
+/// term is taken positive, so the sum bounds the polynomial for any `ρ`.
+fn radial_bound(n: u32, m_abs: u32, rho: f64) -> f64 {
+    if m_abs > n || !(n - m_abs).is_multiple_of(2) {
+        return 0.0;
+    }
+    let s = (n - m_abs) / 2;
+    let (mut coefficient, mut bound) = (binomial(n, s), 0.0);
+    for k in 0..=s {
+        bound += coefficient * rho.abs().powi(i32::try_from(n - 2 * k).unwrap_or(i32::MAX));
+        if k < s {
+            let a = f64::from(s + m_abs - k);
+            let b = f64::from(s - k);
+            coefficient = coefficient * a * b / (f64::from(n - k) * f64::from(k + 1));
+        }
+    }
+    bound
 }
 
 /// `R_n^|m|(ρ)` and `dR/dρ`.
 ///
-/// `R_n^m(ρ) = Σ_k (−1)^k (n−k)! / (k! ((n+m)/2 − k)! ((n−m)/2 − k)!) ρ^(n−2k)`.
+/// `R_n^m(ρ) = Σ_k (−1)^k (n−k)! / (k! ((n+m)/2 − k)! ((n−m)/2 − k)!) ρ^(n−2k)`
+/// is `ρ^m·Q(ρ²)` with `Q(u) = Σ_k c_k u^(s−k)`, `s = (n−m)/2`, so it is a
+/// Horner walk in `u = ρ²` — value and derivative in one pass — instead of a
+/// `powi` per term with three `factorial` calls. The coefficients follow from
+/// `c_0 = C(n, s)` and the ratio
+/// `c_{k+1} = −c_k·((n+m)/2 − k)·((n−m)/2 − k) / ((n−k)(k+1))`.
 fn radial(n: u32, m_abs: u32, rho: f64) -> (f64, f64) {
-    let (n, m) = (i32::try_from(n).unwrap_or(i32::MAX), i32::try_from(m_abs).unwrap_or(i32::MAX));
-    let mut value = 0.0;
-    let mut slope = 0.0;
-    for k in 0..=(n - m) / 2 {
-        let coefficient = (-1.0_f64).powi(k) * factorial(n - k)
-            / (factorial(k) * factorial((n + m) / 2 - k) * factorial((n - m) / 2 - k));
-        let power = n - 2 * k;
-        value += coefficient * rho.powi(power);
-        if power >= 1 {
-            slope += coefficient * f64::from(power) * rho.powi(power - 1);
+    if m_abs > n || !(n - m_abs).is_multiple_of(2) {
+        return (0.0, 0.0);
+    }
+    let s = (n - m_abs) / 2;
+    let u = rho * rho;
+    let mut coefficient = binomial(n, s);
+    let (mut value, mut slope_in_u) = (0.0, 0.0);
+    for k in 0..=s {
+        // Simultaneous Horner: the old accumulated value is the derivative's
+        // next coefficient.
+        slope_in_u = slope_in_u * u + value;
+        value = value * u + coefficient;
+        if k < s {
+            let a = f64::from(s + m_abs - k);
+            let b = f64::from(s - k);
+            coefficient = -coefficient * a * b / (f64::from(n - k) * f64::from(k + 1));
         }
     }
-    (value, slope)
+    // ρ^m and ρ^(m−1), for the m ≥ 1 factors below.
+    let (mut rho_m, mut rho_m_less_one) = (1.0, 1.0);
+    for _ in 0..m_abs {
+        rho_m_less_one = rho_m;
+        rho_m *= rho;
+    }
+    let slope = if m_abs == 0 {
+        // d/dρ R_n^0 = 2ρ·Q'(ρ²).
+        2.0 * rho * slope_in_u
+    } else {
+        // d/dρ ρ^m Q(ρ²) = ρ^(m−1)·(m·Q + 2ρ²·Q').
+        rho_m_less_one * (f64::from(m_abs) * value + 2.0 * u * slope_in_u)
+    };
+    (rho_m * value, slope)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::{Rng, Worst, check_slab};
     use super::*;
     use crate::types::{Vec3, lines};
 
@@ -358,6 +541,186 @@ mod tests {
         let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN))
             / (2.0 * h);
         (dx, dy)
+    }
+
+    /// The pre-Phase-I XY sum, verbatim: `powi` per term.
+    fn term_by_term_poly(terms: &[XyTerm], x: f64, y: f64) -> f64 {
+        let mut poly = 0.0;
+        for term in terms {
+            poly += term.coefficient * x.powi(term.x_power as i32) * y.powi(term.y_power as i32);
+        }
+        poly
+    }
+
+    /// The pre-Phase-I radial polynomial: a `powi` per term and three
+    /// `factorial` calls, with the slope by the power rule.
+    fn term_by_term_radial(n: u32, m_abs: u32, rho: f64) -> (f64, f64) {
+        let (n, m) = (n as i32, m_abs as i32);
+        let factorial = |n: i32| (1..=n).fold(1.0, |acc, k| acc * f64::from(k));
+        let (mut value, mut slope) = (0.0, 0.0);
+        for k in 0..=(n - m) / 2 {
+            let coefficient = (-1.0_f64).powi(k) * factorial(n - k)
+                / (factorial(k) * factorial((n + m) / 2 - k) * factorial((n - m) / 2 - k));
+            let power = n - 2 * k;
+            value += coefficient * rho.powi(power);
+            if power >= 1 {
+                slope += coefficient * f64::from(power) * rho.powi(power - 1);
+            }
+        }
+        (value, slope)
+    }
+
+    #[test]
+    fn the_cached_powers_match_the_pow_i_form() -> TestResult {
+        let mut rng = Rng::new(0xc0_ffee);
+        let (mut sag, mut gradient) = (Worst::above(1e-3), Worst::above(1e-2));
+        for _ in 0..100 {
+            let radius = rng.range(20.0, 400.0) * if rng.signed() < 0.0 { -1.0 } else { 1.0 };
+            let terms: Vec<XyTerm> = (0..(1.0 + rng.unit() * 8.0) as usize)
+                .map(|_| {
+                    let i = (rng.unit() * 7.0) as u32;
+                    let j = (rng.unit() * f64::from(7 - i)) as u32;
+                    XyTerm::new(i, j, rng.coefficient(-(4 + (i + j) as i32)))
+                })
+                .collect();
+            let g = XyPolynomial::from_radius(radius, rng.range(-1.5, 0.5), terms.clone())?;
+            for _ in 0..20 {
+                let x = rng.signed() * radius.abs() * 0.7;
+                let y = rng.signed() * radius.abs() * 0.7;
+                let (Some(new), Some((zx, zy))) = (g.sag(x, y), g.sag_gradient(x, y)) else {
+                    continue;
+                };
+                // The same base conic on both sides; only the terms differ.
+                let base = g.base_conic().and_then(|base| base.sag(x, y));
+                let Some(base) = base else { continue };
+                let reference = base + term_by_term_poly(&terms, x, y);
+                assert!(sag.record(new, reference) <= 1e-12, "sag at ({x}, {y}): {new} vs {reference}");
+                // The gradient's polynomial part, against the powi form.
+                let (bx, by) = g.base_conic().and_then(|b| b.sag_gradient(x, y)).unwrap_or((0.0, 0.0));
+                let mut rx = 0.0;
+                let mut ry = 0.0;
+                for term in &terms {
+                    if term.x_power > 0 {
+                        rx += term.coefficient * f64::from(term.x_power)
+                            * x.powi(term.x_power as i32 - 1) * y.powi(term.y_power as i32);
+                    }
+                    if term.y_power > 0 {
+                        ry += term.coefficient * f64::from(term.y_power)
+                            * x.powi(term.x_power as i32) * y.powi(term.y_power as i32 - 1);
+                    }
+                }
+                assert!(gradient.record(zx, bx + rx) <= 1e-12, "dz/dx at ({x}, {y})");
+                assert!(gradient.record(zy, by + ry) <= 1e-12, "dz/dy at ({x}, {y})");
+            }
+        }
+        assert!(sag.compared > 1_000, "{sag:?}");
+        println!("xy polynomial cached powers: {sag:?}, gradient {gradient:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_radial_horner_matches_the_factorial_form() {
+        let mut rng = Rng::new(0xfeed_1234);
+        let (mut relative_worst, mut delta_worst, mut compared) = (0.0_f64, 0.0_f64, 0_usize);
+        for n in 0..=14_u32 {
+            for m_abs in 0..=n {
+                // Zernike polynomials exist only where n and |m| share parity.
+                if !(n - m_abs).is_multiple_of(2) {
+                    assert_eq!(radial(n, m_abs, 0.7), (0.0, 0.0));
+                    continue;
+                }
+                // `R_n^m`'s coefficients reach `C(n, s)`, so a value that cancels
+                // below that is only defined to about `eps·C(n, s)` and is
+                // compared against the coefficient scale instead of itself.
+                let scale = binomial(n, (n - m_abs) / 2);
+                for _ in 0..8 {
+                    let rho = rng.range(0.0, 1.4);
+                    let (new, new_slope) = radial(n, m_abs, rho);
+                    let (old, old_slope) = term_by_term_radial(n, m_abs, rho);
+                    for (a, b, kind) in [(new, old, "value"), (new_slope, old_slope, "slope")] {
+                        let delta = (a - b).abs();
+                        let reference = a.abs().max(b.abs()).max(scale);
+                        assert!(
+                            delta <= 1e-12 * reference,
+                            "R_{n}^{m_abs}({rho}) {kind}: {a} vs {b}, delta {delta:e}"
+                        );
+                        relative_worst = relative_worst.max(delta / reference);
+                        delta_worst = delta_worst.max(delta);
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert!(compared > 400, "only {compared} values were compared");
+        println!(
+            "zernike radial horner: {compared} values, worst {relative_worst:.3e} relative to the              coefficient scale, {delta_worst:.3e} absolute"
+        );
+    }
+
+    #[test]
+    fn the_radial_bound_bounds_the_radial_polynomial() {
+        let mut rng = Rng::new(0xabc_def);
+        for n in 0..=12_u32 {
+            for m_abs in 0..=n {
+                if !(n - m_abs).is_multiple_of(2) {
+                    assert_eq!(radial_bound(n, m_abs, 0.7), 0.0);
+                    continue;
+                }
+                for _ in 0..20 {
+                    let rho = rng.range(-1.5, 1.5);
+                    let bound = radial_bound(n, m_abs, rho);
+                    let (value, _) = radial(n, m_abs, rho);
+                    assert!(value.abs() <= bound * (1.0 + 1e-12), "|R_{n}^{m_abs}({rho})| = {} > {bound}", value.abs());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_slabs_cover_every_sag() -> TestResult {
+        let mut rng = Rng::new(0x7ab1);
+        let (mut checked, mut bounded) = (0_usize, 0_usize);
+        for _ in 0..8 {
+            let radius = rng.range(20.0, 200.0) * if rng.signed() < 0.0 { -1.0 } else { 1.0 };
+            let conic = rng.range(-0.9, 1.0);
+            let terms: Vec<XyTerm> = (0..4)
+                .map(|_| {
+                    let i = (rng.unit() * 5.0) as u32;
+                    let j = (rng.unit() * f64::from(5 - i)) as u32;
+                    XyTerm::new(i, j, rng.coefficient(-(4 + (i + j) as i32)))
+                })
+                .collect();
+            let g = XyPolynomial::from_radius(radius, conic, terms)?;
+            let Some(slab) = g.domain_slab() else { continue };
+            bounded += 1;
+            checked += check_slab(&slab, |x, y| g.sag(x, y));
+
+            let zernike = Zernike::from_radius(
+                radius,
+                conic,
+                rng.range(5.0, 20.0),
+                vec![(4, rng.coefficient(-3)), (11, rng.coefficient(-4)), (22, rng.coefficient(-5))],
+            )?;
+            let Some(slab) = zernike.domain_slab() else { continue };
+            bounded += 1;
+            checked += check_slab(&slab, |x, y| zernike.sag(x, y));
+        }
+        assert_eq!(bounded, 16, "a bounded base sheet must always give a slab");
+        assert!(checked > 100_000, "only {checked} sag points were checked");
+        println!("polynomial slab: {checked} sag points inside the bound over {bounded} shapes");
+        Ok(())
+    }
+
+    #[test]
+    fn a_flat_base_with_terms_has_no_slab() -> TestResult {
+        let g = XyPolynomial::from_curvature(0.0, 0.0, vec![XyTerm::new(4, 0, 1e-8)])?;
+        assert!(g.domain_slab().is_none());
+        let z = Zernike::from_curvature(0.0, 0.0, 10.0, vec![(4, 1e-3)])?;
+        assert!(z.domain_slab().is_none());
+        // Bare planes are one value everywhere.
+        assert!(XyPolynomial::from_curvature(0.0, 0.0, vec![])?.domain_slab().is_some());
+        assert!(Zernike::from_curvature(0.0, 0.0, 10.0, vec![])?.domain_slab().is_some());
+        Ok(())
     }
 
     #[test]

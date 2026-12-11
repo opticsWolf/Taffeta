@@ -122,11 +122,34 @@ impl Surface {
     #[inline]
     pub fn intersect(&self, ray: &Ray, t_min: f64) -> Result<Option<SurfaceHit>> {
         let local_ray = self.frame.to_local_ray(ray)?;
-        let Some(local) = self.geometry.intersect(&local_ray, t_min, self.aperture.as_ref()) else {
-            return Ok(None);
-        };
+        let local = self.geometry.intersect(&local_ray, t_min, self.aperture.as_ref());
+        Ok(self.finish_hit(local_ray, local))
+    }
+
+    /// [`Surface::intersect`] for a caller that discards every vignetted hit.
+    ///
+    /// The answer is `intersect`'s, except that a hit `intersect` would flag
+    /// `vignetted` may come back as `None`: the geometry may then prove the
+    /// miss over the aperture alone and skip its solver (see
+    /// [`Geometry::intersect_in_aperture`]). A non-sequential scene search uses
+    /// this; a sequential trace, which records a vignetted hit as an aperture
+    /// block, uses [`Surface::intersect`].
+    ///
+    /// # Errors
+    /// Propagates frame conversion errors (non-finite rays).
+    #[inline]
+    pub fn intersect_in_aperture(&self, ray: &Ray, t_min: f64) -> Result<Option<SurfaceHit>> {
+        let local_ray = self.frame.to_local_ray(ray)?;
+        let local = self.geometry.intersect_in_aperture(&local_ray, t_min, self.aperture.as_ref());
+        Ok(self.finish_hit(local_ray, local))
+    }
+
+    /// The global hit and vignetting flag for a local answer.
+    #[inline]
+    fn finish_hit(&self, local_ray: Ray, local: Option<Hit>) -> Option<SurfaceHit> {
+        let local = local?;
         let vignetted = self.aperture.as_ref().is_some_and(|a| !a.contains(local.point.x, local.point.y));
-        Ok(Some(SurfaceHit { global: self.frame.to_global_hit(&local), local, local_ray, vignetted }))
+        Some(SurfaceHit { global: self.frame.to_global_hit(&local), local, local_ray, vignetted })
     }
 
     /// Applies the interaction at `hit` and appends the outgoing rays,

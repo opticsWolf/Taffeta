@@ -13,10 +13,16 @@
 
 mod asphere;
 mod biconic;
+mod bounds;
 mod conic;
+#[cfg(test)]
+mod cull_tests;
 mod forbes;
+mod horner;
 pub mod newton;
 mod polynomial;
+#[cfg(test)]
+mod test_support;
 
 pub use asphere::Asphere;
 pub use biconic::{Biconic, Toroidal};
@@ -51,6 +57,20 @@ pub trait Geometry: Send + Sync + core::fmt::Debug {
     /// still find them. Callers that need a forward hit check `hit.t`.
     /// The returned normal faces the incoming ray.
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit>;
+
+    /// [`Geometry::intersect`] for a caller that discards every hit outside
+    /// `aperture`.
+    ///
+    /// The answer is `intersect`'s, bit for bit, except that it may be `None`
+    /// where `intersect` returns a hit whose point `aperture` does not contain:
+    /// the miss test may then prove the miss over the aperture instead of the
+    /// shape's whole domain, which skips the solver for far more rays. A
+    /// sequential trace must not use it — it records such a hit as
+    /// `BlockReason::Aperture` — and a non-sequential scene search, which drops
+    /// vignetted hits, should. The default is `intersect` itself.
+    fn intersect_in_aperture(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
+        self.intersect(ray, t_min, aperture)
+    }
 
     /// Paraxial (vertex) curvature in 1/mm, used by paraxial tracing.
     fn paraxial_curvature(&self) -> f64;

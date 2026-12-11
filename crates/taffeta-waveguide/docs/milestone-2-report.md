@@ -2576,3 +2576,92 @@ part in 10^4 and is therefore not reported.
   confidence bound rather than on the point estimate, which costs the extra
   batches the owner's rule was meant to avoid; the request should instead be set
   a little tighter than the error a study needs.
+
+## 18. Phase I (I-num): self-intersection by surface identity, 2026-12-11
+
+The fixed `TraceConfig::t_min` of 1e-9 mm is gone as a default. The guard against a
+ray re-hitting the surface it has just left is now the **surface's identity** plus,
+where that is not enough, the **ray's own coordinates**:
+
+- `SceneSurface::rehit` classifies each surface once, when it is built
+  (`Rehit::of`): `Never` when the vertex curvature is exactly zero and the sag and
+  sag gradient are exactly zero at nine points of the aperture footprint. Every
+  face, mirror and facet of `SlabBuilder`, `CascadeBuilder` and
+  `FacetArrayBuilder` is a plane over its aperture, so every one of them is
+  `Never`, and a `Never` surface is left out of the search by id — exact, because a
+  straight ray meets a plane once. That is also the only way to *leave* a plane,
+  which answers `t = 0` to a ray standing on it.
+- A surface that can be met again keeps a floor of `Ray::origin_resolution`:
+  eight ulps of the hit point's largest coordinate over the direction's length.
+  1.8e-13 mm at 100 mm, 1.8e-11 mm at 1e4 mm — the distance the scene's own
+  coordinates resolve there, rather than a constant.
+- `TraceConfig::t_min` is now an **override**: a positive value restores the old
+  behaviour exactly (one fixed floor, every surface considered) and doubles as the
+  A/B switch. `SceneSurface::with_rehit` overrides the classification.
+
+The rest of the change is plumbing: `Scene::nearest_avoiding(ray, t_min, skip,
+scratch)` and `BroadPhase::nearest_avoiding` (defaulted, so an outside
+implementation still works) carry the id, `consider` compares it before touching
+the frame, and both pending stacks carry `from: Option<usize>`. The roulette
+look-ahead obeys the same rule, which is what keeps `Worth::Split`'s answer equal to
+what the trace then finds.
+
+### 18.1 The two regressions, and the measurement that did not reproduce
+
+`tests/self_intersection.rs`:
+
+| Test | Old `t_min = 1e-9` | Identity + ulp floor |
+|---|---|---|
+| two planes 1e-10 mm apart (a cemented interface, a facet on a face) | absorbed 0.0, **escaped 1.0**: the gap was invisible | **absorbed 1.0** |
+| a curved surface's own re-hit at 51 mm / 1.005e4 mm | excluded | excluded, at 13–115× the measured re-hit (6.983e-15 / 1.560e-13 mm) — a bound, not a constant |
+
+The far-coordinate half of the item does not reproduce on this crate's fixtures: a
+plane answers `t = 0` exactly, and a curved surface's re-hit is 1.6e-13 mm even at
+10 m, because `origin + t·d` and the frame round trip are exact to a couple of ulps.
+A `f64` resolves more than a nanometre only past about 1e8 mm, so the old floor was
+1e5× away from failing at any realistic scale. What the ulp floor buys is the bound:
+§16.4 of `taffeta-seq/MILESTONE.md` has the table and the reasoning.
+
+### 18.2 Cost, and the bonus
+
+The rule removes one intersection per hop on a scene of planes, and that is worth
+more than the bookkeeping. Interleaved A/B in one release process, five pairs
+alternating which rule goes first, 2 000 rays each
+(`the_cost_of_leaving_the_surface_just_touched`):
+
+| Fixture | Old floor, ns/ray | Identity rule, ns/ray | Ratio |
+|---|---|---|---|
+| 40-mirror cascade | 2 287.7 / 2 992.6 (two runs) | 2 036.4 / 2 561.7 | **0.890 / 0.856** |
+| facet array, 8 facets | 1 538 117 / 1 570 289 | 1 337 645 / 1 404 208 | **0.870 / 0.894** |
+
+**11–14 % faster** on both. The absolute columns move by 30 % between the two runs
+(another worker benchmarking the same machine), which is why the ratio is taken
+inside one process with both orders measured. The same test asserts the two rules
+give the same `interactions` and bit-identical `delivered` energy on all 2 000 rays,
+and `the_rule_does_not_change_a_built_fixture` compares the two searches hop by hop,
+`t` bit for bit, on 200 rays through a facet array.
+
+### 18.3 Path records now carry their length
+
+`PathStep` gained `segment_mm` and `n_before`, and `PathRecord` gained
+`path_mm()` and `opl_mm()`: both are `CompensatedSum` totals, accumulated once in
+the readout, so a trace with recording off pays nothing for them.
+`tests/path_length.rs` guides a ray 666 times across a 1 m plate at 45° —
+1 411.7 mm of path, 2 470.5 mm of optical path — and measures the sums against an
+exactly-summed reference: a plain `+=` is off by **3.183e-12 mm**, the record's own
+sum is **bit-exact**.
+
+### 18.4 What did not move
+
+Every ledger and digest in this crate: `tests/ledger.rs`, the 40-mirror cascade, the
+facet array (§17), the graded 2-D expander, the polarized Stokes sums
+(`Σ 151.980000` on the expansion plate), the roulette look-ahead and
+`trace_to_target`. Nothing was re-pinned, and no `PathRecord` consumer broke: the
+two new fields are additive and `taffeta-py` reads the old ones unchanged.
+
+The head-line speeds on a shared machine, for the coordinator's quiet re-measure:
+Fresnel slab **4.02 M rays/s** (Phase H: 3.73–3.84 M), waveguide polarized/scalar
+**1.37×** (Phase H: 1.38× on 61.0 ms scalar against 83.6 ms polarized).
+
+The accuracy side of Phase I — the compensated optical path, the sequential OPD, and
+what each does and does not fix — is §16 of `taffeta-seq/MILESTONE.md`.

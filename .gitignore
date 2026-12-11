@@ -5,6 +5,7 @@
 .gossamer_cache/
 .coderadar/
 .coderadar.toml
+.okfgraph/
 
 # Python build and tool state (crates/taffeta-py)
 __pycache__/

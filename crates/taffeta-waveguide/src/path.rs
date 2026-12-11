@@ -5,7 +5,18 @@
 //! it asks *where* the light came from rather than how much of it there was.
 //! Recording costs one allocation per branched ray, so it is switched off by
 //! default through [`crate::trace::TraceConfig::max_paths`].
+//!
+//! Each step carries the segment that ended at it — the distance from the
+//! previous step, and the index of the medium it crossed — so a record is also a
+//! **path length**: [`PathRecord::path_mm`] is the geometric length of the branch
+//! and [`PathRecord::opl_mm`] its optical length. Both are summed with
+//! [`CompensatedSum`], because a guided branch is fifty or a hundred segments and
+//! a plain `+=` loses a digit per bounce: on a 1e4 mm optical path that is 3e-11
+//! mm, which is a hundred times the coherence a stray-light or wavefront budget
+//! is read to. The accumulation happens once, in the readout, so a record costs
+//! its two fields per step and the trace pays nothing when recording is off.
 
+use taffeta_core::compensated::CompensatedSum;
 use taffeta_core::polarization::ComplexField;
 use taffeta_core::{BranchKind, Vec3};
 
@@ -29,6 +40,15 @@ pub struct PathStep {
     /// against the ray it rides — which is what
     /// [`taffeta_core::polarization::invariants`] does with it.
     pub direction: Vec3,
+    /// Length of the segment that ended at this step, in mm: the distance from
+    /// the previous step's point — or from the launch, for the first step.
+    pub segment_mm: f64,
+    /// Real part of the index the segment was travelled in.
+    ///
+    /// The medium the ray arrived *from*, so `n_before × segment_mm` is the
+    /// optical length of that segment. A polarized trace's index would be complex;
+    /// this is the real part, which is what an optical path length means.
+    pub n_before: f64,
     /// The field the branch carried after this step, in world coordinates, or
     /// `None` in a scalar trace.
     ///
@@ -62,6 +82,27 @@ impl PathRecord {
     #[must_use]
     pub fn final_energy(&self) -> f64 {
         self.steps.last().map_or(0.0, |s| s.energy)
+    }
+
+    /// Geometric length of the branch in mm: the sum of its segments.
+    ///
+    /// Summed with [`CompensatedSum`] in step order, so the total is one rounding
+    /// of the exact sum of the segments rather than `n` of them. A branch that
+    /// went nowhere has length zero.
+    #[must_use]
+    pub fn path_mm(&self) -> f64 {
+        CompensatedSum::of(self.steps.iter().map(|step| step.segment_mm)).value()
+    }
+
+    /// Optical length of the branch in mm: the sum of `n_before × segment_mm`.
+    ///
+    /// The same compensated accumulation as [`PathRecord::path_mm`], over the
+    /// optical length of each segment. `n_before` is the medium the segment was
+    /// travelled in, so a path that zig-zags inside a plate and refracts out at the
+    /// end counts each part in the medium it was in.
+    #[must_use]
+    pub fn opl_mm(&self) -> f64 {
+        CompensatedSum::of(self.steps.iter().map(|step| step.n_before * step.segment_mm)).value()
     }
 
     /// The surface indices, in order.
@@ -119,6 +160,8 @@ mod tests {
             energy,
             point: Vec3::new(surface as f64, 0.0, 0.0),
             direction: Vec3::z(),
+            segment_mm: 1.0,
+            n_before: 1.0,
             field: None,
         }
     }
@@ -137,6 +180,22 @@ mod tests {
         assert!(record.surface_ids().next().is_none());
         assert!(record.orders().is_empty());
         assert_eq!(record.tir_count(), 0);
+        assert_eq!(record.path_mm(), 0.0);
+        assert_eq!(record.opl_mm(), 0.0);
+    }
+
+    #[test]
+    fn a_record_measures_its_own_path() {
+        // Two steps of 1 mm in air, then one of 1 mm in glass: the geometric
+        // length is 3 mm and the optical length 1 + 1 + 1.5.
+        let mut steps = vec![
+            step(0, BranchKind::Refracted, 0.9),
+            step(0, BranchKind::TotalInternalReflection, 0.9),
+        ];
+        steps.push(PathStep { n_before: 1.5, ..step(0, BranchKind::Refracted, 0.81) });
+        let record = PathRecord { steps };
+        assert!((record.path_mm() - 3.0).abs() < 1e-15);
+        assert!((record.opl_mm() - 3.5).abs() < 1e-15);
     }
 
     #[test]

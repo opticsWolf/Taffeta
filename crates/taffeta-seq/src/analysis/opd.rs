@@ -11,7 +11,8 @@
 //! Concretely, for each ray:
 //!
 //! ```text
-//! OPD = [ OPL(chief) − n′·R ] − [ OPL(ray) − n′·t(ray) ] − launch_offset
+//! OPD = −ΔOPL + n′·(t(ray) − R) − launch_offset
+//! ΔOPL = OPL(ray) − OPL(chief)          (accumulated segment by segment)
 //! launch_offset = n·L·(origin − origin_chief)      (object at infinity only)
 //! ```
 //!
@@ -22,6 +23,27 @@
 //! chief ray's, which is the conventional sign of a wavefront error W(ρ) with
 //! positive defocus, third-order spherical aberration and so on for a focal
 //! system.
+//!
+//! # Why the difference is taken segment by segment
+//!
+//! `ΔOPL` is the difference of two totals, and both are large: a lens 100 mm long
+//! accumulates an optical path of ~150 mm, and the OPD across its pupil is a few
+//! hundred nanometres. Subtracting the two totals leaves the last eleven decimal
+//! places of each term on the floor — a `f64` at 150 mm resolves 3e-14 mm per
+//! rounding, and a seven-surface sum has seven of them — so the whole wavefront
+//! is read against that noise floor. The wavefront therefore never forms the two
+//! totals: [`TraceBuffers::trace_to_image_relative`] accumulates each ray's
+//! segment *against the chief ray's segment on the same surface*, where both
+//! lengths are computed by the same code for rays that differ by a fraction of a
+//! millimetre, so the difference is exact to a rounding and the sum of the
+//! differences keeps every digit. `ΔOPL` no longer depends on the absolute path
+//! length at all: a system ten times longer reports the same wavefront.
+//!
+//! The second term is formed the same way. `t(ray) − R` is written as
+//! `(along² − |Δ|²)/(t + R)` rather than as a subtraction of two numbers of order
+//! `R`, so the sphere's radius cancels algebraically instead of numerically, and
+//! in the plane case (`R → ∞`, a telecentric image space) it is
+//! `−Δ·n̂ / cos θ`.
 //!
 //! `L` in the launch offset is the **launch** direction cosine of the ray — the
 //! direction it left the object plane with, not the direction it arrives at the
@@ -263,6 +285,15 @@ struct Reference {
     image_index: Option<usize>,
     /// Number of rows the trace must reach for the ray to count as complete.
     acting: usize,
+    /// The chief ray's geometric segment to every surface, indexed by surface
+    /// index, in mm.
+    ///
+    /// This is the reference each ray's own segment is subtracted from, so that
+    /// the wavefront is a sum of differences of similar numbers rather than a
+    /// difference of two sums of large ones — see the module note. A row the
+    /// chief left no record at — a reference plane it ran past — is zero, and a
+    /// ray that also ran past it adds nothing.
+    segments_mm: Vec<f64>,
 }
 
 impl Reference {
@@ -301,6 +332,14 @@ impl Reference {
         } else {
             0.0
         };
+        // The chief's own segments, by surface index: the reference every sample
+        // subtracts its own segment from.
+        let mut segments_mm = vec![0.0; launcher.system().len()];
+        for record in &result.records {
+            if let Some(slot) = segments_mm.get_mut(record.index) {
+                *slot = record.segment_mm;
+            }
+        }
         Ok(Self {
             image_point: record.point,
             direction: record.direction,
@@ -315,6 +354,7 @@ impl Reference {
             indices,
             image_index: launcher.system().image_index(),
             acting: launcher.system().len(),
+            segments_mm,
         })
     }
 
@@ -353,13 +393,18 @@ impl Reference {
         let aim = launches.aim(pupil)?;
         // The image surface's record alone: an OPD sample needs where the ray
         // landed and how much optical path it took, and nothing about the six
-        // surfaces in between.
-        let result = buffers.trace_to_image(system, &aim.ray, &self.indices)?;
+        // surfaces in between. The path is accumulated against the chief's own
+        // segments, which is where the OPD's digits come from.
+        let result =
+            buffers.trace_to_image_relative(system, &aim.ray, &self.indices, &self.segments_mm)?;
+        // The absolute path, for the reporting field: the chief's total plus this
+        // ray's difference from it.
+        let absolute_opl = self.opl_mm + result.opl_mm;
         let Some(record) = self.image_record(buffers) else {
             return Ok(PupilSample {
                 pupil,
                 image_point: None,
-                opl_mm: result.opl_mm,
+                opl_mm: absolute_opl,
                 opd_mm: None,
                 opd_waves: None,
                 blocked: result.blocked,
@@ -371,18 +416,21 @@ impl Reference {
             return Ok(PupilSample {
                 pupil,
                 image_point: Some(image_point),
-                opl_mm: result.opl_mm,
+                opl_mm: absolute_opl,
                 opd_mm: None,
                 opd_waves: None,
                 blocked,
             });
         }
         // Distance from the image-plane hit forward to the reference surface.
-        // Sphere: t² − 2t(Δ·k) + |Δ|² − R² = 0, near root. Plane: the chief's
-        // exit direction is the normal, so t = −(Δ·n)/(k·n) with Δ measured
-        // from the plane's pole at the image point.
+        // Sphere: t² − 2t(Δ·k) + |Δ|² − R² = 0, near root, and the *difference*
+        // `t − R` is what the OPD needs, so it is formed as
+        // `(along² − |Δ|²)/(t + R)`: the radius never meets a subtraction of two
+        // numbers of its own size. Plane: the chief's exit direction is the
+        // normal, so t = −(Δ·n)/(k·n) with Δ measured from the plane's pole at
+        // the image point.
         let delta = record.point - self.image_point;
-        let to_surface = match self.radius_mm {
+        let beyond_reference = match self.radius_mm {
             Some(radius) => {
                 let along = delta.dot(&record.direction);
                 let discriminant = along * along - delta.norm_squared() + radius * radius;
@@ -390,13 +438,21 @@ impl Reference {
                     return Ok(PupilSample {
                         pupil,
                         image_point: Some(image_point),
-                        opl_mm: result.opl_mm,
+                        opl_mm: absolute_opl,
                         opd_mm: None,
                         opd_waves: None,
                         blocked: None,
                     });
                 }
-                along + discriminant.sqrt()
+                // The root itself, `sqrt(along² − |Δ|² + R²)`, which is `R` plus
+                // a small amount: `t = along + root`, and the difference the OPD
+                // wants is `t − R = along + (root − R) = along + (root² − R²)/
+                // (root + R)`, i.e. `along + (along² − |Δ|²)/(root + R)`. The
+                // denominator is `root + R`, not `t + R`: the identity is
+                // `root² − R²`, and `t` already carries the `along`.
+                let root = discriminant.sqrt();
+                let numerator = along * along - delta.norm_squared();
+                along + numerator / (root + radius)
             }
             None => {
                 let cosine = record.direction.dot(&self.direction);
@@ -404,7 +460,7 @@ impl Reference {
                     return Ok(PupilSample {
                         pupil,
                         image_point: Some(image_point),
-                        opl_mm: result.opl_mm,
+                        opl_mm: absolute_opl,
                         opd_mm: None,
                         opd_waves: None,
                         blocked: None,
@@ -420,17 +476,15 @@ impl Reference {
         } else {
             0.0
         };
-        // Optiland's sign: chief-to-reference minus ray-to-reference, in
-        // optical path, with the launch phase restored on the ray's side.
-        let chief_to_reference = self
-            .radius_mm
-            .map_or(self.opl_mm, |radius| self.opl_mm - self.n_image * radius);
-        let opd_mm =
-            chief_to_reference - (result.opl_mm - self.n_image * to_surface) - offset;
+        // Optiland's sign: chief-to-reference minus ray-to-reference, with the
+        // launch phase restored on the ray's side. The chief's own path cancels
+        // algebraically, which is the point: what is left is the ray's path
+        // difference from the chief and the two reference-surface terms.
+        let opd_mm = -result.opl_mm + self.n_image * beyond_reference - offset;
         Ok(PupilSample {
             pupil,
             image_point: Some(image_point),
-            opl_mm: result.opl_mm,
+            opl_mm: absolute_opl,
             opd_mm: Some(opd_mm),
             opd_waves: Some(opd_mm / self.wavelength_mm),
             blocked,

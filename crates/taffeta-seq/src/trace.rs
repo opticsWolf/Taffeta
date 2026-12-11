@@ -24,7 +24,9 @@
 //!   before it intersects anything, and [`trace`] propagates that;
 //! - the optical path accumulates `n·t` per segment on the medium the ray is
 //!   actually in, so one number serves the OPD, the wavefront and the spot
-//!   diagram.
+//!   diagram. It is summed with [`CompensatedSum`] (Neumaier), because a plain
+//!   `+=` loses a digit per surface on a long path and the OPD is read to a
+//!   fraction of a nanometre: `tests/path_length.rs` measures both.
 //!
 //! # Return legs
 //!
@@ -42,6 +44,7 @@
 //! it carries a break and a thickness and does nothing to the ray, so a plane
 //! the ray runs past cannot block it. Such a row simply leaves no record.
 
+use taffeta_core::compensated::CompensatedSum;
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{BranchKind, InteractionKind};
 use taffeta_core::types::{Ray, Vec3};
@@ -126,7 +129,10 @@ pub struct SurfaceRecord {
     pub segment_mm: f64,
     /// Optical path of that segment, `n·t` in mm.
     pub opl_mm: f64,
-    /// Optical path from the start ray to this surface, in mm.
+    /// Optical path from the start ray to this surface, in mm — or, in a
+    /// reference-relative trace
+    /// ([`TraceBuffers::trace_to_image_relative`]), from the reference path to
+    /// this ray's path so far.
     pub cumulative_opl_mm: f64,
     /// Index in front of the surface.
     pub n_before: f64,
@@ -278,9 +284,17 @@ pub struct TraceSummary {
     pub total_internal_reflections: usize,
     /// The ray leaving the last reached surface.
     pub exit: Ray,
-    /// Total optical path from the start ray to the last reached surface, mm.
+    /// Total optical path from the start ray to the last reached surface, mm —
+    /// or, in a reference-relative trace
+    /// ([`TraceBuffers::trace_to_image_relative`]), this ray's optical path
+    /// *difference* from the reference.
+    ///
+    /// Summed with [`CompensatedSum`], so a hundred-segment path keeps its last
+    /// digits instead of drifting by `n·ε·Σ|term|`: a plain `+=` loses `3e-11 mm`
+    /// on a 1e4 mm path, this loses one rounding
+    /// (`crates/taffeta-seq/tests/path_length.rs`).
     pub opl_mm: f64,
-    /// Total geometric path, mm.
+    /// Total geometric path, mm, summed the same way.
     pub path_mm: f64,
     /// Product of the primary branch weights.
     pub throughput: f64,
@@ -343,7 +357,7 @@ impl TraceBuffers {
         indices: &Indices,
     ) -> Result<TraceSummary> {
         self.records.clear();
-        trace_into(system, ray, indices, &mut self.outgoing, &mut self.records, Keep::All)
+        trace_into(system, ray, indices, &mut self.outgoing, &mut self.records, Keep::All, None)
     }
 
     /// Traces one ray, keeping the image surface's record alone.
@@ -366,7 +380,55 @@ impl TraceBuffers {
             // A system with no image surface has no record to keep.
             None => Keep::None,
         };
-        trace_into(system, ray, indices, &mut self.outgoing, &mut self.records, keep)
+        trace_into(system, ray, indices, &mut self.outgoing, &mut self.records, keep, None)
+    }
+
+    /// [`TraceBuffers::trace_to_image`], with the optical path measured against a
+    /// **reference path** rather than from the launch.
+    ///
+    /// `reference` is one length in mm per surface index: the chief ray's own
+    /// geometric segment to that surface, which is what
+    /// [`TraceResult::records`]' [`SurfaceRecord::segment_mm`] holds for a
+    /// [`trace_all`](TraceBuffers::trace_all) of the chief. Each segment of this
+    /// ray then contributes `n·(t − t_chief)` and [`TraceSummary::opl_mm`] is the
+    /// ray's optical path *difference* from the reference, in mm.
+    ///
+    /// That difference is the quantity an OPD is made of, and taking it segment by
+    /// segment is the only way to keep its digits: two segment lengths are
+    /// computed the same way for rays that differ by a fraction of a millimetre,
+    /// so their difference is exact to a rounding, while subtracting two totals
+    /// of a metre each would leave the last eleven decimal places of every term on
+    /// the floor. `crates/taffeta-seq/tests/path_length.rs` measures both.
+    ///
+    /// A surface the reference does not cover — a row the chief missed, or a
+    /// reference shorter than the stack — contributes absolutely, as if its
+    /// reference length were zero. Records, if the system has an image surface,
+    /// carry the relative values; that is the one thing a caller may not want, so
+    /// the lean trace is the one this method offers.
+    ///
+    /// # Errors
+    /// As [`trace`].
+    pub fn trace_to_image_relative(
+        &mut self,
+        system: &ResolvedSystem,
+        ray: &Ray,
+        indices: &Indices,
+        reference: &[f64],
+    ) -> Result<TraceSummary> {
+        self.records.clear();
+        let keep = match system.image_index() {
+            Some(index) => Keep::Only(index),
+            None => Keep::None,
+        };
+        trace_into(
+            system,
+            ray,
+            indices,
+            &mut self.outgoing,
+            &mut self.records,
+            keep,
+            Some(reference),
+        )
     }
 
     /// The owned form of the last trace, [`TraceResult`] itself.
@@ -443,6 +505,11 @@ impl Keep {
 }
 
 /// The trace loop itself, on caller-owned buffers.
+///
+/// `reference` is the chief ray's segment length per surface index, when the
+/// caller wants the optical path *relative* to it: each segment then contributes
+/// `n·(t − t_chief)` instead of `n·t`, which is the difference an OPD is made of
+/// and keeps every digit of it (see [`TraceBuffers::trace_to_image_relative`]).
 #[inline]
 fn trace_into(
     system: &ResolvedSystem,
@@ -451,11 +518,12 @@ fn trace_into(
     outgoing: &mut Vec<taffeta_core::Outgoing>,
     records: &mut Vec<SurfaceRecord>,
     keep: Keep,
+    reference: Option<&[f64]>,
 ) -> Result<TraceSummary> {
     let mut current = *ray;
     let mut n_current: Index = indices.object;
-    let mut opl_mm = 0.0;
-    let mut path_mm = 0.0;
+    let mut opl = CompensatedSum::new();
+    let mut path = CompensatedSum::new();
     let mut throughput = 1.0;
     let mut tir = 0usize;
     let mut reached = 0usize;
@@ -503,9 +571,12 @@ fn trace_into(
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         }
-        let segment_opl = n_current.re * segment_mm;
-        opl_mm += segment_opl;
-        path_mm += segment_mm;
+        let segment_opl = match reference {
+            Some(chief) => n_current.re * (segment_mm - chief.get(index).copied().unwrap_or(0.0)),
+            None => n_current.re * segment_mm,
+        };
+        opl.add(segment_opl);
+        path.add(segment_mm);
         reached += 1;
 
         let primary = outgoing.first().copied();
@@ -524,7 +595,7 @@ fn trace_into(
                 kind: primary.map(|o| o.kind),
                 segment_mm,
                 opl_mm: segment_opl,
-                cumulative_opl_mm: opl_mm,
+                cumulative_opl_mm: opl.value(),
                 n_before: n_current.re,
                 n_after: n_after_record.re,
                 vignetted: hit.vignetted,
@@ -568,8 +639,8 @@ fn trace_into(
         blocked,
         total_internal_reflections: tir,
         exit: current,
-        opl_mm,
-        path_mm,
+        opl_mm: opl.value(),
+        path_mm: path.value(),
         throughput,
         reached,
     })
@@ -581,6 +652,14 @@ fn trace_into(
 /// (two surfaces at the same vertex) produces; core geometry prefers a forward
 /// hit and falls back to the nearest one, so a zero bound never turns a real hit
 /// into a miss.
+///
+/// It stays zero in Phase I's self-intersection rework, because a sequential
+/// trace cannot re-hit a surface it has left: it walks the stack once, in order,
+/// and each row is intersected exactly once. The bound only has to stop a hit
+/// *behind* the launch, which the loop tests with `segment_mm < 0`. The
+/// waveguide, whose search sees every surface at every hop, is the engine that
+/// needed the fixed epsilon replaced (`taffeta_waveguide::TraceConfig::t_min`,
+/// `taffeta_waveguide::scene::Rehit`).
 pub(crate) fn t_min() -> f64 {
     0.0
 }
