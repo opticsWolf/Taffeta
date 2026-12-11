@@ -93,6 +93,10 @@ impl Regional {
 }
 
 impl Interaction for Regional {
+    fn regions(&self) -> &[(Aperture, Arc<dyn Interaction>)] {
+        &self.regions
+    }
+
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         let p = ctx.hit.point;
         let inner = self.resolve(p.x, p.y);
@@ -190,6 +194,10 @@ impl GuidedGrating {
 }
 
 impl Interaction for GuidedGrating {
+    fn diffractive(&self) -> Option<&Diffractive> {
+        Some(self.diffractive())
+    }
+
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         self.0.interact(ctx, out);
     }

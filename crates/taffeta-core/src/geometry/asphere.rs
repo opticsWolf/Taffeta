@@ -153,6 +153,17 @@ impl Asphere {
 }
 
 impl Geometry for Asphere {
+    fn base_conic(&self) -> Option<super::Conic> {
+        Some(super::Conic {
+            curvature: self.curvature,
+            conic_constant: self.conic_constant,
+        })
+    }
+
+    fn radial_coefficients(&self) -> (&[f64], &[f64]) {
+        (&self.even_coefficients, &self.odd_coefficients)
+    }
+
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let r2 = x * x + y * y;
         if !r2.is_finite() {

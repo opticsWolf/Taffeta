@@ -111,6 +111,12 @@ impl CoatingError {
 /// One coating's answer for one hit: the powers, and the amplitudes behind them.
 /// Power reflectance and transmittance of a surface.
 pub trait Coating: Send + Sync + core::fmt::Debug {
+    /// Display name, defaulting to the short name of the implementation type.
+    fn name(&self) -> &str {
+        let name = std::any::type_name::<Self>();
+        name.rsplit("::").next().unwrap_or(name)
+    }
+
     /// Response for light arriving from `n1` onto `n2` with incidence cosine
     /// `cos_i`, at vacuum wavelength `wavelength_nm`.
     ///

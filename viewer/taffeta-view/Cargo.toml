@@ -1,0 +1,17 @@
+[package]
+name = "taffeta-view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "UI-free geometry and camera for the Taffeta viewer"
+
+[dependencies]
+taffeta-core.workspace = true
+taffeta-seq.workspace = true
+taffeta-waveguide.workspace = true
+taffeta.workspace = true
+earcutr = "0.5"
+
+[lints]
+workspace = true

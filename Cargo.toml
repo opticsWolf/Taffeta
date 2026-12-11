@@ -25,7 +25,8 @@ default-members = [
     "crates/taffeta",
 ]
 # Vendored upstream sources: read-only material to copy code from, not built.
-exclude = ["OpticsLab", "tpt-optics"]
+# The viewer is a side project with its own workspace (`viewer/Cargo.toml`).
+exclude = ["OpticsLab", "tpt-optics", "viewer"]
 
 [workspace.package]
 version      = "0.1.0"

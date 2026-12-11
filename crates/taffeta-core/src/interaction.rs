@@ -342,6 +342,16 @@ pub enum InteractionKind {
 
 /// The physics of a surface.
 pub trait Interaction: Send + Sync + core::fmt::Debug {
+    /// Footprints and optical interactions for a surface with local regions.
+    fn regions(&self) -> &[(crate::Aperture, Arc<dyn Interaction>)] {
+        &[]
+    }
+
+    /// The diffraction prescription, when this interaction has one.
+    fn diffractive(&self) -> Option<&Diffractive> {
+        None
+    }
+
     /// Appends the outgoing branches, primary first. Appending nothing means
     /// the ray is absorbed (stops, detectors) or blocked (evanescent order).
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>);
@@ -422,6 +432,14 @@ impl Coated {
 }
 
 impl Interaction for Coated {
+    fn regions(&self) -> &[(crate::Aperture, Arc<dyn Interaction>)] {
+        self.interaction.regions()
+    }
+
+    fn diffractive(&self) -> Option<&Diffractive> {
+        self.interaction.diffractive()
+    }
+
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         // Self-contained: the coating is installed whether or not a Surface put
         // it there, so the wrapper behaves the same when called directly.
@@ -707,6 +725,10 @@ impl Diffractive {
 }
 
 impl Interaction for Diffractive {
+    fn diffractive(&self) -> Option<&Diffractive> {
+        Some(self)
+    }
+
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         if self.efficiency.is_none() {
             // An ideal element: all the power in the primary order.
