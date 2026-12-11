@@ -1,15 +1,28 @@
 use bytemuck::{Pod, Zeroable};
-use taffeta_view::Camera;
+use taffeta_view::{Camera, SectionPlane, ViewScene};
 use wgpu::util::DeviceExt;
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+use crate::optics::Optics;
+
+pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+pub(crate) const SAMPLES: u32 = 4;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RenderOptions {
+    pub(crate) selected: Option<usize>,
+    pub(crate) section: Option<SectionPlane>,
+}
 
 pub(crate) trait Viewport {
+    fn set_scene(&mut self, scene: &ViewScene);
+
     /// Render tightly packed BGRA pixels for the given camera and size.
     fn render(
         &mut self,
         camera: &Camera,
         size: [u32; 2],
+        options: RenderOptions,
     ) -> Result<Vec<u8>, Box<dyn std::error::Error>>;
 }
 
@@ -20,10 +33,20 @@ struct Vertex {
     color: [f32; 3],
 }
 
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Uniform {
+    view_projection: [[f32; 4]; 4],
+    eye: [f32; 4],
+    section: [f32; 4],
+    options: [u32; 4],
+}
+
 pub(crate) struct Offscreen {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    optics: Optics,
     grid: wgpu::Buffer,
     count: u32,
     uniform: wgpu::Buffer,
@@ -34,6 +57,8 @@ pub(crate) struct Offscreen {
 struct Target {
     size: [u32; 2],
     texture: wgpu::Texture,
+    color: wgpu::TextureView,
+    depth: wgpu::TextureView,
     readback: wgpu::Buffer,
     stride: u32,
 }
@@ -47,10 +72,29 @@ impl Offscreen {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor::default())
             .await?;
+        let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Viewport uniforms"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Viewport pipeline layout"),
+            bind_group_layouts: &[&bindings],
+            push_constant_ranges: &[],
+        });
+        let optics = Optics::new(&device, &layout);
         let shader = device.create_shader_module(wgpu::include_wgsl!("viewport.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Viewport grid"),
-            layout: None,
+            layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
@@ -71,20 +115,29 @@ impl Offscreen {
                 topology: wgpu::PrimitiveTopology::LineList,
                 ..Default::default()
             },
-            depth_stencil: None,
-            multisample: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
             multiview: None,
             cache: None,
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View projection"),
-            size: 64,
+            size: std::mem::size_of::<Uniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &pipeline.get_bind_group_layout(0),
+            layout: &bindings,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
@@ -100,6 +153,7 @@ impl Offscreen {
             device,
             queue,
             pipeline,
+            optics,
             grid,
             count: vertices.len() as u32,
             uniform,
@@ -133,20 +187,33 @@ fn grid_vertices() -> Vec<Vertex> {
 impl Target {
     fn new(device: &wgpu::Device, size: [u32; 2]) -> Self {
         let [width, height] = size;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Viewport color"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        let attachment = |label, format, sample_count, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let render = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let texture = attachment(
+            "Viewport resolved color",
+            FORMAT,
+            1,
+            render | wgpu::TextureUsages::COPY_SRC,
+        );
+        let color = attachment("Viewport multisampled color", FORMAT, SAMPLES, render)
+            .create_view(&Default::default());
+        let depth = attachment("Viewport depth", DEPTH_FORMAT, SAMPLES, render)
+            .create_view(&Default::default());
         let stride = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Viewport readback"),
@@ -157,6 +224,8 @@ impl Target {
         Self {
             size,
             texture,
+            color,
+            depth,
             readback,
             stride,
         }
@@ -164,11 +233,22 @@ impl Target {
 }
 
 impl Viewport for Offscreen {
+    fn set_scene(&mut self, scene: &ViewScene) {
+        self.optics.set_scene(&self.device, scene);
+    }
+
     fn render(
         &mut self,
         camera: &Camera,
         size: [u32; 2],
+        options: RenderOptions,
     ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        if size
+            .into_iter()
+            .any(|side| side == 0 || side > self.device.limits().max_texture_dimension_2d)
+        {
+            return Err("viewport dimensions exceed the GPU texture limit".into());
+        }
         let target = match self.target.take() {
             Some(target) if target.size == size => target,
             _ => Target::new(&self.device, size),
@@ -176,16 +256,34 @@ impl Viewport for Offscreen {
         let [width, height] = size;
         let aspect = f64::from(width) / f64::from(height);
         let matrix = (camera.projection(aspect) * camera.view()).cast::<f32>();
+        let section = options.section.map_or([0.0; 4], |plane| {
+            plane
+                .normal
+                .push(-plane.normal.dot(&plane.origin))
+                .cast::<f32>()
+                .into()
+        });
+        let uniform = Uniform {
+            view_projection: matrix.into(),
+            eye: camera.eye().push(1.0).cast::<f32>().into(),
+            section,
+            options: [
+                options.selected.map_or(u32::MAX, |index| index as u32),
+                u32::from(options.section.is_some()),
+                0,
+                0,
+            ],
+        };
         self.queue
-            .write_buffer(&self.uniform, 0, bytemuck::cast_slice(matrix.as_slice()));
+            .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         let view = target.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Viewport"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
+                    view: &target.color,
+                    resolve_target: Some(&view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: 0.009,
@@ -193,15 +291,24 @@ impl Viewport for Offscreen {
                             b: 0.021,
                             a: 1.0,
                         }),
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     },
                 })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &target.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_vertex_buffer(0, self.grid.slice(..));
             pass.draw(0..self.count, 0..1);
+            self.optics.draw(&mut pass, camera);
         }
         encoder.copy_texture_to_buffer(
             target.texture.as_image_copy(),

@@ -1,8 +1,9 @@
 # Taffeta Viewer
 
-Run the viewer with `cargo run -p taffeta-viewer --release`.
+Run the viewer with `cargo run -p taffeta-viewer --release -- --preset cooke`.
 Drag with the left button to orbit, drag with the middle or right button to pan,
-scroll to zoom and press **F** to fit.
+scroll to zoom and press **F** to fit. Hover for a surface name, click to select
+it, and press **S** to toggle a longitudinal section.
 
 ## Dependencies
 

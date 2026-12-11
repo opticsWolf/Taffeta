@@ -30,3 +30,15 @@
 - Added read-only `Interaction::regions` and `Interaction::diffractive` with
   forwarding implementations for the coated and waveguide wrappers.
 - Next: shade the meshes, pick exact optical surfaces, and add sections.
+
+## 2026-12-11 · V2
+
+- The wgpu viewport renders analytic meshes with a depth buffer, 4× MSAA,
+  Blinn–Phong shading and back-to-front glass and detector blending.
+- Hover shows the element and surface. Left-click highlights the element
+  selected by `Surface::intersect`. **S** clips a longitudinal section.
+- Eleven viewer-library tests passed, including analytic picking and section
+  clipping. Workspace tests passed (860 passed, 37 ignored), Clippy was clean,
+  and Cooke, cascade and facets opened in release.
+- Existing-crate accessors added: none.
+- Next: draw traced hits as ray fans and waveguide paths.
