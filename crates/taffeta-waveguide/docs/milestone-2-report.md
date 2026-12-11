@@ -401,11 +401,17 @@ indirection by hand gave 1.91 Mrays/s against 1.94 Mrays/s on
 
 ### 7.3 Decisions worth knowing
 
-- **Opt-in and explicit.** No builder installs the hierarchy, no trace is
-  silently accelerated, and the linear scan stays the reference. The A/B in §7.2
-  is a switch, not a build flag.
+- **Default since 2026-12-11** (this was opt-in when first written). A scene
+  is searched automatically: the scan below 8 surfaces, and a hierarchy built
+  lazily (a `OnceLock`, so the first query on any rayon thread builds it once) at
+  or above 8. `Scene::use_linear_scan` pins the reference, and `Scene::build_bvh`
+  builds eagerly. The A/B in §7.2 sets both sides explicitly and is unaffected.
 - **`Scene::push` invalidates.** A stale tree would answer for a surface it never
-  saw; reverting to the scan is slower and right.
+  saw. Under the automatic search `push` empties the cell and the next query
+  rebuilds over the grown scene, so a detector pushed onto a built `Plate` is
+  indexed with no extra call (`a_surface_pushed_after_the_build_is_indexed_by_a_rebuilt_tree`).
+  A caller-installed search (`set_broad_phase`) is replaced by the automatic one.
+  An explicit linear scan stays, because it indexes nothing.
 - **The threshold is measured, not guessed.** 8 surfaces, from the table above.
 - **A loose box is safe, a tight one is not.** Every uncertain case — no
   aperture, an undefined sag, no gradient anywhere, a non-finite ray — goes to
@@ -470,9 +476,9 @@ it did before that commit. The TIR-guided fixtures below are not affected.
 The rim costs about 3 % today, which is between the 0.3 % of §7.5 and the 12 % of
 §4. The order of magnitude is settled: a few percent, not a tenth.
 
-Broad phase, scan against hierarchy forced on (the hierarchy is opt-in through
-`Scene::build_bvh`, and below `DEFAULT_MIN_SURFACES` it falls back to the scan in
-normal use):
+Broad phase, scan against hierarchy forced on. In normal use the search is
+automatic: the scan below `DEFAULT_MIN_SURFACES`, the hierarchy at or above it
+(see §7.3).
 
 | Fixture | Surfaces | Scan rays/s | BVH rays/s | BVH |
 |---|---|---|---|---|

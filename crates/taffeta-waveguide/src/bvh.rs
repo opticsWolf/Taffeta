@@ -54,15 +54,15 @@
 //!
 //! # Choosing the search
 //!
-//! [`Scene::build_bvh`](crate::Scene::build_bvh) puts a hierarchy over the
-//! scene's current surfaces; [`Scene::with_bvh`](crate::Scene::with_bvh) is the
-//! builder form and [`Scene::use_linear_scan`](crate::Scene::use_linear_scan)
-//! puts the reference back. It is opt-in and explicit, and it has to come last:
-//! the hierarchy indexes the surfaces by the id they had when it was built, so
-//! [`Scene::push`](crate::Scene::push) drops it again rather than answer for a
-//! surface it never saw. (`SlabBuilder`/`CascadeBuilder` therefore do not
-//! install one — their callers routinely push a detector onto the result — so a
-//! `Plate` and a `Cascade` come back on the linear scan.)
+//! The hierarchy is the default. A [`Scene`](crate::Scene) builds one at its
+//! first query once it has [`DEFAULT_MIN_SURFACES`] surfaces, and
+//! [`Scene::push`](crate::Scene::push) empties it, so the next query rebuilds
+//! over the grown scene rather than answering for a surface the tree never saw.
+//! A `Plate` or `Cascade` with a detector pushed on afterwards is therefore
+//! indexed correctly with no extra call.
+//! [`Scene::build_bvh`](crate::Scene::build_bvh) builds it eagerly, and
+//! [`Scene::use_linear_scan`](crate::Scene::use_linear_scan) pins the reference
+//! scan.
 //!
 //! The hierarchy itself falls back to the linear scan below
 //! [`DEFAULT_MIN_SURFACES`] surfaces, because walking a tree costs more than it

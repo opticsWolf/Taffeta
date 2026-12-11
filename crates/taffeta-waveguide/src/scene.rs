@@ -18,16 +18,19 @@
 //! soon as nothing left can beat the hit in hand. Both return the same hit, bit
 //! for bit, including the tie between two surfaces met at the same `t`.
 //!
-//! [`Scene::build_bvh`] installs the hierarchy, [`Scene::use_linear_scan`] puts
-//! the scan back, and a scene is a linear scan until told otherwise — including
-//! after a [`Scene::push`], which drops a hierarchy that would no longer cover
-//! the scene. So the hierarchy is built once, last.
+//! The search is automatic by default. A scene below
+//! [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES) surfaces uses the
+//! scan. A larger one builds the hierarchy at its first query, and builds it
+//! again after a [`Scene::push`], so surfaces can be added in any order.
+//! [`Scene::use_linear_scan`] pins the reference scan (for A/B comparisons, or
+//! for a freeform finer than the hierarchy's sampled bounds), and
+//! [`Scene::build_bvh`] builds the tree eagerly, outside a timed region.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use taffeta_core::{fresnel::Index, Material, Ray, Surface, SurfaceHit};
 
-use crate::bvh::Bvh;
+use crate::bvh::{Bvh, DEFAULT_MIN_SURFACES};
 use crate::error::Result;
 
 /// What a surface contributes to the energy ledger.
@@ -221,13 +224,31 @@ pub(crate) fn nearest_in(
     Ok(best)
 }
 
+/// The reference search, shared by every scene that uses it.
+static LINEAR_SCAN: LinearScan = LinearScan;
+
+/// How a scene chooses its candidate search.
+#[derive(Debug)]
+enum Search {
+    /// The default: the linear scan below
+    /// [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES) surfaces, a
+    /// hierarchy built on first use above it. A [`Scene::push`] empties the cell,
+    /// so the next query rebuilds over the grown scene.
+    Auto(OnceLock<Bvh>),
+    /// The linear scan, chosen explicitly (the reference, and the A/B switch).
+    Linear,
+    /// A search installed by the caller. It indexes the surfaces it was given,
+    /// so a [`Scene::push`] replaces it with [`Search::Auto`].
+    Custom(Box<dyn BroadPhase>),
+}
+
 /// A set of surfaces with the media on each side, searched in any order.
 #[derive(Debug)]
 pub struct Scene {
     /// The surfaces, indexed by their id.
     surfaces: Vec<SceneSurface>,
     /// Candidate selection.
-    broad_phase: Box<dyn BroadPhase>,
+    search: Search,
 }
 
 impl Default for Scene {
@@ -237,20 +258,27 @@ impl Default for Scene {
 }
 
 impl Scene {
-    /// An empty scene with a linear scan.
+    /// An empty scene with the automatic search: the linear scan while it is
+    /// small, a bounding-volume hierarchy, built on first use, once it reaches
+    /// [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES) surfaces.
     #[must_use]
     pub fn new() -> Self {
-        Self { surfaces: Vec::new(), broad_phase: Box::new(LinearScan) }
+        Self { surfaces: Vec::new(), search: Search::Auto(OnceLock::new()) }
     }
 
     /// Adds a surface and returns its id.
     ///
-    /// A candidate search that indexes the surfaces cannot survive one added
-    /// behind its back, so the linear scan takes over again: a scene that grows
-    /// after [`Scene::build_bvh`] searches it correctly, and answers slightly
-    /// slower, rather than missing the new surface. Build the hierarchy last.
+    /// A hierarchy indexes the surfaces it was built over, so it cannot survive
+    /// one added behind its back. The automatic search drops its tree and builds
+    /// a new one at the next query. A search installed with
+    /// [`Scene::set_broad_phase`] is replaced by the automatic one. An explicit
+    /// [`Scene::use_linear_scan`] stays, because the scan indexes nothing.
     pub fn push(&mut self, surface: SceneSurface) -> usize {
-        self.broad_phase = Box::new(LinearScan);
+        match &mut self.search {
+            Search::Linear => {}
+            Search::Auto(cell) => *cell = OnceLock::new(),
+            Search::Custom(_) => self.search = Search::Auto(OnceLock::new()),
+        }
         self.surfaces.push(surface);
         self.surfaces.len() - 1
     }
@@ -266,30 +294,30 @@ impl Scene {
     /// an implementation indexes them by position and may hold its own tree.
     #[must_use]
     pub fn with_broad_phase(mut self, broad_phase: Box<dyn BroadPhase>) -> Self {
-        self.broad_phase = broad_phase;
+        self.search = Search::Custom(broad_phase);
         self
     }
 
     /// Replaces the candidate search in place, keeping the surfaces.
     pub fn set_broad_phase(&mut self, broad_phase: Box<dyn BroadPhase>) -> &mut Self {
-        self.broad_phase = broad_phase;
+        self.search = Search::Custom(broad_phase);
         self
     }
 
-    /// Replaces the candidate search with a bounding-volume hierarchy over the
-    /// surfaces pushed so far.
+    /// Returns to the automatic search and builds its hierarchy now, rather
+    /// than at the first query.
     ///
-    /// Call it after the last [`Scene::push`]: the hierarchy indexes the
-    /// surfaces by the id they have now, so a surface added afterwards is
-    /// invisible to it. (Use [`Scene::push`] then [`Scene::build_bvh`] again, or
-    /// [`Scene::use_linear_scan`] while a scene is still being assembled.)
-    ///
-    /// Below [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES)
-    /// surfaces the hierarchy leaves the linear scan in place, because a tree
-    /// costs more than it saves there; the measured crossover is in
-    /// `docs/milestone-2-report.md` §7.
+    /// The automatic search is the default, so this is only needed to take the
+    /// build out of a timed region, or to undo [`Scene::use_linear_scan`].
+    /// Below [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES) surfaces
+    /// the hierarchy leaves the linear scan in place, because a tree costs more
+    /// than it saves there; the measured crossover is in
+    /// `docs/milestone-2-report.md` §7. A later [`Scene::push`] rebuilds the
+    /// tree at the next query.
     pub fn build_bvh(&mut self) -> &mut Self {
-        self.broad_phase = Box::new(Bvh::new(&self.surfaces));
+        let cell = OnceLock::new();
+        let _ = cell.set(Bvh::new(&self.surfaces));
+        self.search = Search::Auto(cell);
         self
     }
 
@@ -306,14 +334,25 @@ impl Scene {
     /// comparison is set up and how a scene under construction is searched
     /// while it grows.
     pub fn use_linear_scan(&mut self) -> &mut Self {
-        self.broad_phase = Box::new(LinearScan);
+        self.search = Search::Linear;
         self
     }
 
-    /// The current candidate search.
+    /// The current candidate search. Under the automatic search this builds
+    /// the hierarchy if the scene is large enough and it has not been built yet.
     #[must_use]
     pub fn broad_phase(&self) -> &dyn BroadPhase {
-        self.broad_phase.as_ref()
+        match &self.search {
+            Search::Linear => &LINEAR_SCAN,
+            Search::Custom(search) => search.as_ref(),
+            Search::Auto(cell) => {
+                if self.surfaces.len() < DEFAULT_MIN_SURFACES && cell.get().is_none() {
+                    &LINEAR_SCAN
+                } else {
+                    cell.get_or_init(|| Bvh::new(&self.surfaces))
+                }
+            }
+        }
     }
 
     /// The surfaces, in id order.
@@ -352,7 +391,7 @@ impl Scene {
     /// # Errors
     /// Propagates frame conversion errors from [`Surface::intersect`].
     pub fn nearest(&self, ray: &Ray, t_min: f64, scratch: &mut Vec<usize>) -> Result<Option<(usize, SurfaceHit)>> {
-        self.broad_phase.nearest(&self.surfaces, ray, t_min, scratch)
+        self.broad_phase().nearest(&self.surfaces, ray, t_min, scratch)
     }
 
     /// The nearest surface index the ray meets, without the hit.

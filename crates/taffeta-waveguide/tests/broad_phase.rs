@@ -25,7 +25,7 @@ use taffeta_core::geometry::{
 use taffeta_core::interaction::Absorbing;
 use taffeta_core::{Aperture, Coating, Frame, Geometry, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    Aabb, BoundKind, Bvh, CascadeBuilder, EdgeWalls, Error, MirrorSpec, Plate, PupilGrid, Rng, Scene,
+    Aabb, BoundKind, Bvh, CascadeBuilder, DEFAULT_MIN_SURFACES, EdgeWalls, Error, MirrorSpec, Plate, PupilGrid, Rng, Scene,
     SceneSurface, SlabBuilder, TraceConfig, TraceResult, Tracer, surface_bounds,
 };
 
@@ -605,10 +605,23 @@ fn the_hierarchy_narrows_the_candidates_of_a_cascade() -> TestResult {
 }
 
 #[test]
-fn a_surface_pushed_after_the_build_falls_back_to_the_scan() -> TestResult {
+fn the_hierarchy_is_the_default_above_the_threshold() -> TestResult {
+    // No call needed: a scene large enough gets the tree at its first query,
+    // and a small one keeps the scan.
+    let cascade = cascade_scene(10)?;
+    assert!(cascade.len() >= DEFAULT_MIN_SURFACES);
+    assert_eq!(cascade.broad_phase().name(), "bvh");
+    let (plate, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
+    assert!(plate.scene.len() < DEFAULT_MIN_SURFACES);
+    assert_eq!(plate.scene.broad_phase().name(), "linear scan");
+    Ok(())
+}
+
+#[test]
+fn a_surface_pushed_after_the_build_is_indexed_by_a_rebuilt_tree() -> TestResult {
     // The hierarchy indexes the ids it saw; a surface added afterwards must be
-    // found, so `push` drops it rather than answer for a scene it no longer
-    // describes.
+    // found, so `push` drops the tree and the next query builds a new one over
+    // the grown scene, rather than answer for a scene it no longer describes.
     let mut scene = cascade_scene(10)?;
     let built = scene.len();
     scene.build_bvh();
@@ -621,11 +634,30 @@ fn a_surface_pushed_after_the_build_falls_back_to_the_scan() -> TestResult {
         air(),
     ));
     assert_eq!(detector, built);
-    assert_eq!(scene.broad_phase().name(), "linear scan");
-    let ray = Ray::new(Vec3::new(0.0, 0.0, -1.0), Vec3::z(), LAMBDA_NM, 1.0)?;
+    assert_eq!(scene.broad_phase().name(), "bvh", "rebuilt, not dropped");
     let mut scratch = Vec::new();
+    let ray = Ray::new(Vec3::new(0.0, 0.0, -1.0), Vec3::z(), LAMBDA_NM, 1.0)?;
     let (id, _) = scene.nearest(&ray, T_MIN, &mut scratch)?.ok_or("the ray met nothing")?;
     assert!(id < built, "the first surface the ray meets is part of the cascade");
+    // The rebuilt tree offers the new surface to a ray that can reach it.
+    let rays = random_rays(5, 200, &scene);
+    let mut offered = false;
+    for ray in &rays {
+        scene.broad_phase().candidates(scene.len(), ray, &mut scratch);
+        offered |= scratch.contains(&detector);
+    }
+    assert!(offered, "no ray was offered the pushed detector");
+    // And it answers what the scan answers, ray for ray.
+    let tree: Vec<_> = rays
+        .iter()
+        .map(|r| scene.nearest_id(r, T_MIN, &mut scratch))
+        .collect::<Result<_, _>>()?;
+    scene.use_linear_scan();
+    let scan: Vec<_> = rays
+        .iter()
+        .map(|r| scene.nearest_id(r, T_MIN, &mut scratch))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(tree, scan);
     Ok(())
 }
 
