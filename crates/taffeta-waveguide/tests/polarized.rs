@@ -496,7 +496,12 @@ fn the_plain_polarized_draw_is_the_one_the_look_ahead_had_to_leave_alone() -> Te
     // word for word, from a copy of the tree with the eyebox look-ahead absent
     // — so any change to the plain path, including a look-ahead leaking into it,
     // shows up here. It moved once, by that fix: the plate's guided order 0 was
-    // being given Fresnel amplitudes (see `tests/ledger.rs`).
+    // being given Fresnel amplitudes (see `tests/ledger.rs`). It moved again in
+    // the Phase F review: an order leaving the hit's plane of incidence is now
+    // written in the plane it turns in (`tests/ledger.rs` again). The s state
+    // stopped losing power, so all its words moved; the p state's ledger and
+    // field (words 0 and 1) are bit-identical, and only its operator and frame
+    // (words 2 and 3) moved.
     let (plate, _eye) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
     let source = support::expansion_source()?.with_pupil(taffeta_waveguide::PupilGrid::square(0.6, 0.6, 3, 3)?)?;
     let rays: Vec<Ray> = source.rays()?.iter().map(|r| r.ray).collect();
@@ -509,12 +514,12 @@ fn the_plain_polarized_draw_is_the_one_the_look_ahead_had_to_leave_alone() -> Te
     }
     assert_eq!(
         digests[0],
-        [789220661433578966, 1199352580619138147, 12422512978952866812, 333328569708326008],
+        [397807469908599483, 2351125882242803655, 11921362545073340028, 13691666049596752180],
         "s state"
     );
     assert_eq!(
         digests[1],
-        [12931514566542838473, 10063136089798989706, 975206434384630625, 13430401584933575077],
+        [12931514566542838473, 10063136089798989706, 9243975751215411093, 12862603627251054805],
         "p state"
     );
     Ok(())

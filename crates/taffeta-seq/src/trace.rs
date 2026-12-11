@@ -265,6 +265,126 @@ impl Indices {
     }
 }
 
+/// What a trace found, without owning the records.
+///
+/// The bulk-producing half of [`TraceResult`]: a bundle analysis that reuses its
+/// buffers ([`TraceBuffers`]) reads the path it needs from here, and the records
+/// — if it asked for any — from the buffers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TraceSummary {
+    /// Why the trace stopped early, if it did.
+    pub blocked: Option<BlockReason>,
+    /// Number of total internal reflections along the path.
+    pub total_internal_reflections: usize,
+    /// The ray leaving the last reached surface.
+    pub exit: Ray,
+    /// Total optical path from the start ray to the last reached surface, mm.
+    pub opl_mm: f64,
+    /// Total geometric path, mm.
+    pub path_mm: f64,
+    /// Product of the primary branch weights.
+    pub throughput: f64,
+    /// Number of surfaces reached, whether or not their record was kept.
+    ///
+    /// This is the count [`TraceResult::is_complete`] needs, and it is
+    /// independent of which records were kept: a lean trace that stores one
+    /// record still counts every surface it touched.
+    pub reached: usize,
+}
+
+/// One ray's trace buffers, reused across the rays of a bundle.
+///
+/// [`trace`] allocates a record vector per ray, which a 721-ray wavefront does
+/// 721 times; a bundle analysis traces its rays through one of these instead and
+/// pays the allocations once. Two ways to trace:
+///
+/// - [`TraceBuffers::trace_all`], every surface's record, the same records
+///   [`trace_with`] returns;
+/// - [`TraceBuffers::trace_to_image`], the image surface's record alone, for an
+///   analysis that only needs where the ray landed and how far it travelled.
+///   The records of the other surfaces are the largest per-ray cost an OPD map
+///   pays for nothing.
+///
+/// Either way the arithmetic is [`trace_with`]'s, in the same order, so a value
+/// read out of these buffers is bit-identical to the one read out of a
+/// [`TraceResult`].
+#[derive(Debug, Clone, Default)]
+pub struct TraceBuffers {
+    /// The records of the last trace.
+    records: Vec<SurfaceRecord>,
+    /// The outgoing-branch buffer of the last trace, kept for the next one.
+    outgoing: Vec<taffeta_core::Outgoing>,
+}
+
+impl TraceBuffers {
+    /// Empty buffers, with room for `surfaces` records.
+    #[must_use]
+    pub fn with_capacity(surfaces: usize) -> Self {
+        Self {
+            records: Vec::with_capacity(surfaces),
+            outgoing: Vec::with_capacity(2),
+        }
+    }
+
+    /// The records of the last trace, in surface order.
+    #[must_use]
+    pub fn records(&self) -> &[SurfaceRecord] {
+        &self.records
+    }
+
+    /// Traces one ray, keeping every surface's record.
+    ///
+    /// # Errors
+    /// As [`trace`].
+    pub fn trace_all(
+        &mut self,
+        system: &ResolvedSystem,
+        ray: &Ray,
+        indices: &Indices,
+    ) -> Result<TraceSummary> {
+        self.records.clear();
+        trace_into(system, ray, indices, &mut self.outgoing, &mut self.records, Keep::All)
+    }
+
+    /// Traces one ray, keeping the image surface's record alone.
+    ///
+    /// Every other surface is still intersected, still interacted with and still
+    /// counted in [`TraceSummary::reached`]; only the record it would have cost
+    /// is dropped.
+    ///
+    /// # Errors
+    /// As [`trace`].
+    pub fn trace_to_image(
+        &mut self,
+        system: &ResolvedSystem,
+        ray: &Ray,
+        indices: &Indices,
+    ) -> Result<TraceSummary> {
+        self.records.clear();
+        let keep = match system.image_index() {
+            Some(index) => Keep::Only(index),
+            // A system with no image surface has no record to keep.
+            None => Keep::None,
+        };
+        trace_into(system, ray, indices, &mut self.outgoing, &mut self.records, keep)
+    }
+
+    /// The owned form of the last trace, [`TraceResult`] itself.
+    #[must_use]
+    pub fn into_result(self, start: Ray, summary: TraceSummary) -> TraceResult {
+        TraceResult {
+            start,
+            records: self.records,
+            blocked: summary.blocked,
+            total_internal_reflections: summary.total_internal_reflections,
+            exit: summary.exit,
+            opl_mm: summary.opl_mm,
+            path_mm: summary.path_mm,
+            throughput: summary.throughput,
+        }
+    }
+}
+
 /// Traces one ray through a resolved system.
 ///
 /// The ray must start in front of the first surface, in the object medium. Its
@@ -290,20 +410,61 @@ pub fn trace(system: &ResolvedSystem, ray: &Ray) -> Result<TraceResult> {
 /// # Errors
 /// See [`trace`].
 pub fn trace_with(system: &ResolvedSystem, ray: &Ray, indices: &Indices) -> Result<TraceResult> {
+    let mut buffers = TraceBuffers::with_capacity(system.len());
+    let summary = buffers.trace_all(system, ray, indices)?;
+    Ok(buffers.into_result(*ray, summary))
+}
+
+/// Which records a trace keeps.
+///
+/// One loop serves both, so the lean variant skips the record construction
+/// rather than repeating the trace: an analysis that wants nothing but the image
+/// surface never builds a comatic record's fields at all. The test is the same
+/// one every ray takes, so it predicts perfectly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// Every surface's record.
+    All,
+    /// The record of the surface with this index, and no other.
+    Only(usize),
+    /// Nothing: the summary alone.
+    None,
+}
+
+impl Keep {
+    /// Whether the record of the surface with this index is wanted.
+    fn wants(self, index: usize) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(kept) => kept == index,
+            Self::None => false,
+        }
+    }
+}
+
+/// The trace loop itself, on caller-owned buffers.
+#[inline]
+fn trace_into(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    indices: &Indices,
+    outgoing: &mut Vec<taffeta_core::Outgoing>,
+    records: &mut Vec<SurfaceRecord>,
+    keep: Keep,
+) -> Result<TraceSummary> {
     let mut current = *ray;
     let mut n_current: Index = indices.object;
-    let mut records: Vec<SurfaceRecord> = Vec::with_capacity(system.len());
     let mut opl_mm = 0.0;
     let mut path_mm = 0.0;
     let mut throughput = 1.0;
     let mut tir = 0usize;
+    let mut reached = 0usize;
     let mut blocked: Option<BlockReason> = None;
 
     // One outgoing-branch buffer for the whole ray, cleared at every surface: a
     // bundle trace would otherwise allocate and free once per surface per ray
     // (5047 times for a 721-ray wavefront of the Cooke triplet), which measured
     // as a quarter of the trace's cost.
-    let mut outgoing: Vec<taffeta_core::Outgoing> = Vec::with_capacity(2);
     for (index, s) in system.surfaces().iter().enumerate() {
         // From `indices` when it covers this surface, and evaluated here when it
         // does not: a trace must never silently stop at the last surface the
@@ -319,7 +480,7 @@ pub fn trace_with(system: &ResolvedSystem, ray: &Ray, indices: &Indices) -> Resu
             t_min(),
             n_current,
             n_next,
-            &mut outgoing,
+            outgoing,
         )?
         else {
             if s.role == SurfaceRole::Dummy {
@@ -345,28 +506,31 @@ pub fn trace_with(system: &ResolvedSystem, ray: &Ray, indices: &Indices) -> Resu
         let segment_opl = n_current.re * segment_mm;
         opl_mm += segment_opl;
         path_mm += segment_mm;
+        reached += 1;
 
         let primary = outgoing.first().copied();
         let crossing = primary.is_some_and(|o| o.kind.crosses());
         let n_after_record = if crossing { n_next } else { n_current };
-        let direction = primary.map_or(current.direction, |o| o.ray.direction);
-        let cos_i = (-current.direction.dot(&hit.global.normal)).clamp(-1.0, 1.0);
-        records.push(SurfaceRecord {
-            index: s.index,
-            point: hit.global.point,
-            local: hit.local.point,
-            normal: hit.global.normal,
-            incoming: current.direction,
-            direction,
-            kind: primary.map(|o| o.kind),
-            segment_mm,
-            opl_mm: segment_opl,
-            cumulative_opl_mm: opl_mm,
-            n_before: n_current.re,
-            n_after: n_after_record.re,
-            vignetted: hit.vignetted,
-            incident_angle_deg: cos_i.acos().to_degrees(),
-        });
+        if keep.wants(s.index) {
+            let direction = primary.map_or(current.direction, |o| o.ray.direction);
+            let cos_i = (-current.direction.dot(&hit.global.normal)).clamp(-1.0, 1.0);
+            records.push(SurfaceRecord {
+                index: s.index,
+                point: hit.global.point,
+                local: hit.local.point,
+                normal: hit.global.normal,
+                incoming: current.direction,
+                direction,
+                kind: primary.map(|o| o.kind),
+                segment_mm,
+                opl_mm: segment_opl,
+                cumulative_opl_mm: opl_mm,
+                n_before: n_current.re,
+                n_after: n_after_record.re,
+                vignetted: hit.vignetted,
+                incident_angle_deg: cos_i.acos().to_degrees(),
+            });
+        }
 
         match primary {
             None => {
@@ -400,15 +564,14 @@ pub fn trace_with(system: &ResolvedSystem, ray: &Ray, indices: &Indices) -> Resu
         }
     }
 
-    Ok(TraceResult {
-        start: *ray,
-        records,
+    Ok(TraceSummary {
         blocked,
         total_internal_reflections: tir,
         exit: current,
         opl_mm,
         path_mm,
         throughput,
+        reached,
     })
 }
 

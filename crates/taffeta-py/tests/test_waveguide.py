@@ -13,6 +13,7 @@ guide, the total internal reflections and the detector binning all have to be
 right for the series to come out.
 """
 
+import cmath
 import math
 
 import numpy as np
@@ -327,3 +328,388 @@ def test_the_polarized_waveguide_trace_is_available() -> None:
     assert batch.closes(1e-12)
     assert batch.tir_count.shape == (1,)
     assert batch.max_depth.shape == (1,)
+
+
+# ---------------------------------------------------------- the edge walls
+#
+# `crates/taffeta-waveguide/tests/side_walls.rs` is the Rust fixture: a glass slab
+# with `n·sin = 1.05` at the large faces (guided) and `n·cos = 1.07` at the rim
+# (reflected), so one ray meets both kinds of surface. The numbers below are that
+# test's: an absorbing rim books 1.0 in `edge`, a polished one books nothing
+# anywhere, and a coated one splits by the coating's own reflectance.
+
+#: Half-width of the wall fixtures, mm.
+WALL_HALF_WIDTH = 20.5
+#: Sine of the guided angle against the large faces: 1.5 × 0.7 = 1.05, a TIR.
+WALL_SIN = 0.7
+#: Cosine of the same angle, which is the sine against the edge normal: 1.07.
+WALL_COS = 0.714_142_857_142_857_1
+
+
+def wall_slab(walls: taffeta.EdgeWalls) -> taffeta.Plate:
+    """A glass slab of index 1.5 with the given rim."""
+    return (
+        taffeta.SlabBuilder(index_material("glass1.5", 1.5), air(), THICKNESS)
+        .size(WALL_HALF_WIDTH, 5.0)
+        .walls(walls)
+        .build()
+    )
+
+
+def test_each_edge_keeps_its_own_behaviour() -> None:
+    """Polished everywhere but +x, where the guided ray is swallowed whole."""
+    walls = taffeta.EdgeWalls.polished().edge(
+        taffeta.Edge.plus_x(), taffeta.WallBehaviour.absorbing()
+    )
+    assert walls.behaviour(taffeta.Edge.plus_x()) == "absorbing"
+    assert walls.behaviour(taffeta.Edge.minus_x()) == "polished"
+    assert walls.behaviour(taffeta.Edge.minus_y()) == "polished"
+    assert walls.behaviour(taffeta.Edge.plus_y()) == "polished"
+    assert not walls.is_open
+
+    tracer = taffeta.Tracer(taffeta.TraceConfig.deterministic())
+    origins = np.array([[0.0, 0.0, THICKNESS / 2.0]])
+    directions = np.array([[WALL_SIN, 0.0, WALL_COS]])
+    batch = tracer.trace(wall_slab(walls), origins, directions, LAMBDA_NM)
+    assert float(batch.edge[0]) == pytest.approx(1.0, abs=1e-15), "the rim swallowed it"
+    assert float(batch.escaped[0]) == pytest.approx(0.0, abs=1e-15)
+    assert batch.closes(1e-12)
+
+    # Four polished walls: nothing is lost anywhere, and the depth limit is what
+    # finally stops the guided loop.
+    polished = tracer.trace(
+        wall_slab(taffeta.EdgeWalls.polished()), origins, directions, LAMBDA_NM
+    )
+    assert float(polished.edge[0]) == pytest.approx(0.0, abs=1e-15)
+    assert float(polished.escaped[0]) == pytest.approx(0.0, abs=1e-15)
+    assert float(polished.absorbed[0]) == pytest.approx(0.0, abs=1e-15)
+    assert float(polished.cutoff[0]) == pytest.approx(1.0, abs=1e-15)
+    assert int(polished.tir_count[0]) >= 2, "faces and rim, all TIRs"
+    assert polished.closes(1e-12)
+
+    # An open rim has no walls at all, and is a different part.
+    assert taffeta.EdgeWalls.open().is_open
+    assert taffeta.EdgeWalls.absorbing().behaviour(taffeta.Edge.plus_y()) == "absorbing"
+    assert taffeta.WallBehaviour.polished().kind == "polished"
+    assert taffeta.WallBehaviour.absorbing().kind == "absorbing"
+    assert "plus_x=absorbing" in repr(walls)
+
+
+def test_a_coated_rim_is_the_bare_interface_and_then_the_stacks_own() -> None:
+    """An empty stack on the rim is Fresnel; a real one is the stack's split."""
+    media = taffeta.MaterialRegistry()
+    glass = index_material("glass1.5", 1.5)
+    media.insert(glass)
+    empty = taffeta.Coating(taffeta.LayerStack([]), media)
+
+    # A probe 0.1 mm short of +x, aimed at the rim at 0.9: below the critical
+    # angle, so the bare rim refracts most of it out.
+    origins = np.array([[WALL_HALF_WIDTH - 0.1, 0.0, THICKNESS / 2.0]])
+    directions = np.array([[0.9, 0.0, math.sqrt(1.0 - 0.81)]])
+    config = taffeta.TraceConfig.deterministic().with_max_depth(2)
+    tracer = taffeta.Tracer(config)
+    polished = tracer.trace(
+        wall_slab(taffeta.EdgeWalls.polished()), origins, directions, LAMBDA_NM
+    )
+    coated = tracer.trace(
+        wall_slab(taffeta.EdgeWalls.coated(empty)), origins, directions, LAMBDA_NM
+    )
+    # `LayerStack([])` is "two media and nothing between them", so the coated rim
+    # has to be the polished one, to the last bit.
+    assert float(coated.escaped[0]) == pytest.approx(float(polished.escaped[0]), abs=1e-15)
+    assert float(coated.cutoff[0]) == pytest.approx(float(polished.cutoff[0]), abs=1e-15)
+    assert float(coated.edge[0]) == pytest.approx(0.0, abs=1e-15)
+
+    # And the numbers are the interface's own: the reflected share is the
+    # unpolarized reflectance at that incidence cosine.
+    sample = empty.sample(0.9, LAMBDA_NM, 1.5, 1.0, True)
+    reflectance = 0.5 * (sample.rs + sample.rp)
+    assert float(coated.cutoff[0]) == pytest.approx(reflectance, abs=1e-12)
+    assert float(coated.escaped[0]) == pytest.approx(1.0 - reflectance, abs=1e-12)
+    assert coated.closes(1e-12)
+    # A coated rim is an optical surface, not an absorbing one: nothing in `edge`.
+    assert taffeta.WallBehaviour.coated(empty).kind == "coated"
+
+
+# ------------------------------------------------------- the polarized trace
+#
+# `crates/taffeta-waveguide/tests/polarized.rs`, `a_slab_accumulates_the_tir_phase_once_per_bounce`:
+# every face hit of the 0.8/0.6 ray is a TIR at the same angle, so the only thing
+# that moves is the s−p phase, one Fresnel number per bounce.
+
+#: The plate index of the TIR fixtures.
+TIR_INDEX = 1.5
+
+
+def tir_phase_difference(n1: float, n2: float, cos_1: float) -> float:
+    """The analytic s−p phase difference of one TIR, in this crate's convention.
+
+    With `cos θ₂ = iκ`, `κ = √(n₁²sin²θ₁/n₂² − 1)`:
+    `r_s = (n₁cosθ₁ − i n₂κ)/(n₁cosθ₁ + i n₂κ)` and
+    `r_p = (−n₂cosθ₁ + i n₁κ)/(n₂cosθ₁ + i n₁κ)`.
+    """
+    sin_1 = math.sqrt(max(0.0, 1.0 - cos_1 * cos_1))
+    kappa = math.sqrt(n1 * n1 * sin_1 * sin_1 / (n2 * n2) - 1.0)
+    rs = complex(n1 * cos_1, -n2 * kappa) / complex(n1 * cos_1, n2 * kappa)
+    rp = complex(-n2 * cos_1, n1 * kappa) / complex(n2 * cos_1, n1 * kappa)
+    return cmath.phase(rp) - cmath.phase(rs)
+
+
+def fold_retardance(phase: float) -> float:
+    """`φ` folded into `[0, π]`, which is the range a retardance is reported in."""
+    folded = abs(phase) % (2.0 * math.pi)
+    return 2.0 * math.pi - folded if folded > math.pi else folded
+
+
+def test_a_slab_accumulates_the_tir_phase_once_per_bounce() -> None:
+    """`N` bounces add `N` times one Fresnel number, to 1e-12, and lose nothing."""
+    delta = tir_phase_difference(TIR_INDEX, 1.0, 0.6)
+    tracer = taffeta.Tracer(taffeta.TraceConfig.deterministic())
+    origins = np.array([[0.0, 0.0, THICKNESS / 2.0]])
+    directions = np.array([[0.8, 0.0, 0.6]])
+    seen = set()
+    for half_width in [1.5, 3.0, 4.0, 5.5, 7.0, 8.5, 20.5]:
+        plate = (
+            taffeta.SlabBuilder(index_material("glass1.5", TIR_INDEX), air(), THICKNESS)
+            .size(half_width, 5.0)
+            .walls(taffeta.EdgeWalls.open())
+            .build()
+        )
+        traced = tracer.trace_polarized(plate, origins, directions, LAMBDA_NM, 1.0, (1.0, 0.0))
+        bounces = int(traced.ledger.tir_count[0])
+        seen.add(bounces)
+        assert bounces >= 1
+        # Nothing is lost at a TIR, however many of them there are.
+        assert float(traced.power[0]) == pytest.approx(1.0, abs=1e-12)
+        assert traced.closes(1e-12)
+        want = fold_retardance(bounces * delta)
+        assert float(traced.retardance[0]) == pytest.approx(want, abs=1e-12), (
+            f"{bounces} bounces: {float(traced.retardance[0])!r} against {want!r}"
+        )
+        if bounces == 1:
+            # The per-bounce number itself, straight from the analytic formula.
+            assert float(traced.retardance[0]) == pytest.approx(abs(delta), abs=1e-12)
+            assert float(traced.diattenuation[0]) == pytest.approx(0.0, abs=1e-9), (
+                "a TIR is not a diattenuator"
+            )
+        # One coherent state is fully polarized whatever the plate did to it.
+        assert float(traced.s0[0]) == pytest.approx(float(traced.power[0]), abs=1e-15)
+        assert float(traced.degree_of_polarization[0]) == pytest.approx(1.0, abs=1e-12)
+    assert len(seen) > 3, f"the half-widths must give different bounce counts: {sorted(seen)}"
+
+
+def test_a_coated_face_gives_the_guide_the_stacks_own_answer() -> None:
+    """A quarter-wave AR on both faces is a different, physical, closed trace."""
+    mgf2 = index_material("MgF2", 1.38)
+    glass = index_material("glass1.5", TIR_INDEX)
+    films = taffeta.MaterialRegistry()
+    for material in (mgf2, glass):
+        films.insert(material)
+    stack = taffeta.LayerStack.quarter_wave_ar(550.0, mgf2)
+    coating = taffeta.Coating(stack, films)
+
+    tracer = taffeta.Tracer(taffeta.TraceConfig.deterministic())
+    origins = np.array([[0.0, 0.0, THICKNESS / 2.0]])
+    directions = np.array([[0.8, 0.0, 0.6]])
+
+
+    def pipe(coat: taffeta.Coating | None) -> taffeta.Plate:
+        builder = (
+            taffeta.SlabBuilder(glass, air(), THICKNESS)
+            .size(WALL_HALF_WIDTH, 5.0)
+            .walls(taffeta.EdgeWalls.open())
+        )
+        if coat is not None:
+            builder = builder.coat_faces(coat)
+        return builder.build()
+
+
+    bare = tracer.trace_polarized(pipe(None), origins, directions, LAMBDA_NM, 1.0, (1.0, 0.0))
+    coated = tracer.trace_polarized(
+        pipe(coating), origins, directions, LAMBDA_NM, 1.0, (1.0, 0.0)
+    )
+    assert coated.closes(1e-12)
+    power = float(coated.power[0])
+    assert 0.0 < power <= 1.0 + 1e-12
+    retardance = float(coated.retardance[0])
+    assert 0.0 <= retardance <= math.pi
+    assert 0.0 <= float(coated.diattenuation[0]) <= 1.0 + 1e-12
+    # The stack is not Fresnel: the coated guide's readout moves.
+    assert retardance != pytest.approx(float(bare.retardance[0]), abs=1e-6)
+    # At 52.8° inside 1.5 the quarter-wave film is a partly transmitting mirror, so
+    # the coated path cannot keep the energy the TIR path does.
+    assert power < float(bare.power[0])
+
+
+def test_the_polarized_pair_each_closes_its_own_books() -> None:
+    """The two orthogonal states of one ray, and the scalar ledger beside them."""
+    plate, _ = expansion_plate(0.3)
+    origins = np.array([[IN_X, 0.0, -5.0]])
+    directions = np.array([[0.0, 0.0, 1.0]])
+    tracer = taffeta.Tracer(taffeta.TraceConfig.deterministic())
+    scalar = tracer.trace(plate, origins, directions, LAMBDA_NM)
+    s_state, p_state = tracer.trace_polarized_unpolarized(
+        plate, origins, directions, LAMBDA_NM
+    )
+    assert s_state.closes(1e-12) and p_state.closes(1e-12) and scalar.closes(1e-12)
+    assert len(s_state) == len(p_state) == 1
+    # Each state is one coherent answer: fully polarized, and its field stays
+    # transverse, so `S0` — the power in the carried `(ŝ, p̂)` pair — is all of
+    # its `|E|²`. (The normal-incidence in-coupler once turned part of one
+    # state's field along `k̂`, where the next hit dropped it.)
+    for state in (s_state, p_state):
+        assert float(state.degree_of_polarization[0]) == pytest.approx(1.0, abs=1e-9)
+        assert float(state.s0[0]) == pytest.approx(float(state.power[0]), abs=1e-12)
+        assert 0.0 < float(state.power[0]) <= 1.0 + 1e-12
+    # Gratings and TIR cannot tell s from p apart in power, so the two states
+    # carry the same power; they are still two runs, with opposite `S1`.
+    assert float(s_state.power[0]) == pytest.approx(float(p_state.power[0]), abs=1e-12)
+    assert float(s_state.s1[0]) == pytest.approx(-float(p_state.s1[0]), abs=1e-12)
+    assert abs(float(s_state.s1[0])) > 0.5 * float(s_state.s0[0])
+    # A non-finite Jones amplitude is refused rather than traced.
+    with pytest.raises(taffeta.CoreError):
+        tracer.trace_polarized(plate, origins, directions, LAMBDA_NM, 1.0, (math.inf, 0.0))
+
+
+def test_an_unpolarized_pair_averages_to_the_scalar_trace_of_a_lossless_guide() -> None:
+    """Where nothing splits, `0.5·(s + p)` is the scalar ledger exactly."""
+    plate = (
+        taffeta.SlabBuilder(index_material("glass1.5", TIR_INDEX), air(), THICKNESS)
+        .size(WALL_HALF_WIDTH, 5.0)
+        .walls(taffeta.EdgeWalls.open())
+        .build()
+    )
+    origins = np.array([[0.0, 0.0, THICKNESS / 2.0]])
+    directions = np.array([[0.8, 0.0, 0.6]])
+    tracer = taffeta.Tracer(taffeta.TraceConfig.deterministic().with_max_depth(4))
+    scalar = tracer.trace(plate, origins, directions, LAMBDA_NM)
+    s_state, p_state = tracer.trace_polarized_unpolarized(
+        plate, origins, directions, LAMBDA_NM
+    )
+    # A TIR splits nothing and loses nothing: every bucket of the pair is the
+    # scalar one, and the pair is the scalar one halved and doubled back.
+    assert float(s_state.power[0]) == pytest.approx(float(p_state.power[0]), abs=1e-12)
+    for bucket in ("escaped", "absorbed", "edge", "cutoff"):
+        scalar_value = float(getattr(scalar, bucket)[0])
+        s_value = float(np.sum(getattr(s_state.ledger, bucket)))
+        p_value = float(np.sum(getattr(p_state.ledger, bucket)))
+        assert 0.5 * (s_value + p_value) == pytest.approx(scalar_value, abs=1e-12), bucket
+    assert 0.5 * (s_state.total_delivered() + p_state.total_delivered()) == pytest.approx(
+        float(scalar.delivered[0]), abs=1e-12
+    )
+
+
+# --------------------------------------------------------- the eyebox Stokes
+def test_the_eyebox_bins_the_stokes_vector_of_what_it_delivers() -> None:
+    """`S0` is the energy map cell for cell, and the pair's `S1` flips sign."""
+    eta = 0.3
+    plate, detector = expansion_plate(eta)
+    source = (
+        taffeta.SourceGrid((IN_X, 0.0, -5.0), (0.0, 0.0, 1.0), [LAMBDA_NM])
+        .with_fields(taffeta.FieldGrid.axial())
+        .with_pupil(taffeta.PupilGrid.point())
+    )
+    tracer = taffeta.Tracer(taffeta.TraceConfig.deterministic())
+    totals = []
+    for jones in [(1.0, 0.0), (0.0, 1.0)]:
+        traced = tracer.trace_polarized_source(plate, source, jones)
+        eyebox = taffeta.Eyebox.new(detector, 12, 3, (0.0, 12.0), (-3.0, 3.0), 1, 1)
+        assert eyebox.stokes_map(0, 0) is None, "a scalar accumulator has no Stokes map"
+        eyebox = eyebox.with_stokes()
+        eyebox.accumulate_polarized(plate, traced)
+
+        maps = eyebox.stokes_map(0, 0)
+        assert maps is not None
+        s0, s1, s2, s3 = maps
+        energy = eyebox.map(0, 0)
+        assert s0.shape == s1.shape == s2.shape == s3.shape == (3, 12)
+        # `S₀` is the energy map, cell for cell.
+        assert np.array_equal(s0, energy)
+        total = eyebox.stokes_total(0, 0)
+        assert total is not None
+        assert total[0] == pytest.approx(float(np.sum(s0)), abs=1e-12)
+        assert eyebox.polarization_degree(0, 0) == pytest.approx(1.0, abs=1e-9), (
+            "one coherent state is fully polarized"
+        )
+        assert eyebox.closes(1e-12, traced.total_delivered())
+        totals.append(total)
+
+    # Orthogonal states: their `S₁` is opposite in sign, which is what makes the
+    # pair an unpolarized decomposition rather than two samples of one state.
+    assert totals[0][1] * totals[1][1] < 0.0
+    # Each state is linear along the pair's own axis, so the two `|S₁|` add up to
+    # the two `S₀`: no circular or 45° component either way.
+    assert abs(totals[0][1]) + abs(totals[1][1]) == pytest.approx(
+        totals[0][0] + totals[1][0], abs=1e-12
+    )
+    assert totals[0][2] == pytest.approx(0.0, abs=1e-12)
+    assert totals[0][3] == pytest.approx(0.0, abs=1e-12)
+    with pytest.raises(taffeta.WaveguideError):
+        eyebox.stokes_total(0, 4)
+
+
+# ------------------------------------------------------------- path records
+def test_the_path_records_carry_the_interaction_list() -> None:
+    """`recording(n)` turns on one `PathRecord` per path: where, how, how much."""
+    eta = 0.3
+    plate, _ = expansion_plate(eta)
+    source = taffeta.SourceGrid((IN_X, 0.0, -5.0), (0.0, 0.0, 1.0), [LAMBDA_NM])
+    assert taffeta.Tracer(taffeta.TraceConfig.deterministic()).trace_source(
+        plate, source
+    ).paths == [], "recording is opt-in"
+
+    recorder = taffeta.Tracer(taffeta.TraceConfig.deterministic().recording(4))
+    recorded = recorder.trace_source(plate, source)
+    paths = recorded.paths
+    assert len(paths) == 4, "one path per out-coupler hit, up to the limit"
+    assert all(isinstance(path, taffeta.PathRecord) for path in paths)
+    first = paths[0]
+    assert first.ray == 0
+    assert len(first) == len(first.steps) == 2
+    # The in-coupler's +1 order, then the out-coupler's −1: the whole path.
+    assert first.surface_ids.tolist() == [0, 1]
+    assert first.kinds == ["diffracted", "diffracted"]
+    assert first.orders.tolist() == [1, -1]
+    assert first.energies.tolist() == pytest.approx([1.0, eta], abs=1e-12)
+    assert first.points.shape == (2, 3)
+    assert first.final_energy() == pytest.approx(eta, abs=1e-12)
+    assert first.tir_count() == 0
+    assert first.polarized_steps() == 0, "a scalar trace records no fields"
+
+    step = first.steps[0]
+    assert step.surface == 0 and step.kind == "diffracted"
+    assert step.order == 1 and step.side == "transmit"
+    assert step.energy == pytest.approx(1.0, abs=1e-12)
+    assert step.field is None
+    assert np.asarray(step.point).shape == (3,)
+
+    # A polarized recording is the same list with the field on every step.
+    polarized = taffeta.Tracer(
+        taffeta.TraceConfig.deterministic().recording(2)
+    ).trace_polarized_source(plate, source)
+    record = polarized.ledger.paths[0]
+    assert record.polarized_steps() == len(record)
+    field = record.steps[-1].field
+    assert field is not None
+    assert abs(sum(abs(z) ** 2 for z in field) - record.final_energy()) < 1e-12
+
+    # Recording follows the paths that *reach a detector*: a light pipe with no
+    # detector records nothing, however many interactions it runs.
+    pipe = (
+        taffeta.SlabBuilder(index_material("glass1.5", TIR_INDEX), air(), THICKNESS)
+        .size(WALL_HALF_WIDTH, 5.0)
+        .walls(taffeta.EdgeWalls.open())
+        .build()
+    )
+    assert taffeta.Tracer(taffeta.TraceConfig.deterministic().recording(4)).trace(
+        pipe,
+        np.array([[0.0, 0.0, THICKNESS / 2.0]]),
+        np.array([[0.8, 0.0, 0.6]]),
+        LAMBDA_NM,
+    ).paths == []
+    # The deeper out-coupled paths list their TIRs, so a path is the whole guide.
+    deeper = [path for path in paths if "total_internal_reflection" in path.kinds]
+    assert deeper, "the guided branches TIR between the couplers"
+    assert deeper[0].tir_count() == deeper[0].kinds.count("total_internal_reflection")
+    assert deeper[0].energies[-1] < deeper[0].energies[0], "each coupler takes its share"
+

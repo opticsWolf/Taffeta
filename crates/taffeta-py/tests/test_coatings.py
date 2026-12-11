@@ -180,3 +180,74 @@ def test_the_table_refuses_a_mismatched_input() -> None:
     )
     assert explicit.cos_range[0] == pytest.approx(0.0, abs=1e-12)
     assert explicit.cos_range[1] == pytest.approx(1.0, abs=1e-12)
+
+
+def test_the_stack_answers_its_own_reflectance_over_arrays() -> None:
+    """`R = ((n₀n₂ − n₁²)/(n₀n₂ + n₁²))²` at normal incidence, vectorised."""
+    materials = registry(mgf2(), glass(), air())
+    stack = taffeta.LayerStack.quarter_wave_ar(DESIGN_NM, mgf2())
+    textbook = ((AIR * GLASS - MGF2 * MGF2) / (AIR * GLASS + MGF2 * MGF2)) ** 2
+
+    reflectance = stack.reflectance_at(1.0, DESIGN_NM, materials, AIR, GLASS)
+    assert reflectance.shape == (1,)
+    assert float(reflectance[0]) == pytest.approx(textbook, abs=1e-12)
+    # A lossless stack splits its energy exactly between the two channels.
+    transmittance = stack.transmittance_at(1.0, DESIGN_NM, materials, AIR, GLASS)
+    assert float(reflectance[0]) + float(transmittance[0]) == pytest.approx(1.0, abs=1e-12)
+
+    # The same answer the exact solve gives, and the same one the table gives.
+    coating = taffeta.Coating(stack, materials)
+    sample = coating.sample(1.0, DESIGN_NM, AIR, GLASS, True)
+    assert float(reflectance[0]) == pytest.approx(sample.r, abs=1e-12)
+    assert float(transmittance[0]) == pytest.approx(sample.t, abs=1e-12)
+    table = (
+        taffeta.CoatingLut.builder(stack, materials, air(), glass())
+        .wavelength_range_nm(500.0, 600.0, 5.0)
+        .angle_intervals(8)
+        .target_error(1e-6)
+        .build()
+    )
+    rs, rp, _, _ = table.response(np.array([1.0]), np.array([DESIGN_NM]))
+    assert float(reflectance[0]) == pytest.approx(0.5 * (float(rs[0]) + float(rp[0])), abs=1e-4)
+
+
+def test_the_reflectance_broadcasts_like_the_table_does() -> None:
+    """A scalar spreads over an array, two arrays must agree, and pairs may be one."""
+    materials = registry(mgf2(), glass(), air())
+    stack = taffeta.LayerStack.quarter_wave_ar(DESIGN_NM, mgf2())
+    cosines = np.linspace(0.1, 1.0, 9)
+    wavelengths = np.linspace(500.0, 600.0, 9)
+
+    pairs = stack.reflectance_at(cosines, wavelengths, materials, AIR, GLASS)
+    assert pairs.shape == (9,)
+    spread_cosines = stack.reflectance_at(cosines, DESIGN_NM, materials, AIR, GLASS)
+    assert spread_cosines.shape == (9,)
+    spread_wavelengths = stack.reflectance_at(1.0, wavelengths, materials, AIR, GLASS)
+    assert spread_wavelengths.shape == (9,)
+    # A one-value array broadcasts as well as a scalar does.
+    singleton = stack.reflectance_at(np.array([1.0]), wavelengths, materials, AIR, GLASS)
+    assert np.array_equal(singleton, spread_wavelengths)
+
+    # Off normal the s and p channels split, so grazing reflects most of the light
+    # and the normal-incidence minimum is the design point.
+    grazing = float(stack.reflectance_at(0.02, DESIGN_NM, materials, AIR, GLASS)[0])
+    assert grazing > 0.8
+    assert float(pairs[0]) > float(pairs[-1]), "grazing reflects more than normal"
+    # R + T is one everywhere the stack is lossless.
+    transmittance = stack.transmittance_at(cosines, wavelengths, materials, AIR, GLASS)
+    assert np.allclose(pairs + transmittance, 1.0, atol=1e-12)
+
+    with pytest.raises(taffeta.CoatingError):
+        stack.reflectance_at(cosines, wavelengths[:8], materials, AIR, GLASS)
+    with pytest.raises(taffeta.CoatingError):
+        stack.reflectance_at(np.array([]), DESIGN_NM, materials, AIR, GLASS)
+
+
+def test_a_stack_whose_film_is_missing_has_no_reflectance() -> None:
+    """The solve needs the films' materials, and says so when they are absent."""
+    without_mgf2 = registry(glass(), air())
+    stack = taffeta.LayerStack.quarter_wave_ar(DESIGN_NM, mgf2())
+    with pytest.raises(taffeta.CoatingError):
+        stack.reflectance_at(1.0, DESIGN_NM, without_mgf2, AIR, GLASS)
+    with pytest.raises(taffeta.CoatingError):
+        stack.transmittance_at(1.0, DESIGN_NM, without_mgf2, AIR, GLASS)

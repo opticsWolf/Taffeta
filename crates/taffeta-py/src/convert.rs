@@ -16,6 +16,7 @@ use numpy::{
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use taffeta::core::Ray;
+use taffeta::core::nalgebra::Complex;
 use taffeta::core::types::Vec3;
 
 /// A 1-D float array as a NumPy `float64` array.
@@ -51,6 +52,111 @@ pub fn array2(py: Python<'_>, rows: &[Vec<f64>], columns: usize) -> PyResult<Py<
     let array = Array2::from_shape_vec((rows.len(), columns), flat)
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok(array.into_pyarray(py).unbind())
+}
+
+/// A `rows × columns` `float64` array from row-major values.
+///
+/// # Errors
+/// [`PyValueError`] when `values` is not exactly `rows * columns` long.
+pub fn array2_flat(
+    py: Python<'_>,
+    values: Vec<f64>,
+    rows: usize,
+    columns: usize,
+    what: &str,
+) -> PyResult<Py<PyArray2<f64>>> {
+    if values.len() != rows * columns {
+        return Err(PyValueError::new_err(format!(
+            "{what} holds {} values against a {rows}×{columns} grid",
+            values.len()
+        )));
+    }
+    let array = Array2::from_shape_vec((rows, columns), values)
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(array.into_pyarray(py).unbind())
+}
+
+/// A square complex `float64` array from row-major values.
+///
+/// # Errors
+/// [`PyValueError`] when `values` is not exactly `side²` long.
+pub fn complex2(
+    py: Python<'_>,
+    values: Vec<Complex<f64>>,
+    side: usize,
+    what: &str,
+) -> PyResult<Py<PyArray2<Complex<f64>>>> {
+    if values.len() != side * side {
+        return Err(PyValueError::new_err(format!(
+            "{what} holds {} values against a {side}×{side} grid",
+            values.len()
+        )));
+    }
+    let array = Array2::from_shape_vec((side, side), values)
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(array.into_pyarray(py).unbind())
+}
+
+/// One argument that a caller may pass as a scalar or as a 1-D float array.
+///
+/// The vectorised doors (`LayerStack.reflectance_at` and friends) take either,
+/// which is what `CoatingLut.response` means by "broadcast": a scalar spreads
+/// over the other argument, and two arrays must agree in length.
+#[derive(FromPyObject)]
+pub enum ScalarOrArray<'py> {
+    /// A plain number.
+    Scalar(f64),
+    /// A 1-D `float64` array.
+    Array(PyReadonlyArray1<'py, f64>),
+}
+
+impl ScalarOrArray<'_> {
+    /// The numbers this argument carries, owned, ready to cross into a
+    /// `Python::detach` region.
+    ///
+    /// # Errors
+    /// [`PyValueError`] for an array that is not C-contiguous.
+    pub fn values(&self, what: &str) -> PyResult<Vec<f64>> {
+        match self {
+            Self::Scalar(value) => Ok(vec![*value]),
+            Self::Array(array) => rows1(array, what),
+        }
+    }
+}
+
+/// Two numeric arguments spread to one length, numpy-style.
+///
+/// `(3,)` against a scalar gives three of the scalar; `(3,)` against `(1,)`
+/// spreads the singleton; two arrays of the same length pass through. Anything
+/// else — including an empty array — is refused, because it has no answer.
+///
+/// # Errors
+/// [`PyValueError`] when the two cannot be broadcast, naming both lengths.
+pub fn broadcast(
+    first: Vec<f64>,
+    second: Vec<f64>,
+    first_what: &str,
+    second_what: &str,
+) -> PyResult<(Vec<f64>, Vec<f64>)> {
+    let (a, b) = (first.len(), second.len());
+    if a == 0 || b == 0 {
+        return Err(PyValueError::new_err(format!(
+            "{first_what} and {second_what} must not be empty ({a} and {b} values)"
+        )));
+    }
+    if a == b {
+        return Ok((first, second));
+    }
+    if a == 1 {
+        return Ok((vec![first[0]; b], second));
+    }
+    if b == 1 {
+        return Ok((first, vec![second[0]; a]));
+    }
+    Err(PyValueError::new_err(format!(
+        "{first_what} ({a} values) and {second_what} ({b} values) do not broadcast: \
+         one must be a scalar, a single value or as long as the other"
+    )))
 }
 
 /// The numbers of a 2-D array, borrowed, checked to have `columns` columns.

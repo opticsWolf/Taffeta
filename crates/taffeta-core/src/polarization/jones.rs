@@ -615,34 +615,83 @@ impl JonesMatrix {
     /// asking for them here would be two basis rebuilds per hit for nothing.
     #[must_use]
     pub fn prt_matrix_with(&self, s_hat: &Vec3, p_in: &Vec3, p_out: &Vec3) -> Matrix3<Index> {
-        let (m_ss, m_sp, m_ps, m_pp) = (
-            outer(s_hat, s_hat),
-            outer(s_hat, p_in),
-            outer(p_out, s_hat),
-            outer(p_out, p_in),
-        );
+        // The four outer products are formed entry by entry rather than into
+        // four 3×3 buffers of their own: the sum below is the only thing they
+        // are for, and the arithmetic is the same expression in the same order,
+        // so the result is bit for bit what the buffers produced. The two extra
+        // products are what the off-diagonal entries of a diagonal operator cost
+        // here — see [`Self::prt_diagonal_with`] for the door that skips them.
         let mut p = Matrix3::zeros();
         for i in 0..3 {
             for j in 0..3 {
-                p[(i, j)] = self.a * m_ss[(i, j)]
-                    + self.b * m_sp[(i, j)]
-                    + self.c * m_ps[(i, j)]
-                    + self.d * m_pp[(i, j)];
+                p[(i, j)] = self.a * (s_hat[i] * s_hat[j])
+                    + self.b * (s_hat[i] * p_in[j])
+                    + self.c * (p_out[i] * s_hat[j])
+                    + self.d * (p_out[i] * p_in[j]);
             }
         }
         p
     }
-}
 
-/// `a ⊗ b = a·bᵀ`, the 3×3 outer product of two real vectors.
-fn outer(a: &Vec3, b: &Vec3) -> Matrix3<f64> {
-    let mut m = Matrix3::zeros();
-    for i in 0..3 {
-        for j in 0..3 {
-            m[(i, j)] = a[i] * b[j];
-        }
+    /// [`Self::prt_diagonal_with`] applied to a field, as the matrix itself would
+    /// apply it: `(P·E)` without ever forming `P`.
+    ///
+    /// `P = a·ŝ⊗ŝ + b·ŝ⊗p̂_in + c·p̂_out⊗ŝ + d·p̂_out⊗p̂_in` acts on a field `E`
+    /// transverse to `k_in` as
+    ///
+    /// ```text
+    /// P·E = ŝ·(a(ŝ·E) + b(p̂_in·E)) + p̂_out·(c(ŝ·E) + d(p̂_in·E))
+    /// ```
+    ///
+    /// which is two projections of `E` onto real axes and four complex scalings —
+    /// a fraction of the 3×3 product's arithmetic, and no 3×3 to store.
+    ///
+    /// It is **not** bit for bit `P·E` with `P` from [`Self::prt_matrix_with`]:
+    /// the matrix route multiplies out `ŝ⊗ŝ` entry by entry and the sum then
+    /// projects the field onto it, so the two group the same terms differently.
+    /// The results agree to round-off (1e-16 relative), which is what a tracer
+    /// that is not pinning bits wants.
+    #[must_use]
+    pub fn apply_prt_with(
+        &self,
+        s_hat: &Vec3,
+        p_in: &Vec3,
+        p_out: &Vec3,
+        e: &ComplexField,
+    ) -> ComplexField {
+        let x = project_axis(s_hat, e);
+        let y = project_axis(p_in, e);
+        scale_axis(s_hat, self.a * x + self.b * y) + scale_axis(p_out, self.c * x + self.d * y)
     }
-    m
+
+    /// [`Self::prt_matrix_with`] for a **diagonal** operator, whose `ŝ → p̂` and
+    /// `p̂ → ŝ` entries are zero: `P = a·ŝ⊗ŝ + d·p̂_out⊗p̂_in`.
+    ///
+    /// [`Self::from_amplitudes`] — the operator of every diagonal hit, and of
+    /// every coating an isotropic stack answers with — is exactly that case, so
+    /// the two off-diagonal terms are known zeros: `b·x = ±0` and `c·x = ±0`,
+    /// which an addition cannot see except in the *sign* of a zero. A caller that
+    /// has nowhere for that sign to matter (a matrix entry that is itself exactly
+    /// zero) therefore skips two of the four products per entry, about a third of
+    /// the arithmetic. A caller whose bits are pinned uses
+    /// [`Self::prt_matrix_with`], which keeps the zeros.
+    ///
+    /// The two terms are skipped only when `b` and `c` really are zero; on any
+    /// other operator this is the wrong matrix.
+    #[must_use]
+    pub fn prt_diagonal_with(&self, s_hat: &Vec3, p_in: &Vec3, p_out: &Vec3) -> Matrix3<Index> {
+        debug_assert!(
+            self.b.re == 0.0 && self.b.im == 0.0 && self.c.re == 0.0 && self.c.im == 0.0,
+            "prt_diagonal_with on an operator with off-diagonal entries"
+        );
+        let mut p = Matrix3::zeros();
+        for i in 0..3 {
+            for j in 0..3 {
+                p[(i, j)] = self.a * (s_hat[i] * s_hat[j]) + self.d * (p_out[i] * p_in[j]);
+            }
+        }
+        p
+    }
 }
 
 /// The two cosines of a coating hit, `(cosθ₁, cosθ₂)`, when the exit has a
@@ -685,6 +734,16 @@ pub fn rotation(theta: f64) -> JonesMatrix {
 
 /// A complex 3-vector, the type [`JonesMatrix::prt_matrix`] acts on.
 pub type ComplexField = Vector3<Index>;
+
+/// `v·E` for a real axis `v` and a complex field `E`.
+fn project_axis(v: &Vec3, e: &ComplexField) -> Index {
+    v[0] * e[0] + v[1] * e[1] + v[2] * e[2]
+}
+
+/// `v` scaled by the complex `z`.
+fn scale_axis(v: &Vec3, z: Index) -> ComplexField {
+    ComplexField::new(v[0] * z, v[1] * z, v[2] * z)
+}
 
 #[cfg(test)]
 mod tests {

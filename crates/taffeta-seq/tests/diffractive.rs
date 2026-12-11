@@ -205,6 +205,51 @@ fn the_grating_equation_bends_each_order_by_the_right_angle() {
 }
 
 #[test]
+fn a_skew_ray_on_a_grating_keeps_its_power_in_both_polarization_states() {
+    // A grating along x met by a ray tilted in y: the order turns out of the
+    // plane of incidence (conical diffraction), so the hit's own ŝ is not
+    // transverse to it. The efficiency has no polarization model, so both states
+    // must carry exactly the scalar throughput through the next surface, which
+    // projects the field onto its own transverse pair.
+    let grating = Arc::new(LinearGrating::along_x(2.0e-3));
+    let efficiency = Arc::new(TableEfficiency { orders: vec![(0, 0.3), (1, 0.7)] });
+    let mut system = SequentialSystem::vacuum();
+    let surface = Surface::new(
+        Arc::new(Conic::plane()),
+        Arc::new(Diffractive {
+            phase: grating,
+            side: Side::Transmit,
+            design_order: 1,
+            orders: vec![0, 1],
+            efficiency: Some(efficiency),
+            guided_order0: false,
+        }),
+    )
+    .with_aperture(Aperture::circular(10.0));
+    system.push(SeqSurface::new(surface, Arc::new(Vacuum), 10.0));
+    system.push(SeqSurface::new(
+        Surface::new(Arc::new(Conic::plane()), Arc::new(taffeta_core::interaction::PassThrough)),
+        Arc::new(Vacuum),
+        0.0,
+    ));
+    let resolved = system.resolve().expect("resolves");
+    let direction = Vec3::new(0.0, 0.3, (1.0_f64 - 0.09).sqrt());
+    let ray = Ray::new(Vec3::new(0.0, -1.5, -5.0), direction, 550.0, 1.0).expect("the ray");
+    let scalar = trace::trace(&resolved, &ray).expect("the trace runs");
+    let bent = scalar.record(0).expect("the grating hit").direction;
+    assert!(bent.x.abs() > 0.1 && bent.y.abs() > 0.1, "the order must leave the plane of incidence: {bent:?}");
+    for state in taffeta_core::polarization::JonesVector::orthogonal_pair() {
+        let polarized = taffeta_seq::polarized::trace_polarized(&resolved, &ray, &state).expect("the trace runs");
+        common::assert_close(
+            polarized.power() / polarized.power_in(),
+            scalar.throughput,
+            1e-12,
+            "the polarized power against the scalar throughput",
+        );
+    }
+}
+
+#[test]
 fn an_efficiency_table_splits_power_and_the_trace_follows_the_design_order() {
     let grating = Arc::new(LinearGrating::along_x(2.0e-3));
     let efficiency = Arc::new(TableEfficiency { orders: vec![(0, 0.3), (1, 0.7)] });

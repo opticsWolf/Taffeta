@@ -43,13 +43,40 @@
 
 use taffeta_core::types::Vec2;
 
-use crate::aiming::{AimingMode, Launcher};
+use crate::aiming::{AimingMode, FieldLauncher, Launcher};
 use crate::error::{Result, SeqError};
 use crate::field::{Field, Pupil};
 use crate::system::Conjugate;
-use crate::trace::BlockReason;
+use crate::trace::{BlockReason, SurfaceRecord, TraceBuffers};
 
 use super::sampling::{FanAxis, PupilPattern};
+
+/// Fewest pupil rays worth a thread pool.
+///
+/// Below this a bundle is traced on one thread: a fan, a cross or a few rings,
+/// where the pool's fork and join cost more than the rays it would spread out.
+///
+/// Measured on the Cooke triplet at 1.1 µs/ray, one thread against eight
+/// (`the_parallel_threshold_of_an_opd_bundle`, `tests/analysis_speed.rs`): the
+/// parallel column is ahead from **33 rays** already — 1.3× there, 2.5× at 61,
+/// 2.8–3.1× at 127 — so the crossover is below the smallest bundle that test
+/// builds. The threshold is set two rails above it anyway, at a bundle that
+/// costs 70 µs serially: a host with a quarter of this one's cores, or a pool
+/// still cold, does not clear 33 rays' worth of fork and join, and a parallel
+/// trace wakes every worker, which the next serial stage pays for (measured:
+/// the 37-term fit read 0.46–0.54 ms right after a parallel 721-ray trace
+/// against 0.33–0.36 ms after a serial one, before it was cached).
+pub(crate) const PARALLEL_RAYS: usize = 64;
+
+/// Whether a bundle of `rays` rays is traced in parallel.
+///
+/// The parallel path computes **the same ray for the same sample** — one sample
+/// per iteration, collected in pattern order — so every sample, and the RMS over
+/// the samples, is bit-identical to the serial path's.
+#[must_use]
+pub(crate) fn would_trace_in_parallel(rays: usize) -> bool {
+    rays >= PARALLEL_RAYS && rayon::current_num_threads() > 1
+}
 
 /// One sampled pupil ray and its OPD.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,6 +135,14 @@ impl Wavefront {
 
     /// Computes the wavefront with a prepared launcher.
     ///
+    /// The samples are independent, so a large bundle is traced across the
+    /// thread pool (64 rays and up, a threshold measured by
+    /// `analysis_speed.rs`) and collected in pattern order; a small
+    /// one — a fan, a cross, a few rings — stays on one thread, where the pool's
+    /// fork and join would cost more than the rays. Each sample is the same ray
+    /// either way, and the RMS is a serial sum over the samples in pattern
+    /// order, so the result does not depend on the number of threads.
+    ///
     /// # Errors
     /// See [`Wavefront::compute`].
     pub fn compute_with(
@@ -116,10 +151,7 @@ impl Wavefront {
         pattern: PupilPattern,
     ) -> Result<Self> {
         let reference = Reference::build(launcher, field)?;
-        let mut samples = Vec::with_capacity(pattern.count());
-        for pupil in pattern.points() {
-            samples.push(reference.sample(launcher, field, pupil)?);
-        }
+        let samples = reference.samples(launcher, field, pattern)?;
         let values: Vec<f64> = samples.iter().filter_map(|s| s.opd_waves).collect();
         let rms_waves = rms_about_mean(&values);
         let peak_to_valley_waves = match (
@@ -177,9 +209,11 @@ impl OpdFan {
         samples: usize,
     ) -> Result<Self> {
         let reference = Reference::build(launcher, field)?;
+        let launches = launcher.for_field(field)?;
+        let mut buffers = TraceBuffers::with_capacity(reference.acting);
         let mut points = Vec::with_capacity(samples);
         for pupil in PupilPattern::fan_points(axis, samples) {
-            let sample = reference.sample(launcher, field, pupil)?;
+            let sample = reference.sample(&launches, &mut buffers, pupil)?;
             if let Some(waves) = sample.opd_waves {
                 let abscissa = match axis {
                     FanAxis::Tangential => pupil.py,
@@ -224,6 +258,11 @@ struct Reference {
     wavelength_mm: f64,
     /// The trace's per-surface indices, evaluated once for the whole bundle.
     indices: crate::trace::Indices,
+    /// Index of the image surface in the stack, from the system: hoisted so the
+    /// per-sample lookup does not rescan the rows.
+    image_index: Option<usize>,
+    /// Number of rows the trace must reach for the ray to count as complete.
+    acting: usize,
 }
 
 impl Reference {
@@ -274,13 +313,49 @@ impl Reference {
             infinite: matches!(launcher.system().conjugate(), Conjugate::Infinite),
             wavelength_mm: launcher.wavelength_nm() * 1e-6,
             indices,
+            image_index: launcher.system().image_index(),
+            acting: launcher.system().len(),
         })
     }
 
-    fn sample(&self, launcher: &Launcher<'_>, field: Field, pupil: Pupil) -> Result<PupilSample> {
-        let aim = launcher.aim(field, pupil)?;
-        let result = crate::trace::trace_with(launcher.system(), &aim.ray, &self.indices)?;
-        let Some(record) = result.record_at_image(launcher.system()) else {
+    /// The samples of a whole pattern: across the thread pool for a large
+    /// bundle, on this thread for a small one, in pattern order either way.
+    fn samples(
+        &self,
+        launcher: &Launcher<'_>,
+        field: Field,
+        pattern: PupilPattern,
+    ) -> Result<Vec<PupilSample>> {
+        let launches = launcher.for_field(field)?;
+        let points = pattern.points();
+        if would_trace_in_parallel(points.len()) {
+            use rayon::prelude::*;
+            points
+                .par_iter()
+                .map_init(
+                    || TraceBuffers::with_capacity(self.acting),
+                    |buffers, pupil| self.sample(&launches, buffers, *pupil),
+                )
+                .collect()
+        } else {
+            let mut buffers = TraceBuffers::with_capacity(self.acting);
+            points.iter().map(|pupil| self.sample(&launches, &mut buffers, *pupil)).collect()
+        }
+    }
+
+    fn sample(
+        &self,
+        launches: &FieldLauncher<'_, '_>,
+        buffers: &mut TraceBuffers,
+        pupil: Pupil,
+    ) -> Result<PupilSample> {
+        let system = launches.launcher().system();
+        let aim = launches.aim(pupil)?;
+        // The image surface's record alone: an OPD sample needs where the ray
+        // landed and how much optical path it took, and nothing about the six
+        // surfaces in between.
+        let result = buffers.trace_to_image(system, &aim.ray, &self.indices)?;
+        let Some(record) = self.image_record(buffers) else {
             return Ok(PupilSample {
                 pupil,
                 image_point: None,
@@ -292,7 +367,7 @@ impl Reference {
         };
         let blocked = result.blocked;
         let image_point = Vec2::new(record.local.x, record.local.y);
-        if blocked.is_some() || result.records.len() != launcher.system().len() {
+        if blocked.is_some() || result.reached != self.acting {
             return Ok(PupilSample {
                 pupil,
                 image_point: Some(image_point),
@@ -360,6 +435,12 @@ impl Reference {
             opd_waves: Some(opd_mm / self.wavelength_mm),
             blocked,
         })
+    }
+
+    /// The image record in `buffers`, if the lean trace kept one.
+    fn image_record<'b>(&self, buffers: &'b TraceBuffers) -> Option<&'b SurfaceRecord> {
+        let image = self.image_index?;
+        buffers.records().iter().find(|record| record.index == image)
     }
 }
 

@@ -942,17 +942,24 @@ impl Handed<'_> {
     fn of(&self, branch: &Branch) -> ChildState {
         let direction = self.frame.to_global_direction(branch.direction);
         let amplitudes = branch_amplitudes(self.ctx, branch, self.kind);
+        // A diffraction order that leaves the hit's plane of incidence is written
+        // in the plane it turns in, or its field would not be transverse; see
+        // `turning_pair`.
+        let pair_in = taffeta_core::polarization::turning_pair(self.pair_in, &direction);
+        let pair_in = &pair_in;
         // The pair the hit leaves by — the branch's own `p̂_out` — is what both
         // the operator and the carried frame need, so it is computed once.
-        let p_leave = taffeta_core::polarization::p_out(&self.pair_in.0, &direction, amplitudes.side);
-        let matrix = amplitudes.prt_with(self.pair_in, &p_leave);
+        let p_leave = taffeta_core::polarization::p_out_of_unit(&pair_in.0, &direction, amplitudes.side);
+        // The branch's operator is diagonal, so the two thirds of the 3×3 build
+        // that its zero channels would cost are left out.
+        let matrix = amplitudes.prt_diagonal_with(pair_in, &p_leave);
         // The readout pair follows the light through this hit rather than being
         // rebuilt from the surface's names: the first hit's pair, transported by
         // each hit's change of basis, is the pair its unfolded twin would carry.
         let mut beam = self
             .beam
             .unwrap_or_else(|| BeamFrame::new(self.pair_in.0, self.pair_in.1));
-        beam.carry_through(self.pair_in, &p_leave);
+        beam.carry_through(pair_in, &p_leave);
         ChildState {
             field: matrix * *self.incident,
             matrix,
@@ -1144,7 +1151,7 @@ impl Tracer<'_> {
             out.max_depth = out.max_depth.max(item.depth + 1);
 
             // The field every branch would carry, and the pair it is written in.
-            let basis_in = taffeta_core::polarization::sp_basis(&item.ray.direction, &hit.global.normal);
+            let basis_in = taffeta_core::polarization::sp_basis_of_unit(&item.ray.direction, &hit.global.normal);
             if input_basis.is_none() {
                 input_basis = Some(basis_in);
             }

@@ -12,21 +12,29 @@
 
 use std::sync::Arc;
 
-use numpy::{PyArray2, PyReadonlyArray2};
+use numpy::{IntoPyArray, PyArray2, PyReadonlyArray2};
 use pyo3::prelude::*;
 use taffeta::core::coating::IdealCoating;
+use taffeta::core::fresnel::Index;
 use taffeta::core::geometry::Conic;
-use taffeta::core::interaction::Absorbing;
+use taffeta::core::interaction::{Absorbing, BranchKind};
 use taffeta::core::material::Constant;
+use taffeta::core::nalgebra::Complex;
+use taffeta::core::polarization::{JonesVector, Stokes};
+use taffeta::core::snell::Side;
 use taffeta::core::{Aperture as CoreAperture, Frame, Surface, Vec3};
 use taffeta::waveguide::eyebox::Eyebox as SeqEyebox;
+use taffeta::waveguide::path::{PathRecord as SeqPathRecord, PathStep as SeqPathStep};
 use taffeta::waveguide::plate::{
     Cascade as SeqCascade, CascadeBuilder as SeqCascadeBuilder, Edge as SeqEdge, EdgeWalls,
     Face as SeqFace, MirrorSpec as SeqMirror, Plate as SeqPlate, SlabBuilder as SeqSlabBuilder,
+    WallBehaviour as SeqWallBehaviour,
 };
 use taffeta::waveguide::scene::{Scene, SceneSurface};
 use taffeta::waveguide::source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
-use taffeta::waveguide::trace::{TraceConfig, TraceMode, TraceResult, Tracer as SeqTracer};
+use taffeta::waveguide::trace::{
+    PolarizedTraceResult, TraceConfig, TraceMode, TraceResult, Tracer as SeqTracer,
+};
 use taffeta::waveguide::{GratingSpec as SeqGratingSpec, SubBin};
 
 use crate::coatings::Coat;
@@ -199,6 +207,60 @@ impl Grating {
     }
 }
 
+/// What an edge face of a slab does with the light that reaches it.
+#[pyclass(module = "taffeta", name = "WallBehaviour", frozen)]
+#[derive(Clone)]
+pub struct Wall {
+    /// The engine's behaviour.
+    inner: SeqWallBehaviour,
+}
+
+impl Wall {
+    /// The engine's behaviour.
+    pub fn inner(&self) -> SeqWallBehaviour {
+        self.inner.clone()
+    }
+}
+
+#[pymethods]
+impl Wall {
+    /// Blackened: the ray stops at the wall and its energy is booked as edge
+    /// loss. This is a plate's default rim.
+    #[staticmethod]
+    fn absorbing() -> Self {
+        Self { inner: SeqWallBehaviour::Absorbing }
+    }
+
+    /// Polished: a plain refractive face, so a ray below the critical angle
+    /// refracts out of the plate and one above it reflects by total internal
+    /// reflection and keeps going.
+    #[staticmethod]
+    fn polished() -> Self {
+        Self { inner: SeqWallBehaviour::Polished }
+    }
+
+    /// Coated: the split between reflection and transmission is the coating's,
+    /// and the light it reflects stays in the plate.
+    #[staticmethod]
+    fn coated(coating: &Coat) -> Self {
+        Self { inner: SeqWallBehaviour::Coated(coating.engine()) }
+    }
+
+    /// `"absorbing"`, `"polished"` or `"coated"`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            SeqWallBehaviour::Absorbing => "absorbing",
+            SeqWallBehaviour::Polished => "polished",
+            SeqWallBehaviour::Coated(_) => "coated",
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<WallBehaviour {}>", self.kind())
+    }
+}
+
 /// What the four edge walls of a plate do with the light that reaches them.
 #[pyclass(module = "taffeta", name = "EdgeWalls", frozen)]
 #[derive(Clone)]
@@ -225,6 +287,65 @@ impl Walls {
     #[staticmethod]
     fn polished() -> Self {
         Self { inner: EdgeWalls::polished() }
+    }
+
+    /// All four walls carrying the same coating.
+    #[staticmethod]
+    fn coated(coating: &Coat) -> Self {
+        Self { inner: EdgeWalls::coated(coating.engine()) }
+    }
+
+    /// The same walls with `edge`'s behaviour replaced, and the others kept.
+    ///
+    /// This is the per-edge rim: `EdgeWalls.polished().edge(Edge.minus_x(),
+    /// WallBehaviour.absorbing())` polishes three edges and blackens one.
+    fn edge(&self, edge: &Edge, behaviour: &Wall) -> Self {
+        Self { inner: self.inner.clone().edge(edge.inner, behaviour.inner()) }
+    }
+
+    /// What one edge does: `"absorbing"`, `"polished"` or `"coated"`.
+    fn behaviour(&self, edge: &Edge) -> &'static str {
+        match self.inner.behaviour(edge.inner) {
+            SeqWallBehaviour::Absorbing => "absorbing",
+            SeqWallBehaviour::Polished => "polished",
+            SeqWallBehaviour::Coated(_) => "coated",
+        }
+    }
+
+    /// Whether the slab outline is open, i.e. there are no edge surfaces.
+    #[getter]
+    fn is_open(&self) -> bool {
+        self.inner.is_open()
+    }
+
+    fn __repr__(&self) -> String {
+        let edges = [
+            SeqEdge::MinusX.label(),
+            SeqEdge::PlusX.label(),
+            SeqEdge::MinusY.label(),
+            SeqEdge::PlusY.label(),
+        ];
+        let behaviours: Vec<&'static str> = [SeqEdge::MinusX, SeqEdge::PlusX, SeqEdge::MinusY, SeqEdge::PlusY]
+            .into_iter()
+            .map(|edge| match self.inner.behaviour(edge) {
+                SeqWallBehaviour::Absorbing => "absorbing",
+                SeqWallBehaviour::Polished => "polished",
+                SeqWallBehaviour::Coated(_) => "coated",
+            })
+            .collect();
+        let listed: Vec<String> = edges
+            .iter()
+            .zip(&behaviours)
+            .map(|(edge, behaviour)| format!("{edge}={behaviour}"))
+            .collect();
+        format!(
+            "<EdgeWalls {}{}>",
+            if self.inner.is_open() { "open" } else { "closed" },
+            listed
+                .iter()
+                .map(|entry| format!(" {entry}"))
+                .collect::<String>()
+        )
     }
 }
 
@@ -1192,6 +1313,24 @@ impl Batch {
         array1_i64(py, self.results.iter().map(|result| i64::from(result.max_depth)).collect())
     }
 
+    /// Every recorded path, in trace order, each tagged with its input ray.
+    ///
+    /// Recording is opt-in: `TraceConfig.deterministic().recording(count)` keeps
+    /// the paths that led to the first `count` detector hits of each ray, and
+    /// with the default 0 this list is empty. Each entry is a
+    /// [`PathRecord`], whose `surface_ids`, `kinds` and `energies` are the
+    /// `(surface, interaction kind, energy)` list along that branch.
+    #[getter]
+    fn paths(&self) -> Vec<Record> {
+        self.results
+            .iter()
+            .enumerate()
+            .flat_map(|(ray, result)| {
+                result.paths.iter().map(move |path| Record::new(path, ray))
+            })
+            .collect()
+    }
+
     /// Whether every ray's ledger closes within `tolerance`.
     fn closes(&self, tolerance: f64) -> bool {
         self.results.iter().all(|result| result.closes(tolerance))
@@ -1209,6 +1348,382 @@ impl Batch {
 
     fn __len__(&self) -> usize {
         self.results.len()
+    }
+}
+
+/// One interaction of a recorded path: where, how, and how much energy left it.
+#[pyclass(module = "taffeta", name = "PathStep", frozen)]
+#[derive(Clone)]
+pub struct Step {
+    /// Surface index in the scene.
+    surface: usize,
+    /// How the ray left the surface.
+    kind: &'static str,
+    /// The diffraction order, when the step was one.
+    order: Option<i32>,
+    /// `"transmit"` or `"reflect"`, when the step was a diffraction order.
+    side: Option<&'static str>,
+    /// Energy carried by the outgoing ray; `|E|²` in a polarized trace.
+    energy: f64,
+    /// The global hit point in mm.
+    point: [f64; 3],
+    /// The field the branch carried after this step, `(x, y, z)` complex, or
+    /// `None` in a scalar trace.
+    field: Option<[Complex<f64>; 3]>,
+}
+
+/// The branch kind of a step, as a name.
+fn kind_name(kind: BranchKind) -> &'static str {
+    match kind {
+        BranchKind::Refracted => "refracted",
+        BranchKind::Reflected => "reflected",
+        BranchKind::TotalInternalReflection => "total_internal_reflection",
+        BranchKind::Diffracted { .. } => "diffracted",
+        BranchKind::Transmitted => "transmitted",
+    }
+}
+
+/// The side a diffracted order went to, as a name.
+fn side_name(side: Side) -> &'static str {
+    match side {
+        Side::Transmit => "transmit",
+        Side::Reflect => "reflect",
+    }
+}
+
+#[pymethods]
+impl Step {
+    /// Surface index in the scene.
+    #[getter]
+    fn surface(&self) -> usize {
+        self.surface
+    }
+
+    /// `"refracted"`, `"reflected"`, `"total_internal_reflection"`,
+    /// `"diffracted"` or `"transmitted"`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    /// The diffraction order, or `None` for anything else.
+    #[getter]
+    fn order(&self) -> Option<i32> {
+        self.order
+    }
+
+    /// `"transmit"` or `"reflect"` for an order, `None` for anything else.
+    #[getter]
+    fn side(&self) -> Option<&'static str> {
+        self.side
+    }
+
+    /// Energy carried by the outgoing ray.
+    #[getter]
+    fn energy(&self) -> f64 {
+        self.energy
+    }
+
+    /// The global hit point `(x, y, z)` in mm.
+    #[getter]
+    fn point(&self) -> (f64, f64, f64) {
+        (self.point[0], self.point[1], self.point[2])
+    }
+
+    /// The field the branch carried after this step, `(x, y, z)` complex, or
+    /// `None` in a scalar trace.
+    #[getter]
+    fn field(&self) -> Option<(Complex<f64>, Complex<f64>, Complex<f64>)> {
+        self.field.map(|field| (field[0], field[1], field[2]))
+    }
+
+    fn __repr__(&self) -> String {
+        match self.order {
+            Some(order) => format!(
+                "<PathStep surface {} {} {order:+} {:.6}>",
+                self.surface, self.kind, self.energy
+            ),
+            None => format!("<PathStep surface {} {} {:.6}>", self.surface, self.kind, self.energy),
+        }
+    }
+}
+
+/// The interactions one branch of a trace went through, in order.
+///
+/// This is the opt-in record `TraceConfig.recording(count)` turns on: it is off
+/// by default because it costs an allocation per branched ray. A record carries
+/// one [`Step`] per interaction, and the arrays here are that list, so
+/// `(surface, kind, energy)` along a path is
+/// `record.surface_ids`, `record.kinds`, `record.energies`.
+#[pyclass(module = "taffeta", name = "PathRecord")]
+#[derive(Clone)]
+pub struct Record {
+    /// The engine's record.
+    inner: SeqPathRecord,
+    /// The input ray this path belongs to.
+    ray: usize,
+}
+
+impl Record {
+    /// The engine's record wrapped for Python, tagged with its ray.
+    fn new(inner: &SeqPathRecord, ray: usize) -> Self {
+        Self { inner: inner.clone(), ray }
+    }
+
+    /// One step as a Python object.
+    fn step(step: &SeqPathStep) -> Step {
+        let (order, side) = match step.kind {
+            BranchKind::Diffracted { order, side } => (Some(order), Some(side_name(side))),
+            _ => (None, None),
+        };
+        Step {
+            surface: step.surface,
+            kind: kind_name(step.kind),
+            order,
+            side,
+            energy: step.energy,
+            point: [step.point.x, step.point.y, step.point.z],
+            field: step.field.map(|field| [field[0], field[1], field[2]]),
+        }
+    }
+}
+
+#[pymethods]
+impl Record {
+    /// The input ray this path belongs to.
+    #[getter]
+    fn ray(&self) -> usize {
+        self.ray
+    }
+
+    /// The steps, first interaction first.
+    #[getter]
+    fn steps(&self) -> Vec<Step> {
+        self.inner.steps.iter().map(Self::step).collect()
+    }
+
+    /// The surface of each step, in order, as an `int64` array.
+    #[getter]
+    fn surface_ids(&self, py: Python<'_>) -> Py<numpy::PyArray1<i64>> {
+        array1_i64(py, self.inner.steps.iter().map(|step| step.surface as i64).collect())
+    }
+
+    /// The branch kind of each step, in order, as names.
+    #[getter]
+    fn kinds(&self) -> Vec<&'static str> {
+        self.inner.steps.iter().map(|step| kind_name(step.kind)).collect()
+    }
+
+    /// The diffraction order of each step, `0` where the step was not one.
+    #[getter]
+    fn orders(&self, py: Python<'_>) -> Py<numpy::PyArray1<i64>> {
+        array1_i64(
+            py,
+            self.inner
+                .steps
+                .iter()
+                .map(|step| match step.kind {
+                    BranchKind::Diffracted { order, .. } => i64::from(order),
+                    _ => 0,
+                })
+                .collect(),
+        )
+    }
+
+    /// The outgoing energy of each step, in order.
+    #[getter]
+    fn energies(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.inner.steps.iter().map(|step| step.energy).collect())
+    }
+
+    /// The hit point of each step, `(n, 3)` in mm.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] when the rows disagree.
+    #[getter]
+    fn points(&self, py: Python<'_>) -> PyResult<Py<numpy::PyArray2<f64>>> {
+        let rows: Vec<Vec<f64>> = self
+            .inner
+            .steps
+            .iter()
+            .map(|step| vec![step.point.x, step.point.y, step.point.z])
+            .collect();
+        array2(py, &rows, 3)
+    }
+
+    /// Energy the branch carried after the last step.
+    fn final_energy(&self) -> f64 {
+        self.inner.final_energy()
+    }
+
+    /// Total-internal-reflection steps.
+    fn tir_count(&self) -> usize {
+        self.inner.tir_count()
+    }
+
+    /// Steps that recorded a field, which is how a polarized path says so.
+    fn polarized_steps(&self) -> usize {
+        self.inner.polarized_steps()
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<PathRecord ray {}, {} steps, final {:.6}>",
+            self.ray,
+            self.inner.len(),
+            self.inner.final_energy()
+        )
+    }
+}
+
+/// What one input ray became when its *field* was traced.
+///
+/// Every energy here is a field power `|E|²`, not a scalar branch weight: at a
+/// coated or bare interface `r_s` and `r_p` are two operators, so the two modes
+/// answer differently by design. `.ledger` is the same run read as the scalar
+/// ledger, so `delivered + absorbed + edge + cutoff + escaped == power` holds
+/// here too.
+#[pyclass(module = "taffeta", name = "PolarizedWaveguideBatch")]
+pub struct Polarized {
+    /// The engine's traces, in input order, reduced to their ledgers.
+    traces: Vec<TraceResult>,
+    /// `|E|²` of each ray's resolved state.
+    power: Vec<f64>,
+    /// Stokes `(S0, S1, S2, S3)` of each ray, `None` where it met nothing.
+    stokes: Vec<Option<[f64; 4]>>,
+    /// Chipman's diattenuation of each ray's accumulated matrix, NaN when unset.
+    diattenuation: Vec<f64>,
+    /// Chipman's retardance in radians, NaN when unset.
+    retardance: Vec<f64>,
+    /// The source rays, when the batch came from a source grid.
+    sources: Option<Vec<SourceRay>>,
+}
+
+impl Polarized {
+    /// The wrapper around a traced batch of fields.
+    fn new(traced: Vec<PolarizedTraceResult>, sources: Option<Vec<SourceRay>>) -> Self {
+        let mut batch = Self {
+            traces: Vec::with_capacity(traced.len()),
+            power: Vec::with_capacity(traced.len()),
+            stokes: Vec::with_capacity(traced.len()),
+            diattenuation: Vec::with_capacity(traced.len()),
+            retardance: Vec::with_capacity(traced.len()),
+            sources,
+        };
+        for result in traced {
+            batch.power.push(result.power());
+            batch
+                .stokes
+                .push(result.stokes().map(|stokes| [stokes.s0, stokes.s1, stokes.s2, stokes.s3]));
+            batch.diattenuation.push(result.diattenuation().unwrap_or(f64::NAN));
+            batch.retardance.push(result.retardance().unwrap_or(f64::NAN));
+            batch.traces.push(result.trace);
+        }
+        batch
+    }
+}
+
+#[pymethods]
+impl Polarized {
+    /// `|E|²` of each ray's resolved state, per ray.
+    #[getter]
+    fn power(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.power.clone())
+    }
+
+    /// `S₀` of each ray, `|E|²` in the carried basis; NaN where the ray met
+    /// nothing.
+    #[getter]
+    fn s0(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.stokes.iter().map(|s| s.map_or(f64::NAN, |s| s[0])).collect())
+    }
+
+    /// `S₁` of each ray: the linear difference along the basis axes.
+    #[getter]
+    fn s1(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.stokes.iter().map(|s| s.map_or(f64::NAN, |s| s[1])).collect())
+    }
+
+    /// `S₂` of each ray: the linear difference at 45°.
+    #[getter]
+    fn s2(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.stokes.iter().map(|s| s.map_or(f64::NAN, |s| s[2])).collect())
+    }
+
+    /// `S₃` of each ray: the circular difference.
+    #[getter]
+    fn s3(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.stokes.iter().map(|s| s.map_or(f64::NAN, |s| s[3])).collect())
+    }
+
+    /// The degree of polarization of each ray, in `[0, 1]`.
+    #[getter]
+    fn degree_of_polarization(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(
+            py,
+            self.stokes
+                .iter()
+                .map(|stokes| match stokes {
+                    Some([s0, s1, s2, s3]) if *s0 > f64::MIN_POSITIVE => {
+                        (s1 * s1 + s2 * s2 + s3 * s3).sqrt() / s0
+                    }
+                    _ => f64::NAN,
+                })
+                .collect(),
+        )
+    }
+
+    /// Chipman's diattenuation of each ray's accumulated matrix, NaN where
+    /// undefined.
+    #[getter]
+    fn diattenuation(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.diattenuation.clone())
+    }
+
+    /// Chipman's retardance in radians, NaN where undefined.
+    #[getter]
+    fn retardance(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.retardance.clone())
+    }
+
+    /// The same run as the scalar ledger: `input` is the `S₀` of each ray.
+    ///
+    /// It is a copy, taken when asked for, so a caller that only wants the
+    /// eye-side readouts never pays for it.
+    #[getter]
+    fn ledger(&self) -> Batch {
+        Batch { results: self.traces.clone(), sources: self.sources.clone() }
+    }
+
+    /// Whether every ray's ledger closes within `tolerance`.
+    fn closes(&self, tolerance: f64) -> bool {
+        self.traces.iter().all(|trace| trace.closes(tolerance))
+    }
+
+    /// The energy delivered over the whole batch.
+    fn total_delivered(&self) -> f64 {
+        self.traces.iter().map(|trace| trace.delivered).sum()
+    }
+
+    /// The energy that left the scene over the whole batch.
+    fn total_escaped(&self) -> f64 {
+        self.traces.iter().map(|trace| trace.escaped).sum()
+    }
+
+    fn __len__(&self) -> usize {
+        self.traces.len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<PolarizedWaveguideBatch {} rays, {:.6} delivered>",
+            self.traces.len(),
+            self.total_delivered()
+        )
     }
 }
 
@@ -1300,11 +1815,154 @@ impl Tracer {
         })??;
         Ok(Batch { results, sources: Some(rays) })
     }
+
+    /// Traces a batch polarized: every branch carries a complex field, and each
+    /// interface answers with `r_s` and `r_p` instead of one weight.
+    ///
+    /// `jones` is the incident `(s, p)` amplitude, linear in s by default. A
+    /// coating on a face (`SlabBuilder.coat_faces`) is what this mode is for: the
+    /// split at the face is then the stack's, not Fresnel's.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] from the engine, or
+    /// [`CoreError`][crate::error::CoreError] for a Jones vector whose components
+    /// are not finite.
+    #[pyo3(signature = (plate, origins, directions, wavelength_nm, energy = 1.0, jones = (1.0, 0.0)))]
+    #[allow(clippy::too_many_arguments)]
+    fn trace_polarized(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        origins: PyReadonlyArray2<'_, f64>,
+        directions: PyReadonlyArray2<'_, f64>,
+        wavelength_nm: f64,
+        energy: f64,
+        jones: (f64, f64),
+    ) -> PyResult<Polarized> {
+        let rays = crate::convert::rays(
+            borrowed_rows(&origins, 3, "origins")?,
+            borrowed_rows(&directions, 3, "directions")?,
+            wavelength_nm,
+            energy,
+        )?;
+        let state = jones_vector(jones)?;
+        let traced = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene)
+                    .trace_polarized(&rays, &state)
+                    .map_err(error::waveguide)
+            })
+        })?;
+        Ok(Polarized::new(traced?, None))
+    }
+
+    /// Traces every ray a source grid launches polarized, keeping its indices.
+    ///
+    /// This is the door an eyebox with a Stokes map is fed through: the batch
+    /// remembers which field and wavelength each ray came from.
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_polarized`].
+    #[pyo3(signature = (plate, source, jones = (1.0, 0.0)))]
+    fn trace_polarized_source(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        source: &Source,
+        jones: (f64, f64),
+    ) -> PyResult<Polarized> {
+        let rays = source.inner.rays().map_err(error::waveguide)?;
+        let to_trace: Vec<taffeta::core::Ray> = rays.iter().map(|ray| ray.ray).collect();
+        let state = jones_vector(jones)?;
+        let traced = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene)
+                    .trace_polarized(&to_trace, &state)
+                    .map_err(error::waveguide)
+            })
+        })?;
+        Ok(Polarized::new(traced?, Some(rays)))
+    }
+
+    /// Traces a pre-built batch of rays for the **two orthogonal states** an
+    /// unpolarized beam is decomposed into.
+    ///
+    /// The two runs are incoherent: their ledgers and their Stokes vectors add.
+    /// Nothing here averages them — that is the caller's, and
+    /// `0.5·(s + p)` is what the scalar trace returns at a bare interface.
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_polarized`].
+    fn trace_polarized_unpolarized(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        origins: PyReadonlyArray2<'_, f64>,
+        directions: PyReadonlyArray2<'_, f64>,
+        wavelength_nm: f64,
+    ) -> PyResult<(Polarized, Polarized)> {
+        let rays = crate::convert::rays(
+            borrowed_rows(&origins, 3, "origins")?,
+            borrowed_rows(&directions, 3, "directions")?,
+            wavelength_nm,
+            1.0,
+        )?;
+        let pair = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene).trace_polarized_unpolarized(&rays).map_err(error::waveguide)
+            })
+        })?;
+        let pair = pair?;
+        let (first, second): (Vec<PolarizedTraceResult>, Vec<PolarizedTraceResult>) = pair
+            .into_iter()
+            .map(|[s, p]| (s, p))
+            .collect::<(Vec<_>, Vec<_>)>();
+        Ok((Polarized::new(first, None), Polarized::new(second, None)))
+    }
+}
+
+/// The four channels of one accumulator map, `S0` through `S3`.
+type StokesMaps = (
+    Py<PyArray2<f64>>,
+    Py<PyArray2<f64>>,
+    Py<PyArray2<f64>>,
+    Py<PyArray2<f64>>,
+);
+
+/// One Stokes channel of an accumulator map, as a `bins_y × bins_x` array.
+///
+/// # Errors
+/// [`WaveguideError`][crate::error::WaveguideError] when the map's length is not
+/// the grid's.
+fn stokes_channel(
+    py: Python<'_>,
+    cells: &[Stokes],
+    bins_x: usize,
+    bins_y: usize,
+    pick: fn(&Stokes) -> f64,
+    what: &str,
+) -> PyResult<Py<PyArray2<f64>>> {
+    let values: Vec<f64> = cells.iter().map(pick).collect();
+    numpy::ndarray::Array2::from_shape_vec((bins_y, bins_x), values)
+        .map(|array| array.into_pyarray(py).unbind())
+        .map_err(|error| error::waveguide(format!("{what}: {error}")))
+}
+
+/// The `(s, p)` amplitudes Python passed, as the engine's Jones vector.
+///
+/// # Errors
+/// [`CoreError`][crate::error::CoreError] for a component that is not finite.
+fn jones_vector(jones: (f64, f64)) -> PyResult<JonesVector> {
+    if !jones.0.is_finite() || !jones.1.is_finite() {
+        return Err(error::argument(format!(
+            "the Jones amplitudes must be finite, got {jones:?}"
+        )));
+    }
+    Ok(JonesVector::from_sp(Index::new(jones.0, 0.0), Index::new(jones.1, 0.0)))
 }
 
 /// Runs `body` on the scene of a `Plate` or a `Cascade`.
-fn with_scene<T>(
-    plate: &Bound<'_, PyAny>,
+fn with_scene<T>(    plate: &Bound<'_, PyAny>,
     body: impl FnOnce(&Scene) -> T,
 ) -> PyResult<T> {
     if let Ok(plate) = plate.extract::<PyRef<'_, Plate>>() {
@@ -1415,6 +2073,34 @@ impl Eye {
         Ok(())
     }
 
+    /// Bins a batch traced polarized, so each cell also collects a Stokes vector.
+    ///
+    /// The accumulator must have been built with [`Eye::with_stokes`], which is
+    /// what makes [`Eye::stokes_map`] non-empty. Use the batch from
+    /// `Tracer.trace_polarized_source`; a scalar batch carries no field to bin and
+    /// is refused.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] when the batch carries no
+    /// source indices, or the arrays disagree in length.
+    fn accumulate_polarized(
+        &mut self,
+        plate: &Bound<'_, PyAny>,
+        batch: &Polarized,
+    ) -> PyResult<()> {
+        let Some(sources) = &batch.sources else {
+            return Err(error::argument(
+                "an eyebox bins a batch traced from a source grid; \
+                 use Tracer.trace_polarized_source",
+            ));
+        };
+        let result = with_scene(plate, |scene| {
+            self.inner.accumulate_batch(scene, sources, &batch.traces)
+        })?;
+        result.map_err(error::waveguide)?;
+        Ok(())
+    }
+
     /// The map of one field and wavelength, as `bins_y` rows of `bins_x` bins.
     ///
     /// # Errors
@@ -1454,6 +2140,63 @@ impl Eye {
     #[getter]
     fn outside(&self) -> f64 {
         self.inner.outside()
+    }
+
+    /// The Stokes maps of one field and wavelength, `S0` through `S3`.
+    ///
+    /// Each is a `bins_y × bins_x` array like [`Eye::map`], and `S0` is the
+    /// energy map cell for cell. `None` when the accumulator was built without
+    /// [`Eye::with_stokes`].
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for an index outside the
+    /// grid.
+    fn stokes_map(
+        &self,
+        py: Python<'_>,
+        field: usize,
+        wavelength: usize,
+    ) -> PyResult<Option<StokesMaps>> {
+        let Some(cells) = self.inner.stokes_map(field, wavelength).map_err(error::waveguide)? else {
+            return Ok(None);
+        };
+        let (bins_x, bins_y) = (self.inner.bins_x, self.inner.bins_y);
+        let channel = |pick: fn(&Stokes) -> f64, what: &str| {
+            stokes_channel(py, cells, bins_x, bins_y, pick, what)
+        };
+        Ok(Some((
+            channel(|cell| cell.s0, "the S₀ map")?,
+            channel(|cell| cell.s1, "the S₁ map")?,
+            channel(|cell| cell.s2, "the S₂ map")?,
+            channel(|cell| cell.s3, "the S₃ map")?,
+        )))
+    }
+
+    /// The Stokes vector of everything delivered to the eyebox for one field and
+    /// wavelength, summed over the cells: `(S0, S1, S2, S3)`, `S0` being the
+    /// energy inside the extent.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for an index outside the
+    /// grid.
+    fn stokes_total(
+        &self,
+        field: usize,
+        wavelength: usize,
+    ) -> PyResult<Option<(f64, f64, f64, f64)>> {
+        let total = self.inner.stokes_total(field, wavelength).map_err(error::waveguide)?;
+        Ok(total.map(|stokes| (stokes.s0, stokes.s1, stokes.s2, stokes.s3)))
+    }
+
+    /// The degree of polarization of everything delivered for one field and
+    /// wavelength, in `[0, 1]`; `None` without a Stokes map or with nothing
+    /// delivered.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for an index outside the
+    /// grid.
+    fn polarization_degree(&self, field: usize, wavelength: usize) -> PyResult<Option<f64>> {
+        self.inner.polarization_degree(field, wavelength).map_err(error::waveguide)
     }
 
     /// The efficiency of one field and wavelength.
@@ -1536,6 +2279,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Edge>()?;
     m.add_class::<Shaped>()?;
     m.add_class::<Grating>()?;
+    m.add_class::<Wall>()?;
     m.add_class::<Walls>()?;
     m.add_class::<Detector>()?;
     m.add_class::<Plate>()?;
@@ -1552,5 +2296,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RayBatch>()?;
     m.add_class::<Tracer>()?;
     m.add_class::<Eye>()?;
+    m.add_class::<Step>()?;
+    m.add_class::<Record>()?;
+    m.add_class::<Polarized>()?;
     Ok(())
 }

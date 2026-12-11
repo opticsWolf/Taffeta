@@ -363,18 +363,24 @@ impl<'a> Launcher<'a> {
     /// # Errors
     /// As [`Launcher::launch`].
     pub fn aim(&self, field: Field, pupil: Pupil) -> Result<AimOutcome> {
-        let geometry = self.launch_geometry()?;
-        let ray = self.paraxial_ray(field, pupil, &geometry)?;
-        if self.mode == AimingMode::Paraxial {
-            return Ok(AimOutcome {
-                ray,
-                residual_mm: None,
-                iterations: 0,
-                converged: true,
-                path: AimPath::Paraxial,
-            });
-        }
-        self.iterate(field, pupil, &geometry, ray)
+        self.for_field(field)?.aim(pupil)
+    }
+
+    /// This launcher with one field's launch geometry already worked out.
+    ///
+    /// [`Launcher::aim`] derives the object frame, the pupil radius and plane,
+    /// the launch plane and the pupil position for every call, and a bundle
+    /// analysis samples one field hundreds or thousands of times. None of that
+    /// depends on the pupil coordinate, so caching it per field produces the
+    /// same ray for the same bits and simply stops paying for it once per
+    /// sample.
+    ///
+    /// # Errors
+    /// [`SeqError::NoStop`] when nothing defines the pupil radius, and
+    /// [`SeqError::FieldConjugateMismatch`] for a field that does not fit the
+    /// conjugate.
+    pub fn for_field<'l>(&'l self, field: Field) -> Result<FieldLauncher<'l, 'a>> {
+        Ok(FieldLauncher { launcher: self, field, geometry: self.launch_geometry()? })
     }
 
     /// Launches and traces one ray.
@@ -709,6 +715,60 @@ impl<'a> Launcher<'a> {
             iterations,
             converged: best.2 < self.tolerance_mm,
         })
+    }
+}
+
+/// One field's launches, with the geometry they share already worked out.
+///
+/// Built by [`Launcher::for_field`]. Only the launch geometry is cached — the
+/// system, the paraxial model, the mode and the tolerances are the launcher's,
+/// borrowed — so a ray from here is the ray [`Launcher::aim`] would produce,
+/// for one field's worth of setup instead of one pupil sample's.
+#[derive(Debug, Clone, Copy)]
+pub struct FieldLauncher<'l, 's> {
+    launcher: &'l Launcher<'s>,
+    field: Field,
+    geometry: LaunchGeometry,
+}
+
+impl FieldLauncher<'_, '_> {
+    /// The field these launches are for.
+    #[must_use]
+    pub fn field(&self) -> Field {
+        self.field
+    }
+
+    /// The launcher they came from.
+    #[must_use]
+    pub fn launcher(&self) -> &Launcher<'_> {
+        self.launcher
+    }
+
+    /// The ray for a pupil coordinate, best effort.
+    ///
+    /// # Errors
+    /// As [`Launcher::launch`].
+    pub fn launch(&self, pupil: Pupil) -> Result<Ray> {
+        Ok(self.aim(pupil)?.ray)
+    }
+
+    /// Aims a ray and reports how well it hit the stop.
+    ///
+    /// # Errors
+    /// As [`Launcher::launch`].
+    pub fn aim(&self, pupil: Pupil) -> Result<AimOutcome> {
+        let launcher = self.launcher;
+        let ray = launcher.paraxial_ray(self.field, pupil, &self.geometry)?;
+        if launcher.mode == AimingMode::Paraxial {
+            return Ok(AimOutcome {
+                ray,
+                residual_mm: None,
+                iterations: 0,
+                converged: true,
+                path: AimPath::Paraxial,
+            });
+        }
+        launcher.iterate(self.field, pupil, &self.geometry, ray)
     }
 }
 

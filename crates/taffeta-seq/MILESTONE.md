@@ -1286,4 +1286,497 @@ Files this wave touched, for the coordinator: **new** `src/analysis/psf.rs`,
 export lines of `src/analysis/mod.rs`. No other file, no `Cargo.toml` (the FFT is
 in-crate: 60 lines, radix-2, iterative, no dependency), and nothing was committed.
 
+## 11. Phase F (F2): analysis speed, 2026-12-11
 
+The follow-up the Phase E/D review asked for: the 721-ray Seidel + OPD +
+Zernike-37 analysis to **≤ 1 ms** (1.21 today: OPD 0.87, fit 0.33) and a
+diffraction MTF to **≤ 5 ms** (7.14–7.34: pupil trace 5.0–5.2, PSF 1.5–1.6, MTF
+0.57), with the 127-ray analysis (0.25) not slower. Measured at commit `86e7533`
+plus this wave's working tree; the "before" column is the same benches on the
+same host in the same session, before the edits.
+
+New benches: `tests/analysis_speed.rs` (four `#[ignore]`d cost tests, one per
+question, plus two equivalence tests that are part of the suite).
+
+### 11.1 The profile
+
+`the_stages_of_a_cooke_opd`, 721 rays, µs per ray, best of 200 passes:
+
+| row | before | after | what it is |
+|---|---|---|---|
+| `aim` | 0.081 | 0.081 | `launcher.aim`, the geometry derived per sample |
+| `trace_before` | **1.066** | — | the loop of `86e7533`, copied into the test |
+| `trace_with` | — | 1.104 | `trace::trace_with`, the public one-ray call |
+| `trace_all` | — | 1.041 | `TraceBuffers::trace_all`: the same records, no allocation |
+| `trace_image` | — | **0.966** | `TraceBuffers::trace_to_image`: the image record alone |
+| `sample_before` | **1.140** | — | `aim` + the old loop + the old record lookup |
+| `sample` | — | **1.046** | `aim` hoisted per field + `trace_image` |
+| `opd serial` | **1.209** | **1.102** | the whole 721-ray `Wavefront`, one thread |
+| `opd 8` | — | 0.207 | the same, eight threads |
+
+The two `_before` rows are the previous shape of the same code compiled into the
+same binary, so the A/B is one process, one core and one cache state. The OPD
+was 90 % trace, and of what the trace spent: 0.075 µs/ray was the seven
+`SurfaceRecord`s an OPD sample never reads, 0.070 was the two `Vec`s `trace_with`
+allocates per ray, and 0.034 was the launch geometry re-derived per sample. The
+Zernike fit was the other 0.33 ms: 0.315 of it built the design matrix and
+factorised it, which is the same 721 × 37 matrix on every call
+(`the_stages_of_a_cooke_zernike_fit`).
+
+### 11.2 What changed
+
+**11.2.1 The fit's design matrix is cached per pupil grid (0.315 → 0.020 ms,
+bit-exact).** `analysis/zernike.rs` keeps, per thread, up to four
+`(ordering, terms, grid)` entries of the design matrix's columns and their
+Cholesky factor. The grid is compared bit for bit — a different grid, even by one
+ulp or in another order, rebuilds. A fit on a cached grid is a right-hand side
+`Aᵀz` (37 dot products), a forward-and-back substitution and the fitted surface;
+the coefficients are bit-identical to a cold fit's, which
+`a_cached_fit_is_the_same_bits_as_a_cold_one` pins and
+`a_moved_sample_is_a_different_grid_and_not_a_cached_one` guards the other way
+(five grids, a known piston on each, so a stale answer would show in the third
+digit). `cholesky_solve` split into `cholesky_factor` + `cholesky_substitute`,
+with the same arithmetic in the same order. The cache is internal and
+thread-local: a fit runs on the calling thread, so there is nothing to lock, and
+an analysis of two systems in two threads does not evict the other's grid. It is
+documented in the module header and on `CachedGrid`.
+
+**11.2.2 The trace loop takes its buffers from the caller, and can keep fewer
+records (`trace_image` −9 %).** `src/trace.rs` gains `TraceBuffers` (a record
+vector and the outgoing-branch buffer, reused across the rays of a bundle) and
+`TraceSummary` (the path's numbers without the records). `trace_all` is the old
+behaviour with no allocation per ray; `trace_to_image` keeps the image surface's
+record and counts the others, which is all an OPD sample reads. One loop serves
+both: a `Keep` parameter says which records are wanted, and a record's fields are
+built only for the ones that are. `trace`/`trace_with` keep their signature,
+semantics and bits and now sit on the same loop — `trace_with` reads 1.104
+against the copied old loop's 1.066 (the two rows are inside each other's noise),
+while `trace_all`, the same work without the per-ray allocation, reads 1.041.
+The first cut threaded the records through a generic `RecordSink` trait, which
+cost 6–11 % of the trace for nothing; the runtime `Keep` is what made
+`trace_all` beat the old loop.
+
+**11.2.3 The launch geometry is hoisted per field (0.034 µs/sample).**
+`aiming.rs` gains `Launcher::for_field(field) -> FieldLauncher`, which caches the
+object frame, the pupil radius and plane, the launch plane and the pupil position
+— none of which depends on the pupil coordinate — and aims samples with it.
+`Launcher::aim` is now `for_field(field)?.aim(pupil)`, so the ray for a given
+field and pupil is the same bits as before; the setup is paid once per field
+rather than once per sample.
+
+**11.2.4 A large bundle is traced in parallel (3.5–5×, bit-exact).** `rayon`
+(already a workspace dependency) is now a dependency of `taffeta-seq`.
+`Wavefront::compute_with` collects its samples with `par_iter().map_init(..)`
+when the bundle reaches `PARALLEL_RAYS = 64` **and** the pool has more than one
+thread; each worker keeps its own `TraceBuffers`. The collection is in pattern
+order, the RMS is still a serial sum over the samples in that order, and every
+sample is the same ray traced by the same code — so the 721-ray OPD is
+0.207 µs/ray and its output is bit-identical
+(`a_parallel_wavefront_is_the_serial_one_bit_for_bit`: 127 samples, one thread
+against eight, every `opd_waves`, `opl_mm`, image point and both summaries
+compared as bits).
+
+The threshold is measured, not guessed
+(`the_parallel_threshold_of_an_opd_bundle`, a one-thread and an eight-thread pool
+in one process; the second column is with the threshold forced to 1, so the
+crossover is visible):
+
+| rays | 1 thread, ms | 8 threads, ms | ratio |
+|---|---|---|---|
+| 33 | 0.0427 | 0.0324 | 1.32 |
+| 37 | 0.0477 | 0.0325 | 1.47 |
+| 61 | 0.0745 | 0.0361 | 2.06 |
+| 91 | 0.1076 | 0.0442 | 2.43 |
+| 127 | 0.1456 | 0.0523 | 2.78 |
+| 169 | 0.1918 | 0.0718 | 2.67 |
+| 271 | 0.3055 | 0.1009 | 3.03 |
+| 721 | 0.8090 | 0.2048 | 3.95 |
+| 4096 | 4.4909 | 0.7961 | 5.64 |
+
+A second run read 2.11× at 33 rays and 3.06× at 127, so the parallel column is
+ahead from the smallest bundle measured. The threshold is set at 64 anyway: two
+rails above the crossover leaves a host with a quarter of this machine's cores,
+or a cold pool, still ahead — and a parallel trace wakes every worker, which the
+next serial stage pays for. Measured before the fit was cached: the 37-term fit
+read 0.46–0.54 ms behind a parallel 721-ray trace against 0.33–0.36 behind a
+serial one. With the threshold at 64 a fan, a cross and a hexapolar 4-ring (61
+rays) stay serial, and a 5-ring (91 rays) and up go parallel.
+
+### 11.3 The bench
+
+`cargo test --release -p taffeta-seq --test seidel_zernike -- --ignored
+--nocapture --test-threads=1`, 200 analyses per line, **five** runs:
+
+```text
+cooke seidel + opd(127 rays) + zernike-37: 0.138 / 0.141 / 0.141 / 0.142 / 0.148 ms
+  (seidel 0.001 + opd 0.124-0.134 + fit 0.013-0.014)
+cooke seidel + opd(721 rays) + zernike-37: 0.454 / 0.454 / 0.456 / 0.462 / 0.481 ms
+  (seidel 0.001-0.002 + opd 0.401-0.426 + fit 0.046-0.050)
+```
+
+721 rays: **median 0.456 ms, range 0.454–0.481**. 127 rays: **median 0.141 ms,
+range 0.138–0.148**. A later confirmation set, taken while the other workers
+compiled and the host sat at 66 % CPU, read 0.608–0.648 ms and 0.121–0.139 ms —
+inside both targets with the machine loaded, which is the margin this wave bought. Same session, before the edits: 1.211–1.235 (opd
+0.872–0.877, fit 0.333–0.359) and 0.245–0.252 (opd 0.157–0.159, fit 0.083–0.090).
+
+The fit in those lines is 0.046–0.050, not the 0.0198 the stages test reports on
+its own: it runs behind the parallel trace, and the pool's workers are still
+spinning for the first part of it. The in-situ number is the honest one.
+
+`cargo test --release -p taffeta-seq --test psf_mtf_optiland -- --ignored
+--nocapture --test-threads=1 cost_of_a_cooke_diffraction_mtf`, three runs:
+
+```text
+cooke diffraction mtf (64x64 pupil, 256 padded, one field): 3.802 / 4.034 / 4.041 ms
+  (pupil 1.504 / 1.597 / 1.612 + psf 1.689 / 1.806 / 1.748 + mtf 0.602 / 0.624 / 0.676)
+cooke diffraction psf and mtf without the trace: psf 1.523-1.613 ms, mtf 0.561-0.576 ms
+```
+
+Median **4.034 ms, range 3.802–4.041**, against 7.194–7.248 before. The pupil
+trace is 1.50–1.61 ms for 4096 rays (4.65 single-threaded, 0.75–0.83 on an
+eight-thread pool): the difference between 0.75 and 1.50 is this bench using the
+default pool, which on this host is 32 workers for 4096 rays while three other
+workers compile. The `psf` and `mtf` rows read 0.15–0.2 ms higher inside the loop
+than on their own for the same reason — the transform and the autocorrelation are
+single-threaded and compete with a pool that has just been woken.
+
+The serial paths, for a host without a pool (`RAYON_NUM_THREADS=1`, three runs):
+721 rays 0.947–0.969 total with opd 0.912–0.929 (before: 1.211–1.235 with opd
+0.872), 127 rays 0.166 with opd 0.159 (before: 0.245 with 0.157). The 127-ray
+serial OPD is unchanged to the third digit, and its whole-analysis figure
+improves because the fit is cached. The 721-ray serial OPD reads 5 % *above* the
+same session's 0.872–0.877, although the profile above puts every stage of the
+new path below the old loop's — those rows are interleaved passes of one stage, not
+a 721-ray loop, and this is the one number in the wave that got worse. It is off
+the bench's path with `PARALLEL_RAYS` at 64, and the whole analysis at 721 rays is
+0.456 ms with the pool.
+
+### 11.4 The targets
+
+| Target | Baseline | Goal | Result | Status |
+|---|---|---|---|---|
+| Seidel + OPD + Zernike-37, 721 rays | 1.21 ms (opd 0.87 + fit 0.33) | ≤ 1 ms | **0.456 ms (0.454–0.481)**: opd 0.401–0.426, fit 0.046–0.050 | **met**, 2.7× |
+| …of which the Zernike-37 fit | 0.333–0.359 | < 0.1 (the plan) | **0.046–0.050** in situ, 0.0198 standalone | met |
+| Seidel + OPD + Zernike-37, 127 rays | 0.245–0.252 | not slower | **0.141 ms (0.138–0.148)** | met, 1.7× faster |
+| Diffraction MTF, 64² pupil, 256 padded | 7.14–7.25 ms | ≤ 5 ms | **4.034 ms (3.802–4.041)** | **met**, 1.8× |
+| …of which the 4096-ray pupil trace | 5.04–5.10 | — | **1.50–1.61** (0.75–0.83 on a quiet eight-thread pool) | 3.2–3.4× |
+| Every pinned number | pinned | unchanged | unchanged: `seidel_zernike` 10, `opd` 4, `psf_mtf` 6, `psf_mtf_optiland` 4 + 1 ignored, `hot_path` 3 ignored | met |
+
+The RMS digits the OPD pins are the same as §8.3's, digit for digit: on axis
+`1.483047232` waves, full field `1.836861117`, PV `4.952892` and `8.692147`.
+`the_stages_of_a_cooke_opd` now prints the 721 samples' sum as a checksum for the
+next session (`-203.174145177` waves over 721 samples, rms `1.836861117`).
+
+### 11.5 Where the arithmetic was touched — nowhere
+
+No sum was reordered, and the claim is testable rather than argued:
+
+1. **The parallel bundle** computes one sample per iteration from that sample's
+   own pupil coordinate and collects into a `Vec` in pattern order (rayon's
+   `collect` for an indexed iterator is order-preserving). The RMS and the
+   peak-to-valley stay serial sums over that vector, in that order. The 127-ray
+   wavefront is compared **bit for bit** against the one-thread run, every sample
+   and both summaries (`a_parallel_wavefront_is_the_serial_one_bit_for_bit`).
+2. **The lean trace** runs the same loop, in the same order, with the same
+   accumulation; only the record construction is skipped for surfaces an OPD never
+   reads. `the_lean_trace_keeps_the_same_image_record` compares all 721 rays'
+   `opl_mm`, `path_mm`, `reached` and `blocked`, and the image record's point,
+   direction, incident angle, cumulative path and index, as bits.
+3. **The fit cache** reuses the columns and the factor the cold path builds with
+   the same code, and the arithmetic after them is the same sequence of statements
+   (`a_cached_fit_is_the_same_bits_as_a_cold_one`).
+4. **The FFT is untouched** (see §11.6): the PSF and MTF values are the same
+   numbers, not re-pinned ones.
+
+### 11.6 What was left, and why
+
+1. **The PSF transform (1.5 ms of the 4.0).** The plan's two questions: there is
+   no per-call allocation to remove beyond the 1 MB zero-padded buffer, the 0.5 MB
+   output and a 4 KB column scratch (50 µs at most); and there is **no real-input
+   fast path to take**, because the pupil is complex by construction — its
+   amplitude is the vignetting mask but its phase is the traced OPD, which is the
+   whole point of the transform. What is left is 128 non-zero line transforms (64
+   rows and 64 columns of a 64-sample pupil in a 256 grid) that are latency-bound
+   on the twiddle recurrence, `factor *= twiddle`. A precomputed twiddle table
+   would break that chain and is the only cheap factor left, but it changes every
+   value in the last bits, and the target is met without it: a re-pin for no target
+   is not worth the risk. The complex multiply is already branch-free —
+   `num-complex` 0.4.6 multiplies `(ac − bd, ad + bc)` with no finite check — so
+   there was nothing to spell out there.
+2. **The MTF autocorrelation (0.56–0.62).** It evaluates `|Σ_u P(u)P*(u + lag)|`
+   on both cuts with a `norm_sqr() == 0` gate inside the inner loop and a
+   bounds-checked `pupil.at` per sample. A row-slice version would halve it. That
+   is 14 % of an analysis already inside the target, so it waited.
+3. **Spot diagrams still call `trace` per ray**, which re-evaluates every index per
+   ray; `SpotDiagram` is not one of the two benches, so it was left for a wave with
+   a spot-diagram target. The MTF's own frequency calibration traces four rim rays
+   the same way.
+4. **The 721-ray serial path** is 0.91–0.93 ms of OPD — 5 % behind the 1.209
+   µs/ray of the old loop, and still 0.8 µs/ray of `intersect` + `interact` in
+   `taffeta-core` (§9.1). With `PARALLEL_RAYS` at 64 it is not on the bench's path.
+5. **Pool spin-down.** A wake for 4096 rays costs the next single-threaded stage
+   0.15–0.2 ms on this host. It is visible in §11.3's `psf`/`mtf` rows, and it is
+   the price of the parallelism, not a defect in the analyses.
+
+### 11.7 Tests and counts
+
+`crates/taffeta-seq` is 177 passing and 10 ignored in release, or 176 and 11 with
+the other F1 worker's in-flight `tests/polarized_stages.rs` counted, which does
+not compile while their `taffeta-core` change is unlanded (`p_out_of_unit`,
+`apply_with`, `carry_with_basis`, `prt_diagonal_with`, `PolarizedStep::amplitudes`).
+This wave adds six tests: `analysis/zernike.rs`'s
+`a_cached_fit_is_the_same_bits_as_a_cold_one` and
+`a_moved_sample_is_a_different_grid_and_not_a_cached_one`; `tests/analysis_speed.rs`'s
+`a_parallel_wavefront_is_the_serial_one_bit_for_bit` and
+`the_lean_trace_keeps_the_same_image_record`; and that file's four `#[ignore]`d
+cost tests.
+
+`cargo test --workspace` green (799 passing, 0 failed, 26 ignored, in a tree that
+also holds the other workers' new files). `cargo test --workspace --release` is
+blocked only by that `polarized_stages.rs`; release runs of every other target are
+green (177 + 623 passing, 0 failed). `cargo clippy -p taffeta-seq --lib` and each
+of this wave's test targets: 0 warnings (`--workspace --all-targets` stops at the
+same F1 file; `taffeta-py`'s 4 warnings are F4's in-flight files).
+`cargo doc -p taffeta-seq --no-deps`: 0 warnings (`cargo doc --workspace` has one
+in `taffeta-py`, F4's).
+
+Files this wave touched, for the coordinator: `src/trace.rs` (`TraceBuffers`,
+`TraceSummary`, the `Keep` parameter), `src/aiming.rs` (`FieldLauncher`),
+`src/analysis/opd.rs` (the hoisted geometry, the lean trace, the parallel bundle),
+`src/analysis/zernike.rs` (the per-grid cache), `src/lib.rs` (one export line),
+`Cargo.toml` (`rayon`), **new** `tests/analysis_speed.rs`, and this section. No
+file of F1's, F3's or F4's was touched and nothing was committed.
+
+## 12. Phase F (F1): the polarization accumulation, 2026-12-11
+
+The sequential polarized trace cost about 146 ns more per surface than the scalar
+one, and the ratio it produced (1.86×, plan §"Phase E/D review") was the worst
+number in the workspace. This wave took that 146 ns down to about 76 ns: the ratio
+is now **1.42× median (1.39–1.45, eleven runs)**, and the polarized throughput went
+from 434–445 k rays/s to 559–565 k. The scalar rate did not move.
+
+The waveguide side is §12 of `crates/taffeta-waveguide/docs/milestone-2-report.md`.
+
+### 12.1 Profile first: where the 146 ns went
+
+`tests/polarized_stages.rs` (new, `#[ignore]`d) harvests one sample per surface
+per ray from a real traced pencil of the Cooke triplet — the real incident
+direction, the real local hit, the real branches the interaction produced — then
+prepares everything the step derives from them and times **each stage alone** on
+those prepared inputs, in a loop of its own. No stage calls another, so the
+nanoseconds per operation are one stage's cost and nothing else's, and they add up
+to the observed per-surface overhead (176 ns measured against 149 ns observed for
+the pre-F1 loop: a stage timed in isolation has no serial dependency on the surface
+before it, which flatters it by about a sixth).
+
+| Stage, per surface | Before F1 | After F1 |
+|---|---|---|
+| `(ŝ, p̂)` basis of the hit | 26.95 ns | **5.94 ns** |
+| the branch's amplitudes (`branch_amplitudes`) | 44.1 ns | 41.0 ns (32.7 with the context built outside the loop) |
+| the branch's outgoing direction | 3.10 ns × 3 calls | 3.10 ns × 1 call |
+| the branch's outgoing `p̂` | 22.16 ns | **5.61 ns** |
+| the 3×3 operator of the hit | 25.89 ns | — (never built; see §12.2) |
+| the field update, `P·E` | 10.05 ns (3×3 product) | **6.70 ns** (fused, no matrix) |
+| the carried readout pair | 3.51 ns | 3.51 ns, and the change of basis it applies comes out for free |
+| the accumulation product | 29.38 ns (3×3) | **18.05 ns** (2×2, with the transport) |
+| the per-surface step record | 9.1 ns (144-byte matrix) | **2.46 ns** (two amplitudes) |
+| `\|E\|²` after the hit | 1.31 ns | 1.31 ns |
+
+The three rows that dominate are the ones that were *rebuilding the basis*, and it
+was the same basis every time: `Ray::new` normalizes the direction it stores and a
+`Hit`'s normal is documented as unit, so the tracer was dividing two unit vectors
+by their own length on every surface, and dividing the outgoing direction by its
+length a third time.
+
+### 12.2 What changed
+
+**Core (`taffeta-core`), the doors the tracer now uses:**
+
+- `sp_basis_of_unit` and `p_out_of_unit` — the same pair and the same outgoing
+  `p̂` for a direction and normal that are **already unit**, which is what a tracer
+  holds. The two divisions by `|k|` and `|n|` (and the third in `p_out`) are
+  skipped. Documented as *not* bit for bit `sp_basis` on inputs that are unit only
+  to round-off, so a caller whose numbers are pinned keeps `sp_basis`.
+- `JonesMatrix::prt_diagonal_with` — the 3×3 of a diagonal operator
+  (`P = a·ŝ⊗ŝ + d·p̂_out⊗p̂_in`), which is every branch's operator, without the two
+  off-diagonal products. `prt_matrix_with` also lost its four 3×3 outer-product
+  buffers, which is bit for bit the same arithmetic in the same order (this one
+  *is* exact: the same expression, only not stored first). The waveguide uses the
+  diagonal door and its ledger digest did not move.
+- `JonesMatrix::apply_prt_with` (and `BranchAmplitudes::apply_with`) — `P·E` from
+  the operator's own definition, two projections onto real axes and four complex
+  scalings, without ever forming `P`. Agrees with the matrix product to round-off.
+- `BeamFrame::carry_with_basis` — `carry_through` that also returns the change of
+  basis it applied (row `i` is the frame's axis `i` in the hit's `(ŝ, p̂_in)`), so
+  the accumulation needs no second basis rebuild. The transport itself is the same
+  arithmetic as before, expression for expression.
+- `branch_amplitudes`: the `√weight` fallback is built by the one door that returns
+  it rather than up front (it costs a `hypot` and every interface branch returns
+  the other answer), the branch's carried `InterfaceAnswer` is read rather than
+  copied, and the modulus of a **real** amplitude is `|re|` instead of the `hypot`
+  of the same number (5.76 ns against 0.64 ns). A complex amplitude — an absorbing
+  exit medium, a total internal reflection — still takes the `hypot`, which is why
+  the waveguide's bits did not move.
+
+**Sequential (`crates/taffeta-seq/src/polarized.rs`), the loop:**
+
+- The accumulated operator is carried as a **2×2 in the readout pair** the trace
+  already transports (`readout`), and expanded to the 3×3 once at the end
+  (`expand_readout`): `P = ŝ_n⊗(k₀₀ŝ₁ + k₀₁p̂₁) + p̂_n⊗(k₁₀ŝ₁ + k₁₁p̂₁)` is nine
+  complex products per *ray* instead of a 3×3 product per *surface*. The hit's own
+  operator is formed first (`R·diag(s,p)·Rᵀ`, two real products per entry) and
+  multiplied into the accumulator second, so the only step that depends on the
+  accumulator is one 2×2 product — that ordering alone was worth 10 ns, because the
+  three-stage form chained three of them per surface.
+- The field update is fused (§12.2), and the surface's own direction is converted
+  to world coordinates once per hit rather than three times.
+- `PolarizedStep` carries the two amplitudes the hit applied instead of the 144-byte
+  3×3 they build: `PolarizedStep::amplitudes` is `(s, p)` in the hit's own
+  `(ŝ, p̂)` basis, which *is* the operator, and the world-frame 3×3 follows from it
+  and the pair a `SurfaceRecord` already holds (`incoming`, `normal`, `direction`).
+  Nothing in the workspace read the old field except the fold that this wave
+  deleted.
+
+### 12.3 Numbers
+
+Release, `--test-threads=1`, medians of the stated runs. "Before" is the pristine
+tree at `86e7533` measured in the same session (three runs) and the figures the
+plan's Phase E/D review quotes (eight runs); "after" is this tree, eight runs for
+the ratios and three for the rest. The machine was loaded for part of the session:
+the scalar rate it reports swings 421–555 k across the waveguide runs, which is why
+the A/B pairs below were taken interleaved.
+
+| Measurement | Before F1 | After F1 | Goal | Status |
+|---|---|---|---|---|
+| Seq Cooke polarized/scalar | 1.86× (1.81–1.88, 8 runs); 1.87, 1.83, 1.78 this session | **1.42× (1.39–1.45, 11 runs)** | ≤ 1.40× | missed by 1.4 % |
+| Seq Cooke, scalar | 805–830 k rays/s | 788–808 k rays/s | not slower | met (same) |
+| Seq Cooke, polarized | 434–445 k rays/s | **559–565 k rays/s** | — | +29 % |
+| Seq hot path, per ray (`tests/hot_path.rs`, `copy` row) | 1.146 µs (1.140–1.148) | 1.143 µs (1.135–1.171) | not slower | met (same) |
+| Same, `chain act` row | 0.993 µs (0.981–1.047) | 0.990 µs (0.983–1.006) | not slower | met (same) |
+| `fresnel_slab` | 3.82–4.01 M rays/s | 3.69–3.96 M | ≥ 3.7 M | met, at the floor of the range |
+| `pupil_expansion` | 2.14–2.26 M rays/s | 2.14–2.26 M | not slower | met (same) |
+| 40-mirror cascade, default search | 613–655 k rays/s | 610–652 k | ≥ 700 k | unchanged by F1, **below the task's figure** in this session's conditions |
+| Waveguide polarized/scalar | see the waveguide report §12 | 1.38× median (8 runs); 1.34–1.40 single-threaded | ≤ 1.50× | met |
+
+The scalar rows are the ones that matter for "never pay for the polarized path":
+the two trees were alternated three times each and the per-ray time moves by less
+than the 2 % the same binary moves between runs.
+
+### 12.4 Where the numbers moved, and where they did not
+
+A canonical dump of the whole Cooke pencil (37 rays × 7 surfaces: the 3×3, the
+field, the readout, the powers) against the pristine tree:
+
+| Quantity | Worst relative difference | On a value of |
+|---|---|---|
+| `\|E\|²` at the image | 1.88e-15 | 7.07e-1 |
+| accumulated 3×3, entrywise | 8.39e-12 | 2.48e-4 (an entry that is nearly zero) — an absolute 2.1e-15 on an operator of scale 0.84 |
+| exit field, componentwise | 2.54e-13 | 1.15e-3 — an absolute 2.9e-16 |
+
+So the trace is the same to a few ulps, which is the price of the two fused
+products; it is **not** bit for bit, and it was not meant to be. What is bit for
+bit:
+
+- every wavelet of the **scalar** path (the polarized branch shares none of it);
+- the **waveguide** polarized path's arithmetic except the two doors that skip a
+  *normalization of a unit vector* — `ledger.rs`'s digests and
+  `tests/polarized.rs`'s `the_plain_polarized_draw_is_the_one_the_look_ahead_had_to_leave_alone`
+  pass unchanged, i.e. the fields, the operators, the pairs and the ledger buckets
+  are the same bits;
+- the pinned numbers of every test in the workspace (the sums the cost tests print —
+  Σ 17962.333335 scalar, Σ 17965.294341 polarized — are identical to all six
+  decimals they print).
+
+One reading changed at its own resolution floor and is recorded here: the
+**magnitude of the retardance of a purely real diattenuator** used to read *exactly*
+zero and now reads 0 or 2.98e-8 rad, sample by sample, because `retardance()` is
+`2·acos(|tr|/2)` of the polar decomposition and `acos(1−x) ≈ √(2x)`, so its
+resolution near zero is `√ε ≈ 1.5e-8` — a floor the old route reached by luck of
+rounding, not by being more exact. The signed readout (an argument difference, not
+an `acos`) is exactly zero in both trees and is still asserted at 1e-9;
+`analysis::polarized`'s `a_polarized_map_separates_the_two_states_of_a_tilted_plate`
+now asserts the magnitude at 1e-7 with that reasoning written next to it. The
+diattenuation of the same samples agrees to 1e-13 relative.
+
+### 12.5 The release-profile experiment
+
+`lto = "fat"` with `codegen-units = 1` was tried in the workspace's
+`[profile.release]`, with the two configurations built into separate target
+directories and the benches alternated three times each in one session:
+
+| Bench | Medians, no LTO | Medians, fat LTO | |
+|---|---|---|---|
+| Seq polarized/scalar | 1.46× | 1.46× | no movement |
+| Waveguide polarized/scalar | 1.43× | 1.44× | no movement |
+| `fresnel_slab` | 3.881 M rays/s | 3.926 M | +1.2 % |
+| `pupil_expansion` | 2.139 M | 2.168 M | +1.4 % |
+| 40-mirror cascade | 626 k | 620 k | −1.0 % |
+| Seq hot path, `copy` | 1.144 µs | 1.148 µs | no movement |
+| Seq hot path, `chain act` | 1.007 µs | 0.992 µs | −1.5 % |
+
+Nothing moves beyond the 2–3 % the same binary moves between runs, and a
+whole-program build costs 1 min 42 s against 35 s for the workspace's test targets.
+**Not adopted.** `Cargo.toml` is untouched, as the plan asks when the movement is
+noise. (One earlier set of three runs on a fresh LTO build did show 1.35–1.39× on
+the seq ratio; the interleaved A/B above, which is the protocol, does not reproduce
+it — the ratio follows the machine's clock state because the polarized path is the
+compute-bound half of the pair.)
+
+### 12.6 Tests
+
+New:
+
+- `tests/polarized_stages.rs` — the per-stage profile of §12.1, `#[ignore]`d, one
+  grep-able line per stage. Run
+  `cargo test --release -p taffeta-seq --test polarized_stages -- --ignored --nocapture --test-threads=1`.
+- `polarization::tests::the_unit_doors_agree_with_the_general_ones` — the two
+  already-unit doors against `sp_basis` / `p_out`, on four geometries including a
+  normal-incidence degenerate one, plus the zero and non-finite cases.
+- `polarization::transfer::tests::the_diagonal_and_fused_doors_are_the_general_one_to_round_off`
+  — `prt_diagonal_with` entry for entry against `prt_matrix_with`, `apply_with`
+  component for component against `P·E`, and that the fused field is still
+  transverse to the outgoing direction.
+- `polarization::beam::tests::the_transport_returns_the_change_of_basis_it_applied`
+  — the rows are the frame's own coordinates in the hit's basis, the frame is the
+  one `carry_through` leaves, and a zero `p̂_out` still transports nothing.
+
+The whole workspace is green: `cargo test --workspace` 801 passing, 0 failed (in a
+tree that also holds F2's, F3's and F4's in-flight work), `cargo clippy --workspace
+--all-targets` 0 warnings, `cargo doc --workspace` 0 warnings. Release runs of
+every target are green too.
+
+### 12.7 What is left
+
+- **The amplitudes are the last big item**, at 33–41 ns per surface against a
+  14 ns floor for the coating's own answer. A `FresnelCoating` evaluates the same
+  Fresnel interface twice per hit — once in `response` for the scalar weight, once
+  in `amplitudes` for the polarization — and carrying the amplitudes out of the
+  first would remove 14 of the 76 ns, which is half of what is left to the ≤ 1.40×
+  target. It needs a `Coating` door that answers both at once, which is
+  `coating.rs`, not this wave's files.
+- The ratio is now dominated by work the two modes share (`interact` alone is 42 ns
+  of the 174 ns a scalar surface costs), so further polarized-only work has
+  diminishing returns: at 76 ns per surface the polarized trace is 1.42× the scalar
+  one, and 0 ns would be 1.00×. The next structural win is not in the polarization.
+- **A cached basis for consecutive surfaces that share an axis** was one of the
+  plan's candidates and is no longer worth it: the pair depends on the incoming
+  direction and the *next* surface's normal, both of which change at every
+  surface, so a cache would only pay on a stack of coaxial planes — and the two
+  doors of §12.2 already took the basis from 27 ns to 6.
+- **No heap per surface** is done as far as the step record goes (144 bytes of
+  matrix → 32 bytes of amplitudes, 9.1 → 2.5 ns). What is left per *ray* is
+  three allocations — the surface records, the steps and the two-branch buffer
+  `interact` fills — about 30–40 ns a ray between them, and removing them means
+  either a scratch buffer threaded through the public `trace_polarized` or
+  inline-array types in a public struct.
+- `analysis/polarized.rs` still reads the operator back out of the 3×3. The
+  accumulated 2×2 the trace now keeps is the readout itself, so `jones()` could
+  return it directly and skip a projection; it is 9 ns per ray and a change to the
+  public `PolarizedTrace`, so it is left as a proposal rather than done here.
+
+Files this wave touched: `taffeta-core`'s `polarization/{mod,jones,transfer,beam}.rs`,
+`taffeta-seq`'s `src/polarized.rs` and `src/analysis/polarized.rs` (one assertion
+with its reasoning), `taffeta-waveguide`'s `src/trace.rs` (`Handed::of` and the
+polarized loop's three doors), **new** `tests/polarized_stages.rs`, and this
+section. `Cargo.toml` was left alone. Nothing was committed.

@@ -219,6 +219,35 @@ pub fn sp_basis(k_in: &Vec3, normal: &Vec3) -> (Vec3, Vec3) {
     (s_hat, s_hat.cross(&k))
 }
 
+/// [`sp_basis`] for a direction and a normal that are **already unit**, which is
+/// what a tracer holds: [`Ray::new`](crate::types::Ray::new) normalizes the
+/// direction it stores and [`Hit::normal`](crate::types::Hit::normal) is
+/// documented as unit. The two divisions by `|k|` and `|n|` that [`sp_basis`]
+/// needs are skipped, which is most of its cost.
+///
+/// It is not bit for bit [`sp_basis`] on inputs that are unit only to
+/// round-off — dividing by `1.0 ± 1e-16` moves the last bit of every axis — so a
+/// caller whose numbers are pinned uses [`sp_basis`], and a caller that wants the
+/// speed of not normalizing twice uses this. A direction or normal that is *not*
+/// unit is a caller error, not a fallback: the pair is then not transverse to
+/// the direction it was built from.
+///
+/// The degenerate case is [`sp_basis`]'s: `|k̂ × n̂|` below the same threshold
+/// gives the same fallback axis, and a non-finite input the same `+ẑ` ray.
+#[must_use]
+#[inline]
+pub fn sp_basis_of_unit(k_unit: &Vec3, normal_unit: &Vec3) -> (Vec3, Vec3) {
+    let k = if k_unit.iter().all(|c| c.is_finite()) { *k_unit } else { Vec3::z() };
+    let n = if normal_unit.iter().all(|c| c.is_finite()) {
+        if k.dot(normal_unit) > 0.0 { -*normal_unit } else { *normal_unit }
+    } else {
+        -k
+    };
+    let s = k.cross(&n);
+    let s_hat = if s.norm() > DEGENERATE_SIN { s / s.norm() } else { fallback_transverse(&k) };
+    (s_hat, s_hat.cross(&k))
+}
+
 /// The outgoing p unit vector for an outgoing direction `k_out`, in the
 /// convention documented at the [module level](self).
 ///
@@ -244,9 +273,84 @@ pub fn p_out(s_hat: &Vec3, k_out: &Vec3, side: Side) -> Vec3 {
     unit(&p).unwrap_or_else(Vec3::zeros)
 }
 
+/// [`p_out`] for an outgoing direction that is **already unit**, which is what a
+/// branch's world direction is: a surface's frame rotates a direction its
+/// interaction already normalized.
+///
+/// The normalization [`p_out`] starts with is skipped, and the result is
+/// [`p_out`]'s for a `k_out` of unit length to within round-off. The zero and
+/// non-finite case is [`p_out`]'s.
+#[must_use]
+#[inline]
+pub fn p_out_of_unit(s_hat: &Vec3, k_out_unit: &Vec3, side: Side) -> Vec3 {
+    let p = match side {
+        Side::Transmit => s_hat.cross(k_out_unit),
+        Side::Reflect => k_out_unit.cross(s_hat),
+    };
+    unit(&p).unwrap_or_else(Vec3::zeros)
+}
+
+/// How far `ŝ · k̂_out` may stray from zero, from round-off alone, before a
+/// branch counts as leaving the hit's plane of incidence.
+const OFF_PLANE: f64 = 1e-9;
+
+/// The `(ŝ, p̂_in)` pair a branch's operator is written in, given the hit's own
+/// pair ([`sp_basis`] / [`sp_basis_of_unit`]) and the branch's unit outgoing
+/// direction.
+///
+/// The hit's own pair is right for every branch that stays in the plane of
+/// incidence, which is every reflection and refraction; it is returned as is,
+/// bit for bit. A diffraction order can leave that plane: a grating vector out
+/// of it (conical diffraction), or any order at normal incidence, where `ŝ` is
+/// only a fallback axis. Then `ŝ` is not transverse to the outgoing ray, an
+/// operator built on it would hand the child a field with a component along its
+/// own direction, and the next hit's projection would drop that power.
+///
+/// Such a branch is written in the plane the light actually turns in,
+/// `ŝ = k̂_in × k̂_out`. A grating's amplitudes are equal on both channels, so
+/// the operator is then the efficiency times the rotation that takes `k̂_in` to
+/// `k̂_out`, and the field stays transverse. Operators and carried frames are
+/// unchanged by the sign of `ŝ`, so the orientation of the cross product does
+/// not matter.
+#[must_use]
+#[inline]
+pub fn turning_pair(hit_pair: &(Vec3, Vec3), k_out_unit: &Vec3) -> (Vec3, Vec3) {
+    let (s_hit, p_in) = *hit_pair;
+    if s_hit.dot(k_out_unit).abs() <= OFF_PLANE {
+        return *hit_pair;
+    }
+    // `p̂_in = ŝ × k̂_in` with all three unit and orthogonal, so `k̂_in = p̂_in × ŝ`.
+    let k_in = p_in.cross(&s_hit);
+    let turn = k_in.cross(k_out_unit);
+    let norm = turn.norm();
+    if norm <= OFF_PLANE {
+        return *hit_pair;
+    }
+    let s = turn / norm;
+    (s, s.cross(&k_in))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turning_pair_is_transverse_to_both_rays() {
+        // Normal incidence on +z, fallback ŝ along +x, an order turned into x.
+        let k_in = Vec3::z();
+        let pair = sp_basis_of_unit(&k_in, &-Vec3::z());
+        let k_out = Vec3::new(0.6, 0.0, 0.8);
+        assert!(pair.0.dot(&k_out).abs() > 0.1, "the fixture must start off-plane");
+        let (s, p) = turning_pair(&pair, &k_out);
+        assert!(s.dot(&k_in).abs() < 1e-15 && s.dot(&k_out).abs() < 1e-15);
+        assert!(p.dot(&k_in).abs() < 1e-15 && (s.norm() - 1.0).abs() < 1e-15 && (p.norm() - 1.0).abs() < 1e-15);
+        assert!(close(p, s.cross(&k_in), 1e-15));
+        // An in-plane branch keeps the hit's pair bit for bit.
+        let oblique = Vec3::new(0.0, 0.5, 0.75_f64.sqrt());
+        let pair = sp_basis_of_unit(&oblique, &-Vec3::z());
+        let reflected = Vec3::new(0.0, 0.5, -(0.75_f64.sqrt()));
+        assert_eq!(turning_pair(&pair, &reflected), pair);
+    }
 
     fn close(a: Vec3, b: Vec3, tol: f64) -> bool {
         (a - b).norm() < tol
@@ -337,5 +441,38 @@ mod tests {
             assert!(close(p, expected, 1e-15), "p = {p:?} vs {expected:?}");
         }
         assert!(p_out(&s, &Vec3::zeros(), Side::Reflect).norm() == 0.0);
+    }
+
+    #[test]
+    fn the_unit_doors_agree_with_the_general_ones() {
+        // The two pairs a tracer builds from vectors it already knows to be
+        // unit: same pair, same outgoing axis, to round-off — the only
+        // difference is the normalization they skip.
+        let cases = [
+            (Vec3::new(0.3, -0.2, -1.0), Vec3::new(0.05, 0.02, 1.0)),
+            (Vec3::z(), -Vec3::z()),
+            (Vec3::new(1e-9, 0.0, 1.0), -Vec3::z()),
+            (Vec3::new(0.8, 0.0, 0.6), Vec3::new(-0.0, 1.0, 0.0)),
+        ];
+        for (k, n) in cases {
+            let (k, n) = (k.normalize(), n.normalize());
+            let general = sp_basis(&k, &n);
+            let unit = sp_basis_of_unit(&k, &n);
+            assert!((general.0 - unit.0).norm() < 1e-12, "s: {:?} vs {:?}", general.0, unit.0);
+            assert!((general.1 - unit.1).norm() < 1e-12, "p: {:?} vs {:?}", general.1, unit.1);
+            for side in [Side::Transmit, Side::Reflect] {
+                let k_out = if side == Side::Transmit {
+                    crate::snell::refract(&k, &n, 1.0, 1.5).unwrap_or(Vec3::z())
+                } else {
+                    crate::snell::reflect(&k, &n)
+                };
+                let out = p_out(&unit.0, &k_out, side);
+                let quick = p_out_of_unit(&unit.0, &k_out.normalize(), side);
+                assert!((out - quick).norm() < 1e-12, "{side:?}: {out:?} vs {quick:?}");
+            }
+        }
+        // A zero or non-finite direction is still the zero vector, as `p_out`.
+        assert!(p_out_of_unit(&Vec3::x(), &Vec3::zeros(), Side::Transmit).norm() == 0.0);
+        assert!(p_out_of_unit(&Vec3::x(), &Vec3::new(f64::NAN, 0.0, 0.0), Side::Transmit).norm() == 0.0);
     }
 }

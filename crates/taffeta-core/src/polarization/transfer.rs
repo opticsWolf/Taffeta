@@ -102,7 +102,7 @@ use crate::interaction::{Branch, BranchKind, Context, InterfaceAnswer, Interacti
 use crate::snell::Side;
 use crate::types::Vec3;
 
-use super::{JonesMatrix, JonesVector};
+use super::{ComplexField, JonesMatrix, JonesVector};
 
 /// Where a branch's complex amplitudes came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +150,7 @@ impl BranchAmplitudes {
         JonesMatrix::from_amplitudes(self.s, self.p).prt_matrix(k_in, normal, k_out, self.side)
     }
 
-    /// [`Self::prt`] from the axes the caller already holds: the hit's own
+    /// [`Self::prt_with`] from the axes the caller already holds: the hit's own
     /// `(ŝ, p̂_in)` and the branch's outgoing `p̂`.
     ///
     /// A tracer computes both anyway — `p̂_out` is
@@ -162,6 +162,33 @@ impl BranchAmplitudes {
     #[inline]
     pub fn prt_with(&self, pair_in: &(Vec3, Vec3), p_out: &Vec3) -> Matrix3<Index> {
         JonesMatrix::from_amplitudes(self.s, self.p).prt_matrix_with(&pair_in.0, &pair_in.1, p_out)
+    }
+
+    /// [`Self::prt_with`] with the two off-diagonal products of a diagonal
+    /// operator skipped, for a tracer whose numbers are not pinned bit for bit.
+    ///
+    /// The branch's operator is always diagonal — one amplitude per channel — so
+    /// the third of the arithmetic that its two zero channels would spend is
+    /// known to be wasted; see
+    /// [`JonesMatrix::prt_diagonal_with`](crate::polarization::JonesMatrix::prt_diagonal_with)
+    /// for what that costs in the sign of a vanishing entry.
+    #[must_use]
+    #[inline]
+    pub fn prt_diagonal_with(&self, pair_in: &(Vec3, Vec3), p_out: &Vec3) -> Matrix3<Index> {
+        JonesMatrix::from_amplitudes(self.s, self.p).prt_diagonal_with(&pair_in.0, &pair_in.1, p_out)
+    }
+
+    /// The field the branch makes of `e`, from the axes the caller already
+    /// holds: `P·e` without building `P`.
+    ///
+    /// This is the same operator [`Self::prt_with`] returns, applied to the field
+    /// instead of returned: two projections onto real axes and four complex
+    /// scalings. It agrees with `Self::prt_with(...) * e` to round-off, not bit
+    /// for bit — see [`JonesMatrix::apply_prt_with`](crate::polarization::JonesMatrix::apply_prt_with).
+    #[must_use]
+    #[inline]
+    pub fn apply_with(&self, pair_in: &(Vec3, Vec3), p_out: &Vec3, e: &ComplexField) -> ComplexField {
+        JonesMatrix::from_amplitudes(self.s, self.p).apply_prt_with(&pair_in.0, &pair_in.1, p_out, e)
     }
 
     /// Whether the branch has a polarization model behind it, i.e. whether the
@@ -202,13 +229,26 @@ fn finite_weight(weight: f64) -> f64 {
     if weight.is_finite() { weight.max(0.0) } else { 0.0 }
 }
 
+/// `|z|`: the number [`Index::norm`] gives, without its `hypot` on a real
+/// amplitude.
+///
+/// A transparent interface, and a real coating answer, give amplitudes with an
+/// imaginary part of exactly zero; `hypot(x, 0)` is `|x|` by the standard, and
+/// so is `|x|`, but one of them is a library call and the other is one
+/// instruction. An absorbing exit medium or a total internal reflection gives a
+/// complex amplitude, where the `hypot` is the number wanted and is kept.
+#[inline]
+fn modulus(amplitude: Index) -> f64 {
+    if amplitude.im == 0.0 { amplitude.re.abs() } else { amplitude.norm() }
+}
+
 /// `amplitude` with the phase it carries and the modulus `power` asks for.
 ///
 /// A vanishing or non-finite amplitude carries no phase to keep, so the channel
 /// is zero — or, when the power is what vanished, zero too. This cannot divide by
 /// zero, which is what keeps a grazing or exactly-critical hit finite.
 fn normalize(amplitude: Index, power: f64) -> Index {
-    let modulus = amplitude.norm();
+    let modulus = modulus(amplitude);
     if !modulus.is_finite() {
         return Index::new(0.0, 0.0);
     }
@@ -258,10 +298,15 @@ fn bare_channels(ctx: &Context<'_>, cos_i: f64, side: Side) -> ((Index, Index), 
 pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: InteractionKind) -> BranchAmplitudes {
     let weight = finite_weight(branch.weight);
     let side = branch_side(branch);
-    let root = normalize(Index::new(1.0, 0.0), weight);
-    let scalar = BranchAmplitudes { s: root, p: root, source: AmplitudeSource::Scalar, side, weight };
+    // The non-polarizing answer, `√weight` on both channels. It is built by the
+    // one door that needs it rather than up front: it costs a `hypot`, and every
+    // branch of a real interface returns the other thing.
+    let scalar = || {
+        let root = normalize(Index::new(1.0, 0.0), weight);
+        BranchAmplitudes { s: root, p: root, source: AmplitudeSource::Scalar, side, weight }
+    };
     if !is_interface_branch(branch, interaction) {
-        return scalar;
+        return scalar();
     }
 
     let cos_i = ctx.cos_i();
@@ -275,9 +320,9 @@ pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: Intera
                 coating.amplitudes(cos_i, ctx.wavelength_nm, ctx.n1, ctx.n2, ctx.hit.front_face)
             else {
                 // A coating with no amplitudes is a bare power split (clause 2).
-                return scalar;
+                return scalar();
             };
-            let power = branch.interface.map_or_else(
+            let power = branch.interface.as_ref().map_or_else(
                 || coating.response(cos_i, ctx.wavelength_nm, ctx.n1, ctx.n2, ctx.hit.front_face),
                 |carried| carried.power,
             );
@@ -292,8 +337,10 @@ pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: Intera
             (AmplitudeSource::Coating, raw, p_s, p_p)
         }
         None => {
-            let (raw, power) = match branch.interface {
-                Some(InterfaceAnswer { amplitudes: Some(raw), power }) => (raw, power),
+            // The carrier is read rather than copied: it is the biggest thing on
+            // a branch, and both halves are taken by reference.
+            let (raw, power) = match &branch.interface {
+                Some(InterfaceAnswer { amplitudes: Some(raw), power }) => (*raw, *power),
                 _ => bare_channels(ctx, cos_i, side),
             };
             let (p_s, p_p) = match side {
@@ -308,7 +355,7 @@ pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: Intera
     // index is how an ideal mirror looks to Fresnel (`r = 0`), and its weight
     // is the full one; the relative threshold keeps a rounding-sized `r` out.
     if weight > 0.0 && p_s.max(p_p) <= weight * 1e-12 {
-        return scalar;
+        return scalar();
     }
     BranchAmplitudes { s: normalize(raw.0, p_s), p: normalize(raw.1, p_p), source, side, weight }
 }
@@ -707,6 +754,51 @@ mod tests {
                     assert!(power.is_finite() && power >= 0.0, "{deg}°: power {power}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_diagonal_and_fused_doors_are_the_general_one_to_round_off() {
+        // A branch's operator is diagonal, so the two doors that skip its zero
+        // channels — the 3×3 without them, and the 3×3 never built at all —
+        // have to give what the general door gives: a matrix entry for entry, a
+        // field component for component, to round-off.
+        let direction = Vec3::new(0.3, -0.2, -1.0).normalize();
+        let h = hit_axis(direction);
+        let c = context(direction, &h, re(1.0), re(1.5), Some(&FresnelCoating));
+        let probe = Index::new(0.4, -0.7);
+        let field = crate::polarization::as_complex(&Vec3::new(0.3, -0.5, 0.2))
+            + crate::polarization::as_complex(&direction) * probe;
+        for branch in branches(&Refractive { branching: true }, &c) {
+            let a = branch_amplitudes(&c, &branch, InteractionKind::Refract);
+            let (s_hat, p_in) = sp_basis(&c.direction, &c.hit.normal);
+            let p_leave = crate::polarization::p_out(&s_hat, &branch.direction, a.side);
+            let general = a.prt_with(&(s_hat, p_in), &p_leave);
+            let diagonal = a.prt_diagonal_with(&(s_hat, p_in), &p_leave);
+            for i in 0..3 {
+                for j in 0..3 {
+                    let (x, y) = (general[(i, j)], diagonal[(i, j)]);
+                    assert!(
+                        (x - y).norm() <= 1e-15 * x.norm().max(1.0),
+                        "entry ({i}, {j}): {x:?} vs {y:?}"
+                    );
+                }
+            }
+            // The fused field is the matrix's own product, to round-off, and it
+            // is transverse to the outgoing direction.
+            let applied = a.apply_with(&(s_hat, p_in), &p_leave, &field);
+            let by_matrix = general * field;
+            for i in 0..3 {
+                assert!(
+                    (applied[i] - by_matrix[i]).norm() <= 1e-15 * by_matrix[i].norm().max(1.0),
+                    "component {i}: {:?} vs {:?}",
+                    applied[i],
+                    by_matrix[i]
+                );
+            }
+            let along = crate::polarization::dot_real(&applied, &branch.direction.normalize());
+            assert!(along.norm() < 1e-12, "P·E is not transverse: {along:?}");
+            assert!(applied.iter().map(|z| z.norm_sqr()).sum::<f64>() > 1e-6);
         }
     }
 

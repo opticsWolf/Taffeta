@@ -25,6 +25,7 @@
 
 use pyo3::prelude::*;
 
+pub mod analysis;
 pub mod coatings;
 pub mod convert;
 pub mod error;
@@ -57,6 +58,7 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     materials::register(m)?;
     sequential::register(m)?;
+    analysis::register(m)?;
     import::register(m)?;
     waveguide::register(m)?;
     coatings::register(m)?;

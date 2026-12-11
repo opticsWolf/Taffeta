@@ -9,9 +9,11 @@ license.workspace      = true
 [dependencies]
 taffeta-core = { workspace = true }
 thiserror    = { workspace = true }
+rayon        = { workspace = true }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 taffeta-materials = { workspace = true }
+rayon             = { workspace = true }

@@ -3,7 +3,9 @@
 //! `LayerStack` is the stack as plain data, `Coating` solves it through navette for
 //! one angle and wavelength, and `CoatingLut` tabulates it so a trace can look it
 //! up. `CoatingLut.response` is the vectorised door: `cos θ` and `λ` may be arrays,
-//! and the answer comes back as four NumPy arrays.
+//! and the answer comes back as four NumPy arrays. `LayerStack.reflectance_at` and
+//! `LayerStack.transmittance_at` are the same door onto the exact solve, with no
+//! table in between.
 
 use std::sync::Arc;
 
@@ -15,7 +17,7 @@ use taffeta::coatings::{
 };
 use taffeta::core::fresnel::Index;
 
-use crate::convert::{array1, rows1};
+use crate::convert::{ScalarOrArray, array1, broadcast, rows1};
 use crate::error;
 use crate::materials::Material;
 
@@ -140,6 +142,75 @@ impl Stack {
         self.inner.thickness_nm()
     }
 
+    /// The unpolarized reflectance of this stack, over arrays of `cos θ` and λ.
+    ///
+    /// The film materials are resolved against `registry`, and the two media
+    /// around the stack are the real indices `n_incident` and `n_substrate`.
+    /// `cos_theta` and `wavelength_nm` may each be a scalar or a 1-D array; a
+    /// scalar spreads over the other, and two arrays must be the same length or
+    /// one of them a single value. `front` False reads the films from the other
+    /// side of the substrate.
+    ///
+    /// This is `LayerStack::reflectance_at`'s number — `(r_s + r_p)/2` from one
+    /// exact solve per point — vectorised, with the medium indices passed rather
+    /// than read from a table. For dispersive media use `CoatingLut`.
+    ///
+    /// # Errors
+    /// [`CoatingError`][crate::error::CoatingError] when the stack cannot be
+    /// solved (a film names a material the registry lacks, for one) or the two
+    /// arguments do not broadcast.
+    #[pyo3(signature = (
+        cos_theta,
+        wavelength_nm,
+        registry,
+        n_incident = 1.0,
+        n_substrate = 1.0,
+        front = true
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn reflectance_at(
+        &self,
+        py: Python<'_>,
+        cos_theta: ScalarOrArray<'_>,
+        wavelength_nm: ScalarOrArray<'_>,
+        registry: &Registry,
+        n_incident: f64,
+        n_substrate: f64,
+        front: bool,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        self.power_at(py, cos_theta, wavelength_nm, registry, n_incident, n_substrate, front, false)
+    }
+
+    /// The unpolarized transmittance of this stack, `(t_s + t_p)/2`.
+    ///
+    /// Same arguments, same broadcasting and the same exact solve as
+    /// [`Stack::reflectance_at`]. A lossless stack gives
+    /// `spectrum.reflectance_at(...) + spectrum.transmittance_at(...) == 1`.
+    ///
+    /// # Errors
+    /// See [`Stack::reflectance_at`].
+    #[pyo3(signature = (
+        cos_theta,
+        wavelength_nm,
+        registry,
+        n_incident = 1.0,
+        n_substrate = 1.0,
+        front = true
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn transmittance_at(
+        &self,
+        py: Python<'_>,
+        cos_theta: ScalarOrArray<'_>,
+        wavelength_nm: ScalarOrArray<'_>,
+        registry: &Registry,
+        n_incident: f64,
+        n_substrate: f64,
+        front: bool,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        self.power_at(py, cos_theta, wavelength_nm, registry, n_incident, n_substrate, front, true)
+    }
+
     /// The material names, front first.
     fn materials(&self) -> Vec<String> {
         self.inner.layers().iter().map(|layer| layer.material.clone()).collect()
@@ -163,6 +234,59 @@ impl Stack {
 #[pyfunction]
 fn quarter_wave(design_nm: f64, index: f64) -> f64 {
     quarter_wave_nm(design_nm, index)
+}
+
+impl Stack {
+    /// One exact solve per point, outside the GIL, and one channel of the answer.
+    ///
+    /// `transmitted` picks `(t_s + t_p)/2` instead of `(r_s + r_p)/2`; the first
+    /// is the number `LayerStack::reflectance_at` returns, and both come from the
+    /// same `NavetteSample` so a lossless stack adds them to exactly one.
+    #[allow(clippy::too_many_arguments)]
+    fn power_at(
+        &self,
+        py: Python<'_>,
+        cos_theta: ScalarOrArray<'_>,
+        wavelength_nm: ScalarOrArray<'_>,
+        registry: &Registry,
+        n_incident: f64,
+        n_substrate: f64,
+        front: bool,
+        transmitted: bool,
+    ) -> PyResult<Py<PyArray1<f64>>> {
+        let cosines = cos_theta.values("cos_theta")?;
+        let wavelengths = wavelength_nm.values("wavelength_nm")?;
+        let (cosines, wavelengths) = broadcast(cosines, wavelengths, "cos_theta", "wavelength_nm")
+            .map_err(|error| error::coating(error.to_string()))?;
+        let requested: Vec<(f64, f64)> = cosines.into_iter().zip(wavelengths).collect();
+        let stack = Arc::new(self.inner.clone());
+        let registry = Arc::new(registry.inner.clone());
+        let solved = py.detach(move || -> Result<Vec<f64>, String> {
+            // No cache: a scattered `(cos θ, λ)` pair has nothing to share, and an
+            // unbounded one would keep the solve's answers alive past the call.
+            let coating = NavetteCoating::new(stack, registry).with_cache_capacity(0);
+            let mut powers = Vec::with_capacity(requested.len());
+            for (cos_theta, wavelength_nm) in requested {
+                let sample = coating
+                    .sample(
+                        cos_theta,
+                        wavelength_nm,
+                        Index::new(n_incident, 0.0),
+                        Index::new(n_substrate, 0.0),
+                        front,
+                    )
+                    .map_err(|error| error.to_string())?;
+                let power = sample.power();
+                powers.push(if transmitted {
+                    0.5 * (power.ts + power.tp)
+                } else {
+                    0.5 * (power.rs + power.rp)
+                });
+            }
+            Ok(powers)
+        });
+        Ok(array1(py, solved.map_err(error::coating)?))
+    }
 }
 
 /// The materials a stack's film names are resolved against.

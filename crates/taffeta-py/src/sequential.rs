@@ -492,6 +492,13 @@ impl Pattern {
     }
 }
 
+impl Pattern {
+    /// The engine's pattern.
+    pub(crate) fn inner(&self) -> PupilPattern {
+        self.inner
+    }
+}
+
 /// A launcher: the pupil coordinate to ray mapping for one system and wavelength.
 #[pyclass(module = "taffeta", name = "Launcher")]
 #[derive(Clone)]
@@ -510,13 +517,36 @@ impl Launcher {
     /// The engine's launcher, built on demand so nothing borrows out of a
     /// `pyclass`.
     fn engine(&self) -> PyResult<SeqLauncher<'_>> {
-        let mut launcher = SeqLauncher::new(&self.system, self.wavelength_nm).map_err(error::seq)?;
-        launcher = launcher.with_mode(self.mode);
-        if let Some(radius) = self.pupil_radius_mm {
-            launcher = launcher.with_pupil_radius(radius);
-        }
-        Ok(launcher)
+        engine_of(&self.system, self.wavelength_nm, self.mode, self.pupil_radius_mm)
     }
+
+    /// The four things the engine's launcher is built from, owned.
+    ///
+    /// An analysis frees the GIL before it traces, so it cannot hold a borrow of
+    /// a `pyclass`: it takes these instead and rebuilds the launcher inside the
+    /// released region.
+    pub(crate) fn parts(&self) -> (Arc<ResolvedSystem>, f64, AimingMode, Option<f64>) {
+        (Arc::clone(&self.system), self.wavelength_nm, self.mode, self.pupil_radius_mm)
+    }
+}
+
+/// The engine's launcher for a resolved system and its aiming.
+///
+/// # Errors
+/// [`SeqError`][crate::error::SeqError] when the system cannot launch at that
+/// wavelength.
+pub(crate) fn engine_of<'a>(
+    system: &'a ResolvedSystem,
+    wavelength_nm: f64,
+    mode: AimingMode,
+    pupil_radius_mm: Option<f64>,
+) -> PyResult<SeqLauncher<'a>> {
+    let mut launcher = SeqLauncher::new(system, wavelength_nm).map_err(error::seq)?;
+    launcher = launcher.with_mode(mode);
+    if let Some(radius) = pupil_radius_mm {
+        launcher = launcher.with_pupil_radius(radius);
+    }
+    Ok(launcher)
 }
 
 #[pymethods]
@@ -577,6 +607,13 @@ pub struct Spot {
     inner: SeqSpot,
 }
 
+impl Spot {
+    /// The engine's diagram, so an MTF can be computed from it.
+    pub(crate) fn engine(&self) -> &SeqSpot {
+        &self.inner
+    }
+}
+
 #[pymethods]
 impl Spot {
     /// Traces `pattern` at `field`.
@@ -584,11 +621,14 @@ impl Spot {
     /// # Errors
     /// [`SeqError`][crate::error::SeqError] from the launch or the trace.
     #[staticmethod]
-    fn compute(launcher: &Launcher, field: &Field, pattern: &Pattern) -> PyResult<Self> {
-        let engine = launcher.engine()?;
-        Ok(Self {
-            inner: SeqSpot::compute_with(&engine, field.inner, pattern.inner).map_err(error::seq)?,
-        })
+    fn compute(py: Python<'_>, launcher: &Launcher, field: &Field, pattern: &Pattern) -> PyResult<Self> {
+        let (system, wavelength_nm, mode, radius) = launcher.parts();
+        let (field, pattern) = (field.inner, pattern.inner);
+        let inner = py.detach(move || -> PyResult<SeqSpot> {
+            let engine = engine_of(&system, wavelength_nm, mode, radius)?;
+            SeqSpot::compute_with(&engine, field, pattern).map_err(error::seq)
+        })?;
+        Ok(Self { inner })
     }
 
     /// The RMS radius about the centroid, in mm.
@@ -682,12 +722,19 @@ impl Wavefront {
     /// [`SeqError`][crate::error::SeqError] when the system declares no stop, the
     /// chief ray is blocked, or a trace fails.
     #[staticmethod]
-    fn compute(launcher: &Launcher, field: &Field, pattern: &Pattern) -> PyResult<Self> {
-        let engine = launcher.engine()?;
-        Ok(Self {
-            inner: SeqWavefront::compute_with(&engine, field.inner, pattern.inner)
-                .map_err(error::seq)?,
-        })
+    fn compute(
+        py: Python<'_>,
+        launcher: &Launcher,
+        field: &Field,
+        pattern: &Pattern,
+    ) -> PyResult<Self> {
+        let (system, wavelength_nm, mode, radius) = launcher.parts();
+        let (field, pattern) = (field.inner, pattern.inner);
+        let inner = py.detach(move || -> PyResult<SeqWavefront> {
+            let engine = engine_of(&system, wavelength_nm, mode, radius)?;
+            SeqWavefront::compute_with(&engine, field, pattern).map_err(error::seq)
+        })?;
+        Ok(Self { inner })
     }
 
     /// The RMS wavefront error in waves.
@@ -754,11 +801,17 @@ impl Seidel {
     /// [`SeqError`][crate::error::SeqError] when the entrance pupil is undefined
     /// or the paraxial model is degenerate.
     #[staticmethod]
-    fn compute(system: &Resolved, field_angle_deg: f64, wavelength_nm: f64) -> PyResult<Self> {
-        Ok(Self {
-            inner: SeqSeidel::compute(&system.inner, field_angle_deg, wavelength_nm)
-                .map_err(error::seq)?,
-        })
+    fn compute(
+        py: Python<'_>,
+        system: &Resolved,
+        field_angle_deg: f64,
+        wavelength_nm: f64,
+    ) -> PyResult<Self> {
+        let resolved = Arc::clone(&system.inner);
+        let inner = py.detach(move || {
+            SeqSeidel::compute(&resolved, field_angle_deg, wavelength_nm).map_err(error::seq)
+        })?;
+        Ok(Self { inner })
     }
 
     /// The same sums with an explicit pupil semi-diameter in mm.
@@ -767,20 +820,23 @@ impl Seidel {
     /// See [`Seidel::compute`].
     #[staticmethod]
     fn compute_with_pupil(
+        py: Python<'_>,
         system: &Resolved,
         field_angle_deg: f64,
         wavelength_nm: f64,
         pupil_radius_mm: f64,
     ) -> PyResult<Self> {
-        Ok(Self {
-            inner: SeqSeidel::compute_with_pupil(
-                &system.inner,
+        let resolved = Arc::clone(&system.inner);
+        let inner = py.detach(move || {
+            SeqSeidel::compute_with_pupil(
+                &resolved,
                 field_angle_deg,
                 wavelength_nm,
                 pupil_radius_mm,
             )
-            .map_err(error::seq)?,
-        })
+            .map_err(error::seq)
+        })?;
+        Ok(Self { inner })
     }
 
     /// Spherical aberration.
@@ -905,11 +961,18 @@ impl Zernike {
     /// [`SeqError`][crate::error::SeqError] for fewer usable samples than terms,
     /// or a pupil sampling that does not span the disc.
     #[staticmethod]
-    fn compute(wavefront: &Wavefront, ordering_name: &str, terms: usize) -> PyResult<Self> {
-        Ok(Self {
-            inner: SeqZernike::compute(&wavefront.inner, ordering(ordering_name)?, terms)
-                .map_err(error::seq)?,
-        })
+    fn compute(
+        py: Python<'_>,
+        wavefront: &Wavefront,
+        ordering_name: &str,
+        terms: usize,
+    ) -> PyResult<Self> {
+        let samples = wavefront.inner.clone();
+        let ordering = ordering(ordering_name)?;
+        let inner = py.detach(move || {
+            SeqZernike::compute(&samples, ordering, terms).map_err(error::seq)
+        })?;
+        Ok(Self { inner })
     }
 
     /// The fitted coefficients, term 1 first.
@@ -1240,20 +1303,25 @@ fn trace_polarized(
 /// [`SeqError`][crate::error::SeqError] from the aim or the trace.
 #[pyfunction]
 fn launch(
+    py: Python<'_>,
     launcher: &Launcher,
     field: &Field,
     pupil_x: f64,
     pupil_y: f64,
 ) -> PyResult<Option<(f64, f64)>> {
-    let engine = launcher.engine()?;
-    let pupil = SeqPupil::new(pupil_x, pupil_y);
-    let result = engine.trace(field.inner, pupil).map_err(error::seq)?;
-    if result.blocked.is_some() {
-        return Ok(None);
-    }
-    Ok(result
-        .record_at_image(engine.system())
-        .map(|record| (record.local.x, record.local.y)))
+    let (system, wavelength_nm, mode, radius) = launcher.parts();
+    let field = field.inner;
+    py.detach(move || -> PyResult<Option<(f64, f64)>> {
+        let engine = engine_of(&system, wavelength_nm, mode, radius)?;
+        let pupil = SeqPupil::new(pupil_x, pupil_y);
+        let result = engine.trace(field, pupil).map_err(error::seq)?;
+        if result.blocked.is_some() {
+            return Ok(None);
+        }
+        Ok(result
+            .record_at_image(engine.system())
+            .map(|record| (record.local.x, record.local.y)))
+    })
 }
 
 /// Registers the module's classes and functions.

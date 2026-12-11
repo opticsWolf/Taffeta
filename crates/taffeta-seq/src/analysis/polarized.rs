@@ -301,8 +301,13 @@ mod tests {
         assert!(horizontal.mean_diattenuation() > 1e-4, "D = {}", horizontal.mean_diattenuation());
         assert!((horizontal.mean_diattenuation() - vertical.mean_diattenuation()).abs() < 1e-12);
         // With no absorbing layer and no TIR there is no retardance either: the
-        // phases of the two channels are equal (0 or π) at every face.
-        assert!(horizontal.mean_retardance() < 1e-9, "R = {}", horizontal.mean_retardance());
+        // phases of the two channels are equal (0 or π) at every face. The
+        // *magnitude* is read off `acos` of the polar decomposition's trace,
+        // which resolves a retardance of zero only to `√ε` ≈ 1.5e-8 rad —
+        // `acos(1 − x) ≈ √(2x)` — so the magnitude is asserted at that
+        // resolution and the *signed* readout, which is an argument difference
+        // and is exactly zero here, at the tighter one.
+        assert!(horizontal.mean_retardance() < 1e-7, "R = {}", horizontal.mean_retardance());
         assert!(horizontal.mean_signed_retardance().abs() < 1e-9);
         Ok(())
     }

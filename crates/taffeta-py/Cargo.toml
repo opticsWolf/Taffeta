@@ -1,6 +1,10 @@
 [package]
 name              = "taffeta-py"
-version.workspace = true
+# The wheel has its own cadence (plan Phase D): the binding tracks the workspace
+# but versions independently, because a Python user gets a wheel release while the
+# Rust crates stay on theirs. `pyproject.toml` takes the version from here
+# (`dynamic = ["version"]`), so this line is the wheel's version.
+version           = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -26,7 +30,9 @@ taffeta = { path = "../taffeta", version = "0.1.0" }
 # `abi3-py310` is one wheel for every CPython >= 3.10; `extension-module` is what
 # keeps libpython out of the link line, which is why `cargo build`/`cargo test`
 # need no Python toolchain (see `python-wheels.yml` and `README.md`).
-pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"] }
+# `num-complex` is what lets a trace's field (`nalgebra`'s `Complex<f64>`)
+# cross as a Python `complex` in a path record.
+pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module", "num-complex"] }
 numpy = "0.30"
 
 # The workspace lints, spelled out rather than inherited: `cargo` refuses to

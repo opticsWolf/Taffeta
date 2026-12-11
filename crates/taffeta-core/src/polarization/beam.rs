@@ -160,35 +160,48 @@ impl BeamFrame {
     /// [`sp_basis`](super::sp_basis) of it.
     #[inline]
     pub fn carry_through(&mut self, incoming: &(Vec3, Vec3), p_leave: &Vec3) {
+        self.carry_with_basis(incoming, p_leave);
+    }
+
+    /// [`Self::carry_through`] that also returns the change of basis it applied:
+    /// row `i` is the frame's axis `i` in the hit's `(ŝ, p̂_in)` coefficients —
+    /// [`Self::change_of_basis`]'s matrix for the pair a tracer already holds.
+    ///
+    /// A tracer that reads an accumulated operator back in the frame it carried
+    /// needs exactly this matrix once per hit, and the transport is computed from
+    /// it, so returning it costs nothing: the four dot products are the ones the
+    /// transport uses.
+    #[inline]
+    pub fn carry_with_basis(&mut self, incoming: &(Vec3, Vec3), p_leave: &Vec3) -> [[f64; 2]; 2] {
+        let (s_hit, p_in) = (incoming.0, incoming.1);
+        let (a, b) = (self.s.dot(&s_hit), self.s.dot(&p_in));
+        let (c, d) = (self.p.dot(&s_hit), self.p.dot(&p_in));
         // A zero `p̂_out` — a direction with no transverse plane — leaves the
         // frame as it was.
-        if p_leave.dot(p_leave) <= f64::MIN_POSITIVE {
-            return;
+        if p_leave.dot(p_leave) > f64::MIN_POSITIVE {
+            // The frame's coefficients in the incoming basis, read back in the
+            // outgoing one: the unfolding rule, and the per-hit change of basis
+            // (`Self::change_of_basis`) written out. Both bases are unit and
+            // orthogonal and the coefficients are the rows of an orthogonal
+            // matrix, so the result is too — there is nothing to renormalize per
+            // hit; a caller's own pair is made orthonormal once, by
+            // [`Self::new`].
+            //
+            // The very common case is both bases sharing their `ŝ` axis up to a
+            // sign, and then the frame's `p̂` is the hit's own up to a sign as
+            // well: two signs and two scaled copies, no cross terms. Every
+            // coaxial prescription, every meridional ray and every chain of folds
+            // about one axis is that case — a folded path included, which is the
+            // whole point of the transport.
+            if a.abs() > 1.0 - 1e-9 {
+                self.s = s_hit * a;
+                self.p = *p_leave * d;
+            } else {
+                self.s = s_hit * a + *p_leave * b;
+                self.p = s_hit * c + *p_leave * d;
+            }
         }
-        let (s_hit, p_in) = (incoming.0, incoming.1);
-        // The frame's coefficients in the incoming basis, read back in the
-        // outgoing one: the unfolding rule, and the per-hit change of basis
-        // (`Self::change_of_basis`) written out. Both bases are unit and
-        // orthogonal and the coefficients are the rows of an orthogonal matrix,
-        // so the result is too — there is nothing to renormalize per hit; a
-        // caller's own pair is made orthonormal once, by [`Self::new`].
-        //
-        // The very common case is both bases sharing their `ŝ` axis up to a
-        // sign, and then the frame's `p̂` is the hit's own up to a sign as well:
-        // two signs and two scaled copies, no cross terms. Every coaxial
-        // prescription, every meridional ray and every chain of folds about one
-        // axis is that case — a folded path included, which is the whole point
-        // of the transport.
-        let along = self.s.dot(&s_hit);
-        if along.abs() > 1.0 - 1e-9 {
-            self.s = s_hit * along;
-            self.p = *p_leave * self.p.dot(&p_in);
-        } else {
-            let (a, b) = (along, self.s.dot(&p_in));
-            let (c, d) = (self.p.dot(&s_hit), self.p.dot(&p_in));
-            self.s = s_hit * a + *p_leave * b;
-            self.p = s_hit * c + *p_leave * d;
-        }
+        [[a, b], [c, d]]
     }
 }
 
@@ -205,6 +218,42 @@ mod tests {
             && s.dot(&p).abs() < tol
             && s.dot(&k.normalize()).abs() < tol
             && p.dot(&k.normalize()).abs() < tol
+    }
+
+    #[test]
+    fn the_transport_returns_the_change_of_basis_it_applied() {
+        // `carry_with_basis` is `carry_through` plus the rows the hit's change of
+        // basis is built from: the same frame out, and rows that are the frame's
+        // own coordinates in the hit's `(ŝ, p̂_in)`.
+        let k_in = Vec3::new(0.4, -0.2, -1.0).normalize();
+        let normal = Vec3::new(0.02, 0.01, 1.0);
+        let facing = if k_in.dot(&normal) > 0.0 { -normal } else { normal };
+        for (k_out, side) in [
+            (crate::snell::refract(&k_in, &facing, 1.0, 1.5).unwrap_or(Vec3::z()), Side::Transmit),
+            (crate::snell::reflect(&k_in, &facing), Side::Reflect),
+        ] {
+            let pair = sp_basis(&k_in, &facing);
+            let p_leave = p_out(&pair.0, &k_out, side);
+            let started = BeamFrame::at(&Vec3::new(0.1, 0.0, -1.0), &facing);
+            let (mut reported, mut carried) = (started, started);
+            let rows = reported.carry_with_basis(&pair, &p_leave);
+            carried.carry_through(&pair, &p_leave);
+            // The frame is the one the plain transport leaves.
+            assert!((reported.s() - carried.s()).norm() < 1e-15);
+            assert!((reported.p() - carried.p()).norm() < 1e-15);
+            // The rows are the frame's coordinates in the hit's own basis, which
+            // is what `change_of_basis` states — read off the frame as it was.
+            let (s_hit, p_in) = pair;
+            for (i, axis) in [started.s(), started.p()].into_iter().enumerate() {
+                assert!((rows[i][0] - axis.dot(&s_hit)).abs() < 1e-15);
+                assert!((rows[i][1] - axis.dot(&p_in)).abs() < 1e-15);
+            }
+            // A zero `p̂_out` transports nothing and still reports the rows.
+            let mut still = started;
+            let unchanged = still.carry_with_basis(&pair, &Vec3::zeros());
+            assert!((still.s() - started.s()).norm() < 1e-15);
+            assert!((unchanged[0][0] - started.s().dot(&s_hit)).abs() < 1e-15);
+        }
     }
 
     #[test]

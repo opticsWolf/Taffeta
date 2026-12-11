@@ -20,13 +20,27 @@
 //! - the accumulated 3×3 polarization ray-tracing matrix
 //!   `P = P_n···P_1`, from which the pupil map's diattenuation and retardance
 //!   come;
-//! - one [`PolarizedStep`] per surface, with the operator that hit applied and
-//!   the power before and after it.
+//! - one [`PolarizedStep`] per surface, with the two amplitudes that hit applied
+//!   and the power before and after it.
 //!
 //! The scalar [`TraceResult`] is inside [`PolarizedTrace::trace`], unchanged, so
 //! a caller gets the geometry, the optical path, the block reason and the scalar
 //! throughput without a second trace — and the two modes can be compared ray by
 //! ray.
+//!
+//! # How the operator is accumulated
+//!
+//! A 3×3 product per surface is the obvious way to accumulate `P_n···P_1` and it
+//! is twice the arithmetic of the alternative, which is what the loop does: an
+//! operator between two *transverse pairs* is a 2×2, and the readout pair
+//! this module already carries along the beam ([`BeamFrame`]) is exactly such a
+//! pair. Each hit contributes `R·diag(s, p)·Rᵀ` there — `R` being the change of
+//! basis the hit applies to the carried pair, which the transport computes anyway
+//! — and the accumulated 2×2 is expanded to the 3×3 once, at the end, where
+//! [`PolarizedTrace::prt`] wants one. The field is applied the same way: from
+//! `P = a·ŝ⊗ŝ + d·p̂_out⊗p̂_in` it is `ŝ·(a(ŝ·E)) + p̂_out·(d(p̂_in·E))`, with no matrix
+//! built at all. Both give the 3×3 route's numbers to a few ulps rather than bit
+//! for bit; where, and how far, is `MILESTONE.md` §12.4.
 //!
 //! # The input state and its basis
 //!
@@ -75,7 +89,8 @@ use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{Branch, BranchKind, Context, InteractionKind};
 use taffeta_core::polarization::{
-    AmplitudeSource, BeamFrame, ComplexField, JonesMatrix, JonesVector, branch_amplitudes, sp_basis,
+    AmplitudeSource, BeamFrame, ComplexField, JonesMatrix, JonesVector, branch_amplitudes, p_out_of_unit,
+    sp_basis_of_unit, turning_pair,
 };
 use taffeta_core::types::{Ray, Vec3};
 
@@ -93,8 +108,17 @@ pub struct PolarizedStep {
     /// Where the two amplitudes came from: a coating, the bare interface, or the
     /// non-polarizing `√weight` fallback.
     pub source: AmplitudeSource,
-    /// The operator the hit applied, in world coordinates.
-    pub matrix: Matrix3<Index>,
+    /// The two complex amplitudes the hit applied, `(s, p)`: the diagonal of the
+    /// hit's Jones matrix in its own `(ŝ, p̂)` basis, which is the whole of the
+    /// operator — `P = s·ŝ⊗ŝ + p·p̂_out⊗p̂_in`. `None` where no branch left the
+    /// surface.
+    ///
+    /// This is what the operator is built *from*: the 3×3 in world coordinates is
+    /// [`BranchAmplitudes::prt_diagonal_with`](taffeta_core::polarization::BranchAmplitudes::prt_diagonal_with)
+    /// of the amplitudes and the pair the surface's `(ŝ, p̂_in)` and `p̂_out`
+    /// name, which a [`SurfaceRecord`] carries as
+    /// its `incoming`, `normal` and `direction`.
+    pub amplitudes: Option<(Index, Index)>,
     /// Power on the ray before the hit, `|E|²`.
     pub power_before: f64,
     /// Power on the ray after it, `|E|²`.
@@ -209,6 +233,60 @@ impl PolarizedTrace {
     }
 }
 
+/// `acc ← (R·diag(s, p)·Rᵀ)·acc`: one hit's operator, read in the carried pair,
+/// multiplied into the accumulated one.
+///
+/// `R` is the change of basis the hit applies ([`BeamFrame::carry_with_basis`]),
+/// so `R·J·Rᵀ` is the operator of the hit in the pair the light carries. It is
+/// formed first — two real products and two real-by-complex ones per entry — and
+/// multiplied into the accumulator second, because the hit's own operator does
+/// not depend on the accumulator: the one step that does is a single 2×2 product,
+/// where the three-stage form chained three of them per surface.
+fn accumulate(
+    accumulated: &[[Index; 2]; 2],
+    change: &[[f64; 2]; 2],
+    s: Index,
+    p: Index,
+) -> [[Index; 2]; 2] {
+    // `R·J·Rᵀ = s·(R·[:,0]⊗R·[:,0]) + p·(R·[:,1]⊗R·[:,1])`.
+    let mut hit = [[Index::new(0.0, 0.0); 2]; 2];
+    for i in 0..2 {
+        for j in 0..2 {
+            hit[i][j] = s * (change[i][0] * change[j][0]) + p * (change[i][1] * change[j][1]);
+        }
+    }
+    // `hit·acc`.
+    [
+        [
+            hit[0][0] * accumulated[0][0] + hit[0][1] * accumulated[1][0],
+            hit[0][0] * accumulated[0][1] + hit[0][1] * accumulated[1][1],
+        ],
+        [
+            hit[1][0] * accumulated[0][0] + hit[1][1] * accumulated[1][0],
+            hit[1][0] * accumulated[0][1] + hit[1][1] * accumulated[1][1],
+        ],
+    ]
+}
+
+/// The 3×3 operator of an accumulated 2×2, in the pair it started and ended in.
+///
+/// `P = ŝ_n⊗r₀ + p̂_n⊗r₁` with `r_j` the `j`-th row of the 2×2 read in
+/// `(ŝ₁, p̂₁)`, which is what makes `P·E` the field the trace carried for any
+/// input state.
+fn expand_readout(readout: &[[Index; 2]; 2], first: &(Vec3, Vec3), last: &(Vec3, Vec3)) -> Matrix3<Index> {
+    let along_s = taffeta_core::polarization::as_complex(&first.0);
+    let along_p = taffeta_core::polarization::as_complex(&first.1);
+    let row0 = along_s * readout[0][0] + along_p * readout[0][1];
+    let row1 = along_s * readout[1][0] + along_p * readout[1][1];
+    let mut prt = Matrix3::zeros();
+    for i in 0..3 {
+        for j in 0..3 {
+            prt[(i, j)] = row0[j] * last.0[i] + row1[j] * last.1[i];
+        }
+    }
+    prt
+}
+
 /// Checks the two indices the way [`taffeta_core::Surface`] does before it
 /// intersects anything, so a material with no value at this wavelength is an
 /// error here too.
@@ -272,6 +350,12 @@ fn trace_polarized_state(
     // The pair the readout is written in: the first hit's basis, carried along
     // the beam by every hit since (see the module documentation).
     let mut carried: Option<BeamFrame> = None;
+    // The pair the accumulated operator is written in, at its two ends: the
+    // carried frame at the first hit and at the last one. The operator itself is
+    // a 2×2 in that pair, `readout`, which is a fifth of the arithmetic of the
+    // 3×3 it stands for — and is turned into the 3×3 once, below.
+    let mut first_pair: Option<(Vec3, Vec3)> = None;
+    let mut readout = [[Index::new(1.0, 0.0), Index::new(0.0, 0.0)], [Index::new(0.0, 0.0), Index::new(1.0, 0.0)]];
     // The power the field carries into the next surface, `|E|²` after the last
     // step: the same number that step recorded, so it is summed once.
     let mut carried_power: Option<f64> = None;
@@ -320,7 +404,10 @@ fn trace_polarized_state(
 
         let crossing = primary.is_some_and(|o| o.kind.crosses());
         let n_after_record = if crossing { n_next } else { n_current };
-        let direction = primary.map_or(current.direction, |o| s.frame().to_global_direction(o.direction));
+        // The primary branch's direction in world coordinates, converted once:
+        // the record, the hit's own `p̂_out` and the next ray all want it.
+        let exit_direction = primary.map(|o| s.frame().to_global_direction(o.direction));
+        let direction = exit_direction.unwrap_or(current.direction);
         let cos_i = (-current.direction.dot(&hit.global.normal)).clamp(-1.0, 1.0);
         records.push(SurfaceRecord {
             index: s.index,
@@ -339,8 +426,11 @@ fn trace_polarized_state(
             incident_angle_deg: cos_i.acos().to_degrees(),
         });
 
-        // The field: the launch basis first, then one operator per surface.
-        let basis_in = sp_basis(&current.direction, &hit.global.normal);
+        // The field: the launch basis first, then one operator per surface. The
+        // ray's direction and the normal are both unit by the time they are
+        // here — `Ray::new` normalized the one and a `Hit`'s normal is unit — so
+        // the basis is built without normalizing either of them again.
+        let basis_in = sp_basis_of_unit(&current.direction, &hit.global.normal);
         let mut e_now = match e.take() {
             Some(launched) => launched,
             None => {
@@ -351,34 +441,47 @@ fn trace_polarized_state(
         // The power the last step left is the power this one starts with; only
         // the first hit has to sum the field.
         let power_before: f64 = carried_power.unwrap_or_else(|| e_now.iter().map(|z| z.norm_sqr()).sum());
-        let (source, matrix, power_after) = match primary {
+        let (source, applied, power_after) = match primary {
             None => {
                 // Nothing leaves the surface: the field ends here.
-                (AmplitudeSource::Scalar, Matrix3::zeros(), 0.0)
+                (AmplitudeSource::Scalar, None, 0.0)
             }
             Some(branch) => {
                 let amplitudes = branch_amplitudes(&ctx, &branch, s.kind());
-                let k_out = s.frame().to_global_direction(branch.direction);
+                let k_out = exit_direction.unwrap_or(current.direction);
                 // The readout pair follows the light through this hit instead
                 // of being rebuilt from the surface's own names: the pair the
                 // hit names on the way in, the p̂ it leaves by, and one change
                 // of basis — all of which are already computed here, and the
                 // pair the operator is built from is the same one.
-                let pair_out = taffeta_core::polarization::p_out(&basis_in.0, &k_out, amplitudes.side);
-                let matrix = amplitudes.prt_with(&basis_in, &pair_out);
-                e_now = matrix * e_now;
+                // A grating order that leaves the plane of incidence (a skew
+                // ray on a `DGRATING`) is written in the plane it turns in, or
+                // its field would not be transverse; the hit's own pair otherwise.
+                let basis_in = turning_pair(&basis_in, &k_out);
+                let pair_out = p_out_of_unit(&basis_in.0, &k_out, amplitudes.side);
+                // The field, one operator per surface, applied without ever
+                // forming the operator: two projections and four scalings.
+                e_now = amplitudes.apply_with(&basis_in, &pair_out, &e_now);
                 let power = e_now.iter().map(|z| z.norm_sqr()).sum();
-                let frame = carried.get_or_insert_with(|| BeamFrame::new(basis_in.0, basis_in.1));
-                frame.carry_through(&basis_in, &pair_out);
+                // The readout pair, and the change of basis this hit applies to
+                // it: the accumulated operator is carried in that pair, which is
+                // one 2×2 product per surface instead of a 3×3 one.
+                let frame = carried.get_or_insert_with(|| {
+                    let started = BeamFrame::new(basis_in.0, basis_in.1);
+                    first_pair = Some(started.pair());
+                    started
+                });
+                let change = frame.carry_with_basis(&basis_in, &pair_out);
+                readout = accumulate(&readout, &change, amplitudes.s, amplitudes.p);
                 output_basis = Some(frame.pair());
-                (amplitudes.source, matrix, power)
+                (amplitudes.source, Some((amplitudes.s, amplitudes.p)), power)
             }
         };
         steps.push(PolarizedStep {
             surface: s.index,
             kind: primary.map(|o| o.kind),
             source,
-            matrix,
+            amplitudes: applied,
             power_before,
             power_after,
         });
@@ -404,8 +507,7 @@ fn trace_polarized_state(
                 if crossing {
                     n_current = n_next;
                 }
-                let next_direction = s.frame().to_global_direction(branch.direction);
-                current = Ray::new(hit.global.point, next_direction, wavelength_nm, current.energy * branch.weight)?;
+                current = Ray::new(hit.global.point, exit_direction.unwrap_or(current.direction), wavelength_nm, current.energy * branch.weight)?;
             }
         }
 
@@ -415,12 +517,13 @@ fn trace_polarized_state(
         }
     }
 
-    // `P_n···P_1`, multiplied out once at the end from the operators the steps
-    // already carry: the same order as accumulating them hit by hit, so the same
-    // bits, and no product for a hit whose operator only feeds the next one.
-    let prt = steps
-        .iter()
-        .fold(Matrix3::<Index>::identity(), |acc, step| step.matrix * acc);
+    // `P_n···P_1`, in the pair the readout was carried in and expanded to the
+    // 3×3 only here: `P = p̂_n ⊗ (k₀₀ŵ₁ + k₀₁p̂₁) + p̂_n ⊗ (k₁₀ŵ₁ + k₁₁p̂₁)`,
+    // which is nine complex products instead of one 3×3 product per surface.
+    let prt = match (first_pair, output_basis, steps.is_empty()) {
+        (Some(first), Some(last), false) => expand_readout(&readout, &first, &last),
+        _ => Matrix3::<Index>::identity(),
+    };
 
     Ok(PolarizedTrace {
         trace: TraceResult {

@@ -426,6 +426,234 @@ class Wavefront:
     def pupil_y(self) -> npt.NDArray[np.float64]:
         """The normalised pupil ``y`` of every unblocked sample."""
 
+class PupilFunction:
+    """The complex pupil function on a square grid over the normalized pupil."""
+
+    @staticmethod
+    def compute(launcher: Launcher, field: Field, size: int) -> PupilFunction:
+        """Traces the pupil of a launcher's system at a field."""
+
+    @staticmethod
+    def ideal(size: int) -> PupilFunction:
+        """The unaberrated reference pupil: unit amplitude, zero phase."""
+
+    @property
+    def size(self) -> int:
+        """Samples across the pupil diameter."""
+
+    @property
+    def transmitting(self) -> int:
+        """Samples inside the disc that transmit light."""
+
+    @property
+    def n_image(self) -> float:
+        """The image-space refractive index."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The vacuum wavelength in nm."""
+
+    @property
+    def bandwidth(self) -> tuple[float, float]:
+        """``(sagittal, tangential)`` direction-cosine bandwidth of the cone."""
+
+    @property
+    def momentum_per_cosine(self) -> float:
+        """``n/λ`` in cycles per millimetre per unit direction cosine."""
+
+    @property
+    def samples(self) -> npt.NDArray[np.complex128]:
+        """The ``size × size`` complex amplitudes, row-major."""
+
+    @property
+    def amplitude(self) -> npt.NDArray[np.float64]:
+        """The ``size × size`` amplitudes ``|P|``, row-major."""
+
+    @property
+    def phase(self) -> npt.NDArray[np.float64]:
+        """The ``size × size`` phases in radians, row-major."""
+
+    @property
+    def cutoff_cpmm(self) -> tuple[float, float]:
+        """The diffraction cutoff ``n·bandwidth/λ``, ``(sagittal, tangential)``."""
+
+    @property
+    def frequency_step_cpmm(self) -> tuple[float, float]:
+        """The frequency step of one pupil lag, ``(sagittal, tangential)``."""
+
+class GeometricPsf:
+    """The geometric (spot-density) point spread function."""
+
+    @staticmethod
+    def compute(
+        launcher: Launcher, field: Field, cells: int, pattern: PupilPattern
+    ) -> GeometricPsf:
+        """Traces a spot diagram and bins it into ``cells × cells``."""
+
+    @staticmethod
+    def from_spot(spot: SpotDiagram, cells: int) -> GeometricPsf:
+        """Bins an existing spot diagram, without tracing anything."""
+
+    @property
+    def cells(self) -> int:
+        """Cells along each axis."""
+
+    @property
+    def spacing_mm(self) -> float:
+        """Cell size in mm."""
+
+    @property
+    def origin(self) -> tuple[float, float]:
+        """The grid's centre in image-local mm."""
+
+    @property
+    def rays(self) -> int:
+        """Rays binned."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The vacuum wavelength in nm."""
+
+    @property
+    def samples(self) -> npt.NDArray[np.float64]:
+        """The ``cells × cells`` fraction of the rays per cell; they sum to one."""
+
+    @property
+    def density_per_mm2(self) -> npt.NDArray[np.float64]:
+        """The same grid as a density in rays per mm²."""
+
+    def peak(self) -> float:
+        """The fraction of the rays in the fullest cell."""
+
+class DiffractionPsf:
+    """The diffraction point spread function: the transform of the pupil."""
+
+    @staticmethod
+    def compute(
+        launcher: Launcher, field: Field, pupil_size: int, grid_size: int
+    ) -> DiffractionPsf:
+        """Traces a pupil and transforms it to ``grid_size``."""
+
+    @staticmethod
+    def from_pupil(pupil: PupilFunction, grid_size: int) -> DiffractionPsf:
+        """Transforms an existing pupil function."""
+
+    @property
+    def strehl(self) -> float:
+        """The Strehl ratio: the peak intensity of the same pupil mask's limit."""
+
+    @property
+    def pupil_size(self) -> int:
+        """Pupil samples across the diameter."""
+
+    @property
+    def grid_size(self) -> int:
+        """The zero-padded FFT grid."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The vacuum wavelength in nm."""
+
+    @property
+    def spacing_mm(self) -> tuple[float, float]:
+        """``(x, y)`` pixel spacing in mm."""
+
+    @property
+    def peak_index(self) -> tuple[int, int]:
+        """The brightest pixel, ``(column, row)``."""
+
+    @property
+    def samples(self) -> npt.NDArray[np.float64]:
+        """The ``grid_size × grid_size`` intensities, zero frequency at the centre."""
+
+    def total(self) -> float:
+        """The total intensity over the grid, ``grid_size²/transmitting``."""
+
+class MtfCurve:
+    """One MTF curve: its frequencies and its modulations."""
+
+    @property
+    def frequencies_cpmm(self) -> npt.NDArray[np.float64]:
+        """Spatial frequencies in cycles per millimetre."""
+
+    @property
+    def values(self) -> npt.NDArray[np.float64]:
+        """Modulations at those frequencies, in ``[0, 1]``."""
+
+    @property
+    def cutoff_cpmm(self) -> float:
+        """The diffraction cutoff of this direction, in cycles/mm."""
+
+    def at(self, frequency_cpmm: float) -> float:
+        """The modulation at a frequency, linearly interpolated and clamped."""
+
+    def frequency_at(self, value: float) -> float | None:
+        """The frequency at which the curve first falls to ``value``."""
+
+    def area(self) -> float:
+        """The area under the curve, in cycles/mm."""
+
+    def __len__(self) -> int: ...
+
+class Mtf:
+    """A modulation transfer function at one field and wavelength."""
+
+    @staticmethod
+    def geometric(
+        launcher: Launcher,
+        field: Field,
+        frequencies_cpmm: Sequence[float] | npt.NDArray[np.float64],
+        bins: int,
+        pattern: PupilPattern,
+    ) -> Mtf:
+        """The geometric MTF of a traced spot diagram."""
+
+    @staticmethod
+    def geometric_from_spot(
+        spot: SpotDiagram,
+        frequencies_cpmm: Sequence[float] | npt.NDArray[np.float64],
+        bins: int,
+        cutoff_cpmm: tuple[float, float],
+    ) -> Mtf:
+        """The geometric MTF of an existing spot diagram, cutoff supplied."""
+
+    @staticmethod
+    def diffraction(pupil: PupilFunction) -> Mtf:
+        """The diffraction MTF: the pupil's normalized autocorrelation."""
+
+    @staticmethod
+    def diffraction_with(launcher: Launcher, field: Field, pupil_size: int) -> Mtf:
+        """Traces a pupil and returns its diffraction MTF."""
+
+    @staticmethod
+    def frequency_grid(cutoff_cpmm: float, points: int) -> npt.NDArray[np.float64]:
+        """A frequency grid from zero to the cutoff in ``points`` samples."""
+
+    @property
+    def kind(self) -> str:
+        """``"geometric"`` or ``"diffraction"``."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The vacuum wavelength in nm."""
+
+    @property
+    def tangential(self) -> MtfCurve:
+        """The meridional curve, along the field's own plane."""
+
+    @property
+    def sagittal(self) -> MtfCurve:
+        """The orthogonal curve."""
+
+    def at(self, frequency_cpmm: float) -> tuple[float, float]:
+        """Both curves at one frequency, ``(tangential, sagittal)``."""
+
+    def diffraction_limit(self) -> MtfCurve:
+        """The diffraction-limited curve of this analysis' cutoff."""
+
+def diffraction_limited_mtf(frequency_cpmm: float, cutoff_cpmm: float) -> float:
+    """The diffraction-limited MTF of a clear circular pupil, ``2/π(φ − cosφ sinφ)``."""
+
 class SeidelSums:
     """The third- and fifth-order aberration sums, per surface and in total."""
 
@@ -707,6 +935,39 @@ class EdgeWalls:
     def polished() -> EdgeWalls:
         """Polished walls: total internal reflection keeps the light guided."""
 
+    @staticmethod
+    def coated(coating: Coating) -> EdgeWalls:
+        """All four walls carrying the same coating."""
+
+    def edge(self, edge: Edge, behaviour: WallBehaviour) -> EdgeWalls:
+        """The same walls with ``edge``'s behaviour replaced."""
+
+    def behaviour(self, edge: Edge) -> str:
+        """What one edge does: ``"absorbing"``, ``"polished"`` or ``"coated"``."""
+
+    @property
+    def is_open(self) -> bool:
+        """Whether the slab outline is open, i.e. has no edge surfaces."""
+
+class WallBehaviour:
+    """What an edge face of a slab does with the light that reaches it."""
+
+    @staticmethod
+    def absorbing() -> WallBehaviour:
+        """Blackened: the ray stops at the wall and is booked as edge loss."""
+
+    @staticmethod
+    def polished() -> WallBehaviour:
+        """Polished: Fresnel refraction, or TIR above the critical angle."""
+
+    @staticmethod
+    def coated(coating: Coating) -> WallBehaviour:
+        """Coated: the split is the stack's, and the reflection stays guided."""
+
+    @property
+    def kind(self) -> str:
+        """``"absorbing"``, ``"polished"`` or ``"coated"``."""
+
 class Detector:
     """A detector plane a plate's light can be binned on."""
 
@@ -970,6 +1231,144 @@ class WaveguideBatch:
     def interactions(self) -> npt.NDArray[np.int64]: ...
     @property
     def max_depth(self) -> npt.NDArray[np.int64]: ...
+    @property
+    def paths(self) -> list[PathRecord]:
+        """Every recorded path, in trace order, each tagged with its input ray."""
+
+    def closes(self, tolerance: float) -> bool:
+        """Whether every ray's ledger closes within ``tolerance``."""
+
+    def total_delivered(self) -> float:
+        """The delivered energy over the whole batch."""
+
+    def total_escaped(self) -> float:
+        """The escaped energy over the whole batch."""
+
+    def __len__(self) -> int: ...
+
+class PathStep:
+    """One interaction of a recorded path: where, how, and how much energy."""
+
+    @property
+    def surface(self) -> int:
+        """Surface index in the scene."""
+
+    @property
+    def kind(self) -> str:
+        """The branch kind, as a name."""
+
+    @property
+    def order(self) -> int | None:
+        """The diffraction order, or ``None``."""
+
+    @property
+    def side(self) -> str | None:
+        """``"transmit"`` or ``"reflect"`` for an order, ``None`` otherwise."""
+
+    @property
+    def energy(self) -> float:
+        """Energy carried by the outgoing ray."""
+
+    @property
+    def point(self) -> tuple[float, float, float]:
+        """The global hit point in mm."""
+
+    @property
+    def field(self) -> tuple[complex, complex, complex] | None:
+        """The field the branch carried after this step, or ``None``."""
+
+class PathRecord:
+    """The interactions one branch of a trace went through, in order.
+
+    Opt-in through ``TraceConfig.recording(count)``: this is a Python object per
+    path, not an array, because a path is a variable-length list. The three
+    arrays ``surface_ids``, ``kinds`` and ``energies`` are the
+    ``(surface, interaction kind, energy)`` list along the branch.
+    """
+
+    @property
+    def ray(self) -> int:
+        """The input ray this path belongs to."""
+
+    @property
+    def steps(self) -> list[PathStep]:
+        """The steps, first interaction first."""
+
+    @property
+    def surface_ids(self) -> npt.NDArray[np.int64]:
+        """The surface of each step, in order."""
+
+    @property
+    def kinds(self) -> list[str]:
+        """The branch kind of each step, in order."""
+
+    @property
+    def orders(self) -> npt.NDArray[np.int64]:
+        """The diffraction order of each step, ``0`` where there was none."""
+
+    @property
+    def energies(self) -> npt.NDArray[np.float64]:
+        """The outgoing energy of each step, in order."""
+
+    @property
+    def points(self) -> npt.NDArray[np.float64]:
+        """The hit point of each step, ``(n, 3)`` in mm."""
+
+    def final_energy(self) -> float:
+        """Energy the branch carried after the last step."""
+
+    def tir_count(self) -> int:
+        """Total-internal-reflection steps."""
+
+    def polarized_steps(self) -> int:
+        """Steps that recorded a field, which is how a polarized path says so."""
+
+    def __len__(self) -> int: ...
+
+class PolarizedWaveguideBatch:
+    """What a batch of rays became when their *field* was traced.
+
+    Every energy here is a field power ``|E|²``, not a scalar branch weight: at a
+    coated or bare interface ``r_s`` and ``r_p`` are two operators, so the
+    polarized and scalar modes answer differently by design.
+    """
+
+    @property
+    def power(self) -> npt.NDArray[np.float64]:
+        """``|E|²`` of each ray's resolved state."""
+
+    @property
+    def s0(self) -> npt.NDArray[np.float64]:
+        """``S₀`` of each ray, ``|E|²``; NaN where the ray met nothing."""
+
+    @property
+    def s1(self) -> npt.NDArray[np.float64]:
+        """``S₁`` of each ray: the linear difference along the basis axes."""
+
+    @property
+    def s2(self) -> npt.NDArray[np.float64]:
+        """``S₂`` of each ray: the linear difference at 45°."""
+
+    @property
+    def s3(self) -> npt.NDArray[np.float64]:
+        """``S₃`` of each ray: the circular difference."""
+
+    @property
+    def degree_of_polarization(self) -> npt.NDArray[np.float64]:
+        """The degree of polarization of each ray, in ``[0, 1]``."""
+
+    @property
+    def diattenuation(self) -> npt.NDArray[np.float64]:
+        """Chipman's diattenuation of each ray's accumulated matrix."""
+
+    @property
+    def retardance(self) -> npt.NDArray[np.float64]:
+        """Chipman's retardance in radians."""
+
+    @property
+    def ledger(self) -> WaveguideBatch:
+        """The same run as the scalar ledger; it is a copy, taken when asked."""
+
     def closes(self, tolerance: float) -> bool:
         """Whether every ray's ledger closes within ``tolerance``."""
 
@@ -1019,6 +1418,34 @@ class Tracer:
     def trace_source(self, plate: Plate | Cascade, source: SourceGrid) -> WaveguideBatch:
         """Traces every ray a source grid launches, keeping its indices."""
 
+    def trace_polarized(
+        self,
+        plate: Plate | Cascade,
+        origins: npt.NDArray[np.float64],
+        directions: npt.NDArray[np.float64],
+        wavelength_nm: float,
+        energy: float = 1.0,
+        jones: tuple[float, float] = (1.0, 0.0),
+    ) -> PolarizedWaveguideBatch:
+        """Traces a batch polarized: every branch carries a complex field."""
+
+    def trace_polarized_source(
+        self,
+        plate: Plate | Cascade,
+        source: SourceGrid,
+        jones: tuple[float, float] = (1.0, 0.0),
+    ) -> PolarizedWaveguideBatch:
+        """Traces every ray a source grid launches polarized, keeping its indices."""
+
+    def trace_polarized_unpolarized(
+        self,
+        plate: Plate | Cascade,
+        origins: npt.NDArray[np.float64],
+        directions: npt.NDArray[np.float64],
+        wavelength_nm: float,
+    ) -> tuple[PolarizedWaveguideBatch, PolarizedWaveguideBatch]:
+        """The two orthogonal states an unpolarized beam is decomposed into."""
+
 class Eyebox:
     """A detector-plane accumulator: bins, efficiency and uniformity."""
 
@@ -1053,6 +1480,25 @@ class Eyebox:
 
     def accumulate(self, plate: Plate | Cascade, batch: WaveguideBatch) -> None:
         """Bins a batch traced from a source grid."""
+
+    def accumulate_polarized(self, plate: Plate | Cascade, batch: PolarizedWaveguideBatch) -> None:
+        """Bins a batch traced polarized, so each cell also collects a Stokes vector."""
+
+    def stokes_map(
+        self, field: int, wavelength: int
+    ) -> tuple[
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+    ] | None:
+        """The ``(S0, S1, S2, S3)`` maps of one field and wavelength."""
+
+    def stokes_total(self, field: int, wavelength: int) -> tuple[float, float, float, float] | None:
+        """The Stokes vector of everything delivered, summed over the cells."""
+
+    def polarization_degree(self, field: int, wavelength: int) -> float | None:
+        """The degree of polarization of everything delivered, in ``[0, 1]``."""
 
     def map(self, field: int, wavelength: int) -> npt.NDArray[np.float64]:
         """The map of one field and wavelength, ``(bins_y, bins_x)``."""
@@ -1156,6 +1602,28 @@ class LayerStack:
 
     def thicknesses_nm(self) -> npt.NDArray[np.float64]:
         """The physical thicknesses, front first."""
+
+    def reflectance_at(
+        self,
+        cos_theta: float | npt.NDArray[np.float64],
+        wavelength_nm: float | npt.NDArray[np.float64],
+        registry: MaterialRegistry,
+        n_incident: float = 1.0,
+        n_substrate: float = 1.0,
+        front: bool = True,
+    ) -> npt.NDArray[np.float64]:
+        """The unpolarized reflectance ``(r_s + r_p)/2`` over arrays of cos θ and λ."""
+
+    def transmittance_at(
+        self,
+        cos_theta: float | npt.NDArray[np.float64],
+        wavelength_nm: float | npt.NDArray[np.float64],
+        registry: MaterialRegistry,
+        n_incident: float = 1.0,
+        n_substrate: float = 1.0,
+        front: bool = True,
+    ) -> npt.NDArray[np.float64]:
+        """The unpolarized transmittance ``(t_s + t_p)/2``, the same solve."""
 
     def __len__(self) -> int: ...
 

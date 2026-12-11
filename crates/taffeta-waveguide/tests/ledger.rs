@@ -266,6 +266,16 @@ fn the_polarized_trace_is_bit_identical_to_the_recorded_one() -> TestResult {
     // energy than it started with at `η = 0.3`. `Interaction::kind_at` gives the
     // tracer the kind of the region the hit fell in; the ledger now closes on
     // that fixture to 1e-15, and this is the trace it produces instead.
+    //
+    // All five words moved again in the Phase F review (2026-12-11), and the
+    // interaction count did not: a diffraction order that leaves the hit's
+    // plane of incidence — every order at normal incidence, where `ŝ` is only a
+    // fallback axis — was given an operator in the hit's own pair, so `ŝ` was not
+    // transverse to the child and the next hit's projection dropped up to 60 %
+    // of the field as `absorbed`. Such a branch is now written in the plane the
+    // light turns in (`turning_pair` in the tracer), and
+    // `both_states_deliver_the_scalar_ledger_on_the_expansion_plate` pins the
+    // result per ray.
     let mut acc: Digest = [0xcbf2_9ce4_8422_2325; 5];
     let mut interactions = 0;
     for result in &results {
@@ -309,14 +319,45 @@ fn the_polarized_trace_is_bit_identical_to_the_recorded_one() -> TestResult {
     assert_eq!(
         acc,
         [
-            0x00b9_f475_aa50_55e5,
-            0x214a_7bc0_9271_27c5,
-            0x57cf_27a5_df09_a135,
-            0xb2fc_ddfc_e5a9_9ee5,
-            0xb142_de4a_99f3_4c65,
+            0x9cc3_b792_af2d_f6e5,
+            0xab04_664d_81b0_f985,
+            0xbdbe_6b50_1d54_b855,
+            0xb2cd_ace0_53ef_7e25,
+            0xcfe2_8ad4_f15f_80e5,
         ],
         "polarized expansion: fields, operators, Stokes and ledger"
     );
+    Ok(())
+}
+
+#[test]
+fn both_states_deliver_the_scalar_ledger_on_the_expansion_plate() -> TestResult {
+    // The expansion plate has gratings (a power split with no polarization
+    // model) and bare faces met only by total internal reflection (`|r| = 1` on
+    // both channels), so nothing on it can tell s from p apart in power: every
+    // ray, in either state, books exactly the scalar ledger. The in-coupler is
+    // met at normal incidence, where the hit's `ŝ` is a fallback axis along the
+    // grating vector — the case that once lost 60 % of one state as `absorbed`.
+    let (plate, _) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
+    let rays = expansion_batch()?;
+    let config = TraceConfig::deterministic();
+    let tracer = Tracer::new(&plate.scene, &config);
+    let scalar = tracer.trace(&rays)?;
+    for state in JonesVector::orthogonal_pair() {
+        let polarized = tracer.trace_polarized(&rays, &state)?;
+        for (s, p) in scalar.iter().zip(&polarized) {
+            let p = &p.trace;
+            for (name, a, b) in [
+                ("delivered", s.delivered, p.delivered),
+                ("absorbed", s.absorbed, p.absorbed),
+                ("escaped", s.escaped, p.escaped),
+                ("edge", s.edge, p.edge),
+                ("cutoff", s.cutoff, p.cutoff),
+            ] {
+                assert!((a - b).abs() < 1e-12, "{name}: scalar {a} against polarized {b}");
+            }
+        }
+    }
     Ok(())
 }
 

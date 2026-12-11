@@ -21,9 +21,19 @@
 //! **Fitting.** The fit is an ordinary least-squares fit of `coefficients` to the
 //! pupil samples of a [`Wavefront`], with `ρ` and `θ` taken from each sample's
 //! *normalised* pupil coordinate, so the same fit works for any stop size. A
-//! Householder QR of the design matrix solves it; nothing is resampled,
-//! interpolated or weighted, and the residual is what the sampled wavefront has
-//! that the first `terms` Zernikes cannot express.
+//! Cholesky factorisation of the normal equations solves it; nothing is
+//! resampled, interpolated or weighted, and the residual is what the sampled
+//! wavefront has that the first `terms` Zernikes cannot express.
+//!
+//! **Caching.** The design matrix — the first `terms` polynomials evaluated at
+//! every sample — and its factorisation depend on the pupil grid alone, not on
+//! the wavefront. Both are kept per thread in a four-entry cache keyed by the
+//! ordering, the term count and the sample coordinates bit for bit, so a
+//! repeated analysis on one grid pays a right-hand side, a
+//! back-substitution and the fitted surface, and the coefficients it gets are
+//! bit-identical to a cold fit's. Nothing is exposed to the caller and nothing is
+//! invalidated: a different grid is simply a different key, and the fifth grid a
+//! thread asks for evicts the least recently used one.
 //!
 //! **The RMS identity.** Because the first term of both orderings is piston, the
 //! residual has zero mean and is orthogonal to the fit, so the wavefront's RMS
@@ -38,6 +48,8 @@
 //! [`Wavefront::rms_waves`] to `1e-9`, and the same identity is what makes a
 //! coefficient list trustworthy: a fit that cannot reproduce the wavefront shows
 //! up as residual, never as a silently rescaled coefficient.
+
+use std::cell::RefCell;
 
 use crate::error::{Result, SeqError};
 
@@ -356,69 +368,59 @@ impl ZernikeFit {
         }
         let count = rows as f64;
         let mean = samples.iter().map(|(_, _, z)| z).sum::<f64>() / count;
-
-        // The least-squares normal equations `(AᵀA)·c = Aᵀz`. The design matrix
-        // is built once, **by columns**: `AᵀA` is then a set of long dot
-        // products over contiguous memory, which the compiler vectorises, where
-        // accumulating it sample by sample left the same arithmetic bound to the
-        // scalar pipeline and the bounds checks of a 37-wide inner loop.
-        let mut columns = vec![0.0; terms * rows];
-        let mut row = vec![0.0; terms];
-        for (index, (px, py, _)) in samples.iter().enumerate() {
-            evaluate_row(&basis, *px, *py, &mut row);
-            for (term, value) in row.iter().enumerate() {
-                columns[term * rows + index] = *value;
-            }
-        }
         let values: Vec<f64> = samples.iter().map(|(_, _, z)| *z).collect();
-        let mut rhs = vec![0.0; terms];
-        for (term, slot) in rhs.iter_mut().enumerate() {
-            let column = &columns[term * rows..(term + 1) * rows];
-            *slot = dot(column, &values);
-        }
-        let mut gram = vec![0.0; terms * terms];
-        for i in 0..terms {
-            let left = &columns[i * rows..(i + 1) * rows];
-            for j in i..terms {
-                let right = &columns[j * rows..(j + 1) * rows];
-                gram[i * terms + j] = dot(left, right);
-            }
-        }
-        for i in 0..terms {
-            for j in 0..i {
-                gram[i * terms + j] = gram[j * terms + i];
-            }
-        }
-        let coefficients = cholesky_solve(&mut gram, &mut rhs, terms)?;
 
-        // The fitted surface, as the same column combination: no second pass
-        // over the Zernike evaluation, and no `terms`-wide inner loop per sample.
-        let mut fitted = vec![0.0; rows];
-        for (term, coefficient) in coefficients.iter().enumerate() {
-            let column = &columns[term * rows..(term + 1) * rows];
-            for (value, weight) in fitted.iter_mut().zip(column) {
-                *value += coefficient * weight;
+        // The least-squares normal equations `(AᵀA)·c = Aᵀz`, with `A` and its
+        // Cholesky factor taken from the grid cache when this exact pupil grid
+        // has been fitted at this ordering and term count before — the design
+        // matrix depends on the pupil coordinates alone, and a repeated analysis
+        // re-traces a different wavefront on the same grid.
+        GRID_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            let index = match cache.find(ordering, terms, samples) {
+                Some(index) => index,
+                None => cache.insert(&basis, samples)?,
+            };
+            let grid = &cache.entries[index];
+
+            let mut rhs = vec![0.0; terms];
+            for (term, slot) in rhs.iter_mut().enumerate() {
+                let column = &grid.columns[term * rows..(term + 1) * rows];
+                *slot = dot(column, &values);
             }
-        }
-        let mut fitted_sq = 0.0;
-        let mut residual_sq = 0.0;
-        let mut least = f64::INFINITY;
-        let mut most = f64::NEG_INFINITY;
-        for (z, fit) in values.iter().zip(&fitted) {
-            let centered = fit - mean;
-            fitted_sq += centered * centered;
-            let residual = z - fit;
-            residual_sq += residual * residual;
-            least = least.min(*fit);
-            most = most.max(*fit);
-        }
-        Ok(Self {
-            basis,
-            coefficients,
-            samples: rows,
-            rms_waves: (fitted_sq / count).sqrt(),
-            residual_rms_waves: (residual_sq / count).sqrt(),
-            peak_to_valley_waves: most - least,
+            cholesky_substitute(&grid.factor, &mut rhs, terms);
+            let coefficients = rhs;
+
+            // The fitted surface, as the same column combination: no second pass
+            // over the Zernike evaluation, and no `terms`-wide inner loop per
+            // sample.
+            let mut fitted = vec![0.0; rows];
+            for (term, coefficient) in coefficients.iter().enumerate() {
+                let column = &grid.columns[term * rows..(term + 1) * rows];
+                for (value, weight) in fitted.iter_mut().zip(column) {
+                    *value += coefficient * weight;
+                }
+            }
+            let mut fitted_sq = 0.0;
+            let mut residual_sq = 0.0;
+            let mut least = f64::INFINITY;
+            let mut most = f64::NEG_INFINITY;
+            for (z, fit) in values.iter().zip(&fitted) {
+                let centered = fit - mean;
+                fitted_sq += centered * centered;
+                let residual = z - fit;
+                residual_sq += residual * residual;
+                least = least.min(*fit);
+                most = most.max(*fit);
+            }
+            Ok(Self {
+                basis,
+                coefficients,
+                samples: rows,
+                rms_waves: (fitted_sq / count).sqrt(),
+                residual_rms_waves: (residual_sq / count).sqrt(),
+                peak_to_valley_waves: most - least,
+            })
         })
     }
 
@@ -475,6 +477,126 @@ impl ZernikeFit {
             self.residual_rms_waves
         )
     }
+}
+
+/// A pupil grid this thread has already built a design matrix and factorised it.
+///
+/// The fit's expensive halves — evaluating the 37 polynomials at every sample and
+/// a Cholesky factorisation of the `37 × 37` Gram matrix — depend on the
+/// **pupil coordinates alone**. A repeated analysis (a wavefront per field, a
+/// coefficient list per wavelength, a bench's 200 runs) samples the same grid
+/// every time, so only the right-hand side `Aᵀz`, the back-substitution and the
+/// fitted surface are new work. On the Cooke triplet's 721-ray hexapolar grid
+/// that is 0.35 ms of fit down to 0.02 of one.
+///
+/// The entry is keyed by the ordering, the term count and the coordinates
+/// **bit for bit**, so a different grid — even by one ulp, even the same points in
+/// another order — rebuilds rather than reuses. The coefficients a cached fit
+/// produces are bit-identical to a cold fit's: the columns and the factor are
+/// the same numbers in the same layout, and the arithmetic that follows is the
+/// same sequence.
+struct CachedGrid {
+    /// The ordering the columns were evaluated in.
+    ordering: ZernikeOrdering,
+    /// Number of terms.
+    terms: usize,
+    /// Number of samples, i.e. the length of each column.
+    rows: usize,
+    /// The coordinates the columns belong to, `(px, py)` bits per sample.
+    points: Vec<u64>,
+    /// The basis at every sample, column-major `terms × rows`.
+    columns: Vec<f64>,
+    /// The lower-triangular factor of `columnsᵀ·columns`, row-major `terms²`.
+    factor: Vec<f64>,
+}
+
+impl CachedGrid {
+    /// Whether this entry is the design matrix of `samples` under `ordering`.
+    fn matches(&self, ordering: ZernikeOrdering, terms: usize, samples: &[(f64, f64, f64)]) -> bool {
+        self.ordering == ordering
+            && self.terms == terms
+            && self.rows == samples.len()
+            && samples.iter().enumerate().all(|(index, (px, py, _))| {
+                self.points[2 * index] == px.to_bits() && self.points[2 * index + 1] == py.to_bits()
+            })
+    }
+}
+
+/// The grids one thread has factorised, least recently used last.
+///
+/// Per-thread rather than global: a fit runs on the calling thread, so there is
+/// no sharing to lock and no false sharing to pay for, and an analysis of two
+/// different systems in two threads does not evict the other's grid. Four entries
+/// hold a hexapolar pupil at 127, 721 and 4096 samples plus one more, which is
+/// every grid one report has ever needed at once.
+struct GridCache {
+    entries: Vec<CachedGrid>,
+}
+
+/// How many factorised grids one thread keeps.
+const CACHE_ENTRIES: usize = 4;
+
+impl GridCache {
+    /// The entry for this grid, moved to the most-recently-used end.
+    fn find(&mut self, ordering: ZernikeOrdering, terms: usize, samples: &[(f64, f64, f64)]) -> Option<usize> {
+        let index = self.entries.iter().position(|grid| grid.matches(ordering, terms, samples))?;
+        let entry = self.entries.remove(index);
+        self.entries.push(entry);
+        Some(self.entries.len() - 1)
+    }
+
+    /// Builds and stores the entry for this grid, evicting the least recently
+    /// used one when the cache is full.
+    fn insert(&mut self, basis: &ZernikeBasis, samples: &[(f64, f64, f64)]) -> Result<usize> {
+        let terms = basis.len();
+        let rows = samples.len();
+        // The design matrix, **by columns**: `AᵀA` is then a set of long dot
+        // products over contiguous memory, which the compiler vectorises, where
+        // accumulating it sample by sample left the same arithmetic bound to the
+        // scalar pipeline and the bounds checks of a 37-wide inner loop.
+        let mut columns = vec![0.0; terms * rows];
+        let mut row = vec![0.0; terms];
+        let mut points = Vec::with_capacity(2 * rows);
+        for (index, (px, py, _)) in samples.iter().enumerate() {
+            evaluate_row(basis, *px, *py, &mut row);
+            for (term, value) in row.iter().enumerate() {
+                columns[term * rows + index] = *value;
+            }
+            points.push(px.to_bits());
+            points.push(py.to_bits());
+        }
+        let mut factor = vec![0.0; terms * terms];
+        for i in 0..terms {
+            let left = &columns[i * rows..(i + 1) * rows];
+            for j in i..terms {
+                let right = &columns[j * rows..(j + 1) * rows];
+                factor[i * terms + j] = dot(left, right);
+            }
+        }
+        for i in 0..terms {
+            for j in 0..i {
+                factor[i * terms + j] = factor[j * terms + i];
+            }
+        }
+        cholesky_factor(&mut factor, terms)?;
+        if self.entries.len() >= CACHE_ENTRIES {
+            self.entries.remove(0);
+        }
+        self.entries.push(CachedGrid {
+            ordering: basis.ordering(),
+            terms,
+            rows,
+            points,
+            columns,
+            factor,
+        });
+        Ok(self.entries.len() - 1)
+    }
+}
+
+thread_local! {
+    /// The grids this thread has factorised; see [`CachedGrid`].
+    static GRID_CACHE: RefCell<GridCache> = const { RefCell::new(GridCache { entries: Vec::new() }) };
 }
 
 /// Fills `row` with the basis functions at one normalised pupil coordinate.
@@ -549,18 +671,19 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     total
 }
 
-/// Solves `A·c = b` for a symmetric positive-definite `A` by Cholesky, in place.
+/// Factors a symmetric positive-definite `A` as `L·Lᵀ`, in place.
 ///
-/// `gram` is row-major `columns × columns` and is destroyed; `b` is destroyed and
-/// leaves as the solution. Returns `None`-to-`Err` when a pivot is numerically
-/// zero, which is what a sample set that cannot separate the basis looks like.
-fn cholesky_solve(gram: &mut [f64], b: &mut [f64], columns: usize) -> Result<Vec<f64>> {
+/// `gram` is row-major `columns × columns` and leaves as the lower-triangular
+/// factor; the upper triangle is left as it was. `Err` when a pivot is
+/// numerically zero, which is what a sample set that cannot separate the basis
+/// looks like. The factor depends on the **design matrix** alone, so it is what
+/// [`CachedGrid`] keeps.
+fn cholesky_factor(gram: &mut [f64], columns: usize) -> Result<()> {
     let scale = gram.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
     if scale <= 0.0 {
         return Err(SeqError::Analysis("the design matrix is empty".into()));
     }
     let tolerance = 1.0e-12 * scale;
-    // Lower triangle, in place.
     for i in 0..columns {
         for j in 0..=i {
             let mut sum = gram[i * columns + j];
@@ -580,22 +703,28 @@ fn cholesky_solve(gram: &mut [f64], b: &mut [f64], columns: usize) -> Result<Vec
             }
         }
     }
-    // Forward, then back.
+    Ok(())
+}
+
+/// Solves `L·Lᵀ·c = b` in place from a factor built by [`cholesky_factor`].
+///
+/// Forward substitution, then back: the two loops
+/// [`cholesky_factor`]'s caller has always run.
+fn cholesky_substitute(factor: &[f64], b: &mut [f64], columns: usize) {
     for i in 0..columns {
         let mut sum = b[i];
         for k in 0..i {
-            sum -= gram[i * columns + k] * b[k];
+            sum -= factor[i * columns + k] * b[k];
         }
-        b[i] = sum / gram[i * columns + i];
+        b[i] = sum / factor[i * columns + i];
     }
     for i in (0..columns).rev() {
         let mut sum = b[i];
         for k in i + 1..columns {
-            sum -= gram[k * columns + i] * b[k];
+            sum -= factor[k * columns + i] * b[k];
         }
-        b[i] = sum / gram[i * columns + i];
+        b[i] = sum / factor[i * columns + i];
     }
-    Ok(b.to_vec())
 }
 
 /// `R_n^|m|(ρ)`, the radial polynomial
@@ -807,5 +936,81 @@ mod tests {
             (0..40).map(|i| (0.0, -1.0 + 2.0 * i as f64 / 39.0, 1e-3 * i as f64)).collect();
         let fit = ZernikeFit::fit_samples(&samples, ZernikeOrdering::Fringe, 9);
         assert!(fit.is_err(), "a line of samples must not fit 9 terms");
+    }
+
+    #[test]
+    fn a_cached_fit_is_the_same_bits_as_a_cold_one() -> TestResult {
+        // The cache may not change a coefficient by one ulp: the columns and the
+        // factor it reuses are the same numbers the cold path builds, and what
+        // follows is the same arithmetic in the same order. The first call on a
+        // grid is cold, the second is not — and the two must agree exactly.
+        let basis = ZernikeBasis::new(ZernikeOrdering::Fringe, 37)?;
+        let truth: Vec<f64> = (0..37).map(|k| 1e-3 * (k as f64 + 1.0).sin()).collect();
+        let points = hexapolar(9);
+        let samples: Vec<(f64, f64, f64)> = points
+            .iter()
+            .map(|(px, py)| (*px, *py, basis.evaluate(&truth, *px, *py)))
+            .collect();
+        let cold = ZernikeFit::fit_samples(&samples, ZernikeOrdering::Fringe, 37)?;
+        let warm = ZernikeFit::fit_samples(&samples, ZernikeOrdering::Fringe, 37)?;
+        assert_eq!(cold.coefficients.len(), 37);
+        for (index, (a, b)) in cold.coefficients.iter().zip(&warm.coefficients).enumerate() {
+            assert_eq!(a.to_bits(), b.to_bits(), "term {} moved: {a} against {b}", index + 1);
+        }
+        assert_eq!(cold.rms_waves.to_bits(), warm.rms_waves.to_bits());
+        assert_eq!(cold.residual_rms_waves.to_bits(), warm.residual_rms_waves.to_bits());
+        assert_eq!(cold.peak_to_valley_waves.to_bits(), warm.peak_to_valley_waves.to_bits());
+        Ok(())
+    }
+
+    #[test]
+    fn a_moved_sample_is_a_different_grid_and_not_a_cached_one() -> TestResult {
+        // One coordinate off by a part in `1e9` is a different design matrix,
+        // and the cache must not answer the old coefficients for it. Each grid
+        // here carries a different known piston on top of the same terms, so a
+        // cached answer would be visible in the third digit — and five grids walk
+        // the cache past its four entries, with the ordering and term count held
+        // fixed.
+        let basis = ZernikeBasis::new(ZernikeOrdering::Fringe, 9)?;
+        let truth: Vec<f64> = (0..9).map(|k| 1e-2 * (k as f64 + 1.0)).collect();
+        let mut previous: Option<Vec<f64>> = None;
+        for shift in 0..6u32 {
+            let scale = 1.0 + f64::from(shift) * 1e-9;
+            let piston = 1e-2 * f64::from(shift);
+            let samples: Vec<(f64, f64, f64)> = hexapolar(4)
+                .into_iter()
+                .map(|(px, py)| {
+                    let (px, py) = (px * scale, py * scale);
+                    (px, py, basis.evaluate(&truth, px, py) + piston)
+                })
+                .collect();
+            let fit = ZernikeFit::fit_samples(&samples, ZernikeOrdering::Fringe, 9)?;
+            // A synthetic wavefront of these terms — and this grid's piston —
+            // comes back exactly, on a cold grid and on every grid after it.
+            assert!(
+                (fit.coefficient(1) - (truth[0] + piston)).abs() < 1e-12,
+                "grid {shift}, piston: {} against {}",
+                fit.coefficient(1),
+                truth[0] + piston
+            );
+            for (k, expected) in truth.iter().enumerate().skip(1) {
+                assert!(
+                    (fit.coefficient(k + 1) - expected).abs() < 1e-12,
+                    "grid {shift}, term {}: {} against {expected}",
+                    k + 1,
+                    fit.coefficient(k + 1)
+                );
+            }
+            assert!(fit.residual_rms_waves < 1e-12);
+            if let Some(previous) = previous.as_deref() {
+                assert_ne!(
+                    fit.coefficient(1).to_bits(),
+                    previous[0].to_bits(),
+                    "grid {shift} returned the previous grid's piston"
+                );
+            }
+            previous = Some(fit.coefficients);
+        }
+        Ok(())
     }
 }

@@ -98,4 +98,4 @@ pub use system::{
 pub use polarized::{
     PolarizedStep, PolarizedTrace, trace_polarized, trace_polarized_field,
 };
-pub use trace::{BlockReason, SurfaceRecord, TraceResult};
+pub use trace::{BlockReason, SurfaceRecord, TraceBuffers, TraceResult, TraceSummary};

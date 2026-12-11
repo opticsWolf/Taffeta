@@ -1238,3 +1238,397 @@ edits in the tree.
 - **Polarized roulette is scalar-led.** The look-ahead is the scalar one, applied to
   field powers; an importance draw by the Stokes geometry itself — where the eyebox's
   own polarization matters — is not attempted.
+
+## 12. Phase F (F1): the polarized half of the tracer, 2026-12-11
+
+The polarized trace's per-hit overhead was the same 146 ns the sequential engine
+was paying (`taffeta-seq`'s `MILESTONE.md` §12 profiles it stage by stage); this
+crate's half of the fix is three doors in `src/trace.rs`.
+
+### 12.1 What changed
+
+- **`Handed::of` builds the branch's operator with `prt_diagonal_with`** instead of
+  `prt_with`. A branch's operator is diagonal — one amplitude per channel — so the
+  two `ŝ → p̂` and `p̂ → ŝ` terms of the 3×3 are known zeros, and both products that
+  only they needed are skipped.
+- **`sp_basis_of_unit`** for the hit's own `(ŝ, p̂_in)`, and **`p_out_of_unit`** for
+  the branch's `p̂_out`. `item.ray.direction` is unit (it came through `Ray::new`)
+  and `Hit::normal` is documented unit, so the three divisions by a length of one
+  were a renormalization of something already normalized. The same two doors are
+  what the sequential loop now uses.
+- Nothing else in the polarized loop changed: the field is still `matrix * incident`
+  (not the fused form the sequential engine uses, which would move the bits and is
+  why the digests below survive), the PRT chain is still the lazy linked list of
+  `push_prt`/`recorded_prt`, and the scratch buffers are the same.
+
+### 12.2 Numbers
+
+**The protocol's bench** (`the_cost_of_a_polarized_waveguide_trace_against_a_scalar_one`,
+eight runs): **1.38× median**, range 1.32–1.58, against 1.60× median (1.37–1.67) for
+the eight runs of the Phase E/D review. The scalar rate it reports moved 421–555 k
+rays/s across those eight runs, and the polarized 311–364 k, so the machine was
+loaded for part of them and the spread is the load, not the change.
+
+**Single-threaded, which is the honest A/B for a ray-parallel bench** (the same
+test with `RAYON_NUM_THREADS=1`, three runs each, the two trees built side by side):
+
+| | Before F1 | After F1 |
+|---|---|---|
+| scalar | 397.1, 388.4, 394.0 ms | 387.8, 392.4, 404.8 ms |
+| polarized | 580.6, 578.3, 582.6 ms | **542.1, 541.6, 541.9 ms** |
+| ratio | 1.48 median (1.46–1.49) | **1.38 median (1.34–1.42)** |
+
+Per hit, with the 2 504 interactions per round of 64 rays: the polarized trace went
+from 120 ns per interaction more than the scalar one to 96 ns — 24 ns a hit, a fifth
+of the overhead. The sequential engine took the same 39 ns per hit and had two more
+things to remove (its 3×3 accumulation and the field's matrix product), which is why
+its ratio moved further.
+
+Target: ≤ 1.50×, from 1.60×. **Met** by the protocol bench (1.38× median) and by the
+single-threaded A/B (1.38× median).
+
+### 12.3 The bits
+
+None of the three doors changes a result *except* the two that stop renormalizing a
+unit vector, which moves the last bits of a basis by round-off. The pinned digests
+say so: `tests/ledger.rs`'s five buckets and `tests/polarized.rs`'s
+`the_plain_polarized_draw_is_the_one_the_look_ahead_had_to_leave_alone` (the fields,
+the operators and the pairs of the plain draw, bit for bit) pass unchanged, as does
+every other test in the crate — 127 tests, 0 failed.
+
+### 12.4 Tests
+
+No new test: the change is inside the polarized loop's own arithmetic and the
+existing pinned digests are the test. The two doors themselves are covered in
+`taffeta-core` (`polarization::tests::the_unit_doors_agree_with_the_general_ones`,
+`polarization::transfer::tests::the_diagonal_and_fused_doors_are_the_general_one_to_round_off`).
+`cargo clippy -p taffeta-waveguide --all-targets` and `cargo doc -p taffeta-waveguide`
+are both at 0 warnings.
+
+Files: `src/trace.rs` (`Handed::of`, and the two basis lines of
+`trace_polarized_with`), and this section.
+
+## 13. Phase F (F3): roulette on a 2-D expander, 2026-12-11
+
+The Phase E review left F3 with one question. The deep plate of §11 proves the
+look-ahead beats the plain draw by 1/36 of its time, but the deterministic trace
+is still exact on it in 1.2 ms, because 34 bounces make about one surviving
+branch per hit. Roulette only matters where branching *multiplies*. This is the
+fixture that multiplies it — a fold grating on the plate, splitting the guided
+beam two ways at every hit — and the measurement of all three schemes on it.
+
+The short answer, stated up front because it is the finding: **the first target
+misses, and it cannot be met at the default cutoff.** The deterministic tree is
+bounded by the cutoff itself — a followed branch carries at least `1e-4` of the
+input, so the tree has at most `1/cutoff = 1e4` interactions per ray — while a
+drawn estimate of an 8-bin map needs about `10^2` rays per percent of RMS. The
+eyebox-aware draw is a good instrument here (it reaches 1 % RMS in 5.4 ms against
+the plain draw's 423 ms, 78×) and it is not cheaper than the exact trace (it is
+4.6× more expensive). §13.5 is the arithmetic, §13.6 is the sweep that shows the
+fixture is not one contrived point.
+
+Measured on the working tree at `86e7533` plus `tests/roulette_expander.rs`.
+Release, 32 logical cores, `--test-threads=1`, three complete runs of
+`cargo test --release -p taffeta-waveguide --test roulette_expander -- --ignored
+--nocapture`, medians with ranges on the wall-clock columns. The error columns are
+fixed by the seeds and the rays, so they repeat exactly in every run. The machine
+was shared with the other Phase F workers: one further run read 2–5× high on every
+row and was discarded under the protocol's "runs disagreeing by more than 10 % mean
+loaded", and the three reported runs agree within 10 % on every row.
+
+### 13.1 The fixture: in-coupler, fold and out-coupler on one plate
+
+`tests/roulette_expander.rs`. A 1.0 mm, n = 1.8 plate 90 mm long and 30 mm tall,
+λ = 532 nm:
+
+| part | what it is |
+|---|---|
+| in-coupler | 1 mm footprint on the bottom face at x = −42 mm, period 380 nm along x, order +1 at 1.0, so the guided in-plane momentum is `n sin θ = λ/Λ = 1.4`: θ = 51.06° inside the plate, and the beam meets a face every 2.475 mm |
+| fold grating | the top face from x = −41 to −22 mm — 8 face hits on the first pass — grating vector along y, period 665 nm (`λ/Λ = 0.8`), orders ±1 at **0.5 %** each. Both stay in the plate, since `√(1.4² + 0.8²) = 1.61 < 1.8`, so the core's diffraction rule makes each a total-internal-reflection branch: one hit, three guided branches (order 0 keeps 99 %) |
+| out-coupler | the top face from x = −21 to 42 mm — 26 hits on the ladder — period 380 nm along x, order −1 graded 2 % → 6 % for the delivery, order −2 at **1.0 %** for the guided ghost (its in-plane momentum, −1.4, fits the plate and not the air, so it goes back along the ladder and re-enters the fold region) |
+| rim | absorbing, so the guided leftover is `edge` |
+| eye | a detector 5 mm above the top face over the out-coupler footprint, `8 × 1` bins across it |
+| input | 25 rays, one 5 × 5 pupil, 1 field, 1 wavelength, 0.04 of the flux each |
+| limits | cutoff `1e-4`, `max_depth` 256 |
+
+The efficiencies are the ones a diffractive waveguide uses, at the weak end: the
+fold turns 1 % of the guided power per hit into the two in-plane orders, so a
+beam crossing the 8-hit footprint turns about 8 % of its power per pass, and the
+out-coupler takes 2–6 % a hit with a 1 % guided ghost. That is deliberately a
+*weak* fold: §13.6 shows what a stronger one does, and it makes the answer worse
+for roulette, not better.
+
+### 13.2 Branch counts per ray
+
+Interactions per ray, which is the size of the trace: every interaction is one
+branch that was followed. 25 rays, cutoff `1e-4` unless stated:
+
+| scheme | interactions per ray | deepest branch | deliveries per ray |
+|---|---|---|---|
+| deterministic | **1 425.4** | 135 | 25.6 |
+| deterministic, cutoff 1e-6 | 3 557.8 | — | 25.6 |
+| deterministic, cutoff 1e-7 | 7 145.3 | — | 25.6 |
+| deterministic, cutoff 1e-8 | 8 113.7 | — | 25.6 |
+| plain draw | 57.2 | — | 0.4 |
+| eyebox-aware | 93.1 | — | 21.6 |
+
+The fold really multiplies: the deterministic tree is **15.5×** the path the
+eyebox-aware draw follows and 25× the plain draw's. The last two rows are the
+reading of §11.4 on this fixture — the draw follows one chain per hit and takes
+the deliveries out of it, so its cost is a path, not a tree.
+
+### 13.3 Error against time
+
+The reference is the deterministic map at a cutoff a hundred times finer, `1e-6`:
+at `1e-7` the same run produces **exactly** the same map (0.00e0 % RMS, the extra
+branches deliver nothing), so that map is the converged one. It matters, because
+the default cutoff's own map is *not* exact — see §13.4 — and a sampler cannot
+converge to a map that is itself 1 % off. Rows are `batches × 25` rays of one
+fixture, so a row's error is the error of an estimate over its rays and its time
+is what that estimate cost, best of that row's passes. "worst bin" and "rms" are
+per-bin relative errors against the reference over the bins holding at least 1 %
+of the map, the rms weighted by the reference; "bias" is the worst per-bin
+deviation of the row's mean in its own standard errors.
+
+| scheme | batches | rays | time (ms) | hits/ray | worst bin | rms | nine-point | bias (se) |
+|---|---|---|---|---|---|---|---|---|
+| deterministic 1e-4 | 1 | 25 | 1.13 (1.13–1.15) | 1 425.4 | 2.50 % | 1.00 % | 0.838703 | — |
+| deterministic 1e-6 | 1 | 25 | 2.55 (2.55–2.63) | 3 557.8 | 0.00 % | 0.00 % | 0.833717 | — |
+| deterministic 1e-7 | 1 | 25 | 5.10 (5.00–5.20) | 7 145.3 | 0.00 % | 0.00 % | 0.833717 | — |
+| deterministic 1e-8 | 1 | 25 | 6.15 (6.13–7.09) | 8 113.7 | 0.11 % | 0.10 % | 0.833726 | — |
+| plain draw | 1 | 25 | 0.14 (0.12–0.16) | 57.2 | 116.69 % | 86.91 % | 0.333333 | — |
+| plain draw | 16 | 400 | 1.27 (1.26–1.60) | 57.3 | 24.90 % | 12.72 % | 0.769231 | 1.4 |
+| plain draw | 64 | 1 600 | 4.58 (4.34–4.93) | 51.9 | 14.58 % | 9.59 % | 0.658120 | 1.8 |
+| plain draw | 256 | 6 400 | 18.97 (18.53–19.46) | 54.5 | 8.24 % | 4.63 % | 0.752887 | 1.6 |
+| eyebox-aware | 1 | 25 | 0.26 (0.22–0.33) | 93.1 | 9.90 % | 4.55 % | 0.778472 | — |
+| eyebox-aware | 16 | 400 | 2.82 (2.65–2.92) | 98.3 | 1.62 % | 0.93 % | 0.835458 | 0.7 |
+| eyebox-aware | 64 | 1 600 | 11.01 (10.79–11.05) | 87.3 | 1.15 % | 0.64 % | 0.834062 | 1.0 |
+| eyebox-aware | 256 | 6 400 | 42.29 (40.68–43.65) | 89.2 | 0.81 % | 0.34 % | 0.838860 | 1.1 |
+
+Both draws are unbiased estimates of the reference — the worst bias in the table
+is 1.8 standard errors — and the eyebox-aware one is the better estimate at every
+ray count: 4.55 % against 86.91 % from one batch, 0.34 % against 4.63 % from 256.
+The nine-point ratio says the same thing more bluntly: a single plain batch leaves
+bins empty (0.333 — two of eight), while the eyebox-aware draw lands on 0.778 and
+converges to the reference's 0.8389.
+
+The ledger, per scheme at the default cutoff, so the map's budget is on the page
+beside its error:
+
+```text
+ledger deterministic : delivered 0.527799 | edge 0.313330 | escaped 0.134191 | cutoff 2.468e-2 | 1425.4 interactions per ray | 25.6 deliveries per ray
+ledger plain draw    : delivered 0.440000 | edge 0.400000 | escaped 0.160000 | cutoff 0.000e0  |   57.2 interactions per ray |  0.4 deliveries per ray
+ledger eyebox-aware  : delivered 0.546876 | edge 0.364105 | escaped 0.089019 | cutoff 0.000e0  |   93.1 interactions per ray | 21.6 deliveries per ray
+```
+
+Two things in it are the story. The deterministic trace books **2.47 % of the
+input as cutoff** — branches it dropped at `1e-4` — and those branches would have
+delivered, which is why its map is 1 % off the converged one. Both draws book
+none: the drawn branch carries the whole undelivered energy, so it is never
+pruned, and a roulette trace with a declared eyebox estimates the *unpruned* map.
+
+### 13.4 The target
+
+Three runs, medians with ranges. A drawn scheme's error falls as `1/√batches`, so
+"batches for 1 % RMS" is its 256-batch error rescaled — `(e₁/0.01)²` with `e₁` the
+error of one batch — and "time for 1 %" is that many batches at the best measured
+batch time.
+
+| row | one batch (ms) | hits/ray | one-batch rms | batches for 1 % rms | time for 1 % rms (ms) |
+|---|---|---|---|---|---|
+| deterministic | 1.16 (1.07–1.17) | 1 425.4 | exact at its cutoff (1.00 % from the converged map) | — | 1.16 |
+| plain draw | 0.08 (0.07–0.08) | 54.5 | 74.04 % | 5 481 | 423 (373–445) |
+| eyebox-aware | 0.19 (0.17–0.19) | 89.2 | 5.39 % | 29 | 5.4 (4.8–5.4) |
+
+| Target | Goal | Result | Status |
+|---|---|---|---|
+| Deterministic trace vs the eyebox-aware draw, at 1 % RMS | deterministic ≥ 10× the draw's time | deterministic 1.16 ms against 5.4 ms: the deterministic trace is **4.6× faster** (4.5–4.6 across runs) | **missed**, by 46× |
+| Eyebox-aware draw vs the plain draw, at equal error | eyebox-aware ≤ ¼ of the plain draw's time | 5.4 ms against 423 ms: **78×** faster (78–83) | met |
+| Unbiasedness, scalar | mean matches the converged map | worst bias 1.8 standard errors over 256 batches | met |
+| Unbiasedness, polarized (Stokes) | the same, `S₀..S₃` | within 0.9 standard errors, worst deviation 0.18 % of the exact | met |
+| The tree multiplies | deterministic ≫ drawn path | 15.5× the eyebox-aware path, 1 425.4 against 93.1 hits/ray | met |
+
+### 13.5 Why the target cannot be met at the default cutoff
+
+The gap is not the fixture, it is the cutoff, and it is an inequality rather than
+a measurement.
+
+1. **A followed branch carries at least the cutoff.** Every ray enters with
+   energy 1 and nothing creates energy, so a trace that prunes at `1e-4` can
+   follow at most `1/1e-4 = 10^4` branches per ray, however the scene is built.
+   Measured here: 1 425 per ray at `1e-4`. Lowering the cutoff does not unlock
+   much either — the tree saturates at **8 114** per ray by `1e-8`, because the
+   geometry then ends the branches (rim, escape, delivery) before the cutoff does.
+   So the deterministic trace costs between 1 and 7 ms for this 25-ray map, and no
+   fixture of any plausibility reaches the `10^5` interactions per ray the target
+   would need.
+2. **A drawn estimate needs rays, not interactions.** One 25-ray batch of the
+   eyebox-aware draw is 5.39 % RMS, because a ray deposits into the map about
+   **21.6 times** (the deterministic trace: 25.6) and an 8-bin map built from ~22
+   deposits is a ~5 % estimate whatever produced it. 1 % therefore needs 29
+   batches — 725 rays — and a drawn ray costs what its path costs: 93
+   interactions, one look-ahead query per branch, 0.19 ms a batch.
+3. **The two put together.** Ten times the deterministic trace would be
+   `10 × 29 × 89 ≈ 2.6 × 10^4` interactions per ray. The cutoff allows `10^4` and
+   this geometry allows `8 × 10^3`. The target is therefore short by a factor of
+   three *in the best case the cutoff permits*, and by 4.6× on the fixture
+   actually built.
+
+The honest reading of the fixture is that the cutoff is doing the roulette's job.
+The branches a draw would have to sample are exactly the ones the cutoff already
+discards, and it discards them for free. Roulette pays off against *roulette* —
+the plain draw, with its five-thousand batches of wasted rays — not against a
+pruned tree.
+
+### 13.6 The sweep: one point of a family, and not the kindest one
+
+`fold_efficiency_sweep` is the same plate at three fold efficiencies and two ghost
+orders, so the numbers above can be read as one point of a family. Three runs,
+medians (ranges on the two time columns); the structural columns (hits, errors,
+batch counts) are fixed by the configuration and do not depend on timing.
+
+| fold η | ghost | tree hits/ray | 1e-4 map vs converged | cutoff bucket | one-batch aware rms | batches for 1 % | deterministic ms | eyebox-aware 1 % ms | ratio (deterministic advantage) |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.5 % | 1.0 % | 1 425 | 1.00 % | 2.47e-2 | 5.39 % | 29 | 1.12 (1.12–1.62) | 5.5 (5.0–7.2) | **4.5×** |
+| 0.5 % | 2.0 % | 1 429 | 1.06 % | 3.53e-2 | 6.43 % | 41 | 1.16 (1.16–2.12) | 11.8 (7.7–11.9) | 5.9× |
+| 1.0 % | 1.0 % | 1 368 | 2.01 % | 5.13e-2 | 10.46 % | 109 | 1.15 (1.15–2.24) | 28.9 (19.3–32.3) | 14.4× |
+| 1.0 % | 2.0 % | 1 429 | 2.14 % | 6.64e-2 | 10.71 % | 115 | 1.16 (1.16–2.14) | 23.9 (21.0–25.8) | 18.2× |
+| 2.0 % | 1.0 % | 1 191 | 4.08 % | 9.99e-2 | 22.40 % | 502 | 0.96 (0.92–2.03) | 93.1 (85.9–116.8) | 89.7× |
+| 2.0 % | 2.0 % | 1 424 | 4.34 % | 1.22e-1 | 24.61 % | 606 | 1.13 (1.08–2.13) | 120.7 (113.7–154.8) | 101.0× |
+
+The row the workstream asked for is the first one, and it is the *kindest* to
+roulette: a stronger fold grows the tree only to ~1 400 hits — the cutoff caps it —
+while the draw's error grows faster, because more of the tree is undetermined and
+more energy is pruned (2.5 % → 12 % of the input). Every step to a strong fold
+only widens the deterministic trace's lead.
+
+### 13.7 Where the roulette does win
+
+Not at the default cutoff, and only just at the finest one this geometry supports.
+The table of §13.3 is the measurement of when the trade changes:
+
+| cutoff | deterministic (ms) | its map vs converged | eyebox-aware 1 % RMS (ms) |
+|---|---|---|---|
+| 1e-4 | 1.13 | 1.00 % | 5.4 |
+| 1e-6 | 2.55 | exact (reference) | 5.4 |
+| 1e-7 | 5.10 | exact | 5.4 |
+| 1e-8 | 6.15 | 0.10 % | 5.4 |
+
+A draw's cost is only the cutoff's business through the reference it is judged
+against; the exact trace's cost explodes with it. Here the crossover is at `1e-8`,
+where the exact trace (6.15 ms) is 1.1× the drawn estimate's 5.4 ms — the margin is
+thin because the geometry, not the cutoff, becomes the limit first. A study that
+needs a cutoff the geometry cannot saturate (more bounces on a thinner plate, more
+orders, a bigger plate) is where a drawn estimate at 5 ms beats an exact trace at
+10 ms and more, and that is the criterion to reach for rather than the cutoff's
+name.
+
+### 13.8 Tests added (6, three of them ignored)
+
+`tests/roulette_expander.rs`:
+
+- `the_plate_is_a_two_dimensional_expander` — the grating arithmetic from the
+  geometry alone (guided angle 51.06°, a face hit every 2.4749 mm, 8 fold hits and
+  26 out-coupler hits on the ladder, the fold order's 1.61 momentum inside the
+  plate's 1.8 and outside the air's 1.0), then the trace: 1 425 interactions per
+  ray against the draw's 93, a deepest branch of 135.
+- `the_scalar_roulette_mean_is_the_converged_map` — 64 seeds × 3 rays, both draws
+  within four standard errors of the converged map on every bin, and the
+  eyebox-aware mean 45× closer than the plain draw's on the same rays.
+- `the_polarized_roulette_mean_is_the_converged_map_in_the_stokes_parameters` —
+  the same for the delivered energy and `S₀..S₃`, worst deviation 0.9 standard
+  errors.
+- `error_against_time_on_the_two_dimensional_expander` (ignored) — §13.3's table,
+  the ledger lines, and the convergence check on the reference.
+- `the_target_table` (ignored) — §13.4, with both targets asserted as measured and
+  the structural fact behind the miss asserted too, so a change that moves the
+  finding fails the test rather than quietly reprinting it.
+- `fold_efficiency_sweep` (ignored) — §13.6.
+
+Nothing in `src/` changed: F3 is a fixture and a measurement, and the trace, the
+grating types, the eyebox and the scene were enough as they stand.
+
+The crate is 142 tests (52 unit, 90 integration), 13 of them ignored, and
+`cargo test -p taffeta-waveguide` passes: 129 run, 129 pass. `cargo clippy -p
+taffeta-waveguide --all-targets` and `cargo doc -p taffeta-waveguide` are clean,
+and so are `taffeta-core`, `taffeta-coatings`, `taffeta-materials`, `taffeta-io`
+and `taffeta`. The Phase F throughput checks do not move (nothing in `src/`
+did): `fresnel_slab` 3.81 M rays/s, the expansion fixture 3.06 M rays/s under the
+default scan, the 40-mirror cascade 714 k rays/s under the BVH, and the ledger
+digests of `tests/ledger.rs` still match.
+
+`cargo test --workspace` and `cargo clippy --workspace --all-targets` are **blocked
+by another worker's in-flight edit**, not by this one: `crates/taffeta-seq` is
+mid-edit (it currently fails to parse), and
+`crates/taffeta-seq/tests/polarized_stages.rs` calls `taffeta-core` helpers that
+are not in the tree yet (`p_out_of_unit`, `sp_basis_of_unit`,
+`BranchAmplitudes::prt_diagonal_with`, `BranchAmplitudes::apply_with`,
+`BeamFrame::carry_with_basis`). `cargo doc --workspace` has one warning, in
+`crates/taffeta-py` (an unresolved `PathStep` link).
+
+### 13.9 What is left
+
+- **The polarized fidelity note.** On this fixture at the converged cutoff, the
+  Stokes map's `S₀` differs from the energy map by 1.4e-4 of it (exactly 0 at the
+  default cutoff), i.e. one deep path's field power and its branch weight disagree
+  in the last digits. That is the polarized half of the tracer, which F1 owns, so
+  it is reported and not touched; the test that would catch it is pinned to 1e-3
+  of the map with the measurement named beside it.
+- **A fixture the cutoff cannot saturate.** The honest next fixture for roulette is
+  one whose tree keeps growing past `1e-8` — more bounces on a thinner plate, or
+  several fold regions handing momentum back and forth. That is the regime where a
+  drawn estimate is the only affordable estimate, and this report gives the
+  criterion (§13.7) to recognise it.
+- **The look-ahead is still one surface deep**, as §11.9 left it. Nothing in this
+  fixture wanted two: the deliveries it follows are the out-coupler's own orders.
+
+## 14. Phase F review: a diffraction order's field was not transverse, 2026-12-11
+
+The Phase F Python worker reported that on the expansion plate the two orthogonal
+input states delivered 0.300 and 0.760 of a ray's energy. The scalar trace delivers
+0.760. The plate has only gratings, which have no polarization model, and bare faces
+met by total internal reflection, where `|r_s| = |r_p| = 1`. So nothing on the plate
+can tell s from p apart in power, and both states must deliver the scalar ledger.
+
+**The cause.** A branch's operator was always written in the hit's own `(ŝ, p̂_in)`
+pair, with `ŝ = k̂_in × n̂`. That is right for reflection and refraction, which stay
+in the plane of incidence. A diffraction order can leave that plane:
+
+- at normal incidence, `ŝ` is only the fallback axis (`+x`), and the expansion
+  plate's in-coupler diffracts along x;
+- on any grating whose vector is out of the plane of incidence (conical
+  diffraction), such as a fold grating, or a skew ray on a sequential `DGRATING`.
+
+Then `ŝ` is not transverse to the outgoing ray, the child's field gets a component
+along its own direction, and the next hit's projection drops it. The trace booked
+that lost power as `absorbed`: 60 % of one state on the expansion plate, and 1.4e-4
+of the map on the F3 expander (§13.9's "polarized fidelity note").
+
+**The fix.** `taffeta_core::polarization::turning_pair` writes a branch that leaves
+the plane (`|ŝ · k̂_out| > 1e-9`) in the plane the light actually turns in,
+`ŝ = k̂_in × k̂_out`. The amplitudes are a grating's, equal on both channels, so the
+operator is the efficiency times the rotation from `k̂_in` to `k̂_out`. Every
+in-plane branch keeps the hit's pair bit for bit. Both the waveguide's polarized
+tracer and `taffeta-seq`'s polarized trace use it.
+
+**What moved:**
+
+- The polarized expansion ledger digest in `tests/ledger.rs` (all five words). The
+  interaction count is unchanged at 776.
+- The plain polarized draw digest in `tests/polarized.rs`. For the s state, all
+  words moved. For the p state, the ledger and field words are bit-identical, and
+  only the operator and frame words moved.
+- The waveguide polarized bench now sums to Σ 151.980, the scalar sum, where it
+  was 60.04.
+- Every scalar digest is unchanged.
+
+**New tests:**
+
+- `both_states_deliver_the_scalar_ledger_on_the_expansion_plate` (ledger.rs): every
+  ray, both states, every bucket, to 1e-12.
+- `a_skew_ray_on_a_grating_keeps_its_power_in_both_polarization_states`
+  (taffeta-seq `tests/diffractive.rs`). It fails without the fix: 0.647 against
+  0.700.
+- `a_turning_pair_is_transverse_to_both_rays` (taffeta-core).
+- The F3 expander's `S₀`-against-energy check, tightened from 1e-3 to 1e-12 of the
+  map.
