@@ -10,8 +10,7 @@
 - Three tests cover orbit, screen-to-world rays and aspect-aware fitting.
   Workspace tests passed (852 passed, 37 ignored) and the release app opened a
   native window on Windows.
-- Existing-crate accessors added: none.
-- Next: surface tessellation, lens solids and scene extraction from the
+- V1 adds surface tessellation, lens solids and scene extraction from the
   sequential and waveguide engines.
 
 ## 2026-12-11 · V1
@@ -29,7 +28,7 @@
   presets opened in release.
 - Added read-only `Interaction::regions` and `Interaction::diffractive` with
   forwarding implementations for the coated and waveguide wrappers.
-- Next: shade the meshes, pick exact optical surfaces, and add sections.
+- V2 shades the meshes, picks exact optical surfaces and adds sections.
 
 ## 2026-12-11 · V2
 
@@ -40,8 +39,7 @@
 - Eleven viewer-library tests passed, including analytic picking and section
   clipping. Workspace tests passed (860 passed, 37 ignored), Clippy was clean,
   and Cooke, cascade and facets opened in release.
-- Existing-crate accessors added: none.
-- Next: draw traced hits as ray fans and waveguide paths.
+- V3 draws traced hits as ray fans and waveguide paths.
 
 ## 2026-12-11 · V3
 
@@ -54,8 +52,7 @@
 - Thirteen viewer-library tests passed, including exact sequential and
   waveguide trace-point comparisons. Workspace tests passed (862 passed,
   37 ignored), Clippy was clean, and all three presets opened in release.
-- Existing-crate accessors added: none.
-- Next: preset and view controls, element tree, inspector and PNG capture.
+- V4 adds preset and view controls, an element tree, an inspector and PNG capture.
 
 ## 2026-12-11 · V4
 
@@ -71,5 +68,19 @@
   37 ignored), Clippy was clean, and all eight presets opened in release.
 - Added read-only `Geometry::base_conic`, `Geometry::radial_coefficients`
   and `Coating::name`.
-- Next: wire the existing Zemax conversion into the viewer with strict
-  surface diagnostics.
+- V5 wires the existing Zemax conversion into the viewer with strict surface
+  diagnostics.
+
+## 2026-12-11 · V5
+
+- Added `--file` and file drop for sequential Zemax prescriptions. The viewer
+  reuses `taffeta-io` decoding and the facade's sequential conversion. It
+  preserves clear semi-diameters and passes the entrance pupil to the ray fan.
+- Standard and even-asphere surfaces use the built-in glass catalogue.
+  Unsupported surface types, coatings, glass and unresolved solves or
+  pickups produce diagnostics with the source surface number.
+- Seventeen viewer-library tests passed. Workspace tests passed (866 passed,
+  37 ignored), Clippy was clean, and the Windows release app opened Cooke and
+  captured the imported singlet in `screenshots/plano-convex-zmx.png`.
+  The release CLI identified the source surface of a rejected file.
+- Optional silhouette outlines and the V6 roadmap remain future work.

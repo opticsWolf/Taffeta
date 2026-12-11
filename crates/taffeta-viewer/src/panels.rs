@@ -90,7 +90,7 @@ pub(crate) fn tree_items(name: &str, scene: &ViewScene) -> Vec<TreeItem> {
 }
 
 pub(crate) fn new_preset_select(
-    preset: Preset,
+    preset: Option<Preset>,
     window: &mut Window,
     cx: &mut Context<Viewer>,
 ) -> Entity<PresetSelect> {
@@ -100,9 +100,8 @@ pub(crate) fn new_preset_select(
             .map(Preset::label)
             .collect::<Vec<_>>(),
     );
-    let selected = Preset::ALL
-        .iter()
-        .position(|&item| item == preset)
+    let selected = preset
+        .and_then(|preset| Preset::ALL.iter().position(|&item| item == preset))
         .map(IndexPath::new);
     let selector = cx.new(|cx| SelectState::new(items, selected, window, cx));
     cx.subscribe_in(
@@ -113,17 +112,21 @@ pub(crate) fn new_preset_select(
                 && let Some(preset) = Preset::ALL
                     .into_iter()
                     .find(|preset| preset.label() == *label)
-                && preset != viewer.preset
+                && Some(preset) != viewer.preset
             {
                 match Design::from_preset(preset) {
                     Ok(design) => viewer.load_design(design, window, cx),
                     Err(error) => {
                         viewer.message =
                             Some(format!("Could not open {}: {error}", preset.label()));
-                        let label = viewer.preset.label();
-                        viewer
-                            .preset_select
-                            .update(cx, |state, cx| state.set_selected_value(&label, window, cx));
+                        let label = viewer.preset.map(Preset::label);
+                        viewer.preset_select.update(cx, |state, cx| {
+                            if let Some(label) = label {
+                                state.set_selected_value(&label, window, cx);
+                            } else {
+                                state.set_selected_index(None, window, cx);
+                            }
+                        });
                     }
                 }
                 cx.notify();
@@ -199,6 +202,7 @@ impl Viewer {
             .content(
                 Select::new(&self.preset_select)
                     .accessibility_label("Optical preset")
+                    .placeholder("Presets")
                     .w(px(208.0)),
             )
             .content(views)

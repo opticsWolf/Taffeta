@@ -22,7 +22,8 @@ use viewport::{Offscreen, RenderOptions, Viewport};
 type AppResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 struct Design {
-    preset: Preset,
+    name: String,
+    preset: Option<Preset>,
     scene: ViewScene,
     wavelength_nm: f64,
     rays: RaySet,
@@ -39,7 +40,50 @@ impl Design {
             Err(error) => (RaySet::default(), Some(format!("Ray trace: {error}"))),
         };
         Ok(Self {
-            preset,
+            name: preset.label().into(),
+            preset: Some(preset),
+            scene,
+            wavelength_nm,
+            rays,
+            message,
+        })
+    }
+
+    fn from_file(path: &Path) -> AppResult<Self> {
+        let imported = taffeta_view::load_zmx(path)?;
+        let resolved = imported.system.resolve()?;
+        let scene = ViewScene::from_resolved(&resolved)?;
+        let wavelength_nm = imported
+            .primary_wavelength_nm()
+            .ok_or("The prescription has no primary wavelength")?;
+        let pupil_radius = imported
+            .aperture
+            .entrance_pupil_diameter_mm
+            .map(|diameter| diameter * 0.5);
+        let mut message = imported.report.warnings.first().map(ToString::to_string);
+        let rays = match RaySet::fan(
+            &resolved,
+            imported.fields.fields(),
+            &imported.wavelengths_nm(),
+            pupil_radius,
+        ) {
+            Ok(rays) => rays,
+            Err(error) => {
+                message = Some(format!("Ray trace: {error}"));
+                RaySet::default()
+            }
+        };
+        let name = if imported.name.is_empty() {
+            path.file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            imported.name
+        };
+        Ok(Self {
+            name,
+            preset: None,
             scene,
             wavelength_nm,
             rays,
@@ -51,7 +95,7 @@ impl Design {
 struct Viewer {
     camera: Camera,
     scene: ViewScene,
-    preset: Preset,
+    preset: Option<Preset>,
     wavelength_nm: f64,
     viewport: Box<dyn Viewport>,
     viewport_bounds: Bounds<Pixels>,
@@ -85,7 +129,7 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) -> Self {
         viewport.set_scene(&design.scene);
-        let tree = panels::new_tree(design.preset.label(), &design.scene, cx);
+        let tree = panels::new_tree(&design.name, &design.scene, cx);
         let preset_select = panels::new_preset_select(design.preset, window, cx);
         let triangles = design
             .scene
@@ -146,13 +190,28 @@ impl Viewer {
         self.options.section = self.options.section.map(|_| self.section_from_eye());
         self.message = design.message;
         self.tree.update(cx, |tree, cx| {
-            tree.set_items(panels::tree_items(design.preset.label(), &self.scene), cx);
+            tree.set_items(panels::tree_items(&design.name, &self.scene), cx);
             tree.set_selected_index(None, cx);
         });
         self.ray_controls.replace(design.rays, design.wavelength_nm);
         self.refresh_rays();
         self.fit(self.viewport_bounds.size);
-        window.set_window_title(&format!("Taffeta Viewer · {}", self.preset.label()));
+        window.set_window_title(&format!("Taffeta Viewer · {}", design.name));
+        if self.preset.is_none() {
+            self.preset_select
+                .update(cx, |state, cx| state.set_selected_index(None, window, cx));
+        }
+    }
+
+    fn open_drop(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        match files.paths() {
+            [path] => match Design::from_file(path) {
+                Ok(design) => self.load_design(design, window, cx),
+                Err(error) => self.message = Some(format!("Could not open file: {error}")),
+            },
+            _ => self.message = Some("Drop one .zmx prescription at a time.".into()),
+        }
+        cx.notify();
     }
 
     fn refresh_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -237,7 +296,8 @@ impl Viewer {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        let path = PathBuf::from("screenshots").join(format!("{}-{stamp}.png", self.preset.id()));
+        let label = self.preset.map_or("zmx", Preset::id);
+        let path = PathBuf::from("screenshots").join(format!("{label}-{stamp}.png"));
         self.message = Some(match self.save_screenshot(&path) {
             Ok(()) => format!("Saved {}", path.display()),
             Err(error) => format!("Screenshot: {error}"),
@@ -452,9 +512,13 @@ impl Render for Viewer {
         let viewport = self.viewport_element(cx);
         let panels = self.layout(viewport, cx);
         div()
+            .id("viewer")
             .size_full()
             .flex()
             .flex_col()
+            .on_drop(cx.listener(|viewer, files: &ExternalPaths, window, cx| {
+                viewer.open_drop(files, window, cx)
+            }))
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(panels))
             .child(self.status(cx))
@@ -463,7 +527,8 @@ impl Render for Viewer {
 
 #[derive(Default)]
 struct Args {
-    preset: Preset,
+    preset: Option<Preset>,
+    file: Option<PathBuf>,
     screenshot: Option<PathBuf>,
 }
 
@@ -475,10 +540,15 @@ impl Args {
             match flag.to_str() {
                 Some("--preset") => {
                     let name = args.next().ok_or("--preset requires a name")?;
-                    parsed.preset = Preset::ALL
-                        .into_iter()
-                        .find(|preset| name == preset.id())
-                        .ok_or_else(|| format!("Unknown preset {}", name.to_string_lossy()))?;
+                    parsed.preset = Some(
+                        Preset::ALL
+                            .into_iter()
+                            .find(|preset| name == preset.id())
+                            .ok_or_else(|| format!("Unknown preset {}", name.to_string_lossy()))?,
+                    );
+                }
+                Some("--file") => {
+                    parsed.file = Some(args.next().ok_or("--file requires a path")?.into());
                 }
                 Some("--screenshot") => {
                     parsed.screenshot =
@@ -494,19 +564,25 @@ impl Args {
                 }
             }
         }
+        if parsed.preset.is_some() && parsed.file.is_some() {
+            return Err("Choose either --preset or --file.".into());
+        }
         Ok(Some(parsed))
     }
 }
 
 fn main() -> AppResult<()> {
     let Some(args) = Args::parse()? else {
-        println!("taffeta-viewer [--preset NAME] [--screenshot PATH]");
+        println!("taffeta-viewer [--preset NAME | --file PATH] [--screenshot PATH]");
         println!("Presets: {}", Preset::ALL.map(Preset::id).join(", "));
         return Ok(());
     };
-    let design = Design::from_preset(args.preset)?;
+    let design = match args.file.as_deref() {
+        Some(path) => Design::from_file(path)?,
+        None => Design::from_preset(args.preset.unwrap_or_default())?,
+    };
     let viewport = pollster::block_on(Offscreen::new())?;
-    let title = format!("Taffeta Viewer · {}", args.preset.label());
+    let title = format!("Taffeta Viewer · {}", design.name);
     application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);

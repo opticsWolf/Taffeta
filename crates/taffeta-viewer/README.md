@@ -16,6 +16,13 @@ close the app after the frame is saved, run
 Preset identifiers are `singlet`, `achromat`, `cooke`, `fold`, `slab`,
 `cascade`, `facets` and `facets-2d`.
 
+Drop a sequential `.zmx` file onto the window, or run
+`cargo run -p taffeta-viewer --release -- --file design.zmx`. The loader
+accepts standard and even-asphere surfaces and uses the built-in glass
+catalogue. It reports a diagnostic for unsupported surface records, glass,
+coatings, solves and pickups. The file's entrance pupil sizes the ray fan
+and its clear semi-diameters define the displayed surfaces.
+
 ## Dependencies
 
 | Crate | Purpose |
@@ -23,7 +30,7 @@ Preset identifiers are `singlet`, `achromat`, `cooke`, `fold`, `slab`,
 | `taffeta-core` | Shared double-precision vector and matrix types in the UI-free library |
 | `taffeta-seq` | Resolved sequential prescriptions |
 | `taffeta-waveguide` | Waveguide scene geometry and surface roles |
-| `taffeta` | Optical builders, coatings and glass catalogue for presets |
+| `taffeta` | Optical builders, coatings, glass catalogue and Zemax import through `taffeta-io` |
 | `earcutr` | Pure Rust triangulation of polygonal apertures and obscurations |
 | `taffeta-view` | Camera and optical display data |
 | `gpui-kit` | Native window, input, image compositing and widgets |
