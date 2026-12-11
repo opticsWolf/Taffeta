@@ -164,6 +164,15 @@ impl TraceConfig {
         self.max_depth = depth;
         self
     }
+
+    /// Sets the absolute energy below which a branch is dropped (and booked as
+    /// cutoff). The default, `1e-12`, follows a 4 % Fresnel reflection for
+    /// about eight bounces; design studies rarely need more than `1e-4`.
+    #[must_use]
+    pub fn with_energy_cutoff(mut self, cutoff: f64) -> Self {
+        self.energy_cutoff = cutoff;
+        self
+    }
 }
 
 /// Energy that reached a detector surface.
@@ -964,6 +973,25 @@ mod tests {
         assert!((traced.escaped - 0.04).abs() < 1e-12);
         assert!(traced.closes(1e-12));
         assert_eq!(traced.detector_hits.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_energy_cutoff_drops_the_weak_branch_and_books_it() -> Result<()> {
+        let mut scene = Scene::new();
+        let mut surface = plane(1.0, Arc::new(Refractive { branching: true }))?;
+        surface.coating = Some(Arc::new(taffeta_core::coating::FresnelCoating));
+        scene.push(SceneSurface::new(surface, air(), glass(1.5)));
+        scene.push(SceneSurface::new(plane(4.0, Arc::new(Absorbing))?, air(), air()).detector());
+        let ray = Ray::new(Vec3::zeros(), Vec3::z(), 550.0, 1.0)?;
+        // 0.05 sits between the 4 % reflection and the 96 % transmission.
+        let cfg = TraceConfig::deterministic().with_energy_cutoff(0.05);
+        assert!((cfg.energy_cutoff - 0.05).abs() < f64::EPSILON);
+        let traced = Tracer::new(&scene, &cfg).trace_one(&ray, 1)?;
+        assert!((traced.delivered - 0.96).abs() < 1e-12);
+        assert!((traced.cutoff - 0.04).abs() < 1e-12, "the reflection is cut: {traced:?}");
+        assert!(traced.escaped.abs() < 1e-15);
+        assert!(traced.closes(1e-12));
         Ok(())
     }
 
