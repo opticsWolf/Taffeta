@@ -11,14 +11,23 @@
 //! nearest-hit loop), but with Taffeta's [`Surface`] and no per-object finish:
 //! the physics lives in each surface's [`Interaction`](taffeta_core::Interaction).
 //!
-//! The search is a linear scan behind the [`BroadPhase`] trait, which is the
-//! seam a bounding-volume hierarchy slots into later without touching the
-//! tracer.
+//! The search is behind the [`BroadPhase`] trait, which is what the tracer
+//! talks to. [`LinearScan`] tests every surface and is the reference answer;
+//! [`Bvh`](crate::bvh::Bvh) is a bounding-volume hierarchy built once per scene
+//! that tests the surfaces whose world box the ray meets and stops walking as
+//! soon as nothing left can beat the hit in hand. Both return the same hit, bit
+//! for bit, including the tie between two surfaces met at the same `t`.
+//!
+//! [`Scene::build_bvh`] installs the hierarchy, [`Scene::use_linear_scan`] puts
+//! the scan back, and a scene is a linear scan until told otherwise — including
+//! after a [`Scene::push`], which drops a hierarchy that would no longer cover
+//! the scene. So the hierarchy is built once, last.
 
 use std::sync::Arc;
 
 use taffeta_core::{fresnel::Index, Material, Ray, Surface, SurfaceHit};
 
+use crate::bvh::Bvh;
 use crate::error::Result;
 
 /// What a surface contributes to the energy ledger.
@@ -100,14 +109,45 @@ impl SceneSurface {
 
 /// Candidate selection for the nearest-hit search.
 ///
-/// [`Scene::nearest`] asks for candidates, then intersects each of them and
-/// keeps the closest eligible hit, so an implementation may return a superset
-/// and must never omit a surface the ray really meets. A bounding-volume
-/// hierarchy implements this trait; [`LinearScan`] returns everything.
+/// [`Scene::nearest`] asks the broad phase for the nearest hit, so an
+/// implementation may skip a surface only when it can prove the ray does not
+/// meet it — and must answer with the surface the linear scan would have
+/// answered with, ties included. Two methods do that: [`BroadPhase::nearest`],
+/// whose default body is "take the candidates, then intersect each of them and
+/// keep the closest", and [`BroadPhase::candidates`], the plain candidate list
+/// that body is written in terms of. An implementation with a tree overrides
+/// [`BroadPhase::nearest`] so it can also stop walking once nothing left can
+/// win; one without a tree only has to say "everything".
 pub trait BroadPhase: Send + Sync + core::fmt::Debug {
+    /// What the search is called, for a report or a log line.
+    fn name(&self) -> &'static str;
+
     /// Replaces `out` with the indices of the surfaces that may intersect
     /// `ray`. `surface_count` is the number of surfaces in the scene.
+    ///
+    /// A superset is allowed; a surface the ray really meets is not. The order
+    /// is a hint — a tree lists the near candidates first — and has no effect
+    /// on the answer.
     fn candidates(&self, surface_count: usize, ray: &Ray, out: &mut Vec<usize>);
+
+    /// The nearest surface the ray meets at or beyond `t_min`, with its id.
+    ///
+    /// The default intersects every candidate from [`BroadPhase::candidates`];
+    /// this is the reference answer the tracer is calibrated against.
+    ///
+    /// # Errors
+    /// Propagates frame conversion errors from
+    /// [`Surface::intersect`](taffeta_core::Surface::intersect).
+    fn nearest(
+        &self,
+        surfaces: &[SceneSurface],
+        ray: &Ray,
+        t_min: f64,
+        scratch: &mut Vec<usize>,
+    ) -> Result<Option<(usize, SurfaceHit)>> {
+        self.candidates(surfaces.len(), ray, scratch);
+        nearest_in(surfaces, scratch.iter().copied(), ray, t_min)
+    }
 }
 
 /// No acceleration: every surface is a candidate.
@@ -115,10 +155,70 @@ pub trait BroadPhase: Send + Sync + core::fmt::Debug {
 pub struct LinearScan;
 
 impl BroadPhase for LinearScan {
+    fn name(&self) -> &'static str {
+        "linear scan"
+    }
+
     fn candidates(&self, surface_count: usize, _ray: &Ray, out: &mut Vec<usize>) {
         out.clear();
         out.extend(0..surface_count);
     }
+
+    /// Every surface, in id order, with no candidate list in between: this is
+    /// the search the tracer is calibrated against, so it is the one place worth
+    /// keeping the vector of ids out of the loop.
+    fn nearest(
+        &self,
+        surfaces: &[SceneSurface],
+        ray: &Ray,
+        t_min: f64,
+        _scratch: &mut Vec<usize>,
+    ) -> Result<Option<(usize, SurfaceHit)>> {
+        nearest_in(surfaces, 0..surfaces.len(), ray, t_min)
+    }
+}
+
+/// Intersects one surface and records it in `best` when it is nearer.
+///
+/// This is the whole of the per-surface work: the aperture and `t_min` filters
+/// of [`Scene::nearest`], and the tie-break that makes the answer independent of
+/// the order the candidates come in. Two hits at exactly the same `t` resolve to
+/// the lower surface id, which is what a scan over ascending ids does with a
+/// strict `<`.
+pub(crate) fn consider(
+    surfaces: &[SceneSurface],
+    id: usize,
+    ray: &Ray,
+    t_min: f64,
+    best: &mut Option<(usize, SurfaceHit)>,
+) -> Result<()> {
+    let Some(scene_surface) = surfaces.get(id) else { return Ok(()) };
+    let Some(hit) = scene_surface.surface.intersect(ray, t_min)? else { return Ok(()) };
+    if hit.vignetted || hit.global.t < t_min {
+        return Ok(());
+    }
+    let nearer = best.as_ref().is_none_or(|(best_id, best_hit)| {
+        hit.global.t < best_hit.global.t || (hit.global.t == best_hit.global.t && id < *best_id)
+    });
+    if nearer {
+        *best = Some((id, hit));
+    }
+    Ok(())
+}
+
+/// The nearest hit among the surface ids `ids`, the reference search the
+/// broad-phase implementations are measured against.
+pub(crate) fn nearest_in(
+    surfaces: &[SceneSurface],
+    ids: impl Iterator<Item = usize>,
+    ray: &Ray,
+    t_min: f64,
+) -> Result<Option<(usize, SurfaceHit)>> {
+    let mut best: Option<(usize, SurfaceHit)> = None;
+    for id in ids {
+        consider(surfaces, id, ray, t_min, &mut best)?;
+    }
+    Ok(best)
 }
 
 /// A set of surfaces with the media on each side, searched in any order.
@@ -144,7 +244,13 @@ impl Scene {
     }
 
     /// Adds a surface and returns its id.
+    ///
+    /// A candidate search that indexes the surfaces cannot survive one added
+    /// behind its back, so the linear scan takes over again: a scene that grows
+    /// after [`Scene::build_bvh`] searches it correctly, and answers slightly
+    /// slower, rather than missing the new surface. Build the hierarchy last.
     pub fn push(&mut self, surface: SceneSurface) -> usize {
+        self.broad_phase = Box::new(LinearScan);
         self.surfaces.push(surface);
         self.surfaces.len() - 1
     }
@@ -162,6 +268,52 @@ impl Scene {
     pub fn with_broad_phase(mut self, broad_phase: Box<dyn BroadPhase>) -> Self {
         self.broad_phase = broad_phase;
         self
+    }
+
+    /// Replaces the candidate search in place, keeping the surfaces.
+    pub fn set_broad_phase(&mut self, broad_phase: Box<dyn BroadPhase>) -> &mut Self {
+        self.broad_phase = broad_phase;
+        self
+    }
+
+    /// Replaces the candidate search with a bounding-volume hierarchy over the
+    /// surfaces pushed so far.
+    ///
+    /// Call it after the last [`Scene::push`]: the hierarchy indexes the
+    /// surfaces by the id they have now, so a surface added afterwards is
+    /// invisible to it. (Use [`Scene::push`] then [`Scene::build_bvh`] again, or
+    /// [`Scene::use_linear_scan`] while a scene is still being assembled.)
+    ///
+    /// Below [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES)
+    /// surfaces the hierarchy leaves the linear scan in place, because a tree
+    /// costs more than it saves there; the measured crossover is in
+    /// `docs/milestone-2-report.md` §7.
+    pub fn build_bvh(&mut self) -> &mut Self {
+        self.broad_phase = Box::new(Bvh::new(&self.surfaces));
+        self
+    }
+
+    /// [`Scene::build_bvh`] in builder form.
+    #[must_use]
+    pub fn with_bvh(mut self) -> Self {
+        self.build_bvh();
+        self
+    }
+
+    /// Puts the reference linear scan back.
+    ///
+    /// The scan is the definition of the right answer, so this is how an A/B
+    /// comparison is set up and how a scene under construction is searched
+    /// while it grows.
+    pub fn use_linear_scan(&mut self) -> &mut Self {
+        self.broad_phase = Box::new(LinearScan);
+        self
+    }
+
+    /// The current candidate search.
+    #[must_use]
+    pub fn broad_phase(&self) -> &dyn BroadPhase {
+        self.broad_phase.as_ref()
     }
 
     /// The surfaces, in id order.
@@ -193,24 +345,14 @@ impl Scene {
     /// Hits outside a surface's clear aperture are skipped, so a ray that
     /// misses every aperture leaves the scene instead of being blocked at a
     /// surface edge; `scratch` is reused between calls to keep the recovery
-    /// allocation-free.
+    /// allocation-free. The candidate search decides how many surfaces are
+    /// intersected, but never which one wins: two surfaces met at the same `t`
+    /// resolve to the lower id, whatever order they were tested in.
     ///
     /// # Errors
     /// Propagates frame conversion errors from [`Surface::intersect`].
     pub fn nearest(&self, ray: &Ray, t_min: f64, scratch: &mut Vec<usize>) -> Result<Option<(usize, SurfaceHit)>> {
-        self.broad_phase.candidates(self.surfaces.len(), ray, scratch);
-        let mut best: Option<(usize, SurfaceHit)> = None;
-        for &id in scratch.iter() {
-            let Some(scene_surface) = self.surfaces.get(id) else { continue };
-            let Some(hit) = scene_surface.surface.intersect(ray, t_min)? else { continue };
-            if hit.vignetted || hit.global.t < t_min {
-                continue;
-            }
-            if best.as_ref().is_none_or(|(_, b)| hit.global.t < b.global.t) {
-                best = Some((id, hit));
-            }
-        }
-        Ok(best)
+        self.broad_phase.nearest(&self.surfaces, ray, t_min, scratch)
     }
 
     /// The nearest surface index the ray meets, without the hit.

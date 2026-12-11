@@ -3,9 +3,13 @@
 //! A [`SequentialSystem`] is a stack of [`taffeta_core::Surface`]s in
 //! propagation order, each with the medium after it, the distance to the next
 //! vertex and an optional coordinate break. [`SequentialSystem::resolve`] places
-//! them with one global frame per surface and folds the axis at every mirror, so
-//! a thickness after a mirror runs along the reflected axis — the geometry a
-//! Cassegrain, a periscope or a folded relay needs.
+//! them with one global frame per surface. A stack whose gaps are all positive
+//! folds the axis at every mirror, so a thickness after a mirror runs along the
+//! reflected axis — the geometry a Cassegrain, a periscope or a folded relay
+//! needs. A stack that writes a *negative* gap instead is a double pass: it keeps
+//! its own axes, the light runs backwards along them after a mirror, and the
+//! surfaces it meets on the way back are [`ResolvedSurface::reversed`] — which is
+//! how a Zemax file writes the return path of a mirror.
 //!
 //! What a surface does to a ray is its [`taffeta_core::Interaction`], and nothing
 //! else: [`taffeta_core::InteractionKind`] is what a report or the trace reads.

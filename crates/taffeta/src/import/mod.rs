@@ -26,16 +26,19 @@
 //!   and reported as [`ImportWarningKind::GlassModelled`]; with neither hint the
 //!   import fails with [`Error::UnknownGlass`], because turning the glass into
 //!   air would silently trace another system.
-//! - **Mirrors.** `GLAS MIRROR` is [`Row::mirror`], and the sequential model
-//!   folds the axis after it. A mirror returns the ray into the medium it came
-//!   from, which is what the row model builds for a mirror row.
+//! - **Mirrors.** `GLAS MIRROR` is [`Row::mirror`], and the sequential model may
+//!   or may not fold the axis after it — see *Return paths* below. A mirror
+//!   returns the ray into the medium it came from, which is what the row model
+//!   builds for a mirror row.
 //! - **Coordinate breaks.** A `COORDBRK` surface carries no optical power, so it
-//!   does not become a row: its tilt and decenter are folded onto the next
-//!   surface's vertex ([`Row::tilt_deg`], [`Row::decenter_mm`]), which is where
-//!   the sequential model applies a break. The two differ when the break
-//!   surface itself carries a thickness — the pivot moves from the break surface
-//!   to the next vertex — and that is reported. So is the sum of several breaks
-//!   onto one vertex, which is exact only for rotations about a single axis.
+//!   does not become an optical row: its tilt and decenter are folded onto the
+//!   next surface's vertex ([`Row::tilt_deg`], [`Row::decenter_mm`]), which is
+//!   where the sequential model applies a break. A break that carries a
+//!   thickness of its own is the exception, because its gap has to run along the
+//!   frame the break just turned: that surface becomes a reference row of its
+//!   own ([`Row::dummy`], [`SurfaceRole::Dummy`]), which is exact. The sum of
+//!   several breaks onto one vertex is reported, as it is exact only for
+//!   rotations about a single axis.
 //! - **Clear apertures.** A `DIAM` becomes the row's semi-diameter, a `CLAP`
 //!   replaces it with the file's own [`Aperture`], and a floating aperture
 //!   (`FLAP`) marks the row for
@@ -54,15 +57,36 @@
 //!   `θ = atan(h / EFL)`, and reported; a theodolite angle is read as an angle
 //!   pair, also reported.
 //!
+//! # Return paths
+//!
+//! Zemax writes a double pass — light that a mirror turns around, travelling
+//! back through the surfaces it came through — with negative thicknesses after
+//! the reflection, and a return `COORDBRK` that turns the frame so the next leg
+//! carries on in the file's own axes. Both are imported as they stand:
+//!
+//! - a negative thickness is kept, and the stack is then written "as it says":
+//!   `SequentialSystem::folds_at_mirrors` is `false`, so the rows keep the axes
+//!   the file gives them and the light runs backwards along them after a mirror
+//!   (`ResolvedSurface::reversed`);
+//! - a break that carries a thickness becomes a reference row, so its gap runs
+//!   along the frame the break turned rather than along the previous vertex's;
+//! - a negative thickness before the first reflection is still refused: nothing
+//!   has turned the light around, so the next surface would sit behind the ray.
+//!
+//! The two layouts `one_mirror_up_45deg.zmx` and `simple_fold_mirror_up.zmx` are
+//! the regression for this: they import to the file's own vertex chain, and a
+//! ray launched at `(x, y)` lands at `(x, y)` on the image plane, because a pair
+//! of flat 45° mirrors is an afocal unit-magnification relay.
+//!
 //! # What it refuses
 //!
 //! A file the sequential model cannot trace is an error naming the surface
-//! rather than a quietly different system: a negative thickness (the double-pass
-//! layout of a return path), an infinite thickness with surfaces behind it, a
-//! glass with neither a catalogue entry nor an index hint, a field coordinate
-//! type this crate does not name, or a surface table with nothing after the
-//! object. Everything else that had to be approximated is a warning in the
-//! returned [`ImportReport`], never a silent drop.
+//! rather than a quietly different system: a negative thickness before any
+//! reflection, an infinite thickness with surfaces behind it, a glass with
+//! neither a catalogue entry nor an index hint, a field coordinate type this
+//! crate does not name, or a surface table with nothing after the object.
+//! Everything else that had to be approximated is a warning in the returned
+//! [`ImportReport`], never a silent drop.
 //!
 //! [`Aperture`]: taffeta_core::Aperture
 
@@ -181,10 +205,11 @@ pub fn from_zmx_file(path: impl AsRef<Path>, catalogue: &MaterialLibrary) -> Res
 ///
 /// # Errors
 /// [`Error::InvalidParameter`] when the file is not a sequential prescription
-/// this model can express — no surface after the object, a negative or infinite
-/// thickness, no wavelength, an unnamed field type — [`Error::UnknownGlass`] for
-/// a glass with neither a catalogue entry nor an index hint, and the builder's
-/// and core's errors while the rows are built.
+/// this model can express — no surface after the object, a negative thickness
+/// before any reflection, an infinite thickness with surfaces behind it, no
+/// wavelength, an unnamed field type — [`Error::UnknownGlass`] for a glass with
+/// neither a catalogue entry nor an index hint, and the builder's and core's
+/// errors while the rows are built.
 pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> Result<ImportedSystem> {
     let mut report = ImportReport::new();
     for warning in &model.warnings {
@@ -213,11 +238,16 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
     let mut pending = PendingBreak::default();
     // The clear apertures the file gives with `CLAP`, one entry per row.
     let mut apertures: Vec<Option<Aperture>> = Vec::with_capacity(rows.len());
+    // The file's own surface number of each row, so a warning can name it.
+    let mut row_numbers: Vec<usize> = Vec::with_capacity(rows.len());
     let mut row_count = 0usize;
+    // Whether the light has met a mirror: only a gap after one may be negative.
+    let mut turned = false;
     for (offset, surface) in rows.iter().enumerate() {
         let number = surface_number(surface, offset + 1);
         let after = rows.len() - offset - 1;
-        check_thickness(surface, number, after)?;
+        turned |= surface.is_mirror();
+        check_thickness(surface, number, after, turned)?;
         if surface.surface_type == SurfaceType::CoordinateBreak {
             if surface.is_stop {
                 report.surface(
@@ -227,6 +257,16 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
                 );
             }
             pending.met(surface, number, &mut report);
+            if surface.thickness_mm != 0.0 {
+                // A break that carries a thickness of its own is a vertex the
+                // stack has to have: its gap runs along the frame the break
+                // turned, so it becomes a reference plane of its own rather
+                // than a turn folded onto the next row.
+                builder = builder.row(pending.take_reference_row(&mut report));
+                apertures.push(None);
+                row_numbers.push(number);
+                row_count += 1;
+            }
             continue;
         }
         let break_before = pending.take(&mut report);
@@ -244,6 +284,7 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
         }
         builder = builder.row(row);
         apertures.push(aperture);
+        row_numbers.push(number);
         row_count += 1;
     }
     pending.finish(&mut report);
@@ -266,7 +307,7 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
 
     // Warnings name surfaces as the file numbers them, so a reader can find the
     // line.
-    let stop_number = stop_index.map(|row| surface_number(&rows[row], row + 1));
+    let stop_number = stop_index.and_then(|row| row_numbers.get(row).copied());
     let aperture = described_aperture(model, &mut system, stop_index, stop_number, &mut report);
     let fields = fields_for(model, &system, &mut report)?;
     let wavelengths = wavelengths_of(model)?;
@@ -368,14 +409,16 @@ fn conjugate_of(surface: &FormatSurface) -> Result<Conjugate> {
 ///
 /// `after` is how many surfaces follow this one in the file, so the last row's
 /// own thickness — the image distance, which the model does not use — is not
-/// checked.
-fn check_thickness(surface: &FormatSurface, number: usize, after: usize) -> Result<()> {
+/// checked; `turned` is whether the light has met a mirror, which is what makes
+/// a negative gap the return path of a double pass rather than a vertex behind
+/// a ray that is still travelling forwards.
+fn check_thickness(surface: &FormatSurface, number: usize, after: usize, turned: bool) -> Result<()> {
     let thickness = surface.thickness_mm;
-    if thickness < 0.0 {
+    if thickness < 0.0 && after > 0 && !turned {
         return Err(Error::InvalidParameter(format!(
-            "surface {number}: the thickness {thickness} mm is negative, which is the double-pass \
-             (backward propagation) layout Zemax writes for a return path; a sequential system \
-             propagates along the folded axis only, so the file cannot be traced as it stands"
+            "surface {number}: the thickness {thickness} mm is negative, which is how a double pass \
+             writes a return path, but the light has not met a mirror yet: a negative gap runs \
+             against the axis, so nothing before the first reflection can have one"
         )));
     }
     if after > 0 && !thickness.is_finite() {
@@ -387,11 +430,13 @@ fn check_thickness(surface: &FormatSurface, number: usize, after: usize) -> Resu
     Ok(())
 }
 
-/// The break a `COORDBRK` surface declares: a tilt and a decenter.
+/// The break a `COORDBRK` surface declares: a tilt and a decenter, and the gap
+/// the break surface itself carries.
 #[derive(Debug, Clone, Copy, Default)]
 struct Break {
     tilt_deg: Vec3,
     decenter_mm: Vec3,
+    gap_mm: f64,
 }
 
 /// The breaks met since the last optical row.
@@ -399,6 +444,8 @@ struct Break {
 struct PendingBreak {
     tilt_deg: Vec3,
     decenter_mm: Vec3,
+    /// The gap the break surfaces themselves carry, summed.
+    gap_mm: f64,
     /// How many break surfaces were folded in.
     count: usize,
 }
@@ -412,6 +459,7 @@ impl PendingBreak {
                 ImportWarningKind::CoordinateBreak,
                 "a `COORDBRK` surface declares no tilt or decenter, so it does nothing",
             );
+            self.gap_mm += surface.thickness_mm;
             return;
         };
         if break_surface.order == taffeta_io::model::CoordinateBreakOrder::TiltThenDecenter {
@@ -422,24 +470,23 @@ impl PendingBreak {
                  first, which differs unless the tilt is zero",
             );
         }
-        if surface.thickness_mm != 0.0 {
-            report.surface(
-                number,
-                ImportWarningKind::CoordinateBreak,
-                format!(
-                    "the break carries a thickness of {} mm, so the file pivots at this surface \
-                     while the row model pivots at the next vertex",
-                    surface.thickness_mm
-                ),
-            );
-        }
         self.tilt_deg += Vec3::new(
             break_surface.tilt_x_deg,
             break_surface.tilt_y_deg,
             break_surface.tilt_z_deg,
         );
         self.decenter_mm += Vec3::new(break_surface.decenter_x_mm, break_surface.decenter_y_mm, 0.0);
-        self.count += 1;
+        self.gap_mm += surface.thickness_mm;
+        // A break with no tilt and no decenter turns nothing, so folding it onto
+        // a vertex is exact and it is not one of the turns the count reports.
+        if break_surface.tilt_x_deg != 0.0
+            || break_surface.tilt_y_deg != 0.0
+            || break_surface.tilt_z_deg != 0.0
+            || break_surface.decenter_x_mm != 0.0
+            || break_surface.decenter_y_mm != 0.0
+        {
+            self.count += 1;
+        }
     }
 
     /// Takes the accumulated break for the next row.
@@ -454,11 +501,32 @@ impl PendingBreak {
                 ),
             );
         }
-        let taken = Break { tilt_deg: self.tilt_deg, decenter_mm: self.decenter_mm };
-        self.tilt_deg = Vec3::zeros();
-        self.decenter_mm = Vec3::zeros();
-        self.count = 0;
+        self.take_bare()
+    }
+
+    /// The accumulated break, with the row counter reset.
+    fn take_bare(&mut self) -> Break {
+        let taken = Break { tilt_deg: self.tilt_deg, decenter_mm: self.decenter_mm, gap_mm: self.gap_mm };
+        *self = Self::default();
         taken
+    }
+
+    /// Takes the accumulated break and gap as a row of its own: a reference
+    /// plane, which is the vertex the break turns on and the gap it runs.
+    ///
+    /// A break that carries a thickness has to be a vertex of the stack: its
+    /// gap is measured along the frame the break has just turned, so folding
+    /// the turn onto the next row would run the gap along the wrong axis.
+    fn take_reference_row(&mut self, report: &mut ImportReport) -> Row {
+        let break_before = self.take(report);
+        let mut row = Row::new(0.0, break_before.gap_mm).dummy();
+        if break_before.tilt_deg != Vec3::zeros() {
+            row = row.tilt_deg(break_before.tilt_deg);
+        }
+        if break_before.decenter_mm != Vec3::zeros() {
+            row = row.decenter_mm(break_before.decenter_mm);
+        }
+        row
     }
 
     /// Reports a break with no surface after it.

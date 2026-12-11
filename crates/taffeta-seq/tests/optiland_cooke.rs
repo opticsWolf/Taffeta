@@ -5,9 +5,20 @@
 //!
 //! The tutorial's last cell prints RMS spot radii: 0.03072 / 0.03120 / 0.03341 mm
 //! on axis at 0.486 / 0.588 / 0.656 µm, and 0.02225 / 0.04768 mm at its 0.7 and
-//! 1.0 relative fields at 0.588 µm. Reproducing the primary wavelength's
-//! 0.03120 mm is the gate here, and the assumption set that does it is written
-//! down in `MILESTONE.md` §2.
+//! 1.0 relative fields at 0.588 µm. All six are reproduced here, and the
+//! assumption set that does it is written down in `MILESTONE.md` §2.
+//!
+//! The off-axis pair used to come out 2.8–3.4× too large (0.075153 / 0.135608
+//! mm) for exactly one reason, and it was Taffeta's: `Launcher` read the axial
+//! position of the entrance pupil out of `ParaxialSystem::entrance_pupil()`,
+//! which needs the stop's **clear semi-diameter** for its size and returned
+//! `Err` without one. Optiland's model has no clear apertures at all, so the
+//! launcher fell back to a pupil plane at the first surface's vertex and every
+//! off-axis beam was displaced sideways by its field slope times the pupil
+//! distance. On axis that is a no-op, which is why only the off-axis entries
+//! disagreed. The pupil's *place* comes from the stop's index alone, so the
+//! launcher now uses `ParaxialSystem::entrance_pupil_position()`, and an EPD
+//! launch no longer depends on whether the stop carries an aperture.
 //!
 //! It is *not* `presets::cooke_triplet_50mm`'s prescription: that is
 //! tpt-optics' transcription of the same design with a uniform 6 mm
@@ -31,15 +42,23 @@
 //!   `distribution="hexapolar"`, 127 rays) and reports `sqrt(mean(x² + y²))`
 //!   about the chief ray;
 //! - `optiland/surfaces/` has no clear-aperture clipping at all — no surface
-//!   carries a `semi_diameter` in that model — so nothing vignettes the beam.
+//!   carries a `semi_diameter` in that model — so nothing vignettes the beam;
+//! - the pupil is Optiland's **paraxial entrance pupil**, in an `AngleField`
+//!   frame: an infinite-conjugate beam is a collimated bundle at the field
+//!   angle, laid out on the pupil's image plane. That convention is what makes
+//!   the off-axis numbers come out, and it is `AimingMode::Paraxial` here. It
+//!   is not the only defensible one — aiming at the *real* stop instead gives a
+//!   smaller spot (0.015890 / 0.039731 mm at the same fields) because it
+//!   samples the pupil aberration away — so the mode is named in the test that
+//!   pins the numbers.
 
 mod common;
 
 use taffeta_core::material::MaterialLibrary;
-use taffeta_seq::aiming::Launcher;
+use taffeta_seq::aiming::{AimingMode, Launcher};
 use taffeta_seq::analysis::{PupilPattern, SpotDiagram};
 use taffeta_seq::builder::{Row, SystemBuilder};
-use taffeta_seq::field::Field;
+use taffeta_seq::field::{Field, Pupil};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::presets;
 use taffeta_materials::dispersion::SellmeierN;
@@ -192,15 +211,154 @@ fn the_tutorial_rms_spot_table_is_reproduced_on_axis() {
         "the two prescriptions must not agree, or the comparison is vacuous"
     );
 
-    // The 0.7 and 1.0 fields do not reproduce: the published 0.02225 / 0.04768 mm
-    // are two to three times smaller than the same trace gives, at every
-    // wavelength and on both sides of the field. Recorded, not asserted; see
-    // `MILESTONE.md` §2 for the numbers and for what they do and do not imply.
+    // The 0.7 and 1.0 fields have a test of their own,
+    // `the_tutorial_off_axis_spots_are_reproduced`, because they are what the
+    // launcher's pupil plane got wrong.
+}
+
+/// Optiland's own chief-ray heights, global `y` in mm, on the seven traced
+/// planes (the six lens surfaces and the image plane) at 0.5876 µm, for the 0.7
+/// and 1.0 relative fields: `(field_deg, [y_mm; 7])`.
+///
+/// Taken from Optiland 0.6.3 with the tutorial's prescription rebuilt from its
+/// own `Triplet` class, `Hy` 0.7 and 1.0, `Px = Py = 0`, and read off each
+/// surface after the trace. They are the surface-by-surface evidence for the
+/// pupil plane: the 20° chief ray meets the stop 0.062 mm off its centre, which
+/// only happens if the launch puts the pupil where Optiland puts it.
+const OPTILAND_CHIEF_Y_MM: [(f64, [f64; 7]); 2] = [
+    (
+        14.0,
+        [
+            -2.359_544_099,
+            -1.587_466_776,
+            -0.752_048_612,
+            0.018_321_541,
+            0.340_086_602,
+            1.104_257_525,
+            12.303_694_857,
+        ],
+    ),
+    (
+        20.0,
+        [
+            -3.387_929_656,
+            -2.313_517_815,
+            -1.054_312_336,
+            0.062_233_753,
+            0.546_352_658,
+            1.645_267_691,
+            18.159_798_614,
+        ],
+    ),
+];
+
+#[test]
+fn the_tutorial_off_axis_spots_are_reproduced() {
+    // Optiland's model has no clear aperture anywhere, so this is its beam: a
+    // 10 mm entrance pupil and nothing else clipping. The stop still declares
+    // *where* the pupil is, which is all the launch needs — the clear
+    // semi-diameter that `ParaxialSystem::entrance_pupil()` also wants is
+    // exactly what this model does not have.
+    let catalogue = common::dispersive_catalogue();
+    let resolved = tutorial(&catalogue, None, false)
+        .resolve()
+        .expect("the tutorial's prescription resolves");
+
+    let launcher = Launcher::new(&resolved, TUTORIAL_PRIMARY_NM)
+        .expect("the launcher builds")
+        .with_pupil_radius(5.0);
+    println!("aiming mode {:?}", launcher.mode());
+    assert_eq!(
+        launcher.mode(),
+        AimingMode::Paraxial,
+        "Optiland fills the paraxial entrance pupil, so the sampled pupil is that one"
+    );
+    assert!(
+        launcher.entrance_pupil().is_none(),
+        "the stop carries no clear aperture, so its paraxial image has no size"
+    );
+    assert!(
+        launcher.pupil_position_mm().filter(|d| *d < 0.0).is_some(),
+        "but the stop still fixes where the pupil is, 9.61 mm inside the first vertex: {:?}",
+        launcher.pupil_position_mm()
+    );
+
+    // The two published off-axis entries, at the primary wavelength.
     for (field_deg, published) in PUBLISHED_OFF_AXIS {
         let (rms, used, total) =
             rms_about_chief(&resolved, Field::angle_y(field_deg), TUTORIAL_PRIMARY_NM);
         println!(
             "  field {field_deg}° at 587.6 nm: rms {rms:.9} mm (published {published}), {used}/{total} rays"
+        );
+        assert_eq!(used, total, "Optiland clips nothing, so nothing may be lost");
+        assert_eq!(total, 127, "num_rings = 6 is 1 + 3·6·7 rays");
+        // 1% is the tolerance the on-axis entries of the same table use. The
+        // published values carry four decimals (2e-5 mm) and the two codes
+        // agree to the fifth (7e-6 mm at 14°), which is what two hexapolar
+        // samplers with different ring phases and two glass fits with their own
+        // last digits owe each other. The gap this gate exists to catch was a
+        // factor 2.8-3.4, so it is a gate and not a shrug.
+        common::assert_close(rms, published, 0.01 * published, "a published off-axis RMS");
+    }
+
+    // ... and the chief ray, surface by surface, against Optiland's own trace.
+    for (field_deg, expected) in OPTILAND_CHIEF_Y_MM {
+        let result = launcher
+            .trace(Field::angle_y(field_deg), Pupil::on_axis())
+            .expect("the chief ray traces");
+        assert!(result.blocked.is_none(), "the chief ray must reach the image");
+        for (index, expected_y) in expected.iter().enumerate() {
+            let actual = result.record(index).expect("every surface is recorded").point.y;
+            println!("  field {field_deg}°, surface {index}: y {actual:.9} mm (Optiland {expected_y:.9})");
+            // 1e-3 mm is 5% of the smallest of the seven heights (0.018 mm)
+            // and 0.006% of the largest (18 mm). The two codes agree to within
+            // 7e-6 mm everywhere, so this is slack for the printed digits, not
+            // for a different bundle.
+            common::assert_close(actual, *expected_y, 1e-3, "an Optiland chief-ray height");
+        }
+    }
+
+    // The regression in one line: the launch may not depend on whether the stop
+    // carries a clear aperture. Before the fix these two systems differed by
+    // 3.5 mm of lateral beam shift at 20°, which is the whole "unexplained"
+    // off-axis disagreement.
+    let (stop_semi, _) = stop_semi_diameter_for_epd(&catalogue, 10.0, TUTORIAL_PRIMARY_NM);
+    let with_aperture = tutorial(&catalogue, Some(1.05 * stop_semi), true)
+        .resolve()
+        .expect("the bounded prescription resolves");
+    let bounded = Launcher::new(&with_aperture, TUTORIAL_PRIMARY_NM)
+        .expect("the launcher builds")
+        .with_pupil_radius(5.0);
+    assert!(bounded.entrance_pupil().is_some(), "this stop does have a clear aperture");
+    let open_chief = launcher
+        .launch(Field::angle_y(20.0), Pupil::on_axis())
+        .expect("the open chief ray launches");
+    let bounded_chief = bounded
+        .launch(Field::angle_y(20.0), Pupil::on_axis())
+        .expect("the bounded chief ray launches");
+    common::assert_close(
+        open_chief.origin.y,
+        bounded_chief.origin.y,
+        1e-12,
+        "the launch height of the 20° chief ray",
+    );
+    for (field_deg, published) in PUBLISHED_OFF_AXIS {
+        let (open_rms, _, _) =
+            rms_about_chief(&resolved, Field::angle_y(field_deg), TUTORIAL_PRIMARY_NM);
+        let (bounded_rms, used, total) = rms_about_chief(
+            &with_aperture,
+            Field::angle_y(field_deg),
+            TUTORIAL_PRIMARY_NM,
+        );
+        assert_eq!(used, total, "the 1.05× stop must not vignette either");
+        println!(
+            "  field {field_deg}°: rms {open_rms:.12} mm with a bare stop, {bounded_rms:.12} mm with the stop's aperture"
+        );
+        common::assert_close(
+            open_rms,
+            bounded_rms,
+            1e-12 * published,
+            "the same spot with and without the stop's clear aperture",
         );
     }
 }

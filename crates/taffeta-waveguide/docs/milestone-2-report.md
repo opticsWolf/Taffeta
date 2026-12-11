@@ -1,4 +1,4 @@
-# taffeta-waveguide — side walls, 2-D grading, sub-bin eyebox
+# taffeta-waveguide — side walls, 2-D grading, sub-bin eyebox, broad phase
 
 Second milestone for the waveguide engine. All edits are inside
 `crates/taffeta-waveguide/` (`src`, `tests`, `docs`); nothing in
@@ -9,16 +9,20 @@ was added.
 Verification on this machine:
 
 ```
-cargo test -p taffeta-waveguide            → 91 passed, 0 failed (50 lib + 41 integration)
+cargo test -p taffeta-waveguide            → 108 passed, 0 failed (52 lib + 56 integration),
+                                             5 ignored (the cost measurements)
 cargo clippy -p taffeta-waveguide --all-targets → 0 warnings from this crate
-cargo test --workspace                     → taffeta-waveguide green; taffeta-coatings
-                                             --lib red from a concurrent worker's edit
+cargo test --workspace                     → 696 passed, 0 failed
 ```
 
 Milestone 1's numbers still hold unchanged: the out-coupled series
 `0.3 / 0.21 / 0.147 / 0.1029`, `delivered = 0.7599`, the graded flat map and the
 roulette agreement all come out bit for bit as before, and the throughput of
 the expansion fixture is unchanged (§4).
+
+§7 is the broad phase this milestone left as an open problem in §6: a real
+bounding-volume hierarchy behind `BroadPhase`, the bounds it is built from, the
+tests that pin it to the linear scan, and what it costs and buys.
 
 ## 1. API added
 
@@ -47,10 +51,24 @@ SeparableProfile::new(Arc<dyn GradedProfile>, Arc<dyn GradedProfile>)
 // eyebox — sub-bin deposition
 pub enum SubBin { Nearest, CloudInCell }           // Default = Nearest
 Eyebox::with_sub_bin(SubBin) / with_sub_bin_spreading(); Eyebox { sub_bin }
+
+// bvh — a real broad phase (§7)
+pub struct Aabb { min, max }                       // world mm, axis-aligned
+Aabb::{from_points, union, is_empty, center, extent, contains, ray_entry}
+pub enum BoundKind { Flat, Sampled, Unbounded }
+pub struct SurfaceBound { aabb: Option<Aabb>, kind: BoundKind }
+pub fn surface_bounds(&SceneSurface) -> SurfaceBound
+pub struct Bvh                                     // impl BroadPhase
+Bvh::{new, with_min_surfaces, always_tested, node_count, is_built}
+pub const DEFAULT_MIN_SURFACES: usize              // 8
+Scene::{build_bvh, with_bvh, use_linear_scan, set_broad_phase, broad_phase}
+BroadPhase::{name, candidates, nearest}            // `nearest` is new, with a default
 ```
 
 `lib.rs` re-exports `Edge`, `EdgeWalls`, `WallBehaviour`, `Table2D`,
-`SeparableProfile` and `SubBin` alongside the existing names.
+`SeparableProfile` and `SubBin` alongside the existing names, and now also
+`Aabb`, `BoundKind`, `Bvh`, `DEFAULT_MIN_SURFACES`, `SurfaceBound` and
+`surface_bounds`.
 
 ## 2. What each change does
 
@@ -123,7 +141,7 @@ The assignment is the standard cloud-in-cell deposition of particle-mesh codes
 (Birdsall & Fuss, *Plasma Physics via Computer Simulation*, §8-3), cited in the
 module documentation.
 
-## 3. Tests added (33 new, 91 total)
+## 3. Tests added (43 new, 108 total)
 
 ### `tests/side_walls.rs` (9)
 
@@ -138,6 +156,24 @@ module documentation.
 | `the_default_rim_is_absorbing_and_closes_every_bucket` | a default slab has four walls and the guided ray's whole energy lands in `edge`. |
 | `an_open_slab_lets_the_guided_ray_leave` | `EdgeWalls::open()`: two surfaces, `escaped = 0.75`, `edge = 0`. |
 | `the_rim_costs_one_interaction_and_changes_no_delivered_energy` | same fixture and rays, open against rimmed: 3 surfaces/670 000 interactions against 7 surfaces/720 000 (exactly one extra hit per ray), delivered equal to `< 1e-15`; prints the rays/s pair of §4. |
+
+### `tests/broad_phase.rs` (13, of which 3 are ignored cost measurements — §7)
+
+| Test | Measured |
+|---|---|
+| `the_hierarchy_answers_exactly_what_the_linear_scan_answers` | 5 fixtures × 2000 random rays each × 4 values of `t_min` (−5, 0, `1e-9`, 2 mm): identical surface index, identical `t` bit for bit, identical hit — 40 000 comparisons, on planes, on a curved glass pair and on a cascade. |
+| `the_ledger_of_a_trace_is_bitwise_the_same_either_way` | the same five fixtures traced under both searches: `input`, `delivered`, `absorbed`, `edge`, `cutoff`, `escaped`, every detector hit, interactions, TIRs and depth equal to the bit. |
+| `a_box_covers_the_sag_of_every_geometry_kind` | 11 geometries (plane, three conics, odd asphere, biconic, toroid, XY polynomial, Zernike, both Forbes) × 6 apertures × a tilted frame: all 133 078 densely sampled surface points lie inside the box, and a plane's box is `Flat`. |
+| `a_surface_with_no_bound_goes_on_the_always_test_list` | no aperture, and a sphere whose aperture runs past its own edge, both report `Unbounded` and land in `Bvh::always_tested`; the scene still finds the bounded surface. |
+| `the_thin_box_of_a_plane_keeps_a_ray_running_along_it` | the grazing ray, the parallel-but-off ray and the crossing ray agree between the two searches. |
+| `a_tie_goes_to_the_lower_surface_id_whichever_search_finds_it` | three coincident planes → id 0 either way; a nearer plane in front of a tie wins from both. |
+| `the_hierarchy_narrows_the_candidates_of_a_cascade` | 43 surfaces: the scan offers 43 candidates per ray, the hierarchy 4.4 on average. |
+| `a_surface_pushed_after_the_build_falls_back_to_the_scan` | `build_bvh` then `push`: `broad_phase().name()` goes `bvh` → `linear scan`, and the new surface is found. |
+| `a_small_scene_keeps_the_linear_scan_and_a_big_one_builds_the_tree` | a six-surface slab stays on the scan under the default crossover; forcing it builds a tree; a cascade past the crossover is indexed; `build_bvh`/`use_linear_scan` leave the surfaces alone. |
+| `a_box_test_is_exact_at_its_own_faces` | the slab test: the entry parameter, `t_min` past the box, a ray running along a face is inside and one a hair outside is not, a ray parallel to a face but off it misses. |
+| `throughput_of_the_fixtures_linear_against_the_hierarchy` | ignored: the §7 table. |
+| `crossover_between_the_scan_and_the_hierarchy` | ignored: the §7 crossover table. |
+| `cost_of_the_seam_against_the_old_inline_loop` | ignored: the scan through `Box<dyn BroadPhase>` against the old inline loop on a bare query loop. |
 
 ### `tests/graded_2d.rs` (6)
 
@@ -158,7 +194,7 @@ module documentation.
 | `spreading_flattens_a_sparse_uniform_source` | the same uniform source: `min/max` improves from 0.25 to 0.44, every cell occupied. |
 | `spreading_does_not_move_the_delivered_energy_of_a_real_waveguide` | 9-pupil expansion fixture: efficiency, `outside` and binned total identical (`< 1e-15`). |
 
-### Unit tests (15 new inside `src/`)
+### Unit tests (15 new inside `src/`, plus `bvh`'s own box tests via the integration file)
 
 `plate` (3 new: walls look outward with the plate inside, an open slab has no
 walls, a wall takes its edge's behaviour — plus the existing media test extended
@@ -196,6 +232,8 @@ rim:  7 surfaces, 50000 rays, 720000 interactions in 32.116 ms = 1 556 866 rays/
 So four more surfaces in the linear scan cost about 12 % on this fixture and
 one extra interaction per ray. That is the `BroadPhase` seam's problem, not the
 rim's: the scan is linear, so 7 surfaces is 3.5× the intersection work of 2.
+(Re-measured while §7 was written: the 12 % does not reproduce — see §7.5. The
+extra interaction does.)
 
 ## 5. Decisions worth knowing
 
@@ -222,8 +260,10 @@ rim's: the scan is linear, so 7 surfaces is 3.5× the intersection work of 2.
 ## 6. Open problems
 
 - **The rim costs intersections.** Pointed out in §4: the linear scan makes
-  every extra surface visible. `BroadPhase` is still the seam with no
-  implementation.
+  every extra surface visible. The seam now has an implementation (§7), but a
+  seven-surface plate is *below* the crossover where a tree pays, so the rim of
+  this fixture is still paid for in full. What §7 does buy is the cascade: 5.6×
+  on 43 surfaces.
 - **A wall hit is a wall hit, whatever the ray's energy.** No importance
   sampling at the rim; a roulette trace through a rimmed plate needs the same
   ray count as before.
@@ -238,3 +278,174 @@ rim's: the scan is linear, so 7 surfaces is 3.5× the intersection work of 2.
   waveguide suite does not depend on it at run time, but its integration tests
   do link it as a dev-dependency, so a broken `taffeta-coatings` blocks them —
   worth knowing, as in milestone 1 §8.
+
+## 7. The broad phase: a bounding-volume hierarchy
+
+§6 said `BroadPhase` was a seam with no implementation. It has one now:
+`src/bvh.rs`, a binary BVH of world-space axis-aligned boxes, with the linear
+scan kept as the reference and still the default.
+
+### 7.1 Shape of the thing
+
+```rust
+Scene::build_bvh() -> &mut Self    // replace the search; last call before tracing
+Scene::with_bvh() -> Self          // the same, builder form
+Scene::use_linear_scan() -> &mut Self
+Scene::set_broad_phase(Box<dyn BroadPhase>) -> &mut Self   // any search, in place
+Scene::broad_phase() -> &dyn BroadPhase                    // + BroadPhase::name()
+```
+
+**A BVH, not a grid or a BSP.** A waveguide scene is the awkward case for a
+uniform grid: the surfaces are large and overlap almost everywhere — the two
+faces of a slab each span the whole plate, so every cell would hold both of them
+*and* every mirror between them. A BVH splits where the centroids are dense and
+leaves the overlapping plates in the same node, which is what the geometry
+actually is. A BSP would do as well but needs a clipping pass per surface; boxes
+need one interval test per axis. A surface-area heuristic would build a slightly
+better tree than the median-of-centroids split used here, and is not worth it:
+the tree is built once for tens of surfaces and is not the hot path.
+
+The trait has two methods: `candidates` (ids that may be hit — a superset is
+fine) and `nearest`, whose *default body* is "take the candidates, intersect
+each, keep the closest". The scan implements the default; the hierarchy
+overrides `nearest` so it can walk front to back and stop once nothing left can
+win. Every implementation has to answer what the scan answers, so the scan is
+both the reference and the fallback.
+
+**The bounds.** `surface_bounds(&SceneSurface)` builds each surface's box from
+its geometry, frame and aperture:
+
+| Surface | Box | `BoundKind` |
+|---|---|---|
+| a plane over its aperture | the aperture's footprint in local (x, y), a slab `1e-9`·scale thick | `Flat` |
+| a conic, asphere, freeform or Forbes | the hull of the sag sampled 33 × 33 over the footprint *inside* the aperture, widened by `1.5 × max‖∇z‖ × sample spacing` | `Sampled` |
+| no aperture, or a shape undefined somewhere inside it | none — tested by every ray | `Unbounded` |
+
+The frame's rotation is applied to the eight corners of the local box, which is
+exact for an affine image of a box. The curved case is the one bound that is not
+in closed form: no `Geometry` promises a curvature bound, so the margin is a
+first-order estimate from the sampled `sag_gradient`, doubled when a sample has
+no gradient at all (a cone's vertex). It is exact for a plane and generous for a
+conic; `a_box_covers_the_sag_of_every_geometry_kind` re-checks every box against a
+denser sample of the same surface (65 × 65 plus rim points, 133 078 points in
+all) and refuses to pass one outside its box.
+
+**Correctness before speed.** Three things make the hierarchy agree with the
+scan rather than merely resemble it:
+
+- the tie-break is `(t, id)` lexicographic, which is exactly what a scan over
+  ascending ids with a strict `<` gives, so a coincident pair resolves to the
+  lower id whichever order the tree visits them in;
+- `t_min` is part of every box test — a box is pruned when its far side is
+  behind `t_min`, and the entry parameter is floored at `t_min` — so the
+  geometry's own root preference sees the same `t_min` as before;
+- below `DEFAULT_MIN_SURFACES = 8`, and for a ray with a non-finite component,
+  the hierarchy delegates to the plain loop, so nothing is guessed.
+
+`Scene::push` drops the hierarchy and reverts to the scan. A tree indexes the
+ids it was built from, and a scene that grows afterwards would otherwise answer
+for a surface it never saw; silently doing the slow thing is the correct
+failure. That is also why `SlabBuilder`/`CascadeBuilder` do *not* install one:
+their callers routinely `push` a detector onto the result. Build it last:
+
+```rust
+let (mut plate, _) = expansion_plate_with_rim(efficiency, EdgeWalls::absorbing())?;
+plate.scene.build_bvh();
+let tracer = Tracer::new(&plate.scene, &config);
+```
+
+### 7.2 What it buys, and from what size
+
+Release, 32 logical cores, `--test-threads=1`, best of five *interleaved* runs
+(the two searches alternate and each keeps its own best, so a stretch of load is
+not charged to whichever one ran second). Four fixtures, same rays both ways:
+
+| Fixture | Surfaces | Rays | Interactions | Linear rays/s | BVH rays/s | BVH |
+|---|---|---|---|---|---|---|
+| `pupil_expansion` fixture | 3 | 50 000 | 670 000 | 2 497 241 | 2 395 485 | **0.96×** |
+| rimmed plate (`side_walls`) | 7 | 50 000 | 720 000 | 1 855 563 | 1 755 476 | **0.95×** |
+| 40-mirror `CascadeBuilder` cascade | 43 | 2 000 | 80 050 | 107 160 | 622 995 | **5.81×** |
+| uncoated slab (`fresnel_slab`) | 2 | 20 000 | 188 416 | 3 052 130 | 2 794 897 | **0.92×** |
+
+So the hierarchy is 4–8 % *slower* on the two-, three- and seven-surface
+fixtures, and 5.8× faster on the cascade. The crossover, measured on cascades of
+0 to 60 mirrors (3 to 63 surfaces) with the same ray generator:
+
+| Surfaces | 3 | 5 | 8 | 9 | 10 | 11 | 12 | 13 | 21 | 33 | 63 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Linear rays/s | 1 891 313 | 1 273 885 | 1 382 361 | 1 518 219 | 1 333 096 | 1 182 872 | 1 029 725 | 962 402 | 429 135 | 183 284 | 50 635 |
+| BVH rays/s | 1 903 553 | 1 310 273 | 1 640 958 | 1 603 078 | 1 570 516 | 1 434 172 | 1 405 811 | 1 507 992 | 1 054 111 | 797 660 | 446 828 |
+| BVH | 1.01× | 1.03× | 1.19× | 1.06× | 1.18× | 1.21× | 1.37× | 1.57× | 2.46× | 4.35× | 8.82× |
+
+Hence `DEFAULT_MIN_SURFACES = 8`: below it the scan is used, and the table above
+is the justification; at and above it a tree is a small win that grows quickly.
+Why the small scenes lose is worth stating: a plane intersection is cheap, a box
+test is not free, and in a plate of three to seven surfaces the boxes overlap so
+much that the tree visits nearly all of them anyway. The 12 % the four edge walls
+cost in §4 (not reproducible on today's machine, see §7.5) is **not** recoverable
+by a broad phase — a guided ray really is on a collision course with the wall it
+is heading towards. What a broad phase recovers is the 33 of 40 mirrors a ray
+never needs to intersect to find the nearest one, and that is the 5.8×.
+
+The mechanism, directly: on the 43-surface cascade the scan offers 43 candidates
+per ray and the hierarchy 4.4 on average
+(`the_hierarchy_narrows_the_candidates_of_a_cascade`).
+
+The scan's own code is unchanged except for one indirection: it now reaches the
+surfaces through `Box<dyn BroadPhase>`, so the loop can no longer be inlined
+into the tracer. On a bare query loop that costs about a quarter (5.4 M against
+6.8 M queries/s); end to end it is inside the run-to-run spread — removing the
+indirection by hand gave 1.91 Mrays/s against 1.94 Mrays/s on
+`throughput_of_the_expansion_fixture`. That is why the scan keeps its own
+`nearest`, with no candidate vector in the loop.
+
+### 7.3 Decisions worth knowing
+
+- **Opt-in and explicit.** No builder installs the hierarchy, no trace is
+  silently accelerated, and the linear scan stays the reference. The A/B in §7.2
+  is a switch, not a build flag.
+- **`Scene::push` invalidates.** A stale tree would answer for a surface it never
+  saw; reverting to the scan is slower and right.
+- **The threshold is measured, not guessed.** 8 surfaces, from the table above.
+- **A loose box is safe, a tight one is not.** Every uncertain case — no
+  aperture, an undefined sag, no gradient anywhere, a non-finite ray — goes to
+  the scan or to the always-test list. The only way this code can be wrong is a
+  box smaller than its surface, which is what
+  `a_box_covers_the_sag_of_every_geometry_kind` exists to prevent.
+- **`LEAF_SIZE = 2`.** Two surfaces per leaf rather than four: on the cascade
+  that is worth about 10 % (5.3× → 5.8×), because pruning then happens between
+  two surfaces instead of four.
+
+### 7.4 Not done
+
+- **No SAH build.** Median-of-centroids is within a few percent on these scenes
+  and a tenth of the code. A scene of hundreds of surfaces would be worth
+  re-measuring.
+- **No refit or incremental build.** A scene that grows rebuilds from scratch;
+  that is one `build_bvh()` call and it is not on any hot path.
+- **The sampled hull is not a proof.** A freeform with structure finer than the
+  33 × 33 grid could in principle be bounded too tightly. The margin and the
+  soundness test cover everything the crate can build today, and the linear scan
+  is the escape hatch; a closed-form curvature bound on `Geometry` (in
+  `taffeta-core`, out of scope here) would remove the caveat.
+- **Leaves are not sorted by distance**, only the nodes are walked front to
+  back: with `LEAF_SIZE = 2` there is nothing left to gain there.
+- **The cascade's ray count is small** (2 000 rays, 80 050 interactions) because
+  the deterministic tracer follows both branches of every mirror. The ratio was
+  stable across five runs and agrees with the 43-surface row of the crossover
+  table, which is measured independently.
+
+### 7.5 Two numbers in this report that did not reproduce
+
+Re-measuring on today's machine, with less load than when §4 was written:
+
+```
+open: 3 surfaces, 50000 rays, 670000 interactions in 26.626 ms = 1 877 857 rays/s
+rim:  7 surfaces, 50000 rays, 720000 interactions in 26.721 ms = 1 871 215 rays/s
+```
+
+The four extra walls cost 0.3 % here, not the 12 % of §4, even though the rim
+really does add 50 000 interactions (one per ray, as §4 says). The 12 % was load,
+not geometry. The same applies to the absolute rates: milestone 1's 1.75 Mrays/s
+for the expansion fixture now measures 1.95 Mrays/s with the code on the same
+path. Only the ratios measured *within one run*, as in §7.2, are comparable.

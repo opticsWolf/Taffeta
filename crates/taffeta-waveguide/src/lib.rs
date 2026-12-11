@@ -18,8 +18,9 @@
 //! - [`error`] — [`Error`](error::Error) and the crate result alias.
 //! - [`rng`] — xoshiro256\*\* per-ray streams, so roulette traces reproduce.
 //! - [`scene`] — [`Scene`](scene::Scene): surfaces with a medium on each side,
-//!   nearest-hit search over all of them, and the [`BroadPhase`](scene::BroadPhase)
-//!   seam a BVH slots into.
+//!   nearest-hit search over them, and the [`BroadPhase`](scene::BroadPhase)
+//!   seam the search sits behind: a [`LinearScan`](scene::LinearScan) reference
+//!   and a real [`Bvh`](bvh::Bvh).
 //! - [`trace`] — the branching tracer: a work stack of weighted rays, exact
 //!   [`TraceMode::Deterministic`](trace::TraceMode::Deterministic) branching or
 //!   [`TraceMode::RussianRoulette`](trace::TraceMode::RussianRoulette), with a
@@ -62,6 +63,7 @@
 
 #![warn(missing_docs)]
 
+pub mod bvh;
 pub mod error;
 pub mod eyebox;
 pub mod grating;
@@ -72,6 +74,7 @@ pub mod scene;
 pub mod source;
 pub mod trace;
 
+pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
 pub use error::{Error, Result};
 pub use eyebox::{Eyebox, SubBin, Uniformity};
 pub use grating::{

@@ -25,13 +25,29 @@
 //! - the optical path accumulates `n·t` per segment on the medium the ray is
 //!   actually in, so one number serves the OPD, the wavefront and the spot
 //!   diagram.
+//!
+//! # Return legs
+//!
+//! A stack written with negative gaps lets the light run backwards along its
+//! own axes after a mirror, so on a return leg the ray reaches each surface
+//! from the far side of its local frame. Nothing here needs a special case for
+//! that: `taffeta_core` orients a hit's normal against the incoming ray
+//! (`Hit::front_face`) and [`taffeta_core::snell`] orients it again, so the
+//! intersection is found along the reversed direction and the refraction is
+//! evaluated with the media in stack order — which is the order the light
+//! meets them. Both indices come from the stack, so a return leg into glass
+//! refracts as glass → air on the way back out.
+//!
+//! A [`SurfaceRole::Dummy`] row is the one exception a reference plane needs:
+//! it carries a break and a thickness and does nothing to the ray, so a plane
+//! the ray runs past cannot block it. Such a row simply leaves no record.
 
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{BranchKind, InteractionKind};
 use taffeta_core::types::{Ray, Vec3};
 
 use crate::error::Result;
-use crate::system::ResolvedSystem;
+use crate::system::{ResolvedSystem, SurfaceRole};
 
 /// Why a ray stopped before the image surface.
 ///
@@ -154,9 +170,18 @@ impl TraceResult {
     }
 
     /// Whether the ray reached every surface without being blocked.
+    ///
+    /// A [`SurfaceRole::Dummy`] row is not required: a reference plane the ray
+    /// runs past acts on nothing, so it leaves no record and the ray is still
+    /// complete.
     #[must_use]
     pub fn is_complete(&self, system: &ResolvedSystem) -> bool {
-        self.blocked.is_none() && self.records.len() == system.len()
+        let acting = system
+            .surfaces()
+            .iter()
+            .filter(|s| s.role != SurfaceRole::Dummy)
+            .count();
+        self.blocked.is_none() && self.records.len() >= acting
     }
 
     /// The last hit point, in global mm.
@@ -229,13 +254,23 @@ pub fn trace(system: &ResolvedSystem, ray: &Ray) -> Result<TraceResult> {
             &mut outgoing,
         )?
         else {
+            if s.role == SurfaceRole::Dummy {
+                // A reference plane does nothing to the ray, so a ray that runs
+                // past it is not blocked by it: it leaves no record and the
+                // trace goes on to the next surface.
+                continue;
+            }
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         };
         let segment_mm = hit.global.t;
         if segment_mm < 0.0 {
             // A hit behind the launch point is not a sequential hit: the
-            // surface is virtual on the wrong side.
+            // surface is virtual on the wrong side. A reference plane is the
+            // one row that cannot block the light, so it is simply skipped.
+            if s.role == SurfaceRole::Dummy {
+                continue;
+            }
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         }
@@ -352,5 +387,210 @@ mod tests {
     #[test]
     fn the_vertex_bound_accepts_a_zero_distance_hit() {
         assert_eq!(t_min(), 0.0);
+    }
+
+    // ---- the real trace through a mirror and back ------------------------
+
+    use std::sync::Arc;
+
+    use taffeta_core::interaction::{PassThrough, Reflective, Refractive, ThinLens};
+    use taffeta_core::material::{Constant, Material, Vacuum};
+    use taffeta_core::Conic;
+    use taffeta_core::Surface;
+
+    use crate::system::{SeqSurface, SequentialSystem};
+
+    type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
+
+    fn air() -> Arc<dyn Material> {
+        Arc::new(Vacuum)
+    }
+
+    /// A glass of index 1.5 at every wavelength.
+    fn glass() -> Arc<dyn Material> {
+        Arc::new(Constant::real("n=1.5", 1.5))
+    }
+
+    /// A flat row of the given interaction, medium and gap.
+    fn flat(interaction: Arc<dyn taffeta_core::Interaction>, medium: Arc<dyn Material>, gap: f64) -> SeqSurface {
+        SeqSurface::new(
+            Surface::new(Arc::new(Conic::plane()), interaction),
+            medium,
+            gap,
+        )
+    }
+
+    #[track_caller]
+    fn assert_close(got: f64, want: f64, tolerance: f64, what: &str) {
+        let error = (got - want).abs();
+        assert!(error <= tolerance, "{what}: got {got}, want {want}, |Δ| = {error:e}");
+    }
+
+    #[test]
+    fn a_plane_mirror_folds_a_converging_beam_to_the_mirrored_focus() -> TestResult {
+        // A 50 mm thin lens at the origin brings a parallel bundle to
+        // (0, 0, 50). A flat mirror whose plane is z = y + 30 — a 45° fold
+        // through (0, 0, 30) — reflects that point to (0, 20, 30), which is
+        // where the real rays must meet: the focus lands at the mirror image of
+        // where it was going.
+        let mut system = SequentialSystem::vacuum();
+        system.push(flat(
+            Arc::new(ThinLens { focal_length_mm: 50.0 }),
+            air(),
+            30.0,
+        ));
+        system.push(
+            flat(Arc::new(Reflective::default()), air(), 0.0)
+                .with_break(taffeta_core::CoordinateBreak::new(
+                    Vec3::zeros(),
+                    Vec3::new(45.0, 0.0, 0.0),
+                )),
+        );
+        let system = system.resolve()?;
+        let focus = Vec3::new(0.0, 20.0, 30.0);
+        for height in [0.25, 0.5, 1.0] {
+            let ray = Ray::new(Vec3::new(0.0, height, -10.0), Vec3::z(), 587.5618, 1.0)?;
+            let result = trace(&system, &ray)?;
+            assert!(result.blocked.is_none(), "the ray reaches the mirror: {:?}", result.blocked);
+            // Each ray, continued past the mirror, passes through the focus.
+            let exit = result.exit;
+            let along = (focus - exit.origin).dot(&exit.direction) / exit.direction.norm_squared();
+            let miss = (exit.at(along) - focus).norm();
+            assert_close(miss, 0.0, 1e-10, "the distance from the folded focus");
+        }
+        Ok(())
+    }
+
+    /// A refracting spherical face of the given radius, medium after it and gap.
+    fn sphere(radius_mm: f64, medium: Arc<dyn Material>, gap: f64) -> Result<SeqSurface> {
+        Ok(SeqSurface::new(
+            Surface::new(Arc::new(Conic::from_radius(radius_mm, 0.0)?), Arc::new(Refractive::default())),
+            medium,
+            gap,
+        ))
+    }
+
+    #[test]
+    fn a_double_pass_spot_equals_the_unfolded_twins() -> TestResult {
+        // A symmetric biconvex singlet — R = ±50 mm, 5 mm of n = 1.5 — a flat
+        // mirror against its rear vertex, and the same lens again on the way
+        // back, with a 20 mm image distance on the return leg. That is one
+        // system in the file's spelling; the unfolded twin is two of the same
+        // lens touching, with the same 20 mm to its own image.
+        let lens = |stop: bool| -> Result<[SeqSurface; 2]> {
+            let mut front = sphere(50.0, glass(), 5.0)?;
+            front.surface = front.surface.with_aperture(taffeta_core::Aperture::circular(5.0));
+            if stop {
+                front.role = SurfaceRole::Stop;
+            }
+            Ok([front, sphere(-50.0, air(), 0.0)?])
+        };
+        let image_plane = || {
+            let mut plane = flat(Arc::new(PassThrough), air(), 0.0);
+            plane.role = SurfaceRole::Image;
+            plane
+        };
+
+        let mut pass = SequentialSystem::vacuum();
+        for row in lens(true)? {
+            pass.push(row);
+        }
+        pass.push(flat(Arc::new(Reflective::default()), air(), 0.0));
+        pass.push(sphere(-50.0, glass(), -5.0)?);
+        pass.push(sphere(50.0, air(), -20.0)?);
+        pass.push(image_plane());
+
+        let mut twin = SequentialSystem::vacuum();
+        for row in lens(true)? {
+            twin.push(row);
+        }
+        for row in lens(false)? {
+            twin.push(row);
+        }
+        if let Some(rear) = twin.surfaces.get_mut(3) {
+            rear.thickness_mm = 20.0;
+        }
+        twin.push(image_plane());
+
+        let pass = pass.resolve()?;
+        let twin = twin.resolve()?;
+        // Every ray lands in the same place on the image plane, to a part in a
+        // billion of a millimetre: the double pass is the unfolded two lenses.
+        for (height, field_deg) in [(0.0_f64, 0.0_f64), (1.5, 0.0), (0.0, 2.0), (-2.0, 3.0)] {
+            // A launch from the object at infinity: the height sets the pupil,
+            // the angle the field.
+            let tilt = field_deg.to_radians().tan();
+            let ray = Ray::new(
+                Vec3::new(0.0, height, -10.0),
+                Vec3::new(0.0, tilt, 1.0).normalize(),
+                587.5618,
+                1.0,
+            )?;
+            let pass_spot = trace(&pass, &ray)?
+                .record_at_image(&pass)
+                .map(|record| record.local)
+                .ok_or("the double pass reaches its image")?;
+            let twin_spot = trace(&twin, &ray)?
+                .record_at_image(&twin)
+                .map(|record| record.local)
+                .ok_or("the twin reaches its image")?;
+            assert!(
+                (pass_spot - twin_spot).norm() < 1e-9,
+                "height {height}, field {field_deg}°: {pass_spot:?} against {twin_spot:?}"
+            );
+        }
+        // And the spot is not the vertex, so the comparison is not vacuous.
+        let ray = Ray::new(Vec3::new(0.0, 1.5, -10.0), Vec3::z(), 587.5618, 1.0)?;
+        let spot = trace(&pass, &ray)?
+            .record_at_image(&pass)
+            .map(|record| record.local)
+            .ok_or("the double pass reaches its image")?;
+        assert!(spot.y.abs() > 1e-3, "a defocused spot: {spot:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_return_leg_refracts_with_the_media_in_stack_order() -> TestResult {
+        // A 10 mm plate of n = 1.5 with a mirror on its back face, written the
+        // way a file writes a double pass: the return gaps are negative, so the
+        // light runs back along the surfaces' own axes and meets the entry
+        // interface a second time from inside the glass.
+        let mut system = SequentialSystem::vacuum();
+        system.push(flat(Arc::new(Refractive::default()), glass(), 10.0));
+        system.push(flat(Arc::new(Reflective::default()), glass(), -10.0));
+        system.push(flat(Arc::new(Refractive::default()), air(), -5.0));
+        let mut image = flat(Arc::new(PassThrough), air(), 0.0);
+        image.role = SurfaceRole::Image;
+        system.push(image);
+        let system = system.resolve()?;
+        assert!(system.surfaces()[2].reversed, "the second pass is a return leg");
+
+        // In at 30° from air: 19.47° in the glass, back out at 30° on the far
+        // side of the normal, travelling the other way.
+        let incoming = Vec3::new(0.0, 30.0_f64.to_radians().sin(), 30.0_f64.to_radians().cos());
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), incoming, 587.5618, 1.0)?;
+        let result = trace(&system, &ray)?;
+        assert!(result.blocked.is_none(), "unblocked: {:?}", result.blocked);
+        assert_eq!(result.reached(), 4, "every row is reached");
+        // Media in stack order: air → glass at the entry, glass → air on the
+        // way back out, although it is the same interface twice.
+        let media: Vec<(f64, f64)> = result.records.iter().map(|r| (r.n_before, r.n_after)).collect();
+        assert_eq!(media[0], (1.0, 1.5));
+        assert_eq!(media[2], (1.5, 1.0));
+        // 30° in air is 19.47° in the glass, and the exit is the incoming
+        // direction with its normal component turned around.
+        let exit = result.exit.direction;
+        assert_close(exit.y, incoming.y, 1e-12, "the transverse direction is kept");
+        assert_close(exit.z, -incoming.z, 1e-12, "the normal direction is reversed");
+        // Optical path: 1·(the air) + 1.5·(the glass, both passes).
+        let glass_path: f64 = result
+            .records
+            .iter()
+            .filter(|r| r.n_before > 1.0)
+            .map(|r| r.segment_mm)
+            .sum();
+        let air_path = result.path_mm - glass_path;
+        assert_close(result.opl_mm, 1.5 * glass_path + air_path, 1e-12, "the optical path");
+        Ok(())
     }
 }

@@ -369,6 +369,243 @@ fn a_fold_mirror_and_its_break_fold_the_axis() {
     assert_eq!(resolved.image_index(), Some(1));
 }
 
+// ---- return paths (double passes) ---------------------------------------
+
+/// The file's own surface vertices, from a walk of its table that shares no
+/// code with the conversion.
+///
+/// A `COORDBRK` turns the frame at its own vertex, and each surface's `DISZ`
+/// runs along the frame it leaves — signed, so a return leg's vertices step
+/// back along the axis. That is the layout a Zemax double pass is written in,
+/// and it is what the import has to reproduce.
+///
+/// The two return-path fixtures deal only in tilts, so a break's decenter would
+/// need its own vertex shift and is not modelled here.
+fn reference_vertices(model: &FormatOpticalSystem) -> Vec<taffeta_core::types::Vec3> {
+    use taffeta_core::types::Vec3;
+    let mut frame = taffeta_core::Frame::identity();
+    let mut vertex = Vec3::zeros();
+    let mut vertices = Vec::new();
+    for surface in &model.surfaces[1..] {
+        vertices.push(vertex);
+        if let Some(break_surface) = surface.coordinate_break
+            && let Ok(turn) = taffeta_core::Frame::from_tilts_deg(
+                Vec3::zeros(),
+                break_surface.tilt_x_deg,
+                break_surface.tilt_y_deg,
+                break_surface.tilt_z_deg,
+            )
+        {
+            frame = frame.then(&turn);
+        }
+        vertex += frame.axis() * surface.thickness_mm;
+    }
+    vertices
+}
+
+/// The vertices of the rows that act on the light, which are the file's own
+/// non-`COORDBRK` surfaces in order.
+fn imported_optical_vertices(imported: &ImportedSystem) -> Vec<taffeta_core::types::Vec3> {
+    let resolved = imported.system.resolve().expect("the imported system resolves");
+    resolved
+        .surfaces()
+        .iter()
+        .filter(|surface| surface.role != taffeta_seq::SurfaceRole::Dummy)
+        .map(taffeta_seq::ResolvedSurface::vertex)
+        .collect()
+}
+
+/// The same rows out of the file's own walk.
+fn reference_optical_vertices(model: &FormatOpticalSystem) -> Vec<taffeta_core::types::Vec3> {
+    reference_vertices(model)
+        .into_iter()
+        .zip(model.surfaces[1..].iter())
+        .filter(|(_, surface)| surface.surface_type != taffeta_io::model::SurfaceType::CoordinateBreak)
+        .map(|(vertex, _)| vertex)
+        .collect()
+}
+
+/// Reads a fixture's bytes the way the import does, so a UTF-16 file works.
+fn model_of(name: &str) -> FormatOpticalSystem {
+    let bytes = std::fs::read(fixture(name)).expect("the fixture reads");
+    let text = taffeta_io::text::decode(&bytes).expect("the fixture decodes");
+    taffeta_io::zmx::read(&text).expect("the fixture parses")
+}
+
+/// Traces a bundle of parallel rays at the given heights onto the image and
+/// returns each hit in the image surface's own frame.
+fn image_spots(imported: &ImportedSystem, heights: &[(f64, f64)]) -> Vec<taffeta_core::types::Vec3> {
+    use taffeta_core::types::{Ray, Vec3};
+    let resolved = imported.system.resolve().expect("the imported system resolves");
+    heights
+        .iter()
+        .map(|(x, y)| {
+            let ray = Ray::new(Vec3::new(*x, *y, -1.0), Vec3::z(), lines::D, 1.0).expect("a ray");
+            let result = taffeta_seq::trace::trace(&resolved, &ray).expect("the ray traces");
+            assert!(
+                result.blocked.is_none(),
+                "the ray at ({x}, {y}) reaches the image: {:?}",
+                result.blocked
+            );
+            result
+                .record_at_image(&resolved)
+                .expect("the ray reaches the image surface")
+                .local
+        })
+        .collect()
+}
+
+#[test]
+fn the_one_mirror_45deg_fixture_imports_its_return_path() {
+    let imported = import::from_zmx_file(fixture("one_mirror_up_45deg.zmx"), &extended_catalogue())
+        .unwrap_or_else(|error| panic!("the 45° mirror fixture imports: {error}"));
+
+    // SURF 1 and SURF 2 are rows, SURF 3 turns the frame onto the mirror,
+    // SURF 4 is the mirror, SURF 5 is the return break — a reference plane,
+    // because its −20 mm gap runs along the frame it turns — and SURF 6 is the
+    // image.
+    assert_eq!(imported.system.len(), 5);
+    assert_eq!(imported.system.stop_index(), Some(1), "SURF 2 is the stop");
+    assert_eq!(imported.system.image_index(), Some(4));
+    // A stack written with a return gap keeps its own axes.
+    assert!(
+        !imported.system.folds_at_mirrors(),
+        "the return gap decides the spelling"
+    );
+    let resolved = imported.system.resolve().expect("resolves");
+    assert_eq!(resolved.surfaces()[3].role, taffeta_seq::SurfaceRole::Dummy);
+    assert!(resolved.surfaces()[3].reversed, "the return break is on the returning leg");
+    assert!(resolved.surfaces()[4].reversed, "so is the image");
+
+    // The vertices are the file's own, to a part in a tenth of a nanometre:
+    // 10 mm to SURF 1's dummy, 30 more to the stop, the mirror at 40, and the
+    // 45° turn plus the −20 mm return gap puts the image 20 mm up the folded
+    // beam at (0, 20, 40).
+    let model = model_of("one_mirror_up_45deg.zmx");
+    let reference = reference_optical_vertices(&model);
+    let vertices = imported_optical_vertices(&imported);
+    assert_eq!(vertices.len(), reference.len(), "one row per optical surface");
+    for (index, (got, want)) in vertices.iter().zip(&reference).enumerate() {
+        assert!(
+            (*got - *want).norm() < 1e-12,
+            "row {index}: {got:?} against the file's {want:?}"
+        );
+    }
+    let image = vertices.last().expect("the image");
+    assert_relative(image.y, 20.0, 1e-12, "20 mm up the reflected beam");
+    assert_relative(image.z, 40.0, 1e-12, "the mirror's own z");
+
+    // Flat mirrors have no power, so the relay is afocal and there is no EFL to
+    // pin: what there is to pin is the image position, the three views of it
+    // above, and the spot.
+    let paraxial = ParaxialSystem::new(&resolved, lines::D).expect("the paraxial model builds");
+    assert!(paraxial.efl().is_none(), "a pair of flat mirrors is afocal");
+    // A 45° fold about x leaves x alone, and the second turn plus the return
+    // gap map y to −y twice, so the relay carries both transverse coordinates
+    // through unchanged: a ray launched at (x, y) lands at (x, y) in the image
+    // plane's own frame.
+    for (launch, spot) in [(0.0, 0.0), (2.0, 3.0), (1.0, -3.0)]
+        .iter()
+        .zip(image_spots(&imported, &[(0.0, 0.0), (2.0, 3.0), (1.0, -3.0)]))
+    {
+        assert!(
+            (spot.x - launch.0).abs() < 1e-12 && (spot.y - launch.1).abs() < 1e-12,
+            "a ray launched at ({}, {}) lands at {spot:?}",
+            launch.0,
+            launch.1
+        );
+        assert!(spot.z.abs() < 1e-12, "the hit is on the plane: {spot:?}");
+    }
+}
+
+#[test]
+fn the_simple_fold_mirror_fixture_imports_its_double_pass() {
+    let imported = import::from_zmx_file(fixture("simple_fold_mirror_up.zmx"), &extended_catalogue())
+        .unwrap_or_else(|error| panic!("the folded double-pass fixture imports: {error}"));
+
+    // Six `COORDBRK` surfaces, two of which carry a gap of their own and so
+    // become reference planes; the other four fold onto the row after them.
+    // That leaves SURF 1, SURF 2, the two mirrors and the image: seven rows.
+    assert_eq!(imported.system.len(), 7);
+    assert_eq!(imported.system.stop_index(), Some(1), "SURF 2 is the stop");
+    assert_eq!(imported.system.image_index(), Some(6));
+    assert!(!imported.system.folds_at_mirrors());
+    let resolved = imported.system.resolve().expect("resolves");
+    let dummies: Vec<usize> = resolved
+        .surfaces()
+        .iter()
+        .filter(|surface| surface.role == taffeta_seq::SurfaceRole::Dummy)
+        .map(|surface| surface.index)
+        .collect();
+    assert_eq!(dummies, [3, 5], "the two breaks that carry a gap");
+
+    // The file's walk: 40 mm to the first mirror, the 45° turn and the −50 mm
+    // gap 50 mm up to the second mirror at (0, 50, 40), its own turn sending the
+    // beam back along +z, and the +50 mm gap landing the image at (0, 50, 90).
+    let model = model_of("simple_fold_mirror_up.zmx");
+    let reference = reference_optical_vertices(&model);
+    let vertices = imported_optical_vertices(&imported);
+    assert_eq!(vertices.len(), reference.len(), "one row per optical surface");
+    for (index, (got, want)) in vertices.iter().zip(&reference).enumerate() {
+        assert!(
+            (*got - *want).norm() < 1e-12,
+            "row {index}: {got:?} against the file's {want:?}"
+        );
+    }
+    let image = vertices.last().expect("the image");
+    assert_relative(image.y, 50.0, 1e-12, "the fold's height");
+    assert_relative(image.z, 90.0, 1e-12, "the return leg's length, back on the original axis");
+
+    // Two flat mirrors: afocal again, and again a unit-magnification relay —
+    // the second mirror's turn is a −45° break about x, so the two folds cancel
+    // in x and compose to a translation in y.
+    let paraxial = ParaxialSystem::new(&resolved, lines::D).expect("the paraxial model builds");
+    assert!(paraxial.efl().is_none(), "flat mirrors are afocal");
+    let heights = [(0.0, 0.0), (2.0, 3.0), (1.0, -3.0)];
+    for (launch, spot) in heights.iter().zip(image_spots(&imported, &heights)) {
+        assert!(
+            (spot.x - launch.0).abs() < 1e-12 && (spot.y - launch.1).abs() < 1e-12,
+            "a ray launched at ({}, {}) lands at {spot:?}",
+            launch.0,
+            launch.1
+        );
+    }
+}
+
+#[test]
+fn a_negative_thickness_before_any_mirror_is_still_refused() {
+    // A return path needs a reflection to turn the light around; without one a
+    // negative gap would put the next surface behind the ray.
+    let text = "\
+MODE SEQ
+UNIT MM
+WAVM 1 0.5875618 1
+SURF 0
+  TYPE STANDARD
+  CURV 0
+  DISZ INFINITY
+SURF 1
+  TYPE STANDARD
+  CURV 0
+  DISZ -10
+  DIAM 10
+SURF 2
+  TYPE STANDARD
+  CURV 0
+  DISZ 0
+  DIAM 10
+";
+    let model = taffeta_io::zmx::read(text).expect("the file reads");
+    match import::from_model(&model, &presets_catalogue()) {
+        Err(Error::InvalidParameter(message)) => {
+            assert!(message.contains("surface 1"), "{message}");
+            assert!(message.contains("negative"), "{message}");
+            assert!(message.contains("has not met a mirror"), "{message}");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
 #[test]
 fn a_glass_the_catalogue_lacks_is_named() {
     // `lens2.zmx` names L-BAL35 and gives no index hint, so the presets cannot
@@ -475,24 +712,13 @@ fn every_fixture_imports_or_fails_with_a_named_reason() {
         }
     }
 
-    // The two mirror files are double-pass layouts — a return path with a
-    // negative thickness — which the sequential model does not have, and the
-    // grating file is a surface type the reader refuses. Everything else
-    // imports.
+    // The grating file is a surface type the reader refuses; everything else
+    // imports, including the two double-pass layouts, whose return paths are
+    // written with negative thicknesses.
     let refused_names: Vec<&str> = refused.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(
-        refused_names,
-        [
-            "flat_transmission_grating.zmx",
-            "one_mirror_up_45deg.zmx",
-            "simple_fold_mirror_up.zmx"
-        ]
-    );
-    for (name, message) in &refused {
-        match name.as_str() {
-            "flat_transmission_grating.zmx" => assert!(message.contains("DGRATING"), "{message}"),
-            _ => assert!(message.contains("negative"), "{message}"),
-        }
+    assert_eq!(refused_names, ["flat_transmission_grating.zmx"]);
+    for (_, message) in &refused {
+        assert!(message.contains("DGRATING"), "{message}");
     }
     assert_eq!(imported.len() + refused.len(), paths.len());
 }

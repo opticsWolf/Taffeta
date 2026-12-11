@@ -20,10 +20,10 @@ still passes.
 | `error.rs` | `SeqError` (`thiserror`) with `From<taffeta_core::Error>`, `Result` |
 | `system.rs` | the model: `ClearAperture` (fixed or footprint-solved), `Conjugate`, `SurfaceAction`, `SeqSurface`, `SequentialSystem` (`validate`, `frames`, `resolve`, `with_solved_apertures`, `semi_diameters_mm`), `ResolvedSurface`, `ResolvedSystem` |
 | `trace.rs` | the real trace loop: `BlockReason`, `SurfaceRecord`, `TraceResult`, `trace`, `trace_through` |
-| `paraxial.rs` | `ParaxialSurface`, `ParaxialSystem` (y–nu trace, `abcd`, `efl`, `bfl`, `focus_distance_from`, `magnification`, `entrance_pupil`, `exit_pupil`, `f_number`, `working_f_number`, `marginal_launch_height`, `marginal_states`, `chief_ray`, `paraxial_image_height`, `properties`), `PupilSize`, `ParaxialProperties` |
+| `paraxial.rs` | `ParaxialSurface`, `ParaxialSystem` (y–nu trace, `abcd`, `efl`, `bfl`, `focus_distance_from`, `magnification`, `entrance_pupil`, `entrance_pupil_position`, `exit_pupil`, `f_number`, `working_f_number`, `marginal_launch_height`, `marginal_states`, `chief_ray`, `paraxial_image_height`, `properties`), `PupilSize`, `ParaxialProperties` |
 | `abcd.rs` | `free_space`, `thin_lens`, `refracting_surface`, `mirror`, `keplerian_telescope` (tpt, kept; mirror sign adapted to core) |
 | `field.rs` | `Field` (angle / object height), `FieldGroup`, `Pupil` (normalized), `direction_from_angles` |
-| `aiming.rs` | `AimingMode`, `AimOutcome`, `Launcher` (`launch`, `aim`, `trace`, pupil radius override, tolerance, iteration cap) |
+| `aiming.rs` | `AimingMode`, `AimOutcome`, `Launcher` (`launch`, `aim`, `trace`, pupil radius override, pupil position, tolerance, iteration cap) |
 | `footprint.rs` | the clear-aperture solve: `FOOTPRINT_RING_SAMPLES`, `SemiDiameterSolve`, `SequentialSystem::solve_semi_diameters` |
 | `analysis/mod.rs` | module map and re-exports |
 | `analysis/sampling.rs` | `PupilPattern` (hexapolar, rectangular, cross), `FanAxis`, fan points |
@@ -40,8 +40,14 @@ reports zero warnings for `--all-targets`.
 
 ## 2. Tests
 
-`cargo test -p taffeta-seq`: **90 tests in 14 targets, all passing** (32 lib, 57
-integration across 12 test files, 1 doc test).
+`cargo test -p taffeta-seq`: **117 tests in 15 targets, all passing, 1 ignored**
+(51 lib, 65 integration across 13 test files, 1 doc test) when last measured; the
+lib total keeps growing as `system.rs`, `builder.rs`, `trace.rs` and `paraxial.rs`
+are changed in parallel, so the integration figure is the stable one. The
+off-axis pass below added one integration test to `tests/optiland_cooke.rs` (3 →
+4) and `crates/taffeta-seq/docs/optiland_cooke_oracle.py`, the Optiland script the
+cross-check numbers come from. `cargo clippy -p taffeta-seq --all-targets` is
+still clean.
 
 | Gate (task) | Test | Measured |
 |---|---|---|
@@ -87,6 +93,9 @@ integration across 12 test files, 1 doc test).
 | a detector sized by the solve | same | 10° field → image-plane semi-diameter **8.820278 mm** |
 | Optiland Tutorial 3d on-axis RMS | `tests/optiland_cooke.rs` | **0.031203 mm** at 587.6 nm (published 0.03120), 0.030881 (0.03072), 0.033474 (0.03341); 127/127 rays |
 | the same with solved clear apertures | same | **0.031203 mm** again, 127/127 rays, stop untouched |
+| Optiland Tutorial 3d off-axis RMS | same | **0.022245 mm** at 14° (published 0.02225) and **0.047679 mm** at 20° (0.04768), 127/127 rays each |
+| the off-axis chief ray, surface by surface | same | every one of the seven heights within **7e-6 mm** of Optiland's own trace (−2.35954 … 12.30369 mm at 14°, −3.38793 … 18.15980 mm at 20°) |
+| a bare stop launches the same beam as a bounded one | same | the 20° chief ray's launch height identical to **1e-12 mm**, and both off-axis RMS values identical to 1e-12, with and without the stop's clear aperture |
 | the tutorial's glasses are the presets | same | N-SK16 n_d 1.620410, V_d 60.324 within 2e-5 / 0.5; `SellmeierN::n_sk16` equals Optiland's shipped coefficients |
 
 ### The Cooke spot number, honestly
@@ -147,7 +156,9 @@ Assumption sets tried, on-axis unless stated, RMS in mm:
 | tutorial final | 39.0944 given | EPD 10, rows solved ×1.05 | 587.6 | 0.031203 |
 | tutorial final | 39.0944 given | EPD 10, SK16 as a d-line constant | 486.1 | 0.138711 |
 | tutorial final | transcribed 43.5928 | EPD 10, unbounded | 587.6 | 0.322370 |
-| tutorial final | 39.0944 given | EPD 10, unbounded, **14° / 20° fields** | 587.6 | 0.075153 / 0.135608 |
+| tutorial final | 39.0944 given | EPD 10, unbounded, **14° / 20° fields** | 587.6 | **0.022245 / 0.047679** |
+| tutorial final | 39.0944 given | EPD 10, stop's clear semi 1.05×, off axis | 587.6 | 0.022245 / 0.047679 (identical to 1e-12) |
+| tutorial final | 39.0944 given | EPD 10, unbounded, **before the pupil fix** | 587.6 | 0.075153 / 0.135608 |
 
 So the set that reproduces the published number is: **the tutorial's own final
 prescription, its printed 39.0944 mm image distance, a 10 mm entrance pupil
@@ -159,20 +170,53 @@ the same bundle, so nothing vignettes), and the two other wavelengths land withi
 43.5928 mm plane are both decisively wrong, which is why the transcribed
 prescription cannot be made to fit.
 
-**What does not reproduce: the off-axis fields**, and this is left open rather
-than papered over. At 587.6 nm the same trace gives 0.075153 mm at 14° and
-0.135608 mm at 20° where the tutorial prints 0.02225 and 0.04768 — 3.4× and 2.8×,
-at every wavelength and on both sides of the field, with 127/127 rays reaching the
-image. No image distance explains it: scanning the plane from 36 to 40 mm (14°
-and 20° RMS) gives minima of 0.0650 and 0.1025, so both published values are
-smaller than anything this prescription produces at any focus. Two explanations
-remain, and neither is settled: the notebook's stored outputs are not necessarily
-from the same execution as the `problem.info()` table printed above them (an
-axial spot that matches to five digits next to off-axis spots that are 3× out
-implies a change in the aberration balance, which a small radii difference
-produces), or Optiland's field handling differs from `Field::angle_y` in a way its
-parameterisation does not show. Settling it needs Optiland's Python environment,
-which this workspace does not vendor.
+**The off-axis fields used to disagree, and the fault was ours.** At 587.6 nm the
+same trace gave 0.075153 mm at 14° and 0.135608 mm at 20° where the tutorial
+prints 0.02225 and 0.04768 — 3.4× and 2.8×, at every wavelength and on both sides
+of the field, with 127/127 rays reaching the image. That was not a convention and
+not a stale notebook output: it was the launcher's pupil plane. `Launcher` took
+the pupil's axial position out of `ParaxialSystem::entrance_pupil()`, which needs
+the stop's **clear semi-diameter** to report a size and returns
+`StopWithoutAperture` without one; the launcher swallowed the error (`.ok()`) and
+`launch_geometry` fell back to `along = 0.0`, i.e. a pupil plane at the first
+surface's vertex. For an infinite conjugate the beam is a collimated bundle at
+the field angle, so a pupil plane 9.61 mm too far downstream displaces the whole
+off-axis bundle sideways by `tan θ · 9.61 mm` — 2.40 mm at 14° and 3.50 mm at 20°
+in this design. On axis `tan θ = 0`, which is exactly why the axial entries
+matched to five digits while the off-axis ones were wrong: a laterally shifted
+bundle collects coma and astigmatism the unshifted one does not. Optiland's model
+has no clear aperture anywhere, so it was always in the failing branch.
+
+The fix is that a pupil's *place* comes from the stop's index alone: new
+`ParaxialSystem::entrance_pupil_position()` (the same reverse y–nu trace as
+`entrance_pupil`, without the stop radius), `Launcher::pupil_position_mm`, and
+`launch_geometry` reading that. `entrance_pupil()` still needs a clear aperture
+for the size, which is why `Launcher::entrance_pupil()` stays `None` here while
+`Launcher::pupil_position_mm()` is `Some`.
+
+Ground truth was rebuilt in Optiland itself (0.6.3, in a venv outside the repo)
+from the notebook's own `Triplet` class, then pointed at the final prescription:
+0.030734 / 0.031217 / 0.033423 mm on axis and 0.022238 / 0.047674 mm at the 0.7
+and 1.0 fields, i.e. the published table to four decimals, so the model is the
+notebook's. Taffeta now gives 0.031203 / 0.022245 / 0.047679. The chief ray
+agrees surface by surface to 7e-6 mm, including the 0.062234 mm height where it
+crosses the stop at 20° — the physical check that the pupil is in the right
+place, since a chief ray launched through the wrong pupil plane misses the stop
+by millimetres, not microns.
+
+Two conventions are worth naming, because the numbers depend on them and neither
+was changed. (1) The sampled pupil is the **paraxial entrance pupil**, not the
+real stop: `AimingMode::RealIterative`, which aims each ray at the actual stop,
+samples the pupil aberration away and gives a *smaller* off-axis spot
+(0.015890 / 0.039731 mm). Optiland fills the paraxial pupil, so paraxial aiming
+is what reproduces its table; the test says so. (2) Both codes put this
+system's entrance pupil **inside** the first vertex (`position_mm` −9.608804 mm
+in `PupilSize`'s sign convention, `+9.6088` as the `z` Optiland's
+`entrance_pupil_axial_position()` returns) — the stop is close enough behind a
+converging front element that its object-space image is virtual. That is odd
+enough to be worth a look someday, but Taffeta and Optiland agree on it, the
+chief ray lands on the stop centre, and changing it would break the match with
+the oracle, so it is recorded rather than altered.
 
 ### Clear apertures, and how a surface is marked
 
@@ -324,10 +368,21 @@ Zernike/PSF/MTF/Seidel/field-curve analysis, `spec.rs` and the ZMX fixtures.
   clear aperture even when the beam footprint on them is elliptical (a circular
   aperture of the largest radial height always contains the footprint, so it is
   conservative).
-* **The tutorial's off-axis spots.** Reproducing 0.02225 / 0.04768 mm at the 0.7
-  and 1.0 fields is unexplained (§2) — the axial numbers match to five digits and
-  the off-axis ones are 2.8–3.4× larger, at every wavelength and image distance
-  tried. Resolving it needs Optiland's Python environment.
+* **The tutorial's off-axis spots — done, and it was our bug.** 0.022245 /
+  0.047679 mm at the 0.7 and 1.0 fields against the published 0.02225 / 0.04768;
+  the 2.8–3.4× excess was a launch that put the entrance pupil at the first
+  surface's vertex whenever the stop carried no clear aperture, which displaced
+  every off-axis beam sideways by `tan θ` times the 9.61 mm pupil distance and
+  left the axial spot untouched. Fixed in `ParaxialSystem::entrance_pupil_position`
+  + `Launcher::pupil_position_mm`; §2 has the ground truth, the per-surface chief
+  ray comparison and the two conventions the numbers depend on (paraxial rather
+  than real-stop pupil sampling, and this design's virtual entrance pupil).
+* **A bare stop is only half a stop.** The launcher now aims at the right pupil
+  plane with no clear aperture anywhere, but the two things that genuinely need
+  the stop's size still refuse without it: `AimingMode::RealIterative`
+  (`stop_radius()`) and `ParaxialSystem::f_number`. Both could fall back to a
+  caller-supplied EPD rather than an error; left alone, since guessing a stop's
+  size silently is worse than saying so.
 * **Aiming robustness.** The aimer is a damped Gauss–Newton with a numerical
   Jacobian from the paraxial start; it converges in 1–4 iterations for every case
   tested (to 1e-9 mm or better) but has no multi-start fallback for very wide

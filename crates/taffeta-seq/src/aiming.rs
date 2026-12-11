@@ -75,6 +75,11 @@ pub struct Launcher<'a> {
     wavelength_nm: f64,
     mode: AimingMode,
     entrance_pupil: Option<PupilSize>,
+    /// Where the entrance pupil is, in mm in front of the first vertex
+    /// (`PupilSize::position_mm`'s sign). Independent of the stop's clear
+    /// aperture, so an EPD launch still puts the pupil in the right plane when
+    /// the stop carries no aperture.
+    pupil_position_mm: Option<f64>,
     pupil_radius_mm: Option<f64>,
     tolerance_mm: f64,
     max_iterations: usize,
@@ -89,12 +94,14 @@ impl<'a> Launcher<'a> {
     pub fn new(system: &'a ResolvedSystem, wavelength_nm: f64) -> Result<Self> {
         let paraxial = ParaxialSystem::new(system, wavelength_nm)?;
         let entrance_pupil = paraxial.entrance_pupil().ok();
+        let pupil_position_mm = paraxial.entrance_pupil_position().ok();
         Ok(Self {
             system,
             paraxial,
             wavelength_nm,
             mode: AimingMode::default(),
             entrance_pupil,
+            pupil_position_mm,
             pupil_radius_mm: None,
             tolerance_mm: 1e-9,
             max_iterations: 25,
@@ -154,10 +161,18 @@ impl<'a> Launcher<'a> {
         self.mode
     }
 
-    /// The paraxial entrance pupil, when a stop defines one.
+    /// The paraxial entrance pupil, when the stop defines one (which needs a
+    /// clear aperture for its size).
     #[must_use]
     pub fn entrance_pupil(&self) -> Option<PupilSize> {
         self.entrance_pupil
+    }
+
+    /// The axial position of the entrance pupil in mm, when a stop fixes one:
+    /// the plane the launch puts a normalized pupil coordinate on.
+    #[must_use]
+    pub fn pupil_position_mm(&self) -> Option<f64> {
+        self.pupil_position_mm
     }
 
     /// The pupil semi-diameter used to scale normalized coordinates, in mm.
@@ -202,10 +217,11 @@ impl<'a> Launcher<'a> {
     fn launch_geometry(&self) -> Result<LaunchGeometry> {
         let frame = self.object_frame();
         let radius = self.pupil_radius()?;
-        // Entrance pupil position in front of the first vertex. A telecentric
-        // object space (pupil at infinity) falls back to aiming at the first
-        // surface plane.
-        let along = self.entrance_pupil.map(|p| p.position_mm).filter(|d| d.is_finite()).unwrap_or(0.0);
+        // Entrance pupil position in front of the first vertex, which the
+        // stop's index fixes even when the stop has no clear aperture. A
+        // telecentric object space (pupil at infinity) falls back to aiming at
+        // the first surface plane.
+        let along = self.pupil_position_mm.filter(|d| d.is_finite()).unwrap_or(0.0);
         let z_pupil = -along;
         // Never launch inside the system: a virtual pupil plane (behind the
         // first vertex) moves the launch plane out in front instead, and the

@@ -20,6 +20,27 @@
 //! That is the unfolded convention, and it keeps `det = 1` per element and
 //! `n₁/n₂` for a whole all-refractive system.
 //!
+//! # Return legs
+//!
+//! A stack written with negative gaps ([`SequentialSystem::folds_at_mirrors`]
+//! is `false`) keeps its own axes and lets the light run backwards along them
+//! after a mirror. The paraxial state here is carried in the frame of the
+//! *light*, not of the axis, so two things follow:
+//!
+//! - a transfer is the gap's magnitude, `y ← y + |t|·u`: the ray always
+//!   advances along its own direction, whether that is `+z` or `−z` of the
+//!   surface it left;
+//! - a surface reached against its local `+z` has the negative of its power
+//!   ([`crate::system::ResolvedSurface::paraxial_power`]), because the same sag bends the
+//!   other way when the beam comes from the far side.
+//!
+//! Both are `taffeta_core`'s own sign, folded into the second: with them a
+//! lens + mirror + the same lens traces exactly like the unfolded two-lens
+//! system — the same `EFL`, the same heights, the same pupils — which is the
+//! test that pins the convention (`a_double_pass_equals_the_unfolded_twin`).
+//!
+//! [`SequentialSystem::folds_at_mirrors`]: crate::system::SequentialSystem::folds_at_mirrors
+//!
 //! # Fixes to the collected code
 //!
 //! The OpticsLab defects listed in the area manifest, all fixed here and each
@@ -48,8 +69,18 @@ pub struct ParaxialSurface {
     /// Paraxial vertex curvature in 1/mm.
     pub curvature_mm: f64,
     /// Refracting power in 1/mm, from the surface's interaction.
+    ///
+    /// Signed for the direction the light arrives from: a surface on a return
+    /// leg bends the other way, so its power is the negative of the descending
+    /// one. See [`crate::system::ResolvedSurface::paraxial_power`].
     pub power: f64,
     /// Distance to the next vertex in mm (positive along the folded axis).
+    ///
+    /// Always the magnitude of the stack's own gap: the paraxial state is
+    /// carried in the frame of the *light*, so a return leg — written with a
+    /// negative thickness — is a positive transfer of the same length, and the
+    /// sign of the curvature is what carries the reversal (see
+    /// [`ParaxialSurface::power`]).
     pub thickness_mm: f64,
     /// Real index in front of the surface.
     pub n_before: f64,
@@ -163,7 +194,7 @@ impl ParaxialSystem {
             surfaces.push(ParaxialSurface {
                 curvature_mm: s.surface.geometry.paraxial_curvature(),
                 power,
-                thickness_mm: s.thickness_mm,
+                thickness_mm: s.thickness_mm.abs(),
                 n_before,
                 n_after,
                 reflective,
@@ -396,6 +427,29 @@ impl ParaxialSystem {
             .ok_or(SeqError::StopWithoutAperture { index: stop })
     }
 
+    /// The axial position of the entrance pupil: the paraxial image of the stop
+    /// seen from object space, `∞` when the stop sits at the front focal point
+    /// (a telecentric object space).
+    ///
+    /// This is the pupil's *place*, which the stop's index alone fixes, so it
+    /// survives a stop that carries no clear aperture — where the pupil's size
+    /// (and hence [`ParaxialSystem::entrance_pupil`]) is undefined. A caller
+    /// that supplies the pupil size itself, such as an EPD launch, needs only
+    /// this much.
+    ///
+    /// # Errors
+    /// [`SeqError::NoStop`] when the system declares no stop.
+    pub fn entrance_pupil_position(&self) -> Result<f64> {
+        let stop = self.stop_index.ok_or(SeqError::NoStop)?;
+        if self.surfaces.get(stop).is_none() {
+            return Err(SeqError::IndexOutOfRange { index: stop, count: self.surfaces.len() });
+        }
+        // Reverse ray from the stop centre with unit slope in the medium in
+        // front of it: where it crosses the axis is the pupil centre.
+        let (y0, u0) = self.trace_back(stop, 0.0, 1.0);
+        Ok(if u0.abs() < 1e-14 { f64::INFINITY } else { y0 / u0 })
+    }
+
     /// The entrance pupil: the paraxial image of the stop seen from object
     /// space.
     ///
@@ -419,10 +473,7 @@ impl ParaxialSystem {
             )));
         }
         let magnification = 1.0 / y_stop;
-        // Reverse ray from the stop centre with unit slope in the medium in
-        // front of it: where it crosses the axis is the pupil centre.
-        let (y0, u0) = self.trace_back(stop, 0.0, 1.0);
-        let position_mm = if u0.abs() < 1e-14 { f64::INFINITY } else { y0 / u0 };
+        let position_mm = self.entrance_pupil_position()?;
         let semi_diameter_mm = radius * magnification.abs();
         Ok(PupilSize {
             position_mm,
@@ -547,6 +598,122 @@ impl ParaxialSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    use taffeta_core::interaction::{PassThrough, Reflective, Refractive};
+    use taffeta_core::material::{Constant, Material, Vacuum};
+    use taffeta_core::Surface;
+
+    use crate::system::{SeqSurface, SequentialSystem};
+
+    type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
+
+    const D_LINE: f64 = 587.5618;
+
+    fn air() -> Arc<dyn Material> {
+        Arc::new(Vacuum)
+    }
+
+    /// A glass of index 1.5 at every wavelength, so the first-order numbers do
+    /// not depend on a dispersion model.
+    fn glass() -> Arc<dyn Material> {
+        Arc::new(Constant::real("n=1.5", 1.5))
+    }
+
+    /// A refracting row of the given radius, gap and semi-diameter.
+    fn face(radius_mm: f64, medium: Arc<dyn Material>, thickness_mm: f64) -> Result<SeqSurface> {
+        Ok(SeqSurface::new(
+            Surface::new(
+                Arc::new(taffeta_core::Conic::from_radius(radius_mm, 0.0)?),
+                Arc::new(Refractive::default()),
+            ),
+            medium,
+            thickness_mm,
+        ))
+    }
+
+    /// A plane row: a mirror when asked, a pass-through reference plane
+    /// otherwise.
+    fn plane(medium: Arc<dyn Material>, thickness_mm: f64, mirror: bool) -> SeqSurface {
+        let interaction: Arc<dyn taffeta_core::Interaction> = if mirror {
+            Arc::new(Reflective::default())
+        } else {
+            Arc::new(PassThrough)
+        };
+        SeqSurface::new(
+            Surface::new(Arc::new(taffeta_core::Conic::plane()), interaction),
+            medium,
+            thickness_mm,
+        )
+    }
+
+    /// A symmetric biconvex singlet: R = ±50 mm, 5 mm of n = 1.5. The front
+    /// face carries a 10 mm aperture and is the stop when `stop` is set.
+    fn lens(stop: bool) -> Result<Vec<SeqSurface>> {
+        let mut front = face(50.0, glass(), 5.0)?;
+        front.surface = front.surface.with_aperture(taffeta_core::Aperture::circular(10.0));
+        if stop {
+            front.role = crate::system::SurfaceRole::Stop;
+        }
+        Ok(vec![front, face(-50.0, air(), 0.0)?])
+    }
+
+    /// A flat image plane `thickness_mm` after the row before it.
+    fn image_plane(thickness_mm: f64) -> SeqSurface {
+        let mut plane = plane(air(), thickness_mm, false);
+        plane.role = crate::system::SurfaceRole::Image;
+        plane
+    }
+
+    /// The lens, a flat mirror against its rear vertex, and the same lens
+    /// again on the way back: a double pass written the way a Zemax file
+    /// writes it, with negative gaps on the return leg.
+    ///
+    /// The return leg's faces carry the *same* radii as the descending ones
+    /// (`-50` and `+50`), which is the point of the sign convention: the file's
+    /// axis does not turn, so the returning light meets each face from behind
+    /// and [`crate::system::ResolvedSurface::paraxial_power`] does the flipping.
+    fn double_pass() -> Result<SequentialSystem> {
+        let mut system = SequentialSystem::vacuum();
+        for row in lens(true)? {
+            system.push(row);
+        }
+        system.push(plane(air(), 0.0, true));
+        system.push(face(-50.0, glass(), -5.0)?);
+        system.push(face(50.0, air(), -20.0)?);
+        system.push(image_plane(0.0));
+        Ok(system)
+    }
+
+    /// The unfolded twin of [`double_pass`]: two of the same lens, the mirror
+    /// against the first one's rear vertex unfolded to a zero gap and to the
+    /// *mirrored* copy of the lens, which for this symmetric singlet is the
+    /// lens itself.
+    fn two_lenses() -> Result<SequentialSystem> {
+        let mut system = SequentialSystem::vacuum();
+        for row in lens(true)? {
+            system.push(row);
+        }
+        for row in lens(false)? {
+            system.push(row);
+        }
+        if let Some(rear) = system.surfaces.get_mut(3) {
+            rear.thickness_mm = 20.0;
+        }
+        system.push(image_plane(0.0));
+        Ok(system)
+    }
+
+    fn paraxial(system: &SequentialSystem) -> Result<ParaxialSystem> {
+        ParaxialSystem::new(&system.resolve()?, D_LINE)
+    }
+
+    #[track_caller]
+    fn assert_close(got: f64, want: f64, tolerance: f64, what: &str) {
+        let scale = want.abs().max(got.abs()).max(1e-30);
+        let error = (got - want).abs() / scale;
+        assert!(error <= tolerance, "{what}: got {got}, want {want}, {error:e} relative");
+    }
 
     #[test]
     fn a_transfer_round_trips_through_a_surface() {
@@ -561,5 +728,123 @@ mod tests {
         };
         let (y, u) = s.refract(2.0, 0.1);
         assert!((s.unrefract(y, u) - 0.1).abs() < 1e-15);
+    }
+
+    #[test]
+    fn a_double_pass_equals_the_unfolded_twin() -> TestResult {
+        let pass = paraxial(&double_pass()?)?;
+        let twin = paraxial(&two_lenses()?)?;
+        let pass_system = double_pass()?.resolve()?;
+        let twin_system = two_lenses()?.resolve()?;
+        // The pass writes a return gap, so its second half is traced against
+        // the surfaces' own +z; the twin never turns.
+        assert!(!double_pass()?.folds_at_mirrors());
+        assert!(pass_system.surfaces()[3].reversed, "the return leg is reversed");
+        assert!(twin_system.surfaces().iter().all(|s| !s.reversed));
+
+        // The first-order numbers of the two are one system in two spellings.
+        let (pass_efl, twin_efl) = (pass.efl(), twin.efl());
+        assert_close(pass_efl.unwrap_or(f64::NAN), twin_efl.unwrap_or(f64::NAN), 1e-12, "EFL");
+        let bfl = (pass.bfl(), twin.bfl());
+        assert_close(bfl.0.unwrap_or(f64::NAN), bfl.1.unwrap_or(f64::NAN), 1e-12, "BFL");
+        // And both are the hand y–nu trace of the double pass, face by face:
+        // u = −0.01/1.5 = −6.6667e-3 out of R = +50 with y = 0.96667 at the
+        // rear face; u = −19.6667e-3 there into R = −50; the flat mirror leaves
+        // both alone; u = −19.5556e-3 out of the returning −50 face with
+        // y = 0.86889 after 5 mm of glass; u = −38.0222e-3 out of the returning
+        // +50 face. So EFL = 1/38.0222e-3 and BFL = 0.86889/38.0222e-3.
+        assert_close(pass_efl.ok_or("a focus")?, 26.3004091174752, 1e-12, "the hand EFL");
+        assert_close(bfl.0.ok_or("a focus")?, 22.8521332554062, 1e-12, "the hand BFL");
+
+        // The same heights after the same physical surfaces.
+        let pass_states = pass.trace(1.0, 0.0);
+        let twin_states = twin.trace(1.0, 0.0);
+        for (pass_index, twin_index) in [(0, 0), (1, 1), (3, 2), (4, 3)] {
+            assert_close(pass_states[pass_index].0, twin_states[twin_index].0, 1e-12, "height");
+            assert_close(pass_states[pass_index].1, twin_states[twin_index].1, 1e-12, "slope");
+        }
+
+        // Pupils too: the stop is the first face of both.
+        let (pass_entrance, twin_entrance) = (pass.entrance_pupil()?, twin.entrance_pupil()?);
+        assert_close(pass_entrance.position_mm, twin_entrance.position_mm, 1e-12, "entrance pupil");
+        assert_close(pass_entrance.magnification, twin_entrance.magnification, 1e-12, "entrance magn");
+        let (pass_exit, twin_exit) = (pass.exit_pupil()?, twin.exit_pupil()?);
+        assert_close(pass_exit.position_mm, twin_exit.position_mm, 1e-12, "exit pupil");
+        assert_close(pass_exit.semi_diameter_mm, twin_exit.semi_diameter_mm, 1e-12, "exit radius");
+        // And the chief ray of a 2° field lands in the same place.
+        assert_close(
+            pass.paraxial_image_height(2.0)?,
+            twin.paraxial_image_height(2.0)?,
+            1e-12,
+            "paraxial image height",
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_double_pass_keeps_the_image_distance_of_its_twin() -> TestResult {
+        let pass = paraxial(&double_pass()?)?;
+        // The last optical row is the far face of the lens, so the back focal
+        // distance is measured from it — the image plane 20 mm down the
+        // returning beam does not move it.
+        let bfl = pass.bfl().ok_or("a focus")?;
+        assert_close(
+            bfl,
+            pass.focus_distance_from(4)?,
+            1e-12,
+            "measured from the last optical surface",
+        );
+        // Which puts the focus 2.852 mm past that plane: the plane sits behind
+        // the focus, so the spot there is the overshoot times the final slope.
+        let overshoot = pass.focus_distance_from(5)?;
+        assert_close(bfl - 20.0, overshoot, 1e-12, "the focus past the image plane");
+        let (y, u) = pass.trace(10.0, 0.0)[5];
+        assert_close(y.abs(), overshoot * u.abs(), 1e-12, "the defocused spot");
+        Ok(())
+    }
+
+    #[test]
+    fn a_spherical_mirror_reports_minus_half_its_radius() -> TestResult {
+        // Convention: a radius is measured in the surface's own frame, whose
+        // +z is the direction the light arrives from, so a concave mirror facing
+        // the beam has a negative radius (its centre of curvature is on the
+        // object side) and a positive focal length — the Zemax statement,
+        // `f = −R/2`, and this crate's `φ = −2·n·c`.
+        for radius in [-100.0, -250.0, 400.0] {
+            let mut system = SequentialSystem::vacuum();
+            let mut mirror = SeqSurface::new(
+                Surface::new(
+                    Arc::new(taffeta_core::Conic::from_radius(radius, 0.0)?),
+                    Arc::new(Reflective::default()),
+                ),
+                air(),
+                0.0,
+            );
+            mirror.role = crate::system::SurfaceRole::Normal;
+            system.push(mirror);
+            system.push(plane(air(), 0.0, false));
+            let paraxial = paraxial(&system)?;
+            let efl = paraxial.efl().ok_or("a focus")?;
+            assert_close(efl, -radius / 2.0, 1e-12, "the mirror's focal length");
+            // The reflected axis is the one a back focal distance measures
+            // along, and the mirror is the last optical surface.
+            assert_close(
+                paraxial.focus_distance_from(0)?,
+                -radius / 2.0,
+                1e-12,
+                "the focus from the mirror",
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_reversed_face_transfers_its_gap_as_a_length() -> TestResult {
+        // A gap of −20 mm on a return leg is a 20 mm advance along the light's
+        // own direction, so the paraxial surface carries 20 and not −20.
+        let pass = paraxial(&double_pass()?)?;
+        let gaps: Vec<f64> = pass.surfaces().iter().map(|s| s.thickness_mm).collect();
+        assert_eq!(gaps, [5.0, 0.0, 0.0, 5.0, 20.0, 0.0]);
+        Ok(())
     }
 }

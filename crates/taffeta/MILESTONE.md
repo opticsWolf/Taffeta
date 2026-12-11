@@ -46,13 +46,14 @@ behaviour changed: a row without terms is still the plain `Conic`.
   only `n_d` is given, and reported. Neither hint: `Error::UnknownGlass` naming the
   glass and suggesting a near catalogue name. A hint that is not a possible index
   (`0`, negative) counts as absent, because OpticStudio writes zeros there.
-- **Mirrors.** `GLAS MIRROR` is `Row::mirror()`, and the model folds the axis after
-  it.
-- **Coordinate breaks.** A `COORDBRK` is not a row: its tilt and decenter are
-  folded onto the next surface's vertex, which is where the row model applies a
-  break. The order flag, a non-zero break thickness (the file pivots at the break,
-  the row at the next vertex) and the sum of several breaks onto one vertex are
-  reported.
+- **Mirrors.** `GLAS MIRROR` is `Row::mirror()`. A stack whose gaps are all
+  positive folds the axis after it; a stack that writes a negative gap is a
+  double pass and keeps the file's own axes (§10).
+- **Coordinate breaks.** A `COORDBRK` is not an optical row: its tilt and decenter
+  are folded onto the next surface's vertex, which is where the row model applies
+  a break. A break that carries a thickness of its own becomes a reference row,
+  because its gap has to run along the frame the break turned. The order flag and
+  the sum of several breaks onto one vertex are reported.
 - **Clear apertures.** `DIAM` is the row's semi-diameter, `CLAP` replaces it with
   the file's own `Aperture`, `FLAP` marks the row for
   `SequentialSystem::solve_semi_diameters`. An annulus is reported, because
@@ -70,10 +71,11 @@ behaviour changed: a row without terms is still the plain `Conic`.
   length at the primary wavelength, and reported.
 - **Never silent.** Every reader finding is carried into the report (solves,
   pickups, unapplied operands, inactive data), and so is every conversion decision.
-- **Refused** with a message naming the surface: a negative thickness (the
-  double-pass layout), an infinite thickness with surfaces behind it, a glass with
-  no catalogue entry and no hint, an unnamed field type, nothing after the object,
-  no wavelength.
+- **Refused** with a message naming the surface: a negative thickness *before any
+  reflection* (nothing has turned the light around, so the next surface would sit
+  behind the ray), an infinite thickness with surfaces behind it, a glass with no
+  catalogue entry and no hint, an unnamed field type, nothing after the object, no
+  wavelength.
 
 ## 4. Lenses
 
@@ -106,7 +108,9 @@ A mirror coat can be any `taffeta_coatings` stack.
 Every `.zmx` in `crates/taffeta-io/tests/fixtures` through
 `import::from_zmx_file`, with the catalogue the tests use (the presets plus the six
 glasses the fixtures name without a hint). EFL is `taffeta-seq`'s paraxial value at
-the primary wavelength; *findings* is how many entries the report has.
+the primary wavelength; *findings* is how many entries the report has. Seventeen
+of the eighteen import; the grating file is refused by the reader, which is the
+one refusal left (§10).
 
 | File | Rows, stop | Fields, λ | EFL (mm) | Findings |
 |---|---|---|---|---|
@@ -121,9 +125,9 @@ the primary wavelength; *findings* is how many entries the report has.
 | `lens2.zmx` | 3, 0 | 1, 1 | 22.499351 | 6 |
 | `lens_floa.zmx` | 4, 2 | 1, 1 | 20.210667 | 3 |
 | `lens_offset_aperture.zmx` | 2, 0 | 1, 1 | — (afocal) | 4 |
-| `one_mirror_up_45deg.zmx` | refused | — | — | `surface 5: the thickness -20 mm is negative … double-pass … return path` |
+| `one_mirror_up_45deg.zmx` | 5, 1 | 1, 1 | — (afocal) | 36 |
 | `plano_convex_100mm.zmx` | 3, none | 1, 1 | 99.999994 | 1 |
-| `simple_fold_mirror_up.zmx` | refused | — | — | `surface 6: the thickness -50 mm is negative … double-pass … return path` |
+| `simple_fold_mirror_up.zmx` | 7, 1 | 1, 1 | — (afocal) | 54 |
 | `unit_cm.zmx`, `unit_in.zmx`, `unit_m.zmx`, `unit_mm.zmx` | 2, none | 1, 1 | 65.240431 | 1 |
 
 The one finding the four `unit_*` files share is the entrance pupil diameter with
@@ -185,11 +189,14 @@ exit pupil rather than a guess.
 
 | Suite | Tests |
 |---|---|
-| `crates/taffeta/tests/import.rs` | 14 |
+| `crates/taffeta/tests/import.rs` | 17 |
 | `crates/taffeta/tests/lenses.rs` | 8 |
 | `crates/taffeta/tests/waveguides.rs` | 8 |
 | `crates/taffeta/tests/projector.rs` | 5 |
-| `taffeta-seq` `builder::tests` (new) | 2 |
+| `taffeta-seq` `builder::tests` | 3 |
+| `taffeta-seq` `system::tests` (new, §10) | 5 |
+| `taffeta-seq` `paraxial::tests` | 5 |
+| `taffeta-seq` `trace::tests` | 5 |
 | doc test in `lib.rs` | 1 |
 
 `cargo test -p taffeta -p taffeta-seq -p taffeta-io` and
@@ -204,9 +211,92 @@ without warnings (`cargo doc -p taffeta --no-deps`).
 - **Zemax solvers**: a `DIAM` solve is preserved and reported, not solved, apart
   from `FLAP` (which is exactly the footprint solve). A "marginal ray height" solve
   on a radius would need the solve engine the plan puts later.
-- **Backward propagation**: a double-pass layout is refused, not modelled.
+- **Backward propagation**: a double pass is modelled when the file spells its
+  return legs the Zemax way — negative gaps and the return breaks it needs (§10).
+  A prescription that mixes the two spellings in one stack is refused rather than
+  guessed at, and a return path with no mirror to turn the light is still an
+  error.
 - **Freeform imports**: `TOROIDAL`, `BICONIC`, `ZERNIKE`, `QCON` and `QBFS` import
   as their conic base, with a finding.
 - **The combined study is a fixture, not a design**: the projector is a singlet and
   the slab a flat two-region plate. Uniformity across the eyebox, graded
   out-couplers and a real projector prescription are the next steps' business.
+
+## 10. Return paths (double passes)
+
+The refusal that §3 and §9 used to record is gone: a mirror that sends the light
+back through the surfaces it came through is a prescription, not an error.
+
+**The sign convention.** A thickness is a *signed* distance, and the sign says
+which spelling the stack is written in.
+
+- All gaps non-negative: the *folded* spelling. A mirror turns the axis and the
+  gap after it is positive, running along the reflected direction; the light
+  always travels along the local `+z` of every surface it meets. This is the
+  geometry `fold_mirror_90deg.zmx` records and nothing about it changed.
+- At least one negative gap: the *as written* spelling, which is Zemax's. The
+  stack keeps the axes its rows are placed on — a break composes on the frame
+  carried from the previous surface, and a gap runs along the local `+z` of the
+  surface it leaves — so after a reflection the light runs the other way and a
+  return leg is written with negative gaps. The surfaces on it are
+  `ResolvedSurface::reversed`: the ray meets them against their own local `+z`.
+- A negative gap is refused where nothing has turned the light around yet, and a
+  stack that writes return gaps may not give a mirror a positive one (the beam
+  would carry on through the back of it). Mixing the two spellings is an error
+  rather than a guess.
+
+**First order on a return leg.** The paraxial state is carried in the frame of
+the *light*, so a transfer is the gap's magnitude and a surface met from behind
+has the negative of its power — the same sag bends the other way when the beam
+comes from the far side. Radius signs therefore follow the file's own axis on
+both legs, and a lens + mirror + the same lens traces exactly like the unfolded
+two-lens system.
+
+**Real rays on a return leg.** `taffeta_core` orients a hit's normal against the
+incoming ray, and `taffeta_core::snell` orients it again, so the intersection is
+found along the reversed direction and the refraction is evaluated with the media
+in stack order — the order the light meets them, air → glass out and glass → air
+back. A reference plane (`SurfaceRole::Dummy`, what a break that carries a
+thickness of its own becomes) is the one row that cannot block a ray.
+
+**The evidence.** `system::tests::a_negative_gap_places_the_vertex_along_the_local_axis`
+puts the hand-written 45°/45°/−20 mm stack at `(0, 20, 40)`, the position the
+file's own walk gives. `paraxial::tests::a_double_pass_equals_the_unfolded_twin`
+traces the double pass and its unfolded twin to 1e-12 relative in EFL, BFL, every
+surface height and slope, both pupils and the chief ray of a 2° field, and pins
+the double pass against the hand y–nu trace
+(`EFL = 26.3004091174752 mm`, `BFL = 22.8521332554062 mm`).
+`paraxial::tests::a_spherical_mirror_reports_minus_half_its_radius` states the
+mirror convention it reports: a radius is measured in the surface's own frame,
+whose `+z` is the side the light arrives from, so a concave mirror facing the beam
+has `R < 0` and `f = −R/2` (`φ = −2·n·c`).
+`trace::tests::a_plane_mirror_folds_a_converging_beam_to_the_mirrored_focus`
+sends a 50 mm lens's bundle into a 45° mirror whose plane is `z = y + 30` and
+finds every ray through `(0, 20, 30)`, the mirror image of the `(0, 0, 50)` focus.
+`trace::tests::a_return_leg_refracts_with_the_media_in_stack_order` checks a
+double pass through a plate: 30° in air, 19.47° in the glass, 30° back out with
+the normal component reversed, `n_before`/`n_after` of `(1, 1.5)` then
+`(1.5, 1)`, and the optical path `1.5·glass + air`.
+`trace::tests::a_double_pass_spot_equals_the_unfolded_twins` traces four rays —
+heights of the pupil and two fields — through the double pass and through the
+two-lens system and finds the same image-plane hit to 1e-9 mm, with a
+non-vacuity check that the spot is off the vertex.
+
+**The two fixtures.** Their vertices are compared against a walk of the file's
+own table written out in `tests/import.rs` — breaks compose on the carried frame,
+`DISZ` runs signed along the frame it leaves — that shares no code with the
+conversion; both agree to 1e-12.
+
+| Fixture | Rows | Image vertex (mm) | Spot at the image, local |
+|---|---|---|---|
+| `one_mirror_up_45deg.zmx` | 5, stop 1 | `(0, 20, 40)` | `(x, y)` unchanged |
+| `simple_fold_mirror_up.zmx` | 7, stop 1 | `(0, 50, 90)` | `(x, y)` unchanged |
+
+Both are flat-mirror relays, so they are afocal: there is no EFL to pin, and what
+is pinned is the image position and the spot. The spot is a hand result — a 45°
+fold about `x` leaves `x` alone and the second turn composes the `y` translations,
+so a ray launched at `(x, y)` lands at `(x, y)` in the image plane's own frame,
+which the test checks for three launch points. `simple_fold_mirror_up.zmx`'s
+vertices are also the ones a reader gets by hand: 40 mm to the first mirror, 50 mm
+up the folded beam to the second at `(0, 50, 40)`, its own −45° break returning
+the beam to `+z`, and 50 mm of return leg landing at `(0, 50, 90)`.

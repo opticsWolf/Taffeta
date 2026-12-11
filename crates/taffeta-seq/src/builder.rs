@@ -80,6 +80,13 @@ pub struct Row {
     pub even_asphere: Vec<f64>,
     /// Whether the surface is a mirror (the axis folds after it).
     pub mirror: bool,
+    /// Whether the row is a reference plane: a `PassThrough` face that does
+    /// nothing to the ray and leaves the medium as it found it.
+    ///
+    /// [`Row::dummy`] sets it. The built row's [`SurfaceRole`] is
+    /// [`SurfaceRole::Dummy`], so it is not an optical surface for the focal
+    /// distances, and a ray that runs past it is not blocked by it.
+    pub pass_through: bool,
     /// Tilt about x, y and z in degrees, applied as a coordinate break at the
     /// vertex.
     pub tilt_deg: Vec3,
@@ -101,6 +108,7 @@ impl Row {
             conic_constant: 0.0,
             even_asphere: Vec::new(),
             mirror: false,
+            pass_through: false,
             tilt_deg: Vec3::zeros(),
             decenter_mm: Vec3::zeros(),
         }
@@ -181,6 +189,21 @@ impl Row {
     #[must_use]
     pub fn mirror(mut self) -> Self {
         self.mirror = true;
+        self
+    }
+
+    /// Makes the row a reference plane: a `PassThrough` surface that does
+    /// nothing to the ray and keeps the medium it found.
+    ///
+    /// This is a row for a position and an orientation, not for a face — the
+    /// vertex a coordinate break pivots on, and the gap that a break with a
+    /// thickness of its own runs along. It is built with
+    /// [`SurfaceRole::Dummy`](crate::SurfaceRole), so it is not an optical
+    /// surface for [`ResolvedSystem::last_optical_index`](crate::ResolvedSystem::last_optical_index),
+    /// it takes no clear aperture and it cannot vignette or block a ray.
+    #[must_use]
+    pub fn dummy(mut self) -> Self {
+        self.pass_through = true;
         self
     }
 
@@ -315,7 +338,9 @@ impl SystemBuilder {
             } else {
                 Arc::new(Conic::from_radius(row.radius_mm, row.conic_constant)?)
             };
-            let interaction: Arc<dyn taffeta_core::Interaction> = if row.mirror {
+            let interaction: Arc<dyn taffeta_core::Interaction> = if row.pass_through {
+                Arc::new(interaction::PassThrough)
+            } else if row.mirror {
                 Arc::new(interaction::Reflective::default())
             } else {
                 Arc::new(interaction::Refractive::default())
@@ -324,7 +349,12 @@ impl SystemBuilder {
             if let Some(sd) = row.semi_diameter_mm {
                 surface = surface.with_aperture(Aperture::circular(sd));
             }
-            let mut entry = if row.mirror {
+            let mut entry = if row.pass_through {
+                // A reference plane is transparent: it neither acts on the ray
+                // nor changes the medium the next row is measured in.
+                SeqSurface::new(surface, Arc::clone(&current), row.thickness_mm)
+                    .with_role(SurfaceRole::Dummy)
+            } else if row.mirror {
                 // A mirror returns the ray into the medium it came from.
                 SeqSurface::new(surface, Arc::clone(&current), row.thickness_mm)
             } else {
@@ -413,6 +443,30 @@ mod tests {
         // A flat base and a single r⁴ term: z = 1e-4 · r⁴.
         let sag = geometry.sag(2.0, 0.0).ok_or(SeqError::Analysis("no sag".into()))?;
         assert!((sag - 1e-4 * 16.0).abs() < 1e-15, "{sag}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_dummy_row_is_a_reference_plane() -> Result<()> {
+        // It carries a vertex and a gap and nothing else: no power, no loss, no
+        // effect on the medium the next row is measured in.
+        let system = SystemBuilder::new()
+            .row(Row::new(100.0, 5.0).glass("air"))
+            .row(Row::new(0.0, 12.0).dummy().tilt_deg(Vec3::new(45.0, 0.0, 0.0)))
+            .row(Row::new(0.0, 0.0))
+            .build(&air_catalogue())?;
+        assert_eq!(system.surfaces[1].role, SurfaceRole::Dummy);
+        let resolved = system.resolve()?;
+        let dummy = &resolved.surfaces()[1];
+        assert_eq!(dummy.kind(), taffeta_core::InteractionKind::PassThrough);
+        assert!((dummy.paraxial_power(1.0, 1.5, 587.5618)).abs() < 1e-15, "no power");
+        // The gap runs along the frame the break turned, and the medium the next
+        // row sees is the one before the reference plane.
+        let origin = dummy.vertex();
+        let next = resolved.surfaces()[2].vertex();
+        let expected = origin + dummy.frame().axis() * 12.0;
+        assert!((next - expected).norm() < 1e-12, "{next:?} against {expected:?}");
+        assert!((resolved.index_before(2, 587.5618)? - 1.0).abs() < 1e-15);
         Ok(())
     }
 }

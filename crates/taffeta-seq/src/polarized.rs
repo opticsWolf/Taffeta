@@ -62,7 +62,7 @@ use taffeta_core::polarization::{
 use taffeta_core::types::{Ray, Vec3};
 
 use crate::error::{Result, SeqError};
-use crate::system::ResolvedSystem;
+use crate::system::{ResolvedSystem, SurfaceRole};
 use crate::trace::{BlockReason, SurfaceRecord, TraceResult, t_min};
 
 /// One surface of a polarized trace.
@@ -239,12 +239,21 @@ fn trace_polarized_state(
     for s in system.surfaces() {
         let n_next: Index = s.medium_after.nk(wavelength_nm);
         check_indices(n_current, n_next)?;
+        // A reference plane does nothing to the ray, so one the ray runs past
+        // leaves no step and does not block it — the same rule the scalar trace
+        // applies.
         let Some(hit) = s.surface.intersect(&current, t_min())? else {
+            if s.role == SurfaceRole::Dummy {
+                continue;
+            }
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         };
         let segment_mm = hit.global.t;
         if segment_mm < 0.0 {
+            if s.role == SurfaceRole::Dummy {
+                continue;
+            }
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         }
