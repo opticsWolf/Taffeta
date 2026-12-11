@@ -66,18 +66,25 @@
 //! scan.
 //!
 //! A leaf is entered as the union of its surfaces' boxes, and then tests each
-//! surface's own box: a large box beside a small one — an edge wall beside a
-//! mirror, the case [`CascadeBuilder`](crate::CascadeBuilder)'s rim makes — is
-//! then one slab test rather than an intersection the ray could never have
-//! made. `tests/broad_phase.rs` keeps the tree and the reference scan in
-//! agreement on the whole ledger, bit for bit.
+//! surface's own box: a large box beside a small one is then one slab test rather
+//! than an intersection the ray could never have made. `tests/broad_phase.rs`
+//! keeps the tree and the reference scan in agreement on the ledger, bit for bit.
 //!
-//! The hierarchy itself falls back to the linear scan below
-//! [`DEFAULT_MIN_SURFACES`] surfaces, because walking a tree costs more than it
-//! saves there: the crossover is measured at eight surfaces in
-//! `docs/milestone-2-report.md` §7, from 0.93–1.0× below it to 1.1× at it and
-//! 7× at sixty. The linear scan is therefore always available, and always the
-//! definition of the right answer.
+//! A box that spans the scene is not indexed at all. The four edge walls of a
+//! 170 mm cascade each enclose every mirror, so every node above them is as large
+//! as the cascade, nothing below them can be pruned, and every query walks that
+//! whole arm; a box more than twice the scene's typical box is
+//! therefore kept in an edge list and tested on its own after the tree, one slab
+//! across the surface. That is what the walls of a big cascade cost:
+//! measured in `docs/milestone-2-report.md` §10.1, nothing outside the run-to-run
+//! spread of the trace, against 24 to 41 % while they were indexed.
+//!
+//! The hierarchy falls back to the linear scan below [`DEFAULT_MIN_SURFACES`]
+//! surfaces, because a tree costs more than it saves there: the crossover was
+//! re-measured after the leaf box test and is seven surfaces, level to 0.95× below
+//! it, 1.13× at seven and 9.1× at sixty-three
+//! (`docs/milestone-2-report.md` §10.2). The linear scan is always available, and
+//! always the definition of the right answer.
 
 use taffeta_core::aperture::ApertureShape;
 use taffeta_core::{Aperture, Geometry, Ray, SurfaceHit, Vec3};
@@ -102,15 +109,37 @@ const LEAF_SIZE: usize = 2;
 /// Deepest a node may be split. A median split gives `⌈log₂ n⌉` levels, so this
 /// only bounds the query stack for a scene of absurd size.
 const MAX_DEPTH: u32 = 32;
+/// How much longer than the scene's typical box a box may be and still be
+/// indexed.
+///
+/// A box that spans the scene — the four edge walls of a 170 mm cascade each
+/// enclose every mirror — makes every node above it as large as the scene, so
+/// nothing below it can be pruned and every query walks that whole arm. Past
+/// this ratio the box is not indexed at all and is tested on its own after the
+/// tree ([`Bvh::wide`]), which is one slab test per query and leaves the tree as
+/// tight as if the surface were not there.
+const SPAN_RATIO: f64 = 2.0;
 /// One stack slot per level, plus the two children a pop pushes and slack.
 const MAX_STACK: usize = MAX_DEPTH as usize + 4;
 
 /// Surfaces below which the linear scan beats the hierarchy.
 ///
-/// With a handful of surfaces the scan's tight loop over real intersections is
-/// cheaper than walking a tree, so a scene that small keeps it; the measured
-/// crossover is in `docs/milestone-2-report.md` §7.
-pub const DEFAULT_MIN_SURFACES: usize = 8;
+/// Every surface is one box test in the tree and one intersection in the scan, and
+/// a walk also costs a node test, so a tree only pays for itself above a size
+/// worth measuring. Re-measured on 2026-12-11 after the leaf box test, interleaved
+/// runs of scan against tree on the same rays (`docs/milestone-2-report.md` §10.2)
+/// — the crate traces in parallel, so that is where the crossover is read: three
+/// surfaces 0.94–0.99× (the expansion fixture is 6 % slower on the tree), four
+/// 0.95–0.97×, five 1.00–1.03×, six 1.02–1.04×, seven 1.13× (the rimmed plate) to
+/// 1.20×, eleven 1.66×, and 9.1× at sixty-three. The knee is at seven, so seven
+/// is the threshold: the smallest scene on which every run has the tree clearly
+/// ahead instead of level with the scan.
+///
+/// Under one thread the crossover is lower — three surfaces level, four ahead by
+/// 1.20× — because a single core has the whole cache to itself. It is recorded in
+/// that section; the default follows the parallel numbers, which is how the crate
+/// is traced.
+pub const DEFAULT_MIN_SURFACES: usize = 7;
 
 /// An axis-aligned bounding box in world millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -389,6 +418,36 @@ fn footprint(aperture: &Aperture) -> Option<[f64; 4]> {
     rect.iter().all(|value| value.is_finite()).then_some(rect)
 }
 
+/// The axis of the largest component of `extent`.
+fn widest_axis(extent: Vec3) -> usize {
+    (0..3).max_by(|a, b| extent[*a].total_cmp(&extent[*b])).unwrap_or(0)
+}
+
+/// Whether a surface's box spans the scene, rather than sitting in it.
+///
+/// A box that spans the scene is the one thing that ruins a hierarchy: the four
+/// edge walls of a 170 mm cascade each enclose every mirror, so every node above
+/// them is as large as the scene, nothing below them can be pruned, and every
+/// query walks that whole arm — measured at 24 to 41 % of the trace in
+/// `docs/milestone-2-report.md` §10. Past [`SPAN_RATIO`] times the typical box
+/// the surface is therefore kept out of the tree and tested on its own after it,
+/// where one slab test per query answers whether it can be hit at all.
+///
+/// The reference length is the median of the boxes' longest extents, which is
+/// the size of the typical surface in this scene and needs no units of its own.
+fn spans_the_scene(bounds: &Aabb, typical: f64) -> bool {
+    let length = bounds.extent().max();
+    length.is_finite() && typical > 0.0 && length > SPAN_RATIO * typical
+}
+
+/// The median of the boxes' longest extents, which is how big a typical surface
+/// of this scene is.
+fn typical_length(whole: &[(usize, Aabb)]) -> f64 {
+    let mut lengths: Vec<f64> = whole.iter().map(|(_, bounds)| bounds.extent().max()).collect();
+    lengths.sort_by(f64::total_cmp);
+    lengths.get(lengths.len() / 2).copied().unwrap_or(0.0)
+}
+
 /// One node of the tree: a union of boxes, and what it splits into.
 #[derive(Debug)]
 struct Node {
@@ -417,6 +476,56 @@ enum NodeKind {
     },
 }
 
+/// A surface whose box spans the scene, and the one axis of that box worth
+/// testing.
+///
+/// A rim is a plane: its box is a sliver on the axis across the surface and
+/// enormous on the other two, because the aperture is the whole side of the
+/// plate. The sliver is what decides the hit, and the surface's own aperture test
+/// answers the other two axes anyway, so one slab test replaces three.
+#[derive(Debug, Clone, Copy)]
+struct Wide {
+    /// Surface id.
+    id: usize,
+    /// The axis across the surface: the thinnest of the box's three.
+    axis: usize,
+    /// The box's extent on that axis, mm.
+    along: (f64, f64),
+}
+
+impl Wide {
+    /// The wide surface `id`, with its box `bounds`.
+    fn of(id: usize, bounds: &Aabb) -> Self {
+        let extent = bounds.extent();
+        let axis = (0..3).min_by(|a, b| extent[*a].total_cmp(&extent[*b])).unwrap_or(0);
+        Self { id, axis, along: (bounds.min[axis], bounds.max[axis]) }
+    }
+
+    /// Whether the ray can reach the surface at a parameter in `[t_min, limit]`.
+    ///
+    /// A hit on the surface is a point of its own box, so it lies inside this
+    /// slab and the slab's entry is a lower bound for the hit's parameter: a
+    /// slab that begins after `limit` cannot hold a hit that would win. What a
+    /// full three-axis test would add is the aperture question, which the
+    /// intersection asks anyway — so this is a superset, never a miss.
+    fn reaches(&self, ray: &Ray, reciprocal: &Reciprocal, t_min: f64, limit: f64) -> bool {
+        let axis = self.axis;
+        let origin = ray.origin[axis];
+        let (low, high) = self.along;
+        if reciprocal.parallel[axis] {
+            // The ray runs along the surface: it stays at its own coordinate, so
+            // only the slab it started in can be reached.
+            return origin >= low && origin <= high;
+        }
+        let inverse = reciprocal.inverse[axis];
+        let (mut near, mut far) = ((low - origin) * inverse, (high - origin) * inverse);
+        if near > far {
+            core::mem::swap(&mut near, &mut far);
+        }
+        far >= t_min && near <= limit
+    }
+}
+
 /// A binary bounding-volume hierarchy over a scene's surfaces.
 ///
 /// Built once from the scene with [`Bvh::new`] and handed to
@@ -432,13 +541,19 @@ pub struct Bvh {
     order: Vec<usize>,
     /// Surfaces with no usable box, which every ray tests.
     always: Vec<usize>,
+    /// Surfaces whose box spans the scene, so they are not in the tree at all.
+    ///
+    /// A rim is longer than everything it borders by an order of magnitude, and
+    /// a tree that holds its box can prune nothing above it. Each of these is one
+    /// [`Wide::reaches`] per query, taken after the tree has a hit in hand.
+    wide: Vec<Wide>,
     /// Each surface's own box, by the id it had at the build.
     ///
     /// A leaf holds up to [`LEAF_SIZE`] surfaces and is entered as a union, so
-    /// a large box beside a small one — an edge wall beside a mirror, the case
-    /// the cascade's rim makes — would otherwise drag its neighbour into every
-    /// query that meets the leaf at all. Testing the surface's own box is one
-    /// slab test, and it stops there instead of paying for an intersection.
+    /// a large box beside a small one — the case a rim makes — would otherwise
+    /// drag its neighbour into every query that meets the leaf at all. Testing
+    /// the surface's own box is one slab test, and it stops there instead of
+    /// paying for an intersection.
     boxes: Vec<Option<Aabb>>,
 }
 
@@ -457,13 +572,23 @@ impl Bvh {
     pub fn with_min_surfaces(surfaces: &[SceneSurface], min_surfaces: usize) -> Self {
         let mut always = Vec::new();
         let mut boxes: Vec<Option<Aabb>> = Vec::with_capacity(surfaces.len());
-        let mut items: Vec<(usize, Aabb)> = Vec::with_capacity(surfaces.len());
+        let mut whole: Vec<(usize, Aabb)> = Vec::with_capacity(surfaces.len());
         for (id, scene_surface) in surfaces.iter().enumerate() {
             let bounds = surface_bounds(scene_surface).aabb;
             boxes.push(bounds);
             match bounds {
-                Some(bounds) => items.push((id, bounds)),
+                Some(bounds) => whole.push((id, bounds)),
                 None => always.push(id),
+            }
+        }
+        let typical = typical_length(&whole);
+        let mut wide = Vec::new();
+        let mut items: Vec<(usize, Aabb)> = Vec::with_capacity(whole.len());
+        for (id, bounds) in whole {
+            if spans_the_scene(&bounds, typical) {
+                wide.push(Wide::of(id, &bounds));
+            } else {
+                items.push((id, bounds));
             }
         }
         let mut order = Vec::with_capacity(items.len());
@@ -473,13 +598,23 @@ impl Bvh {
         } else {
             nodes.clear();
         }
-        Self { nodes, order, always, boxes }
+        Self { nodes, order, always, wide, boxes }
     }
 
     /// Surface ids that every ray tests, because their shape is not bounded.
     #[must_use]
     pub fn always_tested(&self) -> &[usize] {
         &self.always
+    }
+
+    /// Surface ids the tree does not hold, because their box spans the scene.
+    ///
+    /// They are tested after the tree, one slab test each, against the hit in
+    /// hand: a rim is the usual case, and the tree is left as tight as if it were
+    /// not there.
+    #[must_use]
+    pub fn wide_tested(&self) -> Vec<usize> {
+        self.wide.iter().map(|wide| wide.id).collect()
     }
 
     /// Number of nodes, or zero when the scene was too small to be indexed.
@@ -529,8 +664,7 @@ fn build(items: &mut [(usize, Aabb)], order: &mut Vec<usize>, nodes: &mut Vec<No
         low = low.inf(&centre);
         high = high.sup(&centre);
     }
-    let extent = high - low;
-    let axis = (0..3).max_by(|a, b| extent[*a].total_cmp(&extent[*b])).unwrap_or(0);
+    let axis = widest_axis(high - low);
     items.sort_by(|(_, a), (_, b)| a.center()[axis].total_cmp(&b.center()[axis]));
     // `len / 2` lands in `1..len` for `len >= 2`, so both halves are non-empty
     // and the recursion terminates whatever the centroids do.
@@ -599,6 +733,12 @@ impl BroadPhase for Bvh {
                 }
             }
         }
+        // The surfaces whose box spans the scene, which the tree does not hold.
+        for wide in &self.wide {
+            if wide.reaches(ray, &reciprocal, f64::NEG_INFINITY, f64::INFINITY) {
+                out.push(wide.id);
+            }
+        }
     }
 
     fn nearest(
@@ -662,6 +802,14 @@ impl BroadPhase for Bvh {
                         }
                     }
                 }
+            }
+        }
+        // The surfaces whose box spans the scene: one slab each, across the
+        // surface, taken last so the hit the tree found can prune them.
+        let limit = best.as_ref().map_or(f64::INFINITY, |(_, hit)| hit.global.t);
+        for wide in &self.wide {
+            if wide.reaches(ray, &reciprocal, t_min, limit) {
+                consider(surfaces, wide.id, ray, t_min, &mut best)?;
             }
         }
         Ok(best)

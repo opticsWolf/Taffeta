@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use support::{air, n_glass, table, LAMBDA_NM};
 
-use taffeta_core::fresnel::Index;
+use taffeta_core::coating::Coating;
+use taffeta_core::fresnel::{Amplitudes, Index, Power};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, Refractive};
 use taffeta_core::polarization::JonesVector;
@@ -88,14 +89,12 @@ fn a_slab_accumulates_the_tir_phase_once_per_bounce() -> TestResult {
         assert!(traced.closes(1e-12), "{bounces}: {:?}", traced.trace);
         assert!(traced.field.iter().all(|z| z.re.is_finite() && z.im.is_finite()));
         // The accumulated phase. `N` identical bounces add `N` times the
-        // analytic s−p difference; the projection then carries one π of the
-        // *basis* — the pair a matrix is read back in comes back with its p̂ axis
-        // reversed after an even number of reflections (the convention carries p̂
-        // unflipped through a single hit, so a pair of them cancels it). That is
-        // a property of the readout pair, not of the light, and it is stated here
-        // rather than folded away.
-        let basis_offset = if bounces.is_multiple_of(2) { core::f64::consts::PI } else { 0.0 };
-        let want = fold_retardance(bounces as f64 * delta + basis_offset);
+        // analytic s−p difference, and nothing else. Before the readout pair was
+        // carried along the beam the projection picked up one π of *basis* per
+        // even bounce — a pair rebuilt from the last hit's own names comes back
+        // with its p̂ axis reversed after an even number of reflections. That was
+        // the pair's turnaround, not the light's, and `BeamFrame` removed it.
+        let want = fold_retardance(bounces as f64 * delta);
         let got = traced.retardance().unwrap_or_else(|| panic!("{bounces}: no retardance"));
         assert!(
             (got - want).abs() < 1e-9,
@@ -107,6 +106,179 @@ fn a_slab_accumulates_the_tir_phase_once_per_bounce() -> TestResult {
             assert!((traced.diattenuation().unwrap_or_default()).abs() < 1e-9, "a TIR is not a diattenuator");
         }
     }
+    Ok(())
+}
+
+/// An amplitude `mag·e^{i·phase}`: the phases of a coating stack, written out.
+fn phased(mag: f64, phase: f64) -> Index {
+    Index::new(mag, 0.0) * Index::new(0.0, phase).exp()
+}
+
+/// A coating with its four amplitudes given outright — the "this interface
+/// applies this 2×2" fixture a folded-path comparison needs, since a bare
+/// interface splits phases only through an absorbing exit medium or a TIR at one
+/// fixed angle.
+///
+/// Its response is the modulus squared of each amplitude, which is the pairing
+/// [`Coating::amplitudes`] promises.
+#[derive(Debug, Clone, Copy)]
+struct FixedAmplitudes {
+    rs: Index,
+    rp: Index,
+    ts: Index,
+    tp: Index,
+}
+
+impl FixedAmplitudes {
+    /// A mirror with reflection amplitudes `r_s`, `r_p`.
+    fn mirror(rs: Index, rp: Index) -> Self {
+        Self { rs, rp, ts: Index::new(0.0, 0.0), tp: Index::new(0.0, 0.0) }
+    }
+
+    /// A transmitting interface with `t_s`, `t_p` — what unfolding a reflection
+    /// turns it into.
+    fn transmitter(ts: Index, tp: Index) -> Self {
+        Self { rs: Index::new(0.0, 0.0), rp: Index::new(0.0, 0.0), ts, tp }
+    }
+}
+
+impl Coating for FixedAmplitudes {
+    fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Power {
+        Power {
+            rs: self.rs.norm_sqr(),
+            rp: self.rp.norm_sqr(),
+            ts: self.ts.norm_sqr(),
+            tp: self.tp.norm_sqr(),
+        }
+    }
+
+    fn amplitudes(
+        &self,
+        _cos_i: f64,
+        _wavelength_nm: f64,
+        _n1: Index,
+        _n2: Index,
+        _front: bool,
+    ) -> Option<Amplitudes> {
+        Some(Amplitudes {
+            rs: self.rs,
+            rp: self.rp,
+            ts: self.ts,
+            tp: self.tp,
+            cos_t: Index::new(1.0, 0.0),
+        })
+    }
+}
+
+/// The slab of [`pipe`], with both faces carrying `coating`.
+///
+/// The faces stay `Refractive`: a ray inside meets them past the critical angle,
+/// so each hit is a total internal reflection and each one applies the coating's
+/// amplitudes — a fold with a known 2×2, which is what the unfolded comparison
+/// below needs.
+fn coated_pipe(
+    n: f64,
+    thickness: f64,
+    half_width: f64,
+    coating: Arc<dyn Coating>,
+) -> core::result::Result<Plate, Error> {
+    SlabBuilder::new(n_glass(n), air(), thickness)?
+        .size(half_width, 5.0)?
+        .walls(EdgeWalls::open())
+        .coat_faces(coating)
+        .build()
+}
+
+/// `count` parallel faces normal to the axis, each transmitting with `coating`'s
+/// amplitudes: the straight path a chain of `count` reflections unfolds to.
+fn unfolded_twin(count: usize, coating: Arc<dyn Coating>) -> core::result::Result<taffeta_waveguide::Scene, Error> {
+    let mut scene = taffeta_waveguide::Scene::new();
+    for index in 0..count {
+        let z = 10.0 * index as f64;
+        let face = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
+            .with_coating(Arc::clone(&coating))
+            .with_aperture(Aperture::circular(20.0))
+            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?);
+        scene.push(SceneSurface::new(face, air(), air()));
+    }
+    Ok(scene)
+}
+
+#[test]
+fn a_folded_waveguide_path_reads_out_like_its_unfolded_twin() -> TestResult {
+    // One reflection is a retarder and a diattenuator at once here: `r_s` and
+    // `r_p` differ in modulus *and* in phase. Unfolding a reflection turns it into
+    // a transmission of the same amplitudes, so a beam zig-zagging inside a coated
+    // slab must report the same retardance, the same diattenuation and the same
+    // power as a straight chain of the same number of interfaces — and that
+    // number of times the coating's own s−p phase.
+    //
+    // The even counts are the ones a per-hit readout pair gets wrong: a pair
+    // rebuilt from each hit's own names comes back with its p̂ axis reversed after
+    // an even number of reflections, which shows up as one π of basis in the
+    // retardance. The carried frame is what removes it.
+    let (rs, rp) = (phased(0.9, 0.3), phased(0.5, 1.1));
+    let per_fold = rp.arg() - rs.arg();
+    let mirror: Arc<dyn Coating> = Arc::new(FixedAmplitudes::mirror(rs, rp));
+    let twin: Arc<dyn Coating> = Arc::new(FixedAmplitudes::transmitter(rs, rp));
+    let config = TraceConfig::deterministic();
+    let state = JonesVector::orthogonal_pair()[0];
+    let (sin, cos) = (0.8_f64, 0.6_f64);
+    let thickness = 1.0;
+
+    let mut seen: Vec<usize> = Vec::new();
+    for half_width in [1.5_f64, 3.0, 4.0, 5.5, 7.0] {
+        let plate = coated_pipe(1.5, thickness, half_width, Arc::clone(&mirror))?;
+        let ray = Ray::new(
+            Vec3::new(0.0, 0.0, thickness / 2.0),
+            Vec3::new(sin, 0.0, cos),
+            LAMBDA_NM,
+            1.0,
+        )?;
+        let folded = Tracer::new(&plate.scene, &config).trace_one_polarized(&ray, &state, 1)?;
+        let bounces = folded.trace.tir_count as usize;
+        assert!(bounces >= 1, "{half_width} mm: no fold at all");
+        seen.push(bounces);
+
+        let straight = unfolded_twin(bounces, Arc::clone(&twin))?;
+        let unfolded_ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), LAMBDA_NM, 1.0)?;
+        let unfolded = Tracer::new(&straight, &config).trace_one_polarized(&unfolded_ray, &state, 1)?;
+        assert_eq!(unfolded.trace.interactions as usize, bounces, "one interface per fold");
+
+        let (got, want) = (
+            folded.retardance().unwrap_or_else(|| panic!("{bounces}: no retardance")),
+            unfolded.retardance().unwrap_or_else(|| panic!("{bounces}: no twin retardance")),
+        );
+        assert!((got - want).abs() < 1e-12, "{bounces} folds: retardance {got} vs twin {want}");
+        let (got_d, want_d) = (
+            folded.diattenuation().unwrap_or_default(),
+            unfolded.diattenuation().unwrap_or_default(),
+        );
+        assert!((got_d - want_d).abs() < 1e-12, "{bounces} folds: diattenuation {got_d} vs {want_d}");
+        assert!(
+            (folded.power() - unfolded.power()).abs() < 1e-12,
+            "{bounces} folds: power {} vs {}",
+            folded.power(),
+            unfolded.power()
+        );
+        // And both report the coating's split, added once per interface: the
+        // folded readout is the unfolded one, not one π away from it.
+        let expected = fold_retardance(bounces as f64 * per_fold);
+        assert!((got - expected).abs() < 1e-12, "{bounces} folds: {got} vs {expected}");
+        // The carried pair stays a unit orthogonal pair in the plane of
+        // incidence the whole zig-zag lives in, and it is still the first hit's
+        // ŝ: the transport moves p̂ around the folds, not ŝ.
+        let (input, output) = (
+            folded.input_basis.unwrap_or_else(|| panic!("{bounces}: an input pair")),
+            folded.basis.unwrap_or_else(|| panic!("{bounces}: a readout pair")),
+        );
+        assert!((output.0.norm() - 1.0).abs() < 1e-12 && (output.1.norm() - 1.0).abs() < 1e-12);
+        assert!(output.0.dot(&output.1).abs() < 1e-12, "{bounces} folds: {output:?}");
+        assert!((output.0 - input.0).norm() < 1e-12, "{bounces} folds: ŝ moved");
+        assert!(output.1.y.abs() < 1e-12, "{bounces} folds: p̂ left the plane of incidence");
+    }
+    // The fixtures really do produce odd and even fold counts.
+    assert!(seen.iter().any(|n| n % 2 == 1) && seen.iter().any(|n| n % 2 == 0), "counts {seen:?}");
     Ok(())
 }
 

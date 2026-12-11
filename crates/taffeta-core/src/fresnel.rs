@@ -91,10 +91,27 @@ impl Power {
 ///
 /// Transmittance is the power flux leaving the interface into `n2`; it is
 /// zero under total internal reflection.
+///
+/// A caller that needs the amplitudes as well wants [`amplitudes_and_power`],
+/// which evaluates [`amplitudes`] once instead of twice.
 #[must_use]
 pub fn power(n1: f64, n2: Index, cos_i: f64) -> Power {
     let n1c = Complex::new(n1, 0.0);
-    let a = amplitudes(n1c, n2, cos_i);
+    power_of(n1, n2, cos_i, &amplitudes(n1c, n2, cos_i))
+}
+
+/// The channel powers of amplitudes already computed: the flux arithmetic of
+/// [`power`] without a second [`amplitudes`] call.
+///
+/// `n1` is the incident index's real part, exactly as [`power`] takes it: the
+/// flux ratio is defined for a transparent incident medium, and the amplitudes
+/// carry the rest. `cos_i` enters only through that ratio, so it is the same
+/// argument `a` was computed at.
+///
+/// The answer is [`power`]'s bit for bit whenever `a` is [`amplitudes`] of the
+/// same indices and angle.
+#[must_use]
+pub fn power_of(n1: f64, n2: Index, cos_i: f64, a: &Amplitudes) -> Power {
     let c1 = cos_i.abs().min(1.0);
     // Normal flux ratio: Re(n2 cos_t) / (n1 cos_i) for s, Re(conj(n2) cos_t) / (n1 cos_i) for p.
     let denom = n1 * c1;
@@ -109,6 +126,21 @@ pub fn power(n1: f64, n2: Index, cos_i: f64) -> Power {
         ts: (a.ts.norm_sqr() * fs).max(0.0),
         tp: (a.tp.norm_sqr() * fp).max(0.0),
     }
+}
+
+/// The amplitudes and the channel powers, from one [`amplitudes`] evaluation.
+///
+/// The interaction that splits a hit needs the powers for its branch weights and
+/// a polarization trace needs the amplitudes; computing the two together is what
+/// makes one evaluation of the Fresnel answer enough for both. The powers are
+/// [`power_of`] of the amplitudes above, which is [`power`] of the same
+/// arguments whenever the incident index is real — every medium the crate
+/// models: an absorbing body is a coating's business, not a medium's.
+#[must_use]
+pub fn amplitudes_and_power(n1: Index, n2: Index, cos_i: f64) -> (Amplitudes, Power) {
+    let a = amplitudes(n1, n2, cos_i);
+    let p = power_of(n1.re, n2, cos_i, &a);
+    (a, p)
 }
 
 /// Brewster angle `atan(n2/n1)` in radians.
@@ -156,6 +188,35 @@ mod tests {
             let p = power(1.0, re(1.7), deg.to_radians().cos());
             assert!((p.rs + p.ts - 1.0).abs() < 1e-12, "s at {deg}");
             assert!((p.rp + p.tp - 1.0).abs() < 1e-12, "p at {deg}");
+        }
+    }
+
+    #[test]
+    fn one_evaluation_gives_the_powers_bit_for_bit() {
+        // `amplitudes_and_power` is one `amplitudes` call and the flux
+        // arithmetic on top of it, and `power_of` is that arithmetic alone: the
+        // powers are `power`'s bit for bit, and the amplitudes are
+        // `amplitudes`'s. That identity is what lets an interaction compute a
+        // hit's Fresnel answer once and let the polarization trace read it back
+        // without moving a number.
+        for n2 in [re(1.5), re(1.0), re(2.4), Complex::new(0.96, 6.69)] {
+            for n1 in [1.0_f64, 1.5] {
+                for deg in [0.0_f64, 15.0, 30.0, 45.0, 60.0, 75.0, 89.0, 90.0] {
+                    let cos_i = deg.to_radians().cos();
+                    let want = power(n1, n2, cos_i);
+                    let a_want = amplitudes(re(n1), n2, cos_i);
+                    let (a, p) = amplitudes_and_power(re(n1), n2, cos_i);
+                    assert_eq!(a, a_want, "{n1} -> {n2:?} at {deg}");
+                    assert_eq!(power_of(n1, n2, cos_i, &a), want, "{n1} -> {n2:?} at {deg}");
+                    assert!(
+                        [p.rs, p.rp, p.ts, p.tp]
+                            .iter()
+                            .zip([want.rs, want.rp, want.ts, want.tp])
+                            .all(|(got, want)| got.to_bits() == want.to_bits()),
+                        "{n1} -> {n2:?} at {deg}: {p:?} vs {want:?}"
+                    );
+                }
+            }
         }
     }
 

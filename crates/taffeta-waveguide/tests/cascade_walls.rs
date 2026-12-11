@@ -196,6 +196,61 @@ fn the_ledger_of_a_beam_through_the_ladder_closes_with_its_rim() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_roulette_trace_books_the_rim_without_tracing_the_wall() -> TestResult {
+    // A roulette trace with the eyebox declared settles every branch of this
+    // cascade without a draw: the quarter each mirror reflects flies into the
+    // absorbing rim, which the look-ahead sees, so its energy is booked at the
+    // edge instead of being carried into a wall that delivers nothing; the
+    // transmitted branch is what is left, and it hands its energy to the eye.
+    // The ledger is therefore the deterministic one, bucket for bucket — which is
+    // what "unbiased" means for a mode whose answer is a sample.
+    let mut rimmed = cascade(8, EdgeWalls::absorbing())?;
+    // A detector across the top of the stack, which is where the ladder's
+    // transmitted light ends up.
+    let thickness = 4.0 * 8.0 + 10.0;
+    let detector = rimmed.scene.push(
+        taffeta_waveguide::SceneSurface::new(
+            taffeta_core::Surface::new(
+                Arc::new(taffeta_core::geometry::Conic::plane()),
+                Arc::new(taffeta_core::interaction::Absorbing),
+            )
+            .with_frame(taffeta_core::Frame::translation(Vec3::new(0.0, 0.0, thickness + 5.0))?)
+            .with_aperture(taffeta_core::Aperture::rectangular(40.0, 40.0)),
+            air(),
+            air(),
+        )
+        .detector()
+        .named("eye"),
+    );
+    let eye = rimmed.scene;
+    let rays = cascade_rays(7, 200);
+    let deterministic = Tracer::new(&eye, &TraceConfig::deterministic()).trace(&rays)?;
+    let config = TraceConfig::roulette(3).with_eyebox(detector);
+    let roulette = Tracer::new(&eye, &config).trace(&rays)?;
+    let (mut edge, mut delivered) = (0.0, 0.0);
+    for (drawn, exact) in roulette.iter().zip(&deterministic) {
+        for (name, drawn, exact) in [
+            ("delivered", drawn.delivered, exact.delivered),
+            ("absorbed", drawn.absorbed, exact.absorbed),
+            ("edge", drawn.edge, exact.edge),
+            ("escaped", drawn.escaped, exact.escaped),
+        ] {
+            let scale = exact.max(drawn).max(1.0);
+            assert!(
+                (drawn - exact).abs() < 1e-12 * scale,
+                "{name}: {drawn} against {exact}"
+            );
+        }
+        assert!(drawn.closes(1e-12), "ledger: {drawn:?}");
+        edge += drawn.edge;
+        delivered += drawn.delivered;
+    }
+    assert!(edge > 0.0, "the reflected quarter really does reach the rim");
+    assert!(delivered > 0.0, "and the eye catches the ladder's light");
+    Ok(())
+}
+
 type TestResult2<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Rays per second of one cascade under its default search, best of five, with

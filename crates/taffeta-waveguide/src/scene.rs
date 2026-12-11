@@ -312,7 +312,7 @@ impl Scene {
     /// Below [`DEFAULT_MIN_SURFACES`] surfaces
     /// the hierarchy leaves the linear scan in place, because a tree costs more
     /// than it saves there; the measured crossover is in
-    /// `docs/milestone-2-report.md` §7. A later [`Scene::push`] rebuilds the
+    /// `docs/milestone-2-report.md` §10.2. A later [`Scene::push`] rebuilds the
     /// tree at the next query.
     pub fn build_bvh(&mut self) -> &mut Self {
         let cell = OnceLock::new();

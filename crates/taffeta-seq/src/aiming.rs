@@ -22,6 +22,29 @@
 //! from the paraxial entrance pupil instead of the "maximum field" heuristic,
 //! the polarization half is dropped (it belongs to the coatings area), and the
 //! step control is a plain damped Gauss-Newton on `JᵀJ + λI`.
+//!
+//! # Two launch parameterisations
+//!
+//! The pair of unknowns is the launch plane's transverse offset for an object
+//! at infinity and the object-space direction for a finite one — except in a
+//! **telecentric object space**, where the entrance pupil is at infinity and a
+//! pupil coordinate cannot be a point on it. There the launch is parameterised
+//! by the stop itself: a pupil coordinate is the stop point it names, the pupil
+//! radius is the stop's own, and the direction solved for is the one whose
+//! *paraxial* trace crosses the stop plane at that point. A chief ray in such a
+//! system therefore leaves the object parallel to the axis, to rounding, which
+//! is what object-space telecentricity means. See [`Launcher::is_telecentric_object_space`].
+//!
+//! # Very wide fields
+//!
+//! The damped Gauss-Newton converges in one to four iterations from the
+//! paraxial start for every ordinary system, but a fisheye-scale field breaks
+//! that start outright: at 80° the paraxial pupil plane is metres away from
+//! the real one, the launch misses the strongly curved front element
+//! altogether, and a solver handed a ray that dies before the stop has nothing
+//! to differentiate. [`Launcher::with_multi_start`] — on by default — keeps a
+//! fallback list of starts for exactly that case, and
+//! [`AimOutcome::path`] says which start produced the ray.
 
 use taffeta_core::types::{Ray, Vec3};
 
@@ -30,6 +53,16 @@ use crate::field::{Field, Pupil};
 use crate::paraxial::{ParaxialSystem, PupilSize};
 use crate::system::{Conjugate, ResolvedSystem};
 use crate::trace::{self, TraceResult};
+
+/// How many halvings of the launch scale the multi-start fallback tries, per
+/// sign and axis.
+///
+/// Eight is set by the wide-field failure it exists for: the paraxial start of
+/// an 80° field is off by a fraction of a percent of the field's own slope, so
+/// the ladder has to reach from half the slope down to a part in 256 — the two
+/// ends of what a paraxial pupil can be wrong by, measured in the sizes the
+/// field and the pupil set.
+const FALLBACK_STEPS: u32 = 8;
 
 /// How a pupil coordinate becomes a ray.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -41,6 +74,23 @@ pub enum AimingMode {
     RealIterative,
 }
 
+/// Which of the aimer's paths produced an [`AimOutcome`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AimPath {
+    /// The paraxial launch: no iteration at all.
+    Paraxial,
+    /// The damped Gauss-Newton, started from the paraxial launch.
+    Newton,
+    /// The multi-start fallback: the damped Gauss-Newton started from entry
+    /// `index` of [`Launcher::aim`]'s fallback list. The list is built from the
+    /// field and the pupil, so the index is comparable between the rays of one
+    /// field and not between fields.
+    MultiStart {
+        /// Position in the fallback list, from 0.
+        index: usize,
+    },
+}
+
 /// What real-ray aiming achieved for one ray.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AimOutcome {
@@ -49,10 +99,13 @@ pub struct AimOutcome {
     /// Distance in mm between the stop hit and the requested point; `None`
     /// when the stop was never reached.
     pub residual_mm: Option<f64>,
-    /// Newton iterations used.
+    /// Newton iterations the reported run used. A fallback run counts only its
+    /// own iterations, not those of the starts before it.
     pub iterations: usize,
     /// Whether the residual is inside the tolerance.
     pub converged: bool,
+    /// Which path reached this ray.
+    pub path: AimPath,
 }
 
 impl AimOutcome {
@@ -60,7 +113,13 @@ impl AimOutcome {
     /// iteration.
     #[must_use]
     pub fn is_paraxial(&self) -> bool {
-        self.iterations == 0
+        self.path == AimPath::Paraxial
+    }
+
+    /// Whether the multi-start fallback was needed to reach this ray.
+    #[must_use]
+    pub fn used_fallback(&self) -> bool {
+        matches!(self.path, AimPath::MultiStart { .. })
     }
 }
 
@@ -83,6 +142,7 @@ pub struct Launcher<'a> {
     pupil_radius_mm: Option<f64>,
     tolerance_mm: f64,
     max_iterations: usize,
+    multi_start: bool,
 }
 
 impl<'a> Launcher<'a> {
@@ -105,6 +165,7 @@ impl<'a> Launcher<'a> {
             pupil_radius_mm: None,
             tolerance_mm: 1e-9,
             max_iterations: 25,
+            multi_start: true,
         })
     }
 
@@ -135,6 +196,25 @@ impl<'a> Launcher<'a> {
     pub fn with_max_iterations(mut self, iterations: usize) -> Self {
         self.max_iterations = iterations;
         self
+    }
+
+    /// Turns the multi-start fallback on or off (on by default).
+    ///
+    /// With it off, [`AimingMode::RealIterative`] is the plain damped
+    /// Gauss-Newton from the paraxial launch, which is what every ordinary
+    /// system needs and what a very wide field defeats. Off is for reproducing
+    /// that failure.
+    #[must_use]
+    pub fn with_multi_start(mut self, enabled: bool) -> Self {
+        self.multi_start = enabled;
+        self
+    }
+
+    /// Whether the aimer falls back to a list of extra starts when the
+    /// Gauss-Newton from the paraxial launch does not converge.
+    #[must_use]
+    pub fn multi_start(&self) -> bool {
+        self.multi_start
     }
 
     /// The system being launched into.
@@ -170,9 +250,25 @@ impl<'a> Launcher<'a> {
 
     /// The axial position of the entrance pupil in mm, when a stop fixes one:
     /// the plane the launch puts a normalized pupil coordinate on.
+    ///
+    /// `+∞` (or `−∞`) for a telecentric object space, where that plane is at
+    /// infinity; see [`Launcher::is_telecentric_object_space`].
     #[must_use]
     pub fn pupil_position_mm(&self) -> Option<f64> {
         self.pupil_position_mm
+    }
+
+    /// Whether the object space is telecentric, i.e. whether the entrance pupil
+    /// is at infinity and the chief ray of every field leaves the object
+    /// parallel to the axis.
+    ///
+    /// The launch is parameterised by the stop in that case: a pupil coordinate
+    /// is the stop point it names, [`Launcher::pupil_radius`] is the stop's own
+    /// semi-diameter, and the object-space direction is solved so that the
+    /// paraxial trace crosses the stop plane there.
+    #[must_use]
+    pub fn is_telecentric_object_space(&self) -> bool {
+        matches!(self.pupil_position_mm, Some(position) if !position.is_finite())
     }
 
     /// The pupil semi-diameter used to scale normalized coordinates, in mm.
@@ -185,6 +281,9 @@ impl<'a> Launcher<'a> {
         }
         match self.entrance_pupil {
             Some(pupil) if pupil.semi_diameter_mm > 0.0 => Ok(pupil.semi_diameter_mm),
+            // A telecentric object space has no entrance pupil to measure, so
+            // the stop — the thing the launch names — scales the coordinates.
+            None if self.is_telecentric_object_space() => self.stop_radius(),
             _ => Err(SeqError::NoStop),
         }
     }
@@ -219,10 +318,11 @@ impl<'a> Launcher<'a> {
         let radius = self.pupil_radius()?;
         // Entrance pupil position in front of the first vertex, which the
         // stop's index fixes even when the stop has no clear aperture. A
-        // telecentric object space (pupil at infinity) falls back to aiming at
-        // the first surface plane.
+        // telecentric object space (pupil at infinity) has no such plane, so
+        // the launch names points on the stop itself instead.
+        let telecentric = self.is_telecentric_object_space();
         let along = self.pupil_position_mm.filter(|d| d.is_finite()).unwrap_or(0.0);
-        let z_pupil = -along;
+        let z_pupil = if telecentric { self.stop_plane_z(&frame) } else { -along };
         // Never launch inside the system: a virtual pupil plane (behind the
         // first vertex) moves the launch plane out in front instead, and the
         // transverse offset is extrapolated along the ray.
@@ -231,7 +331,17 @@ impl<'a> Launcher<'a> {
             Conjugate::Infinite => z_pupil.min(-margin),
             Conjugate::Finite { distance_mm } => -distance_mm,
         };
-        Ok(LaunchGeometry { frame, radius, z_pupil, z_launch, margin })
+        Ok(LaunchGeometry { frame, radius, z_pupil, z_launch, margin, telecentric })
+    }
+
+    /// The z of the stop's vertex in the first surface's frame, in mm, or `0`
+    /// without a stop.
+    fn stop_plane_z(&self, frame: &taffeta_core::frame::Frame) -> f64 {
+        let vertex = self
+            .stop_index()
+            .and_then(|stop| self.system.surfaces().get(stop))
+            .map(|surface| surface.vertex());
+        vertex.map_or(0.0, |point| frame.to_local_point(point).z)
     }
 
     /// The ray for a field and pupil coordinate, best effort.
@@ -256,9 +366,15 @@ impl<'a> Launcher<'a> {
         let geometry = self.launch_geometry()?;
         let ray = self.paraxial_ray(field, pupil, &geometry)?;
         if self.mode == AimingMode::Paraxial {
-            return Ok(AimOutcome { ray, residual_mm: None, iterations: 0, converged: true });
+            return Ok(AimOutcome {
+                ray,
+                residual_mm: None,
+                iterations: 0,
+                converged: true,
+                path: AimPath::Paraxial,
+            });
         }
-        self.iterate(pupil, &geometry, ray)
+        self.iterate(field, pupil, &geometry, ray)
     }
 
     /// Launches and traces one ray.
@@ -294,6 +410,27 @@ impl<'a> Launcher<'a> {
                 })?;
                 let origin = Vec3::new(height.x, height.y, -distance_mm);
                 let target = offset + Vec3::new(0.0, 0.0, geometry.z_pupil);
+                if geometry.telecentric {
+                    // The pupil is at infinity, so the pupil plane above *is*
+                    // the stop: solve for the object-space direction whose
+                    // paraxial trace crosses it at the target. The chief ray
+                    // then leaves the object parallel to the axis, which is
+                    // what makes the launch telecentric rather than merely
+                    // aimed at the first surface plane.
+                    let stop = self.stop_index().ok_or(SeqError::NoStop)?;
+                    let (ux, uy) = self.paraxial.launch_slope_at(
+                        stop,
+                        (height.x, height.y),
+                        (target.x, target.y),
+                    )?;
+                    let global = geometry.frame.to_global_ray(&Ray::new(
+                        origin,
+                        Vec3::new(ux, uy, 1.0),
+                        self.wavelength_nm,
+                        1.0,
+                    )?)?;
+                    return Ok(global);
+                }
                 let delta = target - origin;
                 if delta.norm() < 1e-12 {
                     return Err(SeqError::Analysis(
@@ -317,11 +454,24 @@ impl<'a> Launcher<'a> {
         Ok(Some((record.local.x - target.0, record.local.y - target.1)))
     }
 
-    /// Damped Gauss-Newton on the two launch coordinates, aiming at the real
-    /// stop hit of the requested pupil point.
-    fn iterate(&self, pupil: Pupil, geometry: &LaunchGeometry, start: Ray) -> Result<AimOutcome> {
+    /// Aims at the real stop hit of the requested pupil point: the damped
+    /// Gauss-Newton from the paraxial launch, and the multi-start fallback
+    /// behind it.
+    fn iterate(
+        &self,
+        field: Field,
+        pupil: Pupil,
+        geometry: &LaunchGeometry,
+        start: Ray,
+    ) -> Result<AimOutcome> {
         let Some(stop) = self.stop_index() else {
-            return Ok(AimOutcome { ray: start, residual_mm: None, iterations: 0, converged: false });
+            return Ok(AimOutcome {
+                ray: start,
+                residual_mm: None,
+                iterations: 0,
+                converged: false,
+                path: AimPath::Newton,
+            });
         };
         let stop_radius = self.stop_radius()?;
         let target = (pupil.px * stop_radius, pupil.py * stop_radius);
@@ -329,13 +479,6 @@ impl<'a> Launcher<'a> {
 
         // The two parameters: the launch offset for an infinite object, the
         // direction's transverse components for a finite one.
-        let mut parameters = if finite {
-            let local = geometry.frame.to_local_direction(start.direction);
-            (local.x / local.z, local.y / local.z)
-        } else {
-            let local = geometry.frame.to_local_point(start.origin);
-            (local.x, local.y)
-        };
         let build = |parameters: (f64, f64)| -> Result<Ray> {
             let mut local = geometry.frame.to_local_ray(&start)?;
             if finite {
@@ -346,14 +489,163 @@ impl<'a> Launcher<'a> {
             }
             Ok(geometry.frame.to_global_ray(&local)?)
         };
+        let seed = launch_parameters(geometry, &start, finite);
+        let limit = geometry.margin.min(geometry.radius.max(1e-3));
 
-        let mut best = (parameters, start, f64::INFINITY);
+        let direct = self.newton(&build, seed, stop, target, limit, self.max_iterations)?;
+        let mut best = direct.into_outcome(AimPath::Newton);
+        if best.converged || !self.multi_start {
+            return Ok(best);
+        }
+        for (index, start_parameters) in self
+            .fallback_starts(field, geometry, seed, target, stop_radius)
+            .into_iter()
+            .enumerate()
+        {
+            let run = self.newton(&build, start_parameters, stop, target, limit, self.max_iterations)?;
+            let outcome = run.into_outcome(AimPath::MultiStart { index });
+            if outcome.converged {
+                return Ok(outcome);
+            }
+            if closer(&outcome, &best) {
+                best = outcome;
+            }
+        }
+        Ok(best)
+    }
+
+    /// The launches the multi-start fallback tries, in order.
+    ///
+    /// Each is a pair of the same parameters the Gauss-Newton works in, so the
+    /// fallback is the same solver from a different start. The list is built
+    /// from the two sizes a paraxial pupil can be wrong by:
+    ///
+    /// - a ladder along the field's own meridional direction, from half of the
+    ///   parameter's scale down to a part in `2^FALLBACK_STEPS`. A wide field's
+    ///   pupil aberration grows with the field's tangent, so the correction a
+    ///   start needs is a *fraction* of the field's parameter, and halving
+    ///   walks that fraction down until a start reaches the stop at all — which
+    ///   is what the Gauss-Newton needs to have anything to differentiate;
+    /// - the two coarser halvings sideways, so a start that is off in the
+    ///   sagittal direction is covered too;
+    /// - the straight line at the target, which ignores the surfaces
+    ///   altogether and is the better guess when a strongly curved front
+    ///   element puts the paraxial pupil plane far from the real one.
+    ///
+    /// The scale the ladder starts from is the field's own parameter, floored
+    /// by the pupil's, so an on-axis field still gets a pupil-sized ladder.
+    fn fallback_starts(
+        &self,
+        field: Field,
+        geometry: &LaunchGeometry,
+        seed: (f64, f64),
+        target: (f64, f64),
+        stop_radius: f64,
+    ) -> Vec<(f64, f64)> {
+        let (meridional, sagittal) = self.launch_axes(field);
+        let unit = self.parameter_scale(geometry, seed, stop_radius);
+        let mut starts = Vec::with_capacity(2 * FALLBACK_STEPS as usize + 5);
+        for halving in 1..=FALLBACK_STEPS {
+            let step = unit * 2f64.powi(-(halving as i32));
+            starts.push(offset_parameter(seed, meridional, step));
+            starts.push(offset_parameter(seed, meridional, -step));
+        }
+        for halving in [3, 5] {
+            let step = unit * 2f64.powi(-halving);
+            starts.push(offset_parameter(seed, sagittal, step));
+            starts.push(offset_parameter(seed, sagittal, -step));
+        }
+        if let Some(straight) = self.straight_line_start(field, geometry, target) {
+            starts.push(straight);
+        }
+        starts
+    }
+
+    /// The meridional and sagittal unit directions of a field in the launch
+    /// parameters.
+    ///
+    /// The launch parameters move with the transverse coordinates of the
+    /// object-space geometry, so the field's own transverse direction is the
+    /// meridional one: a field tilted in `y` moves the real pupil in `y`. An
+    /// on-axis field has no direction of its own, so it takes `x`.
+    fn launch_axes(&self, field: Field) -> ((f64, f64), (f64, f64)) {
+        let transverse = match self.system.conjugate() {
+            Conjugate::Finite { .. } => field.height_mm().map(|height| (height.x, height.y)),
+            Conjugate::Infinite => field.direction().map(|direction| (direction.x, direction.y)),
+        }
+        .unwrap_or((0.0, 0.0));
+        let magnitude = transverse.0.hypot(transverse.1);
+        let meridional =
+            if magnitude > 0.0 { (transverse.0 / magnitude, transverse.1 / magnitude) } else { (1.0, 0.0) };
+        (meridional, (-meridional.1, meridional.0))
+    }
+
+    /// The scale of one launch parameter, in its own units: the field's own
+    /// magnitude, floored by the pupil's.
+    ///
+    /// The pupil sizes it so that an on-axis field, whose parameter is nearly
+    /// zero, still gets a ladder wide enough to move the ray across the stop.
+    fn parameter_scale(
+        &self,
+        geometry: &LaunchGeometry,
+        seed: (f64, f64),
+        stop_radius: f64,
+    ) -> f64 {
+        let pupil = match self.system.conjugate() {
+            Conjugate::Infinite => geometry.radius,
+            Conjugate::Finite { distance_mm } => {
+                let plane = self.stop_plane_z(&geometry.frame);
+                let reach = (plane + distance_mm).abs().max(1e-12);
+                stop_radius / reach
+            }
+        };
+        seed.0.hypot(seed.1).max(pupil).max(1e-12)
+    }
+
+    /// The launch that would cross the target if no surface bent the ray: the
+    /// straight line from the object point, or from the launch plane along the
+    /// field's own direction, to the target point on the stop.
+    fn straight_line_start(
+        &self,
+        field: Field,
+        geometry: &LaunchGeometry,
+        target: (f64, f64),
+    ) -> Option<(f64, f64)> {
+        let z_stop = self.stop_plane_z(&geometry.frame);
+        match self.system.conjugate() {
+            Conjugate::Finite { distance_mm } => {
+                let height = field.height_mm()?;
+                let dz = z_stop + distance_mm;
+                (dz.abs() > 1e-12)
+                    .then(|| ((target.0 - height.x) / dz, (target.1 - height.y) / dz))
+            }
+            Conjugate::Infinite => {
+                let direction = field.direction()?;
+                let slope = (direction.x / direction.z, direction.y / direction.z);
+                let travel = z_stop - geometry.z_launch;
+                Some((target.0 - slope.0 * travel, target.1 - slope.1 * travel))
+            }
+        }
+    }
+
+    /// One damped Gauss-Newton run on the two launch coordinates, aiming at the
+    /// real stop hit of the requested pupil point.
+    fn newton(
+        &self,
+        build: &impl Fn((f64, f64)) -> Result<Ray>,
+        start: (f64, f64),
+        stop: usize,
+        target: (f64, f64),
+        limit: f64,
+        max_iterations: usize,
+    ) -> Result<NewtonRun> {
+        let mut parameters = start;
+        let mut best = (parameters, build(parameters)?, f64::INFINITY);
         let mut lambda = 1e-3_f64;
         let mut iterations = 0;
         let step = 1e-4_f64;
-        let limit = geometry.margin.min(geometry.radius.max(1e-3));
 
-        for _ in 0..self.max_iterations {
+        for _ in 0..max_iterations {
             iterations += 1;
             let ray = build(parameters)?;
             let Some(residual) = self.residual(&ray, stop, target)? else {
@@ -368,7 +660,7 @@ impl<'a> Launcher<'a> {
                 lambda = (lambda * 0.5).max(1e-9);
             }
             if error < self.tolerance_mm {
-                return Ok(AimOutcome {
+                return Ok(NewtonRun {
                     ray,
                     residual_mm: Some(error),
                     iterations,
@@ -411,12 +703,62 @@ impl<'a> Launcher<'a> {
         }
 
         let residual = self.residual(&best.1, stop, target)?;
-        Ok(AimOutcome {
+        Ok(NewtonRun {
             ray: best.1,
             residual_mm: residual.map(|r| r.0.hypot(r.1)),
             iterations,
             converged: best.2 < self.tolerance_mm,
         })
+    }
+}
+
+/// What one damped Gauss-Newton run found.
+#[derive(Debug, Clone, Copy)]
+struct NewtonRun {
+    ray: Ray,
+    residual_mm: Option<f64>,
+    iterations: usize,
+    converged: bool,
+}
+
+impl NewtonRun {
+    /// Labels the run with the path that started it.
+    fn into_outcome(self, path: AimPath) -> AimOutcome {
+        AimOutcome {
+            ray: self.ray,
+            residual_mm: self.residual_mm,
+            iterations: self.iterations,
+            converged: self.converged,
+            path,
+        }
+    }
+}
+
+/// The two launch parameters of a ray: the launch point's transverse offset in
+/// the first surface's frame for an infinite object, the object-space
+/// direction's transverse components for a finite one.
+fn launch_parameters(geometry: &LaunchGeometry, ray: &Ray, finite: bool) -> (f64, f64) {
+    if finite {
+        let local = geometry.frame.to_local_direction(ray.direction);
+        (local.x / local.z, local.y / local.z)
+    } else {
+        let local = geometry.frame.to_local_point(ray.origin);
+        (local.x, local.y)
+    }
+}
+
+/// Moves a pair of launch parameters `step` along `direction`.
+fn offset_parameter(seed: (f64, f64), direction: (f64, f64), step: f64) -> (f64, f64) {
+    (seed.0 + step * direction.0, seed.1 + step * direction.1)
+}
+
+/// Whether `candidate` is the better miss than `current`: a launch that reaches
+/// the stop beats one that does not, and a smaller residual beats a larger one.
+fn closer(candidate: &AimOutcome, current: &AimOutcome) -> bool {
+    match (candidate.residual_mm, current.residual_mm) {
+        (Some(candidate), Some(current)) => candidate < current,
+        (Some(_), None) => true,
+        _ => false,
     }
 }
 
@@ -428,4 +770,5 @@ struct LaunchGeometry {
     z_pupil: f64,
     z_launch: f64,
     margin: f64,
+    telecentric: bool,
 }

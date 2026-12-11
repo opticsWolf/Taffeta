@@ -37,6 +37,22 @@
 //!    clause 2. A diffraction order's efficiency is a power with no polarization
 //!    model behind it, and an ideal redirect has no interface to have phases at.
 //!
+//! # Once per hit, not once per branch
+//!
+//! The interaction that produced a branch had to evaluate the interface to have a
+//! weight at all, because the weight *is* the two channel powers averaged. What it
+//! computed rides on the [`Branch`] as an
+//! [`InterfaceAnswer`](crate::interaction::InterfaceAnswer) — the powers always, and
+//! the amplitudes too on a bare interface, where they came free with the powers.
+//! [`branch_amplitudes`] reads that first, so a two-branch hit evaluates the bare
+//! interface once instead of three times and asks a coating for its response once
+//! instead of twice.
+//!
+//! Only what the interaction already had is carried. A coating's *amplitudes* are
+//! not: asking for them in the interaction would make the scalar trace pay for a
+//! call only a polarization trace needs, so they are still asked for per branch
+//! (which is one call per branch, not two).
+//!
 //! There is one more way into clause 2, and it is a guard rather than a rule: an
 //! amplitudes answer that carries *no* power while the branch carries some — the
 //! Fresnel answer of a reflection between two media of equal index, which is how
@@ -82,7 +98,7 @@ use nalgebra::Matrix3;
 
 use crate::fresnel::{self, Index};
 use crate::frame::Frame;
-use crate::interaction::{Branch, BranchKind, Context, InteractionKind};
+use crate::interaction::{Branch, BranchKind, Context, InterfaceAnswer, InteractionKind};
 use crate::snell::Side;
 use crate::types::Vec3;
 
@@ -132,6 +148,19 @@ impl BranchAmplitudes {
     #[must_use]
     pub fn prt(&self, k_in: &Vec3, normal: &Vec3, k_out: &Vec3) -> Matrix3<Index> {
         JonesMatrix::from_amplitudes(self.s, self.p).prt_matrix(k_in, normal, k_out, self.side)
+    }
+
+    /// [`Self::prt`] from the axes the caller already holds: the hit's own
+    /// `(ŝ, p̂_in)` and the branch's outgoing `p̂`.
+    ///
+    /// A tracer computes both anyway — `p̂_out` is
+    /// [`p_out`](crate::polarization::p_out) of the branch and the carried
+    /// [`BeamFrame`](crate::polarization::BeamFrame) is transported by the same
+    /// pair — so the two basis rebuilds [`Self::prt`] would do are pure cost
+    /// there. Which is why this is the door both tracers use.
+    #[must_use]
+    pub fn prt_with(&self, pair_in: &(Vec3, Vec3), p_out: &Vec3) -> Matrix3<Index> {
+        JonesMatrix::from_amplitudes(self.s, self.p).prt_matrix_with(&pair_in.0, &pair_in.1, p_out)
     }
 
     /// Whether the branch has a polarization model behind it, i.e. whether the
@@ -205,6 +234,17 @@ fn is_interface_branch(branch: &Branch, interaction: InteractionKind) -> bool {
         )
 }
 
+/// The bare interface's `(s, p)` amplitudes, for a branch on `side`, and the
+/// powers behind them — from one [`fresnel::amplitudes_and_power`] evaluation.
+fn bare_channels(ctx: &Context<'_>, cos_i: f64, side: Side) -> ((Index, Index), fresnel::Power) {
+    let (amplitudes, power) = fresnel::amplitudes_and_power(ctx.n1, ctx.n2, cos_i);
+    let raw = match side {
+        Side::Reflect => (amplitudes.rs, amplitudes.rp),
+        Side::Transmit => (amplitudes.ts, amplitudes.tp),
+    };
+    (raw, power)
+}
+
 /// The field a branch applies, from the coating in `ctx` (or the bare interface),
 /// with the non-polarizing fallback the module documentation describes.
 ///
@@ -223,25 +263,43 @@ pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: Intera
     }
 
     let cos_i = ctx.cos_i();
-    let (source, amplitudes, power) = match ctx.coating {
-        Some(coating) => (
-            AmplitudeSource::Coating,
-            coating.amplitudes(cos_i, ctx.wavelength_nm, ctx.n1, ctx.n2, ctx.hit.front_face),
-            coating.response(cos_i, ctx.wavelength_nm, ctx.n1, ctx.n2, ctx.hit.front_face),
-        ),
-        None => (
-            AmplitudeSource::Fresnel,
-            Some(fresnel::amplitudes(ctx.n1, ctx.n2, cos_i)),
-            fresnel::power(ctx.n1.re, ctx.n2, cos_i),
-        ),
-    };
-    let Some(amplitudes) = amplitudes else {
-        // A coating with no amplitudes is a bare power split (clause 2).
-        return scalar;
-    };
-    let (raw, p_s, p_p) = match side {
-        Side::Reflect => ((amplitudes.rs, amplitudes.rp), power.rs, power.rp),
-        Side::Transmit => ((amplitudes.ts, amplitudes.tp), power.ts, power.tp),
+    // The interaction that made the branch has usually answered the interface
+    // already — it had to, to have a weight at all — so a carrier on the branch
+    // is the first door. What a carrier cannot hold is a coating's amplitudes,
+    // which are the coating's to answer; the powers come with it.
+    let (source, raw, p_s, p_p) = match ctx.coating {
+        Some(coating) => {
+            let Some(amplitudes) =
+                coating.amplitudes(cos_i, ctx.wavelength_nm, ctx.n1, ctx.n2, ctx.hit.front_face)
+            else {
+                // A coating with no amplitudes is a bare power split (clause 2).
+                return scalar;
+            };
+            let power = branch.interface.map_or_else(
+                || coating.response(cos_i, ctx.wavelength_nm, ctx.n1, ctx.n2, ctx.hit.front_face),
+                |carried| carried.power,
+            );
+            let (p_s, p_p) = match side {
+                Side::Reflect => (power.rs, power.rp),
+                Side::Transmit => (power.ts, power.tp),
+            };
+            let raw = match side {
+                Side::Reflect => (amplitudes.rs, amplitudes.rp),
+                Side::Transmit => (amplitudes.ts, amplitudes.tp),
+            };
+            (AmplitudeSource::Coating, raw, p_s, p_p)
+        }
+        None => {
+            let (raw, power) = match branch.interface {
+                Some(InterfaceAnswer { amplitudes: Some(raw), power }) => (raw, power),
+                _ => bare_channels(ctx, cos_i, side),
+            };
+            let (p_s, p_p) = match side {
+                Side::Reflect => (power.rs, power.rp),
+                Side::Transmit => (power.ts, power.tp),
+            };
+            (AmplitudeSource::Fresnel, raw, p_s, p_p)
+        }
     };
     // Clause 3's guard: an answer that carries no power where the branch does
     // is not this branch's physics. The reflection between two media of equal
@@ -329,6 +387,111 @@ mod tests {
     /// Air onto glass at 50°: the Fresnel powers of the two channels.
     fn fresnel_at_50() -> (f64, f64, crate::fresnel::Power) {
         (50.0_f64.to_radians(), 1.5, fresnel::power(1.0, re(1.5), 50.0_f64.to_radians().cos()))
+    }
+
+    /// A coating that counts the questions put to it, so a test can say how many
+    /// times a hit's interface was evaluated.
+    #[derive(Debug, Default)]
+    struct CountingCoating {
+        response_calls: core::sync::atomic::AtomicUsize,
+        amplitudes_calls: core::sync::atomic::AtomicUsize,
+    }
+
+    impl Coating for CountingCoating {
+        fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> fresnel::Power {
+            self.response_calls.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            fresnel::Power { rs: 0.04, rp: 0.02, ts: 0.96, tp: 0.98 }
+        }
+
+        fn amplitudes(
+            &self,
+            _cos_i: f64,
+            _wavelength_nm: f64,
+            _n1: Index,
+            _n2: Index,
+            _front: bool,
+        ) -> Option<fresnel::Amplitudes> {
+            self.amplitudes_calls.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            Some(fresnel::Amplitudes {
+                rs: Index::new(0.2, 0.0),
+                rp: phased(0.141_421_356_237_309_5, 0.4),
+                ts: Index::new(0.979_795_918_482_902_6, 0.0),
+                tp: phased(0.989_949_493_711_180_2, -0.2),
+                cos_t: Index::new(1.0, 0.0),
+            })
+        }
+    }
+
+    /// An amplitude `mag·e^{i·phase}`.
+    fn phased(mag: f64, phase: f64) -> Index {
+        Index::new(mag, 0.0) * Index::new(0.0, phase).exp()
+    }
+
+    #[test]
+    fn one_interface_evaluation_per_hit_answers_every_branch_of_it() {
+        // The refracting interaction needs the powers to have weights at all, and
+        // it carries them on both branches; the polarization trace therefore asks
+        // the coating for nothing but its amplitudes, once per branch. Before the
+        // carrier existed this hit cost three `response` calls and two
+        // `amplitudes` calls.
+        let counting = CountingCoating::default();
+        let direction = Vec3::new(0.3, 0.0, -1.0).normalize();
+        let h = hit_axis(direction);
+        let c = context(direction, &h, re(1.0), re(1.5), Some(&counting));
+        let out = branches(&Refractive { branching: true }, &c);
+        assert_eq!(out.len(), 2, "a branching refraction emits the reflection too");
+        assert_eq!(counting.response_calls.load(core::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(counting.amplitudes_calls.load(core::sync::atomic::Ordering::Relaxed), 0);
+        for branch in &out {
+            let a = branch_amplitudes(&c, branch, InteractionKind::Refract);
+            assert_eq!(a.source, AmplitudeSource::Coating);
+            // The weight came from the same response: its two channels average to
+            // the branch's own power.
+            let (want_s, want_p) = match a.side {
+                Side::Reflect => (0.04, 0.02),
+                Side::Transmit => (0.96, 0.98),
+            };
+            assert!((a.s.norm_sqr() - want_s).abs() < 1e-15, "s {} vs {want_s}", a.s.norm_sqr());
+            assert!((a.p.norm_sqr() - want_p).abs() < 1e-15, "p {} vs {want_p}", a.p.norm_sqr());
+        }
+        // The powers were not asked for a second time: only the amplitudes were,
+        // once per branch, and that is the coating's own answer to give.
+        assert_eq!(counting.response_calls.load(core::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(counting.amplitudes_calls.load(core::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_bare_interface_carries_the_split_it_computed() {
+        // With no coating the interaction evaluates the Fresnel answer to have
+        // weights at all, and every branch carries its side of it. Reading the
+        // carrier must give exactly what evaluating the interface again gives:
+        // same amplitudes, same powers, same `BranchAmplitudes` bit for bit.
+        for deg in [0.0_f64, 30.0, 50.0, 80.0] {
+            let theta = deg.to_radians();
+            let direction = Vec3::new(theta.sin(), 0.0, -theta.cos());
+            let h = hit_axis(direction);
+            let c = context(direction, &h, re(1.0), re(1.5), None);
+            let out = branches(&Refractive { branching: true }, &c);
+            assert_eq!(out.len(), 2);
+            let (amplitudes, power) = fresnel::amplitudes_and_power(c.n1, c.n2, c.cos_i());
+            for branch in &out {
+                let carried = branch.interface.unwrap_or_else(|| panic!("{deg}°: no carrier"));
+                assert_eq!(carried.power, power, "{deg}°");
+                let want = match branch_side(branch) {
+                    Side::Reflect => (Some((amplitudes.rs, amplitudes.rp)), (power.rs, power.rp)),
+                    Side::Transmit => (Some((amplitudes.ts, amplitudes.tp)), (power.ts, power.tp)),
+                };
+                assert_eq!(carried.amplitudes, want.0, "{deg}°: amplitudes");
+                assert_eq!(carried.channel_powers(branch_side(branch)), want.1, "{deg}°: powers");
+                // And the door that reads it agrees with the door that computes.
+                let mut stripped = *branch;
+                stripped.interface = None;
+                let computed = branch_amplitudes(&c, &stripped, InteractionKind::Refract);
+                let read = branch_amplitudes(&c, branch, InteractionKind::Refract);
+                assert_eq!(read, computed, "{deg}°: the carrier changed the answer");
+                assert_eq!(read.source, AmplitudeSource::Fresnel);
+            }
+        }
     }
 
     #[test]
@@ -450,11 +613,11 @@ mod tests {
         let direction = Vec3::new(0.9, 0.0, 0.435_89).normalize();
         let h = hit_axis(direction);
         let c = context(direction, &h, re(1.8), re(1.0), Some(&FresnelCoating));
-        let branch = Branch {
-            direction: Vec3::new(0.9, 0.0, -0.435_89).normalize(),
-            weight: 0.6,
-            kind: BranchKind::TotalInternalReflection,
-        };
+        let branch = Branch::new(
+            Vec3::new(0.9, 0.0, -0.435_89).normalize(),
+            0.6,
+            BranchKind::TotalInternalReflection,
+        );
         let a = branch_amplitudes(&c, &branch, InteractionKind::Diffract);
         assert_eq!(a.source, AmplitudeSource::Scalar);
         assert!((a.s.norm_sqr() - 0.6).abs() < 1e-12 && (a.p.norm_sqr() - 0.6).abs() < 1e-12);

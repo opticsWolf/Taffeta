@@ -9,9 +9,11 @@
 
 mod common;
 
-use taffeta_seq::aiming::{AimingMode, Launcher};
+use taffeta_seq::aiming::{AimPath, AimingMode, Launcher};
+use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::{Field, Pupil};
 use taffeta_seq::presets;
+use taffeta_seq::Conjugate;
 
 /// The Cooke triplet plus an image plane, so a trace reaches the end.
 fn cooke() -> taffeta_seq::ResolvedSystem {
@@ -147,5 +149,129 @@ fn aiming_a_finite_object_moves_the_direction_instead() {
         assert!(residual < 1e-9, "residual {residual:e} mm");
         // The ray starts at the object point, whatever the pupil.
         common::assert_close(outcome.ray.origin.y, 2.0, 1e-12, "the object height");
+    }
+}
+
+/// US 10,203,487 B2 Example 1, transcribed from Optiland's
+/// `tests/test_ray_aiming_finite_wide_angle.py`: a stereographic fisheye
+/// projection lens, `f = 1.726 mm`, `F/2.0`, half field 80°, with the object
+/// (a screen) 300 mm in front of the first surface.
+///
+/// The glasses are constant indices at the patent's `n_d`: this test is about
+/// where the rays go, and a dispersion model changes nothing about that. Aperture
+/// stops are left off every row but the stop itself, again as in the reference,
+/// so no clear aperture clips the bundle the aimer is chasing.
+///
+/// The patent gives field *angles*; ours are object heights, so a field of θ is
+/// the screen point `300·tan θ` off the axis. Both name the same object point.
+fn fisheye_projection_lens() -> taffeta_seq::SequentialSystem {
+    // Radius, thickness to the next surface, index after this one.
+    let rows: [(f64, f64, Option<f64>); 20] = [
+        (18.365, 1.000, Some(1.81600)),
+        (7.127, 2.687, None),
+        (12.942, 0.900, Some(1.81600)),
+        (6.256, 1.951, None),
+        (20.963, 0.800, Some(1.80610)),
+        (5.569, 2.103, None),
+        (-25.048, 0.900, Some(1.83481)),
+        (7.323, 3.500, Some(1.82115)),
+        (-7.101, 3.056, None),
+        (33.957, 1.544, Some(1.56883)),
+        (-6.554, 0.000, None),
+        (0.0, 0.812, None),
+        (-4.737, 0.700, Some(1.84666)),
+        (6.000, 2.147, Some(1.61800)),
+        (-5.448, 0.100, None),
+        (12.972, 2.800, Some(1.59201)),
+        (-4.762, 1.000, None),
+        (0.0, 1.800, Some(1.51633)),
+        (0.0, 3.000, None),
+        (0.0, 0.0, None),
+    ];
+    // Table 2: conic constant and the (r⁴, r⁶) terms of the even aspheres.
+    let aspheres = [
+        (8usize, -1.0434, 1.6161e-04, -1.0469e-05),
+        (15, -0.9870, -1.9356e-03, 0.0),
+        (16, 0.0, 4.4369e-04, 9.9655e-07),
+    ];
+    let mut builder =
+        SystemBuilder::new().with_conjugate(Conjugate::Finite { distance_mm: 300.0 });
+    for (index, (radius, thickness, index_after)) in rows.into_iter().enumerate() {
+        let mut row = Row::new(radius, thickness);
+        if let Some(index) = index_after {
+            row = row.index(index);
+        }
+        if let Some((_, conic, a4, a6)) = aspheres.iter().find(|(at, _, _, _)| *at == index) {
+            row = row.conic(*conic).even_asphere(vec![0.0, *a4, *a6]);
+        }
+        if index == FISHEYE_STOP {
+            row = row.semi_diameter(0.5);
+        }
+        builder = builder.row(row);
+    }
+    builder.with_stop(FISHEYE_STOP).build(&common::catalogue()).expect("the fisheye builds")
+}
+
+/// The stop row of [`fisheye_projection_lens`] (surface 12 of the patent, whose
+/// surface 0 is the object plane).
+const FISHEYE_STOP: usize = 11;
+
+/// The object height of an 80°-half-field fisheye launch: the screen point
+/// `300·tan θ`, with the object 300 mm in front.
+fn fisheye_field(degrees: f64) -> Field {
+    Field::height(0.0, 300.0 * degrees.to_radians().tan())
+}
+
+#[test]
+fn the_fisheye_aims_at_80_degrees_only_with_the_fallback() {
+    let resolved = fisheye_projection_lens().resolve().expect("the fisheye resolves");
+    let launcher = Launcher::new(&resolved, common::D_LINE)
+        .expect("the launcher builds")
+        .with_mode(AimingMode::RealIterative);
+
+    // The ordinary fields: the damped Gauss-Newton from the paraxial start, no
+    // fallback, and the iteration counts this crate has always recorded.
+    for (degrees, iterations) in [(0.0_f64, 1usize), (20.0, 4), (40.0, 5), (60.0, 9)] {
+        let outcome = launcher.aim(fisheye_field(degrees), Pupil::on_axis()).expect("the aim runs");
+        assert_eq!(outcome.path, AimPath::Newton, "{degrees}° must not need a fallback");
+        assert!(outcome.converged, "{degrees}° must converge");
+        assert_eq!(outcome.iterations, iterations, "{degrees}° iteration count");
+    }
+
+    // From about 60° the paraxial start is metres off — the launch misses the
+    // front element altogether — and the Gauss-Newton alone gives up.
+    for degrees in [70.0_f64, 80.0] {
+        let direct = launcher
+            .clone()
+            .with_multi_start(false)
+            .aim(fisheye_field(degrees), Pupil::on_axis())
+            .expect("the aim runs");
+        println!(
+            "{degrees}° without the fallback: converged {}, {} iterations, residual {:?}",
+            direct.converged, direct.iterations, direct.residual_mm
+        );
+        assert!(!direct.converged, "{degrees}° is supposed to defeat the plain Gauss-Newton");
+        assert_eq!(direct.residual_mm, None, "the seed misses the stop entirely at {degrees}°");
+
+        let aimed = launcher.aim(fisheye_field(degrees), Pupil::on_axis()).expect("the aim runs");
+        println!(
+            "{degrees}° with the fallback: converged {}, {:?}, {} iterations, residual {:?}",
+            aimed.converged,
+            aimed.path,
+            aimed.iterations,
+            aimed.residual_mm
+        );
+        assert!(aimed.converged, "{degrees}° must converge with the fallback");
+        assert!(aimed.used_fallback(), "{degrees}° has to report the fallback path");
+        let residual = aimed.residual_mm.expect("a converged aim has a residual");
+        assert!(residual <= 1e-9, "{degrees}° residual {residual:e} mm is above the tolerance");
+
+        // And the ray really does cross the stop where it was asked to: the
+        // residual is measured at the stop, so this is the same statement made
+        // through the public trace.
+        let hit = stop_hit(&resolved, &aimed.ray, FISHEYE_STOP).expect("the ray reaches the stop");
+        let miss = hit.0.hypot(hit.1);
+        assert!(miss <= 1e-9, "{degrees}° lands {miss:e} mm from the stop centre");
+        common::assert_close(miss, residual, 1e-12, "the stop hit matches the residual");
     }
 }

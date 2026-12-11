@@ -27,7 +27,7 @@
 use std::sync::Arc;
 
 use crate::coating::Coating;
-use crate::fresnel::Index;
+use crate::fresnel::{self, Index};
 use crate::phase::PhaseProfile;
 use crate::snell::{self, Bend, Side};
 use crate::types::{Hit, Vec3};
@@ -65,15 +65,43 @@ impl Context<'_> {
         })
     }
 
+    /// The interface's channel powers: the coating's response when there is one,
+    /// otherwise the bare interface's Fresnel split.
+    ///
+    /// These are the powers an interaction's branch weights are averages of, so
+    /// every refracting or reflecting hit asks for them whether or not a
+    /// polarization trace will.
+    #[must_use]
+    pub fn interface_power(&self) -> fresnel::Power {
+        self.coating.map_or_else(
+            || fresnel::power(self.n1.re, self.n2, self.cos_i()),
+            |c| c.response(self.cos_i(), self.wavelength_nm, self.n1, self.n2, self.hit.front_face),
+        )
+    }
+
     /// Unpolarized (R, T) of the interface: the coating's when there is one,
     /// otherwise the bare interface's Fresnel split. An uncoated glass face
     /// still reflects, so a refracting interaction never treats it as lossless.
     #[must_use]
     pub fn interface_split(&self) -> (f64, f64) {
-        self.coating_split().unwrap_or_else(|| {
-            let p = crate::fresnel::power(self.n1.re, self.n2, self.cos_i());
-            (p.r(), p.t())
-        })
+        let p = self.interface_power();
+        (p.r(), p.t())
+    }
+
+    /// The bare interface's amplitudes **and** powers, from one
+    /// [`fresnel::amplitudes`] evaluation, or `None` on a coated surface — a
+    /// coating's amplitudes are the coating's to answer.
+    ///
+    /// This is the split a refracting interaction has to compute whatever
+    /// happens next: its branch weights are these powers averaged, so the
+    /// amplitudes behind them come free. Carrying them on the
+    /// [`Branch`] is what lets a polarization trace apply the hit without
+    /// asking the interface again for each of its branches.
+    #[must_use]
+    pub fn bare_interface(&self) -> Option<(fresnel::Amplitudes, fresnel::Power)> {
+        self.coating
+            .is_none()
+            .then(|| fresnel::amplitudes_and_power(self.n1, self.n2, self.cos_i()))
     }
 }
 
@@ -109,6 +137,59 @@ impl BranchKind {
     }
 }
 
+/// What the interaction that produced a [`Branch`] already knows about its
+/// interface: the power each channel carries, and, on a bare interface, the
+/// amplitude each applies.
+///
+/// A refracting or reflecting interaction has to evaluate the interface to have
+/// a branch weight at all, because its weights *are* those two powers averaged.
+/// Carrying that much lets
+/// [`branch_amplitudes`](crate::polarization::branch_amplitudes) answer from it:
+/// one interface evaluation per hit instead of one per branch, which is where a
+/// polarization trace's Fresnel work went three times over.
+///
+/// Only what the interaction had to compute is carried. A coating's response is
+/// carried (the interaction asked for it); the coating's amplitudes are not
+/// (asking would make the *scalar* trace pay for a call only the polarized one
+/// needs), so a `None` [`Self::amplitudes`] leaves those to the coating.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InterfaceAnswer {
+    /// This branch's two amplitudes — `(r_s, r_p)` on a reflected branch,
+    /// `(t_s, t_p)` on a transmitted one — when the door that answered gave them.
+    pub amplitudes: Option<(Index, Index)>,
+    /// The interface's two channel powers.
+    pub power: fresnel::Power,
+}
+
+impl InterfaceAnswer {
+    /// The bare interface's answer for one branch, from the amplitudes and
+    /// powers [`Context::bare_interface`] gives.
+    #[must_use]
+    pub fn bare(amplitudes: &fresnel::Amplitudes, power: fresnel::Power, side: Side) -> Self {
+        let pair = match side {
+            Side::Reflect => (amplitudes.rs, amplitudes.rp),
+            Side::Transmit => (amplitudes.ts, amplitudes.tp),
+        };
+        Self { amplitudes: Some(pair), power }
+    }
+
+    /// A coating's answer: the response it gave, and no amplitudes — those are
+    /// the coating's to answer if they are wanted.
+    #[must_use]
+    pub fn coating(power: fresnel::Power) -> Self {
+        Self { amplitudes: None, power }
+    }
+
+    /// The power each channel carries on `side`: `(s, p)`.
+    #[must_use]
+    pub fn channel_powers(&self, side: Side) -> (f64, f64) {
+        match side {
+            Side::Reflect => (self.power.rs, self.power.rp),
+            Side::Transmit => (self.power.ts, self.power.tp),
+        }
+    }
+}
+
 /// One outgoing ray of an interaction, in the local frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Branch {
@@ -118,6 +199,18 @@ pub struct Branch {
     pub weight: f64,
     /// How it was produced.
     pub kind: BranchKind,
+    /// What the interaction already knows about this branch's interface, when it
+    /// had to evaluate it to make the weight; see [`InterfaceAnswer`].
+    pub interface: Option<InterfaceAnswer>,
+}
+
+impl Branch {
+    /// A branch with no interface behind it: a thin lens, a pass-through, an
+    /// ideal mirror, a diffraction order.
+    #[must_use]
+    pub fn new(direction: Vec3, weight: f64, kind: BranchKind) -> Self {
+        Self { direction, weight, kind, interface: None }
+    }
 }
 
 /// What an [`Interaction`] does with a ray.
@@ -253,12 +346,37 @@ impl Interaction for Refractive {
                 direction: snell::reflect(&d, &n),
                 weight: 1.0,
                 kind: BranchKind::TotalInternalReflection,
+                interface: None,
             }),
             Some(t_dir) => {
-                let (r, t) = ctx.interface_split();
-                out.push(Branch { direction: t_dir, weight: t, kind: BranchKind::Refracted });
+                // One interface evaluation for the whole hit: its powers are the
+                // branch weights, and what else the door gave — a bare
+                // interface's amplitudes — rides along on the branches, so a
+                // polarization trace reads the answer instead of asking for it
+                // once per branch.
+                let bare = ctx.bare_interface();
+                let power = match &bare {
+                    Some((_, power)) => *power,
+                    None => ctx.interface_power(),
+                };
+                let (r, t) = (power.r(), power.t());
+                let answer = |side: Side| match &bare {
+                    Some((amplitudes, power)) => InterfaceAnswer::bare(amplitudes, *power, side),
+                    None => InterfaceAnswer::coating(power),
+                };
+                out.push(Branch {
+                    direction: t_dir,
+                    weight: t,
+                    kind: BranchKind::Refracted,
+                    interface: Some(answer(Side::Transmit)),
+                });
                 if self.branching && r > 0.0 {
-                    out.push(Branch { direction: snell::reflect(&d, &n), weight: r, kind: BranchKind::Reflected });
+                    out.push(Branch {
+                        direction: snell::reflect(&d, &n),
+                        weight: r,
+                        kind: BranchKind::Reflected,
+                        interface: Some(answer(Side::Reflect)),
+                    });
                 }
             }
         }
@@ -285,14 +403,28 @@ impl Interaction for Reflective {
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         let d = ctx.direction;
         let n = ctx.hit.normal;
-        let split = ctx.coating_split();
+        // A mirror without a coating is ideal, so there is no interface to
+        // evaluate; with one, the response it gives is both the weights here and
+        // what a polarization trace would ask for, so it is asked for once.
+        let answer = ctx.coating.map(|_| InterfaceAnswer::coating(ctx.interface_power()));
+        let split = answer.map(|a| (a.power.r(), a.power.t()));
         let r = split.map_or(1.0, |(r, _)| r);
-        out.push(Branch { direction: snell::reflect(&d, &n), weight: r, kind: BranchKind::Reflected });
+        out.push(Branch {
+            direction: snell::reflect(&d, &n),
+            weight: r,
+            kind: BranchKind::Reflected,
+            interface: answer,
+        });
         if let (true, Some((_, t))) = (self.branching, split)
             && t > 0.0
             && let Some(t_dir) = snell::refract(&d, &n, ctx.n1.re, ctx.n2.re)
         {
-            out.push(Branch { direction: t_dir, weight: t, kind: BranchKind::Refracted });
+            out.push(Branch {
+                direction: t_dir,
+                weight: t,
+                kind: BranchKind::Refracted,
+                interface: answer,
+            });
         }
     }
 
@@ -390,18 +522,15 @@ impl Diffractive {
             snell::diffract(&ctx.direction, &ctx.hit.normal, ctx.n1.re, n_out, ctx.wavelength_nm, &grad, side)
         };
         if let Some(direction) = towards(n_out, side) {
-            return Some(Branch { direction, weight, kind: BranchKind::Diffracted { order, side } });
+            return Some(Branch::new(direction, weight, BranchKind::Diffracted { order, side }));
         }
         if side == Side::Reflect {
             return None;
         }
         // Evanescent in the far medium but not in the incident one: the order
         // rides the interface and reflects by total internal reflection.
-        towards(ctx.n1.re, Side::Reflect).map(|direction| Branch {
-            direction,
-            weight,
-            kind: BranchKind::TotalInternalReflection,
-        })
+        towards(ctx.n1.re, Side::Reflect)
+            .map(|direction| Branch::new(direction, weight, BranchKind::TotalInternalReflection))
     }
 
     /// The guided term of [`Diffractive::guided_order0`]: order 0 has no phase
@@ -409,9 +538,9 @@ impl Diffractive {
     /// reflection forbids it.
     fn guided_branch(&self, ctx: &Context<'_>, weight: f64) -> Branch {
         match snell::refract_or_reflect(&ctx.direction, &ctx.hit.normal, ctx.n1.re, ctx.n2.re) {
-            Bend::Refracted(direction) => Branch { direction, weight, kind: BranchKind::Refracted },
+            Bend::Refracted(direction) => Branch::new(direction, weight, BranchKind::Refracted),
             Bend::Reflected(direction) => {
-                Branch { direction, weight, kind: BranchKind::TotalInternalReflection }
+                Branch::new(direction, weight, BranchKind::TotalInternalReflection)
             }
         }
     }
@@ -503,7 +632,7 @@ impl Interaction for ThinLens {
         let p = ctx.hit.point;
         let ux = d.x / d.z.abs() - p.x / self.focal_length_mm;
         let uy = d.y / d.z.abs() - p.y / self.focal_length_mm;
-        out.push(Branch { direction: Vec3::new(ux, uy, s).normalize(), weight: 1.0, kind: BranchKind::Transmitted });
+        out.push(Branch::new(Vec3::new(ux, uy, s).normalize(), 1.0, BranchKind::Transmitted));
     }
 
     fn paraxial_power(&self, _curvature: f64, _n1: f64, _n2: f64, _wavelength_nm: f64) -> f64 {
@@ -521,7 +650,7 @@ pub struct PassThrough;
 
 impl Interaction for PassThrough {
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
-        out.push(Branch { direction: ctx.direction, weight: 1.0, kind: BranchKind::Transmitted });
+        out.push(Branch::new(ctx.direction, 1.0, BranchKind::Transmitted));
     }
 
     fn paraxial_power(&self, _curvature: f64, _n1: f64, _n2: f64, _wavelength_nm: f64) -> f64 {

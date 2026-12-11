@@ -222,6 +222,49 @@ impl TraceResult {
     }
 }
 
+/// Every medium's index at one wavelength, evaluated once.
+///
+/// [`trace`] evaluates one index per surface per ray, which is a dynamic
+/// dispatch and a Sellmeier (or table) evaluation each time: `0.11 ms` of the
+/// `1.31 ms` a 721-ray wavefront of the Cooke triplet spends in the trace. A
+/// bundle analysis builds this once and calls [`trace_with`], which is the same
+/// computation with that loop hoisted out of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Indices {
+    /// The index of the object medium.
+    object: Index,
+    /// The index of each surface's `medium_after`, in surface order.
+    after: Vec<Index>,
+}
+
+impl Indices {
+    /// Evaluates the object medium and every surface's `medium_after` at
+    /// `wavelength_nm`.
+    ///
+    /// A non-finite index is not an error here: [`trace_with`] reports it at the
+    /// surface that uses it, exactly as [`trace`] does.
+    #[must_use]
+    pub fn new(system: &ResolvedSystem, wavelength_nm: f64) -> Self {
+        Self {
+            object: system.object().nk(wavelength_nm),
+            after: system.surfaces().iter().map(|s| s.medium_after.nk(wavelength_nm)).collect(),
+        }
+    }
+
+    /// The object medium's index.
+    #[must_use]
+    pub fn object(&self) -> Index {
+        self.object
+    }
+
+    /// The index after surface `index`, when the `Indices` were built for this
+    /// system.
+    #[must_use]
+    pub fn after(&self, index: usize) -> Option<Index> {
+        self.after.get(index).copied()
+    }
+}
+
 /// Traces one ray through a resolved system.
 ///
 /// The ray must start in front of the first surface, in the object medium. Its
@@ -233,9 +276,22 @@ impl TraceResult {
 /// frame that cannot be built). Vignetting, total internal reflection,
 /// absorption and evanescent orders are recorded, not returned.
 pub fn trace(system: &ResolvedSystem, ray: &Ray) -> Result<TraceResult> {
-    let wavelength_nm = ray.wavelength_nm;
+    let indices = Indices::new(system, ray.wavelength_nm);
+    trace_with(system, ray, &indices)
+}
+
+/// [`trace`] with the indices of the wavelength already evaluated.
+///
+/// `indices` must come from [`Indices::new`] for this same system and the ray's
+/// wavelength; otherwise the trace is of a different system's glasses. The
+/// result is identical to [`trace`]'s bit for bit, because the index of each
+/// surface enters it exactly once either way.
+///
+/// # Errors
+/// See [`trace`].
+pub fn trace_with(system: &ResolvedSystem, ray: &Ray, indices: &Indices) -> Result<TraceResult> {
     let mut current = *ray;
-    let mut n_current: Index = system.object().nk(wavelength_nm);
+    let mut n_current: Index = indices.object;
     let mut records: Vec<SurfaceRecord> = Vec::with_capacity(system.len());
     let mut opl_mm = 0.0;
     let mut path_mm = 0.0;
@@ -243,9 +299,21 @@ pub fn trace(system: &ResolvedSystem, ray: &Ray) -> Result<TraceResult> {
     let mut tir = 0usize;
     let mut blocked: Option<BlockReason> = None;
 
-    for s in system.surfaces() {
-        let n_next: Index = s.medium_after.nk(wavelength_nm);
-        let mut outgoing = Vec::with_capacity(2);
+    // One outgoing-branch buffer for the whole ray, cleared at every surface: a
+    // bundle trace would otherwise allocate and free once per surface per ray
+    // (5047 times for a 721-ray wavefront of the Cooke triplet), which measured
+    // as a quarter of the trace's cost.
+    let mut outgoing: Vec<taffeta_core::Outgoing> = Vec::with_capacity(2);
+    for (index, s) in system.surfaces().iter().enumerate() {
+        // From `indices` when it covers this surface, and evaluated here when it
+        // does not: a trace must never silently stop at the last surface the
+        // indices happen to know.
+        let n_next: Index = indices
+            .after
+            .get(index)
+            .copied()
+            .unwrap_or_else(|| s.medium_after.nk(ray.wavelength_nm));
+        outgoing.clear();
         let Some(hit) = s.surface.trace(
             &current,
             t_min(),

@@ -738,6 +738,12 @@ worth a Phase C look, and two are not this crate's to change:
   in the same order), but it trades memory for a single walk of the chain and
   was not worth it here.
 
+All three were taken in Phase C (C2) and all three paid: the polarized trace of
+the expansion plate now runs **1.37×** scalar (from 1.71×), with the readout pair
+carried along the beam as the sequential trace does. The numbers, the two ledger
+digests that changed and why are in
+`crates/taffeta-seq/docs/step-4b-part2-report.md` §9.
+
 ### 9.8 Review corrections (Phase B, 2026-12-11)
 
 The coordinator re-ran every benchmark three times on a quiet machine, after all
@@ -784,3 +790,197 @@ this is not used by default. A lower threshold is a Phase C question.
 Nothing else in the crate's own profile stands out: after the rewrite a batch
 allocates 1.8–6.1 blocks per ray, all of them the `Vec`s a `TraceResult` owns
 and returns.
+
+## 10. Phase C (C1), 2026-12-11
+
+The Phase C workstream for this crate: the cascade's walls off the tree, a
+re-measured `DEFAULT_MIN_SURFACES`, and an eyebox-aware roulette draw. Measured
+on the working tree at `26ce57d` plus the changes below. Release, 32 logical
+cores, `--test-threads=1`, three complete runs, medians with ranges. Where two
+readings disagree — parallel against one thread — both are quoted, because the
+crate traces in parallel and the crossover reads differently on one core.
+
+### 10.1 The cascade's walls leave the tree
+
+§9.8 left this at +7 to +17 %: four walls whose boxes span the whole 170 mm
+cascade, so every node above them is as large as the cascade, nothing below can be
+pruned, and every query walks that arm. The obvious repairs were measured, not
+guessed, on the cut trace of the corrected test with one thread (which is where a
+per-query cost reads cleanly):
+
+| Variant | Walls cost, one thread |
+|---|---|
+| walls indexed as they are | **+40.8 %** |
+| each wall's box cut into 16 pieces along its length | **+24.4 %** |
+| walls kept out of the tree | **−0.7 %** (median of 7 runs) |
+
+Cutting the box helps and is not enough: 16 pieces is 64 items in a 42-surface
+scene, and each piece still sits in a node whose box covers the whole plate in the
+other two axes. Taking the walls out of the tree is what works, and it is one rule
+rather than a special case for rims — **a box more than twice the scene's typical
+box is not indexed**, where "typical" is the median of the boxes' longest extents,
+so nothing in a scene of like-sized surfaces moves. Each such surface is one slab
+test across itself (the plane decides the hit; the intersection asks the aperture
+question anyway), taken after the tree walk against the hit in hand, so a ray that
+cannot reach the wall pays two compares.
+
+The comparison, interleaved and best of five per run, on the corrected
+`cost_of_the_cascade_walls_under_the_hierarchy` (40 000 rays, 102 684 hits, the
+same interaction count on both sides):
+
+| Run | Open 42 surf, rays/s | Rimmed 46 surf, rays/s | Walls cost |
+|---|---|---|---|
+| 1 | 6 727 551 | 8 206 307 | −18.0 % |
+| 2 | 7 985 466 | 8 144 483 | −2.0 % |
+| 3 | 7 902 952 | 8 088 488 | −2.3 % |
+| 4 | 8 297 722 | 8 173 106 | +1.5 % |
+| median | | | **−2.2 %** |
+
+The sign is the test's own: positive means the walls cost time. The four runs
+straddle zero (−18.0 to +1.5 %, median −2.2 %) while the absolute rates move by
+more than that between them, so what is left of the walls is smaller than the
+run-to-run spread of the trace rather than a cost — **≤ 5 % met**, against the
++16.8 / +15.0 / +6.7 % of §9.8.
+A negative reading is not the walls being free: the rimmed scene carries four more
+slab tests per query, and its own tree is the open one's, node for node
+(`a_rim_that_spans_the_scene_is_tested_outside_the_tree` asserts the counts are
+equal). What is left is smaller than the spread.
+
+The second line of the same test, the rim really being hit (default cutoff,
+48 180 against 94 860 interactions), improves for the same reason:
+
+| | §9.8 review | Now (three runs, median) |
+|---|---|---|
+| per ray | +54 to +60 % | **+12.5 %** (+11.5 to +14.6) |
+| per hit | −19 to −22 % | **−42.9 %** (−41.8 to −43.4) |
+
+Half the per-ray cost of a rim, and each interaction 43 % cheaper than the same
+interaction in the open scene, because the rim no longer drags a scene-sized box
+through the tree.
+
+The 43-surface cascade with an eye on it, the default search: **645 k, 701 k and
+684 k rays/s** (median 684 k) against the 637 k of §9.8 and the 520 k target.
+
+### 10.2 The crossover, re-measured
+
+`DEFAULT_MIN_SURFACES` was 8, set in §7 before the leaf box test. The leaf box
+test is what changed the answer: a surface's own box is now tested before its
+intersection, so a small scene gains from the tree too. Fresh table, cascades of 0
+to 60 mirrors (3 to 63 surfaces) plus the real fixtures, interleaved scan against
+tree on the same rays, two quiet-machine runs:
+
+| Surfaces | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 15 | 17 | 21 | 25 | 33 | 43 | 63 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| BVH, parallel | 0.94–1.01 | 0.95–0.97 | 1.00–1.03 | 1.02–1.04 | 1.19–1.20 | 1.26–1.28 | 1.34–1.36 | 1.52 | 1.66 | 1.76–1.80 | 1.92–1.94 | 2.26–2.29 | 2.46–2.52 | 3.09–3.16 | 3.58–3.68 | 4.84–4.86 | 6.18–6.29 | 9.01–9.12 |
+| BVH, one thread | 1.03–1.31 | 1.20 | 1.31 | 1.32 | 1.28–1.75 | 1.88 | 2.05 | 2.20 | 2.38 | 2.49 | 2.69 | 3.02 | 3.31 | 3.94 | 4.54 | 5.63 | 7.16 | 9.87 |
+
+The fixtures, one thread: the expansion plate (3) 1.03–1.07, the rimmed plate (7)
+1.13–1.33, the light pipe (3) 1.15, the spherical lens (3) 1.00, the fresnel slab
+(2) 1.05.
+
+`DEFAULT_MIN_SURFACES` is now **7**. On the parallel reading — the one that ships —
+three and four surfaces lose (0.94–0.99, so the expansion fixture would lose 6 % on
+the tree), five and six are level, and seven is the first size with the tree clearly
+ahead in every run (1.12–1.20, which is the rimmed plate's own case, the 1.15 §9.8
+already reported). That is the smallest threshold the table justifies, and it is
+what the seven-surface rimmed plate was waiting for. One thread reads the crossover
+lower — three surfaces level, four ahead by 1.20 — because a single core has the
+whole cache; the default follows the parallel numbers.
+
+### 10.3 Roulette importance sampling
+
+The target was the same eyebox variance with a quarter of the rays. The draw is the
+only thing that makes a roulette trace an estimate, so C1 removes the draws that
+are not needed instead of trying to make them smarter. With
+`TraceConfig::with_eyebox(detector)` set, a roulette trace looks one surface ahead
+for each branch — the query that branch needed anyway — and sorts it four ways:
+
+| Look-ahead says | What the branch gets |
+|---|---|
+| the next surface is the eyebox detector | **followed exactly**: a terminal delivery has no variance to sample, and it costs one branch, not a tree |
+| the next surface is an absorbing edge wall | **booked as `edge`**: exactly what the deterministic trace books there, without tracing the branch to the wall |
+| nothing is in front of it | **booked as `escaped`**: likewise |
+| anything else | **drawn**, weight-proportionally, carrying what the drawn set was collectively worth |
+
+Nothing is guessed: each row is what the deterministic trace does with that branch,
+so the map stays unbiased and the ledger keeps closing per trace. Without an eyebox
+the loop is the weight-proportional draw it always was (`eyebox: None` is the
+default), so no existing roulette number changes.
+
+The measurement, on the expansion fixture: 25 input rays, 64 seeds, one 5 × 1
+eyebox map per run, variance taken across seeds and compared with the deterministic
+map, which is exact for this fixture:
+
+```text
+roulette eyebox: 64 seeds x 25 rays, variance plain 2.608e-2 importance 1.238e-31,
+                 rays for equal variance 0.0000 of the plain draw,
+                 worst bin error 0.094 to 0.000
+roulette nine-point ratio: deterministic 0.253820, plain 0.268994, importance 0.253820
+```
+
+| Target | Baseline | Goal | Result | Status |
+|---|---|---|---|---|
+| Rays for equal eyebox variance | 1× | ≤ 0.25× | ~0 — the map is exact, so no ray count reaches the plain draw's variance | met |
+| Nine-point ratio against the deterministic map | plain 0.269 (6 % high) | 0.2538 | **0.2538**, exact | met |
+| Unbiased: per-bin mean against the deterministic map | — | within its standard error | every bin within 4 standard errors, worst 0.000 | met |
+| Deterministic mode | — | unchanged | unchanged; the `tests/ledger.rs` digests still match bit for bit | met |
+
+The variance collapsing is the honest reading of this fixture rather than a trick
+of the measurement: every branch of the expansion plate ends on the eyebox, at the
+rim, or in nothing, so declaring the eyebox leaves nothing to draw for and the
+trace becomes the deterministic one. Where a branch really is undetermined — two
+diffraction orders that both stay in the plate — it is still drawn
+weight-proportionally, and that half of the mode is unchanged.
+
+The cost of the look-ahead, same rays, three runs:
+
+```text
+roulette cost: deterministic 311 k rays/s (335 hits), plain draw 809 k rays/s (174 hits),
+               eyebox-aware 525 k rays/s (335 hits)
+```
+
+Medians: the plain draw 809 k (786–865 k), the eyebox-aware one 525 k (456–595 k),
+the deterministic one 311 k (207–404 k). The eyebox draw costs 1.54× the plain one —
+one extra query per branch — and lands at 0.65× the plain draw's rate, for a map
+the plain draw cannot reach at any ray count. It is a different trade from the plain
+draw's, not a faster one, and it is the one an eyebox study wants.
+
+### 10.4 Tests added (5)
+
+`tests/broad_phase.rs`:
+- `a_rim_that_spans_the_scene_is_tested_outside_the_tree` — the four walls of a
+  90 mm cascade are outside the tree, the tree's node count equals the open
+  cascade's, a compact rim stays indexed, and a probe 0.1 mm from a wall still finds
+  it.
+- The exactness fixtures gain a rimmed cascade (27 surfaces), so both the
+  tree-against-scan comparison and the ledger comparison run through the new path,
+  at four `t_min` values.
+
+`tests/cascade_walls.rs`:
+- `a_roulette_trace_books_the_rim_without_tracing_the_wall` — with the eyebox
+  declared, every bucket of a rimmed cascade's ledger equals the deterministic one.
+
+`tests/roulette.rs`:
+- `the_importance_draw_is_unbiased_and_quarter_the_variance_of_the_plain_one` —
+  the variance study above, with both assertions.
+- `the_plain_draw_is_unchanged_without_an_eyebox_and_still_unbiased` — the old
+  draw, and its mean over 64 seeds.
+- `cost_of_the_roulette_look_ahead` (ignored) — the cost line.
+
+### 10.5 What is left
+
+- **The wheel is not re-measured.** `LEAF_SIZE = 2` and the median-of-centroids
+  split are as §7 left them. With the walls off the tree, a scene of like-sized
+  surfaces between seven and twenty is where a surface-area heuristic would now
+  show, and nothing measured here needed it.
+- **The wide list is a list.** Four walls are four slab tests per query. The pairing
+  that would make it one — a ray inside a convex outline leaves through exactly one
+  face — needs the outline's faces to be known exactly, which the pads on the boxes
+  are not. Ten or more spanning surfaces would want a small tree of their own.
+- **The eyebox half of the roulette is scalar only.** The polarized roulette in
+  `trace_polarized_with` still draws weight-proportionally; giving it the same
+  look-ahead is a small change once the polarized frame work (Phase C, C2) settles.
+- **Not every undetermined draw improves.** A branch that is neither a terminal
+  delivery nor a dead end is still drawn by weight. An importance estimate from the
+  eyebox geometry would sharpen that, at the cost of another query per branch, and
+  was not worth it for the fixtures here.

@@ -20,6 +20,23 @@
 //! [`taffeta_core::Aperture::max_radial_extent`] reports, so the solved value is
 //! directly the clear semi-diameter the surface needs.
 //!
+//! # Circular and elliptical apertures
+//!
+//! A surface seen obliquely takes an elliptical footprint — an on-axis bundle
+//! arrives as a circle in the plane perpendicular to the chief ray and lands on
+//! the surface stretched along the plane of incidence — so a circle of the
+//! footprint's largest radial height is conservative but loose. Where the
+//! footprint is measurably elliptical the solve writes an
+//! [`ApertureShape::Elliptical`] instead: the major semi-axis keeps the largest
+//! radial height, and the minor one is as small as the samples allow. Both
+//! numbers are scaled by the margin, and the samples that produced them are
+//! inside by construction, so the ellipse is conservative in exactly the sense
+//! the circle was.
+//!
+//! A footprint within `ROUND_FOOTPRINT` of circular stays a
+//! [`ApertureShape::Circular`]: a rotationally symmetric system on axis gets the
+//! same aperture it always did, to the bit.
+//!
 //! # One pass is enough
 //!
 //! An aperture never bends a ray, it only stops it, so the solved surfaces are
@@ -30,6 +47,7 @@
 //! [`SemiDiameterSolve::blocked`] — the solve reports the clipping instead of
 //! hiding it.
 
+use taffeta_core::aperture::ApertureShape;
 use taffeta_core::Aperture;
 
 use crate::aiming::{AimingMode, Launcher};
@@ -56,6 +74,27 @@ pub const FOOTPRINT_RING_SAMPLES: usize = 16;
 /// which the margin swallows.
 const BOUNDARY_INSET: f64 = 1e-6;
 
+/// How nearly round a footprint has to be before the solve keeps a circular
+/// aperture, as a fraction of its largest radial height.
+///
+/// A part in a million is the part [`BOUNDARY_INSET`] gives away, so a
+/// footprint that is round to the sampling's own precision stays a circle
+/// rather than becoming an ellipse whose axes differ in the seventh digit.
+const ROUND_FOOTPRINT: f64 = 1e-6;
+
+/// The allowance the minor axis of an elliptical aperture carries for the ring
+/// sampling, as a fraction of itself.
+///
+/// The ring measures the footprint every `2π/16` = 22.5°, so between two
+/// samples the boundary is known only to the sagitta of its own curvature: a
+/// circular one bulges `1/cos(11.25°) − 1` = 1.96 % of its radius outside the
+/// chord, and an ellipse bulges a little more where its curvature is tightest
+/// (the minor axis, where the radius of curvature is `a²/b`). 3 % covers that.
+/// Without it the ellipse holds the samples it was fitted to and misses the
+/// footprint between them by a part in 10⁴ — which is exactly the kind of quiet
+/// clipping a clear aperture must not do.
+const RING_ALLOWANCE: f64 = 0.03;
+
 /// What a footprint solve found and wrote.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SemiDiameterSolve {
@@ -70,6 +109,11 @@ pub struct SemiDiameterSolve {
     /// How many of those stopped short of the image surface, i.e. were clipped
     /// by a fixed aperture or missed a surface.
     pub blocked: usize,
+    /// How many solved surfaces came out elliptical rather than circular.
+    ///
+    /// A surface whose footprint is round to `ROUND_FOOTPRINT` keeps an
+    /// [`ApertureShape::Circular`]; the rest are squeezed onto the footprint.
+    pub elliptical: usize,
 }
 
 impl SemiDiameterSolve {
@@ -145,6 +189,9 @@ impl SequentialSystem {
 
         let mut maxima = vec![0.0_f64; self.surfaces.len()];
         let mut reached = vec![false; self.surfaces.len()];
+        // The hits themselves, per solved surface: the ellipse needs the
+        // pairing of x and y, not just the two extents.
+        let mut hits: Vec<Vec<(f64, f64)>> = vec![Vec::new(); self.surfaces.len()];
         let mut rays = 0usize;
         let mut blocked = 0usize;
         let samples = footprint_samples();
@@ -171,6 +218,7 @@ impl SequentialSystem {
                             continue;
                         }
                         let height = record.local.x.hypot(record.local.y);
+                        hits[record.index].push((record.local.x, record.local.y));
                         if height > maxima[record.index] {
                             maxima[record.index] = height;
                             reached[record.index] = true;
@@ -181,18 +229,19 @@ impl SequentialSystem {
         }
 
         let mut report = vec![None; self.surfaces.len()];
+        let mut elliptical = 0usize;
         for (index, surface) in self.surfaces.iter_mut().enumerate() {
             if !solved[index] || !reached[index] {
                 continue;
             }
-            let semi_diameter_mm = maxima[index] * margin;
-            surface.surface = surface
-                .surface
-                .clone()
-                .with_aperture(Aperture::circular(semi_diameter_mm));
-            report[index] = Some(semi_diameter_mm);
+            let aperture = footprint_aperture(&hits[index], maxima[index], margin);
+            if !matches!(aperture.shape, ApertureShape::Circular { .. }) {
+                elliptical += 1;
+            }
+            report[index] = Some(aperture.max_radial_extent());
+            surface.surface = surface.surface.clone().with_aperture(aperture);
         }
-        Ok(SemiDiameterSolve { semi_diameters_mm: report, rays, blocked })
+        Ok(SemiDiameterSolve { semi_diameters_mm: report, rays, blocked, elliptical })
     }
 
     /// Rejects footprint inputs that cannot produce a bundle.
@@ -230,9 +279,68 @@ impl SequentialSystem {
     }
 }
 
+/// The clear aperture a footprint needs, scaled by `margin`.
+///
+/// `radius_mm` is the footprint's largest radial height, which is what a circle
+/// would need and what the major semi-axis of the ellipse keeps. The other axis
+/// is squeezed onto the samples: for a hit at `(along, across)` in the frame of
+/// the two axes, the ellipse `(along/radius)² + (across/minor)² = 1` gives
+/// `minor ≥ |across| / √(1 − (along/radius)²)`, so the largest such bound is the
+/// smallest minor axis that keeps every sample inside. A sample sitting on the
+/// major extreme (`along = radius`) has `across = 0` and forces nothing; one
+/// that is merely near it is subtler, and the containment check below falls back
+/// to the circle rather than trust the rounding.
+///
+/// The footprint is only treated as elliptical when its two axes differ by more
+/// than `ROUND_FOOTPRINT` of the radius, so a round footprint keeps the
+/// circular aperture it always got.
+fn footprint_aperture(hits: &[(f64, f64)], radius_mm: f64, margin: f64) -> Aperture {
+    let circular = Aperture::circular(radius_mm * margin);
+    if hits.is_empty() || !(radius_mm.is_finite() && radius_mm > 0.0) {
+        return circular;
+    }
+    // Which local axis carries the larger extent: that one keeps the radius,
+    // the other one is the one to squeeze.
+    let x_extent = hits.iter().fold(0.0_f64, |extent, hit| extent.max(hit.0.abs()));
+    let y_extent = hits.iter().fold(0.0_f64, |extent, hit| extent.max(hit.1.abs()));
+    let major_is_y = y_extent >= x_extent;
+    let axes = |hit: &(f64, f64)| if major_is_y { (hit.1, hit.0) } else { (hit.0, hit.1) };
+
+    let mut minor = 0.0_f64;
+    for hit in hits {
+        let (along, across) = axes(hit);
+        let remaining = 1.0 - (along / radius_mm).powi(2);
+        if remaining <= 0.0 {
+            continue;
+        }
+        minor = minor.max(across.abs() / remaining.sqrt());
+    }
+    minor = minor.min(radius_mm);
+    if minor >= radius_mm * (1.0 - ROUND_FOOTPRINT) {
+        return circular;
+    }
+    // The bound is exact for the samples it came from, so it carries the
+    // between-samples allowance; a sample that the `remaining <= 0` guard
+    // skipped would have to sit at the circle's own edge, and rounding there is
+    // not worth an aperture that clips.
+    minor = (minor * (1.0 + RING_ALLOWANCE)).min(radius_mm);
+    if minor >= radius_mm * (1.0 - ROUND_FOOTPRINT) {
+        return circular;
+    }
+    let contained = hits.iter().all(|hit| {
+        let (along, across) = axes(hit);
+        (along / radius_mm).powi(2) + (across / minor).powi(2) <= 1.0 + 1e-12
+    });
+    if !contained {
+        return circular;
+    }
+    let (semi_x, semi_y) =
+        if major_is_y { (minor * margin, radius_mm * margin) } else { (radius_mm * margin, minor * margin) };
+    Aperture::elliptical(semi_x, semi_y)
+}
+
 /// The pupil samples of one field: the chief ray, then the stop edge ring.
-fn footprint_samples() -> Vec<Pupil> {
-    let mut samples = Vec::with_capacity(1 + FOOTPRINT_RING_SAMPLES);
+fn footprint_samples() -> Vec<Pupil> {    let mut samples = Vec::with_capacity(1 + FOOTPRINT_RING_SAMPLES);
     samples.push(Pupil::on_axis());
     let edge = 1.0 - BOUNDARY_INSET;
     for k in 0..FOOTPRINT_RING_SAMPLES {

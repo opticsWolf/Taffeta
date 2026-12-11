@@ -26,7 +26,7 @@ use taffeta_core::interaction::Absorbing;
 use taffeta_core::{Aperture, Coating, Frame, Geometry, Ray, Surface, Vec3};
 use taffeta_waveguide::{
     Aabb, BoundKind, Bvh, CascadeBuilder, DEFAULT_MIN_SURFACES, EdgeWalls, Error, MirrorSpec, Plate, PupilGrid, Rng, Scene,
-    SceneSurface, SlabBuilder, TraceConfig, TraceResult, Tracer, surface_bounds,
+    SceneSurface, SlabBuilder, SurfaceRole, TraceConfig, TraceResult, Tracer, surface_bounds,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -204,6 +204,38 @@ fn lens_scene() -> TestResult2<Scene> {
     Ok(scene)
 }
 
+/// A cascade of `mirrors` 45° plates inside an absorbing rim: four walls whose
+/// boxes span the whole cascade, so the hierarchy keeps them out of its tree.
+fn rimmed_cascade_scene(mirrors: usize) -> TestResult2<Scene> {
+    let splitter: Arc<dyn Coating> = Arc::new(taffeta_core::coating::IdealCoating::splitter(0.25));
+    let mut builder = CascadeBuilder::new(n_glass(1.5), air(), 4.0 * mirrors as f64 + 10.0)?
+        .size(20.0, 20.0)?
+        .coat_faces(Arc::new(taffeta_core::coating::IdealCoating::splitter(0.0)))
+        .walls(EdgeWalls::absorbing());
+    for k in 0..mirrors {
+        builder = builder.mirror(MirrorSpec::new(
+            Vec3::new(0.0, 0.0, 2.0 + 4.0 * k as f64),
+            2.0,
+            8.0,
+            (0.0, 45.0, 0.0),
+            splitter.clone(),
+        )?);
+    }
+    let mut cascade = builder.build()?;
+    cascade.scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::from_tilts_deg(Vec3::new(-50.0, 0.0, 0.0), 0.0, 90.0, 0.0)?)
+                .with_aperture(Aperture::rectangular(40.0, 40.0)),
+            air(),
+            air(),
+        )
+        .detector()
+        .named("eye"),
+    );
+    Ok(cascade.scene)
+}
+
 /// The fixture scenes and the rays each is probed with.
 fn fixtures() -> TestResult2<Vec<(&'static str, Scene, Vec<Ray>)>> {
     let mut out = Vec::new();
@@ -224,6 +256,10 @@ fn fixtures() -> TestResult2<Vec<(&'static str, Scene, Vec<Ray>)>> {
 
     // A four-mirror cascade with a detector, the partial-mirror fixture's shape.
     push("cascade (7)", cascade_scene(4)?, 13)?;
+
+    // The same cascade inside a rim long enough that its boxes span the scene,
+    // so this one is searched with the walls outside the tree.
+    push("rimmed cascade (27)", rimmed_cascade_scene(20)?, 16)?;
 
     // The light pipe: two faces and a far-end detector.
     let (pipe, _) = pipe_with_detector()?;
@@ -481,6 +517,65 @@ fn a_surface_with_no_bound_goes_on_the_always_test_list() -> TestResult {
 }
 
 #[test]
+fn a_rim_that_spans_the_scene_is_tested_outside_the_tree() -> TestResult {
+    // A rim's box is the whole side of the plate: on a 90 mm cascade it encloses
+    // every mirror, so a tree that held it could prune nothing above it and every
+    // query would walk that whole arm. It is kept out of the tree instead, and
+    // tested on its own after the walk.
+    let open = cascade_scene(20)?;
+    let rimmed = rimmed_cascade_scene(20)?;
+    assert_eq!(rimmed.len(), open.len() + 4, "the rim is four walls");
+
+    let spanned = Bvh::with_min_surfaces(rimmed.surfaces(), 0);
+    let plain = Bvh::with_min_surfaces(open.surfaces(), 0);
+    assert!(spanned.is_built() && plain.is_built());
+    // The rim is what the rule is for: every wall spans the whole cascade and is
+    // outside the tree. The plate's own faces and the eye span most of the plate
+    // too, so they leave with it — a handful of surfaces, not the scene.
+    let wide = spanned.wide_tested();
+    for wall in [22_usize, 23, 24, 25] {
+        assert!(wide.contains(&wall), "wall {wall} is outside the tree: {wide:?}");
+        assert_eq!(
+            rimmed.surface(wall).map(|surface| surface.role),
+            Some(SurfaceRole::Edge),
+            "surface {wall} is a wall"
+        );
+    }
+    assert!(wide.len() < rimmed.len() / 2, "{} surfaces outside the tree", wide.len());
+    // The tree itself is the one the open cascade builds: the rim costs it no
+    // node, which is what keeps the walls off the cost of a query.
+    assert_eq!(spanned.node_count(), plain.node_count());
+    assert_eq!(plain.wide_tested(), [0, 1, 22], "the open cascade spans with its faces and eye");
+
+    // A compact rim does not span its scene, so nothing leaves the tree: the
+    // seven-surface plate keeps the hierarchy it was measured with.
+    let (plate, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
+    let compact = Bvh::with_min_surfaces(plate.scene.surfaces(), 0);
+    assert!(compact.wide_tested().is_empty(), "{:?}", compact.wide_tested());
+
+    // And a wall that is only reachable through the wide list is still found:
+    // a probe 0.1 mm from the +x wall of the cascade, aimed at it.
+    let mut scene = rimmed;
+    scene.set_broad_phase(Box::new(spanned));
+    let mut scratch = Vec::new();
+    let wall = scene
+        .surfaces()
+        .iter()
+        .position(|surface| {
+            surface.role == SurfaceRole::Edge && (surface.surface.frame.axis() - Vec3::x()).norm() < 1e-12
+        })
+        .ok_or("the cascade has a +x wall")?;
+    let thickness = 4.0 * 20.0 + 10.0;
+    // The plate is 20 mm half-width, so its +x wall is at x = 20.
+    let probe = Ray::new(Vec3::new(20.0 - 0.1, 0.0, thickness / 2.0), Vec3::x(), LAMBDA_NM, 1.0)?;
+    let found = scene.nearest(&probe, T_MIN, &mut scratch)?.map(|(id, hit)| (id, hit.global.t));
+    let (id, t) = found.ok_or("the probe meets the wall")?;
+    assert_eq!(id, wall);
+    assert!((t - 0.1).abs() < 1e-9, "the wall is 0.1 mm away: t = {t}");
+    Ok(())
+}
+
+#[test]
 fn the_thin_box_of_a_plane_keeps_a_ray_running_along_it() -> TestResult {
     // A ray lying exactly in the plane of the surface never meets it, and one a
     // hair off it does; the slab test has to tell those apart without dividing
@@ -551,22 +646,32 @@ fn a_tie_goes_to_the_lower_surface_id_whichever_search_finds_it() -> TestResult 
 
 #[test]
 fn a_small_scene_keeps_the_linear_scan_and_a_big_one_builds_the_tree() -> TestResult {
-    let plate = SlabBuilder::new(n_glass(N_PLATE), air(), THICKNESS)?.size(10.0, 5.0)?.build()?;
-    assert_eq!(plate.scene.len(), 6);
-    // The default crossover leaves a six-surface scene on the scan.
-    let small = Bvh::new(plate.scene.surfaces());
+    // Two faces and nothing else: below the crossover, so the scan answers and no
+    // tree is built.
+    let slab = SlabBuilder::new(n_glass(N_PLATE), air(), THICKNESS)?
+        .size(10.0, 5.0)?
+        .walls(EdgeWalls::open())
+        .build()?;
+    assert_eq!(slab.scene.len(), 2);
+    let small = Bvh::new(slab.scene.surfaces());
     assert!(!small.is_built());
     assert_eq!(small.node_count(), 0);
-    // Forcing it on builds a tree over all six boxes: one split per leaf of
-    // four, so three nodes at least.
-    let forced = Bvh::with_min_surfaces(plate.scene.surfaces(), 0);
+    // Forcing one on indexes both boxes: one node, the leaf they share.
+    let forced = Bvh::with_min_surfaces(slab.scene.surfaces(), 0);
     assert!(forced.is_built());
-    assert!(forced.node_count() >= 3);
+    assert_eq!(forced.node_count(), 1);
     assert!(forced.always_tested().is_empty());
-    // Past the crossover a cascade is indexed without being asked.
+    // At the crossover and above it a scene is indexed without being asked.
+    let (plate, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
+    assert_eq!(plate.scene.len(), DEFAULT_MIN_SURFACES);
+    let plate_tree = Bvh::new(plate.scene.surfaces());
+    assert!(plate_tree.is_built(), "{} surfaces", plate.scene.len());
+    assert_eq!(Bvh::new(slab.scene.surfaces()).node_count(), 0);
+    // A bigger one too, and with more than a leaf's worth of nodes.
     let cascade = cascade_scene(10)?;
     let large = Bvh::new(cascade.surfaces());
     assert!(large.is_built(), "{} surfaces", cascade.len());
+    assert!(large.node_count() >= 3);
     // A scene toggles between the two searches without changing its surfaces.
     let mut scene = cascade;
     let count = scene.len();
@@ -611,9 +716,20 @@ fn the_hierarchy_is_the_default_above_the_threshold() -> TestResult {
     let cascade = cascade_scene(10)?;
     assert!(cascade.len() >= DEFAULT_MIN_SURFACES);
     assert_eq!(cascade.broad_phase().name(), "bvh");
-    let (plate, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
-    assert!(plate.scene.len() < DEFAULT_MIN_SURFACES);
+    // The crossover is six surfaces: the three-surface fixtures keep the scan,
+    // which is where they were measured, and a seven-surface one is indexed.
+    let (plate, _) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
+    assert!(plate.scene.len() < DEFAULT_MIN_SURFACES, "{} surfaces", plate.scene.len());
     assert_eq!(plate.scene.broad_phase().name(), "linear scan");
+    let (rimmed, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
+    assert!(rimmed.scene.len() >= DEFAULT_MIN_SURFACES);
+    assert_eq!(rimmed.scene.broad_phase().name(), "bvh");
+    let slab = SlabBuilder::new(n_glass(N_PLATE), air(), THICKNESS)?
+        .size(10.0, 5.0)?
+        .walls(EdgeWalls::open())
+        .build()?;
+    assert!(slab.scene.len() < DEFAULT_MIN_SURFACES);
+    assert_eq!(slab.scene.broad_phase().name(), "linear scan");
     Ok(())
 }
 
@@ -781,15 +897,35 @@ fn throughput_of_the_fixtures_linear_against_the_hierarchy() -> TestResult {
         )?);
     }
     ab_row("fresnel slab (2)", &mut slab.scene, &fresnel)?;
+
+    // 5. The two curved faces the boxes are loosest on, and the light pipe: the
+    //    small scenes the threshold has to be safe for.
+    let lens_rays = random_rays(19, 4000, &lens_scene()?);
+    ab_row("spherical lens (3)", &mut lens_scene()?, &lens_rays)?;
+    let (mut pipe, _) = pipe_with_detector()?;
+    let pipe_rays = random_rays(20, 4000, &pipe.scene);
+    ab_row("light pipe (3)", &mut pipe.scene, &pipe_rays)?;
     Ok(())
 }
 
 #[test]
 #[ignore = "cost measurement; run with --release --ignored --nocapture"]
 fn crossover_between_the_scan_and_the_hierarchy() -> TestResult {
-    for mirrors in [0_usize, 2, 5, 6, 7, 8, 9, 10, 18, 30, 60] {
+    // Three to sixty-three surfaces, every second size from three to thirteen so
+    // the crossover can be read off directly, plus the real fixtures the
+    // threshold has to serve: the expansion plate (three surfaces) and the same
+    // plate with its rim (seven).
+    let (mut plate, _) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
+    let source = support::expansion_source()?.with_pupil(PupilGrid::square(0.2, 0.2, 5, 5)?)?;
+    let photo = source.rays()?;
+    let rays: Vec<Ray> = (0..2000).flat_map(|_| photo.iter().map(|ray| ray.ray)).collect();
+    ab_row("expansion (3)", &mut plate.scene, &rays)?;
+    let (mut rimmed, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
+    ab_row("rimmed plate (7)", &mut rimmed.scene, &rays)?;
+
+    for mirrors in [0_usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 22, 30, 40, 60] {
         let mut cascade = cascade_scene(mirrors)?;
-        let rays = cascade_rays(31 + mirrors as u64, 1500, 1.8, 7.0)?;
+        let rays = cascade_rays(31 + mirrors as u64, 4000, 1.8, 7.0)?;
         ab_row(&format!("cascade ({mirrors} mirrors)"), &mut cascade, &rays)?;
     }
     Ok(())

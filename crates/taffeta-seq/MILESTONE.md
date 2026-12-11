@@ -23,12 +23,13 @@ still passes.
 | `paraxial.rs` | `ParaxialSurface`, `ParaxialSystem` (y–nu trace, `abcd`, `efl`, `bfl`, `focus_distance_from`, `magnification`, `entrance_pupil`, `entrance_pupil_position`, `exit_pupil`, `f_number`, `working_f_number`, `marginal_launch_height`, `marginal_states`, `chief_ray`, `paraxial_image_height`, `properties`), `PupilSize`, `ParaxialProperties` |
 | `abcd.rs` | `free_space`, `thin_lens`, `refracting_surface`, `mirror`, `keplerian_telescope` (tpt, kept; mirror sign adapted to core) |
 | `field.rs` | `Field` (angle / object height), `FieldGroup`, `Pupil` (normalized), `direction_from_angles` |
-| `aiming.rs` | `AimingMode`, `AimOutcome`, `Launcher` (`launch`, `aim`, `trace`, pupil radius override, pupil position, tolerance, iteration cap) |
-| `footprint.rs` | the clear-aperture solve: `FOOTPRINT_RING_SAMPLES`, `SemiDiameterSolve`, `SequentialSystem::solve_semi_diameters` |
+| `aiming.rs` | `AimingMode`, `AimPath`, `AimOutcome`, `Launcher` (`launch`, `aim`, `trace`, pupil radius override, pupil position, tolerance, iteration cap, multi-start switch, `is_telecentric_object_space`) |
+| `footprint.rs` | the clear-aperture solve: `FOOTPRINT_RING_SAMPLES`, `SemiDiameterSolve` (with `elliptical`), `SequentialSystem::solve_semi_diameters`; circular apertures where the footprint is round, `ApertureShape::Elliptical` where it is not |
 | `analysis/mod.rs` | module map and re-exports |
 | `analysis/sampling.rs` | `PupilPattern` (hexapolar, rectangular, cross), `FanAxis`, fan points |
 | `analysis/spot.rs` | `SpotDiagram`, `SpotPoint`, `RayFan`, `FanPoint`, `statistics` (centroid, RMS, geometric radius) |
 | `analysis/opd.rs` | `Wavefront`, `PupilSample`, `OpdFan`: OPD against the chief ray with a reference sphere at the exit pupil, wavefront RMS/PV |
+| `analysis/polarized.rs` | `PolarizedPupilPoint`, `PolarizedPupilMap`: power, diattenuation, retardance *and* signed retardance per pupil sample |
 | `builder.rs` | `Row` (with `solve_semi_diameter`), `MediumSpec`, `SystemBuilder` (radius, thickness, material, semi-diameter, conic, mirror flag, tilt/decenter) |
 | `presets.rs` | `plano_convex`, `cooke_triplet_50mm`, `double_gauss_100mm` |
 
@@ -44,6 +45,10 @@ reports zero warnings for `--all-targets`.
 (51 lib, 65 integration across 13 test files, 1 doc test) when last measured; the
 lib total keeps growing as `system.rs`, `builder.rs`, `trace.rs` and `paraxial.rs`
 are changed in parallel, so the integration figure is the stable one. The
+robustness pass of Phase C added nine more: one integration test in
+`tests/aiming.rs` (the fisheye), the four of the new `tests/telecentric.rs`,
+three in `tests/footprint.rs` (round, stretched, containment) and one unit test
+in `src/analysis/polarized.rs`. The
 off-axis pass below added one integration test to `tests/optiland_cooke.rs` (3 →
 4) and `crates/taffeta-seq/docs/optiland_cooke_oracle.py`, the Optiland script the
 cross-check numbers come from. `cargo clippy -p taffeta-seq --all-targets` is
@@ -81,6 +86,11 @@ still clean.
 | aimed pupil rays hit their stop point | same | 1.6e-11 … 4.9e-13 mm (7 field/pupil pairs) |
 | paraxial aiming really misses the stop | same | **0.079761 mm** miss vs 9.3e-12 mm for real aiming (15°) |
 | finite object aims by direction | same | 1.5e-15 … 8.8e-11 mm |
+| fisheye half field 0–60° on the direct path | same | **1 / 4 / 5 / 9** iterations, residuals 0 / 2.45e-10 / 6.92e-11 / 9.75e-12 mm, `AimPath::Newton` |
+| fisheye 70° and 80° need the fallback | same | without it 25 iterations and no stop hit at all; with it `AimPath::MultiStart { index: 13 }` in 6 and 4 iterations, residuals **1.02e-11** and **8.08e-10 mm** |
+| telecentric chief rays leave the object parallel | `tests/telecentric.rs` | slopes 8.8e-18 / 2.2e-17 / 1.3e-17 at object heights 2 / 5 / −3 mm (< 1e-12); the pupil radius is the stop's 2 mm |
+| telecentric relay image height | same | hand m = −f₂/f₁ = **−1.9933110367893**; paraxial **−3.9866220735786 / −9.9665551839465 / 5.9799331103679 mm** at h = 2 / 5 / −3 (1e-12), real rays to 0.08 % (−3.9865292958587 / −9.9587945261824 / 5.9798542134895 mm) |
+| telecentric pupil points land on the stop | same | 1e-9 mm or better over six field/pupil pairs |
 | Cooke on-axis spot RMS at 587.6 nm + cross-check | `tests/spot.rs` | **0.010743470 mm**, geo 0.015937347 mm |
 | the same triplet with the dispersive N-SK16 preset | same | RMS **0.010743745 mm**, geo 0.015937765 mm; EFL F 50.043970, d 50.001386, C 50.019852 mm; F−C spot spread at 5° **0.002976 mm** (constant-index model: 0.091493) |
 | independent cross-check | `tests/cross_check.rs` | engine vs from-scratch tracer: EFL **50.001377893984** both, ENP **7.340192719296** both, RMS **0.010743470205** both, max radius **0.015937346673** both (1e-12) |
@@ -90,6 +100,8 @@ still clean.
 | off-axis ring dominates the footprint | same | 2.0 mm axial → **4.304817 mm** at a 10° field = 2 + 20·tan(asin(sin 10°/n)) |
 | margin scales, fixed rows untouched, clipping reported | same | 1.1× exactly to 1e-12; a pinned 1 mm row stays 1 mm with `blocked > 0`; a solved stop, an empty field list, a margin < 1 and a wrong-conjugate field are refused |
 | Cooke triplet footprint | `tests/footprint.rs` | **8.876160 / 8.401399 / 6.617531 / (stop 6) / 6.561293 / 7.039324 mm** for fields 0°/5°/10° at the d line, 51 rays, 0 blocked; every row needs more than tpt's 6 mm (front surface +47.9%) |
+| an elliptical aperture where the footprint is stretched | same | the front surface **8.125133 × 8.876160 mm** (0.9154 of the meridian), four of the six sized rows elliptical, the stop and the image plane circular; a round on-axis footprint in a singlet stays `Circular` with the radius the report quotes |
+| every footprint point inside the solved apertures | same | 256 stop-edge points plus four inner rings, three fields, through the solved Cooke: **5280 hits, 0 outside** `Aperture::contains` (the measured circle needed 8.876 mm and the ellipse 8.125 mm across the page) |
 | a detector sized by the solve | same | 10° field → image-plane semi-diameter **8.820278 mm** |
 | Optiland Tutorial 3d on-axis RMS | `tests/optiland_cooke.rs` | **0.031203 mm** at 587.6 nm (published 0.03120), 0.030881 (0.03072), 0.033474 (0.03341); 127/127 rays |
 | the same with solved clear apertures | same | **0.031203 mm** again, 127/127 rays, stop untouched |
@@ -363,11 +375,37 @@ Zernike/PSF/MTF/Seidel/field-curve analysis, `spec.rs` and the ZMX fixtures.
 * **Semi-diameters — done.** `SequentialSystem::solve_semi_diameters` sizes the
   `ClearAperture::Solved` rows from the real marginal and chief rays (§2, "Clear
   apertures"). What is left is policy rather than physics: there is no mechanical
-  or edge-thickness constraint on the solved value, no "keep the semi-diameters
-  monotone along the beam" tidy-up, and obliquely seen surfaces get a circular
-  clear aperture even when the beam footprint on them is elliptical (a circular
-  aperture of the largest radial height always contains the footprint, so it is
-  conservative).
+  or edge-thickness constraint on the solved value and no "keep the semi-diameters
+  monotone along the beam" tidy-up.
+* **Elliptical clear apertures — done.** An obliquely seen surface takes an
+  elliptical footprint, so the solve now writes `ApertureShape::Elliptical` where
+  the footprint is measurably stretched, instead of a circle of the largest radial
+  height. The major semi-axis is the number the report always quoted, so no
+  recorded number moved and `Aperture::max_radial_extent` — which the pupil solve
+  and the vignetting check read — is unchanged; the minor axis is the largest
+  bound the samples support; both carry the margin. On the Cooke triplet at
+  0°/5°/10° four of the six sized rows come out elliptical, the front surface
+  8.125133 × 8.876160 mm across the page and along the meridian (0.9154); on a
+  20 mm plate at 10° the ratio is 0.6947, three quarters of the glass a circle
+  asked for. The other two rows stay circular because their footprint is stretched
+  by less than the 3 % allowance below, which is the point of the threshold. A
+  footprint within a part in a million of round keeps the circular aperture it
+  always had, which is what a rotationally symmetric system on axis gets.
+  Two things are deliberate about how conservative the ellipse is. The minor axis
+  carries a 3 % allowance, because the ring samples the boundary only every 22.5°
+  and a smooth boundary bulges outside the chord between two samples by 2 % of its
+  own radius (a little more where an ellipse's curvature is tightest); without it
+  the ellipse holds the sixteen samples it was fitted to and misses the footprint
+  between them by a part in 10⁴ — measured, not assumed. And the finished ellipse
+  is checked against every sample before it is written: one that does not contain
+  them all falls back to the circle. `tests/footprint.rs` re-traces 256 points on
+  the stop edge plus four inner rings through the solved Cooke and asks
+  `Aperture::contains` at every hit — 5280 checks, none outside.
+  Still policy, not physics: the ellipse is axis-aligned in the surface's local
+  frame because `ApertureShape::Elliptical` is, so a footprint whose stretch is
+  not along local `x` or `y` gets the axes the samples force rather than a rotated
+  ellipse. A non-circular *stop* still scales the paraxial pupil by
+  `max_radial_extent`.
 * **The tutorial's off-axis spots — done, and it was our bug.** 0.022245 /
   0.047679 mm at the 0.7 and 1.0 fields against the published 0.02225 / 0.04768;
   the 2.8–3.4× excess was a launch that put the entrance pupil at the first
@@ -383,15 +421,312 @@ Zernike/PSF/MTF/Seidel/field-curve analysis, `spec.rs` and the ZMX fixtures.
   (`stop_radius()`) and `ParaxialSystem::f_number`. Both could fall back to a
   caller-supplied EPD rather than an error; left alone, since guessing a stop's
   size silently is worse than saying so.
-* **Aiming robustness.** The aimer is a damped Gauss–Newton with a numerical
-  Jacobian from the paraxial start; it converges in 1–4 iterations for every case
-  tested (to 1e-9 mm or better) but has no multi-start fallback for very wide
-  fields. `AimOutcome::converged` reports the truth, and `Launcher::launch` never
-  fails because of aiming.
-* **Telecentric object space.** An entrance pupil at infinity is treated as the
-  first surface plane for the launch; a genuine telecentric launch parameterisation
-  belongs with the robust aimer.
+* **Aiming robustness — done, and it needed doing.** The aimer is still a damped
+  Gauss–Newton with a numerical Jacobian, and it still converges in 1–4 iterations
+  from the paraxial start for every ordinary system. It now has the multi-start
+  fallback the scorecard asked for, on by default: `Launcher::with_multi_start(false)`
+  is the old behaviour, which is how the failure stays measurable. The fallback
+  starts halve a step along the field's meridional direction (twice also sideways)
+  from half of the launch parameter's own scale, and add the straight line at the
+  stop point that ignores the surfaces altogether; each start is the same damped
+  Gauss–Newton, and `AimOutcome::path` reports which one produced the ray
+  (`AimPath::{Paraxial, Newton, MultiStart { index }}`). A start that cannot reach
+  the stop contributes nothing — which is exactly what defeats the plain solver in
+  a fisheye — so the ladder is there to find a launch that reaches the stop at
+  all, and only then to converge.
+  The case that proves it is US 10,203,487 B2 Example 1 (a stereographic fisheye,
+  f = 1.726 mm, F/2.0, half field 80°, screen 300 mm away), transcribed in
+  `tests/aiming.rs` from Optiland's `tests/test_ray_aiming_finite_wide_angle.py`
+  with the patent's constant `n_d` indices: 0°/20°/40°/60° converge on the direct
+  path in **1 / 4 / 5 / 9** iterations with residuals 0 / 2.45e-10 / 6.92e-11 /
+  9.75e-12 mm, unchanged; 70° and 80° defeat the plain solver (25 iterations, no
+  residual at all — the paraxial launch misses the front element) and converge
+  through fallback start 13 (a 0.043 step, a 128th of the field's own slope) in 6
+  and 4 iterations to **1.02e-11** and **8.08e-10 mm**. `Launcher::launch` still
+  never fails because of aiming.
+  What is still open: the ladder is a fixed geometric sequence, not a bracket and
+  bisection on the residual, so a case whose reachable window is narrower than the
+  step it lands on would still be reported unconverged rather than solved; and the
+  fallback is per-ray, so a whole pupil of wide-field rays pays for the ladder once
+  per ray instead of sharing one field calibration.
+* **Telecentric object space — done.** When the entrance pupil is at infinity — the
+  stop in the back focal plane of the optics in front of it — a pupil coordinate
+  cannot be a point on any plane, so the launch is parameterised by the stop
+  itself: a pupil coordinate names the stop point, `Launcher::pupil_radius` is the
+  stop's own semi-diameter, and `ParaxialSystem::launch_slope_at` solves the
+  object-space direction whose paraxial trace crosses the stop plane there. The
+  chief ray therefore leaves the object parallel to the axis, and
+  `Launcher::is_telecentric_object_space` says when the launcher is in that mode.
+  `tests/telecentric.rs` builds a two-lens relay (f₁ = 50.33557046979865 mm,
+  f₂ = 100.3344481605351 mm, m = −f₂/f₁ = −1.9933110367893) whose chief rays leave
+  the object with slopes of 8.8e-18 and 2.2e-17 for object heights of 2 and 5 mm —
+  against the 1e-12 the scorecard asked for — and whose image heights match the
+  hand value m·h to 1e-12 paraxially and to 0.08 % as real rays (the relay's own
+  spherical aberration). The case that used to be wrong is now right: an entrance
+  pupil at infinity was aimed at the first surface's plane, which displaced every
+  pupil point by the whole object distance.
+* **Signed retardance in the pupil map — done.** `PolarizedPupilPoint` carries
+  `signed_retardance` next to `retardance` (W9's `JonesMatrix::signed_retardance` /
+  `PolarizedTrace::signed_retardance`, read out about the readout pair's `ŝ` axis),
+  and `PolarizedPupilMap` exposes `signed_retardances()` and
+  `mean_signed_retardance()` beside the magnitude's. The two are not redundant: a
+  half-wave path and its π-shifted twin share the magnitude and differ in the sign,
+  and the map is where a coating design reads that. The unit test of
+  `analysis/polarized.rs` puts the map on a prism's TIR face, where the incidence is
+  51.65° and the split 2.3520114168689 rad: the signed value is that number with a
+  sign, inside (−π, π], and it is the same on the mirror-image fold. The mean of the
+  signed values is an arithmetic mean of angles and not a size — a map that
+  alternates ±δ averages to 0 — which is said where it is defined.
 * **Not in this milestone** (by the task): PSF, MTF, Seidel sums, Zernike fitting,
   `serde` support, multiconfig, optimisation/derivatives. Also unmodelled:
   wavelength sets with weights (analyses take one λ at a time) and non-circular
   stops for the paraxial pupil solve (which uses `Aperture::max_radial_extent`).
+
+## 8. Third-order sums and the Zernike fit (Phase C, C4)
+
+Measured at commit `26ce57d` plus the working tree of the Phase C wave. Two new
+analyses, `src/analysis/seidel.rs` and `src/analysis/zernike.rs`, exported from
+`src/analysis/mod.rs` as `SeidelSums`, `SeidelOptions`, `SeidelTotal`,
+`SurfaceSeidel`, `ZernikeBasis`, `ZernikeFit`, `ZernikeOrdering`, `ZernikeTerm`.
+
+### 8.1 Seidel sums: the conventions
+
+1. **Sign and normalisation: Welford's.** `S I = −Σ A²·y·Δ(u/n)` with
+   `i = c·y + u`, `A = n·i`, `Δ(u/n) = u′/n′ − u/n`, `H = n(ȳu − yū)`,
+   `S II = −Σ A·Ā·y·Δ(u/n)`, `S III = −Σ Ā²·y·Δ(u/n)`, `S IV = H²·Σ φ/(n·n′)`,
+   `S V = Σ (Ā/A)(S III + S IV)`. A positive `S I` is undercorrection, and the
+   wavefront coefficients follow the textbook factors (`W₀₄₀ = S I/8`,
+   `W₁₃₁ = S II/2`, `W₂₂₂ = S III/2`, `W₂₂₀ = (S III + S IV)/4`,
+   `W₃₁₁ = S V/2`), which `SeidelSums::wavefront_coefficients` reports.
+2. **Optiland 0.6.3 reports the negative of these**, surface by surface, because
+   its `_sum_seidels` carries a leading minus sign. The pin is therefore
+   `taffeta == −optiland`, per surface and per sum (table 8.2).
+3. **The rays.** The marginal ray is the collimated axial bundle at the entrance
+   pupil's semi-diameter (`EPD/2`), not the ray that fills the stop — that is
+   Optiland's `marginal_ray`, and it is what makes `ρ` the normalised pupil
+   coordinate. The chief ray goes through the *centre of the paraxial entrance
+   pupil* at the field angle (`y₀ = p·tan θ`, `u₀ = tan θ` at the first vertex),
+   i.e. the paraxial chief ray; the real ray then misses the stop's centre by the
+   pupil aberration (0.062 mm at 20° on this design), and the paraxial ray is the
+   thing the sums must be consistent with.
+4. **Units.** All seven sums are mm of wavefront. `W₀₄₀ = S I/8` is checked
+   against `Wavefront` itself
+   (`a_real_optical_path_difference_has_w040_spherical_aberration`, an f/40
+   singlet), where the traced `ρ⁴` coefficient and `W₀₄₀` agree to 1.5e-3.
+5. **Aspheres.** A surface adds `Δn·8d` weighted `y⁴ / y³ȳ / y²ȳ² / yȳ³` to
+   `S I, S II, S III, S V`, where `b` is the `r⁴` coefficient of the sag,
+   `d = b − c³/8` its departure from the sphere of the surface's *paraxial*
+   curvature, and `Δn = φ/c` the index step its power implies. That covers a
+   conic (`k·c³/8`) and an even asphere whose `A₂` term moves the paraxial
+   curvature, and it is Optiland's `_get_conic_term` / `_quartic_coefficient`
+   written for the sag so that every geometry is covered. `b` is extracted from
+   `Geometry::sag` at three radii with a Richardson step (relative accuracy
+   `1e-9`), so no new trait method was needed. A paraboloid then has `S I = 0`
+   (`a_paraboloid_has_no_spherical_aberration`).
+6. **Mirrors.** The paraxial model's unfolded convention (`n′ = n`,
+   `φ = −2nc`), so `S IV` uses `φ/(n·n′) = −2c/n` for a mirror. Optiland 0.6.3
+   cannot do mirrors at all here — its marginal ray is not refracted at a
+   reflective surface, so every sum comes out `nan` — so mirrors are pinned by
+   hand instead: sphere against paraboloid, and `S I = −2n·c³y⁴`.
+7. **Chromatic.** `C I = Σ A·y·Δ(δn/n)`, `C II = Σ Ā·y·Δ(δn/n)` with
+   `δn = n(short) − n(long)` over the pair in `SeidelOptions::chromatic_nm`
+   (F and C lines by default, 486.13 and 656.27 nm). Optiland's `TAchC·n′u′` is
+   the same number, and is what table 8.2 pins.
+
+### 8.2 Optiland 0.6.3 against Taffeta, Cooke triplet at 20°, EPD 10 mm, 587.6 nm
+
+Made by `docs/optiland_seidel_zernike_oracle.py`; mm of wavefront.
+
+| sum | Optiland 0.6.3 | Taffeta | rel. diff |
+|---|---|---|---|
+| S I   | −0.0170963044714 | +0.01709632 | 1.1e-5 |
+| S II  | +0.00084599828809 | −0.00084605 | 6.5e-5 |
+| S III | +0.00463787311334 | −0.00463762 | 5.5e-5 |
+| S IV  | −0.03562847519 | +0.03562906 | 1.6e-5 |
+| S V   | +0.0708461934245 | −0.07084645 | 3.6e-6 |
+| C I   | +0.000712859153004 | +0.000698240 | 2.1e-2 |
+| C II  | −0.00205268190773 | −0.002048852 | 1.9e-3 |
+
+The per-surface rows agree to the same order (printed by
+`the_seidel_sums_are_the_negative_of_optiland`, asserted at `2e-5`). The two
+chromatic sums are the loosest because they differentiate the indices: SK16 and
+N-SK16 are different Sellmeier fits whose *dispersion* differs by about 2 %,
+while their `n_d` differs in the seventh digit. That is the tolerance the pin
+uses; the difference is the glass, not the algebra.
+
+The Lagrange invariant (`−1.8198511713310117`), the entrance pupil's place
+(`−9.60880437` mm) and every marginal and chief height and slope on the seven
+planes agree to `1e-6` relative. They are pinned first, because a sum that
+agreed while its rays did not would be a coincidence.
+
+### 8.3 The Zernike fit of the OPD
+
+Fringe and Noll orderings, 1-based term numbers, least squares on the
+`Wavefront` samples' normalised pupil coordinates. Fringe uses
+`number = (1 + (n+|m|)/2)² − 2|m| + (1 − sign m)/2`; Noll reuses
+`taffeta_core::geometry::noll_to_nm`, so a coefficient here means the same
+surface term as a `Zernike` geometry's. Normalisation is Fringe's (`1`) and
+Noll's orthonormal (`√(n+1)` for `m = 0`, `√(2n+2)` otherwise), matching
+Optiland: Noll 6 / Fringe 5 = `1/√6` to `1e-3` on a real fit.
+
+Same sign as Optiland, term for term (§8.5.1), and now including the tilt
+(§8.5.2), on Optiland's own model — a stop that carries **no clear aperture**:
+
+| term (fringe) | on axis, Optiland | on axis, Taffeta | 20°, Optiland | 20°, Taffeta |
+|---|---|---|---|---|
+| 1 piston | −3.07025745 | −3.06931965 | −0.33372012 | −0.32918081 |
+| 3 tilt | 0 | 0 | +0.13127773 | +0.13081716 |
+| 4 defocus | −2.47474954 | −2.47380435 | +0.16869487 | +0.17371194 |
+| 5 astigmatism | 0 | 0 | +4.15470765 | +4.15958479 |
+| 8 coma | 0 | 0 | +0.08074603 | +0.08060711 |
+| 9 spherical | +0.59307839 | +0.59308593 | +0.50071074 | +0.50181209 |
+| 11 | 0 | 0 | −0.11645485 | −0.11635264 |
+| 16 | −0.00263371 | −0.00263355 | −0.00188978 | −0.00127472 |
+| 25 | −0.00021212 | −0.00021212 | −0.00019515 | −0.00020463 |
+| 36 | −8.20699e-6 | −8.20700e-6 | −1.00695e-5 | −1.10566e-5 |
+
+On axis: six non-zero coefficients, worst relative difference 3.8e-4, residual
+7.3e-8 waves. At 20°: the seven coefficients of magnitude `≥ 5e-2` pinned — **the
+tilt included** — worst `5.0e-3` waves absolute (Z4, 3.0e-2 relative, which the
+pin takes as `2e-2` on `max(1, |want|)`), residual 5.9e-6 waves. Terms under the
+`5e-2` floor agree to `5e-2` waves absolute; their *relative* differences run to
+30 % (Z16, Z28), which is where the two models' fifth-order content differs, not
+where the fit is.
+
+The **RMS identity** holds to `1e-9` at both fields:
+`rms(fit)² + rms(residual)² = Wavefront::rms_waves²`, because piston makes the
+residual zero-mean and orthogonal to the fit. Synthetic wavefronts of known
+terms come back to `1e-12` in both orderings, and a sample set that cannot
+separate the basis (a fan) is an error rather than a garbage coefficient.
+
+The wavefront's own RMS is pinned against Optiland's, both about the mean:
+`1.483047` against `1.483616` on axis (2.4e-4 relative) and `1.836861` against
+`1.834063` at 20° (1.5e-3), PV `4.952892` and `8.692147` waves. Optiland's
+`OPD.rms()` is the *uncentred* RMS (`3.517260`, `1.856350`) and the oracle now
+prints both, because the two differ by the piston and it is easy to pin the
+wrong one.
+
+### 8.4 The bench
+
+`cargo test --release -p taffeta-seq --test seidel_zernike -- --ignored
+--nocapture --test-threads=1`, 200 analyses per line, three clean runs:
+
+```
+cooke seidel: 0.001 ms/analysis
+cooke seidel + opd(127 rays) + zernike-37: 0.326 / 0.332 / 0.334 ms/analysis (opd 0.241 / 0.246 / 0.244, fit 0.081 / 0.083 / 0.087)
+cooke seidel + opd(721 rays) + zernike-37: 1.778 / 1.716 / 1.763 ms/analysis (opd 1.422 / 1.361 / 1.379, fit 0.352 / 0.349 / 0.369)
+```
+
+721 rays: **median 1.763 ms, range 1.716–1.778**; 127 rays: median 0.332,
+range 0.326–0.334. Before this wave's perf work the same test read 2.089 ms and
+0.379 ms (`opd 1.611 + fit 0.472`), so the whole pipeline is 1.19× faster and
+the 37-term fit alone 1.34×.
+
+**The ≤ 1 ms target at 721 rays is not met, and cannot be met inside
+`taffeta-seq`.** Measured on the Cooke at 721 rays, one ray through seven
+surfaces costs:
+
+| piece | ms | share |
+|---|---|---|
+| `Surface::intersect` (taffeta-core) | 0.461 | 35 % |
+| the interaction, `Refractive::interact` and friends (taffeta-core) | 0.604 | 46 % |
+| per-surface index evaluation (`nk`) | 0.109 | 8 % |
+| `records`, bookkeeping, `acos` of the incident angle | 0.135 | 10 % |
+
+so 81 % of the trace is `taffeta-core`. `trace()` went 1.423 ms → 1.349 (one
+outgoing-branch buffer for the ray, not one per surface) → 1.227 with `Indices`
+hoisted out of the bundle loop, which is what `analysis/opd.rs` now calls. What
+is left in this crate is the 0.135 ms of `records` bookkeeping; the next factor
+needs `intersect`/`interact` about 1.8× faster in `taffeta-core` (C2's file), or
+a second thread. At the 6-ring pupil (127 rays) the target is met with room:
+0.33 ms.
+
+### 8.5 Findings for the coordinator — and their fixes
+
+The three findings below were all defects in `analysis/opd.rs`. This wave fixed
+them (the file is now this task's), re-pinned every value they moved, and left
+the ones they did not.
+
+1. **The sign: `opd.rs` reported the negative of the standard wavefront.** It
+   computed `OPL(ray) − n·t − (OPL(chief) − n·R)` where Optiland 0.6.3
+   (`wavefront/strategy.py`) computes `opd_ref − opd` with
+   `opd_ref = OPL(chief) − n·R` and `opd = OPL(ray) − n·t`. **Fixed**: the module
+   computes `chief_to_reference − (OPL(ray) − n·t) − launch_offset`, and the
+   three pinned assertions that compensated with `−want` are direct matches now
+   (`the_zernike_fit_matches_optiland`, `the_noll_fit_is_the_same_surface_as_optiland`,
+   and `a_real_optical_path_difference_has_w040_spherical_aberration`, whose `ρ⁴`
+   coefficient is `+W₀₄₀`: `8.156e-2` against `8.144e-2` waves). The paraboloid,
+   chief-ray and mirror tests in `tests/opd.rs` are sign-blind and were already
+   right (`reference_radius_mm == 50.0` still holds).
+2. **The off-axis tilt: the launch offset was measured along the wrong
+   direction.** `Reference::sample` weighted `n·(origin − origin_chief)` by
+   `self.direction`, the chief ray's *exit* direction, instead of the launch
+   direction, leaving `n·(k_exit − k_launch)·Δorigin` in the OPD: a 396-wave
+   linear term in `ρ_y` at 20°, which also buried every coefficient below `5e-2`
+   waves in the fit. Optiland's `_restore_launch_phase` uses the **launch**
+   direction cosines (`launch.L/M/N` against `reference.x/y/z`). **Fixed**, and
+   the tilt now matches Optiland to 0.35 % (Fringe Z3 `0.130817` against
+   `0.131278`, Noll 3 `0.065411` against `0.065641`) instead of being skipped.
+   New test `an_aberration_free_off_axis_system_has_no_tilt`: a flat mirror
+   folded 45° behind a dummy stop, at a 5° field — a system whose wavefront is a
+   plane, so its OPD against the reference sphere is the sphere's even sag and
+   its tilt is *exactly* zero. It reads `Z2 = −1.3e-12` and `Z3 = −6.9e-13`
+   waves now, and `−7.7e3` waves with the old expression (checked by reverting it
+   for one run).
+3. **The silent 1e6 mm fallback: the reference sphere now comes from the stop
+   index alone.** `Reference::build` took its radius from
+   `ParaxialSystem::exit_pupil()`, which needs the stop's clear semi-diameter, so
+   a bare stop silently fell back to a 1e6 mm sphere and flattened the
+   wavefront. **Fixed** by adding `ParaxialSystem::exit_pupil_position()` (a
+   named addition to `src/paraxial.rs`: the position from the stop index alone,
+   with `exit_pupil()` reusing it) and taking the radius as the 3-D distance from
+   the chief's image point to the exit pupil's place — Optiland's
+   `exit_pupil_point_gcs` convention. Both ends are explicit rather than silent
+   now: an infinite exit-pupil position (a telecentric image space, or an afocal
+   system) makes the reference a *plane* through the image point
+   (`reference_radius_mm = f64::INFINITY`, the honest value), and a system with
+   no stop at all is `SeqError::NoStop`, because the pupil is then genuinely
+   undefined. The no-clear-aperture model now works: before, it read `rms
+   1.485089` on axis and `1.857864` at 20° (0.1–1.3 % off Optiland); now
+   `1.483047` and `1.836861`. New test
+   `a_system_without_a_stop_has_no_wavefront_reference` pins the error, and the
+   whole Zernike pin above runs on `tutorial(None)`.
+
+### 8.6 Perf work in the OPD path
+
+Three changes, all verified against the values above:
+
+1. **`tests/seidel_zernike.rs`'s fit is column-major.** `ZernikeFit::fit_samples`
+   builds the design matrix once, by columns, so `AᵀA` is 703 contiguous dot
+   products (`dot`, four accumulators) instead of an accumulate-by-sample loop
+   over a 37-wide row, and the fitted surface is an AXPY over the same columns
+   rather than a second Zernike pass. The reordering moves the coefficients by at
+   most `2.0e-15` waves (measured by reversing the sample order), far inside
+   `1e-12`. Fit: 0.472 → 0.352 ms at 721 rays.
+2. **`src/trace.rs`: one outgoing-branch buffer per ray** instead of one per
+   surface (`Vec::with_capacity(2)` × 5047 per wavefront), and **`Indices`** —
+   every medium's index at the trace wavelength, evaluated once per bundle —
+   with `trace_with`. `trace()` keeps its signature and now delegates. The OPD
+   path calls `trace_with`; the trace is 1.423 → 1.227 ms.
+3. Nothing in `analysis/opd.rs` allocates per sample beyond the sample itself,
+   and the reference sphere's geometry is four dot products.
+
+### 8.7 Tests and counts
+
+155 tests in `crates/taffeta-seq` (was 152), 769 in the workspace. The three new
+ones are `the_cooke_opd_rms_matches_optiland`,
+`an_aberration_free_off_axis_system_has_no_tilt` and
+`a_system_without_a_stop_has_no_wavefront_reference`; the earlier eight of this
+section are unchanged in intent and re-pinned in value. `tests/seidel_zernike.rs`
+is 756 → 908 lines.
+
+`cargo test --workspace` green (769 passed, 0 failed), `cargo clippy --workspace
+--all-targets` 0 warnings, `cargo doc -p taffeta-seq --no-deps` 0 warnings.
+
+Files this wave touched, for the coordinator: `src/analysis/opd.rs` (the three
+fixes), `tests/seidel_zernike.rs` (re-pins and the three tests),
+`docs/optiland_seidel_zernike_oracle.py` (an `rms about the mean` line, the
+convention `Wavefront::rms_waves` uses), plus two files outside that set, both
+named here as agreed: `src/paraxial.rs` (`exit_pupil_position()`, which the task
+asked for) and `src/trace.rs` (`Indices` + `trace_with` and the buffer hoist,
+§8.6). No file of C3's was touched, and nothing was committed.

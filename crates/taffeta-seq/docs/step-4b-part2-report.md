@@ -564,3 +564,224 @@ The 11 new tests are the six `polarization::beam` unit tests, the
 sequential integration tests and the two `crates/taffeta` ones listed above. No
 test was deleted, renamed or weakened, and no pinned number moved.
 
+## 9. Phase C (C2), 2026-12-11 — the Fresnel split once per hit, the pair the tracer holds, the waveguide's beam frame
+
+Workstream C2 of `docs/plan-2026-12.md`, measured on the working tree on top of
+`26ce57d`. Nothing is committed: the tree also holds the other three Phase C
+workstreams' edits.
+
+### What was duplicated
+
+Per **hit**, for one polarization trace:
+
+| | before | after |
+|---|---|---|
+| uncoated, two branches (`fresnel::amplitudes` evaluations) | 5 | 1 |
+| coated, two branches (coating `response` + `amplitudes` calls) | 5 | 3 |
+| coated, one branch (every surface of the seq Cooke fixture) | 3 | 2 |
+| basis rebuilds for the operator (`sp_basis` + `p_out`) | 1 per branch | none |
+| 3×3 products for the accumulated operator | 1 per branch | 1 per trace |
+
+The Fresnel count was `Refractive::interact` → `Context::interface_split` →
+`fresnel::power` (which evaluates `amplitudes` itself), then
+`branch_amplitudes` → `fresnel::amplitudes` **and** `fresnel::power` again, for
+each branch of the same hit. The basis rebuild was `BranchAmplitudes::prt`
+calling `sp_basis` and `p_out` on directions the tracer already had — about 36 ns
+of the 69 the milestone-2 report's §9.7 measured. The 3×3 product was one per
+pending item in the waveguide and one per surface in the sequential trace, for a
+product only the single state the result reports ever needs.
+
+### What changed
+
+- **`taffeta-core/src/fresnel.rs`**: `power_of` (the flux arithmetic, from
+  amplitudes already computed) and `amplitudes_and_power` (one `amplitudes`
+  evaluation for the amplitudes and the channel powers). `power` is unchanged in
+  signature and value — it is `power_of` of a fresh `amplitudes`.
+- **`taffeta-core/src/interaction.rs`**: `Context::interface_power` (the powers
+  the weights average: the coating's response or the bare interface's),
+  `Context::bare_interface` (the amplitudes too, bare interface only, `None` on a
+  coated face), `InterfaceAnswer` and `Branch::interface` — what the interaction
+  that made the branch already knows. `Branch::new` for the interactions that
+  have no interface behind them (lenses, pass-throughs, orders, ideal mirrors).
+  `Refractive` fills it for both of its branches; `Reflective` fills the coating's
+  powers, and nothing at all for an ideal mirror, which has no interface to
+  evaluate.
+- **`taffeta-core/src/polarization/transfer.rs`**: `branch_amplitudes` reads the
+  carrier first and asks a coating only for its amplitudes. Its signature,
+  `AmplitudeSource` and every number it returns are unchanged.
+- **`taffeta-core/src/polarization/jones.rs`**: `JonesMatrix::prt_matrix_with(s_hat,
+  p_in, p_out)`, with `prt_matrix` now delegating to it;
+  `BranchAmplitudes::prt_with(pair_in, p_out)` on top.
+- **`taffeta-seq/src/polarized.rs`**: the hit's pair and its outgoing `p̂` build
+  the operator (`prt_with`) and carry the frame in the same two calls; the
+  accumulated 3×3 is multiplied out once, at the end, from the operators the
+  steps already hold (`P_n···P_1` in the same order as before).
+- **the polarized half of `taffeta-waveguide/src/trace.rs`**: the same `prt_with`;
+  a `BeamFrame` carried per pending state (`PolarizedPending::beam`,
+  `ChildState::beam`, `Handed::beam`), so `PolarizedTraceResult::basis` is the
+  first hit's pair transported along the beam, exactly as
+  `PolarizedTrace::output_basis` is in the sequential trace; and a `PrtLink`
+  chain arena (`PrtNode`, `push_prt`, `recorded_prt`) that defers the accumulated
+  operator to one walk of the chain the result reports — the chain arena §9.7
+  costed and deferred, now worth it because the frame pays for itself.
+
+The scalar paths are untouched apart from `Refractive`/`Reflective` building the
+carrier from the powers they already had, and `interface_split` delegating to
+`interface_power`.
+
+### Targets
+
+| Target | Baseline (this session) | Baseline (Phase B review) | Goal | Result | Status |
+|---|---|---|---|---|---|
+| Waveguide polarized/scalar | 1.72× (1.57–1.84) | 1.71× (1.68–1.81) | ≤ 1.5× | **1.37×** (1.33–1.37) | met |
+| Seq polarized/scalar | 1.58× (1.57–1.59) | 1.63× (1.58–1.64) | ≤ 1.5× | **1.43×** (1.42–1.46) | met |
+| Expansion fixture, scalar | 2.34 M rays/s (2.17–2.45) | 2.36 M | not slower | 2.34 M (2.28–2.40) | met |
+| Fresnel slab, scalar | 3.36 M rays/s (3.28–3.37) | 3.32 M | not slower | 3.29 M (3.23–3.36) | met |
+| Waveguide fold/TIR readout vs unfolded twin | π per even bounce | — | 1e-12 | 1e-12 (one to five folds) | met |
+| Scalar ledger digests (`tests/ledger.rs`) | recorded | — | unchanged | unchanged | met |
+| Polarized ledger digest | recorded | — | only the frame | polarized word 1 only, re-recorded (§Digests) | met, documented |
+
+### Digests
+
+`the_scalar_ledgers_are_bit_identical_to_the_recorded_ones` passes against every
+recorded value, untouched: the five fixtures' deliver/absorb/edge/escape/cutoff
+words and their interaction counts are unchanged.
+
+`the_polarized_trace_is_bit_identical_to_the_recorded_one` moved **one word of
+five**:
+
+```text
+word 0  Stokes of every detector hit            0xea66_2640_675d_e815  unchanged
+word 1  hit energies, hit points, readout pair  0x075b_631b_7881_30e5 -> 0x1e8e_b945_2869_b625
+word 2  accumulated 3x3 operators               0x4a41_6ae9_bd5f_3e65  unchanged
+word 3  resolved fields                         0xf499_8495_dcf0_3905  unchanged
+word 4  ledger buckets, resolved powers         0x3d9c_91e4_f201_2be5  unchanged
+```
+
+Word 1 is the only word the readout pair enters (`ŝ.x` and `p̂.y` of
+`PolarizedTraceResult::basis`), and the frame change is exactly what C2 asked
+for: the pair is now the first hit's, carried, rather than the last hit's own. To
+show that nothing *else* in word 1 moved, and to check the two new tests rather
+than assume them: with `Handed::of` patched to rebuild the per-hit pair
+(`BeamFrame::new(ŝ_hit, p̂_out)`, the pre-change readout) the digest test passes
+against the **old** word, so detector-hit energies and points are bit-identical;
+the same build fails both frame tests —
+
+```text
+2 bounces: retardance 1.5695518820292522 vs 1.5720407715605402
+2 folds: retardance 1.5415926535897932 vs twin 1.6000000000000003
+```
+
+— which is the π of basis the change removes, and the same signature the
+sequential folded-path test produced in §8. The word is re-recorded for that
+reason alone, with the reason written next to it in the test.
+
+### Tests
+
+- **core, `fresnel` (1)**: `one_evaluation_gives_the_powers_bit_for_bit` —
+  `amplitudes_and_power` and `power_of` give `amplitudes` and `power`'s answers
+  bit for bit, over four exit indices (a dielectric, an equal index, a denser one
+  and aluminium), two incident media and eight angles.
+- **core, `polarization::transfer` (2)**:
+  `one_interface_evaluation_per_hit_answers_every_branch_of_it` — a coating that
+  counts its calls: one `response` for a two-branch hit, one `amplitudes` per
+  branch, and each branch's channel powers are the response's; and
+  `a_bare_interface_carries_the_split_it_computed` — every branch's carrier is
+  the hit's own Fresnel answer, and reading it gives the same `BranchAmplitudes`
+  bit for bit as evaluating the interface again.
+- **waveguide, `tests/polarized.rs` (1 new, 1 changed)**:
+  `a_folded_waveguide_path_reads_out_like_its_unfolded_twin` — a beam zig-zagging
+  inside a coated slab against a straight chain of the same number of interfaces
+  carrying the same amplitudes (a coating that answers `r_s, r_p` outright and
+  its unfolded twin answering them as `t_s, t_p`), one to five folds: retardance,
+  diattenuation and power equal to `1e-12`, the readout equal to
+  `folds × arg(r_p/r_s)` folded into `[0, π]`, and the carried pair unit,
+  orthogonal and still the first hit's `ŝ`. And
+  `a_slab_accumulates_the_tir_phase_once_per_bounce` loses the π it used to add
+  for an even number of bounces: the comment there now says why it is gone.
+- No test was deleted, renamed or weakened, and no pinned number moved outside
+  the one digest word above.
+
+### Cost
+
+Release build, this machine, three consecutive runs of each, round-robin so the
+load moved across all of them rather than into one:
+
+```text
+seq Cooke spot, 127 pupil rays per round, 200 rounds, bare interface on every
+surface (crates/taffeta-seq/tests/polarized.rs):
+
+before  scalar  48.9 ms  519 509 rays/s   polarized 77.6 ms  327 292 rays/s  1.59x
+        scalar  49.0 ms  518 467 rays/s   polarized 77.2 ms  329 221 rays/s  1.57x
+        scalar  49.1 ms  517 219 rays/s   polarized 77.8 ms  326 621 rays/s  1.58x
+
+after   scalar  51.8 ms  490 265 rays/s   polarized 73.6 ms  345 198 rays/s  1.42x
+        scalar  50.2 ms  506 341 rays/s   polarized 73.0 ms  347 831 rays/s  1.46x
+        scalar  50.6 ms  502 039 rays/s   polarized 72.4 ms  350 902 rays/s  1.43x
+
+waveguide expansion plate, 64 rays per round, 400 rounds
+(crates/taffeta-waveguide/tests/polarized.rs):
+
+before  scalar  81.8 ms  312 913 rays/s   polarized 128.3 ms 199 517 rays/s  1.57x
+        scalar  73.2 ms  349 614 rays/s   polarized 125.6 ms 203 772 rays/s  1.72x
+        scalar 103.9 ms  246 484 rays/s   polarized 190.7 ms 134 226 rays/s  1.84x
+
+after   scalar  75.1 ms  340 739 rays/s   polarized 103.3 ms 247 941 rays/s  1.37x
+        scalar  76.8 ms  333 222 rays/s   polarized 101.9 ms 251 221 rays/s  1.33x
+        scalar  75.1 ms  340 924 rays/s   polarized 102.9 ms 248 682 rays/s  1.37x
+```
+
+Medians: sequential **1.43×** (1.42–1.46) from 1.58×, waveguide **1.37×**
+(1.33–1.37) from 1.72×. The machine was **loaded** — the other three Phase C
+workstreams were building and testing here throughout, and `before` was measured
+before their edits landed. The ratio is a within-run comparison, which is why it
+is the number quoted; the absolute rates are not comparable across the two
+halves and are printed for the record. The same binary read 2.17–2.45 M on the
+expansion fixture early on and 1.55–1.95 M an hour later, and the waveguide cost
+test's own `before` sample swings the same way.
+
+Scalar (three runs each, this session):
+
+```text
+expansion fixture    before 2 338 503 / 2 170 412 / 2 450 608 rays/s
+                     after  2 395 749 / 2 336 394 / 2 275 323 rays/s
+fresnel slab         before 3 372 613 / 3 358 838 / 3 281 098 rays/s
+                     after  3 361 864 / 3 293 179 / 3 230 308 rays/s
+```
+
+Medians 2.34 M and 3.29 M against 2.34 M and 3.36 M: unchanged within the
+machine's load. The only structural change the scalar path sees is the larger
+`Branch` (40 → 112 bytes: the carrier), so it was A/B'd directly — two binaries,
+interleaved in one session, carrier against a 48-byte stand-in:
+
+```text
+expansion   carrier 2.16 / 2.26 / 2.18 / 2.29 M rays/s
+            thin    2.25 / 2.02 / 2.33 / 2.33 M rays/s
+slab        carrier 3.14 / 3.07 / 3.21 / 3.15 M rays/s
+            thin    3.13 / 3.04 / 3.11 / 3.16 M rays/s
+```
+
+No measurable difference, so the carrier stays.
+
+### Verification
+
+```text
+cargo test --workspace --no-fail-fast
+        -> 751 passed, 0 failed, 10 ignored at the run above (731 at the Phase B
+           review; 766 an hour later). The count is a snapshot of a shared
+           workspace: this workstream adds 4 tests, and the other three Phase C
+           workstreams were landing theirs throughout.
+cargo clippy --workspace --all-targets
+        -> clean for core, seq and waveguide; one `unused import` warning in
+           crates/taffeta-waveguide/tests/roulette.rs, another workstream's file
+cargo doc --workspace --no-deps
+        -> no warnings from this workstream; one private-link warning in
+           crates/taffeta-waveguide/src/bvh.rs, another workstream's file
+cargo test -p taffeta-core
+        -> 168 passed (165 before; 3 new)
+cargo test --release -p taffeta-waveguide --test polarized --test ledger
+        -> 9 passed, 1 ignored (cost); ledger 3 passed
+cargo test --release -p taffeta-seq --test polarized
+        -> 9 passed, 1 ignored (cost)
+```
+

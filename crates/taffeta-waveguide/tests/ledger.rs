@@ -244,8 +244,17 @@ fn the_polarized_trace_is_bit_identical_to_the_recorded_one() -> TestResult {
     let results = Tracer::new(&plate.scene, &config).trace_polarized(&rays, &state)?;
 
     // Five words: the Stokes parameters of every detector hit, the hits' own
-    // energies and points plus the last basis, the accumulated 3×3 operators,
+    // energies and points plus the readout pair, the accumulated 3×3 operators,
     // the resolved fields, and the ledger buckets plus the resolved powers.
+    //
+    // One word moved when the readout pair became the one carried along the beam
+    // (`BeamFrame`) instead of the last hit's own: word 1, the only one the pair
+    // enters (`PolarizedTraceResult::basis`, folded in as `ŝ.x` and `p̂.y`). It
+    // was `0x075b_631b_7881_30e5`; the other four words, the detector hit
+    // energies and points in word 1 included, are unchanged — with the per-hit
+    // pair restored in the tracer this test passes against the old value, which
+    // is what says so. The physics is bit-identical; the pair the matrix is read
+    // back in is not, and that is the point of the change.
     let mut acc: Digest = [0xcbf2_9ce4_8422_2325; 5];
     let mut interactions = 0;
     for result in &results {
@@ -290,7 +299,7 @@ fn the_polarized_trace_is_bit_identical_to_the_recorded_one() -> TestResult {
         acc,
         [
             0xea66_2640_675d_e815,
-            0x075b_631b_7881_30e5,
+            0x1e8e_b945_2869_b625,
             0x4a41_6ae9_bd5f_3e65,
             0xf499_8495_dcf0_3905,
             0x3d9c_91e4_f201_2be5,

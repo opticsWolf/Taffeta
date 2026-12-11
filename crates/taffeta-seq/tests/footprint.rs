@@ -11,7 +11,11 @@
 
 mod common;
 
-use taffeta_seq::field::Field;
+use taffeta_core::aperture::ApertureShape;
+use taffeta_seq::aiming::{AimingMode, Launcher};
+use taffeta_seq::builder::{Row, SystemBuilder};
+use taffeta_seq::field::{Field, Pupil};
+use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::presets;
 use taffeta_seq::system::{ClearAperture, SequentialSystem};
 
@@ -129,4 +133,146 @@ fn a_solved_image_plane_is_sized_for_the_field() {
     common::assert_close(detector, 8.82027829541442, 1e-9, "the detector radius");
     assert_eq!(report.blocked, 0);
     assert_eq!(system.surfaces[image].semi_diameter_mm(), Some(detector));
+}
+
+/// A plano-convex singlet with the stop on its flat front face, as in the
+/// unit tests of the solve: the footprint is a circle at every surface.
+fn singlet(stop_radius_mm: f64) -> SequentialSystem {
+    SystemBuilder::new()
+        .row(Row::new(0.0, 10.0).glass("N-BK7").semi_diameter(stop_radius_mm))
+        .row(Row::new(-51.68, 0.0).solve_semi_diameter())
+        .with_stop(0)
+        .build(&common::catalogue())
+        .expect("the singlet builds")
+        .with_image_plane(95.0, Some(20.0))
+        .expect("the image plane is added")
+}
+
+#[test]
+fn a_round_footprint_keeps_a_circular_aperture() {
+    // On axis in a rotationally symmetric system the footprint is a circle, so
+    // the solve must write the circle it always did — not an ellipse whose axes
+    // differ in the twelfth digit.
+    let mut system = singlet(5.0);
+    let report = system
+        .solve_semi_diameters(&[Field::on_axis()], &[common::D_LINE], 1.0)
+        .expect("the solve runs");
+    assert_eq!(report.elliptical, 0, "a singlet on axis has a round footprint");
+    let solved = report.semi_diameter_mm(1).expect("the back surface is sized");
+    match system.surfaces[1].surface.aperture.as_ref().map(|a| a.shape.clone()) {
+        Some(ApertureShape::Circular { radius_mm }) => {
+            common::assert_close(radius_mm, solved, 0.0, "the circular radius is the report's");
+        }
+        other => panic!("expected a circular aperture, got {other:?}"),
+    }
+    // And it is still the marginal ray's height: 5 mm of stop, less the ring's
+    // part in a million.
+    assert!((solved - 5.0).abs() < 1e-4, "the back surface takes the marginal height, got {solved}");
+}
+
+#[test]
+fn an_oblique_footprint_is_stretched_into_an_ellipse() {
+    // 10° of field through a 20 mm plate stretches the footprint along the
+    // plane of incidence, so the solve squeezes the across-the-page axis.
+    let mut system = SystemBuilder::new()
+        .row(Row::new(0.0, 20.0).glass("N-BK7").semi_diameter(2.0))
+        .row(Row::new(0.0, 0.0).solve_semi_diameter())
+        .with_stop(0)
+        .build(&common::catalogue())
+        .expect("the plate builds")
+        .with_image_plane(50.0, Some(20.0))
+        .expect("the image plane is added");
+    let report = system
+        .solve_semi_diameters(&[Field::on_axis(), Field::angle_y(10.0)], &[common::D_LINE], 1.0)
+        .expect("the solve runs");
+    assert_eq!(report.elliptical, 1, "the plate's back face is the one that is stretched");
+    let solved = report.semi_diameter_mm(1).expect("the back surface is sized");
+    let shape = system.surfaces[1]
+        .surface
+        .aperture
+        .as_ref()
+        .map(|aperture| aperture.shape.clone())
+        .expect("the back face has an aperture");
+    match shape {
+        ApertureShape::Elliptical { semi_axis_x_mm, semi_axis_y_mm } => {
+            println!("plate back face: {semi_axis_x_mm} x {semi_axis_y_mm} mm, report {solved}");
+            // The major axis keeps the largest radial height, which is the
+            // number the report always quoted.
+            common::assert_close(semi_axis_y_mm, solved, 0.0, "the major semi-axis is the report's");
+            assert!(semi_axis_x_mm < semi_axis_y_mm, "the stretch is meridional");
+            // A circle would have needed 4.3048 mm of glass across the page;
+            // the ellipse needs 0.6947 of that.
+            let area_ratio = semi_axis_x_mm / semi_axis_y_mm;
+            assert!(
+                (0.6..0.75).contains(&area_ratio),
+                "expected the across-the-page axis to come out near 0.67 of the meridian, got \
+                 {area_ratio}"
+            );
+        }
+        other => panic!("expected an elliptical aperture, got {other:?}"),
+    }
+}
+
+#[test]
+fn every_traced_footprint_point_lies_inside_a_solved_aperture() {
+    // The solve's own ring is 16 samples per field, so a conservative aperture
+    // is not the same thing as an aperture through its samples. Sample far more
+    // finely — 256 points on the stop edge and four inner rings — and check the
+    // public `Aperture::contains`, which is what the tracer vignettes with.
+    let catalogue = common::catalogue();
+    let mut system = cooke(&catalogue).with_solved_apertures();
+    let fields = [Field::on_axis(), Field::angle_y(5.0), Field::angle_y(10.0)];
+    let report = system
+        .solve_semi_diameters(&fields, &[common::D_LINE], 1.0)
+        .expect("the solve runs");
+    println!(
+        "solved {:?}, {} elliptical",
+        report.semi_diameters_mm, report.elliptical
+    );
+    assert!(report.elliptical > 0, "the Cooke's obliquely seen rows have to be elliptical");
+    for (index, surface) in system.surfaces.iter().enumerate() {
+        println!("  surface {index}: {:?}", surface.surface.aperture.as_ref().map(|a| a.shape.clone()));
+    }
+
+    let resolved = system.resolve().expect("the solved system resolves");
+    let entrance_pupil = ParaxialSystem::new(&resolved, common::D_LINE)
+        .expect("the paraxial model")
+        .entrance_pupil()
+        .expect("the stop defines an entrance pupil");
+    let launcher = Launcher::new(&resolved, common::D_LINE)
+        .expect("the launcher builds")
+        .with_mode(AimingMode::RealIterative)
+        .with_pupil_radius(entrance_pupil.semi_diameter_mm);
+
+    let mut checked = 0usize;
+    for field in fields {
+        for (count, radius) in [(256usize, 1.0 - 1e-6), (32, 0.8), (32, 0.5), (32, 0.2)] {
+            for k in 0..count {
+                let pupil = Pupil::from_polar(radius, std::f64::consts::TAU * k as f64 / count as f64);
+                let ray = launcher.launch(field, pupil).expect("the launch");
+                let traced = taffeta_seq::trace::trace(&resolved, &ray).expect("the trace");
+                for record in &traced.records {
+                    if !system.surfaces[record.index].clear_aperture.is_solved() {
+                        continue;
+                    }
+                    let aperture = system.surfaces[record.index]
+                        .surface
+                        .aperture
+                        .as_ref()
+                        .expect("a solved surface has an aperture");
+                    assert!(
+                        aperture.contains(record.local.x, record.local.y),
+                        "surface {} clipped a footprint point ({}, {}) with {:?}",
+                        record.index,
+                        record.local.x,
+                        record.local.y,
+                        aperture.shape
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    // 5 solved rows behind the stop, plus the three in front of it.
+    assert!(checked > 5000, "only {checked} hits were checked");
 }

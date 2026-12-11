@@ -267,7 +267,6 @@ fn trace_polarized_state(
     let mut tir = 0usize;
     let mut blocked: Option<BlockReason> = None;
     let mut e: Option<ComplexField> = field;
-    let mut prt = Matrix3::<Index>::identity();
     let mut input_basis: Option<(Vec3, Vec3)> = None;
     let mut output_basis: Option<(Vec3, Vec3)> = None;
     // The pair the readout is written in: the first hit's basis, carried along
@@ -360,21 +359,21 @@ fn trace_polarized_state(
             Some(branch) => {
                 let amplitudes = branch_amplitudes(&ctx, &branch, s.kind());
                 let k_out = s.frame().to_global_direction(branch.direction);
-                let matrix = amplitudes.prt(&current.direction, &hit.global.normal, &k_out);
-                e_now = matrix * e_now;
-                let power = e_now.iter().map(|z| z.norm_sqr()).sum();
                 // The readout pair follows the light through this hit instead
                 // of being rebuilt from the surface's own names: the pair the
                 // hit names on the way in, the p̂ it leaves by, and one change
-                // of basis — all of which are already computed here.
+                // of basis — all of which are already computed here, and the
+                // pair the operator is built from is the same one.
                 let pair_out = taffeta_core::polarization::p_out(&basis_in.0, &k_out, amplitudes.side);
+                let matrix = amplitudes.prt_with(&basis_in, &pair_out);
+                e_now = matrix * e_now;
+                let power = e_now.iter().map(|z| z.norm_sqr()).sum();
                 let frame = carried.get_or_insert_with(|| BeamFrame::new(basis_in.0, basis_in.1));
                 frame.carry_through(&basis_in, &pair_out);
                 output_basis = Some(frame.pair());
                 (amplitudes.source, matrix, power)
             }
         };
-        prt = matrix * prt;
         steps.push(PolarizedStep {
             surface: s.index,
             kind: primary.map(|o| o.kind),
@@ -415,6 +414,13 @@ fn trace_polarized_state(
             break;
         }
     }
+
+    // `P_n···P_1`, multiplied out once at the end from the operators the steps
+    // already carry: the same order as accumulating them hit by hit, so the same
+    // bits, and no product for a hit whose operator only feeds the next one.
+    let prt = steps
+        .iter()
+        .fold(Matrix3::<Index>::identity(), |acc, step| step.matrix * acc);
 
     Ok(PolarizedTrace {
         trace: TraceResult {

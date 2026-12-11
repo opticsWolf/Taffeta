@@ -602,11 +602,24 @@ impl JonesMatrix {
     pub fn prt_matrix(&self, k_in: &Vec3, normal: &Vec3, k_out: &Vec3, side: Side) -> Matrix3<Index> {
         let (s_hat, p_in) = crate::polarization::sp_basis(k_in, normal);
         let p_out = crate::polarization::p_out(&s_hat, k_out, side);
+        self.prt_matrix_with(&s_hat, &p_in, &p_out)
+    }
+
+    /// [`Self::prt_matrix`] from the three axes a tracer already holds: the
+    /// hit's own `(ŝ, p̂_in)` and the branch's outgoing `p̂`.
+    ///
+    /// A tracer computes all three anyway — `(ŝ, p̂_in)` is
+    /// [`sp_basis`](crate::polarization::sp_basis) of the incoming ray,
+    /// `p̂_out` is [`p_out`](crate::polarization::p_out) of the branch, and the
+    /// carried [`BeamFrame`](crate::polarization::BeamFrame) needs both — so
+    /// asking for them here would be two basis rebuilds per hit for nothing.
+    #[must_use]
+    pub fn prt_matrix_with(&self, s_hat: &Vec3, p_in: &Vec3, p_out: &Vec3) -> Matrix3<Index> {
         let (m_ss, m_sp, m_ps, m_pp) = (
-            outer(&s_hat, &s_hat),
-            outer(&s_hat, &p_in),
-            outer(&p_out, &s_hat),
-            outer(&p_out, &p_in),
+            outer(s_hat, s_hat),
+            outer(s_hat, p_in),
+            outer(p_out, s_hat),
+            outer(p_out, p_in),
         );
         let mut p = Matrix3::zeros();
         for i in 0..3 {

@@ -11,16 +11,35 @@
 //! Concretely, for each ray:
 //!
 //! ```text
-//! OPD = (offset from the object wavefront) + OPL(ray) − n'·t(ray) − [ OPL(chief) − n'·R ]
+//! OPD = [ OPL(chief) − n′·R ] − [ OPL(ray) − n′·t(ray) ] − launch_offset
+//! launch_offset = n·L·(origin − origin_chief)      (object at infinity only)
 //! ```
 //!
-//! where `t(ray)` is the distance from the ray's image-plane hit back to the
+//! where `t(ray)` is the distance from the ray's image-plane hit forward to the
 //! sphere (solved exactly for the ray's own geometry, so tilt and defocus are
-//! included) and `R` the sphere radius. Rays come from the launcher, so the OPD
-//! is defined for whatever aiming mode produced them.
+//! included) and `R` the sphere radius. This is Optiland's sign: positive OPD
+//! means the ray's optical path to the reference sphere is shorter than the
+//! chief ray's, which is the conventional sign of a wavefront error W(ρ) with
+//! positive defocus, third-order spherical aberration and so on for a focal
+//! system.
 //!
-//! Everything is in millimetres internally and reported in waves of the trace
-//! wavelength.
+//! `L` in the launch offset is the **launch** direction cosine of the ray — the
+//! direction it left the object plane with, not the direction it arrives at the
+//! image with. The offset is the incident phase `n·u·r` that the common launch
+//! plane hides: an oblique beam's constant-phase surfaces are tilted with
+//! respect to it, so without this term every off-axis field would show a
+//! spurious linear tilt across the pupil.
+//!
+//! The sphere radius comes from the stop index alone
+//! ([crate::paraxial::ParaxialSystem::exit_pupil_position]), so a stop that
+//! carries no clear aperture still defines a reference. When the exit pupil is
+//! at infinity — a telecentric image space, or an afocal system — the sphere's
+//! limit is the plane through the image point normal to the chief ray's exit
+//! direction and `R` is reported as [`f64::INFINITY`].
+//!
+//! Rays come from the launcher, so the OPD is defined for whatever aiming mode
+//! produced them. Everything is in millimetres internally and reported in waves
+//! of the trace wavelength.
 
 use taffeta_core::types::Vec2;
 
@@ -56,7 +75,9 @@ pub struct Wavefront {
     pub field: Field,
     /// Vacuum wavelength in nm.
     pub wavelength_nm: f64,
-    /// Radius of the reference sphere in mm.
+    /// Radius of the reference sphere in mm, or [`f64::INFINITY`] when the
+    /// exit pupil is at infinity and the reference surface is a plane (a
+    /// telecentric image space, or an afocal system).
     pub reference_radius_mm: f64,
     /// The samples, in pattern order.
     pub samples: Vec<PupilSample>,
@@ -70,9 +91,10 @@ impl Wavefront {
     /// Computes the wavefront over a pupil pattern.
     ///
     /// # Errors
-    /// The aiming and trace errors of [`Launcher`], plus
-    /// [`SeqError::Analysis`] when the chief ray itself is blocked (there is
-    /// then no reference) or the exit pupil is unusable.
+    /// The aiming and trace errors of [`Launcher`], [`SeqError::NoStop`] when
+    /// the system declares no aperture stop at all (the pupil, and so the
+    /// reference, is then undefined), plus [`SeqError::Analysis`] when the chief
+    /// ray itself is blocked (there is then no reference).
     pub fn compute(
         system: &crate::system::ResolvedSystem,
         field: Field,
@@ -110,7 +132,7 @@ impl Wavefront {
         Ok(Self {
             field,
             wavelength_nm: launcher.wavelength_nm(),
-            reference_radius_mm: reference.radius_mm,
+            reference_radius_mm: reference.radius_mm.unwrap_or(f64::INFINITY),
             samples,
             rms_waves,
             peak_to_valley_waves,
@@ -171,18 +193,26 @@ impl OpdFan {
 }
 
 /// The chief ray and the reference sphere it defines.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Reference {
     /// Image point of the chief ray, global mm.
     image_point: taffeta_core::types::Vec3,
-    /// Exit direction of the chief ray.
+    /// Exit direction of the chief ray: the axis the exit pupil's place is
+    /// measured along, and the normal of the plane reference surface.
     direction: taffeta_core::types::Vec3,
+    /// Launch direction of the chief ray, i.e. the direction it left the object
+    /// plane with. The launch offset is measured along this, not along
+    /// [`Reference::direction`]: an oblique beam's constant-phase surface is
+    /// tilted with respect to the launch plane.
+    launch_direction: taffeta_core::types::Vec3,
     /// Chief ray's optical path, mm.
     opl_mm: f64,
     /// Launch origin of the chief ray, global mm.
     origin: taffeta_core::types::Vec3,
-    /// Reference sphere radius, mm.
-    radius_mm: f64,
+    /// Reference sphere radius in mm, or `None` when the exit pupil is at
+    /// infinity and the reference surface is the plane through
+    /// [`Reference::image_point`] normal to [`Reference::direction`].
+    radius_mm: Option<f64>,
     /// Index of the image-space medium.
     n_image: f64,
     /// Object-space index (0 when there is no object-side offset term).
@@ -192,26 +222,40 @@ struct Reference {
     infinite: bool,
     /// Vacuum wavelength in mm.
     wavelength_mm: f64,
+    /// The trace's per-surface indices, evaluated once for the whole bundle.
+    indices: crate::trace::Indices,
 }
 
 impl Reference {
     fn build(launcher: &Launcher<'_>, field: Field) -> Result<Self> {
+        let indices = crate::trace::Indices::new(launcher.system(), launcher.wavelength_nm());
         let aim = launcher.aim(field, Pupil::on_axis())?;
-        let result = crate::trace::trace(launcher.system(), &aim.ray)?;
+        let result = crate::trace::trace_with(launcher.system(), &aim.ray, &indices)?;
         if result.blocked.is_some() || result.records.len() != launcher.system().len() {
             return Err(SeqError::Analysis(format!(
-                "the chief ray for {:?} is blocked; there is no wavefront reference",
-                field
+                "the chief ray for {field:?} is blocked; there is no wavefront reference"
             )));
         }
         let record = result
             .record_at_image(launcher.system())
             .ok_or_else(|| SeqError::Analysis("the chief ray reached no image surface".into()))?;
-        let exit_pupil = launcher.paraxial().exit_pupil().ok();
-        let radius_mm = exit_pupil
-            .map(|p| p.position_mm.abs())
-            .filter(|r| r.is_finite() && *r > 0.0)
-            .unwrap_or(1e6);
+        // The reference sphere is centred on the image point and passes through
+        // the exit pupil's centre, so its radius is that 3-D separation. The
+        // pupil's *place* fixes it, and the place comes from the stop index
+        // alone, so a stop with no clear aperture is no obstacle.
+        let position_mm = launcher.paraxial().exit_pupil_position()?;
+        let radius_mm = if position_mm.is_finite() {
+            let vertex = launcher
+                .system()
+                .surfaces()
+                .last()
+                .map_or_else(taffeta_core::types::Vec3::zeros, |s| s.vertex());
+            let pupil = vertex + record.direction * position_mm;
+            Some((pupil - record.point).norm())
+        } else {
+            // Telecentric image space, or afocal: the sphere's limit is a plane.
+            None
+        };
         let n_image = record.n_after;
         let n_object = if matches!(launcher.system().conjugate(), Conjugate::Infinite) {
             launcher.paraxial().object_index()
@@ -221,6 +265,7 @@ impl Reference {
         Ok(Self {
             image_point: record.point,
             direction: record.direction,
+            launch_direction: aim.ray.direction,
             opl_mm: result.opl_mm,
             origin: aim.ray.origin,
             radius_mm,
@@ -228,12 +273,13 @@ impl Reference {
             n_object,
             infinite: matches!(launcher.system().conjugate(), Conjugate::Infinite),
             wavelength_mm: launcher.wavelength_nm() * 1e-6,
+            indices,
         })
     }
 
     fn sample(&self, launcher: &Launcher<'_>, field: Field, pupil: Pupil) -> Result<PupilSample> {
         let aim = launcher.aim(field, pupil)?;
-        let result = crate::trace::trace(launcher.system(), &aim.ray)?;
+        let result = crate::trace::trace_with(launcher.system(), &aim.ray, &self.indices)?;
         let Some(record) = result.record_at_image(launcher.system()) else {
             return Ok(PupilSample {
                 pupil,
@@ -256,29 +302,56 @@ impl Reference {
                 blocked,
             });
         }
-        // Exact distance from the image-plane hit back to the reference sphere
-        // along the ray: t² − 2t(Δ·k) + |Δ|² − R² = 0, near root.
+        // Distance from the image-plane hit forward to the reference surface.
+        // Sphere: t² − 2t(Δ·k) + |Δ|² − R² = 0, near root. Plane: the chief's
+        // exit direction is the normal, so t = −(Δ·n)/(k·n) with Δ measured
+        // from the plane's pole at the image point.
         let delta = record.point - self.image_point;
-        let along = delta.dot(&record.direction);
-        let discriminant = along * along - delta.norm_squared() + self.radius_mm * self.radius_mm;
-        if discriminant < 0.0 {
-            return Ok(PupilSample {
-                pupil,
-                image_point: Some(image_point),
-                opl_mm: result.opl_mm,
-                opd_mm: None,
-                opd_waves: None,
-                blocked: None,
-            });
-        }
-        let distance_to_sphere = along + discriminant.sqrt();
+        let to_surface = match self.radius_mm {
+            Some(radius) => {
+                let along = delta.dot(&record.direction);
+                let discriminant = along * along - delta.norm_squared() + radius * radius;
+                if discriminant < 0.0 {
+                    return Ok(PupilSample {
+                        pupil,
+                        image_point: Some(image_point),
+                        opl_mm: result.opl_mm,
+                        opd_mm: None,
+                        opd_waves: None,
+                        blocked: None,
+                    });
+                }
+                along + discriminant.sqrt()
+            }
+            None => {
+                let cosine = record.direction.dot(&self.direction);
+                if cosine.abs() < 1e-12 {
+                    return Ok(PupilSample {
+                        pupil,
+                        image_point: Some(image_point),
+                        opl_mm: result.opl_mm,
+                        opd_mm: None,
+                        opd_waves: None,
+                        blocked: None,
+                    });
+                }
+                -delta.dot(&self.direction) / cosine
+            }
+        };
+        // The incident phase across the launch plane, along the *launch*
+        // direction: without it an oblique beam would show a spurious tilt.
         let offset = if self.infinite {
-            self.n_object * self.direction.dot(&(aim.ray.origin - self.origin))
+            self.n_object * self.launch_direction.dot(&(aim.ray.origin - self.origin))
         } else {
             0.0
         };
-        let chief_to_sphere = self.opl_mm - self.n_image * self.radius_mm;
-        let opd_mm = offset + result.opl_mm - self.n_image * distance_to_sphere - chief_to_sphere;
+        // Optiland's sign: chief-to-reference minus ray-to-reference, in
+        // optical path, with the launch phase restored on the ray's side.
+        let chief_to_reference = self
+            .radius_mm
+            .map_or(self.opl_mm, |radius| self.opl_mm - self.n_image * radius);
+        let opd_mm =
+            chief_to_reference - (result.opl_mm - self.n_image * to_surface) - offset;
         Ok(PupilSample {
             pupil,
             image_point: Some(image_point),

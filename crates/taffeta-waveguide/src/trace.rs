@@ -43,6 +43,19 @@
 //! [`TraceConfig::seed`] and the ray index, so a batch is reproducible
 //! whatever the thread count.
 //!
+//! Declaring the eyebox — [`TraceConfig::with_eyebox`] — makes that draw
+//! importance-sampled, and nothing about it is a guess. Before it draws, the
+//! tracer looks one surface ahead for each branch, which is the query the branch
+//! would have needed anyway, and settles the branches whose fate it already
+//! knows: one that ends on the eyebox is **followed exactly**, because a terminal
+//! delivery has no variance to sample and costs a branch rather than a tree; one
+//! that is absorbed at a side wall, or that leaves the scene, is **booked** in the
+//! bucket the deterministic trace would have used. Only the branches that are
+//! still undetermined are drawn for, carrying what the drawn set was collectively
+//! worth. The estimate stays unbiased, the ledger keeps closing per trace, and the
+//! eyebox map of the plate fixture comes out exact rather than sampled
+//! (`tests/roulette.rs`, report §10.3).
+//!
 //! # Polarized mode
 //!
 //! [`Tracer::trace`] follows power weights, which is all a scalar ledger needs.
@@ -71,6 +84,20 @@
 //! carries the Fresnel amplitudes, so the two agree there. The plate faces
 //! branch, so the reflected share is traced as light, not booked as absorbed.
 //!
+//! # The readout pair is carried along the beam
+//!
+//! Reading an accumulated matrix back as a 2×2 needs a pair at each end, and
+//! taking each end's own surface pair is wrong across a fold: the convention
+//! carries `p̂` unflipped through a reflection while the next hit *names* it as
+//! `ŝ × k̂`, so an even number of reflections reverses the name and the readout
+//! picks that up as a π of basis — not of light — in the retardance
+//! (`step-4b-part2-report.md` §4/§7). The tracer therefore carries one pair along
+//! each branch, [`BeamFrame`], starting as the first hit's own `(ŝ, p̂_in)` and
+//! transported through every hit by the change of basis the hit implies. A slab's
+//! zig-zag then reads out like the straight path its bounces unfold to: `N`
+//! total internal reflections report `N` times the per-bounce s−p phase, and
+//! nothing else.
+//!
 //! # Parallelism
 //!
 //! [`Tracer::trace`] maps over the input rays with rayon and collects in input
@@ -85,7 +112,7 @@ use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{Branch, BranchKind, Context, InteractionKind};
 use taffeta_core::nalgebra::Matrix3;
 use taffeta_core::polarization::{
-    ComplexField, JonesMatrix, JonesVector, Stokes, branch_amplitudes,
+    BeamFrame, ComplexField, JonesMatrix, JonesVector, Stokes, branch_amplitudes,
 };
 use taffeta_core::{Frame, Outgoing, Ray, Vec3};
 
@@ -124,6 +151,14 @@ pub struct TraceConfig {
     /// Safety cap on the interactions of one trace; the branches left when it
     /// is reached count as cutoff.
     pub max_interactions: usize,
+    /// The detector surface an eyebox sits on, for
+    /// [`TraceMode::RussianRoulette`].
+    ///
+    /// A branch whose next surface is this one hands its energy straight to the
+    /// eyebox, so the tracer follows it exactly rather than drawing for it: a
+    /// terminal delivery has no variance to sample, and following it costs one
+    /// branch, not a tree. `None` leaves the draw purely weight-proportional.
+    pub eyebox: Option<usize>,
 }
 
 impl Default for TraceConfig {
@@ -136,6 +171,7 @@ impl Default for TraceConfig {
             seed: 0x5EED_0001,
             max_paths: 0,
             max_interactions: 1_000_000,
+            eyebox: None,
         }
     }
 }
@@ -173,6 +209,15 @@ impl TraceConfig {
     #[must_use]
     pub fn with_energy_cutoff(mut self, cutoff: f64) -> Self {
         self.energy_cutoff = cutoff;
+        self
+    }
+
+    /// Declares the detector surface an eyebox sits on, so a roulette trace can
+    /// follow the branches that reach it instead of drawing for them; see
+    /// [`TraceConfig::eyebox`].
+    #[must_use]
+    pub fn with_eyebox(mut self, detector: usize) -> Self {
+        self.eyebox = Some(detector);
         self
     }
 }
@@ -287,12 +332,18 @@ struct LoopScratch {
     outgoing: Vec<Outgoing>,
     /// Children of one interaction, with their fields (roulette mode only).
     children: Vec<ChildState>,
+    /// What a roulette hit is worth doing with each of its branches.
+    plans: Vec<Worth>,
     /// The scalar pending stack.
     pending: Vec<Pending>,
     /// The polarized pending stack.
     polarized: Vec<PolarizedPending>,
     /// Path nodes, linked into the recorded chains.
     paths: Vec<PathNode>,
+    /// Operators of the polarized trace, linked into per-state chains.
+    prt_nodes: Vec<PrtNode>,
+    /// The links of one chain, while it is being multiplied out.
+    prt_walk: Vec<usize>,
 }
 
 impl LoopScratch {
@@ -335,6 +386,52 @@ fn recorded(paths: &[PathNode], link: PathLink) -> PathRecord {
 fn push_path(paths: &mut Vec<PathNode>, parent: PathLink, step: PathStep) -> PathLink {
     paths.push(PathNode { step, parent });
     PathLink(paths.len() - 1)
+}
+
+/// Where one branch operator of a polarized trace sits in
+/// [`LoopScratch::prt_nodes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PrtLink(usize);
+
+impl PrtLink {
+    /// No operator behind it: the launch, whose operator is the identity.
+    const NONE: Self = Self(usize::MAX);
+}
+
+/// One branch's operator, and the operator before it.
+///
+/// The accumulated operator of a state is `P_n···P_1` — one matrix product per
+/// branch on the chain. Carrying the chain instead of the product means the
+/// product happens once, for the one state the result reports, and in the same
+/// order it did when it was accumulated hit by hit: the same bits, not the same
+/// arithmetic done twice.
+#[derive(Debug, Clone)]
+struct PrtNode {
+    /// The operator this branch applied.
+    matrix: Matrix3<Index>,
+    /// The operator before it, or [`PrtLink::NONE`] at the launch.
+    parent: PrtLink,
+}
+
+/// Records `matrix` behind `parent` and returns the new link.
+fn push_prt(nodes: &mut Vec<PrtNode>, parent: PrtLink, matrix: Matrix3<Index>) -> PrtLink {
+    nodes.push(PrtNode { matrix, parent });
+    PrtLink(nodes.len() - 1)
+}
+
+/// `P_n···P_1` of the chain ending at `link`, walking it once.
+fn recorded_prt(nodes: &[PrtNode], link: PrtLink, walk: &mut Vec<usize>) -> Matrix3<Index> {
+    walk.clear();
+    let mut cursor = link;
+    while let Some(node) = nodes.get(cursor.0) {
+        walk.push(cursor.0);
+        cursor = node.parent;
+    }
+    let mut acc = Matrix3::<Index>::identity();
+    for &index in walk.iter().rev() {
+        acc = nodes[index].matrix * acc;
+    }
+    acc
 }
 
 /// Whether both indices are finite, as
@@ -402,7 +499,7 @@ impl<'a> Tracer<'a> {
         let cfg = self.config;
         let record = cfg.max_paths > 0;
         let mut rng = Rng::new(seed);
-        let LoopScratch { candidates, branches, outgoing, pending, paths, .. } = scratch;
+        let LoopScratch { candidates, branches, outgoing, pending, paths, plans, .. } = scratch;
         pending.clear();
         paths.clear();
         pending.push(Pending { ray: *ray, depth: 0, tir: 0, path: PathLink::NONE });
@@ -484,24 +581,73 @@ impl<'a> Tracer<'a> {
             if outgoing.is_empty() {
                 continue;
             }
-            let chosen = match cfg.mode {
-                TraceMode::Deterministic => None,
-                TraceMode::RussianRoulette => {
-                    // Probability proportional to weight, full energy carried
-                    // down the chosen branch, so E[carried along i] = wᵢ.
-                    Some(roulette_pick(outgoing, rng.next_f64(), carried))
-                }
-            };
             // `energy − removed` rather than `carried`, so an interaction whose
             // weights overshoot 1.0 cannot invent energy along the roulette path.
             let full = energy - removed;
+            // The roulette's look-ahead, which only a declared eyebox turns on:
+            // one nearest-hit query per branch — the query the branch would need
+            // anyway — saying which branches are worth following exactly, which
+            // are worth drawing for, and which are worth neither (see `Worth`).
+            // Without an eyebox every branch is drawn for, exactly as before.
+            let (mut split_energy, mut dropped_energy, mut drawable) = (0.0_f64, 0.0_f64, 0.0_f64);
+            plans.clear();
+            let chosen = match cfg.mode {
+                TraceMode::Deterministic => None,
+                TraceMode::RussianRoulette => {
+                    for branch in outgoing.iter() {
+                        let plan = if cfg.eyebox.is_some() {
+                            plan_roulette(self.scene, cfg, &branch.ray, cfg.t_min, candidates)?
+                        } else {
+                            Worth::Draw
+                        };
+                        plans.push(plan);
+                        match plan {
+                            Worth::Split => split_energy += branch.ray.energy,
+                            Worth::Edge | Worth::Escape => dropped_energy += branch.ray.energy,
+                            Worth::Draw => drawable += branch.ray.energy,
+                        }
+                    }
+                    if drawable > 0.0 {
+                        // Probability proportional to weight among the branches
+                        // left, so E[carried along i] = wᵢ.
+                        Some(roulette_pick(outgoing, plans, rng.next_f64(), drawable))
+                    } else {
+                        None
+                    }
+                }
+            };
             for (i, branch) in outgoing.drain(..).enumerate() {
-                if chosen.is_some_and(|pick| pick != i) {
+                let plan = match cfg.mode {
+                    TraceMode::Deterministic => Worth::Split,
+                    TraceMode::RussianRoulette => plans.get(i).copied().unwrap_or(Worth::Draw),
+                };
+                if matches!(plan, Worth::Edge | Worth::Escape) {
+                    // Booked where the deterministic trace would have booked it,
+                    // without tracing the branch to find out: the wall it is
+                    // about to be absorbed at, or the scene's own edge. The energy
+                    // is not sampled, so this removes variance rather than adding
+                    // it. The cutoff and depth limits that the branch would have
+                    // met on the stack are applied here instead.
+                    let waste = branch.ray.energy;
+                    if waste < cfg.energy_cutoff || item.depth >= cfg.max_depth || capped {
+                        out.cutoff += waste;
+                    } else if plan == Worth::Edge {
+                        out.edge += waste;
+                    } else {
+                        out.escaped += waste;
+                    }
+                    continue;
+                }
+                // Only the drawn set is reduced to one branch: a split branch is
+                // followed whatever the draw said, and carries its own weight.
+                if plan == Worth::Draw && chosen.is_some_and(|pick| pick != i) {
                     continue;
                 }
                 let mut child = branch.ray;
-                if chosen.is_some() {
-                    child.energy = full;
+                if plan == Worth::Draw && chosen.is_some() {
+                    // The drawn branch carries what the branches it stands for
+                    // were collectively worth: their weights times the energy.
+                    child.energy = full - split_energy - dropped_energy;
                 }
                 let is_tir = branch.kind == BranchKind::TotalInternalReflection;
                 if is_tir {
@@ -552,18 +698,81 @@ impl<'a> Tracer<'a> {
     }
 }
 
-/// Index of the branch a weight-proportional draw at `u` on `[0, total)` picks.
-fn roulette_pick(branches: &[Outgoing], u: f64, total: f64) -> usize {
+/// What a roulette hit is worth doing with one of its branches.
+///
+/// The draw is the only thing that makes a roulette trace differ from run to run,
+/// so anything that can be settled without a draw is settled without one: a
+/// branch that ends at the eyebox is *followed*, and a branch that can deliver
+/// nothing is *booked*. Neither is a guess — both are what the deterministic
+/// trace does with that branch — so dropping the draw there costs no bias and
+/// removes the variance it would have contributed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Worth {
+    /// Followed exactly: the next surface is the eyebox detector, and a
+    /// terminal delivery is worth every branch it costs.
+    Split,
+    /// Not followed, and booked as [`TraceResult::edge`]: the next surface is
+    /// an absorbing side wall, so the branch delivers nothing and its energy
+    /// leaves the plate.
+    Edge,
+    /// Not followed, and booked as [`TraceResult::escaped`]: nothing is in
+    /// front of it.
+    Escape,
+    /// Drawn with probability proportional to weight.
+    Draw,
+}
+
+/// What a roulette trace should do with `ray`, one of the branches of a hit.
+///
+/// One nearest-hit query — the query the branch itself would need — is enough to
+/// say whether the branch is worth following exactly, worth drawing for, or worth
+/// neither. The query is only a look-ahead: `Draw` is what an unrecognised answer
+/// becomes, so the draw stays exactly the weight-proportional one it was.
+fn plan_roulette(
+    scene: &Scene,
+    config: &TraceConfig,
+    ray: &Ray,
+    t_min: f64,
+    scratch: &mut Vec<usize>,
+) -> Result<Worth> {
+    let Some((id, _)) = scene.nearest(ray, t_min, scratch)? else {
+        return Ok(Worth::Escape);
+    };
+    if config.eyebox == Some(id) {
+        return Ok(Worth::Split);
+    }
+    let Some(surface) = scene.surface(id) else {
+        return Ok(Worth::Draw);
+    };
+    // An edge wall that only absorbs: the whole branch is booked there, and
+    // nothing of it can reach a detector. A polished or coated wall branches,
+    // and is left to the draw like any other surface.
+    if surface.role == SurfaceRole::Edge
+        && surface.surface.interaction.kind() == InteractionKind::Absorb
+    {
+        return Ok(Worth::Edge);
+    }
+    Ok(Worth::Draw)
+}
+
+/// Index of the branch a weight-proportional draw at `u` on `[0, total)` picks,
+/// among those `plans` marks [`Worth::Draw`].
+fn roulette_pick(branches: &[Outgoing], plans: &[Worth], u: f64, total: f64) -> usize {
     let target = u * total;
     let mut acc = 0.0;
+    let mut last = 0;
     for (i, branch) in branches.iter().enumerate() {
+        if plans.get(i).copied().unwrap_or(Worth::Draw) != Worth::Draw {
+            continue;
+        }
         acc += branch.ray.energy;
         if target < acc {
             return i;
         }
+        last = i;
     }
     // Only reachable through rounding at the far end of the last branch.
-    branches.len().saturating_sub(1)
+    last
 }
 
 /// What one input ray became when its *field* was traced.
@@ -587,8 +796,16 @@ pub struct PolarizedTraceResult {
     /// input state was written in, and the one the accumulated matrix is read
     /// back from. `None` for a ray that met nothing.
     pub input_basis: Option<(Vec3, Vec3)>,
-    /// The `(ŝ, p̂)` pair of the last surface it met, so that [`Self::stokes`]
-    /// has a basis to write the field in.
+    /// The pair the matrix is read back in at the last surface reached: the
+    /// first hit's own `(ŝ, p̂_in)`, carried along the beam through every hit
+    /// since ([`BeamFrame`]). [`Self::field`] and [`Self::stokes`] are written in
+    /// it. `None` for a ray that met nothing.
+    ///
+    /// Carrying one pair — rather than rebuilding the last hit's own — is what
+    /// makes a folded path read out like its unfolded twin: the convention names
+    /// `p̂` as `ŝ × k̂` at every hit while carrying it unflipped through a
+    /// reflection, so a pair rebuilt hit by hit comes back reversed after an
+    /// even number of reflections, which is a π of *basis*, not of light.
     pub basis: Option<(Vec3, Vec3)>,
 }
 
@@ -599,15 +816,15 @@ impl PolarizedTraceResult {
         self.field.iter().map(|z| z.norm_sqr()).sum()
     }
 
-    /// The Stokes parameters of the resolved field in the last hit's `(ŝ, p̂)`
-    /// pair, or `None` for a state that never met a surface.
+    /// The Stokes parameters of the resolved field in the carried pair
+    /// [`Self::basis`], or `None` for a state that never met a surface.
     #[must_use]
     pub fn stokes(&self) -> Option<Stokes> {
         self.basis.map(|(s_hat, p_hat)| Stokes::from_field(&self.field, &s_hat, &p_hat))
     }
 
     /// The accumulated matrix read back as a 2×2 between the launch pair and the
-    /// pair of the last hit, or `None` for a state that never met a surface.
+    /// carried pair, or `None` for a state that never met a surface.
     ///
     /// This is what [`Self::diattenuation`] and [`Self::retardance`] describe; a
     /// 3×3 in world coordinates cannot be two-dimensioned without naming the two
@@ -649,10 +866,11 @@ struct PolarizedPending {
     ray: Ray,
     /// The field it carries, in world coordinates.
     field: ComplexField,
-    /// The operator accumulated behind it.
-    prt: Matrix3<Index>,
-    /// The `(ŝ, p̂)` pair of the last surface it met.
-    basis: Option<(Vec3, Vec3)>,
+    /// The operator accumulated behind it, as a chain — see [`PrtNode`].
+    prt: PrtLink,
+    /// The readout pair carried along the beam so far, or `None` at the launch,
+    /// where the first hit's own pair becomes the carried one.
+    beam: Option<BeamFrame>,
     /// Interactions behind it.
     depth: u32,
     /// TIR steps behind it.
@@ -661,9 +879,9 @@ struct PolarizedPending {
     path: PathLink,
 }
 
-/// The state a trace resolves last: its field, its accumulated operator and the
-/// pair the operator ends in.
-type ResolvedState = (ComplexField, Matrix3<Index>, Option<(Vec3, Vec3)>);
+/// The state a trace resolves last: its field, the chain of operators behind it
+/// and the pair the operator ends in.
+type ResolvedState = (ComplexField, PrtLink, Option<(Vec3, Vec3)>);
 
 /// One outgoing branch of an interaction, with the field it would carry.
 #[derive(Debug, Clone)]
@@ -672,8 +890,9 @@ struct ChildState {
     field: ComplexField,
     /// The operator itself.
     matrix: Matrix3<Index>,
-    /// The `(ŝ, p̂)` pair the outgoing field is written in.
-    basis: (Vec3, Vec3),
+    /// The readout pair the child carries: the parent's, transported by this
+    /// hit's change of basis.
+    beam: BeamFrame,
     /// The outgoing direction.
     direction: Vec3,
 }
@@ -687,8 +906,8 @@ impl ChildState {
 
 /// The incident side of one interaction, in the form a branch's operator needs.
 ///
-/// Every branch of a hit shares the incident field, the incident direction, the
-/// normal and the `ŝ` of the plane of incidence; only the branch's own
+/// Every branch of a hit shares the incident field, the hit's own `(ŝ, p̂_in)`
+/// pair, the carried readout frame and the surface frame; only the branch's own
 /// amplitudes and direction differ. Bundling the shared half keeps the inner
 /// loop to one call per branch.
 struct Handed<'a> {
@@ -696,12 +915,11 @@ struct Handed<'a> {
     ctx: &'a Context<'a>,
     /// What kind of interaction it is.
     kind: InteractionKind,
-    /// The incident direction, in world coordinates.
-    k_in: &'a Vec3,
-    /// The world normal at the hit.
-    normal: &'a Vec3,
-    /// The `ŝ` of the plane of incidence at the hit.
-    s_hat: &'a Vec3,
+    /// The hit's own `(ŝ, p̂_in)`, in world coordinates.
+    pair_in: &'a (Vec3, Vec3),
+    /// The readout pair carried along the beam so far, or `None` at the first
+    /// hit, where the hit's own pair becomes the carried one.
+    beam: Option<BeamFrame>,
     /// The surface's frame, for the outgoing directions.
     frame: &'a Frame,
     /// The field arriving at the hit.
@@ -713,14 +931,21 @@ impl Handed<'_> {
     fn of(&self, branch: &Branch) -> ChildState {
         let direction = self.frame.to_global_direction(branch.direction);
         let amplitudes = branch_amplitudes(self.ctx, branch, self.kind);
-        let matrix = amplitudes.prt(self.k_in, self.normal, &direction);
+        // The pair the hit leaves by — the branch's own `p̂_out` — is what both
+        // the operator and the carried frame need, so it is computed once.
+        let p_leave = taffeta_core::polarization::p_out(&self.pair_in.0, &direction, amplitudes.side);
+        let matrix = amplitudes.prt_with(self.pair_in, &p_leave);
+        // The readout pair follows the light through this hit rather than being
+        // rebuilt from the surface's names: the first hit's pair, transported by
+        // each hit's change of basis, is the pair its unfolded twin would carry.
+        let mut beam = self
+            .beam
+            .unwrap_or_else(|| BeamFrame::new(self.pair_in.0, self.pair_in.1));
+        beam.carry_through(self.pair_in, &p_leave);
         ChildState {
             field: matrix * *self.incident,
             matrix,
-            basis: (
-                *self.s_hat,
-                taffeta_core::polarization::p_out(self.s_hat, &direction, amplitudes.side),
-            ),
+            beam,
             direction,
         }
     }
@@ -822,14 +1047,16 @@ impl Tracer<'_> {
         if field.is_some() {
             root.energy = given_power;
         }
-        let LoopScratch { candidates, branches, children, polarized, paths, .. } = scratch;
+        let LoopScratch { candidates, branches, children, polarized, paths, prt_nodes, prt_walk, .. } =
+            scratch;
         polarized.clear();
         paths.clear();
+        prt_nodes.clear();
         polarized.push(PolarizedPending {
             ray: root,
             field: given,
-            prt: Matrix3::identity(),
-            basis: None,
+            prt: PrtLink::NONE,
+            beam: None,
             depth: 0,
             tir: 0,
             path: PathLink::NONE,
@@ -845,7 +1072,7 @@ impl Tracer<'_> {
             let energy = item.ray.energy;
             // The stack is LIFO, so the state popped last is the one the tracer
             // resolved last — which is what the result reports.
-            resolved = Some((item.field, item.prt, item.basis));
+            resolved = Some((item.field, item.prt, item.beam.map(|b| b.pair())));
             if energy < cfg.energy_cutoff {
                 out.cutoff += energy;
                 continue;
@@ -898,9 +1125,8 @@ impl Tracer<'_> {
             let handed = Handed {
                 ctx: &ctx,
                 kind,
-                k_in: &item.ray.direction,
-                normal: &hit.global.normal,
-                s_hat: &basis_in.0,
+                pair_in: &basis_in,
+                beam: item.beam,
                 frame: &surface.frame,
                 incident: &incident,
             };
@@ -941,8 +1167,8 @@ impl Tracer<'_> {
                         polarized.push(PolarizedPending {
                             ray: next,
                             field: child.field,
-                            prt: child.matrix * item.prt,
-                            basis: Some(child.basis),
+                            prt: push_prt(prt_nodes, item.prt, child.matrix),
+                            beam: Some(child.beam),
                             depth: item.depth + 1,
                             tir: item.tir + u32::from(is_tir),
                             path,
@@ -1032,8 +1258,8 @@ impl Tracer<'_> {
             polarized.push(PolarizedPending {
                 ray: next,
                 field: child_field,
-                prt: child.matrix * item.prt,
-                basis: Some(child.basis),
+                prt: push_prt(prt_nodes, item.prt, child.matrix),
+                beam: Some(child.beam),
                 depth: item.depth + 1,
                 tir: item.tir + u32::from(is_tir),
                 path,
@@ -1041,7 +1267,11 @@ impl Tracer<'_> {
         }
 
         let (exit_field, prt, basis) = match resolved {
-            Some(state) => state,
+            Some((field, link, basis)) => {
+                // One walk of the chain: the operator of the state the result
+                // reports, and of no other.
+                (field, recorded_prt(prt_nodes, link, prt_walk), basis)
+            }
             None => {
                 // Nothing was reached: the launch pair is the only basis there is.
                 let pair = launch_basis(&ray.direction);

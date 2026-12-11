@@ -358,6 +358,60 @@ impl ParaxialSystem {
         Ok(self.trace(y0, u0))
     }
 
+    /// The object-space slope a finite-conjugate ray leaving the object point
+    /// at `height` needs to cross the plane of surface `index` at `target`.
+    ///
+    /// This is the launch a **telecentric object space** needs. There the
+    /// entrance pupil is at infinity, so a pupil coordinate is not a point on
+    /// any plane in front of the system: it names an intersection with the stop
+    /// plane, and the direction that produces it is the unknown. The trace is
+    /// linear in `(height, slope)`, so two trial traces at surface `index` give
+    /// the slope outright:
+    ///
+    /// ```text
+    /// y(index) = a·(height + d·u) + b·u   ⇒   u = (target − a·height) / (a·d + b)
+    /// ```
+    ///
+    /// with `a` the height a unit parallel ray reaches there and `b` the height
+    /// a unit slope from the first vertex does. The x and y components are
+    /// independent (the paraxial model has no tilt), so one solve serves both.
+    ///
+    /// # Errors
+    /// [`SeqError::IndexOutOfRange`] for a surface the model does not have,
+    /// [`SeqError::FieldConjugateMismatch`] for an object at infinity (its
+    /// launch is a height, not a slope), and [`SeqError::Analysis`] when the
+    /// two planes coincide, so that no slope reaches `target`.
+    pub fn launch_slope_at(
+        &self,
+        index: usize,
+        height: (f64, f64),
+        target: (f64, f64),
+    ) -> Result<(f64, f64)> {
+        let distance_mm = match self.conjugate {
+            Conjugate::Finite { distance_mm } => distance_mm,
+            Conjugate::Infinite => {
+                return Err(SeqError::FieldConjugateMismatch {
+                    field: "height",
+                    conjugate: "infinite",
+                })
+            }
+        };
+        let count = self.surfaces.len();
+        let at = |states: Vec<(f64, f64)>| {
+            states.get(index).map(|state| state.0)
+        };
+        let a = at(self.trace(1.0, 0.0)).ok_or(SeqError::IndexOutOfRange { index, count })?;
+        let b = at(self.trace(0.0, 1.0)).ok_or(SeqError::IndexOutOfRange { index, count })?;
+        let denominator = a * distance_mm + b;
+        if denominator.abs() < 1e-15 {
+            return Err(SeqError::Analysis(format!(
+                "surface {index} sits at the paraxial image of the object plane: no slope reaches \
+                 it from an object point"
+            )));
+        }
+        Ok(((target.0 - a * height.0) / denominator, (target.1 - a * height.1) / denominator))
+    }
+
     /// Effective focal length in mm (`−y/u'` for a collimated axial beam);
     /// `None` for an afocal system.
     #[must_use]
@@ -483,21 +537,42 @@ impl ParaxialSystem {
         })
     }
 
+    /// The axial position of the exit pupil: the paraxial image of the stop
+    /// seen from image space, `∞` when the stop sits at the rear focal point
+    /// (a telecentric image space).
+    ///
+    /// This is the pupil's *place*, which the stop's index alone fixes, so it
+    /// survives a stop that carries no clear aperture — where the pupil's size
+    /// (and hence [`ParaxialSystem::exit_pupil`]) is undefined. A caller that
+    /// only needs the reference sphere of a wavefront, such as
+    /// [`crate::analysis::Wavefront`], needs only this much.
+    ///
+    /// # Errors
+    /// [`SeqError::NoStop`] when the system declares no stop.
+    pub fn exit_pupil_position(&self) -> Result<f64> {
+        let stop = self.stop_index.ok_or(SeqError::NoStop)?;
+        if self.surfaces.get(stop).is_none() {
+            return Err(SeqError::IndexOutOfRange { index: stop, count: self.surfaces.len() });
+        }
+        // A ray from the stop centre through the surfaces behind it: where it
+        // crosses the axis is the pupil centre, measured from the last vertex.
+        let (y, u) = self
+            .trace_from(stop, 0.0, 1.0)
+            .last()
+            .copied()
+            .unwrap_or((0.0f64, self.surfaces[stop].n_after.recip()));
+        Ok(if u.abs() < 1e-14 { f64::INFINITY } else { -y / u })
+    }
+
     /// The exit pupil: the paraxial image of the stop seen from image space.
     ///
     /// # Errors
     /// [`SeqError::NoStop`] / [`SeqError::StopWithoutAperture`] when the stop is
     /// unusable.
     pub fn exit_pupil(&self) -> Result<PupilSize> {
-        let stop = self.stop_index.ok_or(SeqError::NoStop)?;
         let radius = self.stop_radius()?;
-        // A ray from the stop centre through the surfaces behind it.
-        let states = self.trace_from(stop, 0.0, 1.0);
-        let (y, u) = states
-            .last()
-            .copied()
-            .unwrap_or((0.0f64, self.surfaces[stop].n_after.recip()));
-        let position_mm = if u.abs() < 1e-14 { f64::INFINITY } else { -y / u };
+        let position_mm = self.exit_pupil_position()?;
+        let stop = self.stop_index.ok_or(SeqError::NoStop)?;
         // The image of the stop plane: a parallel ray from it arrives at the
         // exit pupil plane with the magnification built in.
         let parallel = self.trace_from(stop, 1.0, 0.0);
