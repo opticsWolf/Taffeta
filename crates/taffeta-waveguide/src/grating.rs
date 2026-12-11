@@ -831,8 +831,8 @@ mod tests {
         );
         assert!((coupled[1].ray.energy - 0.4).abs() < 1e-12);
 
-        // Without the region's coating the same plain hit keeps all the power,
-        // so the split above really came from the region.
+        // Without the region's coating the same plain hit splits by the bare
+        // interface's Fresnel 4 %, so the 1 % above really came from the region.
         let bare: Arc<dyn Interaction> = Arc::new(Refractive { branching: true });
         let uncoated = Surface::new(
             Arc::new(Conic::plane()),
@@ -840,8 +840,10 @@ mod tests {
         );
         let mut out = Vec::new();
         uncoated.trace(&ray(5.0)?, 1e-9, re(1.0), re(1.5), &mut out)?;
-        assert_eq!(out.len(), 1);
-        assert!((out[0].ray.energy - 1.0).abs() < 1e-12);
+        assert_eq!(out.len(), 2);
+        assert!((out[0].ray.energy - 0.96).abs() < 1e-12, "{}", out[0].ray.energy);
+        assert_eq!(out[1].kind, BranchKind::Reflected);
+        assert!((out[1].ray.energy - 0.04).abs() < 1e-12, "{}", out[1].ray.energy);
         Ok(())
     }
 }

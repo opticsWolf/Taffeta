@@ -49,7 +49,11 @@ const DETECTOR_X: f64 = -50.0;
 /// mirror in turn (the transmitted order is undeviated because both sides are
 /// the plate material) and each mirror reflects its share to −x.
 fn cascade(coatings: Vec<Arc<dyn Coating>>) -> core::result::Result<(Cascade, usize), Error> {
-    let mut builder = CascadeBuilder::new(n_glass(1.5), air(), THICKNESS)?.size(20.0, 20.0)?;
+    // Ideal AR faces: these tests are about the mirrors' design, so the bare
+    // faces' Fresnel reflections are switched off explicitly.
+    let mut builder = CascadeBuilder::new(n_glass(1.5), air(), THICKNESS)?
+        .size(20.0, 20.0)?
+        .coat_faces(Arc::new(taffeta_core::coating::IdealCoating::splitter(0.0)));
     for (k, coating) in coatings.into_iter().enumerate() {
         let z = FIRST_MIRROR_Z + MIRROR_PITCH_Z * k as f64;
         builder = builder.mirror(MirrorSpec::new(

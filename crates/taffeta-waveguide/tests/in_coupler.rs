@@ -123,7 +123,7 @@ fn an_evanescent_coupler_leaves_no_guided_light() -> TestResult {
     let config = TraceConfig::deterministic();
     let traced = Tracer::new(&plate.scene, &config).trace_one(&ray, 1)?;
     assert_eq!(traced.tir_count, 0, "nothing was coupled in");
-    assert!((traced.escaped - 1.0).abs() < 1e-15);
+    assert!((traced.escaped - 1.0).abs() < 1e-15, "{traced:?}");
     assert!(traced.closes(1e-12));
     Ok(())
 }

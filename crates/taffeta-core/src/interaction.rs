@@ -8,10 +8,13 @@
 //! waveguide or non-sequential trace may follow all of them. Branch weights
 //! are fractions of the incoming power.
 //!
-//! Without a coating, surfaces are ideal: the primary branch carries all the
-//! power and no secondary branches are produced. With a coating, the
-//! primary branch carries the coating's R or T, and `branching`
-//! interactions also emit the other part as a secondary branch.
+//! A refracting surface without a coating is the bare interface: its primary
+//! branch carries the unpolarized Fresnel transmittance, never an ideal 1. With
+//! a coating, the primary branch carries the coating's R or T. `branching`
+//! interactions also emit the other part as a secondary branch. A mirror
+//! without a coating is an ideal mirror (an explicit modelling choice: a mirror
+//! between equal media has no Fresnel answer); diffractive orders carry their
+//! efficiencies.
 //!
 //! Total internal reflection is a branch, never an error.
 //!
@@ -58,6 +61,17 @@ impl Context<'_> {
     pub fn coating_split(&self) -> Option<(f64, f64)> {
         self.coating.map(|c| {
             let p = c.response(self.cos_i(), self.wavelength_nm, self.n1, self.n2, self.hit.front_face);
+            (p.r(), p.t())
+        })
+    }
+
+    /// Unpolarized (R, T) of the interface: the coating's when there is one,
+    /// otherwise the bare interface's Fresnel split. An uncoated glass face
+    /// still reflects, so a refracting interaction never treats it as lossless.
+    #[must_use]
+    pub fn interface_split(&self) -> (f64, f64) {
+        self.coating_split().unwrap_or_else(|| {
+            let p = crate::fresnel::power(self.n1.re, self.n2, self.cos_i());
             (p.r(), p.t())
         })
     }
@@ -220,10 +234,13 @@ impl Interaction for Coated {
     }
 }
 
-/// Refraction (primary); with `branching` and a coating, also the reflected part.
+/// Refraction (primary); with `branching`, also the reflected part.
+///
+/// The split is the coating's, or the bare interface's Fresnel split when the
+/// surface is uncoated ([`Context::interface_split`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Refractive {
-    /// Emit the coating's reflected part as a secondary branch.
+    /// Emit the interface's reflected part as a secondary branch.
     pub branching: bool,
 }
 
@@ -238,12 +255,9 @@ impl Interaction for Refractive {
                 kind: BranchKind::TotalInternalReflection,
             }),
             Some(t_dir) => {
-                let split = ctx.coating_split();
-                let t = split.map_or(1.0, |(_, t)| t);
+                let (r, t) = ctx.interface_split();
                 out.push(Branch { direction: t_dir, weight: t, kind: BranchKind::Refracted });
-                if let (true, Some((r, _))) = (self.branching, split)
-                    && r > 0.0
-                {
+                if self.branching && r > 0.0 {
                     out.push(Branch { direction: snell::reflect(&d, &n), weight: r, kind: BranchKind::Reflected });
                 }
             }

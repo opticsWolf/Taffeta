@@ -281,10 +281,10 @@ fn the_cost_of_a_polarized_waveguide_trace_against_a_scalar_one() -> TestResult 
     let source = support::expansion_source()?.with_pupil(taffeta_waveguide::PupilGrid::square(1.0, 1.0, 8, 8)?)?;
     let source_rays = source.rays()?;
     let rays: Vec<Ray> = source_rays.iter().map(|r| r.ray).collect();
-    // With the cutoff at zero both modes follow the same tree: the scalar trace's
-    // weights are ideal on the plate's uncoated faces while the polarized one
-    // loses the Fresnel share, so a non-zero cutoff would prune the two runs
-    // differently and compare two different amounts of work.
+    // With the cutoff at zero both modes follow the same tree: off axis the
+    // scalar weight (product of s/p averages) and the polarized field power
+    // differ, so a non-zero cutoff could prune the two runs differently and
+    // compare two different amounts of work.
     let mut config = TraceConfig::deterministic();
     config.energy_cutoff = 0.0;
     let tracer = Tracer::new(&plate.scene, &config);

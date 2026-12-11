@@ -198,14 +198,15 @@ mod tests {
     }
 
     #[test]
-    fn ideal_refraction_keeps_power() -> TestResult {
+    fn uncoated_refraction_pays_the_fresnel_loss() -> TestResult {
         let s = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
             .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 10.0))?);
         let (hit, out) = trace_one(&s, &z_ray(1.0, 2.0, 0.0)?, 1.0, 1.5)?;
         assert!((hit.global.point - Vec3::new(1.0, 2.0, 10.0)).norm() < 1e-12);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].kind, BranchKind::Refracted);
-        assert!((out[0].ray.energy - 1.0).abs() < 1e-15);
+        // Normal incidence, air to n = 1.5: R = (0.5 / 2.5)² = 0.04.
+        assert!((out[0].ray.energy - 0.96).abs() < 1e-15, "{}", out[0].ray.energy);
         Ok(())
     }
 

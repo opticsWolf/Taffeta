@@ -9,11 +9,9 @@
 //! polarization test is not about; the s/p bookkeeping, the phases and the
 //! products are.
 //!
-//! The surfaces carry [`FresnelCoating`] wherever the scalar trace is meant to
-//! agree with the polarized one. An *uncoated* surface is ideal in the scalar
-//! tracer (`weight = 1`) and Fresnel in the polarized one — see the
-//! [`taffeta_seq::polarized`] module docs — so a comparison has to make the
-//! scalar trace physical first.
+//! Most surfaces carry an explicit [`FresnelCoating`]. An *uncoated* refracting
+//! surface is the same bare interface in both sequential modes, which
+//! `an_uncoated_surface_is_the_bare_fresnel_interface_in_both_modes` pins.
 
 mod common;
 
@@ -179,6 +177,38 @@ fn a_plate_at_brewsters_angle_transmits_p_without_loss_and_s_with_the_fresnel_pr
     let want_scalar = 0.5 * (tp_flux(1.0, n, cos_1) + ts_flux(1.0, n, cos_1))
         * 0.5 * (tp_flux(n, 1.0, cos_2) + ts_flux(n, 1.0, cos_2));
     assert!((scalar.throughput - want_scalar).abs() < 1e-12, "{} vs {want_scalar}", scalar.throughput);
+    Ok(())
+}
+
+#[test]
+fn an_uncoated_surface_is_the_bare_fresnel_interface_in_both_modes() -> TestResult {
+    // A lens face without a coating still reflects: the scalar trace charges the
+    // unpolarized Fresnel transmittance per face, and the polarized trace gives
+    // the same field as with an explicit FresnelCoating.
+    let n = 1.5_f64;
+    let mut uncoated = SequentialSystem::new(air(), Conjugate::Infinite);
+    uncoated.push(SeqSurface::new(plane_surface(0.0, false, false)?, glass(n), 0.0));
+    uncoated.push(SeqSurface::new(plane_surface(5.0, false, false)?, air(), 10.0));
+    let uncoated = uncoated.resolve()?;
+    let coated = coated_plate(n, 5.0)?;
+    for angle in [0.0, 20.0, 50.0] {
+        let ray = tilted_ray(angle)?;
+        let bare = trace::trace(&uncoated, &ray)?;
+        let with = trace::trace(&coated, &ray)?;
+        let cos_1 = f64::to_radians(angle).cos();
+        let cos_2 = cos_out(1.0, re(n), cos_1).re;
+        let want = 0.5 * (tp_flux(1.0, n, cos_1) + ts_flux(1.0, n, cos_1))
+            * 0.5 * (tp_flux(n, 1.0, cos_2) + ts_flux(n, 1.0, cos_2));
+        assert!((bare.throughput - want).abs() < 1e-12, "{angle}°: {} vs {want}", bare.throughput);
+        assert!((bare.throughput - with.throughput).abs() < 1e-15);
+        assert!((bare.exit.energy - with.exit.energy).abs() < 1e-15);
+        for state in [s_state(), p_state()] {
+            let a = trace_polarized(&uncoated, &ray, &state)?;
+            let b = trace_polarized(&coated, &ray, &state)?;
+            assert!((a.power() - b.power()).abs() < 1e-15, "{angle}°: {} vs {}", a.power(), b.power());
+            assert!((a.scalar_power() - bare.throughput).abs() < 1e-15);
+        }
+    }
     Ok(())
 }
 
@@ -377,8 +407,7 @@ fn the_cost_of_a_polarized_trace_against_a_scalar_one() -> TestResult {
     use std::time::Instant;
 
     // The bare interface on every surface, so the two modes describe the same
-    // physics and the sums below are comparable (an uncoated surface is ideal in
-    // the scalar trace and Fresnel in the polarized one).
+    // physics and the sums below are comparable.
     let catalogue = common::catalogue();
     let mut system = presets::cooke_triplet_50mm(&catalogue)?.with_image_plane(43.5928, Some(20.0))?;
     for row in &mut system.surfaces {

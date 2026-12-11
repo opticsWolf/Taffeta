@@ -66,11 +66,10 @@
 //! proportional to the branch's field power and whose chosen branch is
 //! renormalized to the whole non-absorbed energy, keeping its state.
 //!
-//! One consequence is worth stating: an *uncoated* surface is ideal in the scalar
-//! trace (`weight = 1`) and Fresnel in the polarized one, because the polarization
-//! has real amplitudes to give. Attach a `FresnelCoating` to a surface whose losses
-//! are meant to be physical and the two modes agree there, which is what the tests
-//! compare.
+//! An *uncoated* refracting surface is the bare Fresnel interface in both modes:
+//! the scalar weight is the unpolarized Fresnel split and the polarized field
+//! carries the Fresnel amplitudes, so the two agree there. The plate faces
+//! branch, so the reflected share is traced as light, not booked as absorbed.
 //!
 //! # Parallelism
 //!

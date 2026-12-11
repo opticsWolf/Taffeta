@@ -139,7 +139,10 @@ pub struct TraceResult {
     pub opl_mm: f64,
     /// Total geometric path, mm.
     pub path_mm: f64,
-    /// Product of the primary branch weights, `1` for ideal surfaces.
+    /// Product of the primary branch weights. An uncoated refracting surface
+    /// charges the bare interface's unpolarized Fresnel transmittance
+    /// ([`taffeta_core::interaction::Context::interface_split`]); `1` only for a
+    /// lossless path.
     pub throughput: f64,
 }
 

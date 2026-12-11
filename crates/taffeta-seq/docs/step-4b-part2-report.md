@@ -157,16 +157,23 @@ accumulated 3×3, the two pairs and `jones()`/`diattenuation()`/`retardance()`.
 Four findings are worth writing down, because each one is a place where a
 plausible implementation is wrong.
 
-**The scalar trace's uncoated surface is ideal.** `Refractive::interact` gives a
-transmitted branch `weight = 1` when the surface has no coating — the Fresnel
+**The core's uncoated surface was ideal.** `Refractive::interact` gave a
+transmitted branch `weight = 1` when the surface had no coating — the Fresnel
 split only exists where a coating answers. The polarized trace cannot do that: the
-amplitudes are there, and using `weight = 1` would throw the physics away. So an
-*uncoated* surface follows Fresnel in polarized mode and is ideal in scalar mode,
-and **the two modes only agree where the surfaces carry a coating**. Every
-comparison test attaches a `FresnelCoating`; the documented behaviour is in the
-`taffeta_seq::polarized` and `taffeta_waveguide::trace` module docs, and
-`an_uncoated_interface_answers_fresnel_where_the_scalar_trace_is_ideal` pins it in
-core.
+amplitudes are there, and using `weight = 1` would throw the physics away.
+
+*Resolved (follow-up decision: physically correct in every mode):*
+`Refractive` now splits an uncoated face by the bare interface's Fresnel
+equations (`Context::interface_split`), so every scalar trace — sequential and
+waveguide — charges the unpolarized Fresnel transmittance and agrees with the
+polarized one. The waveguide's slab faces, cascade faces and polished walls
+branch, so the reflected part is traced as light rather than booked as
+absorbed; `CascadeBuilder::coat_faces` exists for design studies that want
+ideal AR faces. Ray geometry, OPD, spot sizes and focal lengths do not depend on
+ray energy and are unchanged. Pinned by
+`an_uncoated_interface_is_the_bare_fresnel_interface_in_both_modes` (core),
+`uncoated_refraction_pays_the_fresnel_loss` (core) and
+`an_uncoated_surface_is_the_bare_fresnel_interface_in_both_modes` (seq).
 
 **The average of the products is not the product of the averages.** The scalar
 throughput of a plate is `Π ½(T_s,i + T_p,i)`; the unpolarized polarized-mode
@@ -235,7 +242,7 @@ cargo doc -p taffeta-core -p taffeta-seq -p taffeta-waveguide --no-deps
 New tests, by crate:
 
 - **core, `polarization::transfer` (11)**: `a_fresnel_coating_carries_the_fresnel_power_in_each_channel`,
-  `an_uncoated_interface_answers_fresnel_where_the_scalar_trace_is_ideal`,
+  `an_uncoated_interface_is_the_bare_fresnel_interface_in_both_modes`,
   `the_prt_maps_transverse_fields_to_transverse_fields`,
   `an_ideal_mirror_carries_the_frame_at_its_full_weight`,
   `a_coating_without_amplitudes_is_scalar`,
@@ -287,10 +294,8 @@ polarization.
   system should project with a pair they track themselves, or use one bounce at a
   time; a coordinate-break matrix in the accumulator would be the systematic fix
   and is not in yet.
-- **The scalar and polarized modes differ on uncoated surfaces** by design (§4).
-  A scalar trace that wants the Fresnel numbers has to carry a `FresnelCoating`,
-  which is a documentation matter rather than a code one, but it is the kind of
-  thing that surprises on first use.
+- ~~The scalar and polarized modes differ on uncoated surfaces~~: resolved, an
+  uncoated refracting face is the bare Fresnel interface in every mode (§4).
 - **The waveguide has no polarized benchmark in CI** and no polarization metric
   beyond `S₀…S₃` and the degree of polarization; neither is a limit of the code,
   just of what has been asked for so far.

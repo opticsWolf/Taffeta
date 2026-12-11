@@ -108,7 +108,9 @@ fn a_pipe_without_an_end_wall_lets_everything_escape() -> TestResult {
 #[test]
 fn a_ray_below_the_critical_angle_leaks_out() -> TestResult {
     // sin θ = 0.5 in n = 1.5: below arcsin(1/1.5) = 41.8°, so every face
-    // refracts instead of reflecting and the light leaves at once.
+    // refracts instead of reflecting. Each bare face reflects its Fresnel part
+    // back, so the light leaves over a few bounces, all of it escaping up to
+    // the energy cutoff's remainder.
     let plate = pipe()?;
     let ray = Ray::new(
         Vec3::new(0.0, 0.0, THICKNESS / 2.0),
@@ -119,7 +121,9 @@ fn a_ray_below_the_critical_angle_leaks_out() -> TestResult {
     let config = TraceConfig::deterministic();
     let traced = Tracer::new(&plate.scene, &config).trace_one(&ray, 1)?;
     assert_eq!(traced.tir_count, 0);
-    assert!((traced.escaped - 1.0).abs() < 1e-15);
+    assert!((traced.escaped + traced.cutoff - 1.0).abs() < 1e-12, "{traced:?}");
+    assert!(traced.escaped > 1.0 - 1e-9, "{traced:?}");
+    assert!(traced.absorbed.abs() < 1e-15, "a reflection is not a loss: {traced:?}");
     assert!(traced.closes(1e-12));
     Ok(())
 }

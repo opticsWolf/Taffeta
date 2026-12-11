@@ -43,12 +43,10 @@
 //! coated surface, in the unpolarized sense: [`taffeta_core::polarization::branch_amplitudes`]
 //! renormalizes each channel to the modulus its reflectance or transmittance
 //! asks for, so the incoherent average of two orthogonal states is the branch
-//! weight the scalar trace multiplied by. It is **not** the same number for an
-//! *uncoated* surface, whose scalar interaction is ideal (`weight = 1`) while its
-//! polarization has real Fresnel losses. Attach a
-//! [`FresnelCoating`](taffeta_core::coating::FresnelCoating) — or any coating —
-//! to a surface whose losses are meant to be physical, and the two modes agree
-//! there to the last bit.
+//! weight the scalar trace multiplied by. An *uncoated* refracting surface is
+//! the bare Fresnel interface in both modes (the core's
+//! [`Context::interface_split`](taffeta_core::interaction::Context::interface_split)),
+//! so the two agree there as well.
 //!
 //! [`PolarizedTrace::power`] is `|E|²`; [`PolarizedTrace::scalar_power`] is the
 //! scalar trace's throughput, so a test can compare them directly.

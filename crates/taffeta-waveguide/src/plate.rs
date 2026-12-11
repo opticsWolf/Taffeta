@@ -125,7 +125,7 @@ impl WallBehaviour {
         match self {
             // No branches at all, which is how an interaction says "absorbed".
             Self::Absorbing => Arc::new(Absorbing),
-            Self::Polished => Arc::new(Refractive::default()),
+            Self::Polished => Arc::new(Refractive { branching: true }),
             Self::Coated(coating) => Arc::new(Coated::new(
                 Arc::new(Refractive { branching: true }),
                 coating.clone(),
@@ -421,7 +421,9 @@ impl SlabBuilder {
             Face::Bottom => (0.0, &self.bottom, self.ambient.clone(), self.plate_material.clone()),
             Face::Top => (self.thickness_mm, &self.top, self.plate_material.clone(), self.ambient.clone()),
         };
-        let mut interaction: Arc<dyn Interaction> = Arc::new(Refractive::default());
+        // Branching: the bare face's Fresnel reflection is real light the
+        // waveguide follows, not a loss.
+        let mut interaction: Arc<dyn Interaction> = Arc::new(Refractive { branching: true });
         if !regions.is_empty() {
             let mut regional = Regional::new(interaction);
             for spec in regions {
@@ -560,6 +562,8 @@ pub struct CascadeBuilder {
     half_height_mm: f64,
     /// Mirrors, in insertion order.
     mirrors: Vec<MirrorSpec>,
+    /// Coating on both faces, if any.
+    face_coating: Option<Arc<dyn Coating>>,
     /// Name prefix.
     name: String,
 }
@@ -578,6 +582,7 @@ impl CascadeBuilder {
             half_width_mm: 10.0,
             half_height_mm: 5.0,
             mirrors: Vec::new(),
+            face_coating: None,
             name: "cascade".to_string(),
         })
     }
@@ -606,18 +611,31 @@ impl CascadeBuilder {
         self
     }
 
-    /// Builds the scene; the faces are ideal refractive surfaces, so only the
-    /// mirrors split the beam.
+    /// Coats both faces (an AR stack, or an ideal `IdealCoating::splitter(0.0)`
+    /// for a design study that should see only the mirrors).
+    #[must_use]
+    pub fn coat_faces(mut self, coating: Arc<dyn Coating>) -> Self {
+        self.face_coating = Some(coating);
+        self
+    }
+
+    /// Builds the scene. The faces are refractive surfaces that branch: an
+    /// uncoated face reflects its Fresnel part and the tracer follows it, a
+    /// coated one ([`Self::coat_faces`]) splits by its coating.
     ///
     /// # Errors
     /// Propagates frame construction errors.
     pub fn build(self) -> Result<Cascade> {
         let aperture = Aperture::rectangular(self.half_width_mm, self.half_height_mm);
         let mut scene = Scene::new();
+        let face_coating = self.face_coating.clone();
         let mut face = |z_mm: f64, front: &Arc<dyn Material>, back: &Arc<dyn Material>, side: &str| -> Result<usize> {
-            let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
+            let mut surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
                 .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z_mm))?)
                 .with_aperture(aperture.clone());
+            if let Some(coating) = &face_coating {
+                surface = surface.with_coating(coating.clone());
+            }
             Ok(scene.push(
                 SceneSurface::new(surface, front.clone(), back.clone())
                     .named(format!("{}.{side}", self.name)),

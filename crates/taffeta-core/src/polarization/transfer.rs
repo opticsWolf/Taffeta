@@ -358,20 +358,18 @@ mod tests {
     }
 
     #[test]
-    fn an_uncoated_interface_answers_fresnel_where_the_scalar_trace_is_ideal() {
-        // With no coating the scalar interaction calls the interface ideal — one
-        // branch, weight 1 — while the polarization still has the Fresnel
-        // amplitudes to give. That difference is deliberate (see the module
-        // docs): the polarized trace follows the physics of the interface, so a
-        // caller who wants the two modes to agree attaches a `FresnelCoating`,
-        // which is what the test above does.
+    fn an_uncoated_interface_is_the_bare_fresnel_interface_in_both_modes() {
+        // With no coating the scalar weight is the unpolarized Fresnel
+        // transmittance, and the polarization gives the Fresnel amplitudes
+        // whose s/p average is that same weight.
         let (theta, _, power) = fresnel_at_50();
         let direction = Vec3::new(theta.sin(), 0.0, -theta.cos());
         let h = hit_axis(direction);
         let c = context(direction, &h, re(1.0), re(1.5), None);
         let out = branches(&Refractive::default(), &c);
         assert_eq!(out.len(), 1);
-        assert!((out[0].weight - 1.0).abs() < 1e-15, "the scalar trace's uncoated interface is ideal");
+        let t = 0.5 * (power.ts + power.tp);
+        assert!((out[0].weight - t).abs() < 1e-15, "weight {} vs Fresnel {t}", out[0].weight);
         let a = branch_amplitudes(&c, &out[0], InteractionKind::Refract);
         assert_eq!(a.source, AmplitudeSource::Fresnel);
         let s = power_out(&a, &c, &out[0], JonesVector::from_sp(re(1.0), re(0.0)));
