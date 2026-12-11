@@ -166,6 +166,31 @@ impl SellmeierN {
         Self::from_pairs([(1.345_333_59, 0.009_977_438_71), (0.209_073_176, 0.047_045_076_7), (0.937_357_162, 111.886_764)])
     }
 
+    /// Schott N-SK16, the 620603 crown a prescription quotes as SK16: `n_d`
+    /// 1.62041, `V_d` 60.32, fitted over 0.31–2.5 µm.
+    #[must_use]
+    pub fn n_sk16() -> Self {
+        Self::from_pairs([(1.343_177_74, 0.007_046_873_39), (0.241_144_399, 0.022_900_5), (0.994_317_969, 92.750_852_6)])
+    }
+
+    /// Schott N-SF5: `n_d` 1.67271, `V_d` 32.25, fitted over 0.37–2.5 µm.
+    #[must_use]
+    pub fn n_sf5() -> Self {
+        Self::from_pairs([(1.524_818_89, 0.011_254_756), (0.187_085_527, 0.058_899_539_2), (1.427_290_15, 129.141_675)])
+    }
+
+    /// OHARA S-LAM3: `n_d` 1.71700, `V_d` 47.93, fitted over 0.34–2.4 µm.
+    #[must_use]
+    pub fn s_lam3() -> Self {
+        Self::from_pairs([(1.642_587_13, 0.008_682_460_2), (0.239_634_61, 0.035_122_624_2), (1.224_830_26, 116.604_369)])
+    }
+
+    /// OHARA S-BAH11: `n_d` 1.66672, `V_d` 48.33, fitted over 0.34–2.4 µm.
+    #[must_use]
+    pub fn s_bah11() -> Self {
+        Self::from_pairs([(1.571_388_6, 0.009_108_079_36), (0.147_869_313, 0.040_240_168_4), (1.280_928_46, 130.399_367)])
+    }
+
     /// navette's model for this fit, when navette covers it.
     fn navette_model(&self) -> Option<Model> {
         if self.offset != 0.0 || self.terms.len() > 3 {

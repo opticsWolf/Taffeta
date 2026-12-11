@@ -238,6 +238,20 @@ impl Frame {
     /// `reflected_axis` is exactly opposite the local +z (a mirror at normal
     /// incidence) the fold turns 180° about this frame's local x axis.
     ///
+    /// # Convention: total internal reflection does not fold
+    ///
+    /// A fold is declared, not discovered. [`crate::snell::refract`] returning
+    /// `None` makes an interaction emit a
+    /// [`crate::BranchKind::TotalInternalReflection`] branch and the ray does
+    /// reflect inside the face's frame — but `folded` is not called for it, so
+    /// the frames that follow are *not* turned and the axis keeps going
+    /// straight on. A sequential prescription therefore declares the face
+    /// where total internal reflection must redirect the rest of the system as
+    /// [`crate::interaction::Reflective`], which is how sequential prisms and
+    /// periscopes are written anyway; a beam whose route depends on where it
+    /// hit is non-sequential work, and `taffeta-waveguide` traces it with
+    /// per-branch geometry instead.
+    ///
     /// # Errors
     /// [`Error::NumericalSingularity`] if `origin` is not finite, or if
     /// `reflected_axis` is not finite or has zero length.

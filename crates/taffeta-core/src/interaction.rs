@@ -14,13 +14,19 @@
 //! interactions also emit the other part as a secondary branch.
 //!
 //! Total internal reflection is a branch, never an error.
+//!
+//! An interaction also says *what* it does ([`Interaction::kind`]), so a
+//! sequential model or a report can branch on it without tracing, and it may
+//! carry its own [`Coating`], which [`Surface::interact`](crate::surface::Surface::interact)
+//! prefers over the surface's. That is how one face carries regions that need
+//! different coatings.
 
 use std::sync::Arc;
 
 use crate::coating::Coating;
 use crate::fresnel::Index;
 use crate::phase::PhaseProfile;
-use crate::snell::{self, Side};
+use crate::snell::{self, Bend, Side};
 use crate::types::{Hit, Vec3};
 
 /// Everything an interaction may use, in the surface's local frame.
@@ -100,6 +106,30 @@ pub struct Branch {
     pub kind: BranchKind,
 }
 
+/// What an [`Interaction`] does with a ray.
+///
+/// This is the interrogable form of the trait, for models and reports that must
+/// branch on a surface's physics without tracing it. [`InteractionKind::Composite`]
+/// is the honest answer for a wrapper whose behaviour follows the hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InteractionKind {
+    /// Refracts into the far medium, or reflects on total internal reflection.
+    Refract,
+    /// Reflects specularly.
+    Reflect,
+    /// Diffracts into an order.
+    Diffract,
+    /// Acts as an ideal thin lens.
+    ThinLens,
+    /// Passes the ray through unchanged.
+    PassThrough,
+    /// Absorbs the ray.
+    Absorb,
+    /// Depends on the hit: a wrapper such as a regional interaction, which
+    /// delegates to a different interaction per region.
+    Composite,
+}
+
 /// The physics of a surface.
 pub trait Interaction: Send + Sync + core::fmt::Debug {
     /// Appends the outgoing branches, primary first. Appending nothing means
@@ -110,9 +140,83 @@ pub trait Interaction: Send + Sync + core::fmt::Debug {
     /// and `n2` (Zemax convention: a mirror has power `−2·n1·c`).
     fn paraxial_power(&self, curvature: f64, n1: f64, n2: f64, wavelength_nm: f64) -> f64;
 
+    /// What this interaction does, for reports and for a model that must tell
+    /// a diffractive surface from an absorber without tracing.
+    ///
+    /// The default is [`InteractionKind::Composite`]: an interaction that
+    /// cannot answer without the hit is exactly one whose behaviour depends on
+    /// it. Every interaction in this crate overrides it.
+    fn kind(&self) -> InteractionKind {
+        InteractionKind::Composite
+    }
+
+    /// The coating this interaction uses instead of the surface's, if any.
+    ///
+    /// [`Surface::interact`](crate::surface::Surface::interact) installs
+    /// `self.coating().or(surface.coating)` in the [`Context`], so the
+    /// interaction wins and the surface's coating is the fallback.
+    ///
+    /// The trait has no hit point, so an interaction whose coating depends on
+    /// *where* the ray lands resolves the region itself and passes the result
+    /// in the [`Context`] it hands to the sub-interaction; `taffeta-waveguide`'s
+    /// `Regional` does that.
+    fn coating(&self) -> Option<&dyn Coating> {
+        None
+    }
+
     /// Whether the primary branch is reflected.
+    ///
+    /// Derived from [`Interaction::kind`], which is unambiguous for a plain
+    /// mirror; an interaction whose reflectivity depends on its parameters (a
+    /// reflection grating, a regional wrapper) overrides this.
     fn is_reflective(&self) -> bool {
-        false
+        matches!(self.kind(), InteractionKind::Reflect)
+    }
+}
+
+/// An interaction with a coating of its own, overriding the surface's.
+///
+/// This is what makes [`Interaction::coating`] usable: wrap any interaction to
+/// give it its own power split, then put several of them on one face with a
+/// regional wrapper.
+#[derive(Debug, Clone)]
+pub struct Coated {
+    /// The physics being coated.
+    pub interaction: Arc<dyn Interaction>,
+    /// The coating this interaction uses instead of the surface's.
+    pub coating: Arc<dyn Coating>,
+}
+
+impl Coated {
+    /// Wraps `interaction` with a coating of its own.
+    #[must_use]
+    pub fn new(interaction: Arc<dyn Interaction>, coating: Arc<dyn Coating>) -> Self {
+        Self { interaction, coating }
+    }
+}
+
+impl Interaction for Coated {
+    fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
+        // Self-contained: the coating is installed whether or not a Surface put
+        // it there, so the wrapper behaves the same when called directly.
+        let ctx = Context { coating: Some(&*self.coating), ..*ctx };
+        self.interaction.interact(&ctx, out);
+    }
+
+    fn paraxial_power(&self, curvature: f64, n1: f64, n2: f64, wavelength_nm: f64) -> f64 {
+        self.interaction.paraxial_power(curvature, n1, n2, wavelength_nm)
+    }
+
+    fn kind(&self) -> InteractionKind {
+        self.interaction.kind()
+    }
+
+    fn coating(&self) -> Option<&dyn Coating> {
+        Some(&*self.coating)
+    }
+
+    fn is_reflective(&self) -> bool {
+        self.interaction.is_reflective()
     }
 }
 
@@ -149,6 +253,10 @@ impl Interaction for Refractive {
     fn paraxial_power(&self, curvature: f64, n1: f64, n2: f64, _wavelength_nm: f64) -> f64 {
         (n2 - n1) * curvature
     }
+
+    fn kind(&self) -> InteractionKind {
+        InteractionKind::Refract
+    }
 }
 
 /// Reflection (primary); with `branching` and a coating, also the
@@ -178,8 +286,8 @@ impl Interaction for Reflective {
         -2.0 * n1 * curvature
     }
 
-    fn is_reflective(&self) -> bool {
-        true
+    fn kind(&self) -> InteractionKind {
+        InteractionKind::Reflect
     }
 }
 
@@ -205,8 +313,25 @@ impl OrderEfficiency for TableEfficiency {
 /// A diffractive surface: grating, hologram or diffractive lens.
 ///
 /// The primary branch is `design_order`. With an `efficiency` model, the
-/// other `orders` are emitted as secondary branches. Evanescent orders are
-/// never emitted, so an evanescent design order blocks the ray.
+/// other `orders` are emitted as secondary branches, each carrying exactly the
+/// efficiency the model gives it: nothing is renormalized, so efficiencies
+/// that sum to less than one leave the difference behind as lost power.
+/// Orders that do not propagate are never emitted, and one that does not
+/// propagate is dropped without blocking the others, so a design order that is
+/// evanescent still yields every other propagating order.
+///
+/// An order whose momentum fits the incident medium but not the exit medium
+/// propagates along the interface instead: it is emitted as a
+/// [`BranchKind::TotalInternalReflection`] branch. That is how a guided order 0
+/// reaches the total internal reflection that carries a waveguide's beam.
+///
+/// With [`Diffractive::guided_order0`] the design order is order 0 of a
+/// grating a guided beam travels along, and the grating is the one physical
+/// element of the waveguide loop: order 0 refracts through the face or, past
+/// the critical angle, reflects by total internal reflection and stays in the
+/// plate, while the listed orders leave the plate. That guided term takes the
+/// power the emitted orders leave — it is the one place where the split *is*
+/// renormalized, because the guided beam is the one that continues.
 #[derive(Debug, Clone)]
 pub struct Diffractive {
     /// The phase of order +1.
@@ -219,45 +344,113 @@ pub struct Diffractive {
     pub orders: Vec<i32>,
     /// Efficiency per order; `None` puts all power in the design order.
     pub efficiency: Option<Arc<dyn OrderEfficiency>>,
+    /// Make order 0 the *guided* term of a grating a guided beam travels
+    /// along: it refracts through the face or reflects by total internal
+    /// reflection, and carries `1 − Σ` of the efficiencies of the orders that
+    /// actually propagate. Set `design_order` to 0 with this flag; order 0 is
+    /// then the primary branch whatever `design_order` says, and
+    /// `design_order` only enters [`Interaction::paraxial_power`].
+    pub guided_order0: bool,
 }
 
 impl Diffractive {
     /// An ideal grating or element sending everything into `design_order`.
     #[must_use]
     pub fn ideal(phase: Arc<dyn PhaseProfile>, side: Side, design_order: i32) -> Self {
-        Self { phase, side, design_order, orders: Vec::new(), efficiency: None }
+        Self { phase, side, design_order, orders: Vec::new(), efficiency: None, guided_order0: false }
     }
 
-    fn order_branch(&self, ctx: &Context<'_>, order: i32, weight: f64) -> Option<Branch> {
+    /// The branch for `order` leaving on `side`, or `None` when it does not
+    /// propagate.
+    ///
+    /// A transmitted order that is evanescent in the far medium but not in the
+    /// incident one reflects by total internal reflection.
+    fn order_branch(&self, ctx: &Context<'_>, order: i32, side: Side, weight: f64) -> Option<Branch> {
         let p = ctx.hit.point;
         let grad = self.phase.phase_gradient(p.x, p.y, ctx.wavelength_nm) * f64::from(order);
-        let n_out = match self.side {
+        let n_out = match side {
             Side::Transmit => ctx.n2.re,
             Side::Reflect => ctx.n1.re,
         };
-        let dir = snell::diffract(&ctx.direction, &ctx.hit.normal, ctx.n1.re, n_out, ctx.wavelength_nm, &grad, self.side)?;
-        Some(Branch { direction: dir, weight, kind: BranchKind::Diffracted { order, side: self.side } })
+        let towards = |n_out: f64, side: Side| {
+            snell::diffract(&ctx.direction, &ctx.hit.normal, ctx.n1.re, n_out, ctx.wavelength_nm, &grad, side)
+        };
+        if let Some(direction) = towards(n_out, side) {
+            return Some(Branch { direction, weight, kind: BranchKind::Diffracted { order, side } });
+        }
+        if side == Side::Reflect {
+            return None;
+        }
+        // Evanescent in the far medium but not in the incident one: the order
+        // rides the interface and reflects by total internal reflection.
+        towards(ctx.n1.re, Side::Reflect).map(|direction| Branch {
+            direction,
+            weight,
+            kind: BranchKind::TotalInternalReflection,
+        })
+    }
+
+    /// The guided term of [`Diffractive::guided_order0`]: order 0 has no phase
+    /// kick, so it is a plain refraction that reflects when total internal
+    /// reflection forbids it.
+    fn guided_branch(&self, ctx: &Context<'_>, weight: f64) -> Branch {
+        match snell::refract_or_reflect(&ctx.direction, &ctx.hit.normal, ctx.n1.re, ctx.n2.re) {
+            Bend::Refracted(direction) => Branch { direction, weight, kind: BranchKind::Refracted },
+            Bend::Reflected(direction) => {
+                Branch { direction, weight, kind: BranchKind::TotalInternalReflection }
+            }
+        }
+    }
+
+    /// The efficiency the model gives `order` on `side`.
+    fn efficiency_of(&self, order: i32, side: Side, ctx: &Context<'_>) -> f64 {
+        self.efficiency.as_ref().map_or(1.0, |e| e.efficiency(order, side, ctx))
+    }
+
+    /// The listed orders that propagate, with their efficiencies, in the order
+    /// they are listed.
+    fn listed_branches(&self, ctx: &Context<'_>, skip: i32) -> Vec<Branch> {
+        let mut branches = Vec::with_capacity(self.orders.len());
+        for &order in self.orders.iter().filter(|&&m| m != skip) {
+            let weight = self.efficiency_of(order, self.side, ctx);
+            if weight > 0.0
+                && let Some(branch) = self.order_branch(ctx, order, self.side, weight)
+            {
+                branches.push(branch);
+            }
+        }
+        branches
     }
 }
 
 impl Interaction for Diffractive {
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
-        let eff = |m: i32| self.efficiency.as_ref().map_or(1.0, |e| e.efficiency(m, self.side, ctx));
-        if let Some(b) = self.order_branch(ctx, self.design_order, eff(self.design_order)) {
-            out.push(b);
-        } else {
+        if self.efficiency.is_none() {
+            // An ideal element: all the power in the primary order.
+            if self.guided_order0 {
+                out.push(self.guided_branch(ctx, 1.0));
+            } else if let Some(branch) = self.order_branch(ctx, self.design_order, self.side, 1.0) {
+                out.push(branch);
+            }
             return;
         }
-        if self.efficiency.is_some() {
-            for &m in self.orders.iter().filter(|&&m| m != self.design_order) {
-                let w = eff(m);
-                if w > 0.0
-                    && let Some(b) = self.order_branch(ctx, m, w)
-                {
-                    out.push(b);
-                }
-            }
+        let (primary, secondary) = if self.guided_order0 {
+            // The guided term keeps the plate's power: it takes what the
+            // orders that really leave the grating do not, and it is not
+            // emitted at all when they take everything.
+            let listed = self.listed_branches(ctx, 0);
+            let claimed: f64 = listed.iter().map(|b| b.weight).sum();
+            let guided = self.guided_branch(ctx, (1.0 - claimed).clamp(0.0, 1.0));
+            (Some(guided).filter(|b| b.weight > 0.0), listed)
+        } else {
+            let weight = self.efficiency_of(self.design_order, self.side, ctx);
+            let listed = self.listed_branches(ctx, self.design_order);
+            (self.order_branch(ctx, self.design_order, self.side, weight), listed)
+        };
+        if let Some(branch) = primary {
+            out.push(branch);
         }
+        out.extend(secondary);
     }
 
     fn paraxial_power(&self, curvature: f64, n1: f64, n2: f64, wavelength_nm: f64) -> f64 {
@@ -266,6 +459,10 @@ impl Interaction for Diffractive {
             Side::Reflect => -2.0 * n1 * curvature,
         };
         surface + f64::from(self.design_order) * self.phase.paraxial_power(wavelength_nm)
+    }
+
+    fn kind(&self) -> InteractionKind {
+        InteractionKind::Diffract
     }
 
     fn is_reflective(&self) -> bool {
@@ -298,6 +495,10 @@ impl Interaction for ThinLens {
     fn paraxial_power(&self, _curvature: f64, _n1: f64, _n2: f64, _wavelength_nm: f64) -> f64 {
         1.0 / self.focal_length_mm
     }
+
+    fn kind(&self) -> InteractionKind {
+        InteractionKind::ThinLens
+    }
 }
 
 /// Passes rays unchanged (dummy surfaces, reference planes).
@@ -312,6 +513,10 @@ impl Interaction for PassThrough {
     fn paraxial_power(&self, _curvature: f64, _n1: f64, _n2: f64, _wavelength_nm: f64) -> f64 {
         0.0
     }
+
+    fn kind(&self) -> InteractionKind {
+        InteractionKind::PassThrough
+    }
 }
 
 /// Absorbs every ray (beam dumps, detectors).
@@ -323,5 +528,208 @@ impl Interaction for Absorbing {
 
     fn paraxial_power(&self, _curvature: f64, _n1: f64, _n2: f64, _wavelength_nm: f64) -> f64 {
         0.0
+    }
+
+    fn kind(&self) -> InteractionKind {
+        InteractionKind::Absorb
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coating::IdealCoating;
+    use crate::fresnel::Index;
+    use crate::phase::LinearGrating;
+    use nalgebra::Complex;
+
+    fn re(n: f64) -> Index {
+        Complex::new(n, 0.0)
+    }
+
+    /// A hit at the origin on a face whose normal faces the incoming ray.
+    fn hit() -> Hit {
+        Hit { t: 0.0, point: Vec3::zeros(), normal: Vec3::new(0.0, 0.0, -1.0), front_face: true }
+    }
+
+    fn grating(period_mm: f64) -> Arc<dyn PhaseProfile> {
+        Arc::new(LinearGrating::along_x(period_mm))
+    }
+
+    /// A guided beam inside `n = 1.8` at `n·sin θ = λ/Λ`, arriving on a face
+    /// parallel to the grating it was coupled in by.
+    fn guided_direction(period_mm: f64, lambda_mm: f64) -> Vec3 {
+        let sin_t = lambda_mm / period_mm / 1.8;
+        Vec3::new(sin_t, 0.0, (1.0 - sin_t * sin_t).sqrt())
+    }
+
+    fn orders_of(branches: &[Branch]) -> Vec<i32> {
+        branches
+            .iter()
+            .filter_map(|b| match b.kind {
+                BranchKind::Diffracted { order, .. } => Some(order),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// An interaction that says nothing about itself: the trait's defaults,
+    /// i.e. what a wrapper outside this crate would report.
+    #[derive(Debug)]
+    struct Unclassified(Refractive);
+
+    impl Interaction for Unclassified {
+        fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
+            self.0.interact(ctx, out);
+        }
+
+        fn paraxial_power(&self, curvature: f64, n1: f64, n2: f64, wavelength_nm: f64) -> f64 {
+            self.0.paraxial_power(curvature, n1, n2, wavelength_nm)
+        }
+    }
+
+    #[test]
+    fn every_interaction_says_what_it_does() {
+        let phase = grating(1.0e-3);
+        assert_eq!(Refractive::default().kind(), InteractionKind::Refract);
+        assert_eq!(Reflective::default().kind(), InteractionKind::Reflect);
+        assert_eq!(Diffractive::ideal(Arc::clone(&phase), Side::Transmit, 1).kind(), InteractionKind::Diffract);
+        assert_eq!(Diffractive::ideal(Arc::clone(&phase), Side::Reflect, 1).kind(), InteractionKind::Diffract);
+        assert_eq!(ThinLens { focal_length_mm: 50.0 }.kind(), InteractionKind::ThinLens);
+        assert_eq!(PassThrough.kind(), InteractionKind::PassThrough);
+        assert_eq!(Absorbing.kind(), InteractionKind::Absorb);
+        // The default is the honest answer for a wrapper.
+        assert_eq!(Unclassified(Refractive::default()).kind(), InteractionKind::Composite);
+    }
+
+    #[test]
+    fn reflectivity_follows_the_kind_unless_it_depends_on_a_parameter() {
+        assert!(Reflective::default().is_reflective());
+        assert!(!Refractive::default().is_reflective());
+        assert!(!Absorbing.is_reflective());
+        assert!(!Unclassified(Refractive::default()).is_reflective());
+        // A grating's side decides, so it overrides the derived answer.
+        let phase = grating(1.0e-3);
+        assert!(Diffractive::ideal(Arc::clone(&phase), Side::Reflect, 1).is_reflective());
+        assert!(!Diffractive::ideal(phase, Side::Transmit, 1).is_reflective());
+    }
+
+    #[test]
+    fn a_coated_interaction_installs_its_own_coating() {
+        // Branching refraction emits the coating's reflected part, so the
+        // branches prove which coating was used.
+        let coated = Coated::new(
+            Arc::new(Refractive { branching: true }),
+            Arc::new(IdealCoating::splitter(0.1)),
+        );
+        assert!(coated.coating().is_some());
+        assert!(Refractive::default().coating().is_none());
+        assert_eq!(coated.kind(), InteractionKind::Refract);
+        let hit = hit();
+        let ctx = Context {
+            direction: Vec3::z(),
+            hit: &hit,
+            n1: re(1.0),
+            n2: re(1.5),
+            wavelength_nm: 550.0,
+            coating: None,
+        };
+        let mut out = Vec::new();
+        coated.interact(&ctx, &mut out);
+        assert_eq!(out.len(), 2);
+        assert!((out[0].weight - 0.9).abs() < 1e-15);
+        assert!((out[1].weight - 0.1).abs() < 1e-15);
+    }
+
+    #[test]
+    fn order_0_reflects_by_tir_and_the_other_order_leaves() {
+        // The waveguide out-coupler: a 380 nm grating in n = 1.8, order 0 at a
+        // guided angle is past the critical angle, order −1 goes out.
+        let grating_mm = 380e-6;
+        let direction = guided_direction(grating_mm, 532e-6);
+        let hit = hit();
+        let ctx = Context {
+            direction,
+            hit: &hit,
+            n1: re(1.8),
+            n2: re(1.0),
+            wavelength_nm: 532.0,
+            coating: None,
+        };
+        let diffractive = Diffractive {
+            phase: grating(grating_mm),
+            side: Side::Transmit,
+            design_order: 0,
+            orders: vec![-1],
+            efficiency: Some(Arc::new(TableEfficiency { orders: vec![(-1, 0.4)] })),
+            guided_order0: true,
+        };
+        let mut out = Vec::new();
+        diffractive.interact(&ctx, &mut out);
+        assert_eq!(out.len(), 2);
+        // The guided term is primary and takes what order −1 leaves.
+        assert_eq!(out[0].kind, BranchKind::TotalInternalReflection);
+        assert!((out[0].weight - 0.6).abs() < 1e-12);
+        assert!(!out[0].kind.crosses());
+        assert!((out[0].direction - Vec3::new(direction.x, 0.0, -direction.z)).norm() < 1e-12);
+        // Order −1 leaves the plate normal to the face.
+        assert_eq!(out[1].kind, BranchKind::Diffracted { order: -1, side: Side::Transmit });
+        assert!((out[1].weight - 0.4).abs() < 1e-12);
+        assert!(out[1].direction.x.abs() < 1e-9 && (out[1].direction.z - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_evanescent_design_order_still_emits_the_other_propagating_ones() {
+        // 1 µm grating at 500 nm: order 3 needs n·sin θ = 1.5, which no medium
+        // here can carry. Orders 0 and 1 do propagate, and each keeps exactly
+        // its tabulated efficiency: nothing is renormalized over the loss.
+        let hit = hit();
+        let ctx = Context {
+            direction: Vec3::z(),
+            hit: &hit,
+            n1: re(1.0),
+            n2: re(1.0),
+            wavelength_nm: 500.0,
+            coating: None,
+        };
+        let diffractive = Diffractive {
+            phase: grating(1.0e-3),
+            side: Side::Transmit,
+            design_order: 3,
+            orders: vec![0, 1],
+            efficiency: Some(Arc::new(TableEfficiency { orders: vec![(0, 0.3), (1, 0.6)] })),
+            guided_order0: false,
+        };
+        let mut out = Vec::new();
+        diffractive.interact(&ctx, &mut out);
+        assert_eq!(orders_of(&out), vec![0, 1], "the design order is dropped, the others are not");
+        assert!((out[0].weight - 0.3).abs() < 1e-15);
+        assert!((out[1].weight - 0.6).abs() < 1e-15);
+        let carried: f64 = out.iter().map(|b| b.weight).sum();
+        assert!((carried - 0.9).abs() < 1e-15, "the dropped order's power is lost, not shared out");
+    }
+
+    #[test]
+    fn a_transmitted_order_past_the_critical_angle_reflects_by_tir() {
+        // Order 0 at a guided angle in a glass-to-air face: it cannot leave,
+        // so it rides the interface instead of vanishing.
+        let grating_mm = 380e-6;
+        let direction = guided_direction(grating_mm, 532e-6);
+        let hit = hit();
+        let ctx = Context {
+            direction,
+            hit: &hit,
+            n1: re(1.8),
+            n2: re(1.0),
+            wavelength_nm: 532.0,
+            coating: None,
+        };
+        let diffractive = Diffractive::ideal(grating(grating_mm), Side::Transmit, 0);
+        let mut out = Vec::new();
+        diffractive.interact(&ctx, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].kind, BranchKind::TotalInternalReflection);
+        assert!((out[0].weight - 1.0).abs() < 1e-15);
+        assert!((out[0].direction - Vec3::new(direction.x, 0.0, -direction.z)).norm() < 1e-12);
     }
 }

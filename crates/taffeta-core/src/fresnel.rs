@@ -12,6 +12,17 @@ use nalgebra::Complex;
 pub type Index = Complex<f64>;
 
 /// Complex Fresnel amplitude coefficients.
+///
+/// The s and p pairs are in the basis of [`crate::polarization`], which is
+/// navette's (Macleod's) convention: `p̂` carries no reflection flip, so a bare
+/// interface reflects and transmits both polarizations alike at normal
+/// incidence (`rp` agrees with `rs`) and they part only away from it — at
+/// Brewster's angle `rp` vanishes while `rs` does not.
+///
+/// `tp` is the **full-field** p amplitude, `|E_t|/|E_i|` along `p̂`; a coating
+/// answer from `taffeta-coatings` is `cosθ₂/cosθ₁` times this. Use
+/// [`crate::polarization::JonesMatrix::from_coating_amplitudes`] to build a
+/// Jones matrix from that one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Amplitudes {
     /// s (TE) reflection amplitude.
@@ -20,7 +31,7 @@ pub struct Amplitudes {
     pub rp: Complex<f64>,
     /// s transmission amplitude.
     pub ts: Complex<f64>,
-    /// p transmission amplitude.
+    /// p transmission amplitude, as a full-field ratio.
     pub tp: Complex<f64>,
     /// Complex cosine of the transmitted angle.
     pub cos_t: Complex<f64>,
@@ -28,6 +39,11 @@ pub struct Amplitudes {
 
 /// Amplitude coefficients for light from `n1` onto `n2` with real
 /// incidence cosine `cos_i` (taken as its absolute value).
+///
+/// `rp = (n₁cosθ₂ − n₂cosθ₁)/(n₁cosθ₂ + n₂cosθ₁)` is positive against `rs` at
+/// normal incidence, as [`crate::polarization`] documents; `rp` still vanishes
+/// at Brewster's angle and `|rp|²` is still the p reflectance, so every power
+/// in [`power`] is unchanged by the sign.
 #[must_use]
 pub fn amplitudes(n1: Index, n2: Index, cos_i: f64) -> Amplitudes {
     let c1 = Complex::new(cos_i.abs().min(1.0), 0.0);
@@ -38,7 +54,7 @@ pub fn amplitudes(n1: Index, n2: Index, cos_i: f64) -> Amplitudes {
     let a = n1 * c1;
     let b = n2 * c2;
     let rs = (a - b) / (a + b);
-    let rp = (n2 * c1 - n1 * c2) / (n2 * c1 + n1 * c2);
+    let rp = (n1 * c2 - n2 * c1) / (n1 * c2 + n2 * c1);
     let ts = (a * 2.0) / (a + b);
     let tp = (a * 2.0) / (n2 * c1 + n1 * c2);
     Amplitudes { rs, rp, ts, tp, cos_t: c2 }
@@ -120,6 +136,18 @@ mod tests {
         let p = power(1.0, re(1.5), 1.0);
         assert!((p.rs - 0.04).abs() < 1e-12 && (p.rp - 0.04).abs() < 1e-12);
         assert!((p.r() + p.t() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn normal_incidence_has_rp_equal_rs() {
+        // The sign convention of `crate::polarization` (navette's): a
+        // reflection does not flip the p axis, so a bare interface reflects s
+        // and p with the same sign — and transmits them alike.
+        for n2 in [re(1.5), re(1.0), re(2.4), Complex::new(0.96, 6.69)] {
+            let a = amplitudes(re(1.0), n2, 1.0);
+            assert!((a.rp - a.rs).norm() < 1e-15, "n2 = {n2:?}: {:?} vs {:?}", a.rp, a.rs);
+            assert!((a.tp - a.ts).norm() < 1e-15, "n2 = {n2:?}: {:?} vs {:?}", a.tp, a.ts);
+        }
     }
 
     #[test]

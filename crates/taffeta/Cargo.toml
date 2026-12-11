@@ -4,6 +4,7 @@ description  = "System builders for lens, waveguide and combined optical systems
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
+license.workspace      = true
 
 [dependencies]
 taffeta-core      = { workspace = true }

@@ -1,0 +1,73 @@
+# Taffeta
+
+Optical system design and ray tracing in Rust: lens systems, planar and waveguide optics,
+diffractive and reflective systems, prismatic components, and any combination of them. Thin-film coatings and dispersion come from
+[navette](https://crates.io/crates/navette).
+
+> **Status: early development.** The APIs change from one commit to the next, and nothing is
+> published on crates.io yet.
+
+## Crates
+
+| Crate | What it does |
+|---|---|
+| `taffeta-core` | Geometry (conic, even asphere, biconic/toroidal, XY polynomial, Zernike, Forbes Q-con/Q-bfs), apertures, frames and coordinate breaks, Snell/Fresnel/grating kernels, interactions (refractive, reflective, diffractive, thin lens), phase profiles, the `Material` and `Coating` traits, and polarization (Jones vectors and matrices, 3×3 polarization ray-tracing matrices). |
+| `taffeta-materials` | Dispersion formulas on navette's `Dispersion` trait: Sellmeier, Cauchy, Schott and more, tabulated n/k, air, thermal coefficients, the model glass, readers for refractiveindex.info YAML and Zemax AGF catalogs, and a set of reference glasses. |
+| `taffeta-coatings` | Multilayer coatings solved by navette (AR coatings, Bragg mirrors, partial mirrors), and `CoatingLut`, a precomputed (cos θ, λ) amplitude table for fast lookups inside traces. |
+| `taffeta-seq` | Sequential tracer: system model with mirror folds, paraxial optics (EFL, BFL, pupils, ABCD), a real-ray trace with TIR and diffraction, fields and ray aiming, spot diagrams, ray fans and OPD. |
+| `taffeta-waveguide` | Branching (non-sequential) tracer for planar and guided-wave systems: grating regions, guided order 0, graded out-couplers, partial-mirror cascades, Russian roulette, eyebox efficiency and uniformity. |
+| `taffeta-io` | File formats: Zemax `.zmx` reader and writer into a format-neutral model. |
+| `taffeta` | Top-level crate: system builders for lens, planar, diffractive and combined systems (in progress). |
+
+## Conventions
+
+- **Units:** lengths in millimetres, wavelengths in nanometres, plain `f64`, vectors from
+  [nalgebra](https://nalgebra.org).
+- **Surfaces** are composed of a geometry, an interaction, an optional coating, an optional aperture and a
+  frame. An interaction returns weighted branches with the primary branch first:
+  - the sequential tracer follows only the primary branch;
+  - the waveguide tracer follows every branch.
+
+  Total internal reflection is a branch, never an error.
+- **Polarization** uses navette's thin-film convention: p̂ does not flip on reflection, so
+  r_p = +r_s at normal incidence. Coating amplitudes from navette are used as they are.
+
+## Building
+
+```sh
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets
+```
+
+The minimum supported Rust version is 1.88, the same as navette's, and the crates use edition 2024. Some
+`taffeta-materials` tests read the refractiveindex.info database from a local Optiland checkout in
+`Optiland/`.
+
+## Third-party code
+
+Taffeta adapts code from [OpticsLab](https://github.com/AlexCri5an/optics-lab) and
+[tpt-optics](https://github.com/tpt-solutions/tpt-optics), both MIT OR Apache-2.0. It uses
+[Optiland](https://github.com/optiland/optiland) (MIT) as a design reference and a validation oracle, and
+material data from [refractiveindex.info](https://refractiveindex.info) (CC0). Each adapted file names its
+source in a header comment. See [NOTICE.md](NOTICE.md) for the sources, revisions and porting rules.
+
+navette, which `taffeta-coatings` and `taffeta-materials` depend on, is licensed LGPL-3.0-or-later. It is a
+dependency, not part of Taffeta's source. If you distribute a binary that statically links it, the LGPL's
+terms for that library apply to it.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <http://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
+
+at your option.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work
+by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms
+or conditions.

@@ -688,6 +688,7 @@ version = "0.1.0"
 dependencies = [
  "navette",
  "taffeta-core",
+ "taffeta-materials",
  "thiserror",
 ]
 
@@ -697,6 +698,14 @@ version = "0.1.0"
 dependencies = [
  "nalgebra",
  "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "taffeta-io"
+version = "0.1.0"
+dependencies = [
+ "taffeta-core",
  "thiserror",
 ]
 
@@ -716,6 +725,7 @@ name = "taffeta-seq"
 version = "0.1.0"
 dependencies = [
  "taffeta-core",
+ "taffeta-materials",
  "thiserror",
 ]
 
@@ -724,7 +734,9 @@ name = "taffeta-waveguide"
 version = "0.1.0"
 dependencies = [
  "rayon",
+ "taffeta-coatings",
  "taffeta-core",
+ "taffeta-materials",
  "thiserror",
 ]
 

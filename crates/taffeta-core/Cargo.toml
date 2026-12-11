@@ -4,6 +4,7 @@ description  = "Taffeta core: rays, frames, materials and the geometry/interacti
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
+license.workspace      = true
 
 [dependencies]
 nalgebra  = { workspace = true }

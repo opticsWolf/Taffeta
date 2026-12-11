@@ -4,7 +4,9 @@
 //! presets need a dispersion model, so `MaterialLibrary::presets()` became
 //! [`taffeta_materials::presets`] and these checks moved with it.
 
-use taffeta_core::material::lines::{Abbe, D, E, F, G, I, abbe_number, abbe_number_e, glass_code};
+use std::sync::Arc;
+
+use taffeta_core::material::lines::{Abbe, C, D, E, F, G, I, abbe_number, abbe_number_e, glass_code};
 use taffeta_core::material::{Material, MaterialLibrary};
 use taffeta_materials::dispersion::SellmeierN;
 use taffeta_materials::{NavetteMaterial, presets};
@@ -91,4 +93,43 @@ fn presets_keep_the_published_fits() {
     // BK7 is an alias of N-BK7, not a second material.
     let alias = require(&library, "bk7");
     assert_eq!(alias.name(), "N-BK7");
+}
+
+/// The reference glasses the published prescriptions ask for: the name a
+/// prescription uses, the catalog's `n_d` and the catalog's `V_d`.
+const REFERENCE_GLASSES: [(&str, f64, f64); 4] = [
+    ("SK16", 1.62041, 60.32),
+    ("N-SF5", 1.67271, 32.25),
+    ("S-LAM3", 1.71700, 47.927969),
+    ("S-BAH11", 1.66672, 48.325247),
+];
+
+#[test]
+fn the_reference_glasses_match_their_catalogues() {
+    let library = presets();
+    for (name, n_d, v_d) in REFERENCE_GLASSES {
+        let glass = require(&library, name);
+        let measured = glass.n(D);
+        assert!((measured - n_d).abs() < 1e-5, "{name}: n_d = {measured}, catalogued {n_d}");
+        let abbe = abbe_number(glass.as_ref());
+        assert!((abbe - v_d).abs() < 0.1, "{name}: V_d = {abbe}, catalogued {v_d}");
+        // The lines both numbers are quoted for sit inside the fitted range.
+        let (lo, hi) = match glass.validity_nm() {
+            Some(range) => range,
+            None => panic!("{name} must declare the range its fit was measured over"),
+        };
+        assert!(lo < C && F < hi, "{name}: {lo}–{hi} nm does not cover C to F");
+    }
+}
+
+#[test]
+fn sk16_is_the_schott_crown_under_its_catalogue_name() {
+    // refractiveindex.info has no `schott/SK16.yml`: Schott publishes this
+    // 620603 crown as N-SK16, and SK16 is the name a prescription uses, as BK7
+    // is for N-BK7.
+    let library = presets();
+    let sk16 = require(&library, "SK16");
+    assert_eq!(sk16.name(), "N-SK16");
+    assert!(Arc::ptr_eq(&sk16, &require(&library, "n-sk16")));
+    assert_eq!(sk16.validity_nm(), Some((310.0, 2500.0)));
 }

@@ -27,8 +27,14 @@ pub const DEFAULT_CACHE_CAPACITY: usize = 4096;
 /// Everything one solve of one stack at one (wavelength, angle, side) gives.
 ///
 /// The powers are what the tracer uses; the complex amplitudes are the
-/// field (not flux) coefficients the later Jones work needs. They come from
-/// the same solve, so a request for amplitudes costs no extra call.
+/// coefficients the later Jones work is built from. They come from the same
+/// solve, so a request for amplitudes costs no extra call.
+///
+/// The amplitudes are navette's, left exactly as the solve returns them: its p
+/// channel is the tilted-admittance one, which is the `p̂` convention of
+/// [`taffeta_core::polarization`] (`r_p = +r_s` at normal incidence), and its
+/// `t_p` is the **tangential**-field ratio rather than the field one — see
+/// [`NavetteCoating::amplitudes`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NavetteSample {
     /// s (TE) reflectance.
@@ -41,11 +47,11 @@ pub struct NavetteSample {
     pub tp: f64,
     /// s reflection amplitude, `|rs_c|² = rs`.
     pub rs_c: Index,
-    /// p reflection amplitude.
+    /// p reflection amplitude, `|rp_c|² = rp`.
     pub rp_c: Index,
     /// s transmission amplitude; `|ts_c|² · Re(n₂cosθ₂)/(n₁cosθ₁)` is `ts`.
     pub ts_c: Index,
-    /// p transmission amplitude.
+    /// p transmission amplitude, as a tangential-field ratio.
     pub tp_c: Index,
 }
 
@@ -56,7 +62,7 @@ impl NavetteSample {
         Power { rs: self.rs, rp: self.rp, ts: self.ts, tp: self.tp }
     }
 
-    /// The complex amplitudes, `(rs, rp, ts, tp)`.
+    /// The complex amplitudes, `(rs, rp, ts, tp)`, as the solve returns them.
     #[must_use]
     pub fn amplitudes(&self) -> (Index, Index, Index, Index) {
         (self.rs_c, self.rp_c, self.ts_c, self.tp_c)
@@ -75,21 +81,30 @@ impl NavetteSample {
 ///
 /// The incident and exit indices are not registry material names — they come
 /// from the tracing call, one per side — so they are served under the
-/// reserved names `INCIDENT` and `EXIT` and shadow any registry entry.
+/// reserved names `INCIDENT` and `EXIT` and shadow any registry entry. One
+/// index per wavelength, because a [`crate::CoatingLut`] solves a whole
+/// wavelength grid against dispersive media.
 struct CallProvider<'a> {
     registry: &'a MaterialRegistry,
-    incident: Index,
-    exit: Index,
+    incident: &'a [Index],
+    exit: &'a [Index],
 }
 
 impl MaterialProvider for CallProvider<'_> {
     fn nk(&self, name: &str, wavelengths: &[f64]) -> Result<Vec<Index>, String> {
-        let constant = match name {
+        let media = match name {
             INCIDENT => self.incident,
             EXIT => self.exit,
             _ => return self.registry.nk(name, wavelengths),
         };
-        Ok(vec![constant; wavelengths.len()])
+        if media.len() != wavelengths.len() {
+            return Err(format!(
+                "the call carries {} medium indices but navette asked for {} wavelengths",
+                media.len(),
+                wavelengths.len()
+            ));
+        }
+        Ok(media.to_vec())
     }
 
     fn contains(&self, name: &str) -> bool {
@@ -127,11 +142,192 @@ fn bucket(x: f64, quantum: f64) -> u64 {
     }
 }
 
+/// The amplitudes of the bare interface `n1 | n2` in navette's convention,
+/// which is what a solve of an empty stack returns.
+///
+/// Core's [`fresnel::amplitudes`] already agrees with navette on `rs`, `rp` and
+/// `ts`; only `tp` differs, being the field ratio there and the
+/// tangential-field one here. The two are related by `cos θ₂ / cos θ₁`, and the
+/// product has a closed form with nothing to divide by,
+///
+/// ```text
+/// t_p^tangential = 2·n₁cos θ₂ / (n₂cos θ₁ + n₁cos θ₂),
+/// ```
+///
+/// which is what is evaluated: at grazing (`cos θ₁ = 0`) it is `2`, the limit
+/// of the field ratio's vanishing over the vanishing cosine — a solve of the
+/// empty stack agrees — and at the critical angle (`cos θ₂ = 0`) it is `0`.
+pub(crate) fn bare_amplitudes(cos_i: f64, n1: Index, n2: Index) -> (Index, Index, Index, Index) {
+    let a = fresnel::amplitudes(n1, n2, cos_i);
+    let (cos_i, cos_t) = (Index::new(cos_i.abs().clamp(0.0, 1.0), 0.0), a.cos_t);
+    let denominator = n2 * cos_i + n1 * cos_t;
+    let tp = if denominator.norm() > f64::MIN_POSITIVE {
+        n1 * cos_t * 2.0 / denominator
+    } else {
+        Index::new(0.0, 0.0)
+    };
+    (a.rs, a.rp, a.ts, tp)
+}
+
+/// One navette solve over a whole (angle × wavelength) grid.
+///
+/// Flat and **angle-major**, like navette's own `Solution`: element
+/// `a * n_wavs + w` is angle `a` at wavelength `w`. This is what lets a
+/// [`crate::CoatingLut`] fill a table with one solve instead of one per node.
+pub(crate) struct GridSolve {
+    /// Number of wavelengths in the solve.
+    pub(crate) n_wavs: usize,
+    /// s reflection amplitude, raw navette convention.
+    pub(crate) rs_c: Vec<Index>,
+    /// p reflection amplitude, raw navette convention.
+    pub(crate) rp_c: Vec<Index>,
+    /// s transmission amplitude, raw navette convention.
+    pub(crate) ts_c: Vec<Index>,
+    /// p transmission amplitude, raw navette convention.
+    pub(crate) tp_c: Vec<Index>,
+    /// s reflectance.
+    pub(crate) rs: Vec<f64>,
+    /// p reflectance.
+    pub(crate) rp: Vec<f64>,
+    /// s transmittance.
+    pub(crate) ts: Vec<f64>,
+    /// p transmittance.
+    pub(crate) tp: Vec<f64>,
+}
+
+impl GridSolve {
+    /// The sample at one grid point, as the single-point door returns it.
+    fn sample_at(&self, angle: usize, wavelength: usize) -> NavetteSample {
+        let k = angle * self.n_wavs + wavelength;
+        NavetteSample {
+            rs: self.rs[k],
+            rp: self.rp[k],
+            ts: self.ts[k],
+            tp: self.tp[k],
+            rs_c: self.rs_c[k],
+            rp_c: self.rp_c[k],
+            ts_c: self.ts_c[k],
+            tp_c: self.tp_c[k],
+        }
+    }
+}
+
+/// Solves one stack over a whole (angle × wavelength) grid.
+///
+/// `sin_theta` is the incidence sine per angle and `incident`/`exit` carry one
+/// index per wavelength. Every refusal of [`NavetteCoating::sample`] comes back
+/// here too, checked once over the grid instead of once per point.
+pub(crate) fn solve_grid(
+    stack: &LayerStack,
+    registry: &MaterialRegistry,
+    wavelengths: &[f64],
+    sin_theta: &[f64],
+    incident: &[Index],
+    exit: &[Index],
+    front: bool,
+) -> Result<GridSolve, CoatingError> {
+    if wavelengths.is_empty() || sin_theta.is_empty() {
+        return Err(CoatingError::InvalidGrid { what: "an empty wavelength or angle grid".to_string() });
+    }
+    if incident.len() != wavelengths.len() || exit.len() != wavelengths.len() {
+        return Err(CoatingError::InvalidGrid {
+            what: "the ambient media must carry one index per wavelength".to_string(),
+        });
+    }
+    if !wavelengths.iter().chain(sin_theta.iter()).all(|v| v.is_finite())
+        || !incident.iter().chain(exit.iter()).all(|z| z.re.is_finite() && z.im.is_finite())
+    {
+        return Err(CoatingError::NonFinite { what: "wavelength, angle or index" });
+    }
+    // navette's solver rejects gain and silently flattens an absorbing
+    // ambient; refuse both here, where the values that caused it are still in
+    // hand.
+    if let Some(z) = incident.iter().find(|z| z.im < 0.0).or_else(|| exit.iter().find(|z| z.im < 0.0)) {
+        return Err(CoatingError::GainMedium { k: z.im });
+    }
+    if let Some(z) = incident.iter().find(|z| z.im != 0.0) {
+        return Err(CoatingError::AbsorbingIncidentMedium { k: z.im });
+    }
+
+    let structure = stack.to_navette(front, INCIDENT, EXIT);
+    let provider = CallProvider { registry, incident, exit };
+    // Resolve the films before navette does, so a missing material comes back
+    // as the name it is rather than inside navette's validation text.
+    for layer in stack.layers() {
+        if !provider.contains(&layer.material) {
+            return Err(CoatingError::UnknownMaterial { name: layer.material.clone() });
+        }
+    }
+    let (_warnings, arrays, _spans) =
+        structure.solver_inputs(&provider, wavelengths).map_err(CoatingError::from_navette)?;
+    if let Some(gain) = arrays.indices.iter().find(|z| z.im < 0.0) {
+        return Err(CoatingError::GainMedium { k: gain.im });
+    }
+    let incoherent: Vec<i32> = arrays.incoherent.iter().map(|&flag| i32::from(flag)).collect();
+    let solver = Solver::new(
+        wavelengths,
+        sin_theta,
+        &arrays.indices,
+        arrays.n_rows(),
+        &arrays.thicknesses,
+        &incoherent,
+        &arrays.rough_types,
+        &arrays.rough_vals,
+        MODE_B,
+    )
+    .map_err(CoatingError::from_navette)?;
+    let mask = rt_request("u").map_err(CoatingError::from_navette)? | amplitudes_request();
+    let solution = solver.solve(mask).map_err(CoatingError::from_navette)?;
+    extract(&solution, sin_theta.len(), wavelengths.len())
+}
+
+/// Pulls the four powers and the four amplitudes out of a solved solution.
+fn extract(solution: &Solution, n_angles: usize, n_wavs: usize) -> Result<GridSolve, CoatingError> {
+    let power = |key: &str| -> Result<Vec<f64>, CoatingError> {
+        solution
+            .f64maps
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, values)| values.clone())
+            .ok_or_else(|| CoatingError::SolverRefused("the solution is missing a requested channel".to_string()))
+    };
+    let amplitude = |key: &str| -> Vec<Index> {
+        let zero = Index::new(0.0, 0.0);
+        solution
+            .c64maps
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, values)| values.iter().map(|z| Index::new(z.re, z.im)).collect())
+            .unwrap_or_else(|| vec![zero; n_angles * n_wavs])
+    };
+    Ok(GridSolve {
+        n_wavs,
+        rs_c: amplitude("rs_c"),
+        rp_c: amplitude("rp_c"),
+        ts_c: amplitude("ts_c"),
+        tp_c: amplitude("tp_c"),
+        rs: power("Rs")?,
+        rp: power("Rp")?,
+        ts: power("Ts")?,
+        tp: power("Tp")?,
+    })
+}
+
 /// A multilayer coating solved by navette.
 ///
 /// `n1` and `n2` come from the tracing call, so one value of this type serves
 /// both faces of a plate: a ray from the back sees the films reversed, which
 /// is what `front == false` means.
+///
+/// # Use in a trace
+///
+/// Every call solves the stack; the cache below only helps a repeated *exact*
+/// query. A trace — millions of hits at continuously varying angles and
+/// wavelengths — should build a [`crate::CoatingLut`] once and trace against
+/// that instead: the same answers from a precomputed table, ~100× faster, with
+/// the interpolation error measured at build time. This type stays the exact
+/// path: what the table falls back to, and what the reference tests compare
+/// against.
 ///
 /// # Fallback
 ///
@@ -294,97 +490,47 @@ impl NavetteCoating {
         Ok(solved)
     }
 
-    /// The Jones-ready amplitudes `(rs, rp, ts, tp)` for one ray direction.
+    /// The amplitudes `(rs, rp, ts, tp)` of one ray direction, exactly as the
+    /// solve returns them.
     ///
-    /// These are converted to the convention of
-    /// [`taffeta_core::fresnel::amplitudes`], so a Jones calculus written
-    /// against an uncoated surface applies unchanged to a coated one: `rp`
-    /// carries that module's sign, and `tp` is scaled from navette's
-    /// tangential-field amplitude by `cos θ₁ / cos θ₂`. The raw navette
-    /// values are on [`NavetteSample`]. Both conventions agree in magnitude,
-    /// and the powers are the raw ones either way:
-    /// `|rs|² = Rs`, `|rp|² = Rp`,
-    /// `Ts = |ts|²·Re(n₂cos θ₂)/(n₁cos θ₁)` and
-    /// `Tp = |tp|²·Re(n₂cos θ₂)/(n₁cos θ₁)`.
+    /// These are navette's (Macleod's) coefficients, which are the convention of
+    /// [`taffeta_core::polarization`] for `rs`, `rp` and `ts`: the p axis is
+    /// not flipped by a reflection, so `rp` carries `r_p = +r_s` at normal
+    /// incidence, and a Jones calculus written against a bare interface applies
+    /// unchanged to a coated one. The powers follow:
+    /// `|rs|² = Rs`, `|rp|² = Rp`.
     ///
-    /// On a failed solve these fall back to the bare-interface Fresnel
-    /// amplitudes, in step with [`NavetteCoating::response`].
+    /// `tp` is the one coefficient with a meaning of its own: it is the
+    /// **tangential**-field ratio — the quantity the tilted-admittance matrix
+    /// method works in, `cos θ₂ / cos θ₁` times the field ratio — while
+    /// [`fresnel::amplitudes`] returns the field ratio. A Jones or PRT matrix
+    /// acts on field vectors, so it needs the field one:
+    /// [`taffeta_core::polarization::JonesMatrix::from_coating_amplitudes`]
+    /// applies `tp · cos θ₁ / cos θ₂` on the way in, and
+    /// `Ts = |ts|²·Re(n₂cos θ₂)/(n₁cos θ₁)`,
+    /// `Tp = |tp·cos θ₁/cos θ₂|²·Re(n₂cos θ₂)/(n₁cos θ₁)`.
+    ///
+    /// On a failed solve these fall back to the bare-interface amplitudes of the
+    /// two media, in the same convention and in step with
+    /// [`NavetteCoating::response`].
+    ///
+    /// For a trace, build a [`crate::CoatingLut`] instead and call its
+    /// `amplitudes`/`jones`: this door solves navette per call.
     #[must_use]
     pub fn amplitudes(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> (Index, Index, Index, Index) {
         match self.sample(cos_i, wavelength_nm, n1, n2, front) {
-            Ok(sample) => {
-                let (rs, rp, ts, tp) = sample.amplitudes();
-                // navette's p channel is the tangential-field amplitude: the
-                // reflection changes sign against the Fresnel basis and the
-                // transmission carries the cosine ratio.
-                let cos_i = cos_i.abs().clamp(0.0, 1.0);
-                let sin_t = ((1.0 - cos_i * cos_i).max(0.0).sqrt() * n1.re) / n2;
-                let cos_t = (Index::new(1.0, 0.0) - sin_t * sin_t).sqrt();
-                if cos_t.norm() <= f64::MIN_POSITIVE || !cos_t.norm().is_finite() {
-                    return (rs, rp, ts, tp);
-                }
-                let scale = Index::new(cos_i, 0.0) / cos_t;
-                (rs, -rp, ts, tp * scale)
-            }
+            Ok(sample) => sample.amplitudes(),
             Err(error) => {
                 self.record(&error);
-                let a = fresnel::amplitudes(n1, n2, cos_i);
-                (a.rs, a.rp, a.ts, a.tp)
+                bare_amplitudes(cos_i, n1, n2)
             }
         }
     }
 
     /// Solves without consulting the cache.
     fn solve(&self, sin_theta: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Result<NavetteSample, CoatingError> {
-        if !wavelength_nm.is_finite()
-            || !sin_theta.is_finite()
-            || ![n1.re, n1.im, n2.re, n2.im].iter().all(|v| v.is_finite())
-        {
-            return Err(CoatingError::NonFinite { what: "wavelength, angle or index" });
-        }
-        // navette's solver rejects gain and silently flattens an absorbing
-        // ambient; refuse both here, where the values that caused it are still
-        // in hand.
-        if n1.im < 0.0 {
-            return Err(CoatingError::GainMedium { k: n1.im });
-        }
-        if n1.im != 0.0 {
-            return Err(CoatingError::AbsorbingIncidentMedium { k: n1.im });
-        }
-        if n2.im < 0.0 {
-            return Err(CoatingError::GainMedium { k: n2.im });
-        }
-
-        let structure = self.stack.to_navette(front, INCIDENT, EXIT);
-        let provider = CallProvider { registry: &self.registry, incident: n1, exit: n2 };
-        // Resolve the films before navette does, so a missing material comes
-        // back as the name it is rather than inside navette's validation text.
-        for layer in self.stack.layers() {
-            if !provider.contains(&layer.material) {
-                return Err(CoatingError::UnknownMaterial { name: layer.material.clone() });
-            }
-        }
-        let (_warnings, arrays, _spans) =
-            structure.solver_inputs(&provider, &[wavelength_nm]).map_err(CoatingError::from_navette)?;
-        if let Some(gain) = arrays.indices.iter().find(|z| z.im < 0.0) {
-            return Err(CoatingError::GainMedium { k: gain.im });
-        }
-        let incoherent: Vec<i32> = arrays.incoherent.iter().map(|&flag| i32::from(flag)).collect();
-        let solver = Solver::new(
-            &[wavelength_nm],
-            &[sin_theta],
-            &arrays.indices,
-            arrays.n_rows(),
-            &arrays.thicknesses,
-            &incoherent,
-            &arrays.rough_types,
-            &arrays.rough_vals,
-            MODE_B,
-        )
-        .map_err(CoatingError::from_navette)?;
-        let mask = rt_request("u").map_err(CoatingError::from_navette)? | amplitudes_request();
-        let solution = solver.solve(mask).map_err(CoatingError::from_navette)?;
-        extract(&solution)
+        solve_grid(&self.stack, &self.registry, &[wavelength_nm], &[sin_theta], &[n1], &[n2], front)
+            .map(|grid| grid.sample_at(0, 0))
     }
 
     /// Records a failure and warns about the first one.
@@ -411,33 +557,6 @@ impl NavetteCoating {
             Err(poisoned) => poisoned.into_inner(),
         }
     }
-}
-
-/// Pulls the four powers and the four amplitudes out of a solved solution.
-fn extract(solution: &Solution) -> Result<NavetteSample, CoatingError> {
-    let power = |key: &str| {
-        solution.f64maps.iter().find(|(name, _)| name == key).and_then(|(_, values)| values.first().copied())
-    };
-    let amplitude = |key: &str| {
-        solution
-            .c64maps
-            .iter()
-            .find(|(name, _)| name == key)
-            .and_then(|(_, values)| values.first().copied())
-            .map(|z| Index::new(z.re, z.im))
-    };
-    let zero = Index::new(0.0, 0.0);
-    let missing = || CoatingError::SolverRefused("the solution is missing a requested channel".to_string());
-    Ok(NavetteSample {
-        rs: power("Rs").ok_or_else(missing)?,
-        rp: power("Rp").ok_or_else(missing)?,
-        ts: power("Ts").ok_or_else(missing)?,
-        tp: power("Tp").ok_or_else(missing)?,
-        rs_c: amplitude("rs_c").unwrap_or(zero),
-        rp_c: amplitude("rp_c").unwrap_or(zero),
-        ts_c: amplitude("ts_c").unwrap_or(zero),
-        tp_c: amplitude("tp_c").unwrap_or(zero),
-    })
 }
 
 impl Coating for NavetteCoating {

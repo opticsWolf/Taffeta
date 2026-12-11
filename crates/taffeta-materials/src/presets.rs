@@ -3,8 +3,9 @@
 //! The built-in reference materials, for tests and examples.
 //!
 //! [`presets()`] is a starting library, not a glass catalog: vacuum, air, and
-//! the published fits for N-BK7, fused silica, N-SF11, F2 and diamond. Load a
-//! real catalog with [`refindex`](crate::refindex) or [`agf`](crate::agf).
+//! the published fits for N-BK7, fused silica, N-SF11, F2, the 620603 crown
+//! (N-SK16, aliased SK16), N-SF5, OHARA S-LAM3 and S-BAH11, and diamond. Load
+//! a real catalog with [`refindex`](crate::refindex) or [`agf`](crate::agf).
 
 use std::sync::Arc;
 
@@ -20,7 +21,8 @@ fn named(model: SellmeierN, name: &str, lo_nm: f64, hi_nm: f64) -> Arc<dyn Mater
 }
 
 /// The built-in reference materials: vacuum, air, and the published fits for
-/// N-BK7, fused silica, N-SF11, F2 and diamond.
+/// N-BK7, fused silica, N-SF11, F2, N-SK16 (alias SK16), N-SF5, S-LAM3,
+/// S-BAH11 and diamond.
 #[must_use]
 pub fn presets() -> MaterialLibrary {
     let mut library = MaterialLibrary::new();
@@ -33,6 +35,21 @@ pub fn presets() -> MaterialLibrary {
     library.insert_as("BK7", n_bk7);
     library.insert(named(SellmeierN::n_sf11(), "N-SF11", 370.0, 2500.0));
     library.insert(named(SellmeierN::f2(), "F2", 340.0, 2500.0));
+
+    // The glasses of the published reference prescriptions, from the
+    // refractiveindex.info shelf (CC0 1.0): the SCHOTT 2017-01-20b catalog for
+    // the crown and the flint, the OHARA 2017-11-30 catalog for the lanthanum
+    // and barium glasses. The shelf carries no `schott/SK16.yml` — Schott
+    // publishes this crown as N-SK16 — so the fit is registered under its
+    // catalog name and the prescription's SK16 is an alias, as BK7 is for
+    // N-BK7. (`hikari/SK16.yml` in the same shelf is Hikari's melt of the
+    // glass, `V_d` 60.28, not Schott's 60.32.)
+    let n_sk16 = named(SellmeierN::n_sk16(), "N-SK16", 310.0, 2500.0);
+    library.insert(Arc::clone(&n_sk16));
+    library.insert_as("SK16", n_sk16);
+    library.insert(named(SellmeierN::n_sf5(), "N-SF5", 370.0, 2500.0));
+    library.insert(named(SellmeierN::s_lam3(), "S-LAM3", 340.0, 2400.0));
+    library.insert(named(SellmeierN::s_bah11(), "S-BAH11", 340.0, 2400.0));
 
     // Malitson 1965 covers 0.21–3.71 µm.
     let silica = named(SellmeierN::fused_silica(), "fused silica", 210.0, 3710.0);

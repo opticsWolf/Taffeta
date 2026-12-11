@@ -4,6 +4,7 @@ description  = "Taffeta waveguide engine: reflective and diffractive pupil expan
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
+license.workspace      = true
 
 [dependencies]
 taffeta-core = { workspace = true }
@@ -12,3 +13,7 @@ thiserror    = { workspace = true }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+taffeta-materials = { workspace = true }
+taffeta-coatings  = { workspace = true }

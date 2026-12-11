@@ -1,0 +1,4 @@
+# Optical design files are test fixtures whose exact bytes matter (encoding,
+# CRLF line ends): never convert their line endings.
+*.zmx -text
+*.agf -text

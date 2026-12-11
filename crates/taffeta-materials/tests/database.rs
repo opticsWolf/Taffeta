@@ -68,6 +68,53 @@ fn the_n_bk7_file_matches_the_sellmeier_built_in_code() {
     assert!(index.im > 0.0 && index.im < 1e-4, "k(400 nm) = {}", index.im);
 }
 
+/// The preset glasses the reference prescriptions need, and the database file
+/// each fit was transcribed from.
+const PRESET_GLASSES: [(&str, &str, &str); 4] = [
+    ("SK16", "glass/schott/N-SK16.yml", "SCHOTT"),
+    ("N-SF5", "glass/schott/N-SF5.yml", "SCHOTT"),
+    ("S-LAM3", "glass/ohara/S-LAM3.yml", "OHARA"),
+    ("S-BAH11", "glass/ohara/S-BAH11.yml", "OHARA"),
+];
+
+#[test]
+fn the_reference_presets_are_their_database_fits() {
+    let root = database!();
+    let library = taffeta_materials::presets();
+    for (name, file, publisher) in PRESET_GLASSES {
+        let path = root.join(file);
+        let source = match load_refindex(&path) {
+            Ok(source) => source,
+            Err(error) => panic!("{}: {error}", path.display()),
+        };
+        assert!(source.references.unwrap_or_default().contains(publisher), "{name}: the file must cite {publisher}");
+        let preset = match library.require(name) {
+            Ok(material) => material,
+            Err(error) => panic!("{name} must be a preset: {error}"),
+        };
+
+        // The preset carries the file's fit and the range from its formula
+        // block, in nm.
+        let (lo, hi) = match source.material.validity_nm() {
+            Some(range) => range,
+            None => panic!("{name}: the formula block declares a range"),
+        };
+        assert_eq!(preset.validity_nm(), Some((lo, hi)), "{name}: validity");
+
+        // Five wavelengths spread across the range, and no drift at all: the
+        // preset is the same coefficients, not a refit.
+        for step in 0..5 {
+            let wavelength_nm = lo + (0.05 + 0.225 * f64::from(step)) * (hi - lo);
+            let from_preset = preset.n(wavelength_nm);
+            let from_file = source.material.n(wavelength_nm);
+            assert!(
+                (from_preset - from_file).abs() < 1e-12,
+                "{name} at {wavelength_nm} nm: preset {from_preset}, file {from_file}"
+            );
+        }
+    }
+}
+
 #[test]
 fn n_bk7_through_an_attached_extinction_is_continuous() {
     let root = database!();

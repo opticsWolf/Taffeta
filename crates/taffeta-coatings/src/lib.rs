@@ -16,6 +16,14 @@
 //! - [`NavetteCoating`] implements [`taffeta_core::Coating`], so a stack can
 //!   be a surface's power split in any tracer, plus
 //!   [`NavetteCoating::amplitudes`] for the polarization work that follows.
+//!   It solves navette per call (with an exact-key cache), which is right for a
+//!   single-shot query and too slow for a trace.
+//! - [`CoatingLut`] is the same coating tabulated once over an angle ×
+//!   wavelength grid and read back by allocation-free bilinear interpolation
+//!   (tens of nanoseconds instead of microseconds), with the interpolation
+//!   error measured and reported at build time, the s/p amplitudes in navette's
+//!   convention (which is [`taffeta_core::polarization`]'s), and
+//!   [`CoatingLut::jones`] for the Jones matrices of a hit.
 //!
 //! The stack never knows its media: the incident and exit indices come from
 //! each call, and a ray arriving from the back sees the films reversed. One
@@ -39,6 +47,16 @@
 //! listed from. Powers follow `taffeta_core::fresnel::Power`: `R` and `T` are
 //! power ratios, `R + T < 1` means absorption in the stack.
 //!
+//! The complex amplitudes are navette's, untouched. That is Macleod's
+//! convention, which is also [`taffeta_core::polarization`]'s: the p axis is
+//! not flipped by a reflection, so `r_p = +r_s` at normal incidence, and `t_p`
+//! is the *tangential*-field ratio — `cosθ₂/cosθ₁` times the field one. A
+//! matrix acts on fields, so it undoes that factor:
+//! [`taffeta_core::polarization::JonesMatrix::from_coating_amplitudes`], and
+//! hence [`CoatingLut::jones`], applies `·cosθ₁/cosθ₂`, and takes the limit
+//! zero at and beyond the critical angle of a lossless exit medium, where the
+//! exit cosine vanishes and nothing is transmitted.
+//!
 //! # Failure
 //!
 //! [`taffeta_core::Coating::response`] returns a `Power`, not a `Result`, so
@@ -46,12 +64,20 @@
 //! split, counts it, keeps the error in [`NavetteCoating::last_error`] and
 //! warns once on stderr. [`NavetteCoating::sample`] is the same solve with the
 //! error returned.
+//!
+//! A [`CoatingLut`] adds one more failure mode of its own: a query outside its
+//! grid, or from ambient media other than the tabulated ones, is answered by
+//! the exact path and counted in [`CoatingLut::fallbacks`] — never clamped
+//! silently.
 
 mod coating;
 mod error;
+mod lut;
 mod registry;
 mod stack;
 
+#[cfg(test)]
+mod lut_tests;
 #[cfg(test)]
 mod oracle;
 #[cfg(test)]
@@ -59,5 +85,10 @@ mod tests;
 
 pub use coating::{DEFAULT_CACHE_CAPACITY, NavetteCoating, NavetteSample};
 pub use error::CoatingError;
+pub use lut::{
+    CoatingLut, CoatingLutBuilder, CriticalBand, DEFAULT_ANGLE_INTERVALS, DEFAULT_CRITICAL_NODES,
+    DEFAULT_MAX_NODES, DEFAULT_WAVELENGTH_FIRST_NM, DEFAULT_WAVELENGTH_LAST_NM,
+    DEFAULT_WAVELENGTH_STEP_NM,
+};
 pub use registry::MaterialRegistry;
 pub use stack::{LayerSpec, LayerStack, quarter_wave_nm};

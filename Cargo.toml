@@ -6,6 +6,7 @@ members = [
     "crates/taffeta-coatings",
     "crates/taffeta-materials",
     "crates/taffeta-waveguide",
+    "crates/taffeta-io",
     "crates/taffeta",
 ]
 # Vendored upstream sources: read-only material to copy code from, not built.
@@ -15,6 +16,7 @@ exclude = ["OpticsLab", "tpt-optics"]
 version      = "0.1.0"
 edition      = "2024"
 rust-version = "1.88" # navette's MSRV
+license      = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 nalgebra  = { version = "0.33", features = ["serde-serialize"] }
@@ -28,6 +30,8 @@ taffeta-core      = { path = "crates/taffeta-core" }
 taffeta-seq       = { path = "crates/taffeta-seq" }
 taffeta-coatings  = { path = "crates/taffeta-coatings" }
 taffeta-waveguide = { path = "crates/taffeta-waveguide" }
+taffeta-materials = { path = "crates/taffeta-materials" }
+taffeta-io        = { path = "crates/taffeta-io" }
 
 [workspace.lints.rust]
 unsafe_code  = "forbid"

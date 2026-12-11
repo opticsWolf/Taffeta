@@ -14,12 +14,25 @@ use std::sync::Arc;
 
 use crate::aperture::Aperture;
 use crate::coating::Coating;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::fresnel::Index;
 use crate::frame::Frame;
 use crate::geometry::Geometry;
 use crate::interaction::{Branch, BranchKind, Context, Interaction};
 use crate::types::{Hit, Ray};
+
+/// Rejects an index that a material could not define, before any geometry is
+/// computed, so a NaN index cannot propagate into directions and hit points.
+fn check_indices(n1: Index, n2: Index) -> Result<()> {
+    for (name, index) in [("n1", n1), ("n2", n2)] {
+        if !(index.re.is_finite() && index.im.is_finite()) {
+            return Err(Error::InvalidParameter(format!(
+                "{name} is not a finite index: {index}; the material has no value here"
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// An optical surface.
 #[derive(Debug, Clone)]
@@ -104,9 +117,15 @@ impl Surface {
     /// Applies the interaction at `hit` and appends the outgoing rays,
     /// primary first.
     ///
+    /// The coating in the [`Context`] is the interaction's own when it has one
+    /// and the surface's otherwise, so one face can carry regions with
+    /// different coatings.
+    ///
     /// # Errors
-    /// Propagates ray construction errors (non-finite results).
+    /// [`Error::InvalidParameter`] if either index is not finite, and ray
+    /// construction errors (non-finite results).
     pub fn interact(&self, hit: &SurfaceHit, n1: Index, n2: Index, out: &mut Vec<Outgoing>) -> Result<()> {
+        check_indices(n1, n2)?;
         let ray = &hit.local_ray;
         let ctx = Context {
             direction: ray.direction,
@@ -114,7 +133,7 @@ impl Surface {
             n1,
             n2,
             wavelength_nm: ray.wavelength_nm,
-            coating: self.coating.as_deref(),
+            coating: self.interaction.coating().or(self.coating.as_deref()),
         };
         let mut branches: Vec<Branch> = Vec::with_capacity(2);
         self.interaction.interact(&ctx, &mut branches);
@@ -131,8 +150,12 @@ impl Surface {
     /// whether to keep them.
     ///
     /// # Errors
-    /// See [`Surface::intersect`] and [`Surface::interact`].
+    /// [`Error::InvalidParameter`] if either index is not finite — the
+    /// materials are asked before any geometry, so an undefined index cannot
+    /// reach a fresnel or Snell evaluation as NaN; also
+    /// [`Surface::intersect`] and [`Surface::interact`].
     pub fn trace(&self, ray: &Ray, t_min: f64, n1: Index, n2: Index, out: &mut Vec<Outgoing>) -> Result<Option<SurfaceHit>> {
+        check_indices(n1, n2)?;
         let Some(hit) = self.intersect(ray, t_min)? else {
             return Ok(None);
         };
@@ -152,7 +175,7 @@ mod tests {
     use super::*;
     use crate::coating::{FresnelCoating, IdealCoating};
     use crate::geometry::Conic;
-    use crate::interaction::{Diffractive, Reflective, Refractive, TableEfficiency, ThinLens};
+    use crate::interaction::{Coated, Diffractive, Reflective, Refractive, TableEfficiency, ThinLens};
     use crate::phase::{LinearGrating, RadialPhase};
     use crate::snell::Side;
     use crate::types::Vec3;
@@ -252,6 +275,7 @@ mod tests {
             design_order: 1,
             orders: vec![-1, 0, 1, 2],
             efficiency: Some(Arc::new(TableEfficiency { orders: vec![(0, 0.5), (1, 0.3), (-1, 0.1), (2, 0.1)] })),
+            guided_order0: false,
         };
         let s = Surface::new(Arc::new(Conic::plane()), Arc::new(g));
         let ray = Ray::new(Vec3::new(0.0, 0.0, -1.0), Vec3::z(), 532.0, 1.0)?;
@@ -299,6 +323,49 @@ mod tests {
         let s = Surface::new(Arc::new(Conic::sphere(-200.0)?), Arc::new(Reflective::default()));
         // Concave toward incoming light (R < 0): converging, f = 100 mm.
         assert!((s.paraxial_power(1.0, 1.0, 550.0) - 0.01).abs() < 1e-15);
+        Ok(())
+    }
+
+    #[test]
+    fn an_interactions_own_coating_wins_over_the_surfaces() -> TestResult {
+        // The face says 20 % reflected, the interaction 5 %: the interaction's
+        // coating wins, and the face's is the fallback for an uncoated one.
+        let branching: Arc<dyn Interaction> = Arc::new(Reflective { branching: true });
+        let s = Surface::new(
+            Arc::new(Conic::plane()),
+            Arc::new(Coated::new(Arc::clone(&branching), Arc::new(IdealCoating::splitter(0.05)))),
+        )
+        .with_coating(Arc::new(IdealCoating::splitter(0.2)));
+        let (_, out) = trace_one(&s, &z_ray(0.0, 0.0, -1.0)?, 1.5, 1.5)?;
+        assert_eq!(out.len(), 2);
+        assert!((out[0].ray.energy - 0.05).abs() < 1e-15);
+        assert!((out[1].ray.energy - 0.95).abs() < 1e-15);
+        // Without a coating of its own the interaction uses the face's.
+        let bare = Surface::new(Arc::new(Conic::plane()), branching)
+            .with_coating(Arc::new(IdealCoating::splitter(0.2)));
+        let (_, out) = trace_one(&bare, &z_ray(0.0, 0.0, -1.0)?, 1.5, 1.5)?;
+        assert!((out[0].ray.energy - 0.2).abs() < 1e-15);
+        assert!((out[1].ray.energy - 0.8).abs() < 1e-15);
+        Ok(())
+    }
+
+    #[test]
+    fn a_non_finite_index_is_an_error_before_any_geometry() -> TestResult {
+        // The surface is behind the ray, so it would be a plain miss: the
+        // index is checked first, and the caller learns why.
+        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()));
+        let ray = Ray::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -1.0), 550.0, 1.0)?;
+        let mut out = Vec::new();
+        for (n1, n2) in [(f64::NAN, 1.5), (1.0, f64::INFINITY)] {
+            let error = s.trace(&ray, 1e-9, re(n1), re(n2), &mut out).err();
+            assert!(matches!(error, Some(Error::InvalidParameter(_))), "{error:?}");
+        }
+        assert!(out.is_empty(), "nothing may be produced for an undefined index");
+        // A hit is refused the same way, whatever the geometry.
+        let hit = s.intersect(&z_ray(0.0, 0.0, -1.0)?, 1e-9)?.ok_or("miss")?;
+        let error = s.interact(&hit, re(f64::NAN), re(1.5), &mut out).err();
+        assert!(matches!(error, Some(Error::InvalidParameter(_))), "{error:?}");
+        assert!(out.is_empty());
         Ok(())
     }
 }

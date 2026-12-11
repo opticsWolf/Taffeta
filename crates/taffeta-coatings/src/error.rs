@@ -50,6 +50,13 @@ pub enum CoatingError {
         what: &'static str,
     },
 
+    /// A grid a solve or a table was asked for is unusable.
+    #[error("invalid grid: {what}")]
+    InvalidGrid {
+        /// What is wrong with it.
+        what: String,
+    },
+
     /// navette rejected the stack, the grid or the request.
     #[error("navette refused the solve: {0}")]
     SolverRefused(String),

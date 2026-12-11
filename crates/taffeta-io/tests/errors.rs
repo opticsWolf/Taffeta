@@ -1,0 +1,242 @@
+// Tests are allowed to expect: a wrong number is a failed assertion.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+//! What a reader must refuse, and the line it refuses on.
+//!
+//! The policy is tpt-optics': a record that would change the traced geometry and
+//! that this crate does not model is an error, never a silent drop. The line
+//! numbers here are 1-based and are the whole point: a user has to find the
+//! record in a file with hundreds of surfaces.
+
+mod common;
+
+use taffeta_io::text::{self, DecodeError};
+use taffeta_io::{zmx, FormatParseError};
+
+#[test]
+fn an_invalid_number_names_the_line_and_the_operand() {
+    let error = common::parse_error(b"MODE SEQ\nSURF 0\nCURV abc\n");
+    assert_eq!(
+        error,
+        FormatParseError::InvalidFloat {
+            line: 3,
+            operand: "CURV",
+            token: "abc".to_string()
+        },
+        "{error}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "Line 3: invalid floating-point number 'abc' for operand 'CURV'"
+    );
+}
+
+#[test]
+fn an_invalid_integer_names_the_line_and_the_operand() {
+    let error = common::parse_error(b"MODE SEQ\nSURF one\n");
+    assert_eq!(
+        error,
+        FormatParseError::InvalidInteger {
+            line: 2,
+            operand: "SURF",
+            token: "one".to_string()
+        },
+        "{error}"
+    );
+}
+
+#[test]
+fn a_missing_value_names_the_operand() {
+    let error = common::parse_error(b"SURF 0\nCURV\n");
+    assert_eq!(
+        error,
+        FormatParseError::MissingOperandValue { line: 2, operand: "CURV" },
+        "{error}"
+    );
+}
+
+#[test]
+fn a_non_finite_number_is_refused() {
+    for bad in ["nan", "inf", "-inf", "1e999"] {
+        let text = format!("MODE SEQ\nSURF\nCURV {bad}\n");
+        let error = common::parse_error(text.as_bytes());
+        assert!(
+            matches!(error, FormatParseError::NonFiniteNumber { line: 3, operand: "CURV", .. }),
+            "accepted CURV {bad}: {error}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_surface_type_is_an_error() {
+    let error = common::parse_error(b"MODE SEQ\nSURF 0\nTYPE TOROIDALX\nCURV 0.01\n");
+    assert_eq!(
+        error,
+        FormatParseError::UnsupportedSurfaceType {
+            line: 3,
+            surface_type: "TOROIDALX".to_string()
+        },
+        "{error}"
+    );
+}
+
+#[test]
+fn a_grating_from_a_real_file_is_an_error_not_a_silent_drop() {
+    // Optiland's flat transmission grating starts with a DGRATING surface.
+    let error = common::parse_error(include_bytes!("fixtures/flat_transmission_grating.zmx"));
+    assert_eq!(
+        error,
+        FormatParseError::UnsupportedSurfaceType {
+            line: 102,
+            surface_type: "DGRATING".to_string()
+        },
+        "{error}"
+    );
+}
+
+#[test]
+fn a_non_zero_parameter_on_a_standard_surface_is_an_error() {
+    let error = common::parse_error(b"MODE SEQ\nSURF\nPARM 2 0.25\n");
+    assert!(
+        matches!(error, FormatParseError::UnsupportedParameter { line: 3, .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("EVENASPH"), "{error}");
+}
+
+#[test]
+fn a_zero_parameter_on_a_standard_surface_is_ignored() {
+    let system = common::parse(b"MODE SEQ\nSURF 0\nPARM 1 0\nCURV 0.01\n");
+    assert!(system.surfaces[0].parameters.is_empty());
+}
+
+#[test]
+fn an_asphere_parameter_index_out_of_range_is_an_error() {
+    let error = common::parse_error(b"MODE SEQ\nSURF 0\nTYPE EVENASPH\nPARM 9 0.5\n");
+    assert!(
+        matches!(error, FormatParseError::UnsupportedParameter { line: 4, .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("1 to 8"), "{error}");
+}
+
+#[test]
+fn a_coordinate_break_parameter_out_of_range_is_an_error() {
+    let error = common::parse_error(b"MODE SEQ\nSURF 0\nTYPE COORDBRK\nPARM 7 1\n");
+    assert!(
+        matches!(error, FormatParseError::UnsupportedParameter { line: 4, .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("COORDBRK"), "{error}");
+}
+
+#[test]
+fn a_parameter_this_crate_cannot_rescale_is_an_error() {
+    // The unit exponent of a Zernike term is not modelled, so a centimetre
+    // file cannot be converted; a millimetre file needs no conversion.
+    let metric = b"MODE SEQ\nUNIT CM\nSURF 0\nTYPE ZERNIKE\nPARM 1 0.5\n";
+    let error = common::parse_error(metric);
+    assert!(
+        matches!(error, FormatParseError::UnsupportedParameter { line: 5, .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("CM"), "{error}");
+    let millimetres = common::parse(b"MODE SEQ\nUNIT MM\nSURF 0\nTYPE ZERNIKE\nPARM 1 0.5\n");
+    assert_eq!(millimetres.surfaces[0].parameters[&1], 0.5);
+}
+
+#[test]
+fn a_spider_aperture_is_unsupported() {
+    let error = common::parse_error(b"MODE SEQ\nSURF 0\nSPID 0.1 4 0\n");
+    assert_eq!(
+        error,
+        FormatParseError::UnsupportedAperture { line: 3, operand: "SPID" },
+        "{error}"
+    );
+}
+
+#[test]
+fn an_ignored_surface_is_an_error() {
+    // The seventh field of HIDE is "Ignore This Surface", which removes the
+    // surface from the trace.
+    let error = common::parse_error(b"MODE SEQ\nSURF 0\nHIDE 0 0 0 0 0 0 1 0 0 0\n");
+    assert_eq!(error, FormatParseError::IgnoredSurface { line: 3 }, "{error}");
+    // The same record with the flag clear only adds to the preserved lines.
+    let system = common::parse(b"MODE SEQ\nSURF 0\nHIDE 0 0 0 0 0 0 0 0 0 0\n");
+    assert_eq!(system.surfaces[0].extra_lines, ["HIDE 0 0 0 0 0 0 0 0 0 0"]);
+}
+
+#[test]
+fn a_surface_index_that_does_not_increase_is_an_error() {
+    let error = common::parse_error(b"MODE SEQ\nSURF 1\nCURV 0\nSURF 1\nCURV 0\n");
+    assert_eq!(
+        error,
+        FormatParseError::InvalidSurfaceIndex { line: 4, index: 1 },
+        "{error}"
+    );
+}
+
+#[test]
+fn a_non_sequential_file_is_an_error() {
+    let error = common::parse_error(b"MODE NSC\n");
+    assert!(
+        matches!(error, FormatParseError::UnsupportedMode { line: 1, .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("SEQ"), "{error}");
+}
+
+#[test]
+fn a_record_outside_a_surface_block_is_a_syntax_error() {
+    let error = common::parse_error(b"MODE SEQ\nCURV 0.01\n");
+    assert!(
+        matches!(&error, FormatParseError::SyntaxError { line: 2, operand, .. } if operand == "CURV"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_file_without_surfaces_is_an_error() {
+    assert_eq!(zmx::read(""), Err(FormatParseError::NoSurfaces));
+    assert_eq!(
+        taffeta_io::zmx::read("MODE SEQ\nUNIT MM\nNAME nothing here\n"),
+        Err(FormatParseError::NoSurfaces)
+    );
+}
+
+#[test]
+fn a_text_error_is_carried_by_the_format_error() {
+    // An odd number of bytes after a UTF-16 byte-order mark.
+    let bytes = [0xFF, 0xFE, 0x41, 0x00, 0x42];
+    let error = text::decode(&bytes).expect_err("odd UTF-16 length");
+    assert_eq!(error, DecodeError::OddUtf16Length);
+    let format_error = FormatParseError::from(error);
+    assert_eq!(
+        format_error.to_string(),
+        "Failed to decode text: UTF-16 text has an odd number of bytes"
+    );
+}
+
+#[test]
+fn junk_never_panics() {
+    // Ported from OpticsLab's fuzz robustness test: malformed input must come
+    // back as an error, never as a panic.
+    let inputs: [&[u8]; 8] = [
+        b"",
+        b"\x00\x01\x02\x03",
+        b"SURF",
+        b"SURF 0\nCURV",
+        b"MODE\n",
+        b"UNIT\n",
+        b"ENPD abc\nSURF 0\n",
+        b"! only a comment\n",
+    ];
+    for bytes in inputs {
+        let text = text::decode(bytes).expect("decodes");
+        // Either answer is fine; the test is that it returns.
+        let _ = zmx::read(&text);
+    }
+    // A truncated real file must not panic either.
+    let truncated: &[u8] = &include_bytes!("fixtures/lens1.zmx")[..64];
+    let text = text::decode(truncated).expect("decodes");
+    let _ = zmx::read(&text);
+}

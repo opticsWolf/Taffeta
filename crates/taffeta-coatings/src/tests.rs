@@ -224,26 +224,71 @@ fn amplitudes_are_the_field_coefficients() -> TestResult {
     let stack = LayerStack::new(vec![LayerSpec::new("TiO2", 60.0), LayerSpec::new("SiO2", 95.0)]);
     let coating = NavetteCoating::new(stack, two_oxide_registry());
     for deg in [0.0, 25.0, 55.0] {
-        let (rs, rp, ts, tp) = coating.amplitudes(cos_of_deg(deg), 550.0, re(1.0), re(1.52), true);
-        let p = coating.response(cos_of_deg(deg), 550.0, re(1.0), re(1.52), true);
+        let cos_i = cos_of_deg(deg);
+        let (rs, rp, ts, tp) = coating.amplitudes(cos_i, 550.0, re(1.0), re(1.52), true);
+        let p = coating.response(cos_i, 550.0, re(1.0), re(1.52), true);
         assert!((rs.norm_sqr() - p.rs).abs() < 1e-12, "|rs|² vs Rs at {deg}");
         assert!((rp.norm_sqr() - p.rp).abs() < 1e-12, "|rp|² vs Rp at {deg}");
-        // Converted to the Fresnel basis, both polarizations take the same
-        // flux factor, which is the whole point of the conversion.
+        // The reflection pair is already what a Jones operator wants; the p
+        // transmission is the tangential-field ratio, so the matrix carries the
+        // cosine conversion and only then do the two polarizations share their
+        // flux factor — which is the whole point of the conversion.
         let cos_t = (1.0 - (deg.to_radians().sin() / 1.52).powi(2)).sqrt();
-        let flux = 1.52 * cos_t / cos_of_deg(deg);
-        assert!((ts.norm_sqr() * flux - p.ts).abs() < 1e-12, "|ts|²·f vs Ts at {deg}");
-        assert!((tp.norm_sqr() * flux - p.tp).abs() < 1e-12, "|tp|²·f vs Tp at {deg}");
+        let flux = 1.52 * cos_t / cos_i;
+        let jones = taffeta_core::polarization::JonesMatrix::from_coating_amplitudes(
+            (rs, rp, ts, tp),
+            cos_i,
+            re(1.0),
+            re(1.52),
+            taffeta_core::snell::Side::Transmit,
+        );
+        assert!((jones.a.norm_sqr() * flux - p.ts).abs() < 1e-12, "|ts|²·f vs Ts at {deg}");
+        assert!((jones.d.norm_sqr() * flux - p.tp).abs() < 1e-12, "|tp|²·f vs Tp at {deg}");
         // The bare-interface amplitudes of the same two media, when the stack
-        // is empty, are exactly taffeta_core's Fresnel ones.
+        // is empty, are taffeta_core's Fresnel ones — with t_p in the
+        // tangential meaning the rest of this crate uses.
         let bare = NavetteCoating::new(LayerStack::empty(), two_oxide_registry());
-        let (brs, brp, bts, btp) = bare.amplitudes(cos_of_deg(deg), 550.0, re(1.0), re(1.52), true);
-        let want = fresnel::amplitudes(re(1.0), re(1.52), cos_of_deg(deg));
-        for (label, got, want) in [("rs", brs, want.rs), ("rp", brp, want.rp), ("ts", bts, want.ts), ("tp", btp, want.tp)] {
+        let (brs, brp, bts, btp) = bare.amplitudes(cos_i, 550.0, re(1.0), re(1.52), true);
+        let want = fresnel::amplitudes(re(1.0), re(1.52), cos_i);
+        let want_tp = want.tp * want.cos_t.re / cos_i;
+        for (label, got, want) in [
+            ("rs", brs, want.rs),
+            ("rp", brp, want.rp),
+            ("ts", bts, want.ts),
+            ("tp", btp, want_tp),
+        ] {
             assert!((got - want).norm() < 1e-12, "bare {label} at {deg} deg: {got} vs {want}");
         }
     }
     Ok(())
+}
+
+#[test]
+fn the_bare_interface_fallback_agrees_with_a_solve_at_grazing_and_at_the_critical_angle() {
+    // `bare_amplitudes` is what a refused solve answers with, and it claims to
+    // be what a solve of the empty stack returns. The two endpoints of the
+    // incidence range are where that claim is easy to get wrong: at cos θ = 0
+    // the tangential t_p has the finite limit 2 (the field ratio is 0 over a 0
+    // cosine), and at the critical angle it is 0 while the reflection pair
+    // keeps |r| = 1.
+    let bare = NavetteCoating::new(LayerStack::empty(), MaterialRegistry::new());
+    let critical = (1.0 - (1.0_f64 / 1.52).powi(2)).sqrt();
+    let media = [(re(1.52), re(1.0), false), (re(1.0), re(1.52), true)];
+    for (n1, n2, front) in media {
+        for cos_i in [0.0, critical, 0.9, 0.5, 0.1] {
+            let want = bare.amplitudes(cos_i, 550.0, n1, n2, front);
+            let got = crate::coating::bare_amplitudes(cos_i, n1, n2);
+            for (label, got, want) in [
+                ("rs", got.0, want.0),
+                ("rp", got.1, want.1),
+                ("ts", got.2, want.2),
+                ("tp", got.3, want.3),
+            ] {
+                assert!(got.re.is_finite() && got.im.is_finite(), "bare {label} at cos = {cos_i}: {got:?}");
+                assert!((got - want).norm() < 1e-10, "bare {label} at cos = {cos_i}: {got:?} vs {want:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -427,3 +472,4 @@ fn registry_serves_the_solver() -> TestResult {
     assert!((nk[0].re - 2.35).abs() < 1e-15);
     Ok(())
 }
+
