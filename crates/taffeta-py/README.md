@@ -9,15 +9,122 @@ export and adds no physics. A sequential system built here is the
 `taffeta::seq::trace::trace` call, so the numbers agree because they are the same
 numbers.
 
+**Not on PyPI yet.** `pip install taffeta` does not work: the name is unclaimed
+and nothing has been published. The wheels exist as CI artefacts (see
+[CI](#ci)), and `pip install <wheel file>` from a checkout or a downloaded
+artefact is how it is installed today.
+
+## Install from a wheel
+
+Download the `.whl` for the platform — from a `Python wheels` workflow run's
+artefacts, or from `target/wheels/` after a local build — and install that file:
+
+```sh
+python -m pip install taffeta-0.2.0-cp310-abi3-win_amd64.whl
+```
+
+The file name carries the one platform it targets and its ABI: `cp310-abi3`
+means the stable ABI, so that single wheel installs on **every CPython from 3.10
+up** — 3.10, 3.11, 3.12, 3.13 — with no per-version build. `numpy>=1.21` comes
+in as the one dependency.
+
+| Platform | Wheel tag | Built on |
+|---|---|---|
+| Linux x86-64 | `manylinux_2_17_x86_64` | manylinux2014 container, glibc ≥ 2.17 |
+| Linux aarch64 | `manylinux_2_17_aarch64` | manylinux2014 container, glibc ≥ 2.17 |
+| macOS x86-64 and arm64 | `macosx_*_universal2` | one universal2 build for both |
+| Windows x86-64 | `win_amd64` | MSVC |
+
+`python -c "import taffeta; print(taffeta.__version__)"` prints `0.2.0`.
+
+## Quick start
+
+The Cooke triplet from the repository's presets, through the sequential engine:
+
 ```python
 import taffeta
 
 catalogue = taffeta.presets()
-imported = taffeta.load_zmx("cooke_triplet_f4_5.zmx", catalogue)
-paraxial = imported.system.resolve().paraxial(587.5618)
-print(paraxial.efl_mm)      # 50.0213… mm
-print(imported.report)      # one line per approximation
+cooke = taffeta.cooke_triplet_50mm(catalogue).with_image_plane(43.5928, 20.0).resolve()
+
+print(cooke.paraxial(587.5618).efl_mm)                 # 50.001386... mm
+launcher = taffeta.Launcher(cooke, 587.5618).with_pupil_radius(5.0)
+spot = taffeta.SpotDiagram.compute(
+    launcher, taffeta.Field.on_axis(), taffeta.PupilPattern.hexapolar(6)
+)
+print(spot.rms_radius_mm, spot.geometric_radius_mm)    # 0.010743... 0.015937... mm
 ```
+
+A waveguide plate and its eyebox, from the same package:
+
+```python
+import taffeta
+
+plate = (
+    taffeta.SlabBuilder(
+        taffeta.Material.constant("glass", 1.8), taffeta.Material.constant("air", 1.0), 1.0
+    )
+    .size(12.0, 3.0)
+    .region(taffeta.Face.bottom(), taffeta.GratingSpec(
+        taffeta.Aperture.rectangular(0.5, 3.0).decentered(1.0, 0.0), 380e-6, 0.0, [(1, 1.0)]))
+    .region(taffeta.Face.top(), taffeta.GratingSpec(
+        taffeta.Aperture.rectangular(5.0, 3.0).decentered(7.0, 0.0), 380e-6, 0.0, [(-1, 0.3)]))
+    .walls(taffeta.EdgeWalls.open())
+    .build()
+)
+eye = plate.add_detector(taffeta.Detector("eye", 5.0, 5.0, 3.0, center_x_mm=7.0))
+
+source = taffeta.SourceGrid((1.0, 0.0, -5.0), (0.0, 0.0, 1.0), [532.0])
+batch = taffeta.Tracer(taffeta.TraceConfig.deterministic()).trace_source(plate, source)
+print(batch.closes(1e-12), batch.total_delivered())    # True, 0.7599...
+
+eyebox = taffeta.Eyebox.from_source(eye, source, 12, 3, 5.0, 3.0)
+eyebox.accumulate(plate, batch)
+print(eyebox.efficiency(0, 0), eyebox.map(0, 0).shape)  # 0.7599..., (3, 12)
+```
+
+A `.zmx` file through the importer, when you have one:
+
+```python
+imported = taffeta.load_zmx("cooke_triplet_f4_5.zmx", taffeta.presets())
+print(imported.primary_wavelength_nm, imported.f_number)
+print(imported.report)      # one line per approximation the import made
+```
+
+## Examples
+
+Three runnable scripts, no arguments, printing the numbers and plotting only if
+matplotlib is installed (`pip install matplotlib`; without it they say they are
+skipping the plot and carry on):
+
+| Script | What it does |
+|---|---|
+| `examples/cooke_analysis.py` | Seidel sums, a 15-term Zernike fit, the spot radii at 0°, 14° and 20°, and the PSF and MTF of the Cooke triplet |
+| `examples/waveguide_eyebox.py` | a 1-D pupil expander: its energy ledger, the eyebox map and uniformity, and the two polarization states' Stokes maps |
+| `examples/coating_reflectance.py` | a quarter-wave MgF₂ anti-reflection film and a six-pair TiO₂/SiO₂ Bragg mirror, solved over angle and wavelength |
+
+```sh
+python crates/taffeta-py/examples/cooke_analysis.py
+```
+
+`tests/test_examples.py` runs all three as subprocesses, with the plotting
+backend pinned, so they cannot rot.
+
+## API reference
+
+The reference is generated from the stubs rather than written twice: the wheel
+ships `_taffeta.pyi`, `mypy --strict` checks it, and every docstring in it is
+the one `help()` shows. A small script (`ast`, no dependency) turns it into one
+Markdown page, sections from the stub's own banners.
+
+```sh
+python crates/taffeta-py/docs/render_api_reference.py            # writes docs/api/index.md
+python crates/taffeta-py/docs/render_api_reference.py --stdout   # or print it
+```
+
+The page is generated, so it is not committed (`docs/api/` is ignored); the
+script and this command are. It exits non-zero if a name in `__all__` is missing
+from the stub, which is the one drift nobody would notice.
 
 ## Layout
 
@@ -28,6 +135,9 @@ print(imported.report)      # one line per approximation
 | `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `coatings`, `studies` |
 | `python/taffeta/` | the package: `__init__.py`, `_taffeta.pyi` and `py.typed` |
 | `tests/` | pytest, run against a built wheel |
+| `examples/` | the three scripts above |
+| `docs/render_api_reference.py` | the API reference generator |
+| `CHANGELOG.md` | what 0.1.0 and 0.2.0 carry |
 
 `LICENSE-MIT`, `LICENSE-APACHE` and `NOTICE.md` are byte-identical copies of the
 workspace's own, kept here because maturin refuses a `..` in a licence path and
@@ -99,6 +209,19 @@ python -m venv ~/pyenvs/taffeta-py
 
 `maturin develop` works the same way from inside this directory.
 
+An sdist carries the wheel's whole build:
+
+```sh
+~/pyenvs/taffeta-py/bin/maturin sdist -m crates/taffeta-py/Cargo.toml --out dist
+~/pyenvs/taffeta-py/bin/pip install dist/taffeta-0.2.0.tar.gz
+```
+
+It has to, because `crates/taffeta-py` depends on the six engine crates by path;
+maturin copies the workspace's `Cargo.toml`, `Cargo.lock` and every member's
+sources into the tarball, and rewrites `[tool.maturin] manifest-path` so the
+unpacked tree builds by itself. Building a wheel from the tarball alone, in a
+scratch directory, is the check.
+
 ### Why `cargo test --workspace` needs no Python
 
 `--workspace` reaches every member, this one included, and nothing on that path
@@ -109,10 +232,10 @@ needs an interpreter:
   `extension-module` means `libpython` is not linked on any platform — there is
   nothing to link against a Python that is not installed.
 - the lib target sets `test = false`, `doctest = false`, and the crate has no
-  bins or examples, so `cargo test` has no test target to build for it. Asked
-  with `--message-format=json`, `cargo test --workspace --no-run` emits no
-  artefact for `taffeta-py` at all. The tests are Python, in `tests/`, and run
-  under pytest against a built wheel.
+  Rust bins or examples (the `examples/` here are Python), so `cargo test` has no
+  test target to build for it. Asked with `--message-format=json`,
+  `cargo test --workspace --no-run` emits no artefact for `taffeta-py` at all.
+  The tests are Python, in `tests/`, and run under pytest against a built wheel.
 
 `cargo build --workspace` and `cargo check --workspace` do compile it, to a
 `cdylib` and to metadata respectively, and neither needs an interpreter either:
@@ -144,15 +267,31 @@ Parseval identity) against `tests/psf_mtf.rs`; `test_coatings.py` grew the
 `reflectance_at` / `transmittance_at` gates; `test_waveguide.py` grew the rim
 behaviour, the TIR retardance, the coated-face polarized trace, the eyebox
 Stokes maps and the path records. `test_overhead.py` gained the diffraction-MTF
-measurement, against the same crate's ignored cost test.
+measurement, against the same crate's ignored cost test. `test_examples.py` runs
+the three examples.
+
+65 tests today. They read the repository's fixtures, so they are run from a
+checkout even when the wheel under test was installed elsewhere.
+
+## CI
+
+`.github/workflows/python-wheels.yml` builds the artefacts on a `py-v*` tag or on
+demand, and uploads them as workflow artefacts:
+
+| Job | What it produces |
+|---|---|
+| `wheels` | `linux-x86_64` and `linux-aarch64` (manylinux2014), `macos-universal2`, `windows-x86_64` — abi3 wheels from `maturin-action` |
+| `sdist` | `taffeta-0.2.0.tar.gz`, then a wheel built from that tarball in a fresh venv, with pytest and `mypy --strict` run against it |
+| `test` | every wheel installed on Python 3.10 and 3.13 — the oldest and newest the wheel claims — with pytest, plus `mypy --strict` on one combination |
+
+**Nothing is published.** The workflow holds no PyPI token, has no
+trusted-publishing environment and no publish step; publishing will be a
+separate, manual workflow, and the PyPI name `taffeta` still has to be claimed.
 
 ## Versioning and naming
 
 The wheel has its own version cadence — plan Phase D — so `Cargo.toml` carries
 the version explicitly (`0.2.0` here) and `pyproject.toml` takes it from there
-(`dynamic = ["version"]`). It is named `taffeta` on PyPI. Nothing
-is published by this crate or by its workflow: `.github/workflows/python-wheels.yml`
-builds `manylinux_2_28` x86-64 and aarch64, macOS `universal2` and Windows x64
-wheels on a `py-v*` tag or on demand, uploads them as workflow artefacts, and
-stops there. It holds no PyPI token, and publishing will be a separate, manual
-workflow.
+(`dynamic = ["version"]`). It is named `taffeta` on PyPI. Nothing has been
+published by this crate or by its workflow. `CHANGELOG.md` has what each release
+carries.

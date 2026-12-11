@@ -107,7 +107,18 @@
 //! carried along the beam and re-expressed at each hit by the change of basis
 //! the hit implies, so a folded path reads out in the pair its unfolded twin
 //! would have carried.
+//!
+//! # Checking a trace from outside
+//!
+//! [`invariants`] is the shared checker the two tracers' tests use on every
+//! polarized fixture: the field transverse to its ray after every branch, a
+//! deposit's `S₀` equal to its booked energy, and the two orthogonal states
+//! booking the scalar ledger on a scene that cannot tell them apart. It is
+//! hidden from the documentation because it is test support, not part of the
+//! physics the module above states.
 
+#[doc(hidden)]
+pub mod invariants;
 mod beam;
 mod jones;
 mod transfer;
@@ -172,8 +183,10 @@ pub fn field_amplitudes(amplitudes: (Index, Index, Index, Index), cos_i: f64, n1
 
 /// `v / |v|`, or `None` for a zero or non-finite vector.
 fn unit(v: &Vec3) -> Option<Vec3> {
+    // The length is enough: a component that is not finite makes it not finite,
+    // and a length that has overflowed to infinity is refused by the same test.
     let norm = v.norm();
-    (norm > f64::MIN_POSITIVE && norm.is_finite() && v.iter().all(|c| c.is_finite())).then(|| v / norm)
+    (norm > f64::MIN_POSITIVE && norm.is_finite()).then(|| v / norm)
 }
 
 /// A unit vector transverse to the unit vector `k`, used when the plane of
@@ -215,7 +228,8 @@ pub fn sp_basis(k_in: &Vec3, normal: &Vec3) -> (Vec3, Vec3) {
     let k = unit(k_in).unwrap_or_else(Vec3::z);
     let n = unit(normal).map_or_else(|| -k, |n| if k.dot(&n) > 0.0 { -n } else { n });
     let s = k.cross(&n);
-    let s_hat = if s.norm() > DEGENERATE_SIN { s / s.norm() } else { fallback_transverse(&k) };
+    let sine = s.norm();
+    let s_hat = if sine > DEGENERATE_SIN { s / sine } else { fallback_transverse(&k) };
     (s_hat, s_hat.cross(&k))
 }
 

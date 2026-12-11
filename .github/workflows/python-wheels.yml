@@ -1,9 +1,13 @@
 name: Python wheels
 
 # Builds the `taffeta` wheel — the thin PyO3 layer over the Rust crates in
-# `crates/taffeta-py` — for the four supported platforms. Nothing here
-# publishes: the wheels are uploaded as workflow artefacts only, and the
-# workflow holds no PyPI token. Publishing will be a separate, manual workflow.
+# `crates/taffeta-py` — for every platform it supports, plus an sdist that builds
+# the same wheel from source.
+#
+# Nothing here publishes. The wheels and the sdist are uploaded as workflow
+# artefacts only, and the workflow holds no PyPI token, no password and no
+# trusted-publishing environment: publishing will be a separate, manual workflow,
+# run by hand, with credentials this file never sees.
 on:
   workflow_dispatch:
   push:
@@ -18,25 +22,32 @@ env:
 
 jobs:
   wheels:
+    # One abi3 wheel per platform: `abi3-py310` in `crates/taffeta-py/Cargo.toml`
+    # makes each one run on every CPython from 3.10 up, so the target list is the
+    # whole matrix and the Python version is not part of it.
     name: wheel ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          # manylinux2014 (glibc 2.17) is the oldest the abi3 ABI and numpy's own
+          # manylinux2014 wheels both reach.
           - name: linux-x86_64
             os: ubuntu-latest
             target: x86_64
-            manylinux: manylinux_2_28
+            manylinux: manylinux2014
           - name: linux-aarch64
             os: ubuntu-latest
             target: aarch64
-            manylinux: manylinux_2_28
+            manylinux: manylinux2014
+          # Universal2 covers both Apple architectures in one file; maturin-action
+          # installs the two Apple targets it needs.
           - name: macos-universal2
             os: macos-latest
             target: universal2-apple-darwin
             manylinux: auto
-          - name: windows-x64
+          - name: windows-x86_64
             os: windows-latest
             target: x64
             manylinux: auto
@@ -49,8 +60,6 @@ jobs:
         with:
           python-version: "3.13"
 
-      # maturin-action installs Rust and any cross targets it needs (including
-      # `universal2-apple-darwin`'s two Apple targets).
       - name: Build wheel
         uses: PyO3/maturin-action@v1
         with:
@@ -67,11 +76,12 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
-  smoke-test:
-    # Install a wheel and run the Python test suite against it: the wheel is
-    # the artefact, so the wheel is what gets tested.
-    name: smoke test (linux-x86_64)
-    needs: wheels
+  sdist:
+    # The sdist has to build the wheel on its own: `crates/taffeta-py` depends on
+    # the six engine crates by path, so maturin copies the whole workspace into
+    # the tarball. This job proves it does, by building and testing a wheel from
+    # the tarball alone.
+    name: sdist
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,18 +90,90 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Build sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: -m crates/taffeta-py/Cargo.toml --out dist
+          sccache: "true"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+      - name: Build a wheel from the sdist and test it
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --upgrade pip
+          # pip builds the sdist with the maturin backend, which is the path a
+          # user on a platform without a wheel takes.
+          "$RUNNER_TEMP/venv/bin/python" -m pip install dist/*.tar.gz pytest mypy
+          "$RUNNER_TEMP/venv/bin/python" -c "import taffeta; print(taffeta.__version__)"
+
+      - name: Test the wheel built from the sdist
+        shell: bash
+        working-directory: crates/taffeta-py
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/python" -m pytest tests -q
+          "$RUNNER_TEMP/venv/bin/python" -m mypy --strict tests
+
+  test:
+    # Every wheel, installed rather than built, on the oldest and newest CPython
+    # the package claims (`requires-python = ">=3.10"`). The tests are the same
+    # suite a Rust user runs, so a wheel that traces differently from its own
+    # crate fails here.
+    name: test ${{ matrix.wheel.name }} / py${{ matrix.python }}
+    needs: wheels
+    runs-on: ${{ matrix.wheel.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+        wheel:
+          - name: linux-x86_64
+            os: ubuntu-latest
+          # An arm64 runner: a manylinux aarch64 wheel cannot be installed on the
+          # x86-64 runner that built it.
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+          - name: macos-universal2
+            os: macos-latest
+          - name: windows-x86_64
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
       - uses: actions/download-artifact@v4
         with:
-          name: wheel-linux-x86_64
+          name: wheel-${{ matrix.wheel.name }}
           path: dist
 
       - name: Install the wheel
+        shell: bash
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install dist/*.whl pytest mypy
+          python -c "import sys, taffeta; print(taffeta.__version__, sys.version)"
 
       - name: Test the installed wheel
+        shell: bash
         working-directory: crates/taffeta-py
-        run: |
-          python -m pytest tests -q
-          python -m mypy --strict tests
+        run: python -m pytest tests -q
+
+      # The stubs are typed, so one combination checks them strictly; it needs
+      # the wheel installed, which is why it lives in this job.
+      - name: mypy --strict
+        if: matrix.wheel.name == 'linux-x86_64' && matrix.python == '3.13'
+        shell: bash
+        working-directory: crates/taffeta-py
+        run: python -m mypy --strict tests

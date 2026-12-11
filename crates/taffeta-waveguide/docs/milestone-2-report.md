@@ -1632,3 +1632,383 @@ tracer and `taffeta-seq`'s polarized trace use it.
 - `a_turning_pair_is_transverse_to_both_rays` (taffeta-core).
 - The F3 expander's `S₀`-against-energy check, tightened from 1e-3 to 1e-12 of the
   map.
+
+## 15. Phase G (G1): the shared polarization invariants, 2026-12-11
+
+The three invariants of §14's last paragraph are now a checked property of every
+polarized fixture, not a thing the tests happen to imply. The checker is
+`taffeta_core::polarization::invariants` (`#[doc(hidden)]`, test support): (a) the
+field is transverse to the ray after every branch, (b) a deposit's `S₀` is the
+energy booked for it, (c) on a scene with no s/p *power* model both orthogonal
+states book the scalar ledger, each bucket per ray, to 1e-12 relative.
+`crates/taffeta-waveguide/tests/polarization_invariants.rs` sweeps it over the
+expansion plate, the F3 expander, the light pipe (n = 1.5 and 1.8, both launch
+angles), the coated pipes and their unfolded twins, and an eyebox-aware polarized
+draw — both states everywhere. Every one passes.
+
+**One change to this crate.** `PathStep` gained `direction`, the unit direction the
+branch left the surface in: a path record says where the light was and how much it
+carried, and without the direction it cannot say where that light was going, which
+is exactly what invariant (a) has to compare the field against. It is written at
+the three `PathStep` sites in `trace.rs` (the scalar loop writes the child's
+direction too, so a record is uniform), it costs 24 bytes per recorded step, and
+recording is off by default — the tracer's hot loops are untouched, and the
+pinned digests of `tests/ledger.rs` and `tests/polarized.rs` were re-run unchanged.
+
+**(c) is exact only while the two states follow the same tree**, which is why the
+light-pipe fixture launches above the critical angle: below it a bare face
+transmits with `T_s ≠ T_p`, the two states then branch to different powers, the
+cutoff prunes them differently, and the ledgers agree only to the round-off of a
+30-interaction branching tree (2.6e-10 relative here, on a bucket the scalar trace
+held at zero). The invariant is a statement about *power*, and a Fresnel
+transmission is not power-neutral between the channels.
+
+**Negative control.** With `turning_pair` neutered back to the hit's own pair, the
+expansion plate's and the F3 expander's sweeps fail with an (a) residual of
+**7.778e-1** on every in-coupler step. That is the §14 defect, now caught by an
+invariant rather than by a number someone had to notice.
+
+Nothing else here moved: this wave made no change to the tracer's arithmetic, and
+the waveguide polarized/scalar ratio is G2's.
+
+The sequential half is `crates/taffeta-seq/MILESTONE.md` §13.
+
+## 16. Phase G (G2): roulette where the cutoff cannot save the tree, 2026-12-11
+
+§13 left one question open. Its target failed for a reason that was arithmetic
+rather than optical: at a `1e-4` cutoff a followed branch carries at least `1e-4`
+of the input, so the deterministic tree has at most `1e4` interactions per ray,
+and on that plate the geometry ended it at `8.1e3` before the cutoff did. The
+workstream asked for the fixture where that reasoning stops: a thinner plate, fold
+regions that hand momentum back, weak per-hit efficiencies. This is that fixture,
+and the answer it gives.
+
+**The short answer, stated up front because it is the finding.** The fixture does
+what it was built to do: its deterministic tree is 1 795 → 7 295 → 117 455 →
+1 992 417 → 3 219 974 interactions per ray at cutoffs `1e-4`, `1e-6`, `1e-8`,
+`1e-9`, `1e-10`, i.e. it multiplies 17-fold per decade down to `1e-9` and is then
+closed by the **rim**, not by the cutoff — the deepest path of any branch is 314
+interactions at every cutoff from `1e-6` down, and 315 at `1e-10`. On it the
+eyebox-aware draw reaches 1 % RMS in 52.3 ms against the deterministic trace's
+73.7 ms: the draw is **1.4× cheaper**, and the 10× target is **missed by 7×**.
+Charged against the `0.1 %`-converged row the F3 table form would print (`2e-9`,
+204 ms) the draw is 3.9× cheaper and the target is missed by 2.6×; the two readings
+differ only in which deterministic error the comparison pays for, so §16.4 reports
+both. The sweep of §16.5 says why and where the regime is: the ratio of the two
+schemes runs 4.89 → 10.05 → 0.70 → 1.35 → 1.69 across plates from 40 to 120 mm,
+so parity sits near 70–80 mm and the drawn estimate never gets ten times ahead —
+its own per-batch error climbs from 3.8 % to 31.0 % over the same sweep, because a
+diffractive plate deepens the deterministic tree and lengthens the drawn chain in
+the same motion.
+§16.6 is the criterion with numbers.
+
+Measured on the working tree at `d0c490d` plus `tests/roulette_loop.rs`. Release,
+32 logical cores, `--test-threads=1`, three complete runs of `cargo test --release
+-p taffeta-waveguide --test roulette_loop -- --ignored --nocapture`, medians with
+ranges on every wall-clock column. The machine was shared with the other Phase G
+workers; the three runs agree within 3 % on every row, so none was discarded.
+
+### 16.1 The fixture: a thin plate whose fold orders come back
+
+`tests/roulette_loop.rs`. A 0.4 mm, n = 1.8 plate 80 mm long and 24 mm tall,
+λ = 532 nm, on an absorbing rim:
+
+| part | what it is |
+|---|---|
+| in-coupler | 380 nm period along x, order +1 at efficiency 1.0, so the guided in-plane momentum is `n sin θ = λ/Λ = 1.4` (θ = 51.06° inside the plate) and the beam meets a face every `2 t tan θ = 0.99 mm` — 2.5× the bounce rate of §13's 1 mm plate |
+| fold grating | the top face from x = −37 to −12 mm, vector along y, period 665 nm (`λ/Λ = 0.8`), orders **±1 at 0.40 % each**, order 0 at 99.2 %. Their momentum, `√(1.4² + 0.8²) = 1.612`, fits the plate's 1.8 and not the air's 1.0, so each order is a guided turn: it walks away in y at 0.4 mm a bounce, comes back on the next fold hit, and every fold hit splits the beam three ways |
+| out-coupler | the top face from x = −11 to 39 mm, the same 380 nm period along x, order −1 graded linearly from 0.30 % to 2.5 % for the delivery, and order −2 at **0.30 %** for the guided ghost. Its momentum is `1.4 − 2·1.4 = −1.4`: the beam's own reversed, so a ghost goes back along the ladder and re-enters the fold region. That is the order that *returns* |
+| rim | absorbing, so the guided leftover is `edge` |
+| eye | a detector 5 mm above the top face over the out-coupler footprint, `8 × 1` bins across it |
+| input | 25 rays, one 5 × 5 bundle over 0.4 × 0.2 mm, launched **inside** the plate at the design angle, 0.04 of the flux each |
+| limits | cutoff `1e-4`, `max_depth` 1 048 576, safety cap 3e7 interactions per ray (never reached) |
+
+The efficiencies are the weak end of what a diffractive waveguide uses: a fold that
+turns 0.8 % of the guided power per hit into its two in-plane orders, an out-coupler
+graded from 0.3 % to 2.5 %, and a 0.3 % second-order ghost — the sort of profile a
+real out-coupler is graded *through*, and a ghost level real gratings produce.
+
+**Why the input is launched inside the plate.** The obvious alternative — an
+in-coupler grating at unit efficiency — also couples a *returning* beam out, and on
+this plate that is not a small effect: with a 0.5 × 3 mm in-coupler at `η = 1` in
+place of the launch, 27 % of the input left through that footprint and the delivered
+energy fell from 0.386 to 0.245. The fixture is about the guided loop, so it starts
+at the loop, with the ideal in-coupler's output and not its own loss.
+
+### 16.2 Branches per ray against the cutoff
+
+One ray, deterministic, medians of the three runs; the interaction count is fixed by
+the geometry and repeats exactly, the time is the wall clock of that one ray:
+
+| cutoff | interactions per ray | time (ms) | deepest branch | booked as cutoff |
+|---|---|---|---|---|
+| 1e-4 | **1 795** | 0.7 | 159 | 2.0e-3 |
+| 1e-6 | **7 295** | 2.6 | 314 | 2.6e-4 |
+| 1e-8 | **117 455** | 40.3 | 314 | 2.6e-5 |
+| 1e-9 | **1 992 417** | 660 | 314 | 4.3e-6 |
+| 1e-10 | **3 219 974** | 1 054 | 315 | 4.4e-6 |
+
+Read against §13.2's table, which is the point of the fixture:
+
+| cutoff | F3 expander (§13) | this plate |
+|---|---|---|
+| 1e-4 | 1 425 | 1 795 |
+| 1e-6 | 3 558 | 7 295 |
+| 1e-8 | 8 114 (saturated) | 117 455 |
+| 1e-10 | — | 3 219 974 |
+
+F3 saturates between `1e-6` and `1e-8` because the rim ends its branches; this plate
+multiplies 17-fold per decade for two further decades. What finally closes it is
+geometry, not the cutoff: the deepest branch is 314 interactions at `1e-8` and 315 at
+`1e-10`, i.e. a path dies at the rim after about 314 face hits (a 155 mm walk in a
+0.4 mm plate), and the tree can only widen by branching within that depth. At `1e-10`
+it holds 3.2e6 branches of weight ≥ `1e-10` — a millionth of the `1/cutoff = 1e10` the
+cutoff would allow, and 400× what the F3 plate could reach. Those extra branches
+deposit nothing that can be seen: traced over the bench's 25 rays, the `1e-10` map is
+bin-identical to the `1e-9` reference's (rms exactly 0) and its delivered total is the
+same to six decimals (`0.386413`), while the edge rises from `0.608156` to `0.608552`.
+The `4.0e-4` the finer cutoff adds all lands on the rim.
+
+### 16.3 Error against time
+
+The reference is the deterministic map at `1e-9`, and it is converged: at `1e-8` the
+same run's map is **0.698 %** RMS away from it, identical in every bin that holds 1 %
+of the energy, and at `1e-10` — ten times finer, 1.6× the branches — the map is
+bin-identical to it outright: below `1e-9` only the tree grows, and what it grows onto
+the rim (§16.2). Its ledger is `delivered 0.3864 | edge
+0.6082 | escaped 0.0048 | cutoff 5.94e-4`: 61 % of the light leaves
+through the blackened rim, which is where the fold's ±y beams end. Rows are `batches ×
+25` rays of one plate, so a row's error is the error of an estimate over its rays and
+its time is what that estimate cost, best of that row's passes.
+
+| scheme | batches | rays | time (ms) | hits/ray | worst bin | rms | nine-point | bias (se) |
+|---|---|---|---|---|---|---|---|---|
+| deterministic 1e-4 | 1 | 25 | 1.23 (1.21–1.28) | 1 746 | 4.97 % | 1.433 % | 0.533598 | — |
+| deterministic 1e-5 | 1 | 25 | 4.63 (4.61–4.74) | 7 314 | 2.96 % | 1.020 % | 0.533598 | — |
+| deterministic 1e-6 | 1 | 25 | 4.73 (4.69–4.82) | 7 314 | 2.96 % | 1.020 % | 0.533598 | — |
+| deterministic 1e-7 | 1 | 25 | 74.58 (73.84–75.52) | 115 291 | 0.74 % | 0.698 % | 0.534342 | — |
+| deterministic 1e-8 | 1 | 25 | 74.58 (74.32–75.65) | 115 291 | 0.74 % | 0.698 % | 0.534342 | — |
+| plain draw | 1 | 25 | 0.16 | 124 | 159.55 % | 99.792 % | 0.250000 | — |
+| plain draw | 16 | 400 | 2.28 (2.21–2.32) | 119 | 46.91 % | 20.655 % | 0.269231 | 2.5 |
+| plain draw | 64 | 1 600 | 8.37 (8.10–8.54) | 129 | 14.67 % | 7.997 % | 0.450000 | 1.3 |
+| eyebox-aware | 1 | 25 | 0.31 (0.30–0.32) | 185 | 17.48 % | 12.288 % | 0.487148 | — |
+| eyebox-aware | 16 | 400 | 4.72 (4.66–4.90) | 172 | 2.91 % | 1.245 % | 0.518138 | 1.5 |
+| eyebox-aware | 64 | 1 600 | 18.26 (17.96–18.55) | 189 | 1.40 % | 1.024 % | 0.529800 | 1.0 |
+| eyebox-aware | 256 | 6 400 | 72.37 (70.78–74.96) | 189 | 1.07 % | 0.811 % | 0.532639 | 1.3 |
+
+The nine-point ratio shows what the rms does not: one plain batch leaves five of the
+eight bins empty (0.250), where the eyebox-aware draw lands on 0.487 at one batch and
+converges to the reference's 0.532639. Both draws are unbiased — the worst bias in the
+table is 2.5 standard errors — and the eyebox-aware one is the better estimate at
+every ray count: 12.29 % against 99.79 % from one batch, 0.81 % against 7.997 % from
+the same 6 400 rays.
+
+The ledger per scheme at the default cutoff, so the map's budget is on the page beside
+its error:
+
+```text
+ledger deterministic : delivered 0.382605 | edge 0.510426 | escaped 0.000000 | cutoff 1.070e-1 | 1746 interactions per ray | 50.6 deliveries per ray
+ledger plain draw    : delivered 0.560000 | edge 0.440000 | escaped 0.000000 | cutoff 0.000e0  |  124.12 interactions per ray |  0.6 deliveries per ray
+ledger eyebox-aware  : delivered 0.431004 | edge 0.563270 | escaped 0.005725 | cutoff 0.000e0  |  184.72 interactions per ray | 43.0 deliveries per ray
+```
+
+The F3 table form puts its deterministic row at "a cutoff that converges the map to
+0.1 %". On this plate that is not `1e-7` but two decades finer, and the target's factor
+depends on which row is meant, so the cutoff is named here rather than assumed:
+
+| cutoff | interactions per ray | time (ms) | rms against the converged map |
+|---|---|---|---|
+| `1e-8` | 115 291 | 72.2 (72.0–73.9) | 0.698 % |
+| `7e-9` | 115 291 | 72.1 (72.1–72.7) | 0.698 % |
+| `5e-9` | 128 957 | 80.6 (80.6–82.2) | 0.329 % |
+| `3e-9` | 133 805 | 84.9 (83.6–85.2) | 0.149 % |
+| `2e-9` | 310 610 | 203.9 (199.6–205.5) | **0.029 %** |
+| `1.5e-9` | 494 490 | 313.4 (309.6–316.3) | 0.0000 % |
+| `1e-9` | 1 962 545 | 1 186 (1 173–1 198) | 0.0000 % |
+
+The error is not a smooth function of the cutoff: `1e-8` and `7e-9` trace the very same
+tree, and the map falls from 0.149 % to 0.029 % between `3e-9` and `2e-9` because one
+family of branches carrying two thirds of the remaining error is ruled out there. The
+coarsest cutoff inside 0.1 % is `2e-9` at 204 ms — the row the F3 form would print, and
+2.8× the row §16.4 measures the target against.
+
+### 16.4 The target
+
+The rule the workstream set — "choose the deterministic cutoff that just reaches
+1 %" — is read off §16.3: `1e-6` is 1.020 % and is out, `1e-7` is 0.698 % and is the
+coarsest that reaches it. Its tree is 115 291 interactions per ray, so it is traced in
+one pass and costs what that pass costs.
+
+| row | one batch (ms) | hits/ray | deliveries/ray | one-batch rms | batches for 1 % rms | time for 1 % rms (ms) |
+|---|---|---|---|---|---|---|
+| deterministic 1e-7 | 73.7 | 115 291 | — | exact at its cutoff (0.698 % from converged) | — | **73.7** |
+| deterministic 2e-9 (the F3 form's 0.1 % row) | 203.9 | 310 610 | — | exact at its cutoff (0.029 % from converged) | — | **203.9** |
+| plain draw | 0.14 | 124 | 0.6 | 142.47 % | 20 297 | 2 892 |
+| eyebox-aware | 0.31 | 189 | 42.0 | 12.98 % | 168 | **52.3** |
+
+Two deterministic rows, so two readings of the target, and one verdict: against the 1 %
+row the draw takes 0.71 of the deterministic time (missed by 7×), against the
+0.1 %-converged row 0.26 (missed by 2.6×). The 2.8× between the two rows is the whole of
+the difference, which is why §16.6 writes the criterion in terms of the deterministic
+trace's own error rather than in terms of a cutoff's name.
+
+| Target | Goal | Result | Status |
+|---|---|---|---|
+| Deterministic trace vs the eyebox-aware draw, at 1 % RMS | the draw ≤ 1/10 of the deterministic trace's time | 52.3 ms against 73.7 ms at equal 1 % error: the draw takes **0.71** of the deterministic time (0.70–0.71 across runs), 1.4× cheaper; against the 0.1 %-converged `2e-9` row, 52.3 against 203.9 ms, **0.26**, 3.9× cheaper | **missed**, by 7× at equal error and by 2.6× against the 0.1 % row |
+| Eyebox-aware draw vs the plain draw, at equal error | the draw smaller by a factor | 52.3 ms against 2 892 ms: **55×** | met |
+| The tree keeps multiplying past 1e-8 | `1e-4` → `1e-8` grows | 1 795 → 117 455 → 1 992 417 → 3 219 974 (`1e-4`, `1e-8`, `1e-9`, `1e-10`), closed by the rim at a depth of 315 | met |
+| Unbiasedness, scalar | the mean matches the converged map | 256 seeds × 3 rays on a reduced plate: worst bin 1.9 standard errors | met |
+| Unbiasedness, polarized (Stokes) | the same, `S₀..S₃` | within 1.4 standard errors, and `S₀` is the energy map to 1e-12 | met |
+
+The look-ahead is worth 55× against the plain draw, 1.4× against the exact trace at
+equal error and 3.9× against the 0.1 %-converged one. All three are the same
+statement about this plate: a drawn ray follows one path (185 interactions) and
+takes its 42 deliveries out of it, and the map a path of that length can build from
+25 rays is a 13 % estimate.
+
+### 16.5 The sweep: one point of a family, and where the crossover is
+
+The same stipple on five plate sizes, 40 to 120 mm (the height is always 0.3 of the
+width). Three runs, medians; the structural columns — hits, errors, batch counts —
+are fixed by the configuration and repeat exactly.
+
+| plate | cutoff for 1 % | det hits/ray | det ms | aware one-batch rms | aware batches for 1 % | aware 1 % ms | draw/det |
+|---|---|---|---|---|---|---|---|
+| 40 mm | `1e-4` | 694 | 0.5 | 3.81 % | 15 | 2.4 | **4.89** (4.62–5.29) |
+| 60 mm | `1e-4` | 1 086 | 0.8 | 5.70 % | 32 | 7.9 | **10.05** (9.71–10.30) |
+| 80 mm | `1e-7` | 115 291 | 74.4 (73.4–74.6) | 12.98 % | 168 | 53.5 (51.4–53.8) | **0.70** (0.70–0.72) |
+| 100 mm | `< 1e-8` | 223 639 | 143.7 (143.3–143.8) | 22.25 % | 495 | 194.7 (191.2–200.8) | **1.35** (1.33–1.40), a bound |
+| 120 mm | `< 1e-8` | 381 891 | 244.6 (244.6–245.1) | 31.00 % | 961 | 414.3 (404.8–427.3) | **1.69** (1.65–1.75), a bound |
+
+The two rows below `1e-8` are bounds in one direction. Their maps do not reach 1 % at
+the finest cutoff the bench affords (`1e-8`: 1.12 % and 1.59 % from the `1e-9`
+reference), and the deterministic tree only grows below it, so the deterministic trace
+will cost *more* there than the row's time and the ratio is an upper bound on the
+draw's advantage. Two further numbers are on the page for the record: the plates
+deliver 0.257 / 0.332 / 0.386 / 0.416 / 0.442 of the input and the rest goes to the
+rim, which is why the family's tree is closed by geometry and not by the cutoff.
+
+The ratio has a single minimum and it is 0.70, at 80 mm: a plate small enough that the
+map's own 1 % is reached at `1e-7`, and large enough that the map is not yet converged
+at `1e-4`. On either side the deterministic trace wins back the difference — at 40 and
+60 mm because its own map is essentially exact at `1e-4` (0.16 % and 0.41 %) and costs
+0.5–0.8 ms, at 100 and 120 mm because the drawn estimate's error grows faster than the
+deterministic tree's cost.
+
+Every ratio in the table is against the 1 % row. Moving the 80 mm plate to the
+`0.1 %`-converged row divides its ratio by 2.8 and puts the draw ahead there (0.26);
+the 40 and 60 mm plates are already exact at `1e-4` and do not move. The family's rule
+is therefore unchanged, and it is stated by the deterministic map's own error, not
+by a cutoff: the draw wins where the deterministic map needs a fine cutoff to
+converge, which is every plate past about 70 mm — and never by ten, because the
+drawn chain deepens with the tree.
+
+### 16.6 The criterion, with numbers
+
+Two costs, both measured on every row of §16.3 and §16.5:
+
+- The deterministic trace's 1 % costs `τ·N(c*)`, where `N(c*)` is the tree at the
+  coarsest cutoff that reaches 1 % and `τ = 0.64 µs` per interaction per ray (1.21 ms
+  / 1 746, 4.63 / 7 314, 73.84 / 115 291, 143.7 / 223 639 — the same `τ` on every row).
+- The drawn estimate's 1 % costs `(e₁/0.01)²·t_batch`, where `e₁` is the error of one
+  batch of 25 rays and `t_batch` is the 0.29–0.44 ms a batch costs with the look-ahead
+  on. `e₁` is not a free parameter: a map built from `D` deposits in `B` bins has a
+  per-bin error of order `√(B/D)`, and the measured `e₁` follows it — `D = 42`, `B = 8`,
+  `√(8/42) = 44 %`, against 13 % measured, because the energy-weighted rms counts the
+  heavy bins and the deposits are spread over them.
+
+A 10× win therefore needs
+
+```text
+N(c*)  >=  10 · (e₁/0.01)² · t_batch / τ
+```
+
+At the 80 mm plate (`e₁ = 12.98 %`, `t_batch = 0.30 ms`) that is `N(c*) >= 7.9e5`, and
+the plate offers 1.15e5: the predicted 74 ms against 51 ms is what §16.4 measured
+(73.7 against 52.3). Read against the 0.1 %-converged row instead, `τ·N(c*)` is
+204 ms and the criterion wants `N(c*) >= 7.9e5` where the plate still offers 3.1e5, so
+the same inequality misses by 2.6× rather than 7×: the criterion is one inequality with
+the deterministic row's own error in it, and the two readings differ by that error and
+nothing else. At 100 mm (`e₁ = 22.25 %`, `t_batch = 0.39 ms`) the demand is
+`3.0e6`, while the plate's tree at `1e-8` is 2.2e5 and its own 1 % lies below that. So
+the criterion is not the cutoff's name, the tree's size or the deposit count alone: it
+is that the drawn error has to stay where a 40 mm plate puts it.
+
+**Why it does not.** Across the sweep `e₁` climbs 3.81 → 5.70 → 12.98 → 22.25 → 31.00 %
+(a factor of 8) and `t_batch` 0.16 → 0.24 → 0.30 → 0.39 → 0.44 ms, so the drawn
+estimate's 1 % climbs 2.4 → 7.9 → 52 → 195 → 414 ms, a factor of 170, while the
+deterministic trace's 1 % climbs 0.5 → 0.8 → 74 → 144 → 245 ms, a factor of 490. The
+two cross once, near 70–80 mm, and past it the deterministic cost no longer grows
+faster than the draw's. The mechanism is in the drawn path: 185 hits and 42 deliveries
+per ray at 80 mm, 306 hits and 65 deliveries at 120 mm. The tree outgrows the path
+(1.15e5/185 = 620× at 80 mm, 1.25e3× at 120 mm), but a roulette ray renormalizes at
+every undetermined hit, so its deposits are one correlated chain of weights rather than
+65 independent samples: a longer chain is a heavier-tailed estimate, and the extra
+deposits buy less than they cost. That is also why §13's target was reachable from the
+other direction — the plain draw's deposits are so few (0.6 per ray) that the
+look-ahead wins 55× on them, while the *deterministic* trace prunes the same branches
+for free.
+
+What a 10× fixture would have to look like, in one sentence: a plate where the drawn ray
+stays at ~150 interactions with ~40 deliveries *while* the deterministic map needs a
+million interactions per ray to reach 1 % — i.e. a scene whose deep branches deliver
+without lengthening the undetermined chain, which no plate of this family is.
+
+### 16.7 What the fixture found about the rims
+
+While looking for a variant whose map converges more slowly, the plate was also run with
+`EdgeWalls::polished()`, where the guided beam is confined by total internal reflection
+at the rim instead of being absorbed. The measurement does not match that intent, and it
+is recorded here because it is reproducible and because the rim is this crate's own
+construction:
+
+- A direct probe of all four rims with the plate's own guided states (`p = (1.4, 0)`,
+  `(1.4, ±0.8)`, `(1.4, ±1.6)`) returns a single `TotalInternalReflection` branch at
+  every one of them, with `front_face` true and `n₁ = 1.8`, `n₂ = 1.0`.
+- The full trace of the same plate with those rims loses **47.8 %** of the input as
+  `escaped`, and making either the `−y` or the `+y` rim absorbing instead captures
+  exactly half of it (`edge` 0.2389 and `escaped` 0.2389). With an absorbing rim the
+  same trace escapes nothing at all (`edge` 0.9776, `escaped` 0.0000).
+- So the loss is at the two rims a direct probe says reflect, and the mechanism was
+  **not established** in this pass. The bench above uses the absorbing rim, which books
+  that light as `edge` with no escapes, and no number in §16.2–§16.6 depends on the
+  polished path.
+
+### 16.8 Tests added (6, three of them ignored)
+
+`tests/roulette_loop.rs`:
+
+- `the_plate_is_a_returning_fold` — the grating arithmetic from the geometry alone
+  (guided 51.06°, a face hit every 0.9899 mm, the fold's 1.612 inside the plate's 1.8
+  and outside the air's 1.0, the ghost's −1.4 guided), then the trace: 26 fold hits on
+  the first pass, the tree at `1e-4`, `1e-5`, `1e-6`, `1e-8` non-decreasing and 30× its
+  `1e-4` self by `1e-8`, above 1e5, and 100× the drawn path's 189.
+- `the_scalar_roulette_mean_is_the_converged_map` — 256 seeds × 3 rays on a 24 mm
+  plate, both draws within four standard errors on every bin, and the eyebox-aware mean
+  closer than the plain draw's on the same rays.
+- `the_polarized_roulette_mean_is_the_converged_map_in_the_stokes_parameters` — the
+  same, for the delivered energy and `S₀..S₃`; `S₀` is the energy map to 1e-12 of it,
+  because the plate's gratings have no s/p power model.
+- `error_against_time_on_the_returning_fold` (ignored) — §16.2, §16.3 and the ledger
+  lines: the `1e-10` convergence check that shows the reference's map is already closed
+  at `1e-9`, and the cutoff table that names the `0.1 %`-converged row (`2e-9`, 204 ms)
+  the F3 table form asks for.
+- `the_target_table` (ignored) — §16.4, with the finding itself asserted: the look-ahead
+  must be no more expensive than the exact trace at equal error, so a change that takes
+  the draw back above it fails the test instead of quietly reprinting it.
+- `the_crossover_sweep` (ignored) — §16.5, one row per plate size.
+
+Nothing in `src/` changed: G2 is a fixture and a measurement, and the tracer, the
+grating types, the eyebox and the scene were enough as they stand.
+
+The crate is 155 tests (52 unit, 103 integration), 15 of them ignored, and
+`cargo test -p taffeta-waveguide --release` gives 140 run, 140 pass, 0 fail.
+`cargo clippy -p taffeta-waveguide --all-targets` and `cargo doc -p taffeta-waveguide`
+are clean, and the Phase F throughput checks do not move (nothing in `src/` did).
+
+`cargo test --workspace` (830 passed, 0 failed, 30 ignored in release),
+`cargo clippy --workspace --all-targets` (0 warnings) and `cargo doc --workspace --no-deps`
+(0 warnings) are clean with G1's and G3's in-flight edits in the tree at the time of
+writing.
+
+The polarized half of the tracer is G1's; §15 has that side.

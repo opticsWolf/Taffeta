@@ -1780,3 +1780,163 @@ Files this wave touched: `taffeta-core`'s `polarization/{mod,jones,transfer,beam
 with its reasoning), `taffeta-waveguide`'s `src/trace.rs` (`Handed::of` and the
 polarized loop's three doors), **new** `tests/polarized_stages.rs`, and this
 section. `Cargo.toml` was left alone. Nothing was committed.
+
+## 13. Phase G (G1): polarization invariants everywhere, 2026-12-11
+
+A polarized trace has three properties that no single number in its answer shows,
+and the Phase F review found a defect that broke one of them on a whole class of
+hits (waveguide report §14). This wave makes them checkable: one shared checker,
+swept over every polarized fixture in `taffeta-seq` and `taffeta-waveguide`.
+Nothing on the tracer's hot path pays for it, and the sequential polarized/scalar
+ratio came down from 1.45× to **1.40× median (1.37–1.42, eight runs)** on the way.
+
+### 13.1 The checker
+
+`taffeta_core::polarization::invariants` — a `#[doc(hidden)]` module, because it
+is test support rather than physics. Three invariants, one method each, and a
+`Checker` that collects violations instead of stopping at the first, so a sweep
+over ten fixtures reports every break rather than one:
+
+| Invariant | What it asserts | Residual |
+|---|---|---|
+| (a) transverse | after every branch, `E ⟂ k̂` | `\|E·k̂\| / \|E\| ≤ 1e-12` |
+| (b) `S₀` is the energy | a deposit's `S₀` is the energy booked for it | `\|S₀ − energy\| / max(\|S₀\|, \|energy\|) ≤ 1e-12` |
+| (c) the scalar ledger | on a scene with no s/p power model, each orthogonal state books the scalar ledger, bucket by bucket, per ray | `\|state − scalar\| / max(\|scalar\|, input energy) ≤ 1e-12` |
+
+Every residual is relative, the tolerance is one part in 1e12, and the module
+documents what the three do **not** cover (a phase that is wrong in both channels
+at once, a state orthogonalised consistently in the trace and the readout alike, a
+`√weight` fallback where the branch really did have a coating).
+
+(a) and (b) need a per-step field, and neither tracer publishes one by default,
+because a 48-byte field copied per surface is a visible part of the 76 ns the
+polarized path spends there:
+
+- **waveguide**: `TraceConfig::recording` already kept each step's field; the wave
+  added `PathStep::direction`, without which a path record says where the light
+  was but not where it went, and (a) has no ray to compare against.
+- **sequential**: `trace_polarized_recording`, the same loop with one flag, filling
+  the new `PolarizedTrace::fields`. The plain doors do not pay for it, and the
+  record is the trace's own field rather than a re-derivation.
+
+### 13.2 Fixtures × invariants
+
+`crates/taffeta-seq/tests/polarization_invariants.rs`,
+`crates/taffeta-waveguide/tests/polarization_invariants.rs` and
+`crates/taffeta/tests/polarization_invariants.rs` (the `DGRATING` import lives in
+the umbrella crate, so that sweep does too). Both orthogonal states, every
+fixture, every ray.
+
+| Fixture | (a) | (b) | (c) | Why (c) is what it is |
+|---|---|---|---|---|
+| Cooke triplet, 3 fields × hexapolar 3 (222 traces, 1 262 surfaces) | pass | pass | n/a | every surface is a `FresnelCoating`: `R_s ≠ R_p` off the axis by design |
+| plano-convex singlet, 5 fields × hexapolar 2 (100 traces) | pass | pass | n/a | same |
+| fold/TIR twins, 1–3 folds, both spellings | pass | pass | n/a | the fold's coating splits power on purpose; the bare TIR face alone is (c), two rows down |
+| coated plates, 7 tilts, 2 indices, both states | pass | pass | n/a | a Fresnel face off the axis *is* the s/p power model (c) excludes |
+| conical grating orders, 3 orders × 5 skew rays | pass | pass | pass | a grating order's efficiency has no polarization model |
+| bare TIR face inside glass, 5 tilts | pass | pass | pass | `\|r_s\| = \|r_p\| = 1` at a lossless total internal reflection |
+| expansion plate, 3×3 pupil (waveguide) | pass | pass | pass | gratings, bare TIR and an absorber: nothing on it can tell s from p |
+| light pipe, n = 1.5 and 1.8, 2 launch angles | pass | pass | pass | same |
+| F3 expander, 2×1 pupil, cutoff 1e-6 (waveguide) | pass | pass | pass | same, plus a fold grating |
+| polarized draw, eyebox-aware (waveguide) | pass | pass | pass | the roulette loop's own `Handed::of` |
+| coated pipes and their unfolded twins, 1–4 bounces | pass | pass | n/a | the coating has an s/p power split by construction |
+| imported `DGRATING`, on axis, ±4° in x, 6° in y | pass | pass | pass on axis | on axis the plate's faces have `T_s = T_p`; off axis they do not |
+
+12 tests (6 + 6 in the two tracers, 2 in the umbrella crate), 4 000-odd traces,
+0 violations.
+
+**One finding that is a scope rule rather than a pass**: (c) is exact only while
+the two states follow the *same* tree. A bare interface met **below** the critical
+angle transmits with `T_s ≠ T_p`, so the two states branch to different powers, the
+cutoff prunes them differently, and their ledgers then agree only to the round-off
+of a 30-interaction branching tree — 2.6e-10 relative, on a bucket the scalar trace
+held at exactly zero, a hundred times this invariant's tolerance. That is not a
+defect (the physics splits the power, and the scalar trace is the incoherent
+average of the two) but it is why the light-pipe fixture launches above the
+critical angle, with the reason written next to it.
+
+### 13.3 The negative control
+
+The sweep is worth what it would have caught, so the review's defect was put back:
+`turning_pair` neutered to return the hit's own pair.
+
+| Fixture | without the fix | with it |
+|---|---|---|
+| expansion plate (waveguide) | (a) residual **7.778e-1** on every in-coupler step | pass |
+| F3 expander (waveguide) | (a) 7.778e-1 | pass |
+| conical seq grating, order 1, skew rays | (a) 2.938e-1, (c) 8.631e-2 | pass |
+| the same, order −1 | (a) 2.938e-1, (c) 8.631e-2 | pass |
+
+So the sweep fails on the pre-fix tree exactly where §14 says the defect was, and
+passes on this one. No *new* tracer defect was found: after §14 every remaining
+polarized fixture satisfies all three invariants, which is the result the wave was
+for.
+
+### 13.4 The ratio, and what moved it
+
+`the_cost_of_a_polarized_trace_against_a_scalar_one`, release, eight runs on a
+quiet machine (scalar 781–812 k rays/s, which is the review's own range, so the
+conditions are comparable).
+
+| Measurement | Phase F review | Now | Goal |
+|---|---|---|---|
+| Seq Cooke polarized/scalar | 1.45× (1.41–1.54, 8 runs) | **1.40× (1.37–1.42, 8 runs)** | ≤ 1.40× |
+| Seq Cooke, polarized | 552 k rays/s | **568 k (560–573 k)** | — |
+| Seq Cooke, scalar | 788–808 k | 781–812 k | not slower |
+| Seq hot path, per ray (`copy` row) | 1.143 µs | 1.130–1.142 µs | not slower |
+| Same, `chain act` row | 0.990 µs | 0.987–0.992 µs | not slower |
+
+The changes that paid, all of them polarized-only work the scalar path never
+touches:
+
+- **The branch buffer is per thread.** `interact` filled a fresh `Vec<Branch>` per
+  ray — one heap allocation per ray in a loop whose whole cost is 1.8 µs. It is a
+  `thread_local!` `RefCell` now, taken empty at the start of a trace and given back
+  at the end, the way the waveguide keeps its scratch. `Branch` carries its
+  `InterfaceAnswer` inline, so the loop also stopped copying it twice per surface.
+- **The field no longer travels in an `Option`.** 48 bytes moved twice per surface
+  for a discriminant only the launch needs; the flag is separate now. The readout
+  pair likewise comes off the carried frame once, after the loop, instead of being
+  copied out of every surface.
+- **`apply_prt_with` skips a diagonal operator's two known-zero channels**, the
+  shortcut `prt_diagonal_with` already took for the matrix: every branch's operator
+  is diagonal, so this is two of its four complex products per hit. The waveguide's
+  pinned digests did not move, which is the check that it is the same arithmetic —
+  adding `±0·y` to a finite complex is exact.
+
+Two candidates tried and **not** adopted, with the numbers:
+
+- **The accumulated 2×2 without its matrix.** `R` is a change of basis between two
+  orthonormal pairs, so `s·r₀⊗r₀ + p·r₁⊗r₁ = p·I + (s−p)·r₀⊗r₀`, and the product
+  collapses to complex-by-real work only. Built into a second target directory and
+  alternated with the matrix form, six runs each: polarized 45.55 ms against
+  45.75 ms, 0.4 %, inside the noise. Not adopted; the matrix form is the one whose
+  text says what it is.
+- **`lto`/`codegen-units`** were §12.5's experiment and were not revisited.
+
+What is left is §12.7's item and it is outside this wave's files: a `FresnelCoating`
+answers the same Fresnel interface twice per hit — once in `response` for the
+scalar weight, once in `amplitudes` for the polarization — and `branch_amplitudes`
+spends 15.1 ns of its ~22 ns per surface on the second. Carrying the amplitudes out
+of the first needs a `Coating` door that answers both at once, which is
+`coating.rs`. At 74 ns a surface, halving that item is worth about 5 % of the
+ratio, i.e. the rest of the way to 1.35×.
+
+### 13.5 Tests
+
+New, 20 tests:
+
+- `taffeta-core`, `polarization::invariants`: 6 unit tests — the three residuals,
+  their degenerate cases, the collected-violation message and the panic.
+- `taffeta-seq/tests/polarization_invariants.rs`: 6 fixture sweeps.
+- `taffeta-waveguide/tests/polarization_invariants.rs`: 6 fixture sweeps.
+- `taffeta/tests/polarization_invariants.rs`: 2 sweeps of the imported `DGRATING`.
+
+The workspace is green: `cargo test --workspace` 827 passing, 0 failed,
+`cargo clippy --workspace --all-targets` 0 warnings from this wave's files,
+`cargo doc --workspace` 0 warnings. Files this wave touched: `taffeta-core`'s
+`polarization/mod.rs`, `polarization/jones.rs` and the **new**
+`polarization/invariants.rs`; `taffeta-seq`'s `src/polarized.rs`, `src/lib.rs` (one
+re-export) and the new test file; `taffeta-waveguide`'s `src/path.rs` (one field),
+`src/trace.rs` (three writes of it) and the new test file; `taffeta`'s new test
+file; and this section plus §15 of the waveguide report. Nothing was committed.

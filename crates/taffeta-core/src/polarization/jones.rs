@@ -661,6 +661,14 @@ impl JonesMatrix {
     ) -> ComplexField {
         let x = project_axis(s_hat, e);
         let y = project_axis(p_in, e);
+        // Every branch's operator is diagonal ([`Self::from_amplitudes`]), and
+        // its two off-diagonal channels are therefore known zeros — the same
+        // shortcut [`Self::prt_diagonal_with`] takes for the matrix. Two of the
+        // four complex products per hit drop out; an operator that really has
+        // off-diagonal channels takes the expression below, signed zeros and all.
+        if self.b.re == 0.0 && self.b.im == 0.0 && self.c.re == 0.0 && self.c.im == 0.0 {
+            return scale_axis(s_hat, self.a * x) + scale_axis(p_out, self.d * y);
+        }
         scale_axis(s_hat, self.a * x + self.b * y) + scale_axis(p_out, self.c * x + self.d * y)
     }
 

@@ -20,6 +20,15 @@ pub struct PathStep {
     pub energy: f64,
     /// Global hit point in mm.
     pub point: Vec3,
+    /// The direction the branch left the surface in, unit, in world
+    /// coordinates.
+    ///
+    /// A path record is a record of *travel*: the points say where the light was
+    /// and this says where it went next, so the segment between two steps is
+    /// `point` to `point` along `direction`, and a step's field can be checked
+    /// against the ray it rides — which is what
+    /// [`taffeta_core::polarization::invariants`] does with it.
+    pub direction: Vec3,
     /// The field the branch carried after this step, in world coordinates, or
     /// `None` in a scalar trace.
     ///
@@ -104,7 +113,14 @@ mod tests {
     use taffeta_core::snell::Side;
 
     fn step(surface: usize, kind: BranchKind, energy: f64) -> PathStep {
-        PathStep { surface, kind, energy, point: Vec3::new(surface as f64, 0.0, 0.0), field: None }
+        PathStep {
+            surface,
+            kind,
+            energy,
+            point: Vec3::new(surface as f64, 0.0, 0.0),
+            direction: Vec3::z(),
+            field: None,
+        }
     }
 
     /// A step with a field, the way a polarized trace writes one.

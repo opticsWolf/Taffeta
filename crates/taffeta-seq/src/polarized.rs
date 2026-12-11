@@ -83,6 +83,8 @@
 //! [`PolarizedTrace::power`] is `|E|²`; [`PolarizedTrace::scalar_power`] is the
 //! scalar trace's throughput, so a test can compare them directly.
 
+use core::cell::RefCell;
+
 use taffeta_core::nalgebra::Matrix3;
 
 use taffeta_core::coating::Coating;
@@ -150,6 +152,20 @@ pub struct PolarizedTrace {
     pub output_basis: Option<(Vec3, Vec3)>,
     /// One step per surface reached.
     pub steps: Vec<PolarizedStep>,
+    /// The field after every surface, in world coordinates, when the trace was
+    /// asked to [record](trace_polarized_recording) them; empty otherwise.
+    ///
+    /// One entry per step of [`Self::steps`], in the same order: the field the
+    /// primary branch carried out of the surface, or the incident field where no
+    /// branch left it. Recording is off unless a caller asks for it, because the
+    /// trace's whole cost model is "no per-surface field to copy" — a polarized
+    /// trace of a six-surface system is 76 ns a surface, and a 48-byte field
+    /// written per surface is a visible part of that.
+    ///
+    /// This is what [`taffeta_core::polarization::invariants`] checks a
+    /// sequential trace against: the field after every branch, against the
+    /// direction [`crate::trace::SurfaceRecord`] recorded for the same step.
+    pub fields: Vec<ComplexField>,
 }
 
 impl PolarizedTrace {
@@ -233,6 +249,33 @@ impl PolarizedTrace {
     }
 }
 
+thread_local! {
+    /// The branch buffer of the polarized loop, one per thread.
+    ///
+    /// `interact` fills it once per surface and the loop reads the primary branch
+    /// out of it, so a fresh `Vec` per ray would be a heap allocation per ray for
+    /// a buffer that is empty again by the end of it. A batch trace, an analysis
+    /// and a benchmark all call `trace_polarized` in a loop, and every one of them
+    /// would pay that allocation; taking the thread's buffer instead costs a
+    /// thread-local lookup and gives it back when the trace returns. The
+    /// waveguide's tracer keeps its per-thread scratch the same way.
+    ///
+    /// A trace that returns an error leaves the buffer where it is: the next call
+    /// starts from an empty one, which is what the buffer is before every call.
+    static BRANCHES: RefCell<Vec<Branch>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The thread's branch buffer, empty.
+fn take_branches() -> Vec<Branch> {
+    BRANCHES.with(|cell| core::mem::take(&mut *cell.borrow_mut()))
+}
+
+/// Gives the thread's branch buffer back.
+fn return_branches(mut branches: Vec<Branch>) {
+    branches.clear();
+    BRANCHES.with(|cell| *cell.borrow_mut() = branches);
+}
+
 /// `acc ← (R·diag(s, p)·Rᵀ)·acc`: one hit's operator, read in the carried pair,
 /// multiplied into the accumulated one.
 ///
@@ -311,7 +354,25 @@ fn check_indices(n1: Index, n2: Index) -> Result<()> {
 /// rejects its input. Vignetting, total internal reflection, absorption and
 /// evanescent orders are recorded, not returned.
 pub fn trace_polarized(system: &ResolvedSystem, ray: &Ray, input: &JonesVector) -> Result<PolarizedTrace> {
-    trace_polarized_state(system, ray, None, Some(*input))
+    trace_polarized_state(system, ray, None, Some(*input), false)
+}
+
+/// [`trace_polarized`], keeping the field after every surface in
+/// [`PolarizedTrace::fields`].
+///
+/// The trace is the same one, bit for bit, with one 48-byte field copied out of
+/// each surface it reaches. Nothing in the crate needs it, so the plain door does
+/// not pay for it; a test that checks the field is transverse to the ray it
+/// rides — [`taffeta_core::polarization::invariants`] — is what it is for.
+///
+/// # Errors
+/// As [`trace_polarized`].
+pub fn trace_polarized_recording(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    input: &JonesVector,
+) -> Result<PolarizedTrace> {
+    trace_polarized_state(system, ray, None, Some(*input), true)
 }
 
 /// Traces one ray with a field given in **world** coordinates.
@@ -323,30 +384,37 @@ pub fn trace_polarized(system: &ResolvedSystem, ray: &Ray, input: &JonesVector) 
 /// # Errors
 /// As [`trace_polarized`].
 pub fn trace_polarized_field(system: &ResolvedSystem, ray: &Ray, field: &ComplexField) -> Result<PolarizedTrace> {
-    trace_polarized_state(system, ray, Some(*field), None)
+    trace_polarized_state(system, ray, Some(*field), None, false)
 }
 
 /// The shared loop: `field` wins when two inputs are given, `state` is written in
-/// the first hit's basis.
+/// the first hit's basis, and `record` keeps every step's field.
 fn trace_polarized_state(
     system: &ResolvedSystem,
     ray: &Ray,
     field: Option<ComplexField>,
     state: Option<JonesVector>,
+    record: bool,
 ) -> Result<PolarizedTrace> {
     let wavelength_nm = ray.wavelength_nm;
     let mut current = *ray;
     let mut n_current: Index = system.object().nk(wavelength_nm);
     let mut records: Vec<SurfaceRecord> = Vec::with_capacity(system.len());
     let mut steps: Vec<PolarizedStep> = Vec::with_capacity(system.len());
+    // Empty unless the caller asked to record: see `PolarizedTrace::fields`.
+    let mut fields: Vec<ComplexField> = Vec::new();
     let mut opl_mm = 0.0;
     let mut path_mm = 0.0;
     let mut throughput = 1.0;
     let mut tir = 0usize;
     let mut blocked: Option<BlockReason> = None;
-    let mut e: Option<ComplexField> = field;
+    // The field as it stands, moved from surface to surface in place: an
+    // `Option` around it would copy 48 bytes twice per surface for nothing.
+    let mut e: ComplexField = field.unwrap_or_else(ComplexField::zeros);
+    // Whether the launched Jones state still has to be written in a basis: yes
+    // for the state door, no for the world-field one, which arrives written.
+    let mut launch = state;
     let mut input_basis: Option<(Vec3, Vec3)> = None;
-    let mut output_basis: Option<(Vec3, Vec3)> = None;
     // The pair the readout is written in: the first hit's basis, carried along
     // the beam by every hit since (see the module documentation).
     let mut carried: Option<BeamFrame> = None;
@@ -359,7 +427,9 @@ fn trace_polarized_state(
     // The power the field carries into the next surface, `|E|²` after the last
     // step: the same number that step recorded, so it is summed once.
     let mut carried_power: Option<f64> = None;
-    let mut branches: Vec<Branch> = Vec::with_capacity(2);
+    // The branch buffer of this thread, taken rather than allocated: see
+    // [`BRANCHES`]. It goes back at the end of the trace.
+    let mut branches: Vec<Branch> = take_branches();
 
     for s in system.surfaces() {
         let n_next: Index = s.medium_after.nk(wavelength_nm);
@@ -400,7 +470,10 @@ fn trace_polarized_state(
         };
         branches.clear();
         s.surface.interaction.interact(&ctx, &mut branches);
-        let primary = branches.first().copied();
+        // Held by reference: a `Branch` carries its interface answer inline, so
+        // a copy of it is a hundred-odd bytes the loop would move twice per
+        // surface for nothing.
+        let primary = branches.first();
 
         let crossing = primary.is_some_and(|o| o.kind.crosses());
         let n_after_record = if crossing { n_next } else { n_current };
@@ -431,12 +504,12 @@ fn trace_polarized_state(
         // here — `Ray::new` normalized the one and a `Hit`'s normal is unit — so
         // the basis is built without normalizing either of them again.
         let basis_in = sp_basis_of_unit(&current.direction, &hit.global.normal);
-        let mut e_now = match e.take() {
-            Some(launched) => launched,
-            None => {
+        let mut e_now = match launch.take() {
+            Some(started) => {
                 input_basis = Some(basis_in);
-                state.unwrap_or_else(JonesVector::linear_horizontal).to_field(&basis_in.0, &basis_in.1)
+                started.to_field(&basis_in.0, &basis_in.1)
             }
+            None => e,
         };
         // The power the last step left is the power this one starts with; only
         // the first hit has to sum the field.
@@ -447,7 +520,7 @@ fn trace_polarized_state(
                 (AmplitudeSource::Scalar, None, 0.0)
             }
             Some(branch) => {
-                let amplitudes = branch_amplitudes(&ctx, &branch, s.kind());
+                let amplitudes = branch_amplitudes(&ctx, branch, s.kind());
                 let k_out = exit_direction.unwrap_or(current.direction);
                 // The readout pair follows the light through this hit instead
                 // of being rebuilt from the surface's own names: the pair the
@@ -473,7 +546,6 @@ fn trace_polarized_state(
                 });
                 let change = frame.carry_with_basis(&basis_in, &pair_out);
                 readout = accumulate(&readout, &change, amplitudes.s, amplitudes.p);
-                output_basis = Some(frame.pair());
                 (amplitudes.source, Some((amplitudes.s, amplitudes.p)), power)
             }
         };
@@ -485,7 +557,10 @@ fn trace_polarized_state(
             power_before,
             power_after,
         });
-        e = Some(e_now);
+        if record {
+            fields.push(e_now);
+        }
+        e = e_now;
         carried_power = Some(power_after);
 
         match primary {
@@ -520,10 +595,15 @@ fn trace_polarized_state(
     // `P_n···P_1`, in the pair the readout was carried in and expanded to the
     // 3×3 only here: `P = p̂_n ⊗ (k₀₀ŵ₁ + k₀₁p̂₁) + p̂_n ⊗ (k₁₀ŵ₁ + k₁₁p̂₁)`,
     // which is nine complex products instead of one 3×3 product per surface.
+    // The pair the operator ends in is the one the carried frame ended in, read
+    // once here instead of copied out of every surface.
+    let output_basis = carried.as_ref().map(BeamFrame::pair);
     let prt = match (first_pair, output_basis, steps.is_empty()) {
         (Some(first), Some(last), false) => expand_readout(&readout, &first, &last),
         _ => Matrix3::<Index>::identity(),
     };
+
+    return_branches(branches);
 
     Ok(PolarizedTrace {
         trace: TraceResult {
@@ -536,11 +616,12 @@ fn trace_polarized_state(
             path_mm,
             throughput,
         },
-        field: e.unwrap_or_else(ComplexField::zeros),
+        field: e,
         prt,
         input_basis,
         output_basis,
         steps,
+        fields,
     })
 }
 

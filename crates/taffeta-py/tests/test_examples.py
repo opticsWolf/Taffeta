@@ -1,0 +1,59 @@
+"""The examples run, print their numbers, and need nothing but the wheel.
+
+Each script in `examples/` is run as a subprocess, the way a reader runs it: from
+a checkout, with the installed wheel, printing to stdout. `MPLBACKEND=Agg` keeps
+the plotting path off a window, so the figures are built and discarded instead of
+waiting for someone to close them; where matplotlib is absent the script prints
+that it is skipping the plot, and either way the numbers come first.
+"""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from conftest import REPO
+
+#: `crates/taffeta-py/examples`.
+EXAMPLES = REPO / "crates" / "taffeta-py" / "examples"
+
+#: Each script, and a line its output has to contain.
+CASES = [
+    ("cooke_analysis.py", "paraxial: EFL 50.001386 mm"),
+    ("waveguide_eyebox.py", "eyebox: 2 of 36 bins lit"),
+    ("coating_reflectance.py", "the single film at the design point: R 0.01260079"),
+]
+
+
+def run(name: str) -> subprocess.CompletedProcess[str]:
+    """Run one example from the repository root, with the plotting backend set."""
+    environment = dict(os.environ, MPLBACKEND="Agg")
+    return subprocess.run(
+        [sys.executable, str(EXAMPLES / name)],
+        cwd=REPO,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(("name", "expected"), CASES)
+def test_an_example_runs_and_prints_the_engines_numbers(
+    name: str, expected: str
+) -> None:
+    """Exit zero, and the line that proves which analysis ran."""
+    result = run(name)
+    assert result.returncode == 0, f"{name} failed:\n{result.stdout}\n{result.stderr}"
+    assert expected in result.stdout, f"{name} printed:\n{result.stdout}"
+    # Nothing writes into the repository: the examples print, and at most plot.
+    assert "Traceback" not in result.stderr
+
+
+def test_the_examples_are_the_three_the_changelog_names() -> None:
+    """The folder holds exactly the scripts the README and the changelog list."""
+    scripts = sorted(path.name for path in EXAMPLES.glob("*.py"))
+    assert scripts == sorted(name for name, _ in CASES)

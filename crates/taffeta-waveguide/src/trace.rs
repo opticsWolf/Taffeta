@@ -673,6 +673,7 @@ impl<'a> Tracer<'a> {
                             kind: branch.kind,
                             energy: child.energy,
                             point: hit.global.point,
+                            direction: child.direction,
                             field: None,
                         },
                     )
@@ -1204,6 +1205,7 @@ impl Tracer<'_> {
                                     kind: branch.kind,
                                     energy: power,
                                     point: hit.global.point,
+                                    direction: child.direction,
                                     field: Some(child.field),
                                 },
                             )
@@ -1336,6 +1338,7 @@ impl Tracer<'_> {
                             kind: branch.kind,
                             energy: child_power,
                             point: hit.global.point,
+                            direction: child.direction,
                             field: Some(child_field),
                         },
                     )
