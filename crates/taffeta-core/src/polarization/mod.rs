@@ -210,6 +210,7 @@ fn fallback_transverse(k: &Vec3) -> Vec3 {
 /// transverse pair gives the same intensities. A zero or non-finite `k_in`
 /// (not a physical ray) yields the same fallback with `k̂ = +ẑ`.
 #[must_use]
+#[inline]
 pub fn sp_basis(k_in: &Vec3, normal: &Vec3) -> (Vec3, Vec3) {
     let k = unit(k_in).unwrap_or_else(Vec3::z);
     let n = unit(normal).map_or_else(|| -k, |n| if k.dot(&n) > 0.0 { -n } else { n });
@@ -231,6 +232,7 @@ pub fn sp_basis(k_in: &Vec3, normal: &Vec3) -> (Vec3, Vec3) {
 /// A zero or non-finite `k_out` yields a zero vector rather than a panic, so a
 /// caller that has already validated its directions can ignore the case.
 #[must_use]
+#[inline]
 pub fn p_out(s_hat: &Vec3, k_out: &Vec3, side: Side) -> Vec3 {
     let Some(k) = unit(k_out) else {
         return Vec3::zeros();

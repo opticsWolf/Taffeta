@@ -1,5 +1,6 @@
 //! Analysis of a traced system: pupil sampling, spot diagrams, ray fans, OPD,
-//! third-order (Seidel) sums and the Zernike fit of the wavefront.
+//! third-order (Seidel) sums, the Zernike fit of the wavefront, and the PSF and
+//! MTF built from them.
 //!
 //! Every diagnostic here follows the same recipe: build a
 //! [`Launcher`](crate::aiming::Launcher) for the system and wavelength, sample
@@ -18,17 +19,24 @@
 //! launching real ones, while [`ZernikeFit`] consumes the samples
 //! [`Wavefront`] already produced.
 //!
-//! Out of scope for this milestone: PSF and MTF.
+//! [`psf`] and [`mtf`] build on all of that: the geometric curves come from the
+//! spot diagram, the diffraction ones from the [`Wavefront`]'s OPD samples as a
+//! complex pupil function, and the frequency scale from the traced marginal
+//! rays.
 
+pub mod mtf;
 pub mod opd;
 pub mod polarized;
+pub mod psf;
 pub mod sampling;
 pub mod seidel;
 pub mod spot;
 pub mod zernike;
 
+pub use mtf::{Mtf, MtfCurve, MtfKind, diffraction_limited_mtf};
 pub use opd::{OpdFan, PupilSample, Wavefront};
 pub use polarized::{PolarizedPupilMap, PolarizedPupilPoint};
+pub use psf::{DiffractionPsf, GeometricPsf, PupilFunction};
 pub use sampling::{FanAxis, PupilPattern};
 pub use seidel::{
     C_LINE_NM, F_LINE_NM, SeidelOptions, SeidelSums, SeidelTotal, SurfaceSeidel,

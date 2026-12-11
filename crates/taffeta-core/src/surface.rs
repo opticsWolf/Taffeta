@@ -10,6 +10,7 @@
 //! indices on both sides at the ray's wavelength: `n1` where the ray comes
 //! from, `n2` on the other side.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use crate::aperture::Aperture;
@@ -21,8 +22,21 @@ use crate::geometry::Geometry;
 use crate::interaction::{Branch, BranchKind, Context, Interaction};
 use crate::types::{Hit, Ray};
 
+thread_local! {
+    /// One outgoing-branch buffer per thread, so a trace that visits seven
+    /// surfaces does not allocate seven times.
+    ///
+    /// [`Surface::interact`] takes the buffer out of the slot and puts it back
+    /// when it is done, so an interaction that reaches another surface — a
+    /// nested trace, or a wrapper that delegates — gets a buffer of its own
+    /// instead of aliasing this one. An error or a panic loses the buffer,
+    /// which costs one allocation on the next call and nothing else.
+    static BRANCH_BUFFER: Cell<Vec<Branch>> = const { Cell::new(Vec::new()) };
+}
+
 /// Rejects an index that a material could not define, before any geometry is
 /// computed, so a NaN index cannot propagate into directions and hit points.
+#[inline]
 fn check_indices(n1: Index, n2: Index) -> Result<()> {
     for (name, index) in [("n1", n1), ("n2", n2)] {
         if !(index.re.is_finite() && index.im.is_finite()) {
@@ -105,6 +119,7 @@ impl Surface {
     ///
     /// # Errors
     /// Propagates frame conversion errors (non-finite rays).
+    #[inline]
     pub fn intersect(&self, ray: &Ray, t_min: f64) -> Result<Option<SurfaceHit>> {
         let local_ray = self.frame.to_local_ray(ray)?;
         let Some(local) = self.geometry.intersect(&local_ray, t_min, self.aperture.as_ref()) else {
@@ -124,8 +139,19 @@ impl Surface {
     /// # Errors
     /// [`Error::InvalidParameter`] if either index is not finite, and ray
     /// construction errors (non-finite results).
+    #[inline]
     pub fn interact(&self, hit: &SurfaceHit, n1: Index, n2: Index, out: &mut Vec<Outgoing>) -> Result<()> {
         check_indices(n1, n2)?;
+        self.interact_checked(hit, n1, n2, out)
+    }
+
+    /// [`Surface::interact`] with the index check already done.
+    ///
+    /// The branch buffer is per thread rather than per call: a sequential trace
+    /// hands this seven times per ray, and a `Vec` per hit was a heap
+    /// allocation per surface per ray.
+    #[inline]
+    fn interact_checked(&self, hit: &SurfaceHit, n1: Index, n2: Index, out: &mut Vec<Outgoing>) -> Result<()> {
         let ray = &hit.local_ray;
         let ctx = Context {
             direction: ray.direction,
@@ -135,14 +161,22 @@ impl Surface {
             wavelength_nm: ray.wavelength_nm,
             coating: self.interaction.coating().or(self.coating.as_deref()),
         };
-        let mut branches: Vec<Branch> = Vec::with_capacity(2);
+        let mut branches: Vec<Branch> = BRANCH_BUFFER.with(Cell::take);
         self.interaction.interact(&ctx, &mut branches);
-        for b in branches {
+        let mut outcome = Ok(());
+        for b in &branches {
             let dir = self.frame.to_global_direction(b.direction);
-            let ray = Ray::new(hit.global.point, dir, ray.wavelength_nm, ray.energy * b.weight)?;
-            out.push(Outgoing { ray, kind: b.kind });
+            match Ray::new(hit.global.point, dir, ray.wavelength_nm, ray.energy * b.weight) {
+                Ok(ray) => out.push(Outgoing { ray, kind: b.kind }),
+                Err(error) => {
+                    outcome = Err(error);
+                    break;
+                }
+            }
         }
-        Ok(())
+        branches.clear();
+        BRANCH_BUFFER.with(|slot| slot.set(branches));
+        outcome
     }
 
     /// Intersects and interacts in one call. Returns the hit (or `None` on a
@@ -154,12 +188,13 @@ impl Surface {
     /// materials are asked before any geometry, so an undefined index cannot
     /// reach a fresnel or Snell evaluation as NaN; also
     /// [`Surface::intersect`] and [`Surface::interact`].
+    #[inline]
     pub fn trace(&self, ray: &Ray, t_min: f64, n1: Index, n2: Index, out: &mut Vec<Outgoing>) -> Result<Option<SurfaceHit>> {
         check_indices(n1, n2)?;
         let Some(hit) = self.intersect(ray, t_min)? else {
             return Ok(None);
         };
-        self.interact(&hit, n1, n2, out)?;
+        self.interact_checked(&hit, n1, n2, out)?;
         Ok(Some(hit))
     }
 

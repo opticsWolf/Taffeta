@@ -181,7 +181,6 @@ fn cost_of_the_roulette_look_ahead() -> TestResult {
     // fixture, the plain draw against the eyebox-aware one.
     let fixture = fixture()?;
     let rays = fixture.rays.clone();
-    let start = std::time::Instant::now();
     let mut timings = Vec::new();
     for config in [
         TraceConfig::deterministic(),
@@ -192,14 +191,15 @@ fn cost_of_the_roulette_look_ahead() -> TestResult {
         let warm = tracer.trace(&rays)?;
         let hits: u64 = warm.iter().map(|r| u64::from(r.interactions)).sum();
         let mut best = f64::INFINITY;
-        for _ in 0..5 {
+        // Best of many: one pass is well under a millisecond, so a short
+        // best-of is mostly scheduler noise.
+        for _ in 0..200 {
             let at = std::time::Instant::now();
             let _ = tracer.trace(&rays)?;
             best = best.min(at.elapsed().as_secs_f64());
         }
         timings.push((best, hits));
     }
-    let _ = start;
     let count = fixture.rays.len() as f64;
     println!(
         "roulette cost: deterministic {:.0} rays/s ({} hits), plain draw {:.0} rays/s ({} hits), eyebox-aware {:.0} rays/s ({} hits)",

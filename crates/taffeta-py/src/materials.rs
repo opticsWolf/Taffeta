@@ -1,0 +1,256 @@
+//! Glass catalogues: the `.agf` reader, the presets and the library a build
+//! resolves glass names through.
+//!
+//! A `MaterialLibrary` is the only thing a build needs; `Material` is how a
+//! constant index, a model glass or a catalogue entry gets into one. Nothing
+//! here solves or traces.
+
+use std::sync::Arc;
+
+use pyo3::prelude::*;
+use taffeta::core::material::{Constant, MaterialLibrary as CoreLibrary, Vacuum};
+use taffeta::materials::agf::{AgfCatalog, parse_agf};
+use taffeta::materials::adapter::NavetteMaterial;
+use taffeta::materials::model_glass::ModelGlass;
+
+use crate::error;
+
+/// One material: a constant index, a model glass or a catalogue entry.
+#[pyclass(module = "taffeta", name = "Material", frozen)]
+#[derive(Clone)]
+pub struct Material {
+    /// The engine's own handle.
+    handle: Arc<dyn taffeta::core::Material>,
+}
+
+#[pymethods]
+impl Material {
+    /// An index that does not vary with wavelength, under a display name.
+    #[staticmethod]
+    fn constant(name: &str, index: f64) -> Self {
+        Self { handle: Arc::new(Constant::real(name, index)) }
+    }
+
+    /// Vacuum, `n = 1`.
+    #[staticmethod]
+    fn vacuum() -> Self {
+        Self { handle: Arc::new(Vacuum) }
+    }
+
+    /// A Schott-style model glass from its `d`-line index and Abbe number.
+    ///
+    /// # Errors
+    /// [`MaterialsError`][crate::error::MaterialsError] when `n_d` or `V_d` is not
+    /// a glass: both must be finite and positive, and `V_d` non-zero.
+    #[staticmethod]
+    fn model_glass(name: &str, nd: f64, vd: f64) -> PyResult<Self> {
+        let model = ModelGlass::new(nd, vd).map_err(error::materials)?;
+        Ok(Self { handle: Arc::new(NavetteMaterial::new(name, model)) })
+    }
+
+    /// The display name.
+    #[getter]
+    fn name(&self) -> String {
+        self.handle.name().to_string()
+    }
+
+    /// The real index at a vacuum wavelength in nm.
+    fn n(&self, wavelength_nm: f64) -> f64 {
+        self.handle.n(wavelength_nm)
+    }
+
+    /// The complex index `(n, k)` at a vacuum wavelength in nm.
+    fn nk(&self, wavelength_nm: f64) -> (f64, f64) {
+        let index = self.handle.nk(wavelength_nm);
+        (index.re, index.im)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<Material {:?}>", self.handle.name())
+    }
+}
+
+impl Material {
+    /// The engine's handle, for a builder that wants it.
+    pub fn handle(&self) -> Arc<dyn taffeta::core::Material> {
+        Arc::clone(&self.handle)
+    }
+}
+
+/// Named materials a build resolves glass names through.
+#[pyclass(module = "taffeta", name = "MaterialLibrary")]
+#[derive(Clone, Default)]
+pub struct Library {
+    /// The engine's catalogue.
+    inner: CoreLibrary,
+}
+
+#[pymethods]
+impl Library {
+    /// An empty catalogue.
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// The built-in presets: the glasses the reference prescriptions name.
+    #[staticmethod]
+    fn presets() -> Self {
+        Self { inner: taffeta::materials::presets::presets() }
+    }
+
+    /// Inserts a material under its own name, replacing any entry of that name.
+    fn insert(&mut self, material: &Material) {
+        self.inner.insert(material.handle());
+    }
+
+    /// Inserts a material under an explicit name, replacing any entry of it.
+    fn insert_as(&mut self, name: &str, material: &Material) {
+        self.inner.insert_as(name, material.handle());
+    }
+
+    /// Inserts a wavelength-independent index under `name`.
+    fn insert_index(&mut self, name: &str, index: f64) {
+        self.inner.insert(Arc::new(Constant::real(name, index)));
+    }
+
+    /// Inserts a model glass from its `d`-line index and Abbe number.
+    ///
+    /// # Errors
+    /// See [`Material::model_glass`].
+    fn insert_model_glass(&mut self, name: &str, nd: f64, vd: f64) -> PyResult<()> {
+        let material = Material::model_glass(name, nd, vd)?;
+        self.inner.insert(material.handle());
+        Ok(())
+    }
+
+    /// The names the catalogue holds, sorted.
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.inner.names().into_iter().map(str::to_string).collect();
+        names.sort();
+        names
+    }
+
+    /// Whether the catalogue holds the name.
+    fn contains(&self, name: &str) -> bool {
+        self.inner.get(name).is_some()
+    }
+
+    /// The material the name resolves to, or `None`.
+    fn get(&self, name: &str) -> Option<Material> {
+        self.inner.get(name).map(|handle| Material { handle })
+    }
+
+    /// The name a near miss most likely meant, or `None`.
+    fn closest_name(&self, name: &str) -> Option<String> {
+        self.inner.closest_name(name).map(str::to_string)
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<MaterialLibrary {} materials>", self.inner.len())
+    }
+}
+
+impl Library {
+    /// The engine's catalogue.
+    pub fn inner(&self) -> &CoreLibrary {
+        &self.inner
+    }
+
+    /// A copy of the engine's catalogue.
+    pub fn inner_clone(&self) -> CoreLibrary {
+        self.inner.clone()
+    }
+
+    /// The engine's catalogue, taken over.
+    pub fn into_inner(self) -> CoreLibrary {
+        self.inner
+    }
+
+    /// Wraps a catalogue the engine produced.
+    pub fn wrap(inner: CoreLibrary) -> Self {
+        Self { inner }
+    }
+}
+
+/// A parsed `.agf` glass catalogue.
+#[pyclass(module = "taffeta", name = "AgfCatalog")]
+pub struct Catalogue {
+    /// The parsed file.
+    inner: AgfCatalog,
+}
+
+#[pymethods]
+impl Catalogue {
+    /// Parses the text of an `.agf` file.
+    ///
+    /// # Errors
+    /// [`MaterialsError`][crate::error::MaterialsError] naming the line that is
+    /// wrong.
+    #[staticmethod]
+    fn parse(text: &str) -> PyResult<Self> {
+        Ok(Self { inner: parse_agf(text).map_err(error::materials)? })
+    }
+
+    /// Reads and parses an `.agf` file.
+    ///
+    /// # Errors
+    /// [`MaterialsError`][crate::error::MaterialsError] when the file cannot be
+    /// read or a line is wrong.
+    #[staticmethod]
+    fn from_file(path: &str) -> PyResult<Self> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| error::materials(format!("{path}: {error}")))?;
+        Self::parse(&text)
+    }
+
+    /// The glasses as a catalogue a build can resolve names through.
+    fn library(&self) -> Library {
+        Library::wrap(self.inner.library())
+    }
+
+    /// The glass names in file order.
+    fn names(&self) -> Vec<String> {
+        self.inner.glasses.iter().map(|glass| glass.name.clone()).collect()
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<AgfCatalog {} glasses>", self.inner.len())
+    }
+}
+
+/// The built-in presets, as a module-level function.
+#[pyfunction]
+fn presets() -> Library {
+    Library::presets()
+}
+
+/// Parses the text of an `.agf` file into a catalogue.
+///
+/// # Errors
+/// See [`Catalogue::parse`].
+#[pyfunction]
+fn parse_agf_text(text: &str) -> PyResult<Catalogue> {
+    Catalogue::parse(text)
+}
+
+/// Registers the module's classes and functions.
+///
+/// # Errors
+/// Propagates a failed `add_class`/`add_function`.
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<Material>()?;
+    m.add_class::<Library>()?;
+    m.add_class::<Catalogue>()?;
+    m.add_function(wrap_pyfunction!(presets, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_agf_text, m)?)?;
+    Ok(())
+}

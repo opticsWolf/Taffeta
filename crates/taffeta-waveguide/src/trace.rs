@@ -54,7 +54,14 @@
 //! still undetermined are drawn for, carrying what the drawn set was collectively
 //! worth. The estimate stays unbiased, the ledger keeps closing per trace, and the
 //! eyebox map of the plate fixture comes out exact rather than sampled
-//! (`tests/roulette.rs`, report §10.3).
+//! (`tests/roulette.rs`, report §10.3). Where a branch really is undetermined the
+//! draw is a draw: on a 30-bounce plate whose out-coupler also sends a weak order
+//! back into the plate, the look-ahead settles the deliveries and the tree stays
+//! 14× the draw's cost (`tests/roulette_deep.rs`, report §11).
+//!
+//! A settled branch is terminal — a delivery, an absorbing wall, or nothing in
+//! front of it — so what a roulette trace *follows* is bounded by the branch count
+//! of the hits it draws for, never by the deterministic tree's size.
 //!
 //! # Polarized mode
 //!
@@ -77,7 +84,11 @@
 //! [`Tracer::trace_polarized_unpolarized`] runs for you. Both modes work in
 //! [`TraceMode::Deterministic`] and [`TraceMode::RussianRoulette`], whose draw is
 //! proportional to the branch's field power and whose chosen branch is
-//! renormalized to the whole non-absorbed energy, keeping its state.
+//! renormalized to the whole non-absorbed energy, keeping its state. With an eyebox
+//! declared the polarized draw runs the scalar draw's look-ahead: a delivery is
+//! followed with its own field and never renormalized, a dead branch is booked, and
+//! only the rest is drawn — unbiased in the Stokes parameters, and bit for bit the
+//! plain draw when no eyebox is set (`tests/roulette_deep.rs`).
 //!
 //! An *uncoated* refracting surface is the bare Fresnel interface in both modes:
 //! the scalar weight is the unpolarized Fresnel split and the polarized field
@@ -964,17 +975,31 @@ pub fn launch_basis(direction: &Vec3) -> (Vec3, Vec3) {
 }
 
 /// Index of the child a field-power-proportional draw at `u` on `[0, total)`
-/// picks.
-fn roulette_pick_fields(children: &[ChildState], u: f64, total: f64) -> usize {
+/// picks, among those `plans` marks [`Worth::Draw`].
+///
+/// Without a look-ahead every plan is [`Worth::Draw`] and this is the draw the
+/// polarized roulette always made: the same arithmetic, over the same children,
+/// in the same order, so the plain trace is bit for bit what it was.
+fn roulette_pick_child(
+    children: &[ChildState],
+    plans: &[Worth],
+    u: f64,
+    total: f64,
+) -> Option<usize> {
     let target = u * total;
     let mut acc = 0.0;
+    let mut last = None;
     for (i, child) in children.iter().enumerate() {
+        if plans.get(i).copied().unwrap_or(Worth::Draw) != Worth::Draw {
+            continue;
+        }
         acc += child.power();
         if target < acc {
-            return i;
+            return Some(i);
         }
+        last = Some(i);
     }
-    children.len().saturating_sub(1)
+    last
 }
 
 impl Tracer<'_> {
@@ -1047,8 +1072,17 @@ impl Tracer<'_> {
         if field.is_some() {
             root.energy = given_power;
         }
-        let LoopScratch { candidates, branches, children, polarized, paths, prt_nodes, prt_walk, .. } =
-            scratch;
+        let LoopScratch {
+            candidates,
+            branches,
+            children,
+            plans,
+            polarized,
+            paths,
+            prt_nodes,
+            prt_walk,
+            ..
+        } = scratch;
         polarized.clear();
         paths.clear();
         prt_nodes.clear();
@@ -1091,7 +1125,11 @@ impl Tracer<'_> {
             let (n1, n2) = scene_surface.media(hit.global.front_face, item.ray.wavelength_nm);
             let surface = &scene_surface.surface;
             let coating = surface.interaction.coating().or(surface.coating.as_deref());
-            let kind = surface.interaction.kind();
+            // The kind of the interaction *at this hit*, not of the face as a
+            // whole: a regional face is a grating over its footprint, and the
+            // amplitudes behind a grating's order are the order's efficiency,
+            // not the Fresnel reflectivity of the face it rides.
+            let kind = surface.interaction.kind_at(&hit.local.point);
             let ctx = Context {
                 direction: hit.local_ray.direction,
                 hit: &hit.local,
@@ -1131,6 +1169,7 @@ impl Tracer<'_> {
                 incident: &incident,
             };
             let mut carried = 0.0;
+            let (mut split_energy, mut dropped_energy) = (0.0_f64, 0.0_f64);
             children.clear();
             match cfg.mode {
                 TraceMode::Deterministic => {
@@ -1177,10 +1216,31 @@ impl Tracer<'_> {
                 }
                 TraceMode::RussianRoulette => {
                     // The draw needs every child's power, so they are collected
-                    // before one of them is followed.
+                    // before one of them is followed. The look-ahead — only a
+                    // declared eyebox turns it on — is the scalar draw's, asked
+                    // of the child's own direction from the hit point: one query
+                    // per branch, the query that branch would need anyway.
+                    plans.clear();
                     for branch in branches.iter() {
                         let child = handed.of(branch);
-                        carried += child.power();
+                        let power = child.power();
+                        carried += power;
+                        let plan = if cfg.eyebox.is_some() {
+                            let probe = Ray {
+                                origin: hit.global.point,
+                                direction: child.direction,
+                                ..item.ray
+                            };
+                            plan_roulette(self.scene, cfg, &probe, cfg.t_min, candidates)?
+                        } else {
+                            Worth::Draw
+                        };
+                        plans.push(plan);
+                        match plan {
+                            Worth::Split => split_energy += power,
+                            Worth::Edge | Worth::Escape => dropped_energy += power,
+                            Worth::Draw => (),
+                        }
                         children.push(child);
                     }
                 }
@@ -1214,56 +1274,84 @@ impl Tracer<'_> {
             if children.is_empty() {
                 continue;
             }
-            let chosen = roulette_pick_fields(children, rng.next_f64(), carried);
             let full = energy - removed;
-            let mut child_field = children[chosen].field;
-            let mut child_power = children[chosen].power();
-            // The chosen branch carries the whole non-absorbed energy:
-            // renormalize its field, which keeps its state.
-            if child_power > f64::MIN_POSITIVE {
-                let scale = (full / child_power).sqrt();
-                for z in child_field.iter_mut() {
-                    *z *= scale;
+            // One draw per hit, over the children the look-ahead left
+            // undetermined; without an eyebox that is all of them, so the draw is
+            // the weight-proportional one it always was.
+            let chosen =
+                roulette_pick_child(children, plans, rng.next_f64(), carried - split_energy - dropped_energy);
+            // What the drawn set was collectively worth: the branches it stands
+            // for carry the non-absorbed energy the followed and booked ones
+            // leave. Without a look-ahead it is the whole non-absorbed energy.
+            let drawn_energy = (full - split_energy - dropped_energy).max(0.0);
+            for (index, child) in children.iter().enumerate() {
+                let plan = plans.get(index).copied().unwrap_or(Worth::Draw);
+                let branch = &branches[index];
+                let power = child.power();
+                if matches!(plan, Worth::Edge | Worth::Escape) {
+                    // Booked where the deterministic trace would have booked it,
+                    // without tracing the branch to find out; see the scalar loop.
+                    if power < cfg.energy_cutoff || item.depth >= cfg.max_depth || capped {
+                        out.cutoff += power;
+                    } else if plan == Worth::Edge {
+                        out.edge += power;
+                    } else {
+                        out.escaped += power;
+                    }
+                    continue;
                 }
-                child_power = full;
+                let mut child_field = child.field;
+                let mut child_power = power;
+                if plan == Worth::Draw {
+                    if chosen != Some(index) {
+                        continue;
+                    }
+                    // The chosen branch carries what the drawn set was worth:
+                    // renormalize its field, which keeps its state.
+                    if child_power > f64::MIN_POSITIVE {
+                        let scale = (drawn_energy / child_power).sqrt();
+                        for z in child_field.iter_mut() {
+                            *z *= scale;
+                        }
+                        child_power = drawn_energy;
+                    }
+                }
+                let is_tir = branch.kind == BranchKind::TotalInternalReflection;
+                if is_tir {
+                    out.tir_count += 1;
+                }
+                let path = if record {
+                    push_path(
+                        paths,
+                        item.path,
+                        PathStep {
+                            surface: id,
+                            kind: branch.kind,
+                            energy: child_power,
+                            point: hit.global.point,
+                            field: Some(child_field),
+                        },
+                    )
+                } else {
+                    PathLink::NONE
+                };
+                let mut next = Ray::new(
+                    hit.global.point,
+                    child.direction,
+                    item.ray.wavelength_nm,
+                    child_power,
+                )?;
+                next.energy = child_power;
+                polarized.push(PolarizedPending {
+                    ray: next,
+                    field: child_field,
+                    prt: push_prt(prt_nodes, item.prt, child.matrix),
+                    beam: Some(child.beam),
+                    depth: item.depth + 1,
+                    tir: item.tir + u32::from(is_tir),
+                    path,
+                });
             }
-            let child = &children[chosen];
-            let branch = &branches[chosen];
-            let is_tir = branch.kind == BranchKind::TotalInternalReflection;
-            if is_tir {
-                out.tir_count += 1;
-            }
-            let path = if record {
-                push_path(
-                    paths,
-                    item.path,
-                    PathStep {
-                        surface: id,
-                        kind: branch.kind,
-                        energy: child_power,
-                        point: hit.global.point,
-                        field: Some(child_field),
-                    },
-                )
-            } else {
-                PathLink::NONE
-            };
-            let mut next = Ray::new(
-                hit.global.point,
-                child.direction,
-                item.ray.wavelength_nm,
-                child_power,
-            )?;
-            next.energy = child_power;
-            polarized.push(PolarizedPending {
-                ray: next,
-                field: child_field,
-                prt: push_prt(prt_nodes, item.prt, child.matrix),
-                beam: Some(child.beam),
-                depth: item.depth + 1,
-                tir: item.tir + u32::from(is_tir),
-                path,
-            });
         }
 
         let (exit_field, prt, basis) = match resolved {

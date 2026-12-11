@@ -90,6 +90,7 @@ impl BeamFrame {
     /// orthogonal is corrected here, once, so that the transport can keep it
     /// orthonormal by construction.
     #[must_use]
+    #[inline]
     pub fn new(s: Vec3, p: Vec3) -> Self {
         let s = unit(&s).unwrap_or(Vec3::x());
         let p = unit(&(p - s * p.dot(&s))).unwrap_or_else(|| unit(&s.cross(&Vec3::z())).unwrap_or(Vec3::y()));
@@ -98,6 +99,7 @@ impl BeamFrame {
 
     /// The two axes, `(ŝ, p̂)`, in world coordinates.
     #[must_use]
+    #[inline]
     pub fn pair(&self) -> (Vec3, Vec3) {
         (self.s, self.p)
     }
@@ -156,6 +158,7 @@ impl BeamFrame {
     /// This is the transport a tracer wants, because it computes both anyway:
     /// `p̂_out` is [`p_out`] of the hit, and the pair is
     /// [`sp_basis`](super::sp_basis) of it.
+    #[inline]
     pub fn carry_through(&mut self, incoming: &(Vec3, Vec3), p_leave: &Vec3) {
         // A zero `p̂_out` — a direction with no transverse plane — leaves the
         // frame as it was.

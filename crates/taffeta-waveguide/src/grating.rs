@@ -37,7 +37,7 @@ use taffeta_core::interaction::{
 };
 use taffeta_core::phase::PhaseProfile;
 use taffeta_core::snell::Side;
-use taffeta_core::Aperture;
+use taffeta_core::{Aperture, Vec3};
 
 use crate::error::{Error, Result};
 
@@ -114,6 +114,18 @@ impl Interaction for Regional {
     /// A region set decides per hit, which is what composite means.
     fn kind(&self) -> InteractionKind {
         InteractionKind::Composite
+    }
+
+    /// The kind of the region the hit fell in, which is the kind of the
+    /// interaction that made its branches.
+    ///
+    /// A regional face is a grating over its footprint and a bare interface
+    /// elsewhere, and a polarization trace has to know which: the amplitudes
+    /// behind an order are the efficiencies it was emitted with, not the
+    /// Fresnel reflectivity of the face it rides over
+    /// ([`InteractionKind::Composite`] says only that the face is both).
+    fn kind_at(&self, point: &Vec3) -> InteractionKind {
+        self.resolve(point.x, point.y).kind()
     }
 
     /// Whether the default folds the axis; a paraxial model needs one answer,

@@ -129,6 +129,7 @@ impl Aperture {
 
     /// Whether the point (x, y) in surface-local mm is transmitted.
     #[must_use]
+    #[inline]
     pub fn contains(&self, x: f64, y: f64) -> bool {
         if !x.is_finite() || !y.is_finite() {
             return false;

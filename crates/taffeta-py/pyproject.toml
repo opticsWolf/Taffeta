@@ -1,0 +1,55 @@
+[build-system]
+requires = ["maturin>=1.9,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "taffeta"
+description = "Optical design and ray tracing: the Taffeta Rust engines, in Python"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT OR Apache-2.0"
+# The workspace's own dual licence and its third-party NOTICE, copied into this
+# directory because maturin refuses a `..` in a licence path. They ship inside
+# the wheel as `<dist-info>/licenses/`.
+license-files = [
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "NOTICE.md",
+]
+dependencies = ["numpy>=1.21"]
+keywords = ["optics", "ray-tracing", "lens-design", "waveguide", "coatings"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Typing :: Typed",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "mypy>=1.10"]
+
+[tool.maturin]
+# `python-source` + `module-name` make the wheel `taffeta/` (the pure-Python
+# package, its stubs and `py.typed`) with the compiled module inside it as
+# `taffeta/_taffeta.<abi3>.pyd`.
+manifest-path = "Cargo.toml"
+python-source = "python"
+module-name = "taffeta._taffeta"
+features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.mypy]
+strict = true
+python_version = "3.10"
+files = ["tests"]

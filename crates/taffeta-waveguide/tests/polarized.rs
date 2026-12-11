@@ -22,7 +22,8 @@ use taffeta_core::interaction::{Absorbing, Refractive};
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    EdgeWalls, Error, Eyebox, Plate, SceneSurface, SlabBuilder, SourceGrid, TraceConfig, Tracer,
+    EdgeWalls, Error, Eyebox, Plate, PolarizedTraceResult, SceneSurface, SlabBuilder, SourceGrid,
+    TraceConfig, Tracer,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -440,6 +441,82 @@ fn a_scalar_eyebox_has_no_stokes_map_and_changes_nothing() -> TestResult {
     assert!(eyebox.polarization_degree(0, 0)?.is_none());
     assert_eq!(eyebox.outside(), 0.0);
     assert!((eyebox.efficiency(0, 0)? - support::geometric_total(eta, support::out_couple_positions().len())).abs() < 1e-12);
+    Ok(())
+}
+
+/// A digest of what a polarized trace resolved: the five ledger buckets, the
+/// field, the operator behind it and the pairs it was read in.
+///
+/// The digest is a fingerprint of the *plain* roulette draw — weight-proportional,
+/// no eyebox — which the eyebox look-ahead must leave bit for bit alone. It is
+/// not a proof: it fails loudly if a bit of a field, a matrix entry or an energy
+/// moves, and says nothing about which one did.
+fn polarized_digest(results: &[PolarizedTraceResult]) -> [u64; 4] {
+    const PRIME: u64 = 0x100_0000_01b3;
+    let mut acc = [0xcbf2_9ce4_8422_2325_u64; 4];
+    let mut mix = |word: usize, value: f64| {
+        acc[word] = (acc[word] ^ value.to_bits()).wrapping_mul(PRIME);
+    };
+    for result in results {
+        for value in [
+            result.trace.delivered,
+            result.trace.absorbed,
+            result.trace.edge,
+            result.trace.escaped,
+            result.trace.cutoff,
+        ] {
+            mix(0, value);
+        }
+        for z in result.field.iter() {
+            mix(1, z.re);
+            mix(1, z.im);
+        }
+        for z in result.prt.iter() {
+            mix(2, z.re);
+            mix(2, z.im);
+        }
+        for pair in [result.input_basis, result.basis].into_iter().flatten() {
+            for axis in [pair.0, pair.1] {
+                for component in axis.iter() {
+                    mix(3, *component);
+                }
+            }
+        }
+        mix(3, f64::from(result.trace.tir_count));
+        mix(3, f64::from(result.trace.interactions));
+    }
+    acc
+}
+
+#[test]
+fn the_plain_polarized_draw_is_the_one_the_look_ahead_had_to_leave_alone() -> TestResult {
+    // Two states, one branching grating plate, the default limits: weight
+    // proportional drawing, no eyebox. The digest is what the tracer produced
+    // at `4b848a5` plus the grating-amplitude fix alone — the same numbers,
+    // word for word, from a copy of the tree with the eyebox look-ahead absent
+    // — so any change to the plain path, including a look-ahead leaking into it,
+    // shows up here. It moved once, by that fix: the plate's guided order 0 was
+    // being given Fresnel amplitudes (see `tests/ledger.rs`).
+    let (plate, _eye) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
+    let source = support::expansion_source()?.with_pupil(taffeta_waveguide::PupilGrid::square(0.6, 0.6, 3, 3)?)?;
+    let rays: Vec<Ray> = source.rays()?.iter().map(|r| r.ray).collect();
+    let mut digests = Vec::new();
+    for (index, state) in JonesVector::orthogonal_pair().iter().enumerate() {
+        let config = TraceConfig::roulette(11 + index as u64);
+        assert_eq!(config.eyebox, None, "the plain draw is the one with no eyebox");
+        let traced = Tracer::new(&plate.scene, &config).trace_polarized(&rays, state)?;
+        digests.push(polarized_digest(&traced));
+    }
+    assert_eq!(
+        digests[0],
+        [789220661433578966, 1199352580619138147, 12422512978952866812, 333328569708326008],
+        "s state"
+    );
+    assert_eq!(
+        digests[1],
+        [12931514566542838473, 10063136089798989706, 975206434384630625, 13430401584933575077],
+        "p state"
+    );
     Ok(())
 }
 

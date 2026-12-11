@@ -16,6 +16,7 @@ fn against(d: &Vec3, n: &Vec3) -> Vec3 {
 
 /// Reflected direction, `d − 2(d·n)n`.
 #[must_use]
+#[inline]
 pub fn reflect(d: &Vec3, n: &Vec3) -> Vec3 {
     d - n * (2.0 * d.dot(n))
 }
@@ -23,6 +24,7 @@ pub fn reflect(d: &Vec3, n: &Vec3) -> Vec3 {
 /// Refracted direction from index `n1` into `n2`, or `None` on total internal
 /// reflection.
 #[must_use]
+#[inline]
 pub fn refract(d: &Vec3, n: &Vec3, n1: f64, n2: f64) -> Option<Vec3> {
     let n = against(d, n);
     let eta = n1 / n2;
@@ -55,6 +57,7 @@ impl Bend {
 
 /// Refracts, or reflects on total internal reflection.
 #[must_use]
+#[inline]
 pub fn refract_or_reflect(d: &Vec3, n: &Vec3, n1: f64, n2: f64) -> Bend {
     refract(d, n, n1, n2).map_or_else(|| Bend::Reflected(reflect(d, n)), Bend::Refracted)
 }
@@ -78,6 +81,7 @@ pub enum Side {
 ///
 /// Returns `None` when the order is evanescent.
 #[must_use]
+#[inline]
 pub fn diffract(
     d: &Vec3,
     n: &Vec3,

@@ -6,6 +6,14 @@
 .coderadar/
 .coderadar.toml
 
+# Python build and tool state (crates/taffeta-py)
+__pycache__/
+*.pyc
+.venv/
+.mypy_cache/
+.pytest_cache/
+*.whl
+
 # Vendored upstream sources: local reference material only, never committed.
 # collect/ holds staged verbatim copies and planning manifests; also local only.
 # Adapted code lives in crates/ with origin headers, see NOTICE.md.

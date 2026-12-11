@@ -72,6 +72,7 @@ impl Context<'_> {
     /// every refracting or reflecting hit asks for them whether or not a
     /// polarization trace will.
     #[must_use]
+    #[inline]
     pub fn interface_power(&self) -> fresnel::Power {
         self.coating.map_or_else(
             || fresnel::power(self.n1.re, self.n2, self.cos_i()),
@@ -83,6 +84,7 @@ impl Context<'_> {
     /// otherwise the bare interface's Fresnel split. An uncoated glass face
     /// still reflects, so a refracting interaction never treats it as lossless.
     #[must_use]
+    #[inline]
     pub fn interface_split(&self) -> (f64, f64) {
         let p = self.interface_power();
         (p.r(), p.t())
@@ -98,6 +100,7 @@ impl Context<'_> {
     /// [`Branch`] is what lets a polarization trace apply the hit without
     /// asking the interface again for each of its branches.
     #[must_use]
+    #[inline]
     pub fn bare_interface(&self) -> Option<(fresnel::Amplitudes, fresnel::Power)> {
         self.coating
             .is_none()
@@ -165,6 +168,7 @@ impl InterfaceAnswer {
     /// The bare interface's answer for one branch, from the amplitudes and
     /// powers [`Context::bare_interface`] gives.
     #[must_use]
+    #[inline]
     pub fn bare(amplitudes: &fresnel::Amplitudes, power: fresnel::Power, side: Side) -> Self {
         let pair = match side {
             Side::Reflect => (amplitudes.rs, amplitudes.rp),
@@ -176,6 +180,7 @@ impl InterfaceAnswer {
     /// A coating's answer: the response it gave, and no amplitudes — those are
     /// the coating's to answer if they are wanted.
     #[must_use]
+    #[inline]
     pub fn coating(power: fresnel::Power) -> Self {
         Self { amplitudes: None, power }
     }
@@ -257,6 +262,22 @@ pub trait Interaction: Send + Sync + core::fmt::Debug {
         InteractionKind::Composite
     }
 
+    /// [`Interaction::kind`] for the hit at `point`, in the surface's local
+    /// frame.
+    ///
+    /// A [`Composite`](InteractionKind::Composite) interaction's behaviour
+    /// depends on the hit, and its surface-wide [`kind`](Interaction::kind) —
+    /// what a report prints without tracing — is not enough for a model that has
+    /// to *apply* the hit: the amplitudes behind a branch are the amplitudes of
+    /// the interaction that made it, so a regional face is diffractive over its
+    /// grating footprint and a bare interface elsewhere, and a branch has to be
+    /// read with the first of those where it was made. The default is the
+    /// surface's answer, which is right for every interaction whose kind does not
+    /// depend on the point.
+    fn kind_at(&self, _point: &Vec3) -> InteractionKind {
+        self.kind()
+    }
+
     /// The coating this interaction uses instead of the surface's, if any.
     ///
     /// [`Surface::interact`](crate::surface::Surface::interact) installs
@@ -318,6 +339,10 @@ impl Interaction for Coated {
         self.interaction.kind()
     }
 
+    fn kind_at(&self, point: &Vec3) -> InteractionKind {
+        self.interaction.kind_at(point)
+    }
+
     fn coating(&self) -> Option<&dyn Coating> {
         Some(&*self.coating)
     }
@@ -338,6 +363,7 @@ pub struct Refractive {
 }
 
 impl Interaction for Refractive {
+    #[inline]
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         let d = ctx.direction;
         let n = ctx.hit.normal;
@@ -400,6 +426,7 @@ pub struct Reflective {
 }
 
 impl Interaction for Reflective {
+    #[inline]
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         let d = ctx.direction;
         let n = ctx.hit.normal;

@@ -984,3 +984,257 @@ draw's, not a faster one, and it is the one an eyebox study wants.
   delivery nor a dead end is still drawn by weight. An importance estimate from the
   eyebox geometry would sharpen that, at the cost of another query per branch, and
   was not worth it for the fixtures here.
+
+## 11. Phase E (E2), 2026-12-11
+
+The C1 claim — *the eyebox-aware draw reaches the plain draw's error in a quarter of
+its time* — was unproven, because the fixture it was measured on is one whose every
+branch the look-ahead can settle: 335 hits either way, so the "importance-sampled"
+trace was the deterministic one. This is the measurement on a fixture where it is
+not, and the polarized draw's own look-ahead.
+
+Measured on the working tree at `4b848a5` plus the changes below. Release, 32
+logical cores, three complete runs of
+`cargo test --release -p taffeta-waveguide --test roulette_deep -- --ignored
+--nocapture`, medians with ranges on the wall-clock columns. The error columns are
+determined by the seeds and the rays, so they are identical in every run.
+
+### 11.1 The fixture: a 30-bounce plate with a guided ghost order
+
+`tests/roulette_deep.rs`. A 1.0 mm, n = 1.8 plate 96 mm long:
+
+| part | what it is |
+|---|---|
+| in-coupler | 1 mm grating footprint at x = −42 mm on the bottom face, period 380 nm, order +1 at efficiency 1.0: the guided angle is 51.06°, so a face hit every 2.47 mm |
+| out-coupler | the top face from −41 to 42 mm, order −1 graded from 2 % to 6 % along the footprint, **plus order −2 at 2 %** |
+| rim | absorbing, so the guided leftover is `edge`, not `escaped` |
+| eye | a detector 4 mm above the top face, 8 × 1 bins over the out-coupler footprint |
+| input | 25 rays, one 5 × 5 pupil, 1 field, 1 wavelength, 0.04 of the flux each |
+
+34 out-coupler hits per ray, which is what "deep" means here: the guided path alone
+is 70 interactions. The second order is the deep branch. At the guided angle its
+momentum does not fit in air, so the core's diffraction rule makes it a
+total-internal-reflection order — it stays in the plate and travels back along the
+ladder at the mirrored angle, where it out-couples nothing (its own orders are
+evanescent) but is still traced, bounce by bounce, to the rim. The deterministic
+trace follows it, and every ghost of it, and pays for all of it: **1 264 interactions
+per ray**.
+
+The look-ahead cannot settle that branch — its next surface is a face, not the
+eyebox — so the eyebox-aware draw is a genuine sampler: it draws for the ghost and
+follows only the terminal deliveries. 88.4 interactions per ray, **14× less than the
+deterministic tree**, and the estimate still has a variance to measure, which is what
+makes this fixture a benchmark rather than a repeat of §10.3.
+
+The limits are the fixture's, not the tracer's defaults: `max_depth` 256 (the guided
+path alone is 70 interactions, so the default 64 cuts the last third of the plate
+away) and an energy cutoff of 1e-4, which is a design-study value. Neither prunes
+anything the deterministic reference needs: the cutoff bucket is empty in every run.
+
+### 11.2 Error against time
+
+The reference is the deterministic map, exact for this fixture: 0.5495 of the input
+delivered, nine-point ratio 0.550689. A row is a set of that many independent
+batches of the same 25 rays, so its error is the error of an estimate over its rays
+and its time is what the estimate cost. "Worst bin" and "rms" are the per-bin
+relative error against the reference, over the bins holding at least 1 % of the map,
+and the rms is weighted by the reference; "bias" is the worst per-bin deviation of
+the row's mean in its own standard errors.
+
+| scheme | batches | rays | time (ms) | hits/ray | worst bin | rms | nine-point | bias (se) |
+|---|---|---|---|---|---|---|---|---|
+| deterministic | 1 | 25 | 1.23 (1.21–1.40) | 1 264.0 | 0.00 % | 0.00 % | 0.550689 | — |
+| plain draw | 1 | 25 | 0.25 (0.20–0.36) | 47.6 | 100.00 % | 55.58 % | 0.000000 | — |
+| plain draw | 16 | 400 | 1.63 (1.35–1.73) | 43.6 | 18.80 % | 12.04 % | 0.542857 | 2.1 |
+| plain draw | 64 | 1 600 | 5.09 (5.08–5.40) | 38.1 | 24.45 % | 10.92 % | 0.587302 | 2.1 |
+| plain draw | 256 | 6 400 | 18.97 (18.71–19.81) | 52.8 | 14.56 % | 6.54 % | 0.602362 | 2.4 |
+| eyebox-aware | 1 | 25 | 0.32 (0.30–0.37) | 88.4 | 22.55 % | 9.26 % | 0.458312 | — |
+| eyebox-aware | 16 | 400 | 3.38 (3.25–4.07) | 98.2 | 5.90 % | 2.51 % | 0.513859 | 2.0 |
+| eyebox-aware | 64 | 1 600 | 13.26 (12.59–13.32) | 84.8 | 2.90 % | 1.22 % | 0.529255 | 1.8 |
+| eyebox-aware | 256 | 6 400 | 50.10 (48.33–52.15) | 105.1 | 0.61 % | 0.30 % | 0.545912 | 1.3 |
+
+Both draws are estimates of the same map, and both means are it: the worst bias in
+the table is 2.4 standard errors, and the four-decimal nine-point ratio walks from
+0.000000 (one batch of the plain draw leaves a bin empty) to 0.602362 and 0.545912
+against the reference's 0.550689.
+
+Error against time is the middle column against the last: at 1 600 rays the plain
+draw is 10.9 % off and the eyebox-aware one 1.2 % off, for 5.1 ms and 13.3 ms.
+
+### 11.3 The target
+
+**Met.** From the statistical test in the same file — 64 seeds × 9 rays per scheme,
+the same rays and limits, variance taken per bin across seeds:
+
+```text
+deep plate, 64 batches x 9 rays: variance plain 6.152e-2 eyebox-aware 1.028e-3
+(0.0167 of the rays), cost per ray 1.66x, time for equal error 0.0278 of the plain
+draw, worst bin error 40.0 % to 2.6 %, worst bias 2.4 to 1.4 standard errors
+```
+
+The variance of an estimate falls as 1/rays, so 0.0167 of the variance is 0.0167 of
+the rays for the same accuracy; a ray of the eyebox-aware draw costs 1.66 times a ray
+of the plain one, so it is **0.028 of the plain draw's time for equal error** — the
+1/36 the goal asked for a 1/4, with a 9× margin. The same ratio reads off the table
+without a variance estimate: the eyebox-aware draw reaches an rms of 1.22 % in
+13.3 ms, and the plain draw's 6.54 % at 6 400 rays is on its way there at
+(6.54/1.22)² ≈ 29 times the rays, about 550 ms.
+
+Both are asserted, not printed and hoped for, in
+`the_look_ahead_keeps_a_draw_to_make_and_still_beats_the_plain_one_by_much_more_than_four`:
+the variance ratio, the cost ratio, the time for equal error, and the two means
+within four standard errors.
+
+### 11.4 Why the look-ahead cannot explode instead
+
+The look-ahead is one surface deep, and a branch it settles is one of three things: a
+terminal delivery, an absorbing wall, or nothing in front of it. All three end there.
+So the branches a roulette trace *follows* are bounded by the branch count of the hits
+it draws for, and the cost per hit is O(branches), whatever the deterministic tree
+does. The measurement is the proof of that shape: 1 264.0 hits per ray from the tree
+against 88.4 from the draw on the same 25 rays, with the catalogue of branches the
+look-ahead can settle being exactly the catalogue the deterministic trace terminates
+on.
+
+That is also why the coordinator's "bounded look-ahead" — a depth or branch budget
+after which it draws — is **not** built: the loop it would bound does not exist. A
+budget could only make a degenerate fixture cheaper at a variance cost, and §11.1 is
+the fixture where the look-ahead has something to draw for.
+
+### 11.5 The 40-mirror cascade: the fixture C1 measured, and why it is not the benchmark
+
+The cascade of `tests/ledger.rs` — 40 partial mirrors at 45°, 0.25 a hit, with an eye
+50 mm off its side — is deep and it is the fixture the plan named first. Measured on
+200 rays: **9 800 hits deterministic, 9 800 eyebox-aware, 901 plain draw**. Both
+followed schemes are 49.0 hits per ray, and the eyebox-aware map equals the
+deterministic one to 1e-12, because every branch of that geometry either heads for
+the eye or leaves the ladder: 8.9× the plain draw's cost for a map the plain draw
+needs thousands of rays to reach, and no reason to prefer it to the deterministic
+trace that costs the same.
+
+| scheme | batches | rays | time (ms) | hits/ray | worst bin |
+|---|---|---|---|---|---|
+| deterministic | 1 | 200 | 0.43 (0.36–0.54) | 49.0 | 0.00 % |
+| plain draw | 32 | 6 400 | 5.05 (5.03–5.54) | 4.3 | 7.27 % |
+| eyebox-aware | 32 | 6 400 | 16.39 (16.37–16.76) | 49.0 | 0.00 % |
+
+So it is a fixture where the look-ahead degenerates, exactly as the expansion plate
+does, and the plate of §11.1 is the one that shows what the sampling is worth. The
+plate's degeneracy without its ghost order is asserted too
+(`where_every_branch_is_terminal_the_importance_draw_is_the_deterministic_map`): same
+map, and the only branch the look-ahead settles without tracing is the one absorbing
+rim hit each ray ends on.
+
+### 11.6 Polarized roulette: the same look-ahead
+
+`trace_polarized_with` now runs the scalar draw's look-ahead: one query per child, at
+the child's own direction from the hit point, and
+
+| look-ahead says | what the polarized child gets |
+|---|---|
+| the next surface is the eyebox | **followed exactly**, field, power and all: no renormalization, so its state is the state that arrived |
+| an absorbing edge wall | **booked as `edge`**, in the field's own power |
+| nothing in front of it | **booked as `escaped`** |
+| anything else | **drawn** among the drawn children by field power, and the drawn one carries what they were collectively worth |
+
+The expectation of the delivered Stokes vector stays the deterministic one: the
+followed children deliver `wᵢuᵢ` each, and the drawn child's `W·u_j` with
+`P(j) = w_j/W` sums to `Σwᵢuᵢ`. Nothing is renormalized that was followed, which is
+the only change that could have biased the state.
+
+Two things are pinned rather than argued:
+
+- **The plain draw is bit for bit what it was.** `TraceConfig::eyebox` stays `None`
+  by default, and with no eyebox every child is `Worth::Draw`, the pick is the same
+  arithmetic over the same children in the same order, and the renormalization target
+  `full − 0 − 0` is `full`. `the_plain_polarized_draw_is_the_one_the_look_ahead_had_to_leave_alone`
+  folds four words of two states of the expansion plate — fields, operators, the
+  readout pairs, the ledger, the hit Stokes — and pins them. The values were produced
+  by a copy of the committed tree with the look-ahead absent, so what the test
+  measures is the look-ahead's absence, not the pin's convenience.
+- **The Stokes parameters are unbiased.** `the_polarized_look_ahead_is_unbiased_in_the_stokes_parameters`,
+  on the deep plate of §11.1, one coherent state, 64 seeds × 9 rays: the energy
+  total and each of `S₀..S₃` over the map are the deterministic ones within four
+  standard errors, worst deviation 3.0 % of the exact value. Its variance falls the
+  same way the scalar one does:
+
+```text
+polarized deep plate, 64 seeds x 9 rays: variance plain 8.853e-3 eyebox-aware
+1.700e-4, rays for equal variance 0.0192, worst total deviation 0.030 of the exact
+```
+
+### 11.7 A defect found on the way: a grating's order was given Fresnel amplitudes
+
+The polarized ledger on the *existing* expansion plate did not close, and had not
+since the polarization work: it booked **1.3556 of an input of 1.0000** at η = 0.3,
+and 1.0474 at η = 0.04 — the excess is one η per out-coupler hit, and it is in the
+committed tree at `4b848a5` (verified against a clean export of it, not inferred from
+this one).
+
+The cause is one word of dispatch. `SlabBuilder` puts a grating region on a face as a
+[`Regional`](../src/grating.rs) set, and `Regional` answers
+`InteractionKind::Composite` for the whole face — correctly, it *is* both a grating
+and a bare interface. `trace_polarized_with` asked the **face** for its kind and
+handed that to `branch_amplitudes`, which treats every branch of a non-diffractive
+interaction as an interface branch. So the guided order 0 of the out-coupler — a
+total internal reflection carrying `1 − η` — was given the bare interface's coherent
+amplitudes, `|r_s| = |r_p| = 1`: its power was `1·E` instead of `(1 − η)·E`, and the
+`η·E` of the delivered order was booked on top of it. The delivered map was right by
+luck — the delivered order's own amplitudes come from the scalar path — while the
+guided energy it left behind was `1/η` too large.
+
+The fix is one door on the trait and two overrides:
+
+- `Interaction::kind_at(&self, point) -> InteractionKind` in `taffeta-core`, defaulting
+  to `kind()`; `Coated` and the waveguide's `Regional` delegate it, so a regional
+  face answers with the kind of the *region the hit fell in*;
+- `trace_polarized_with` asks `kind_at(&hit.local.point)` (3 lines of `taffeta-core`
+  and 9 of `taffeta-waveguide`, all additive).
+
+The polarized ledger on that fixture now closes to 1e-15 (1.000000 of 1.000000), the
+interaction count is unchanged at 776, and the polarized digests moved: all five
+words of `tests/ledger.rs`'s polarized fixture and both states of the new plain-draw
+digest, with the reason recorded next to them. The scalar digests — the bit-identity
+the plan protects — are unchanged, and every other test in the crate passes against
+its pinned numbers. The model has no grating phase model, so an order that rides the
+interface by total internal reflection carries its efficiency with no TIR phase; that
+is what `branch_amplitudes` documents it as doing, and this is the first trace that
+does it.
+
+### 11.8 Tests added (6, one ignored)
+
+`tests/roulette_deep.rs` (5):
+- `the_look_ahead_keeps_a_draw_to_make_and_still_beats_the_plain_one_by_much_more_than_four` — §11.3, both means unbiased, the tree 8× the draw, the time for equal error ≤ 1/4.
+- `where_every_branch_is_terminal_the_importance_draw_is_the_deterministic_map` — the plate without its ghost order: the map to 1e-12, and the only settled branch the rim.
+- `on_the_cascade_the_look_ahead_follows_every_branch_too` — §11.5: equal hits, the same map, the plain draw 8.9× cheaper and 7 % off at 6 400 rays.
+- `the_polarized_look_ahead_is_unbiased_in_the_stokes_parameters` — §11.6.
+- `error_against_time_on_the_deep_fixture` (ignored) — the two tables above.
+
+`tests/polarized.rs` (1):
+- `the_plain_polarized_draw_is_the_one_the_look_ahead_had_to_leave_alone` — §11.6's pin.
+
+`tests/ledger.rs` re-pins one digest (§11.7). The crate is 127 tests, 52 of them unit
+tests; `cargo test -p taffeta-waveguide` passes with clippy and `cargo doc` at zero
+warnings, and `cargo test --workspace` passes with the other workstreams' in-flight
+edits in the tree.
+
+### 11.9 What is left
+
+- **The deterministic trace still wins this fixture in absolute time**, and the
+  report should say so plainly: it is exact from one 25-ray batch in 1.23 ms, while
+  the eyebox-aware draw needs 13.3 ms to get to 1.2 % and 50 ms to 0.3 %. What the
+  target measured is the draw against the *plain draw*, which is what "rays for equal
+  variance" has always meant; a routine should use the deterministic trace until its
+  tree is unaffordable per ray, and 1 264 hits per ray is affordable. This fixture is
+  the largest tree a 34-bounce plate reaches under the crate's cutoff: a ghost order
+  of 5 % or 10 % instead of 2 % costs the same 1 264 hits per ray, because a backward
+  ghost meets only evanescent orders and dies at the rim, and at 20 % the cutoff
+  prunes it back to 652. A stronger deep branch needs a grating that can hand a
+  backward beam its momentum back — a fold region with the opposite vector — which is
+  the next fixture to build, not this one.
+- **The look-ahead is still one surface deep.** Two surfaces deep would settle a
+  delivery behind a cover face, which is a design with an extra surface between the
+  out-coupler and the eye; nothing measured here has one.
+- **Polarized roulette is scalar-led.** The look-ahead is the scalar one, applied to
+  field powers; an importance draw by the Stokes geometry itself — where the eyebox's
+  own polarization matters — is not attempted.

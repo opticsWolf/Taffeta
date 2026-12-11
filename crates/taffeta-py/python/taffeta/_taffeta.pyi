@@ -1,0 +1,1554 @@
+"""Taffeta: optical design and ray tracing, in Python.
+
+Every class and function here is a wrapper over a Rust type in one of the
+Taffeta crates. Units are the engines': millimetres for lengths, nanometres for
+wavelengths, degrees for the angles the builders take, radians where a name says
+so.
+
+Results that are collections come back as NumPy arrays: ray batches as
+``(n, 3)`` arrays of points, spot diagrams as arrays of image coordinates, an
+eyebox map as a ``(bins_y, bins_x)`` array, and a coating table's coefficients
+as four arrays.
+
+Errors mirror the Rust error enums: :class:`TaffetaError` is the umbrella
+crate's own error and the base of one subclass per engine
+(:class:`CoreError`, :class:`SeqError`, :class:`WaveguideError`,
+:class:`CoatingError`, :class:`FormatError`, :class:`MaterialsError`). The
+message is the Rust one, unchanged.
+"""
+
+from collections.abc import Sequence
+
+import numpy as np
+import numpy.typing as npt
+
+__version__: str
+
+def version() -> str:
+    """The package version."""
+
+# ---------------------------------------------------------------- exceptions
+
+class TaffetaError(Exception):
+    """A Taffeta build, import or trace step failed."""
+
+class CoreError(TaffetaError):
+    """A geometry, frame or ray call failed."""
+
+class SeqError(TaffetaError):
+    """The sequential engine refused a system, a launch or a trace."""
+
+class WaveguideError(TaffetaError):
+    """The waveguide engine refused a scene, a source or a ledger."""
+
+class CoatingError(TaffetaError):
+    """A layer stack could not be solved."""
+
+class FormatError(TaffetaError):
+    """A design file could not be read."""
+
+class MaterialsError(TaffetaError):
+    """A glass catalogue or a sample table could not be read."""
+
+# ----------------------------------------------------------------- materials
+
+class Material:
+    """One material: a constant index, a model glass or a catalogue entry."""
+
+    @staticmethod
+    def constant(name: str, index: float) -> Material:
+        """An index that does not vary with wavelength."""
+
+    @staticmethod
+    def vacuum() -> Material:
+        """Vacuum, ``n = 1``."""
+
+    @staticmethod
+    def model_glass(name: str, nd: float, vd: float) -> Material:
+        """A Schott-style model glass from its ``d``-line index and Abbe number."""
+
+    @property
+    def name(self) -> str:
+        """The display name."""
+
+    def n(self, wavelength_nm: float) -> float:
+        """The real index at a vacuum wavelength in nm."""
+
+    def nk(self, wavelength_nm: float) -> tuple[float, float]:
+        """The complex index ``(n, k)`` at a vacuum wavelength in nm."""
+
+class MaterialLibrary:
+    """Named materials a build resolves glass names through."""
+
+    def __init__(self) -> None: ...
+    @staticmethod
+    def presets() -> MaterialLibrary:
+        """The built-in presets: the glasses the reference prescriptions name."""
+
+    def insert(self, material: Material) -> None:
+        """Inserts a material under its own name."""
+
+    def insert_as(self, name: str, material: Material) -> None:
+        """Inserts a material under an explicit name."""
+
+    def insert_index(self, name: str, index: float) -> None:
+        """Inserts a wavelength-independent index under ``name``."""
+
+    def insert_model_glass(self, name: str, nd: float, vd: float) -> None:
+        """Inserts a model glass from its ``d``-line index and Abbe number."""
+
+    def names(self) -> list[str]:
+        """The names the catalogue holds, sorted."""
+
+    def contains(self, name: str) -> bool:
+        """Whether the catalogue holds the name."""
+
+    def get(self, name: str) -> Material | None:
+        """The material the name resolves to, or ``None``."""
+
+    def closest_name(self, name: str) -> str | None:
+        """The name a near miss most likely meant, or ``None``."""
+
+    def __len__(self) -> int: ...
+
+class AgfCatalog:
+    """A parsed ``.agf`` glass catalogue."""
+
+    @staticmethod
+    def parse(text: str) -> AgfCatalog:
+        """Parses the text of an ``.agf`` file."""
+
+    @staticmethod
+    def from_file(path: str) -> AgfCatalog:
+        """Reads and parses an ``.agf`` file."""
+
+    def library(self) -> MaterialLibrary:
+        """The glasses as a catalogue a build can resolve names through."""
+
+    def names(self) -> list[str]:
+        """The glass names in file order."""
+
+    def __len__(self) -> int: ...
+
+def presets() -> MaterialLibrary:
+    """The built-in presets, as a module-level function."""
+
+def parse_agf_text(text: str) -> AgfCatalog:
+    """Parses the text of an ``.agf`` file into a catalogue."""
+
+# ---------------------------------------------------------------- sequential
+
+class Row:
+    """One row of a prescription: a surface of infinite extent in local (x, y)."""
+
+    @staticmethod
+    def sphere(radius_mm: float, thickness_mm: float) -> Row:
+        """A spherical (or conic, or plane) refracting row."""
+
+    @staticmethod
+    def even_asphere(
+        radius_mm: float, thickness_mm: float, coefficients: Sequence[float]
+    ) -> Row:
+        """An even-asphere row whose coefficients are the r², r⁴, … terms."""
+
+    @staticmethod
+    def mirror(radius_mm: float, thickness_mm: float) -> Row:
+        """A reflecting row: the light returns into the medium it came from."""
+
+    @staticmethod
+    def grating(radius_mm: float, thickness_mm: float, period_mm: float, order: int) -> Row:
+        """A plane diffractive row with a period and the order the trace follows."""
+
+    @staticmethod
+    def dummy(thickness_mm: float) -> Row:
+        """A reference row that carries no optical power, only a gap."""
+
+    def glass(self, name: str) -> Row:
+        """The medium after this row, by catalogue name."""
+
+    def index(self, index: float) -> Row:
+        """The medium after this row, as a wavelength-independent index."""
+
+    def semi_diameter(self, semi_diameter_mm: float) -> Row:
+        """A fixed clear semi-diameter in mm."""
+
+    def solve_semi_diameter(self) -> Row:
+        """Marks the row for the clear-aperture solve."""
+
+    def conic(self, conic_constant: float) -> Row:
+        """The conic constant."""
+
+    def asphere(self, coefficients: Sequence[float]) -> Row:
+        """The even-asphere coefficients, r² first."""
+
+    def tilt_deg(self, x_deg: float, y_deg: float, z_deg: float) -> Row:
+        """A tilt of the row's frame, in degrees."""
+
+    def decenter_mm(self, x_mm: float, y_mm: float, z_mm: float) -> Row:
+        """A decenter of the row's vertex, in mm."""
+
+    def with_grating(self, period_mm: float, order: int) -> Row:
+        """The row's grating, replaced."""
+
+    @property
+    def radius_mm(self) -> float:
+        """The vertex radius in mm."""
+
+    @property
+    def thickness_mm(self) -> float:
+        """The gap to the next row in mm."""
+
+class SystemBuilder:
+    """Builds a :class:`System` from rows."""
+
+    def __init__(self) -> None: ...
+    def row(self, row: Row) -> SystemBuilder:
+        """Appends a row."""
+
+    def with_object_index(self, index: float) -> SystemBuilder:
+        """The medium in front of the first surface, as an index."""
+
+    def with_stop(self, index: int) -> SystemBuilder:
+        """The index of the aperture stop among the rows."""
+
+    def build(self, catalogue: MaterialLibrary) -> System:
+        """Resolves the rows against a catalogue."""
+
+class System:
+    """A sequential prescription: surfaces in propagation order plus the object."""
+
+    def with_image_plane(self, distance_mm: float, semi_diameter_mm: float | None = None) -> System:
+        """The same system with a plane image surface added."""
+
+    def with_stop(self, index: int) -> System:
+        """The same system with index as its aperture stop."""
+
+    def with_solved_apertures(self) -> System:
+        """Marks every row's aperture for the footprint solve."""
+
+    def without_clear_apertures(self) -> System:
+        """The same system with every numeric clear aperture removed."""
+
+    def resolve(self) -> ResolvedSystem:
+        """The absolute configuration: frames, indices and directions resolved."""
+
+    def semi_diameters_mm(self) -> list[float | None]:
+        """The clear semi-diameters in mm, ``None`` where a row has none."""
+
+    @property
+    def stop_index(self) -> int | None:
+        """The index of the aperture stop, if the system declares one."""
+
+    @property
+    def image_index(self) -> int | None:
+        """The index of the image surface, if the system has one."""
+
+    def __len__(self) -> int: ...
+
+class ResolvedSystem:
+    """A resolved system: absolute frames, indices and directions."""
+
+    def paraxial(self, wavelength_nm: float) -> Paraxial:
+        """The first-order model at a vacuum wavelength in nm."""
+
+    def launcher(self, wavelength_nm: float) -> Launcher:
+        """A launcher at a vacuum wavelength in nm."""
+
+    def __len__(self) -> int: ...
+
+class Paraxial:
+    """The first-order description of a system at one wavelength."""
+
+    @property
+    def efl_mm(self) -> float | None:
+        """The effective focal length in mm, or ``None`` for an afocal system."""
+
+    @property
+    def bfl_mm(self) -> float | None:
+        """The back focal length in mm, from the last optical row's vertex."""
+
+    @property
+    def f_number(self) -> float | None:
+        """The paraxial f-number."""
+
+    @property
+    def working_f_number(self) -> float | None:
+        """The working f-number."""
+
+    @property
+    def magnification(self) -> float | None:
+        """The transverse magnification."""
+
+    @property
+    def entrance_pupil_mm(self) -> float | None:
+        """The entrance pupil's diameter in mm."""
+
+    @property
+    def entrance_pupil_position_mm(self) -> float | None:
+        """The entrance pupil's position in mm: positive toward the object."""
+
+    @property
+    def exit_pupil_mm(self) -> float | None:
+        """The exit pupil's diameter in mm."""
+
+    @property
+    def exit_pupil_position_mm(self) -> float | None:
+        """The exit pupil's position in mm: positive toward the image."""
+
+class Field:
+    """A field point: an angle in degrees or an object height in mm."""
+
+    @staticmethod
+    def on_axis() -> Field:
+        """The axial field."""
+
+    @staticmethod
+    def angle(x_deg: float, y_deg: float) -> Field:
+        """A field at ``x_deg`` and ``y_deg``."""
+
+    @staticmethod
+    def angle_y(y_deg: float) -> Field:
+        """A field in the meridional plane at ``y_deg``."""
+
+    @staticmethod
+    def height(x_mm: float, y_mm: float) -> Field:
+        """A field at an object height of ``(x_mm, y_mm)``."""
+
+class PupilPattern:
+    """A pupil sampling pattern."""
+
+    @staticmethod
+    def hexapolar(rings: int) -> PupilPattern:
+        """``1 + 3·rings·(rings + 1)`` points on concentric hexagons."""
+
+    @staticmethod
+    def rectangular(nx: int, ny: int) -> PupilPattern:
+        """An ``nx × ny`` rectangle in the unit pupil disc."""
+
+    @staticmethod
+    def cross(points: int) -> PupilPattern:
+        """``points`` samples along both axes."""
+
+    def __len__(self) -> int: ...
+
+class Launcher:
+    """The pupil coordinate to ray mapping for one system and wavelength."""
+
+    def __init__(self, system: ResolvedSystem, wavelength_nm: float) -> None: ...
+    def with_pupil_radius(self, radius_mm: float) -> Launcher:
+        """The pupil radius the launch fills, in mm."""
+
+    def with_mode(self, mode: str) -> Launcher:
+        """``"paraxial"`` or ``"real"``: how a pupil coordinate becomes a ray."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The wavelength in nm."""
+
+    def pupil_radius_mm(self) -> float:
+        """The pupil radius the launcher fills, in mm."""
+
+class SpotDiagram:
+    """The image points of one pupil pattern at one field."""
+
+    @staticmethod
+    def compute(launcher: Launcher, field: Field, pattern: PupilPattern) -> SpotDiagram:
+        """Traces ``pattern`` at ``field``."""
+
+    @property
+    def rms_radius_mm(self) -> float:
+        """The RMS radius about the centroid, in mm."""
+
+    @property
+    def geometric_radius_mm(self) -> float:
+        """The radius of the circle that holds every point, in mm."""
+
+    @property
+    def centroid(self) -> tuple[float, float]:
+        """The centroid ``(x, y)`` in mm."""
+
+    @property
+    def chief(self) -> tuple[float, float] | None:
+        """The chief ray's image point, if it reached the image."""
+
+    @property
+    def used(self) -> int:
+        """Rays that reached the image."""
+
+    @property
+    def blocked(self) -> int:
+        """Rays the system stopped."""
+
+    @property
+    def x(self) -> npt.NDArray[np.float64]:
+        """The image ``x`` of every ray that reached the image, mm."""
+
+    @property
+    def y(self) -> npt.NDArray[np.float64]:
+        """The image ``y`` of every ray that reached the image, mm."""
+
+    @property
+    def pupil_x(self) -> npt.NDArray[np.float64]:
+        """The normalised pupil ``x`` of every ray, in pupil order."""
+
+    @property
+    def pupil_y(self) -> npt.NDArray[np.float64]:
+        """The normalised pupil ``y`` of every ray, in pupil order."""
+
+class Wavefront:
+    """The optical path difference over a pupil pattern."""
+
+    @staticmethod
+    def compute(launcher: Launcher, field: Field, pattern: PupilPattern) -> Wavefront:
+        """Measures the wavefront of ``field`` over ``pattern``."""
+
+    @property
+    def rms_waves(self) -> float | None:
+        """The RMS wavefront error in waves."""
+
+    @property
+    def peak_to_valley_waves(self) -> float | None:
+        """The peak-to-valley wavefront error in waves."""
+
+    @property
+    def reference_radius_mm(self) -> float:
+        """The reference sphere's radius in mm."""
+
+    @property
+    def opd_waves(self) -> npt.NDArray[np.float64]:
+        """The OPD of every sample that was not blocked, in waves."""
+
+    @property
+    def pupil_x(self) -> npt.NDArray[np.float64]:
+        """The normalised pupil ``x`` of every unblocked sample."""
+
+    @property
+    def pupil_y(self) -> npt.NDArray[np.float64]:
+        """The normalised pupil ``y`` of every unblocked sample."""
+
+class SeidelSums:
+    """The third- and fifth-order aberration sums, per surface and in total."""
+
+    @staticmethod
+    def compute(system: ResolvedSystem, field_angle_deg: float, wavelength_nm: float) -> SeidelSums:
+        """The sums with the default options."""
+
+    @staticmethod
+    def compute_with_pupil(
+        system: ResolvedSystem,
+        field_angle_deg: float,
+        wavelength_nm: float,
+        pupil_radius_mm: float,
+    ) -> SeidelSums:
+        """The same sums with an explicit pupil semi-diameter in mm."""
+
+    @property
+    def si(self) -> float:
+        """Spherical aberration."""
+
+    @property
+    def sii(self) -> float:
+        """Coma."""
+
+    @property
+    def siii(self) -> float:
+        """Astigmatism."""
+
+    @property
+    def siv(self) -> float:
+        """Petzval field curvature."""
+
+    @property
+    def sv(self) -> float:
+        """Distortion."""
+
+    @property
+    def ci(self) -> float:
+        """Axial colour."""
+
+    @property
+    def cii(self) -> float:
+        """Lateral colour."""
+
+    @property
+    def petzval_sum(self) -> float:
+        """The Petzval sum."""
+
+    @property
+    def invariant(self) -> float:
+        """The optical invariant."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The wavelength in nm."""
+
+    @property
+    def field_angle_deg(self) -> float:
+        """The field angle in degrees."""
+
+    @property
+    def pupil_radius_mm(self) -> float:
+        """The pupil semi-diameter in mm."""
+
+    def surfaces(self) -> npt.NDArray[np.float64]:
+        """The per-surface sums, as ``(si, sii, siii, siv, sv, ci, cii)`` rows."""
+
+    def wavefront_coefficients(self) -> tuple[float, float, float, float, float]:
+        """The five wavefront coefficients ``(W040, W131, W222, W220, W311)``."""
+
+class ZernikeFit:
+    """A Zernike fit of a wavefront."""
+
+    @staticmethod
+    def compute(wavefront: Wavefront, ordering_name: str, terms: int) -> ZernikeFit:
+        """Fits the first ``terms`` terms of the named ordering."""
+
+    @property
+    def coefficients(self) -> npt.NDArray[np.float64]:
+        """The fitted coefficients, term 1 first."""
+
+    @property
+    def rms_waves(self) -> float:
+        """The RMS of the samples the fit was made from, in waves."""
+
+    @property
+    def residual_rms_waves(self) -> float:
+        """The RMS the fit does not explain, in waves."""
+
+    @property
+    def peak_to_valley_waves(self) -> float:
+        """The peak-to-valley of the samples, in waves."""
+
+    @property
+    def samples(self) -> int:
+        """The number of samples fitted."""
+
+    def term(self, index: int) -> tuple[int, int, float]:
+        """One term's ``(n, m)`` and value."""
+
+    def summary(self) -> str:
+        """The one-line summary the Rust type prints."""
+
+class TraceBatch:
+    """What a batch of rays became, column by column."""
+
+    @property
+    def reach_image(self) -> npt.NDArray[np.bool_]:
+        """Whether each ray reached the image."""
+
+    @property
+    def image_x(self) -> npt.NDArray[np.float64]:
+        """Each ray's image ``x`` in mm, ``nan`` where it did not arrive."""
+
+    @property
+    def image_y(self) -> npt.NDArray[np.float64]:
+        """Each ray's image ``y`` in mm, ``nan`` where it did not arrive."""
+
+    @property
+    def opl_mm(self) -> npt.NDArray[np.float64]:
+        """Each ray's optical path length in mm."""
+
+    @property
+    def path_mm(self) -> npt.NDArray[np.float64]:
+        """Each ray's geometric path length in mm."""
+
+    @property
+    def throughput(self) -> npt.NDArray[np.float64]:
+        """Each ray's throughput."""
+
+    @property
+    def blocked_surface(self) -> npt.NDArray[np.int64]:
+        """The surface index that stopped each ray, ``-1`` when none did."""
+
+    @property
+    def blocked_reason(self) -> list[str]:
+        """Why each ray was stopped, ``""`` when it was not."""
+
+    @property
+    def tir(self) -> npt.NDArray[np.int64]:
+        """Total internal reflections per ray."""
+
+    def __len__(self) -> int: ...
+
+class PolarizedBatch:
+    """The polarized readout of a batch of rays."""
+
+    @property
+    def reach_image(self) -> npt.NDArray[np.bool_]:
+        """Whether each ray reached the image."""
+
+    @property
+    def power(self) -> npt.NDArray[np.float64]:
+        """Each ray's transmitted power."""
+
+    @property
+    def scalar_power(self) -> npt.NDArray[np.float64]:
+        """The scalar trace's power for the same ray."""
+
+    @property
+    def transmission(self) -> npt.NDArray[np.float64]:
+        """Each ray's transmission."""
+
+    @property
+    def diattenuation(self) -> npt.NDArray[np.float64]:
+        """Each ray's diattenuation, ``nan`` where the engine reports none."""
+
+    @property
+    def retardance(self) -> npt.NDArray[np.float64]:
+        """Each ray's retardance, ``nan`` where the engine reports none."""
+
+    @property
+    def signed_retardance(self) -> npt.NDArray[np.float64]:
+        """Each ray's signed retardance, ``nan`` where the engine reports none."""
+
+    def __len__(self) -> int: ...
+
+def trace(
+    system: ResolvedSystem,
+    origins: npt.NDArray[np.float64],
+    directions: npt.NDArray[np.float64],
+    wavelength_nm: float,
+    energy: float = 1.0,
+) -> TraceBatch:
+    """Traces a batch of ``(n, 3)`` rays through a resolved system."""
+
+def trace_polarized(
+    system: ResolvedSystem,
+    origins: npt.NDArray[np.float64],
+    directions: npt.NDArray[np.float64],
+    wavelength_nm: float,
+    jones: tuple[float, float] = (1.0, 0.0),
+) -> PolarizedBatch:
+    """Traces a batch of rays polarized, with an incident Jones vector."""
+
+def launch(
+    launcher: Launcher, field: Field, pupil_x: float, pupil_y: float
+) -> tuple[float, float] | None:
+    """Traces one ray through a launcher; ``(x_mm, y_mm)`` at the image or ``None``."""
+
+# ----------------------------------------------------------------- waveguide
+
+class Face:
+    """One of the two large faces of a plate."""
+
+    @staticmethod
+    def bottom() -> Face:
+        """The face at local ``z = 0``."""
+
+    @staticmethod
+    def top() -> Face:
+        """The face at local ``z = thickness``."""
+
+class Edge:
+    """One of the four edge faces of a rectangular slab."""
+
+    @staticmethod
+    def minus_x() -> Edge: ...
+    @staticmethod
+    def plus_x() -> Edge: ...
+    @staticmethod
+    def minus_y() -> Edge: ...
+    @staticmethod
+    def plus_y() -> Edge: ...
+    @property
+    def index(self) -> int:
+        """The index of this edge in ``Plate.walls``."""
+
+class Aperture:
+    """A clear aperture in a surface's local (x, y), mm."""
+
+    @staticmethod
+    def rectangular(half_width_mm: float, half_height_mm: float) -> Aperture:
+        """A rectangle about the local origin."""
+
+    @staticmethod
+    def circular(radius_mm: float) -> Aperture:
+        """A disc about the local origin."""
+
+    def decentered(self, x_mm: float, y_mm: float) -> Aperture:
+        """The same shape, moved to ``(x_mm, y_mm)``."""
+
+class GratingSpec:
+    """A grating patch on a face."""
+
+    def __init__(
+        self,
+        footprint: Aperture,
+        period_mm: float,
+        azimuth_rad: float,
+        orders: Sequence[tuple[int, float]],
+    ) -> None:
+        """A region of fixed efficiency per order."""
+
+    @property
+    def period_mm(self) -> float:
+        """The grating period in mm."""
+
+    @property
+    def azimuth_rad(self) -> float:
+        """The grating vector's direction, radians from local ``+x``."""
+
+    @property
+    def orders(self) -> list[int]:
+        """The orders emitted besides the guided order 0."""
+
+class EdgeWalls:
+    """What the four edge walls of a plate do with the light that reaches them."""
+
+    @staticmethod
+    def open() -> EdgeWalls:
+        """No walls at all: light leaving through the rim is measured as escaped."""
+
+    @staticmethod
+    def absorbing() -> EdgeWalls:
+        """Blackened walls: energy stops there and is booked as edge loss."""
+
+    @staticmethod
+    def polished() -> EdgeWalls:
+        """Polished walls: total internal reflection keeps the light guided."""
+
+class Detector:
+    """A detector plane a plate's light can be binned on."""
+
+    def __init__(
+        self,
+        name: str,
+        z_mm: float,
+        half_width_mm: float,
+        half_height_mm: float,
+        center_x_mm: float = 0.0,
+    ) -> None: ...
+
+class Plate:
+    """A built grating plate with the ids of its faces."""
+
+    @property
+    def bottom(self) -> int:
+        """Surface id of the bottom face."""
+
+    @property
+    def top(self) -> int:
+        """Surface id of the top face."""
+
+    @property
+    def thickness_mm(self) -> float:
+        """The plate thickness in mm."""
+
+    @property
+    def walls(self) -> list[int]:
+        """Surface ids of the edge walls, in :class:`Edge` order."""
+
+    def wall(self, edge: Edge) -> int | None:
+        """The surface id of one edge wall, or ``None`` for an open rim."""
+
+    def add_detector(self, detector: Detector) -> int:
+        """Adds a detector to the scene and returns its surface id."""
+
+    def __len__(self) -> int: ...
+
+class Cascade:
+    """A built cascade with the ids of its faces and mirrors."""
+
+    @property
+    def bottom(self) -> int: ...
+    @property
+    def top(self) -> int: ...
+    @property
+    def mirrors(self) -> list[int]:
+        """Surface ids of the mirrors, in insertion order."""
+
+    @property
+    def walls(self) -> list[int]: ...
+    def wall(self, edge: Edge) -> int | None: ...
+    def add_detector(self, detector: Detector) -> int: ...
+    def __len__(self) -> int: ...
+
+class MirrorSpec:
+    """One tilted partial mirror embedded in a slab."""
+
+    def __init__(
+        self,
+        center_mm: tuple[float, float, float],
+        half_width_mm: float,
+        half_height_mm: float,
+        tilt_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> None: ...
+    def tilted(self, x_deg: float, y_deg: float, z_deg: float) -> MirrorSpec:
+        """A tilt of the mirror's frame, in degrees."""
+
+    def reflectance(self, reflectance: float) -> MirrorSpec:
+        """A fixed reflectance, as an ideal splitter."""
+
+    def coating(self, coating: Coating) -> MirrorSpec:
+        """Uses a stack the caller built, solved exactly at every hit."""
+
+class SlabBuilder:
+    """A plate of thickness ``d`` with grating regions on its faces."""
+
+    def __init__(self, plate: Material, ambient: Material, thickness_mm: float) -> None: ...
+    def size(self, half_width_mm: float, half_height_mm: float) -> SlabBuilder:
+        """The face half-width and half-height in mm."""
+
+    def region(self, face: Face, spec: GratingSpec) -> SlabBuilder:
+        """A grating region on a face."""
+
+    def walls(self, walls: EdgeWalls) -> SlabBuilder:
+        """The rim treatment; absorbing by default."""
+
+    def coat_faces(self, coating: Coating) -> SlabBuilder:
+        """Solves a stack on both large faces instead of Fresnel."""
+
+    def named(self, name: str) -> SlabBuilder:
+        """The name prefix of the built surfaces."""
+
+    def build(self) -> Plate:
+        """Builds the plate."""
+
+class CascadeBuilder:
+    """A stack of partial mirrors between two faces of a plate."""
+
+    def __init__(self, plate: Material, ambient: Material, thickness_mm: float) -> None: ...
+    def size(self, half_width_mm: float, half_height_mm: float) -> CascadeBuilder: ...
+    def mirror(self, spec: MirrorSpec) -> CascadeBuilder:
+        """Appends a mirror."""
+
+    def walls(self, walls: EdgeWalls) -> CascadeBuilder: ...
+    def coat_faces(self, coating: Coating) -> CascadeBuilder: ...
+    def named(self, name: str) -> CascadeBuilder: ...
+    def build(self) -> Cascade: ...
+
+class FieldGrid:
+    """A field grid: the angles the source samples."""
+
+    @staticmethod
+    def axial() -> FieldGrid:
+        """The on-axis field alone."""
+
+    @staticmethod
+    def symmetric_x(half_angle_rad: float, count: int) -> FieldGrid:
+        """``count`` fields spread over ``±half_angle_rad`` in x."""
+
+    @staticmethod
+    def angles(thetas_x_rad: Sequence[float], thetas_y_rad: Sequence[float]) -> FieldGrid:
+        """Explicit ``(x, y)`` angles in radians."""
+
+    def __len__(self) -> int: ...
+
+class PupilGrid:
+    """A pupil footprint on the launch plane."""
+
+    @staticmethod
+    def point() -> PupilGrid:
+        """A single on-axis point."""
+
+    @staticmethod
+    def square(half_width_mm: float, half_height_mm: float, nx: int, ny: int) -> PupilGrid:
+        """A ``nx × ny`` rectangle."""
+
+    @staticmethod
+    def disc(diameter_mm: float, rings: int) -> PupilGrid:
+        """A disc sampled on ``rings`` concentric circles."""
+
+    def __len__(self) -> int: ...
+
+class SourceGrid:
+    """A collimated field × pupil × wavelength grid."""
+
+    def __init__(
+        self,
+        origin: tuple[float, float, float],
+        forward: tuple[float, float, float],
+        wavelengths_nm: Sequence[float],
+    ) -> None: ...
+    def with_fields(self, fields: FieldGrid) -> SourceGrid:
+        """The field grid."""
+
+    def with_pupil(self, pupil: PupilGrid) -> SourceGrid:
+        """The pupil footprint."""
+
+    def with_total_flux(self, total_flux: float) -> SourceGrid:
+        """The total flux the grid is normalised to."""
+
+    def rays(self) -> Rays:
+        """The launched rays."""
+
+    def field_angles(self) -> list[tuple[float, float]]:
+        """The field angles in radians."""
+
+    @property
+    def n_fields(self) -> int: ...
+    @property
+    def n_pupil(self) -> int: ...
+    @property
+    def n_wavelengths(self) -> int: ...
+    def __len__(self) -> int: ...
+
+class Rays:
+    """The rays a source grid launches, as arrays."""
+
+    def origins(self) -> npt.NDArray[np.float64]:
+        """The ``(n, 3)`` launch points in mm."""
+
+    def directions(self) -> npt.NDArray[np.float64]:
+        """The ``(n, 3)`` unit directions."""
+
+    def wavelengths_nm(self) -> npt.NDArray[np.float64]:
+        """The vacuum wavelength of each ray, in nm."""
+
+    def energy(self) -> npt.NDArray[np.float64]:
+        """The flux weight of each ray."""
+
+    def field_index(self) -> npt.NDArray[np.int64]:
+        """The field index of each ray."""
+
+    def wavelength_index(self) -> npt.NDArray[np.int64]:
+        """The wavelength index of each ray."""
+
+    def __len__(self) -> int: ...
+
+class TraceConfig:
+    """The limits and mode of a trace."""
+
+    @staticmethod
+    def deterministic() -> TraceConfig:
+        """A deterministic configuration with the default limits."""
+
+    @staticmethod
+    def roulette(seed: int) -> TraceConfig:
+        """A Russian-roulette configuration with a base seed."""
+
+    def recording(self, count: int) -> TraceConfig:
+        """Records up to ``count`` paths per trace."""
+
+    def with_max_depth(self, depth: int) -> TraceConfig:
+        """The depth limit."""
+
+    def with_energy_cutoff(self, cutoff: float) -> TraceConfig:
+        """The absolute energy below which a branch is dropped."""
+
+    def with_eyebox(self, detector: int) -> TraceConfig:
+        """Declares the detector an eyebox sits on."""
+
+    @property
+    def mode(self) -> str:
+        """``"deterministic"`` or ``"roulette"``."""
+
+    @property
+    def energy_cutoff(self) -> float:
+        """The absolute energy a branch is cut at."""
+
+    @property
+    def max_depth(self) -> int:
+        """The interaction limit of one branch."""
+
+    @property
+    def seed(self) -> int:
+        """The base seed of the per-ray streams."""
+
+class WaveguideBatch:
+    """What each input ray of a waveguide trace became, as arrays."""
+
+    @property
+    def input(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def delivered(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def absorbed(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def edge(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def cutoff(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def escaped(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def imbalance(self) -> npt.NDArray[np.float64]:
+        """``input − accounted``, per ray: zero in exact arithmetic."""
+
+    @property
+    def tir_count(self) -> npt.NDArray[np.int64]: ...
+    @property
+    def interactions(self) -> npt.NDArray[np.int64]: ...
+    @property
+    def max_depth(self) -> npt.NDArray[np.int64]: ...
+    def closes(self, tolerance: float) -> bool:
+        """Whether every ray's ledger closes within ``tolerance``."""
+
+    def total_delivered(self) -> float:
+        """The delivered energy over the whole batch."""
+
+    def total_escaped(self) -> float:
+        """The escaped energy over the whole batch."""
+
+    def __len__(self) -> int: ...
+
+class RayBatch:
+    """A batch of rays built once from arrays and reusable."""
+
+    def __init__(
+        self,
+        origins: npt.NDArray[np.float64],
+        directions: npt.NDArray[np.float64],
+        wavelength_nm: float,
+        energy: float = 1.0,
+    ) -> None: ...
+    def origins(self) -> npt.NDArray[np.float64]:
+        """The ``(n, 3)`` origins, in mm."""
+
+    def directions(self) -> npt.NDArray[np.float64]:
+        """The ``(n, 3)`` unit directions."""
+
+    def __len__(self) -> int: ...
+
+class Tracer:
+    """A branching tracer over one configuration."""
+
+    def __init__(self, config: TraceConfig) -> None: ...
+    def trace(
+        self,
+        plate: Plate | Cascade,
+        origins: npt.NDArray[np.float64],
+        directions: npt.NDArray[np.float64],
+        wavelength_nm: float,
+        energy: float = 1.0,
+    ) -> WaveguideBatch:
+        """Traces a batch of ``(n, 3)`` rays through a plate or a cascade."""
+
+    def trace_rays(self, plate: Plate | Cascade, batch: RayBatch) -> WaveguideBatch:
+        """Traces a batch that is already built: the engine's own call."""
+
+    def trace_source(self, plate: Plate | Cascade, source: SourceGrid) -> WaveguideBatch:
+        """Traces every ray a source grid launches, keeping its indices."""
+
+class Eyebox:
+    """A detector-plane accumulator: bins, efficiency and uniformity."""
+
+    @staticmethod
+    def new(
+        detector: int,
+        bins_x: int,
+        bins_y: int,
+        extent_x_mm: tuple[float, float],
+        extent_y_mm: tuple[float, float],
+        n_fields: int,
+        n_wavelengths: int,
+    ) -> Eyebox:
+        """An accumulator with explicit extents."""
+
+    @staticmethod
+    def from_source(
+        detector: int,
+        source: SourceGrid,
+        bins_x: int,
+        bins_y: int,
+        half_width_mm: float,
+        half_height_mm: float,
+    ) -> Eyebox:
+        """An accumulator for a detector and a rectangular eyebox."""
+
+    def with_sub_bin_spreading(self) -> Eyebox:
+        """Deposits each hit over the neighbouring cells instead of the nearest."""
+
+    def with_stokes(self) -> Eyebox:
+        """Also accumulates the Stokes parameters of the delivered light."""
+
+    def accumulate(self, plate: Plate | Cascade, batch: WaveguideBatch) -> None:
+        """Bins a batch traced from a source grid."""
+
+    def map(self, field: int, wavelength: int) -> npt.NDArray[np.float64]:
+        """The map of one field and wavelength, ``(bins_y, bins_x)``."""
+
+    def delivered(self, field: int, wavelength: int) -> float:
+        """Energy delivered into the eyebox."""
+
+    def launched(self, field: int, wavelength: int) -> float:
+        """Energy launched towards the eyebox."""
+
+    @property
+    def outside(self) -> float:
+        """Energy that reached the detector outside the eyebox extent."""
+
+    def efficiency(self, field: int, wavelength: int) -> float:
+        """The efficiency of one field and wavelength."""
+
+    @property
+    def efficiency_all(self) -> float:
+        """The efficiency over every field and wavelength."""
+
+    def uniformity(self, field: int, wavelength: int) -> tuple[float, float, float, float, int, int]:
+        """``(min, max, min_over_max, nine_point, occupied, bins)`` of one map."""
+
+    def closes(self, tolerance: float, reference: float) -> bool:
+        """Whether every map closes against ``reference`` within ``tolerance``."""
+
+    @property
+    def bins(self) -> tuple[int, int]:
+        """The bin counts ``(bins_x, bins_y)``."""
+
+    @property
+    def n_fields(self) -> int:
+        """The number of field samples the accumulator holds."""
+
+    @property
+    def n_wavelengths(self) -> int:
+        """The number of wavelength samples the accumulator holds."""
+
+    def sub_bin(self) -> str:
+        """How a hit is deposited into a map."""
+
+# ----------------------------------------------------------------- coatings
+
+class Layer:
+    """One film: a material name, a physical thickness and a coherence flag."""
+
+    def __init__(self, material: str, thickness_nm: float) -> None: ...
+    def incoherent(self) -> Layer:
+        """Treats the film as incoherent: intensities add, phases do not."""
+
+    def with_roughness_nm(self, sigma_nm: float) -> Layer:
+        """Névot–Croce roughness ``σ`` in nm at both interfaces."""
+
+    @property
+    def material(self) -> str:
+        """The material name the film was built with."""
+
+    @property
+    def thickness_nm(self) -> float:
+        """The physical thickness in nm."""
+
+class LayerStack:
+    """A stack of films, listed from the front side."""
+
+    def __init__(self, layers: Sequence[Layer]) -> None: ...
+    @staticmethod
+    def quarter_wave_ar(design_nm: float, material: Material) -> LayerStack:
+        """A single quarter-wave anti-reflection film at ``design_nm``."""
+
+    @staticmethod
+    def bragg_mirror(
+        design_nm: float, high: Material, low: Material, pairs: int
+    ) -> LayerStack:
+        """``pairs`` of quarter-wave high/low films, the high one first."""
+
+    @staticmethod
+    def partial_mirror(
+        design_nm: float,
+        target_r: float,
+        n_incident: float,
+        n_substrate: float,
+        angle_deg: float,
+        high: Material,
+        low: Material,
+    ) -> LayerStack:
+        """A detuned partial mirror of ``target_r`` aimed at by thinning the front film."""
+
+    def push(self, layer: Layer) -> None:
+        """Appends a film."""
+
+    def reversed(self) -> LayerStack:
+        """The same stack, read from the other side."""
+
+    @property
+    def thickness_nm(self) -> float:
+        """The total physical thickness in nm."""
+
+    def materials(self) -> list[str]:
+        """The material names, front first."""
+
+    def thicknesses_nm(self) -> npt.NDArray[np.float64]:
+        """The physical thicknesses, front first."""
+
+    def __len__(self) -> int: ...
+
+class MaterialRegistry:
+    """The materials a stack's film names are resolved against."""
+
+    def __init__(self) -> None: ...
+    def insert(self, material: Material) -> None:
+        """Inserts a material under its own name."""
+
+    def insert_as(self, name: str, material: Material) -> None:
+        """Inserts a material under an explicit name."""
+
+    def names(self) -> list[str]:
+        """The names the registry holds."""
+
+    def __len__(self) -> int: ...
+
+class CoatingSample:
+    """The four power coefficients at one angle and wavelength."""
+
+    @property
+    def rs(self) -> float:
+        """s reflectance."""
+
+    @property
+    def rp(self) -> float:
+        """p reflectance."""
+
+    @property
+    def ts(self) -> float:
+        """s transmittance."""
+
+    @property
+    def tp(self) -> float:
+        """p transmittance."""
+
+    @property
+    def r(self) -> float:
+        """The unpolarized reflectance."""
+
+    @property
+    def t(self) -> float:
+        """The unpolarized transmittance."""
+
+    @property
+    def absorptance(self) -> float:
+        """``1 − r − t``: what the stack absorbed."""
+
+class Coating:
+    """A layer stack solved exactly through navette."""
+
+    def __init__(self, stack: LayerStack, registry: MaterialRegistry) -> None: ...
+    def sample(
+        self,
+        cos_theta: float,
+        wavelength_nm: float,
+        n_incident: float,
+        n_substrate: float,
+        front: bool,
+    ) -> CoatingSample:
+        """The power coefficients at one incidence cosine and wavelength."""
+
+    @property
+    def cache_len(self) -> int:
+        """How many solves the cache holds."""
+
+    @property
+    def errors(self) -> int:
+        """How many solves failed."""
+
+    def clear_cache(self) -> None:
+        """Empties the cache."""
+
+class CoatingLutBuilder:
+    """A builder for a tabulated stack."""
+
+    def wavelength_range_nm(self, first_nm: float, last_nm: float, step_nm: float) -> CoatingLutBuilder:
+        """A uniform wavelength grid."""
+
+    def angle_intervals(self, intervals: int) -> CoatingLutBuilder:
+        """Uniform angle intervals between normal and grazing incidence."""
+
+    def angles_cos(self, values: npt.NDArray[np.float64]) -> CoatingLutBuilder:
+        """An explicit list of incidence cosines."""
+
+    def target_error(self, max_amplitude_error: float) -> CoatingLutBuilder:
+        """The amplitude error the refinement aims at."""
+
+    def build(self) -> CoatingLut:
+        """Builds the table."""
+
+class CoatingLut:
+    """A tabulated stack: interpolated answers without a solve per ray."""
+
+    @staticmethod
+    def builder(
+        stack: LayerStack, registry: MaterialRegistry, front: Material, back: Material
+    ) -> CoatingLutBuilder:
+        """A builder for ``stack`` between the media ``front`` and ``back``."""
+
+    @property
+    def wavelength_range_nm(self) -> tuple[float, float]:
+        """The tabulated wavelength range in nm."""
+
+    @property
+    def cos_range(self) -> tuple[float, float]:
+        """The tabulated incidence-cosine range."""
+
+    @property
+    def max_error(self) -> float:
+        """The worst amplitude error on the grid."""
+
+    @property
+    def max_phase_error(self) -> float:
+        """The worst phase error on the grid, radians."""
+
+    @property
+    def target_met(self) -> bool:
+        """Whether the refinement met every target it was given."""
+
+    @property
+    def fallbacks(self) -> int:
+        """How many queries fell back to an exact solve."""
+
+    def response(
+        self,
+        cos_theta: npt.NDArray[np.float64],
+        wavelength_nm: npt.NDArray[np.float64],
+        front: bool = True,
+    ) -> tuple[
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+    ]:
+        """The four power coefficients over arrays of ``cos θ`` and ``λ``."""
+
+    def sample(self, cos_theta: float, wavelength_nm: float, front: bool) -> CoatingSample:
+        """The same coefficients at one angle and wavelength."""
+
+def quarter_wave(design_nm: float, index: float) -> float:
+    """The quarter-wave thickness of a material at a design wavelength."""
+
+# ------------------------------------------------------------------ studies
+
+class SingletSpec:
+    """A singlet lens specification: focal length, glass, bending and thickness."""
+
+    def __init__(self, focal_length_mm: float, glass: str) -> None: ...
+    def bending(self, bending: float) -> SingletSpec:
+        """The bending factor: ``0.0`` is equiconvex, ``1.0`` plano-convex."""
+
+    def thickness_mm(self, center_thickness_mm: float) -> SingletSpec:
+        """The centre thickness in mm."""
+
+    def semi_diameter_mm(self, semi_diameter_mm: float) -> SingletSpec:
+        """The clear semi-diameter in mm."""
+
+    def without_image_plane(self) -> SingletSpec:
+        """Leaves the image plane out."""
+
+class Singlet:
+    """A designed singlet: the radii it was solved for, and its back focal distance."""
+
+    @staticmethod
+    def design(spec: SingletSpec, catalogue: MaterialLibrary) -> Singlet:
+        """Solves a specification into radii."""
+
+    def build(self, catalogue: MaterialLibrary) -> System:
+        """The sequential system the design builds."""
+
+    @property
+    def front_radius_mm(self) -> float: ...
+    @property
+    def back_radius_mm(self) -> float: ...
+    @property
+    def back_focal_distance_mm(self) -> float: ...
+
+class AchromatSpec:
+    """A cemented achromat specification: focal length, the crown and the flint."""
+
+    def __init__(self, focal_length_mm: float, crown: str, flint: str) -> None: ...
+    def thicknesses_mm(
+        self, crown_thickness_mm: float, flint_thickness_mm: float
+    ) -> AchromatSpec: ...
+    def semi_diameter_mm(self, semi_diameter_mm: float) -> AchromatSpec: ...
+    def without_image_plane(self) -> AchromatSpec: ...
+
+class Achromat:
+    """A designed achromat: its three radii and its back focal distance."""
+
+    @staticmethod
+    def design(spec: AchromatSpec, catalogue: MaterialLibrary) -> Achromat: ...
+    def build(self, catalogue: MaterialLibrary) -> System: ...
+    @property
+    def radii_mm(self) -> tuple[float, float, float]: ...
+    @property
+    def back_focal_distance_mm(self) -> float: ...
+
+def cooke_triplet_50mm(catalogue: MaterialLibrary) -> System:
+    """The 50 mm f/4.5 Cooke triplet ``taffeta-seq`` ships as a reference."""
+
+def double_gauss_100mm(catalogue: MaterialLibrary) -> System:
+    """The 100 mm f/2 Double Gauss ``taffeta-seq`` ships as a reference."""
+
+def plano_convex(
+    catalogue: MaterialLibrary,
+    radius_mm: float,
+    semi_diameter_mm: float,
+    thickness_mm: float,
+    glass: str,
+    image_distance_mm: float,
+) -> System:
+    """A plano-convex singlet from a radius, a semi-diameter and an image distance."""
+
+def fold_mirror(fold_deg: float, semi_diameter_mm: float | None = None) -> Row:
+    """A fold mirror: a tilted flat row."""
+
+class SlabMedia:
+    """The materials on each side of a slab."""
+
+    @staticmethod
+    def of_index(index: float) -> SlabMedia:
+        """A plate of index ``n`` in air."""
+
+    @staticmethod
+    def of_glass(catalogue: MaterialLibrary, glass: str) -> SlabMedia:
+        """A plate of a catalogue glass in air."""
+
+class CouplerRegion:
+    """A rectangular grating patch on a face."""
+
+    def __init__(
+        self, center_x_mm: float, center_y_mm: float, half_width_mm: float, half_height_mm: float
+    ) -> None: ...
+    def azimuth_rad(self, azimuth_rad: float) -> CouplerRegion:
+        """The grating vector's direction, radians from local ``+x``."""
+
+    def order(self, order: int, efficiency: float) -> CouplerRegion:
+        """The diffracted order and its efficiency."""
+
+class DiffractiveSlabSpec:
+    """A diffractive slab: thickness, grating period, couplers, size and rim."""
+
+    def __init__(self, thickness_mm: float, period_mm: float) -> None: ...
+    def size(self, half_width_mm: float, half_height_mm: float) -> DiffractiveSlabSpec: ...
+    def in_coupler(self, region: CouplerRegion, face: Face) -> DiffractiveSlabSpec: ...
+    def out_coupler(self, region: CouplerRegion, face: Face) -> DiffractiveSlabSpec: ...
+    def walls(self, walls: EdgeWalls) -> DiffractiveSlabSpec: ...
+    def named(self, name: str) -> DiffractiveSlabSpec: ...
+
+def diffractive_slab(media: SlabMedia, spec: DiffractiveSlabSpec) -> Plate:
+    """Builds a diffractive slab from a specification."""
+
+class MirrorPlane:
+    """One partial mirror plane of a reflective slab."""
+
+    def __init__(
+        self, center_mm: tuple[float, float, float], half_width_mm: float, half_height_mm: float
+    ) -> None: ...
+    def tilted(self, x_deg: float, y_deg: float, z_deg: float) -> MirrorPlane: ...
+    def reflectance(self, reflectance: float) -> MirrorPlane: ...
+
+class ReflectiveSlabSpec:
+    """A reflective slab: a cascade of partial mirrors between two faces."""
+
+    def __init__(self, thickness_mm: float) -> None: ...
+    def size(self, half_width_mm: float, half_height_mm: float) -> ReflectiveSlabSpec: ...
+    def mirror(self, mirror: MirrorPlane) -> ReflectiveSlabSpec: ...
+    def cascade(
+        self,
+        count: int,
+        first_z_mm: float,
+        pitch_x_mm: float,
+        half_width_mm: float,
+        half_height_mm: float,
+    ) -> ReflectiveSlabSpec:
+        """``count`` parallel 45° splitters on a pitch with equal output shares."""
+
+    def named(self, name: str) -> ReflectiveSlabSpec: ...
+
+def reflective_slab(media: SlabMedia, spec: ReflectiveSlabSpec) -> Cascade:
+    """Builds a reflective slab from a specification."""
+
+class FieldGroup:
+    """A set of field points."""
+
+    def __init__(self, fields: Sequence[Field]) -> None: ...
+    @staticmethod
+    def on_axis() -> FieldGroup: ...
+    @staticmethod
+    def fan(half_field_deg: float, count: int) -> FieldGroup: ...
+    def points(self) -> list[tuple[int, float, float]]:
+        """The fields as ``(kind, x, y)`` rows; kind 0 is an angle, 1 a height."""
+
+    def __len__(self) -> int: ...
+
+class ProjectorPlacement:
+    """Where a projector looks, and from how far."""
+
+    def __init__(
+        self, in_coupler_center_mm: tuple[float, float, float], forward: tuple[float, float, float]
+    ) -> None: ...
+    def up(self, up: tuple[float, float, float]) -> ProjectorPlacement:
+        """The lens's up axis in the waveguide's frame."""
+
+    def exit_pupil_gap_mm(self, gap_mm: float) -> ProjectorPlacement:
+        """The distance from the launch plane back to the in-coupler, in mm."""
+
+class ProjectorSource:
+    """The source a projector delivers, with the numbers that explain it."""
+
+    @property
+    def exit_pupil_diameter_mm(self) -> float: ...
+    @property
+    def exit_pupil_distance_mm(self) -> float: ...
+    def beam_angles_deg(self) -> tuple[list[float], list[float]]: ...
+    @property
+    def beam_angles_rad(self) -> tuple[list[float], list[float]]: ...
+    def grid(self) -> SourceGrid:
+        """The source grid at the in-coupler, ready for a :class:`Tracer`."""
+
+def projector_source(
+    system: System,
+    fields: FieldGroup,
+    wavelength_nm: float,
+    pupil_rings: int,
+    placement: ProjectorPlacement,
+) -> ProjectorSource:
+    """A projector's exit pupil and field angles as a source at a waveguide."""
+
+# ------------------------------------------------------------------- import
+
+class ImportWarning:
+    """One approximation the conversion had to make."""
+
+    @property
+    def surface(self) -> int | None:
+        """The file's own surface number, when the finding is about one."""
+
+    @property
+    def line(self) -> int | None:
+        """The 1-based line, when the finding is about one."""
+
+    @property
+    def kind(self) -> str:
+        """The finding's kind, as the engine names it."""
+
+    @property
+    def detail(self) -> str:
+        """What was approximated, in words."""
+
+class ImportReport:
+    """Everything the conversion had to approximate."""
+
+    def warnings(self) -> list[ImportWarning]:
+        """Every finding, in file order."""
+
+    def __len__(self) -> int: ...
+    def is_empty(self) -> bool:
+        """Whether the file was imported with nothing approximated."""
+
+    def about(self, surface: int) -> list[ImportWarning]:
+        """The findings about one surface."""
+
+class ImportedSystem:
+    """A design file, imported: the system, its fields, its wavelengths and the
+    report."""
+
+    @property
+    def system(self) -> System: ...
+    @property
+    def fields(self) -> FieldGroup: ...
+    @property
+    def report(self) -> ImportReport: ...
+    @property
+    def wavelengths_nm(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def primary_wavelength_index(self) -> int: ...
+    @property
+    def primary_wavelength_nm(self) -> float | None: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def entrance_pupil_diameter_mm(self) -> float | None: ...
+    @property
+    def f_number(self) -> float | None: ...
+    @property
+    def stop_index(self) -> int | None: ...
+
+def load_zmx(path: str, catalogue: MaterialLibrary | None = None) -> ImportedSystem:
+    """Reads a ``.zmx`` file and converts it to a sequential system."""
+
+def load_zmx_text(text: str, catalogue: MaterialLibrary | None = None) -> ImportedSystem:
+    """Converts the text of a ``.zmx`` file to a sequential system."""

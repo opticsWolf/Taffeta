@@ -1,0 +1,44 @@
+[package]
+name              = "taffeta-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description       = "Python bindings for Taffeta: optical design and ray tracing"
+readme            = "README.md"
+publish           = false
+
+[lib]
+# The extension module is `taffeta._taffeta`; `pyproject.toml` names it too.
+name = "_taffeta"
+crate-type = ["cdylib"]
+# The Rust test suite must run on a machine without a Python interpreter, so this
+# crate carries no Rust test target: `cargo test --workspace` compiles the cdylib
+# (abi3, nothing links the interpreter) but never links a test binary against one.
+# The Python tests live in `tests/` and run through pytest on a built wheel.
+test = false
+doctest = false
+bench = false
+
+[dependencies]
+# The umbrella crate: the builders, the engines and the studies, re-exported.
+taffeta = { path = "../taffeta", version = "0.1.0" }
+# `abi3-py310` is one wheel for every CPython >= 3.10; `extension-module` is what
+# keeps libpython out of the link line, which is why `cargo build`/`cargo test`
+# need no Python toolchain (see `python-wheels.yml` and `README.md`).
+pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"] }
+numpy = "0.30"
+
+# The workspace lints, spelled out rather than inherited: `cargo` refuses to
+# override an inherited `unsafe_code = "forbid"`, and pyo3's derive macros expand
+# to `unsafe impl` blocks, so that one rule cannot hold here. The binding layer is
+# the boundary, and it is the one crate in the workspace that may contain the
+# macros' unsafe code.
+[lints.rust]
+unsafe_code  = "allow"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro   = "warn"

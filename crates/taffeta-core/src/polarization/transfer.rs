@@ -159,6 +159,7 @@ impl BranchAmplitudes {
     /// pair — so the two basis rebuilds [`Self::prt`] would do are pure cost
     /// there. Which is why this is the door both tracers use.
     #[must_use]
+    #[inline]
     pub fn prt_with(&self, pair_in: &(Vec3, Vec3), p_out: &Vec3) -> Matrix3<Index> {
         JonesMatrix::from_amplitudes(self.s, self.p).prt_matrix_with(&pair_in.0, &pair_in.1, p_out)
     }
@@ -253,6 +254,7 @@ fn bare_channels(ctx: &Context<'_>, cos_i: f64, side: Side) -> ((Index, Index), 
 /// interface by total internal reflection is a `TotalInternalReflection` branch
 /// whose weight is an efficiency, not a reflectivity.
 #[must_use]
+#[inline]
 pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: InteractionKind) -> BranchAmplitudes {
     let weight = finite_weight(branch.weight);
     let side = branch_side(branch);

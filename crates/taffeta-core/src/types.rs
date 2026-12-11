@@ -33,6 +33,7 @@ impl Ray {
     /// [`Error::NumericalSingularity`] if any input is non-finite or the
     /// direction is (near) zero; [`Error::InvalidParameter`] if the wavelength
     /// is not positive or the energy is negative.
+    #[inline]
     pub fn new(origin: Vec3, direction: Vec3, wavelength_nm: f64, energy: f64) -> Result<Self> {
         if !origin.iter().all(|v| v.is_finite()) || !direction.iter().all(|v| v.is_finite()) {
             return Err(Error::NumericalSingularity("ray origin or direction is non-finite".into()));
@@ -52,6 +53,7 @@ impl Ray {
 
     /// Point at parameter `t` (mm along the ray).
     #[must_use]
+    #[inline]
     pub fn at(&self, t: f64) -> Vec3 {
         self.origin + self.direction * t
     }

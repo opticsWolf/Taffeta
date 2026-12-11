@@ -125,6 +125,7 @@ pub trait Coating: Send + Sync + core::fmt::Debug {
 pub struct FresnelCoating;
 
 impl Coating for FresnelCoating {
+    #[inline]
     fn response(&self, cos_i: f64, _wavelength_nm: f64, n1: Index, n2: Index, _front: bool) -> Power {
         fresnel::power(n1.re, n2, cos_i)
     }

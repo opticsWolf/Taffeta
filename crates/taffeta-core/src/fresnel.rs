@@ -45,7 +45,66 @@ pub struct Amplitudes {
 /// at Brewster's angle and `|rp|²` is still the p reflectance, so every power
 /// in [`power`] is unchanged by the sign.
 #[must_use]
+#[inline]
 pub fn amplitudes(n1: Index, n2: Index, cos_i: f64) -> Amplitudes {
+    if n1.im == 0.0 && n2.im == 0.0 && let Some(a) = transparent_amplitudes(n1.re, n2.re, cos_i) {
+        return a;
+    }
+    amplitudes_complex(n1, n2, cos_i)
+}
+
+/// [`amplitudes`] for two transparent media, or `None` past the critical angle,
+/// where `cos θ₂` turns imaginary.
+///
+/// **Same numbers, fewer of them.** When both indices are real, every quantity
+/// in [`amplitudes_complex`] is real: `num_complex`' square root already takes
+/// the real branch (`im == 0`, `re >= 0` → one `sqrt`), and the quotient
+/// `(a ± b)` that a complex division computes as `(ac + bd)/(c² + d²)` with
+/// `d = 0` is `((a)(b)…)/(b²)` — three multiplies and one divide instead of a
+/// complex multiply, a norm and two divides. This function spells out exactly
+/// that arithmetic, in the order `num_complex` performs it, so the powers are
+/// bit-identical rather than merely equal:
+/// `a * c` is a multiply, not a fused multiply-add, and the division is by
+/// `(a + b) * (a + b)`, not by `a + b`.
+fn transparent_amplitudes(n1: f64, n2: f64, cos_i: f64) -> Option<Amplitudes> {
+    let c1 = cos_i.abs().min(1.0);
+    let s1 = (1.0 - c1 * c1).max(0.0).sqrt();
+    // (s1 * n1) / n2 as `num_complex` divides by a real: by `n2 * n2`.
+    let s2 = s1 * n1 * n2 / (n2 * n2);
+    let radicand = 1.0 - s2 * s2;
+    if radicand < 0.0 {
+        // Total internal reflection: cos θ₂ is imaginary, and the complex door
+        // is the one that knows what that means.
+        return None;
+    }
+    let c2 = radicand.sqrt();
+    let a = n1 * c1;
+    let b = n2 * c2;
+    // `(p - q) / (p + q)` as the complex door computes it, for real p and q: the
+    // quotient's numerator times its denominator, over the denominator squared.
+    let quotient = |p: f64, q: f64| {
+        let den = p + q;
+        (p - q) * den / (den * den)
+    };
+    let rs = quotient(a, b);
+    let rp = quotient(n1 * c2, n2 * c1);
+    // `ts` and `tp` divide the same numerator `2a` by a denominator of their own.
+    let ab = a + b;
+    let ts = (a * 2.0) * ab / (ab * ab);
+    let tden = n2 * c1 + n1 * c2;
+    let tp = (a * 2.0) * tden / (tden * tden);
+    Some(Amplitudes {
+        rs: Complex::new(rs, 0.0),
+        rp: Complex::new(rp, 0.0),
+        ts: Complex::new(ts, 0.0),
+        tp: Complex::new(tp, 0.0),
+        cos_t: Complex::new(c2, 0.0),
+    })
+}
+
+/// [`amplitudes`] in complex arithmetic: the door for an absorbing medium.
+#[must_use]
+fn amplitudes_complex(n1: Index, n2: Index, cos_i: f64) -> Amplitudes {
     let c1 = Complex::new(cos_i.abs().min(1.0), 0.0);
     let s1 = Complex::new((1.0 - c1.re * c1.re).max(0.0).sqrt(), 0.0);
     let s2 = s1 * n1 / n2;
@@ -76,11 +135,13 @@ pub struct Power {
 impl Power {
     /// Unpolarized reflectance.
     #[must_use]
+    #[inline]
     pub fn r(&self) -> f64 {
         0.5 * (self.rs + self.rp)
     }
     /// Unpolarized transmittance.
     #[must_use]
+    #[inline]
     pub fn t(&self) -> f64 {
         0.5 * (self.ts + self.tp)
     }
@@ -95,7 +156,11 @@ impl Power {
 /// A caller that needs the amplitudes as well wants [`amplitudes_and_power`],
 /// which evaluates [`amplitudes`] once instead of twice.
 #[must_use]
+#[inline]
 pub fn power(n1: f64, n2: Index, cos_i: f64) -> Power {
+    if n2.im == 0.0 && let Some((_, power)) = transparent_pair(n1, n2.re, cos_i) {
+        return power;
+    }
     let n1c = Complex::new(n1, 0.0);
     power_of(n1, n2, cos_i, &amplitudes(n1c, n2, cos_i))
 }
@@ -111,6 +176,7 @@ pub fn power(n1: f64, n2: Index, cos_i: f64) -> Power {
 /// The answer is [`power`]'s bit for bit whenever `a` is [`amplitudes`] of the
 /// same indices and angle.
 #[must_use]
+#[inline]
 pub fn power_of(n1: f64, n2: Index, cos_i: f64, a: &Amplitudes) -> Power {
     let c1 = cos_i.abs().min(1.0);
     // Normal flux ratio: Re(n2 cos_t) / (n1 cos_i) for s, Re(conj(n2) cos_t) / (n1 cos_i) for p.
@@ -137,10 +203,37 @@ pub fn power_of(n1: f64, n2: Index, cos_i: f64, a: &Amplitudes) -> Power {
 /// arguments whenever the incident index is real — every medium the crate
 /// models: an absorbing body is a coating's business, not a medium's.
 #[must_use]
+#[inline]
 pub fn amplitudes_and_power(n1: Index, n2: Index, cos_i: f64) -> (Amplitudes, Power) {
+    if n1.im == 0.0 && n2.im == 0.0 && let Some(pair) = transparent_pair(n1.re, n2.re, cos_i) {
+        return pair;
+    }
     let a = amplitudes(n1, n2, cos_i);
     let p = power_of(n1.re, n2, cos_i, &a);
     (a, p)
+}
+
+/// The amplitudes and the powers of a transparent pair of media, from
+/// [`transparent_amplitudes`] and the flux arithmetic of [`power_of`] spelled
+/// out for real numbers.
+///
+/// `(n₂·cos θ₂).re` and `(conj(n₂)·cos θ₂).re` are the same real product when
+/// `n₂` and `cos θ₂` are real, so one divide serves both polarizations: the
+/// powers are still [`power_of`]'s bit for bit, because `x − (−0.0)` leaves a
+/// non-zero `x` alone and only a zero changes sign, which `max(0, ·)` then
+/// erases.
+fn transparent_pair(n1: f64, n2: f64, cos_i: f64) -> Option<(Amplitudes, Power)> {
+    let a = transparent_amplitudes(n1, n2, cos_i)?;
+    let c1 = cos_i.abs().min(1.0);
+    let denom = n1 * c1;
+    let flux = if denom > 0.0 { (n2 * a.cos_t.re) / denom } else { 0.0 };
+    let power = Power {
+        rs: a.rs.re * a.rs.re,
+        rp: a.rp.re * a.rp.re,
+        ts: (a.ts.re * a.ts.re * flux).max(0.0),
+        tp: (a.tp.re * a.tp.re * flux).max(0.0),
+    };
+    Some((a, power))
 }
 
 /// Brewster angle `atan(n2/n1)` in radians.
@@ -188,6 +281,63 @@ mod tests {
             let p = power(1.0, re(1.7), deg.to_radians().cos());
             assert!((p.rs + p.ts - 1.0).abs() < 1e-12, "s at {deg}");
             assert!((p.rp + p.tp - 1.0).abs() < 1e-12, "p at {deg}");
+        }
+    }
+
+    #[test]
+    fn the_transparent_door_is_the_complex_door_bit_for_bit() {
+        // `transparent_amplitudes` resells the complex arithmetic for real
+        // indices. It must be a *reformulation*, not an approximation: the
+        // amplitudes are equal and the powers are the complex door's to the bit,
+        // at every angle on and off the critical one, for index pairs a lens
+        // stack actually uses. A tolerance here would hide exactly the rounding
+        // the waveguide ledger digests.
+        //
+        // The one degenerate input, two *equal* media at exactly grazing
+        // incidence, has no answer in either door — 0/0 — so NaN counts as
+        // equal to NaN and nothing else is forgiven.
+        let same = |a: f64, b: f64| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
+        let same_complex = |a: Complex<f64>, b: Complex<f64>| {
+            (same(a.re, b.re) && same(a.im, b.im)) || (a.is_nan() && b.is_nan())
+        };
+        let same_amplitudes = |a: &Amplitudes, b: &Amplitudes| {
+            same_complex(a.rs, b.rs)
+                && same_complex(a.rp, b.rp)
+                && same_complex(a.ts, b.ts)
+                && same_complex(a.tp, b.tp)
+                && same_complex(a.cos_t, b.cos_t)
+        };
+        let indices = [1.0_f64, 1.000_3, 1.4, 1.5168, 1.6204, 1.784_7, 2.4];
+        for &n1 in &indices {
+            for &n2 in &indices {
+                for step in 0..=2000 {
+                    // cos from 1 down to −1, through the critical angle.
+                    let cos_i = 1.0 - 2.0 * f64::from(step) / 2000.0;
+                    let want = amplitudes_complex(re(n1), re(n2), cos_i);
+                    let want_power = power_of(n1, re(n2), cos_i, &want);
+                    let got = amplitudes(re(n1), re(n2), cos_i);
+                    let (a, p) = amplitudes_and_power(re(n1), re(n2), cos_i);
+                    assert!(
+                        same_amplitudes(&got, &want),
+                        "{n1} -> {n2} at cos {cos_i}: {got:?} vs {want:?}"
+                    );
+                    assert!(same_amplitudes(&a, &want), "{n1} -> {n2} at cos {cos_i}");
+                    for (got, want) in [p.rs, p.rp, p.ts, p.tp]
+                        .iter()
+                        .zip([want_power.rs, want_power.rp, want_power.ts, want_power.tp])
+                    {
+                        assert!(
+                            same(*got, want),
+                            "{n1} -> {n2} at cos {cos_i}: {p:?} vs {want_power:?}"
+                        );
+                    }
+                    let single = power(n1, re(n2), cos_i);
+                    let want = [want_power.rs, want_power.rp, want_power.ts, want_power.tp];
+                    for (got, want) in [single.rs, single.rp, single.ts, single.tp].iter().zip(want) {
+                        assert!(same(*got, want), "{n1} -> {n2} at cos {cos_i}");
+                    }
+                }
+            }
         }
     }
 

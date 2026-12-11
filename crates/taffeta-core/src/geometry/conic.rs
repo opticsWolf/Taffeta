@@ -87,6 +87,7 @@ impl Conic {
     }
 
     /// `1 − (1+k)·c·z`: non-negative on the sheet the sag describes.
+    #[inline]
     fn sheet(&self, z: f64) -> f64 {
         1.0 - (1.0 + self.conic_constant) * self.curvature * z
     }
@@ -125,6 +126,7 @@ impl Geometry for Conic {
 
     /// Normal from the implicit quadric `c(x²+y²) − 2z + (1+k)cz² = 0`; this
     /// stays finite at the turning point where the sag gradient diverges.
+    #[inline]
     fn normal(&self, p: &Vec3) -> Option<Vec3> {
         let c = self.curvature;
         let g = Vec3::new(c * p.x, c * p.y, (1.0 + self.conic_constant) * c * p.z - 1.0);
@@ -135,6 +137,7 @@ impl Geometry for Conic {
         Some(g / n2.sqrt())
     }
 
+    #[inline]
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
         let p = ray.origin;
         let d = ray.direction;
@@ -173,37 +176,50 @@ impl Geometry for Conic {
             roots[0] = 0.0;
         }
 
-        // Candidates on the sag sheet, with their rank.
-        let mut best: Option<(u8, f64, Vec3)> = None;
-        for &t in roots.iter().filter(|t| t.is_finite()) {
-            let point = ray.at(t);
-            if self.sheet(point.z) < -SHEET_TOL {
+        // Candidates on the sag sheet, with their rank. The rank is
+        // `(forward, in the aperture)`: a forward hit inside the aperture first,
+        // then any forward hit, then a virtual one nearest the vertex. The point
+        // itself is built only where its coordinates are needed — the sheet test
+        // and the forward ranking want `z` alone — and once more for the winner,
+        // which is the same `ray.at(t)` either way.
+        let mut rank_best = 3_u8;
+        let mut t_best = 0.0_f64;
+        let mut key_best = 0.0_f64;
+        for &t in &roots {
+            if !t.is_finite() {
                 continue;
             }
-            let forward = t >= t_min;
-            let rank = match (forward, aperture.is_some_and(|ap| ap.contains(point.x, point.y))) {
-                (true, true) => 0,
-                (true, false) if aperture.is_none() => 0,
-                (true, false) => 1,
-                (false, _) => 2,
+            if self.sheet(p.z + d.z * t) < -SHEET_TOL {
+                continue;
+            }
+            let (rank, key) = if t >= t_min {
+                let in_aperture = aperture.is_some_and(|ap| {
+                    let point = ray.at(t);
+                    ap.contains(point.x, point.y)
+                });
+                match (aperture.is_some(), in_aperture) {
+                    (false, _) => (0, t),
+                    (true, true) => (0, t),
+                    (true, false) => (1, t),
+                }
+            } else {
+                // Nearest the vertex, which needs the whole point.
+                (2, ray.at(t).norm_squared())
             };
             // Forward ranks: nearest t wins; fallback: nearest the vertex.
-            let key = if rank < 2 { t } else { point.norm_squared() };
-            let better = match best {
-                None => true,
-                Some((br, bt, bp)) => {
-                    let bkey = if br < 2 { bt } else { bp.norm_squared() };
-                    rank < br || (rank == br && key < bkey)
-                }
-            };
-            if better {
-                best = Some((rank, t, point));
+            if rank_best == 3 || rank < rank_best || (rank == rank_best && key < key_best) {
+                rank_best = rank;
+                t_best = t;
+                key_best = key;
             }
         }
+        if rank_best == 3 {
+            return None;
+        }
 
-        let (_, t, point) = best?;
+        let point = ray.at(t_best);
         let normal = self.normal(&point)?;
-        Some(make_hit(ray, t, point, normal))
+        Some(make_hit(ray, t_best, point, normal))
     }
 
     fn paraxial_curvature(&self) -> f64 {

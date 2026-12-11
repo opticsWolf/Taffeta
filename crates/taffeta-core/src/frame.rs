@@ -142,27 +142,65 @@ impl Frame {
         self.local_to_global.rotation.to_rotation_matrix().into_inner()
     }
 
+    /// Whether the rotation is exactly the identity, so a vector passes through
+    /// unchanged and a point moves by the translation alone.
+    ///
+    /// A sequential stack is a chain of translations nine times in ten (every
+    /// row of a Cooke triplet, every row of any untilted prescription), and a
+    /// quaternion rotation is twenty multiplies a caller does not need. The test
+    /// is on the stored quaternion, not on the matrix: `(±1, 0, 0, 0)` is the
+    /// only form that rotates **exactly** nothing, and it is the form
+    /// [`Frame::translation`] produces, because `sin(0°)` is `0` and the product
+    /// of three of them is `(1, 0, 0, 0)` to the bit.
+    ///
+    /// The negation `(−1, 0, 0, 0)` is the same rotation and is exact too: the
+    /// quaternion sandwich is `t·w + q×t + v` with `t = 0`, which is `v` either
+    /// way.
+    #[must_use]
+    #[inline]
+    fn is_unrotated(&self) -> bool {
+        let q = self.local_to_global.rotation.as_vector();
+        q[0].abs() == 1.0 && q[1] == 0.0 && q[2] == 0.0 && q[3] == 0.0
+    }
+
     /// Global point → local point.
     #[must_use]
+    #[inline]
     pub fn to_local_point(&self, point: Vec3) -> Vec3 {
+        if self.is_unrotated() {
+            // `R⁻¹ = I` exactly, and the cached inverse's translation is `−t`.
+            return point - self.global_to_local.translation.vector;
+        }
         self.global_to_local.transform_point(&Point3::from(point)).coords
     }
 
     /// Local point → global point.
     #[must_use]
+    #[inline]
     pub fn to_global_point(&self, point: Vec3) -> Vec3 {
+        if self.is_unrotated() {
+            return point + self.local_to_global.translation.vector;
+        }
         self.local_to_global.transform_point(&Point3::from(point)).coords
     }
 
     /// Global direction → local direction (no translation).
     #[must_use]
+    #[inline]
     pub fn to_local_direction(&self, direction: Vec3) -> Vec3 {
+        if self.is_unrotated() {
+            return direction;
+        }
         self.global_to_local.transform_vector(&direction)
     }
 
     /// Local direction → global direction (no translation).
     #[must_use]
+    #[inline]
     pub fn to_global_direction(&self, direction: Vec3) -> Vec3 {
+        if self.is_unrotated() {
+            return direction;
+        }
         self.local_to_global.transform_vector(&direction)
     }
 
@@ -170,6 +208,7 @@ impl Frame {
     ///
     /// # Errors
     /// [`Error::NumericalSingularity`] if the transformed direction underflows.
+    #[inline]
     pub fn to_local_ray(&self, ray: &Ray) -> Result<Ray> {
         Ray::new(self.to_local_point(ray.origin), self.to_local_direction(ray.direction), ray.wavelength_nm, ray.energy)
     }
@@ -190,6 +229,7 @@ impl Frame {
     /// Local hit → global hit: point and normal are turned, while `t` (a
     /// distance along the ray) and `front_face` are frame independent.
     #[must_use]
+    #[inline]
     pub fn to_global_hit(&self, hit: &Hit) -> Hit {
         Hit {
             t: hit.t,

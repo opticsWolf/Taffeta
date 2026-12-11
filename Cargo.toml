@@ -8,6 +8,21 @@ members = [
     "crates/taffeta-waveguide",
     "crates/taffeta-io",
     "crates/taffeta",
+    # The Python bindings: a cdylib that PyO3 links, built with maturin. It is a
+    # member so `cargo build`/`cargo check --workspace` covers it, and out of
+    # `default-members` so a plain `cargo build`/`cargo test` never needs Python.
+    "crates/taffeta-py",
+]
+# What `cargo build` and `cargo test` build when no package is named: the Rust
+# crates only. See `crates/taffeta-py/README.md` for why `taffeta-py` stays out.
+default-members = [
+    "crates/taffeta-core",
+    "crates/taffeta-seq",
+    "crates/taffeta-coatings",
+    "crates/taffeta-materials",
+    "crates/taffeta-waveguide",
+    "crates/taffeta-io",
+    "crates/taffeta",
 ]
 # Vendored upstream sources: read-only material to copy code from, not built.
 exclude = ["OpticsLab", "tpt-optics"]

@@ -730,3 +730,560 @@ convention `Wavefront::rms_waves` uses), plus two files outside that set, both
 named here as agreed: `src/paraxial.rs` (`exit_pupil_position()`, which the task
 asked for) and `src/trace.rs` (`Indices` + `trace_with` and the buffer hoist,
 §8.6). No file of C3's was touched, and nothing was committed.
+
+## 9. Phase E (E1): the core intersection and interaction hot path, 2026-12-11
+
+E1 is the follow-up the §8.4 bench called for: 81 % of a 721-ray Cooke OPD trace
+was `taffeta-core`'s `Surface::intersect` and `Surface::interact`, so the 1 ms
+target could not be met inside this crate. This wave is `taffeta-core`'s hot
+path (plus `src/trace.rs` and `analysis/opd.rs` here). Measurement is against
+`4b848a5` with a clean tree, and the after column against the same tree with this
+wave's edits.
+
+**The one constraint that shapes everything: the numbers may not move.** The
+waveguide `tests/ledger.rs` digests are `f64::to_bits()` fingerprints of every
+fixture's energy ledger, and a ray direction that shifts by one ulp changes
+`cos θ`, so it changes a Fresnel power, so it changes a digest. Every change
+below is therefore either provably bit-identical or is a `#[inline]` attribute,
+which cannot change a computed value at all. `the_transparent_door_is_the_complex_door_bit_for_bit`
+(in `src/fresnel.rs`) pins the one change that is a reformulation, over 7×7
+index pairs × 2 001 angles, bit for bit.
+
+### 9.1 The profile
+
+`tests/hot_path.rs` (new): one ignored test per question, all on the same 721
+rays of the same Cooke triplet `seidel_zernike.rs` benches, all printing
+microseconds per ray (7 surfaces, so divide by 7 for a surface).
+
+`the_stages_of_the_cooke_trace` times each piece on its own; the
+`_in_situ` test traces the whole wavefront with copies of the loop that each drop
+one piece, which keeps the serial dependency between surfaces:
+
+| row | before µs/ray | after µs/ray | what it is |
+|---|---|---|---|
+| `localize` | 0.105 | 0.111 | `Frame::to_local_ray`: turn, translate, renormalise |
+| `geometry` | 0.199 | 0.216 | `Geometry::intersect` on the local rays |
+| `globalize` | 0.064 | 0.049 | `Frame::to_global_hit` |
+| `fresnel` | 0.241 | **0.113** | one bare-interface `amplitudes_and_power` |
+| `physics` | 0.377 | **0.265** | the surface's own `Interaction::interact` |
+| `rebuild` | 0.204 | **0.044** | the outgoing `Ray`: frame turn + renormalisation |
+| `angle` | 0.061 | 0.051 | the `acos` every `SurfaceRecord` carries |
+| `record` | 0.078 | 0.077 | what `trace_with` builds from a hit |
+| `intersect` | 0.625 | **0.583** | `Surface::intersect` = localize + geometry + globalize |
+| `interact` | 0.786 | **0.420** | `Surface::interact` = physics + the rays it emits |
+| `tx` | **1.739** | **1.133** | `trace::trace_with`, the row this file exists to shrink |
+| `aim` | 0.079 | 0.078 | `launcher.aim`, which the OPD pays per sample too |
+
+The isolated rows are generous to themselves — a stage called on precomputed
+inputs has no dependency on the surface before it — and they are noisier than
+the whole-trace row: three runs put `localize` at 0.107–0.113 and `geometry` at
+0.205–0.225, so a row that reads a little higher after the work is noise, not a
+regression, when `tx` itself fell by a third. The before column is one run taken
+before any edit, the after column the median of three. `_in_situ` bisects the
+same wavefront instead:
+
+| row | before µs/ray | after µs/ray | what it isolates |
+|---|---|---|---|
+| `chain bare` | 0.479 | 0.499 | intersect and relay, only `t` live |
+| `chain full` | — | 0.556 | the same with the whole `SurfaceHit` live (+7.7 ns/surface) |
+| `chain hit` | 0.591 | 0.605 | the same plus a full `Ray::new` per surface |
+| `chain act` | 1.280 | **1.020** | intersect + `Surface::interact`, chained |
+| `chain phys` | — | 1.018 | the same with a reused branch buffer and the wrapper opened up |
+| `copy` | 1.392 | 1.140 | the loop with a `Vec<Outgoing>` per surface (`trace_with` keeps one per ray) |
+
+Where the 1.739 µs went, before: `intersect` 0.625 + `interact` 0.786 = 81 % of
+it, inside which the three biggest single items were the per-surface branch
+buffer and the wrapper around the interaction (see 9.2.2: 31 ns per surface,
+while `interact` itself fell by 52), the Fresnel answer (0.241) and the frame
+round trip (0.169 of transforms + 0.204 of ray rebuilding).
+
+### 9.2 What changed
+
+**9.2.1 `#[inline]` on everything a ray touches (`-21 %` of the trace, bit-exact).**
+`taffeta-core` is a separate crate compiled without LTO and with 16 codegen
+units, so a plain `pub fn` is *not* inlined into `taffeta-seq` — every surface
+was a call to `Surface::trace`, then to `Frame::to_local_ray`, `Ray::new`,
+`Conic::intersect`, `snell::refract`, `fresnel::amplitudes`, `Ray::new` again:
+ten calls per surface, each shuffling 24- and 64-byte `nalgebra` values through
+memory. Marking them `#[inline]` took the trace from 1.739 to 1.365 µs/ray.
+Since an attribute cannot change arithmetic, the ledger digests are untouched by
+construction. Applied to: `Ray::new`/`at`, `make_hit`, the `Conic` sag/normal/
+intersect, all six `Frame` transforms, `snell`'s four laws, `fresnel`'s doors,
+`Context`'s doors, `InterfaceAnswer`, `Refractive`/`Reflective::interact`,
+`FresnelCoating::response`, `Aperture::contains`, `Surface::{intersect, interact,
+trace}`. In `polarization/` — a file this task's ownership only covers for
+minimal, named edits — `sp_basis`, `p_out`, `BeamFrame::{new, pair,
+carry_through}`, `prt_with` and `branch_amplitudes`, for §9.4's polarized row.
+
+**9.2.2 No heap in `interact` (`-12 %`, bit-exact).** `Surface::interact` built a
+`Vec<Branch>` per surface — 5 047 allocations per wavefront. It now takes a
+per-thread buffer out of a `thread_local!` slot and puts it back, so a nested
+call (an interaction that reaches another surface) gets a buffer of its own
+rather than aliasing. `Surface::trace` also stopped checking the two indices
+twice. `interact` alone: 0.786 → 0.420 µs/ray. The wrapper as a whole — the index
+check, the coating door, the `Context`, the buffer, the outgoing push — measured
+31 ns per surface before the change (`chain act` 1.267 against `chain phys`
+1.050 µs/ray in the same run), and the buffer is the largest part of it; the
+`copy` row of the in-situ table confirms the price of an allocation
+independently (1.392 → 1.140 with one buffer per ray instead of one per surface,
+i.e. 0.25 µs of a 1.392 µs trace for 5 047 allocations).
+
+**9.2.3 The transparent Fresnel door (`-53 %` of `fresnel`, bit-exact).** With
+two real indices every quantity in the complex arithmetic is real, and
+`num_complex`' division is `(ac + bd)/(c² + d²)` — with `d = 0` that is
+`(a·b)/(b·b)`: three multiplies and one divide where the general path did a
+complex multiply, a norm and two divides. Each of the four coefficients (`rs`,
+`rp`, `ts`, `tp`) pays once, so a hit goes from eight divides to four.
+`transparent_amplitudes` spells out exactly that arithmetic in the order
+`num_complex` performs it (`transparent_pair` adds the powers, whose two flux
+factors are the same real product and so one divide). Past the critical angle
+`cos θ₂` turns imaginary and the function returns `None`, so the complex door
+answers — the same branch that was always taken there. The bit-identity test
+pins it over the whole angle range of seven index pairs; two equal media at
+exactly grazing incidence divide 0 by 0 in both doors and produce NaN, which the
+test forgives only against NaN.
+
+**9.2.4 A frame that is a translation alone (`rebuild` `-0.160`, bit-exact).**
+`Frame` caches its inverse `Isometry`, but a rigid placement still multiplies by
+a unit quaternion — twenty multiplies — even when the rotation is the identity,
+which is every row of every untilted prescription (all seven here).
+`Frame::is_unrotated` tests the stored quaternion for the only form that rotates
+*exactly* nothing, `(±1, 0, 0, 0)`, and the four transforms then translate only.
+The quaternion sandwich with a zero vector part is `0·w + 0 + v = v` exactly, so
+this is a reformulation of the same bits, not an approximation — the test is on
+the quaternion rather than on a matrix so that a composed rotation whose vector
+part happens to cancel to zero but whose scalar is `1 − 1 ulp` (which would scale
+by `1 − 2 ulp`) does not take the fast path.
+
+**9.2.5 `Conic::intersect` without the root bookkeeping (bit-exact).** The root
+selection carried an `Option<(u8, f64, Vec3)>` and recomputed the winning
+point's `norm_squared` on every comparison; both roots were built as full points
+even though the sag-sheet test only needs `z`. The rewritten loop keeps
+`(rank, t, key)`, computes `z` alone for the sheet test, builds the full point
+only where a coordinate is needed (the aperture test, the vertex-distance key)
+and once more for the winner — the same `ray.at(t)`, the same ranking, the same
+tie-breaks. `the_stages...` shows `geometry` unchanged at ~0.21 µs/ray on the
+isolated row and the in-situ `chain bare` slightly better; this one is small
+next to 9.2.1–9.2.4 and is kept because it is strictly less work.
+
+**Nothing else changed in this crate.** `src/trace.rs` and `analysis/opd.rs`
+needed no edit: §8.6 had already hoisted the indices and the branch buffer, and
+what was left (0.077 µs/ray of `records`, 0.051 of `acos`) is not the bottleneck.
+
+### 9.3 The bench
+
+Three runs, `1.116 / 1.133 / 1.144 µs/ray` for the trace (median 1.133, range
+2.5 %) and, for the analysis,
+`cargo test --release -p taffeta-seq --test seidel_zernike -- --ignored
+--nocapture --test-threads=1`:
+
+```
+cooke seidel + opd(127 rays) + zernike-37: 0.250 / 0.253 / 0.248 ms/analysis (opd 0.160 / 0.160 / 0.158, fit 0.087 / 0.090 / 0.088)
+cooke seidel + opd(721 rays) + zernike-37: 1.257 / 1.295 / 1.252 ms/analysis (opd 0.902 / 0.905 / 0.885, fit 0.352 / 0.381 / 0.360)
+```
+
+A run taken at 97 % CPU read 2.297 ms and is rejected rather than quoted: every
+row in it read 1.4–1.8× its quiet value, the untouched Zernike fit included, which
+is the ">10 % means loaded" rule firing. The quoted figure is **median 1.257 ms
+(1.252–1.295)**, with `opd 0.902` against §8.4's 1.302–1.363. The host ran at
+12–97 % load from the three other Phase E workers' builds throughout; every A/B
+above is taken within one run, and the three accepted 721-ray runs agree to 3.4 %.
+
+### 9.4 The targets
+
+| Target | Baseline (`4b848a5`) | Goal | Result | Status |
+|---|---|---|---|---|
+| Seidel + OPD + Zernike-37, 721 rays | 1.705 ms (1.634–1.709) | ≤ 1 ms | **1.257 ms (1.252–1.295)** | **missed**, −26 % |
+| …of which the trace (`opd`) | 1.302–1.363 | — | **0.885–0.905** | −33 % |
+| …of which the Zernike-37 fit | 0.331–0.353 | — | 0.352–0.381 | unchanged (not this file) |
+| Seidel + OPD + Zernike-37, 127 rays | 0.332 (0.326–0.334) | ≤ 1 ms | **0.250 (0.248–0.253)** | met, −25 % |
+| Seq polarized/scalar | 1.53× (1.47–1.58) | ≤ 1.4× | **1.81× (1.79–1.96)** | **missed** |
+| Seq scalar throughput | 539.6 k rays/s | not slower | **790.9 k (790.3–793.7)** | +47 % |
+| Seq polarized throughput | 351.7 k rays/s | — | **438.5 k (402.4–442.6)** | +25 % |
+| Expansion fixture, scalar | 2.06 M rays/s | not slower | 2.20 M (2.17–2.27) | +7 % |
+| Fresnel slab, scalar | 3.09 M rays/s | not slower | **3.69 M (3.64–3.93)** | +19 % |
+| Waveguide ledger digests | pinned | unchanged | unchanged (3/3) | met || Every pinned number and the Optiland tests | pinned | unchanged | unchanged (794 tests) | met |
+
+The two waveguide rows carry a caveat: E2 is rewriting `taffeta-waveguide`'s
+`src/trace.rs` and `src/grating.rs` in the same workspace, so the expansion
+fixture's +7 % is not this wave's to claim — the row only has to show "not
+slower", which it does. The Fresnel slab's +19 % is this wave's: the uncoated
+slab asks the transparent Fresnel door on every bounce. Both are "not slower"
+against this session's own baseline on a clean tree, which is the comparison the
+target asks for.
+
+The ledger row is about *this wave*: none of the digests moved for anything
+here, and `the_scalar_ledgers_are_bit_identical_to_the_recorded_ones` and
+`recorded_paths_survive_the_arena` still pin the words `0963484` recorded. The
+one group E2 re-pinned in that file at the same time is the *polarized expansion*
+digest, for their own physics fix (`Interaction::kind_at`), with the reason in the
+test; that is not this wave's change and is not re-pinned here.
+
+The two misses, honestly:
+
+- **The 1 ms target needs 0.64 ms of `opd`, and the trace is at 0.90.** The
+  remaining 1.133 µs/ray is: 0.583 `intersect` (0.111 localise + 0.216 geometry +
+  0.049 globalise + the rest struct traffic), 0.420 `interact` (0.265 physics
+  including 0.113 Fresnel, 0.044 rebuilding the ray, 0.11 wrapper and branch
+  buffer), 0.077 records, 0.051 `acos`, 0.078 aim. What is left is not
+  bookkeeping: it is four square roots and about a dozen divides per surface —
+  the renormalisation of the ray at both ends of every surface, the conic
+  quadratic, the normal, the Fresnel flux — and every one of them is
+  bit-for-bit load-bearing for the waveguide ledger. The next factor here needs
+  either that constraint lifted (a 1e-12-tolerance regime instead of a digest) or
+  the fit (0.36 ms, a third of the analysis, `analysis/zernike.rs`, which this
+  task does not own) to halve.
+- **The polarized ratio moved the wrong way** — 1.53× → 1.81× — while both
+  absolute numbers improved (+47 % scalar, +25 % polarized). The scalar trace is
+  now 1.26 µs/ray and the polarized one 2.28, so the polarization accumulation
+  costs 146 ns per surface and it is where the ratio lives: `sp_basis`, one Jones
+  operator per hit, a 3×3 complex matrix carried per step and the fold at the
+  end. §9.2.1 took what an attribute could (1.90× → 1.87×); the rest is
+  `src/polarized.rs` and `polarization/transfer.rs`, which this task does not
+  own. There is one more free factor in the polarized path — with a
+  `FresnelCoating` the interface is asked twice per hit, once by `interact` for
+  the powers and once by `branch_amplitudes` for the amplitudes, because a
+  coating's answer carries no amplitudes by design; a `Coating` door that returns
+  both would recover ~15–20 ns/surface, about a tenth of the gap, and that is
+  C2's `Coating` API, not E1's.
+
+### 9.5 A second thread
+
+`the_cost_of_a_second_thread` (same file) measures what a parallel answer would
+pay first, spawn plus join, over three runs:
+
+```
+2 threads  79.5 us                     8 threads  248.9 / 240.3 / 209.9 us
+4 threads 137.8 / 129.0 / 130.4 us    16 threads  445.8 / 461.6 / 423.0 us
+```
+
+So a cold `std::thread::scope` over the 721 samples costs 210–250 µs at eight
+threads to save `0.902 × 7/8 = 0.79 ms`: it would land the analysis near 0.9 ms
+and the *127-ray* case, which is 0.25 ms today, near 0.5 ms — half the throughput
+for a target already met there. A warm pool amortises the 250 µs, and then the
+trace is ~0.12 ms and the analysis ~0.5 ms, comfortably inside 1 ms. That is a
+thread-pool decision for `taffeta-seq` (a `rayon` dependency and a parallel
+`Wavefront::compute_with`), not an optimisation of this hot path, so this wave
+did not take it: the answer to "is a second thread the only way to 1 ms at 721
+rays" is **no — a warm pool is one way, and bit-exact single-thread work has taken
+it to 1.26 ms with a third of what is left in the fit.**
+
+### 9.6 Tests and counts
+
+794 tests in the workspace (was 769), 0 failed, 18 ignored; `cargo test
+--workspace` and `--release` both green. Clippy: 0 warnings in `taffeta-core` and
+`taffeta-seq` (the 9 in the workspace are `taffeta-py`, `tests/psf_mtf_optiland.rs`
+and `tests/roulette_deep.rs`, the three files the other Phase E workers are in the
+middle of). `cargo doc --workspace --no-deps`: 0 warnings.
+
+New tests: `the_transparent_door_is_the_complex_door_bit_for_bit` (fresnel) and
+`tests/hot_path.rs` (the profile and the thread cost). No pinned value moved, and
+the seq polarized cost test's two sums — `Σ 17962.333335` scalar, `Σ 17965.294341`
+polarized — are the same digits they printed before this wave, which is the
+shortest statement of the bit-identity that the waveguide ledger proves per bit.
+
+Files this wave touched: `src/types.rs`, `src/frame.rs`, `src/surface.rs`,
+`src/snell.rs`, `src/fresnel.rs`, `src/aperture.rs`, `src/coating.rs`,
+`src/interaction.rs`, `src/geometry/mod.rs`, `src/geometry/conic.rs` in
+`taffeta-core`; `src/polarization/{mod,beam,transfer}.rs` for the `#[inline]`
+pass only, named here as §9.2.1's exception; and `tests/hot_path.rs` plus this
+section here. Nothing was committed.
+
+## 10. PSF and MTF (Phase E, E3)
+
+Measured at commit `4b848a5` plus the working tree of the Phase E wave, on the
+build E1's core hot path is already in. Two new analyses, `src/analysis/psf.rs`
+and `src/analysis/mtf.rs`, exported from `src/analysis/mod.rs` as
+`PupilFunction`, `GeometricPsf`, `DiffractionPsf`, `Mtf`, `MtfCurve`, `MtfKind`
+and the free function `diffraction_limited_mtf`. The plan called this section 9;
+E1's hot-path section took that number first, so it is §10 and no subsection
+number is used twice in this file.
+
+### 10.1 The conventions
+
+1. **The pupil grid is Optiland's.** `PupilFunction::compute` traces
+   `size × size` rays on `linspace(-1, 1, size)` over both axes and keeps those
+   inside the unit disc — the grid `psf/fft.py::_generate_pupils` builds. It is
+   row-major with **the row index along pupil `y`**, so a row is a sagittal line
+   and a column a tangential one, which is what makes `fft2`'s rows the
+   tangential cut below.
+2. **The amplitude is the vignetting mask**: `1` where the traced ray reached the
+   image inside the nominal pupil disc, `0` elsewhere. No Fresnel, coating or
+   apodisation amplitude is applied, because no traced quantity carries one;
+   Optiland's `sqrt(intensity)` is `1` on this design for the same reason.
+3. **The phase is `−2π·OPD` in waves**, Optiland's sign (`ScalarFFTPSF` uses
+   `exp(-1j·2π·opd)`), and `opd.rs` already reports Optiland's OPD sign
+   (§8.5.1), so the pupil function is Optiland's own phase. Nothing pinned here
+   depends on the sign: the MTF is the modulus of an autocorrelation, and the
+   Strehl ratio is a peak. The **PSF** does: conjugating the pupil mirrors a
+   comatic image about the chief ray, so a reader comparing PSF *images* rather
+   than peaks has to know which sign the other code used. This one is Optiland's.
+4. **The diffraction PSF** is the squared modulus of the zero-padded pupil's
+   FFT: `grid_size` must be a power of two and at least the pupil, the padded
+   array is centred, the transform is an in-crate radix-2 Cooley–Tukey (rows then
+   columns, no dependency), the result is shifted so that the zero frequency sits
+   at `grid_size / 2`, and it is divided by **the square of the transmitting
+   count** — the peak an unaberrated unit-amplitude pupil with the same mask would
+   have. `strehl` is that peak, which is Optiland's `strehl_ratio()` (its
+   `_get_normalization` is `sum(|pupil| > 0)²` and it scales by 100). The pixel
+   is `dx = λ·(size − 1) / (grid_size·n·bandwidth)` mm, which is Optiland's
+   `_get_psf_units` with `Q = grid_size/(num_rays − 1)`.
+5. **The frequency scale is Optiland's too.** One pupil lag is
+   `n·bandwidth / ((size − 1)·λ)`, where `bandwidth` is the difference of the two
+   rim rays' direction cosines along that axis, *traced* and projected onto the
+   image surface's tangent plane (`_get_mtf_frequency_steps`), falling back to
+   2·the paraxial marginal slope when a rim ray does not reach the image. So the
+   last lag is exactly the diffraction cutoff `n·bandwidth/λ`, and a
+   `size`-sample pupil's MTF axis runs 0..cutoff in `size` samples.
+6. **The diffraction MTF** is the normalized autocorrelation of the pupil,
+   `|Σ_u P(u)·P*(u + lag)| / Σ_u |P(u)|²`, evaluated on the two cuts; that is
+   `|FFT(PSF)|` at those lags, and a test computes the transform of the returned
+   PSF grid by a direct sum to show the two agree to `5e-15`.
+7. **The geometric MTF** is Smith, *Modern Optical Engineering* §11.9, as
+   Optiland's `GeometricMTF` implements it: the spot (a uniform grid masked to the
+   disc) is histogrammed into `bins` cells **of its own extent**, and
+   `|Σ_k c_k·exp(2πi·f·x_k)| / Σ_k c_k` of the counts against the cell centres.
+   `bins = 257` matches Optiland's `num_points + 1`. It is reported **unscaled**:
+   Optiland multiplies by the diffraction limit by default (`scale=True`), which
+   is a display convention, so the oracle passes `scale=False`.
+8. **Directions.** Tangential is pupil `y`, the meridional plane of a field in
+   `y`; sagittal is pupil `x`. Optiland's row/column choice, and the one its
+   `GeometricMTF` makes with `yi` for tangential.
+9. **The cutoff** is `n·bandwidth/λ`, reported per direction. The geometric curve
+   takes the caller's frequencies and carries the traced cutoff beside it so the
+   two can be plotted together.
+
+### 10.2 Optiland 0.6.3 against Taffeta, Cooke triplet at EPD 10 mm, 587.6 nm
+
+Made by `docs/optiland_psf_mtf_oracle.py` (Optiland 0.6.3, in a throwaway venv
+outside the repo). The model is the tutorial's prescription **with no clear
+apertures**, which is Optiland's own: every sample transmits, and the mask is the
+nominal disc in both codes. One field on axis and one at 20°, a `64 × 64` pupil,
+`256` zero-padded.
+
+**Strehl ratio** — Optiland `ScalarFFTPSF.strehl_ratio()`, Taffeta
+`DiffractionPsf::strehl`:
+
+| field | Optiland | Taffeta | rel. diff |
+|---|---|---|---|
+| on axis | 0.005280772570 | 0.005300454168 | 3.7e-3 |
+| 20° | 0.007738314447 | 0.007738011846 | 3.9e-5 |
+
+These are peak-intensity ratios, **not** the diffraction-limited Strehl: the
+tutorial's own `Z4` at its published image plane is `−2.4747` waves (§8.3), i.e.
+`W₂₀ = 1.237` waves over the 10 mm pupil, so `exp(−(2π·1.449)²) ≈ 0`. Two codes
+agreeing to four digits on a number that is 1/190 of an ideal peak is a much
+harder test of the OPD, the pupil grid and the normalisation than a near-perfect
+system would be.
+
+**FFT MTF**, at lags 0, 4, 8, 12, 16 … 60 of the 64-lag axis. On axis the pupil
+is a circle, so both cuts are one curve.
+
+| lag | cycles/mm | Optiland | Taffeta |
+|---|---|---|---|
+| 0 | 0.000 | 1.000000000000 | 1.000000000000 |
+| 4 | 22.016 | 0.108795390641 | 0.109142029784 |
+| 8 | 44.031 | 0.090206744404 | 0.090244046347 |
+| 12 | 66.047 | 0.033893485684 | 0.033584449010 |
+| 16 | 88.062 | 0.036111677101 | 0.036360026743 |
+| 20 | 110.078 | 0.006007458188 | 0.005748052669 |
+| 32 | 176.124 | 0.004869575543 | 0.004916445793 |
+| 44 | 242.171 | 0.001280350653 | 0.001327949333 |
+| 60 | 330.233 | 0.007691310050 | 0.007696176162 |
+
+At 20° the two cuts separate, the tangential pupil being the shorter one
+(270.858 cycles/mm against the sagittal 327.355):
+
+| lag | tang cycles/mm | Optiland tang | Taffeta tang | sag cycles/mm | Optiland sag | Taffeta sag |
+|---|---|---|---|---|---|---|
+| 4 | 17.197 | 0.220940327720 | 0.219071155086 | 20.784 | 0.110773053793 | 0.109717069136 |
+| 8 | 34.395 | 0.074461268599 | 0.074587928007 | 41.569 | 0.031835887440 | 0.031297318008 |
+| 12 | 51.592 | 0.024515668551 | 0.024280765343 | 62.353 | 0.018798011218 | 0.018312264201 |
+| 16 | 68.789 | 0.042926807414 | 0.042649023896 | 83.137 | 0.001571510509 | 0.001232234497 |
+| 32 | 137.578 | 0.011322786792 | 0.011340232885 | 166.275 | 0.003857127512 | 0.003534426708 |
+| 60 | 257.959 | 0.009043196648 | 0.009039319952 | 311.765 | 0.009350672457 | 0.009420526346 |
+
+**The frequency axes** agree to `5e-6` relative (each code calibrates from its own
+traced rim rays, so they are pinned separately at `1e-4`): on axis
+`22.01551971` against Taffeta's `22.015624` at lag 4, and the 20° last lags
+`270.857053 / 327.353568` against `270.858568 / 327.355200`.
+
+**Geometric MTF**, unscaled, at Optiland's own frequencies (samples 0, 16, 32 …
+of its `linspace(0, 340.316838, 256)`). On axis the pupil is a circle, so both
+cuts are one curve:
+
+| cycles/mm | Optiland | Taffeta |
+|---|---|---|
+| 0.000 | 1.000000000000 | 1.000000000000 |
+| 21.353 | 0.170622500744 | 0.170773799689 |
+| 42.706 | 0.075466929320 | 0.075568000611 |
+| 64.060 | 0.037867121163 | 0.037748999793 |
+| 85.413 | 0.010585045023 | 0.009922043017 |
+| 106.766 | 0.024172439948 | 0.024228283733 |
+| 213.532 | 0.017939283054 | 0.017252115431 |
+| 320.298 | 0.009132052104 | 0.008666385513 |
+
+and at 20° they separate:
+
+| cycles/mm | Optiland tang | Taffeta tang | Optiland sag | Taffeta sag |
+|---|---|---|---|---|
+| 21.353 | 0.144433767597 | 0.144615550379 | 0.091280898339 | 0.091112995372 |
+| 42.706 | 0.091077452956 | 0.091285196995 | 0.033511673580 | 0.033602993882 |
+| 64.060 | 0.056414711901 | 0.056067351180 | 0.015105002421 | 0.015279055680 |
+| 85.413 | 0.010578081406 | 0.010364349561 | 0.007154291656 | 0.007110747402 |
+| 106.766 | 0.022410409835 | 0.022583605697 | 0.003430701696 | 0.003341843403 |
+| 213.532 | 0.013608569688 | 0.013689565202 | 0.001725681495 | 0.001717307798 |
+| 320.298 | 0.011008926157 | 0.011883567480 | 0.007526187181 | 0.008640418495 |
+
+The geometric curves are down to 0.1 modulation at 37.2 cycles/mm on axis and
+39.2 at 20°, against a 346.7 cycle/mm cutoff: the *design* is blur-limited, and
+the diffraction curve is decoration at these fields. Each field's geometric
+cutoff (`346.746079` on axis, `270.858568` at 20°) is the traced one, 1.9 % above
+Optiland's paraxial `340.316838`, which is what its frequency grid is built on.
+
+**The tolerance the sampling justifies.** The MTF is sampled every
+`1/(λ·F#)/(64 − 1) = 5.5` cycles/mm, and the geometric bin is
+`3.2e-4 mm` of a `0.082 mm` spot — the geometric curve falls 0.04 per cycle/mm
+around 21 cycles/mm, so a one-cycle/mm mismatch of the frequency axis is already
+`4e-2` of the value, which is why both codes are read at the same frequencies
+rather than at the same indices. What is left is the glass: SK16/F2 are fitted by
+different Sellmeier sets, the indices differ in the seventh digit (§8.2), and the
+pupil phase is `2π·OPD` with a `1.45`-wave RMS, so `1e-3` wave of glass is `6e-3`
+radians of phase. Measured, over the 128 pinned FFT-MTF values the worst absolute
+difference is **1.869e-3** and over the 64 geometric ones **1.569e-3**; the pins
+take `2e-3 + 2e-2·|value|` for the FFT curves and `2e-3 + 5e-2·|value|` for the
+geometric ones, and the Strehl ratios `2e-2` relative.
+
+### 10.3 The gates that do not go through Optiland
+
+1. **An ideal pupil** (`PupilFunction::ideal(256)`) gives
+   `2/π(φ − cos φ sin φ)` to **3.5e-4** over all 256 lags and Strehl exactly
+   `1.000000000000000`. The residual is the disc's **staircase on the square
+   grid** and nothing else — a rim of `2π·size/2` cells out of `π·size²/4` — which
+   falls like `size^-1.5`, measured: 8.6e-3 at 32 samples, 3.0e-3 at 64, 8.9e-4 at
+   128, 3.5e-4 at 256, 1.6e-4 at 512. Every tolerance in these two files is a
+   statement about that sampling, and no more.
+2. **A traced perfect paraboloid** (`k = −1`, 20 mm aperture, 50 mm focus, 128
+   samples): the wavefront's RMS is `8.1e-12` waves, Strehl `1.000000000` (to
+   `1e-6`), and the MTF is the same limit curve to **8.9e-4**. This is the
+   aberration-free *system* the plan asked for, as opposed to the ideal pupil:
+   the trace, the reference sphere, the pupil grid and the transform in series.
+3. **A known defocus is Maréchal's.** Moving the paraboloid's image plane by 2, 4
+   and 8 µm gives `W₂₀ = δ·NA²/2λ` to 1.7 % (the traced `1 − cos θ` is 2 % less
+   than the paraxial form) and a Strehl ratio within **0.02–0.6 %** of
+   `exp(−(2πσ)²)` with `σ` the disc's own RMS:
+
+   ```
+   defocus  2.0 µm: σ 0.019325 waves (W₂₀ 0.066944, δ·NA²/2λ 0.068078), Strehl 0.985343, Maréchal 0.985365
+   defocus  4.0 µm: σ 0.038648 waves (W₂₀ 0.133882, δ·NA²/2λ 0.136156), Strehl 0.942405, Maréchal 0.942736
+   defocus  8.0 µm: σ 0.077291 waves (W₂₀ 0.267743, δ·NA²/2λ 0.272312), Strehl 0.785320, Maréchal 0.789908
+   ```
+
+   The first cut of this test took `σ` from `Wavefront::rms_waves`, which spans
+   the whole *rectangular* pattern; the corners are outside the pupil and their
+   defocus is four times the rim's (it goes as the angle squared), which inflated
+   `σ` by 1.54 and made Maréchal look 8 % wrong. The RMS a PSF is compared with
+   is the **disc's**, and that is what the test now uses. Anyone quoting
+   `rms_waves` next to a pupil function must cut the disc first.
+4. **The transform and the autocorrelation agree**: the same window's
+   `|FFT(PSF)|`, computed from the returned grid by a direct sum in the test, and
+   `Mtf::diffraction`'s autocorrelation agree to **4.7e-15** over 16 lags. The
+   two routes share no code, so the MTF cannot pass on a bug in the PSF.
+5. **The axis ends at the cutoff**: on the paraboloid the traced rim rays give
+   `674.039061` cycles/mm, `1/(λ·F#)` from the paraxial model is `680.779452`
+   (1 % more, because a direction cosine is a sine and because the rim ray leaves
+   the curved mirror half a millimetre above the vertex plane it was aimed
+   through). Re-derived in the test from the two rim rays' exit directions, the
+   cutoff matches to `1e-12`, and `MTF(cutoff) < 1e-3`.
+6. **The geometric PSF** is a density: its cells sum to one to `1e-12`, and the
+   same grid divided by its cell area integrates to one.
+
+### 10.4 The bench
+
+`cargo test --release -p taffeta-seq --test psf_mtf_optiland -- --ignored
+--nocapture --test-threads=1 cost_of_a_cooke_diffraction_mtf`, 200 analyses per
+line, six runs. The machine was **loaded** — the other Phase E workers were
+compiling — and the protocol's own rule flags it: six totals spanned
+`7.238`–`14.445` ms. Three runs, the ones that agree:
+
+```
+cooke diffraction mtf (64×64 pupil, 256 padded, one field): 7.238 / 7.379 / 8.638 ms/analysis
+  (pupil 5.126 / 5.150 / 6.127 + psf 1.516 / 1.607 / 1.781 + mtf 0.576 / 0.580 / 0.680)
+cooke diffraction psf and mtf without the trace: psf 1.592 / 1.607 ms, mtf 0.578 / 0.580 ms
+```
+
+Median **7.379 ms**, range 7.238–8.638 (and 8.6–14.4 ms while loaded). The target
+is **≤ 5 ms and it is missed**, by 1.48×.
+
+**It cannot be met from inside this analysis.** The `64 × 64` pupil is 4096 rays
+through seven surfaces at **1.25 µs/ray**, and that is 5.1 ms of the 7.4: 70 % of
+the analysis is the trace and the OPD, which is E1's hot path and no part of
+`psf.rs`/`mtf.rs`. The two pieces this task owns are the transform (1.5 ms) and
+the autocorrelation (0.58 ms, 8 %). The transform was **2.07 ms** at its best
+before this wave's one optimization and **1.52** after it: a zero line's transform
+is zero, and a `64`-sample pupil zero-padded into `256` leaves 192 of the 256 rows
+exactly zero, so `fft_2d` skips them: 64 row transforms and 256 column ones
+instead of 512, and that is the 1.37×. A radix-4 pass with
+precomputed twiddles would take the remaining 1.5 ms to about 0.8 and still leave
+the analysis at 6.7 ms: **the target is a thread-pool decision, not an FFT one.**
+E1's §9.5 measured a cold 8-thread scope at 210–250 µs; with a warm pool the trace
+is ~2.6 ms and the whole analysis ~4.5 ms, inside the budget. That is
+`taffeta-seq`'s `Cargo.toml` and `Wavefront::compute_with`, neither of which this
+task owns.
+
+### 10.5 Tests and counts
+
+`crates/taffeta-seq` is 174 passing and 6 ignored, including E1's three
+`tests/hot_path.rs` tests; **this task adds 20**: nine unit tests (`analysis/psf.rs`
+five: the 1-D and 2-D FFT against a delta, a constant and a separable input, the
+ideal pupil's disc count and cutoff, and the grid's `[-1, 1]` ends;
+`analysis/mtf.rs` four: the limit curve at `φ = π/3`, a delta's unit modulation, an
+even point pair's cosine, and interpolation/`frequency_at`/`area`),
+`tests/psf_mtf.rs` (six, §10.3 and the density), and `tests/psf_mtf_optiland.rs`
+(five, §10.2, of which `cost_of_a_cooke_diffraction_mtf` is `#[ignore]`d).
+
+`cargo test --workspace` green: **794 passed, 0 failed, 18 ignored**. `cargo
+clippy -p taffeta-seq --all-targets` 0 warnings (the workspace's remaining
+warnings are `taffeta-py` and `tests/roulette_deep.rs`, other workers' files at
+the time of writing; E1's §9.6 counted one from this task's
+`tests/psf_mtf_optiland.rs`, which is fixed). `cargo doc -p taffeta-seq --no-deps`
+0 warnings.
+
+### 10.6 Findings for the coordinator
+
+1. **The ≤ 5 ms bench target needs a second thread** (§10.4): the trace is 70 % of
+   the analysis and a warm pool lands it at ~4.5 ms. Optimising the FFT further
+   cannot get there.
+2. **Optiland's `GeometricMTF(num_rays=…)` is a grid size, not a ray count.** It
+   is passed positionally into `SpotDiagram`'s `num_rings`, so `num_rays=100` with
+   `distribution="uniform"` traces a `100 × 100` grid masked to the disc (7668
+   rays), not 100 rays. Quoting "100 rays" from that default would be wrong by
+   two orders of magnitude.
+3. **Optiland's geometric MTF is scaled by the diffraction limit by default**
+   (`scale=True`), and its FFT MTF is clipped to `[0, 1]` and read off
+   `|fft2(psf)|` with `max_freq` scaled by the transmitting fraction of the pupil.
+   All three are display or safety conventions; the oracle passes `scale=False`
+   and the pins are the raw curves.
+4. **RMS values are only comparable within one sample set.** The same on-axis
+   wavefront reads `1.449245` waves on the `64 × 64` disc and `1.483047` on the
+   721-sample hexapolar pattern of §8.3 (Optiland's own number on *that* set is
+   `1.483616`). The reason is the radial weighting, not the surface: the
+   hexapolar set has `E[ρ²] = 0.5326` against `0.5`, and the dominant term is
+   `2ρ² − 1`. Both are right; a report must say which pupil it means.
+5. **The tutorial's image plane is 2.47 waves of defocus from focus**, so its
+   "diffraction MTF" is a defocused system's: 0.11 at 22 cycles/mm on axis, ringed
+   by zeros and revivals above that, and a peak-intensity ratio of 0.005 on axis.
+   The pins are honest and tight, but a reader who wants the *design's* MTF has to
+   move the image plane to the paraxial focus first (both codes accept any image
+   plane, so that is a follow-up measurement, not a code change).
+6. **The OPD sign does not reach the MTF.** A conjugated pupil gives the same
+   autocorrelation modulus, so the diffraction MTF is independent of §8.5.1's sign
+   fix; the PSF is not, and the pupil phase is Optiland's own `exp(−2πi·OPD)`.
+
+Files this wave touched, for the coordinator: **new** `src/analysis/psf.rs`,
+`src/analysis/mtf.rs`, `tests/psf_mtf.rs`, `tests/psf_mtf_optiland.rs`,
+`docs/optiland_psf_mtf_oracle.py`, and this section; **edited** the module doc and
+export lines of `src/analysis/mod.rs`. No other file, no `Cargo.toml` (the FFT is
+in-crate: 60 lines, radix-2, iterative, no dependency), and nothing was committed.
+
+
