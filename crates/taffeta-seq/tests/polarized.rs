@@ -17,8 +17,8 @@ mod common;
 
 use std::sync::Arc;
 
-use taffeta_core::coating::FresnelCoating;
-use taffeta_core::fresnel::Index;
+use taffeta_core::coating::{Coating, FresnelCoating};
+use taffeta_core::fresnel::{Amplitudes, Index, Power};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Interaction, Reflective, Refractive};
 use taffeta_core::material::{Constant, Material, Vacuum};
@@ -112,6 +112,91 @@ fn plane_surface(
         surface = surface.with_coating(Arc::new(FresnelCoating));
     }
     Ok(surface)
+}
+
+/// An amplitude `mag·e^{i·phase}`: the phases of a coating stack, written out.
+fn phased(mag: f64, phase: f64) -> Index {
+    Index::new(mag, 0.0) * Index::new(0.0, phase).exp()
+}
+
+/// A coating with its four amplitudes given outright — the coated stack these
+/// folded-path tests need, where the s/p phase split *is* the physics.
+///
+/// A bare interface only splits phases through an absorbing exit medium, and
+/// `taffeta-seq` does not depend on `taffeta-coatings`; a coating that answers
+/// exactly the amplitudes a stack design produced is the same thing without the
+/// stack. Its response is the modulus squared of each amplitude, which is the
+/// pairing [`Coating::amplitudes`] promises.
+#[derive(Debug, Clone, Copy)]
+struct FixedAmplitudes {
+    rs: Index,
+    rp: Index,
+    ts: Index,
+    tp: Index,
+}
+
+impl FixedAmplitudes {
+    /// A mirror with reflection amplitudes `r_s`, `r_p`.
+    fn mirror(rs: Index, rp: Index) -> Self {
+        Self { rs, rp, ts: re(0.0), tp: re(0.0) }
+    }
+
+    /// A transmitting plate with `t_s`, `t_p`.
+    fn transmitter(ts: Index, tp: Index) -> Self {
+        Self { rs: re(0.0), rp: re(0.0), ts, tp }
+    }
+}
+
+impl Coating for FixedAmplitudes {
+    fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Power {
+        Power {
+            rs: self.rs.norm_sqr(),
+            rp: self.rp.norm_sqr(),
+            ts: self.ts.norm_sqr(),
+            tp: self.tp.norm_sqr(),
+        }
+    }
+
+    fn amplitudes(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Option<Amplitudes> {
+        Some(Amplitudes { rs: self.rs, rp: self.rp, ts: self.ts, tp: self.tp, cos_t: re(1.0) })
+    }
+}
+
+/// A plane face carrying `coating`, reflective or refracting.
+fn coated_face(reflective: bool, coating: Arc<dyn Coating>) -> core::result::Result<Surface, taffeta_core::Error> {
+    let interaction: Arc<dyn Interaction> = if reflective {
+        Arc::new(Reflective::default())
+    } else {
+        Arc::new(Refractive::default())
+    };
+    Ok(Surface::new(Arc::new(Conic::plane()), interaction)
+        .with_frame(Frame::translation(Vec3::zeros())?)
+        .with_coating(coating))
+}
+
+/// `count` 45° fold mirrors in a row, every one tilted about x so the axis
+/// zig-zags `+z → +y → +z → …`, all carrying `coating`. Gaps are positive: this
+/// is the folded spelling, where the axis follows the reflected light.
+fn folded_mirrors(count: usize, coating: Arc<dyn Coating>) -> Resolved {
+    let mut system = SequentialSystem::new(air(), Conjugate::Infinite);
+    for index in 0..count {
+        let tilt_deg = if index % 2 == 0 { 45.0 } else { -45.0 };
+        let break_at = CoordinateBreak::new(Vec3::zeros(), Vec3::new(tilt_deg, 0.0, 0.0));
+        system.push(
+            SeqSurface::new(coated_face(true, Arc::clone(&coating))?, air(), 10.0).with_break(break_at),
+        );
+    }
+    system.resolve()
+}
+
+/// The unfolded twin of [`folded_mirrors`]: the same amplitudes applied as
+/// transmissions down a straight stack, which is what unfolding a mirror is.
+fn unfolded_twin(count: usize, coating: Arc<dyn Coating>) -> Resolved {
+    let mut system = SequentialSystem::new(air(), Conjugate::Infinite);
+    for _ in 0..count {
+        system.push(SeqSurface::new(coated_face(false, Arc::clone(&coating))?, air(), 10.0));
+    }
+    system.resolve()
 }
 
 /// A parallel plate of index `n`, `thickness_mm` thick, coated on both faces so
@@ -396,6 +481,96 @@ fn an_unpolarized_beam_through_one_face_carries_the_scalar_weight() -> TestResul
     let chief = map.chief_power().unwrap_or_default();
     assert!((chief - s.power()).abs() < 1e-9, "chief {chief} vs {}", s.power());
     assert!(map.mean_retardance().abs() < 1e-9, "a dielectric face has no retardance");
+    Ok(())
+}
+
+#[test]
+fn a_double_pass_through_a_quarter_wave_retarder_is_a_half_wave() -> TestResult {
+    // Plate, mirror, plate again: the retarder is met twice, in the same
+    // physical orientation, and the return leg doubles its quarter wave into a
+    // half wave — the textbook double pass. The readout pair used to be rebuilt
+    // per hit (§4 of the step report), which reversed the p̂ *name* on the return
+    // leg and cancelled the two quarters to nothing; the trace now carries one
+    // pair along the beam, and the two add.
+    let retarder: Arc<dyn Coating> = Arc::new(FixedAmplitudes::transmitter(re(1.0), Index::new(0.0, 1.0)));
+    let mut system = SequentialSystem::new(air(), Conjugate::Infinite);
+    system.push(SeqSurface::new(coated_face(false, Arc::clone(&retarder))?, air(), 10.0));
+    // An ideal mirror between two equal media: no coating, so it is the
+    // non-polarizing √weight fallback of the core's amplitude rule.
+    system.push(SeqSurface::new(plane_surface(0.0, true, false)?, air(), 10.0));
+    system.push(SeqSurface::new(coated_face(false, retarder)?, air(), 10.0));
+    let resolved = system.resolve()?;
+
+    let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), LAMBDA_NM, 1.0)?;
+    let traced = trace_polarized(&resolved, &ray, &JonesVector::linear_45())?;
+    assert_eq!(traced.steps.len(), 3, "two transits and the mirror");
+    assert!(traced.trace.blocked.is_none());
+    // The light is turned around: the third surface is met travelling −z.
+    assert!((traced.trace.records[2].incoming.z + 1.0).abs() < 1e-12);
+    let pi = core::f64::consts::PI;
+    let retardance = traced.retardance().unwrap_or_else(|| panic!("a half wave has a retardance"));
+    assert!((retardance - pi).abs() < 1e-12, "a double pass is a half wave, not {retardance}");
+    // The slow axis is the p̂ one on both transits, so the sign is the frame's
+    // own: `+π`, and the magnitude is the same number.
+    let signed = traced.signed_retardance().unwrap_or_default();
+    assert!((signed - pi).abs() < 1e-12, "signed {signed}");
+    // A lossless quarter wave twice is lossless, and a retarder is not a
+    // diattenuator.
+    assert!(traced.diattenuation().unwrap_or_default() < 1e-12);
+    assert!((traced.power() - 1.0).abs() < 1e-12, "power {}", traced.power());
+    // And the carried pair comes back to the one it started in: the fold is
+    // unfolded, not left in the readout.
+    let (input, output) = (
+        traced.input_basis.unwrap_or_else(|| panic!("an input pair")),
+        traced.output_basis.unwrap_or_else(|| panic!("an output pair")),
+    );
+    assert!((output.0 - input.0).norm() < 1e-12 && (output.1 - input.1).norm() < 1e-12, "{output:?} vs {input:?}");
+    Ok(())
+}
+
+#[test]
+fn a_folded_path_matches_its_unfolded_twin_in_retardance_and_diattenuation() -> TestResult {
+    // Every fold mirror is a coating whose r_s and r_p differ in both modulus
+    // and phase; unfolding the fold turns it into a transmission of the same
+    // amplitudes. For an odd and for an even number of folds the two paths must
+    // report the same retardance, the same diattenuation and the same power —
+    // the even case is the one a per-hit readout pair gets wrong by a π of
+    // basis (§4/§7 of the step report), and the odd case is where it happens to
+    // agree, so both are checked.
+    let (rs, rp) = (phased(0.9, 0.3), phased(0.5, 1.1));
+    let per_fold = rp.arg() - rs.arg();
+    let mirror: Arc<dyn Coating> = Arc::new(FixedAmplitudes::mirror(rs, rp));
+    let twin: Arc<dyn Coating> = Arc::new(FixedAmplitudes::transmitter(rs, rp));
+    let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), LAMBDA_NM, 1.0)?;
+
+    for folds in 1..=3_usize {
+        let folded = trace_polarized(&folded_mirrors(folds, Arc::clone(&mirror))?, &ray, &JonesVector::linear_45())?;
+        let unfolded = trace_polarized(&unfolded_twin(folds, Arc::clone(&twin))?, &ray, &JonesVector::linear_45())?;
+        assert_eq!(folded.steps.len(), folds);
+        assert!(folded.trace.blocked.is_none());
+        for record in &folded.trace.records {
+            assert!(
+                (record.incident_angle_deg - 45.0).abs() < 1e-12,
+                "{folds} folds: surface {} is met at {}°",
+                record.index,
+                record.incident_angle_deg
+            );
+        }
+        let (got, want) = (
+            folded.retardance().unwrap_or_else(|| panic!("{folds} folds: no retardance")),
+            unfolded.retardance().unwrap_or_else(|| panic!("{folds} folds: no twin retardance")),
+        );
+        assert!((got - want).abs() < 1e-12, "{folds} folds: retardance {got} vs twin {want}");
+        let (got_d, want_d) = (folded.diattenuation().unwrap_or_default(), unfolded.diattenuation().unwrap_or_default());
+        assert!((got_d - want_d).abs() < 1e-12, "{folds} folds: diattenuation {got_d} vs {want_d}");
+        assert!((folded.power() - unfolded.power()).abs() < 1e-12, "{folds} folds: power");
+        // Both report the coating's own split, added once per fold: the folded
+        // readout is the unfolded one, not one π away from it.
+        let expected = (folds as f64 * per_fold).min(core::f64::consts::PI);
+        assert!((got - expected).abs() < 1e-12, "{folds} folds: {got} vs {expected}");
+        let signed = folded.signed_retardance().unwrap_or_default();
+        assert!((signed - expected).abs() < 1e-12, "{folds} folds: signed {signed}");
+    }
     Ok(())
 }
 

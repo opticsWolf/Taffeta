@@ -20,6 +20,13 @@
 //!   row model writes as `0.0`. An `EVENASPH` surface's `PARM 1` … `PARM 8` are
 //!   the coefficients of r⁴ … r¹⁸ and go to [`Row::even_asphere`] behind a
 //!   leading zero, because that setter's terms start at r².
+//! - **Gratings.** A `DGRATING` surface becomes a row carrying
+//!   [`Grating::new`] with the period its line density implies (`PARM 1` in
+//!   lines per micrometre) and the order the file asks for (`PARM 2`), so the
+//!   trace follows that order with `taffeta_core`'s diffractive interaction. The
+//!   orders either side of it are not emitted, which is reported: a file gives
+//!   no efficiency model, so the grating is ideal and sends all its power into
+//!   the one order.
 //! - **Glasses.** A name the catalogue holds — ignoring case, and through its
 //!   aliases — is used as it is. A name it does not hold is modelled from the
 //!   file's `n_d`/`V_d` hints (or as a constant index when only `n_d` is given)
@@ -100,7 +107,7 @@ use taffeta_io::FormatGlass;
 use taffeta_io::model::{
     FieldType, FormatOpticalSystem, FormatSurface, FormatWavelength, SurfaceType,
 };
-use taffeta_seq::builder::{Row, SystemBuilder};
+use taffeta_seq::builder::{Grating, Row, SystemBuilder};
 use taffeta_seq::{Conjugate, Field, FieldGroup, SeqSurface, SequentialSystem, SurfaceRole};
 
 pub mod glass;
@@ -567,6 +574,27 @@ fn row_for(
                 terms.extend_from_slice(&coefficients);
                 row = row.even_asphere(terms);
             }
+        }
+        SurfaceType::DiffractionGrating => {
+            let Some(grating) = surface.diffraction_grating else {
+                return Err(Error::InvalidParameter(format!(
+                    "surface {number}: a `DGRATING` surface needs a line density and an order, and \
+                     this one carries neither, so there is no grating to trace"
+                )));
+            };
+            let period_mm = grating.period_mm();
+            row = row.grating(Grating::new(period_mm, grating.order));
+            report.surface(
+                number,
+                ImportWarningKind::GratingOrder,
+                format!(
+                    "the `DGRATING` surface is traced into order {} of a {period_mm} mm period \
+                     ({} lines per micrometre) only: the file gives no efficiency model, so the \
+                     grating is ideal and sends all its power into that order, and the orders \
+                     either side of it are not traced",
+                    grating.order, grating.lines_per_um
+                ),
+            );
         }
         other => report.surface(
             number,

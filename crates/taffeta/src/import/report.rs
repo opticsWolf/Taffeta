@@ -40,6 +40,9 @@ pub enum ImportWarningKind {
     CoordinateBreak,
     /// A field coordinate had to be interpreted to fit the sequential model.
     FieldCoordinate,
+    /// A grating is traced into one diffraction order: the file gives no
+    /// efficiency model, so the other orders are not emitted.
+    GratingOrder,
 }
 
 impl fmt::Display for ImportWarningKind {
@@ -54,6 +57,7 @@ impl fmt::Display for ImportWarningKind {
             Self::Aperture => "aperture adjusted",
             Self::CoordinateBreak => "coordinate break approximated",
             Self::FieldCoordinate => "field coordinate interpreted",
+            Self::GratingOrder => "grating order not split",
         })
     }
 }

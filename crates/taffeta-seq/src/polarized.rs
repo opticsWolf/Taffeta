@@ -37,6 +37,24 @@
 //! reports it in world coordinates. [`trace_polarized_field`] skips that step
 //! for a caller that has a world-frame field already.
 //!
+//! # The readout pair is carried along the beam
+//!
+//! Reading an accumulated matrix back as a 2×2 needs a pair at each end, and
+//! taking each end's own surface pair is wrong across a fold: the convention
+//! carries `p̂` unflipped through a reflection while the next hit *names* it as
+//! `ŝ × k̂`, so an even number of reflections reverses the name and the readout
+//! picks that up as a π of basis — not of light — in the retardance
+//! (`step-4b-part2-report.md` §4/§7). The trace therefore carries one pair
+//! along the beam, [`BeamFrame`], starting as the first hit's own basis and
+//! transported through every hit by the change of basis the hit implies. A
+//! folded path then reads out in the pair its unfolded twin would have carried:
+//! the same retardance and the same diattenuation.
+//!
+//! Coordinate breaks need nothing of their own — a break moves the surfaces,
+//! not the field, and the frame lives in world coordinates; a break the ray
+//! runs past is skipped exactly as the scalar trace skips it, and a reversing
+//! row is a hit like any other.
+//!
 //! # Which power is which
 //!
 //! The field's power and the scalar branch weight are the same number for a
@@ -57,7 +75,7 @@ use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{Branch, BranchKind, Context, InteractionKind};
 use taffeta_core::polarization::{
-    AmplitudeSource, ComplexField, JonesMatrix, JonesVector, branch_amplitudes, sp_basis,
+    AmplitudeSource, BeamFrame, ComplexField, JonesMatrix, JonesVector, branch_amplitudes, sp_basis,
 };
 use taffeta_core::types::{Ray, Vec3};
 
@@ -102,7 +120,9 @@ pub struct PolarizedTrace {
     pub prt: Matrix3<Index>,
     /// `(ŝ, p̂_in)` of the first hit, the basis the input state was written in.
     pub input_basis: Option<(Vec3, Vec3)>,
-    /// `(ŝ, p̂_out)` of the last reached surface, the basis of [`Self::field`].
+    /// The readout pair at the last surface reached: the first hit's basis
+    /// transported along the beam through every hit since ([`BeamFrame`]).
+    /// [`Self::field`] and [`Self::jones`] are written in it.
     pub output_basis: Option<(Vec3, Vec3)>,
     /// One step per surface reached.
     pub steps: Vec<PolarizedStep>,
@@ -156,6 +176,22 @@ impl PolarizedTrace {
     #[must_use]
     pub fn retardance(&self) -> Option<f64> {
         self.jones().and_then(|j| j.retardance())
+    }
+
+    /// The **signed** retardance about the readout pair's `ŝ` axis, in
+    /// `(−π, π]`.
+    ///
+    /// The axis is the `ŝ` axis the pair started in: the trace reports the sign
+    /// in the frame the light carried, so a fold cannot flip it. The convention
+    /// is [`JonesMatrix::signed_retardance`]'s at `axis = 0`, which for a
+    /// diagonal readout is `arg(J_pp) − arg(J_ss)` — the same `arg(r_p/r_s)`
+    /// the [core amplitude convention](taffeta_core::polarization) writes a
+    /// hit's phases in. Positive means the `p̂` channel carries the larger
+    /// phase, i.e. `ŝ` is the fast axis; negative means `p̂` is.
+    /// [`Self::retardance`] is its magnitude.
+    #[must_use]
+    pub fn signed_retardance(&self) -> Option<f64> {
+        self.jones().and_then(|j| j.signed_retardance(0.0))
     }
 
     /// Whether the trace reached the image surface, as the scalar trace means
@@ -234,6 +270,12 @@ fn trace_polarized_state(
     let mut prt = Matrix3::<Index>::identity();
     let mut input_basis: Option<(Vec3, Vec3)> = None;
     let mut output_basis: Option<(Vec3, Vec3)> = None;
+    // The pair the readout is written in: the first hit's basis, carried along
+    // the beam by every hit since (see the module documentation).
+    let mut carried: Option<BeamFrame> = None;
+    // The power the field carries into the next surface, `|E|²` after the last
+    // step: the same number that step recorded, so it is summed once.
+    let mut carried_power: Option<f64> = None;
     let mut branches: Vec<Branch> = Vec::with_capacity(2);
 
     for s in system.surfaces() {
@@ -307,7 +349,9 @@ fn trace_polarized_state(
                 state.unwrap_or_else(JonesVector::linear_horizontal).to_field(&basis_in.0, &basis_in.1)
             }
         };
-        let power_before: f64 = e_now.iter().map(|z| z.norm_sqr()).sum();
+        // The power the last step left is the power this one starts with; only
+        // the first hit has to sum the field.
+        let power_before: f64 = carried_power.unwrap_or_else(|| e_now.iter().map(|z| z.norm_sqr()).sum());
         let (source, matrix, power_after) = match primary {
             None => {
                 // Nothing leaves the surface: the field ends here.
@@ -319,8 +363,14 @@ fn trace_polarized_state(
                 let matrix = amplitudes.prt(&current.direction, &hit.global.normal, &k_out);
                 e_now = matrix * e_now;
                 let power = e_now.iter().map(|z| z.norm_sqr()).sum();
-                let basis_out = (basis_in.0, taffeta_core::polarization::p_out(&basis_in.0, &k_out, amplitudes.side));
-                output_basis = Some(basis_out);
+                // The readout pair follows the light through this hit instead
+                // of being rebuilt from the surface's own names: the pair the
+                // hit names on the way in, the p̂ it leaves by, and one change
+                // of basis — all of which are already computed here.
+                let pair_out = taffeta_core::polarization::p_out(&basis_in.0, &k_out, amplitudes.side);
+                let frame = carried.get_or_insert_with(|| BeamFrame::new(basis_in.0, basis_in.1));
+                frame.carry_through(&basis_in, &pair_out);
+                output_basis = Some(frame.pair());
                 (amplitudes.source, matrix, power)
             }
         };
@@ -334,6 +384,7 @@ fn trace_polarized_state(
             power_after,
         });
         e = Some(e_now);
+        carried_power = Some(power_after);
 
         match primary {
             None => {

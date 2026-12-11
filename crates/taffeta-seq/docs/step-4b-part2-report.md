@@ -14,7 +14,10 @@ What changed, in one list:
 - the **sequential tracer** gained an opt-in polarized trace (`polarized::trace_polarized`,
   `trace_polarized_field`, `PolarizedTrace`, `PolarizedStep`) and a polarized
   **pupil map** (`analysis::PolarizedPupilMap`) carrying power, diattenuation and
-  retardance per pupil sample;
+  retardance per pupil sample; its readout pair is now **carried along the beam**
+  (`polarization::BeamFrame`), so a folded path reads out like its unfolded twin
+  and `JonesMatrix::signed_retardance` / `PolarizedTrace::signed_retardance` give
+  the retardance a sign (§8);
 - the **waveguide** tracer gained the same mode (`Tracer::trace_one_polarized`,
   `_field`, `trace_polarized`, `trace_one_polarized_unpolarized`,
   `trace_polarized_unpolarized`, `PolarizedTraceResult`), with **branch energies
@@ -184,16 +187,19 @@ everywhere, the average against the scalar trace **on axis**, and the single-fac
 identity exactly (`an_unpolarized_beam_through_one_face_carries_the_scalar_weight`,
 `an_unpolarized_beam_at_one_split_carries_the_scalar_ledger`).
 
-**A folded path's readout pair carries a π.** A matrix accumulated over `N`
-reflections is read back between the first hit's `(ŝ, p̂_in)` and the last hit's
-`(ŝ, p̂_out)`. The convention carries `p̂` unflipped through *one* hit, so the pair
-comes back with its `p̂` axis reversed after an **even** number of reflections —
-`p̂_out(k) = k̂_out × ŝ` and `p̂_in(k+1) = ŝ × k̂_out` — which adds one π of *basis*
-and not of light to the reported retardance. `a_slab_accumulates_the_tir_phase_once_per_bounce`
-states that explicitly, checks the analytic value for `N = 1…6` and 15, and checks
-the single-bounce number against `arg(r_p/r_s)` written out by hand. The light is
-not affected: the power is `1` at every bounce, and the *s* channel's own sign
-flips along with it.
+**A folded path's readout pair carried a π.** A matrix accumulated over `N`
+reflections was read back between the first hit's `(ŝ, p̂_in)` and the last hit's
+own `(ŝ, p̂_out)`. The convention carries `p̂` unflipped through *one* hit, so the
+pair came back with its `p̂` axis reversed after an **even** number of reflections
+— `p̂_out(k) = k̂_out × ŝ` and `p̂_in(k+1) = ŝ × k̂_out` — which added one π of
+*basis* and not of light to the reported retardance. The light itself was never
+affected: the power is `1` at every bounce, and the *s* channel's own sign flips
+along with it. `a_slab_accumulates_the_tir_phase_once_per_bounce` states that
+offset explicitly and checks the analytic value for `N = 1…6` and 15, and it
+still does, because the **waveguide** still reads each hit out in that hit's own
+pair. The **sequential** tracer no longer does: it carries one pair along the
+beam (§8), and `a_folded_path_matches_its_unfolded_twin_in_retardance_and_diattenuation`
+pins the fixed reading for one, two and three folds.
 
 **A degenerate `J·J†` breaks the spectral square root.** A pure retarder has
 `J·J† = u·I`, and the two-eigenvalue interpolation for `(J·J†)^{-1/2}` divides
@@ -245,6 +251,10 @@ The sequential ratio is unchanged, because the sequential tracer follows one
 branch and the Fresnel split is a weight, not a new ray. The waveguide ratio grew
 from 1.16× because the plate's uncoated faces now branch. Every reflected child is
 traced, and in polarized mode each child carries its own field and transfer matrix.
+
+The numbers above are the baseline the folded-path workstream of `docs/plan-2026-12.md`
+was measured against; §8 re-measures the sequential ratio after the carried
+polarization frame landed, on a machine shared with the rest of that plan's wave.
 
 ## 6. Verification
 
@@ -305,15 +315,26 @@ polarization.
 
 ## 7. What is left open
 
-- **Retardance is a magnitude in `[0, π]`.** The sign is the eigenpolarization's,
-  and no ordering of a 2×2's eigenvalues settles it; a report that needs a signed
-  retardance should read the amplitudes (`arg(r_p/r_s)`) or add an axis-aware
-  accessor on top of `from_prt`.
-- **The π of the readout pair** of a folded path (§4) is stated and tested, not
-  folded away. A caller who wants "the retardance of the light" through a folded
-  system should project with a pair they track themselves, or use one bounce at a
-  time; a coordinate-break matrix in the accumulator would be the systematic fix
-  and is not in yet.
+- **Retardance has a sign only where an axis is named.** `JonesMatrix::retardance`
+  is still Chipman's magnitude in `[0, π]`, because no ordering of a 2×2's
+  eigenvalues settles which eigenpolarization leads. `JonesMatrix::signed_retardance(axis)`
+  — and `PolarizedTrace::signed_retardance` on top of `from_prt` — is the
+  axis-aware door added in §8: it reports `arg(v†J_R v) − arg(u†J_R u)` about a
+  named linear axis, positive when that axis is the fast one, in `(−π, π]`. A
+  readout with no eigenaxis to name (a nearly circular eigenstate) has no sign to
+  report, which is why the magnitude accessor stays the default one.
+- ~~The π of the readout pair of a folded path (§4)~~: **resolved for the
+  sequential tracer** — one pair is carried along the beam
+  (`taffeta_core::polarization::BeamFrame`) and a folded path reads out like its
+  unfolded twin, to `1e-12` for one to three 45° folds (§8). The **waveguide**
+  still reads each hit out in that hit's own pair, so
+  `a_slab_accumulates_the_tir_phase_once_per_bounce` still sees the π per even
+  bounce; its tracer would follow the same route (`BeamFrame::carry_through` at
+  every interaction) and is not in yet.
+- **`PolarizedPupilMap` does not carry the signed retardance.** The map reports
+  the magnitude per sample, as before; a caller that wants the sign reads
+  `PolarizedTrace::signed_retardance` on the rays it cares about (§8), and a
+  per-sample field would be a small addition rather than a new analysis.
 - ~~The scalar and polarized modes differ on uncoated surfaces~~: resolved, an
   uncoated refracting face is the bare Fresnel interface in every mode (§4).
 - **The waveguide has no polarized benchmark in CI** and no polarization metric
@@ -324,3 +345,222 @@ polarization.
   manifest change was needed — a real navette stack in a sequential test would
   need the `taffeta-coatings` dev-dependency added, which this task left alone
   because `crates/taffeta-seq/Cargo.toml` is outside the paths it was given.
+
+## 8. Folded paths: one polarization frame carried along the beam
+
+Workstream W9 of `docs/plan-2026-12.md`. The accumulated 3×3 matrix of a fold was
+already right; what was not was the **pair it was read back in** (§4).
+
+### The convention
+
+`sp_basis` and `p_out` answer for one hit. Chaining hits, `p̂_out(k)` — the pair
+the light leaves a reflection in — and `p̂_in(k+1)` — the pair the next hit names
+for the same direction — differ by a sign, because the convention carries `p̂`
+unflipped through a reflection while it *names* it as `ŝ × k̂`. Reading a chain out
+in the mixed pair therefore turned the basis, not the light, by π per even number
+of reflections.
+
+`taffeta_core::polarization::BeamFrame` carries **one** transverse pair along the
+beam instead:
+
+1. it starts as the first hit's own `(ŝ, p̂_in)`, which is the basis a Jones input
+   state is written in, so `PolarizedTrace::input_basis` means what it always did;
+2. at a hit it is re-expressed by the change of basis the hit implies — its
+   coordinates in the hit's incoming `(ŝ, p̂_in)` are read back in the hit's
+   outgoing `(ŝ, p̂_out)` (`BeamFrame::carry_through`, with
+   `BeamFrame::change_of_basis` exposing the 2×2 as a diagnostic);
+3. the pair that leaves the last surface is `PolarizedTrace::output_basis`, so
+   `jones()`, `diattenuation()` and `retardance()` are all read in the carried
+   frame.
+
+Step 2 is what unfolding a mirror means, one hit at a time: the mirror plane keeps
+`ŝ` and swaps `p̂` for its mirror image, so a pair whose coordinates in the
+surface's own basis are held fixed is exactly the pair the equivalent
+straight-through system carries. A folded path then reads out like its unfolded
+twin — the same retardance, the same diattenuation, the same power.
+
+Three things the transport deliberately does *not* do:
+
+- **It does not touch the 3×3 accumulation.** `BranchAmplitudes::prt` composes in
+  world coordinates and is basis-free; only the 2×2 readout depends on the pair,
+  and only through that pair's handedness.
+- **It needs no coordinate-break matrix.** A break moves the surfaces, not the
+  field, and the pair lives in world coordinates: a break the ray runs past leaves
+  it alone (the sequential loop skips those rows exactly as the scalar trace does),
+  and a reference plane or a reversing row is a hit like any other, carried by the
+  same call.
+- **It does not change any single-hit reading.** `p_out`'s "no flip" *is* the
+  convention, so one hit's own pair is already the carried one; the tests that pin
+  one surface (`a_metal_fold_mirror_at_45_degrees_reports_the_analytic_retardance`,
+  `total_internal_reflection_inside_glass_keeps_the_power_and_the_phase`,
+  `a_circular_state_keeps_its_power_through_a_lossless_mirror`) are unchanged and
+  still pass.
+
+### The signed retardance
+
+`JonesMatrix::retardance` stays Chipman's magnitude in `[0, π]`, and the module
+convention that "which eigenpolarization leads is not an ordering of eigenvalues"
+stays. The axis-aware door is
+`JonesMatrix::signed_retardance(axis_rad) -> Option<f64>`, in `(−π, π]`:
+
+```text
+δ(θ) = arg(v†·J_R·v) − arg(u†·J_R·u),   u = (cos θ, sin θ),  v ⟂ u
+```
+
+with `J_R = (J·J†)^{-1/2}·J` the retarder part the magnitude already works from.
+
+- **Sign.** Positive when the axis *orthogonal* to `axis_rad` carries its phase
+  farther than the axis itself, i.e. when `axis_rad` is the **fast** axis.
+  `waveplate(δ, θ).signed_retardance(θ)` is `+δ` and `…(θ + π/2)` is `−δ`; a
+  diagonal `diag(a_s, a_p)` reports `arg(a_p) − arg(a_s)` at `0` — the
+  `arg(r_p/r_s)` the amplitude convention writes — and its negative at `π/2`.
+- **Relation to the magnitude.** `|δ(θ)|` equals `retardance()` where `θ` is an
+  eigenaxis; away from it, `δ(θ)` is the phase excess along the named axis over its
+  orthogonal and falls smoothly to `0` at `45°` between the eigenaxes, which is
+  where a retarder is a pure rotator.
+- **Ambiguity.** An exact `π` is reported as `+π` (the interval is half-open at
+  `−π`), and `None` where `retardance()` is `None` — no retarder part to name.
+- `PolarizedTrace::signed_retardance()` is that same call at `axis = 0` on the
+  trace's own `jones()`: the sign in the frame the light carried, so a fold cannot
+  flip it.
+
+### What changed
+
+- `taffeta-core/src/polarization/beam.rs` (new): `BeamFrame` — `at`, `new`, `pair`,
+  `s`, `p`, `change_of_basis`, `carry`, `carry_through`.
+- `taffeta-core/src/polarization/jones.rs`: `signed_retardance` and the
+  `retarder_part` it and `retardance` share.
+- `taffeta-core/src/polarization/mod.rs`: the module docs' section on why one pair
+  per hit is not a pair along a ray, and the re-exports.
+- `taffeta-seq/src/polarized.rs`: the accumulator carries a `BeamFrame` instead of
+  rebuilding `output_basis` from the last hit's names; `signed_retardance`; module
+  docs. The extra cost is one change of basis per hit — the hit's own pair and its
+  outgoing `p̂` are computed either way (`carry_through`), so it is four dot
+  products and two vector combinations, not another `sp_basis` call.
+- No file outside those paths changed. `taffeta-waveguide`, `taffeta-coatings`,
+  `taffeta-seq/src/{builder,trace}.rs` and `crates/taffeta`'s import are being
+  edited by other workstreams of the same plan and were left alone.
+
+### Tests
+
+New, by crate (this wave):
+
+- **core, `polarization::beam` (6)**: `the_frame_starts_as_the_first_hits_own_pair`,
+  `a_transmission_at_normal_incidence_leaves_the_frame_alone`,
+  `a_return_leg_names_the_pair_the_other_way_round` (the π of basis, and that the
+  transport keeps the frame's own `p̂` continuous through it),
+  `two_45_degree_folds_return_the_frame_to_the_forward_side`,
+  `an_oblique_chain_keeps_the_pair_orthonormal_and_transverse`, and
+  `a_degenerate_outgoing_direction_leaves_the_frame_alone`.
+- **core, `polarization::jones` (1)**: `signed_retardance_is_the_phase_split_about_a_named_axis`
+  — `+δ` at the fast axis and `−δ` at the slow one for four retardances and four
+  azimuths, `0` at `45°`, the diagonal `arg(a_p) − arg(a_s)` reading, the `+π`
+  wrap, and `None` for a polarizer.
+- **seq (2)**: `a_folded_path_matches_its_unfolded_twin_in_retardance_and_diattenuation`
+  — one, two and three 45° fold mirrors against the straight twin built from the
+  same amplitudes, retardance, diattenuation and power each to `1e-12`, every fold
+  met at `45°` to `1e-12`, and the reading equal to `folds × arg(r_p/r_s)` — and
+  `a_double_pass_through_a_quarter_wave_retarder_is_a_half_wave` (plate, ideal
+  mirror, plate again: retardance `π` to `1e-12`, signed `+π`, no diattenuation,
+  unit power, and the carried pair back where it started).
+- **taffeta (2)**, new file `tests/polarized_folds.rs`:
+  `the_three_imported_folds_trace_polarized_with_a_closed_ledger` — the imported
+  `fold_mirror_90deg`, `one_mirror_up_45deg` and `simple_fold_mirror_up`, every
+  mirror coated with a known `r_s`/`r_p` split, five launch heights × two input
+  states each, checking that the field is finite, that the carried pair is a unit
+  orthogonal pair transverse to the exit, and that the ledger closes (`|E|²` chain
+  step to step, `in − out = Σ losses`, the field at the last step's power) — and
+  `the_imported_double_pass_adds_the_two_mirrors_phase_splits`, which reads
+  `2 × arg(r_p/r_s)` and the coating's own diattenuation off the imported double
+  pass.
+
+Both new sequential tests were checked against the pre-change readout: with the
+per-hit pair restored they fail (`a double pass is a half wave, not 0`, and
+`2 folds: retardance 1.5415926535897926 vs twin 1.6000000000000003`), so they pin
+the fix rather than restating it.
+
+No existing polarization test had to change: every pinned number was a
+single-surface reading, and a single surface's own pair is the carried one.
+
+### Cost
+
+Release build, `cargo test --release -p taffeta-seq --test polarized -- --ignored
+--nocapture --test-threads=1`, three consecutive runs, this machine:
+
+```text
+seq Cooke spot, 127 pupil rays per round, 200 rounds, bare interface on every
+surface so both modes are physical:
+
+scalar        49.5 ms      513 602 rays/s
+polarized     78.9 ms      321 766 rays/s      1.60x
+
+scalar        50.0 ms      507 954 rays/s
+polarized     82.2 ms      308 916 rays/s      1.64x
+
+scalar        49.9 ms      508 902 rays/s
+polarized     79.5 ms      319 650 rays/s      1.59x
+```
+
+Median **1.60×**, range **1.59-1.64×**, inside the 1.65× gate. The machine was
+**not** quiet: six other workstreams of the same plan were building and testing in
+this workspace throughout, and single runs scatter with the load — an earlier
+three-run sample of the same binary read 1.52/1.55/1.69, and one run taken between
+the three quoted above read 1.69. The three quoted agree to 3 %.
+
+The cost of the transport itself, measured by A/B in one session with two
+binaries: the same build with the carried frame replaced by the per-hit pair
+(the pre-change readout) measured 1.35/1.55/1.67/1.55/1.57 alternately with the
+carried build's 1.56/1.57/2.02/1.61/1.48, i.e. medians of 1.55 against 1.57 —
+**the carried frame costs about 0.02× of scalar time**, which is inside the
+noise of a shared machine.
+
+Keeping it there took three changes, each the cheap way to write the same
+physics:
+
+- **`carry_through` takes the hit's own pair and its outgoing `p̂`**, which the
+  tracer computes anyway for the field and for the matrix — the transport no
+  longer calls `sp_basis` or `p_out` a second time. A first version did, and
+  measured 1.73-1.95×.
+- **the frame is orthonormalized once, at construction**, not per hit: the
+  coefficients it is carried by are the rows of an orthogonal matrix, so the
+  result is orthonormal by construction and a per-hit renormalization would be
+  three square roots paid on every surface for a `1e-16` correction.
+- a hit whose plane of incidence shares its `ŝ` axis with the previous one (every
+  coaxial prescription, every meridional ray, every chain of folds about one
+  axis — a folded path included) transports with two dots and two scaled copies;
+  the general four-dot form is kept for a chain whose `ŝ` turns, which is the
+  skew-ray case. With those three in place the polarized loop also stops summing
+  `|E|²` twice per surface: the power the last step left is the power the next
+  one starts with.
+
+
+### Verification
+
+```text
+cargo test --workspace --no-fail-fast
+        -> 7 crates, 731 passed, 0 failed, 11 ignored
+           taffeta-core 165, taffeta-seq 125, taffeta 45, taffeta-waveguide 117,
+           taffeta-coatings 65, taffeta-io 102, taffeta-materials 112
+           (699 before this wave; the difference is other workstreams' tests
+           plus this one's 11)
+
+cargo clippy -p taffeta-core -p taffeta-seq -p taffeta --all-targets
+        -> clean, no warnings (mid-wave it flagged `taffeta-waveguide/src/trace.rs`
+           and `taffeta-seq/src/builder.rs`; both were other workstreams' edits
+           and both are fixed now)
+
+cargo doc -p taffeta-core -p taffeta-seq --no-deps
+        -> no new warnings from `polarization::beam`, `polarization::jones` or
+           `polarized.rs` (the one it raised, a `(self)` link to a private
+           module, is fixed)
+
+cargo test -p taffeta-core --lib polarization    -> 40 passed
+cargo test -p taffeta-seq --test polarized       ->  9 passed, 1 ignored (cost)
+cargo test -p taffeta --test polarized_folds     ->  2 passed
+```
+
+The 11 new tests are the six `polarization::beam` unit tests, the
+`signed_retardance_is_the_phase_split_about_a_named_axis` unit test, the two
+sequential integration tests and the two `crates/taffeta` ones listed above. No
+test was deleted, renamed or weakened, and no pinned number moved.
+

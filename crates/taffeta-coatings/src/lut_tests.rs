@@ -1449,3 +1449,129 @@ fn the_coating_trait_doors_have_their_defaults_and_their_overrides() -> TestResu
     assert_eq!(lut.fallbacks(), before + 1, "the answering door does");
     Ok(())
 }
+
+#[test]
+fn the_grazing_band_is_graded_and_the_zero_inside_it_bounds_the_phase() -> TestResult {
+    // The first cell from grazing is where every stack is worst. Grading it —
+    // nodes at `(k/n)²`, the mirror image of the critical band's grading — is
+    // what the plan asked for, and it is what buys the amplitude, the power and
+    // (away from a mirror's `r_p` zero) the phase their accuracy. What no
+    // grading can do is follow `r_p` through zero: its phase turns over by π
+    // inside whatever cell holds that zero. Both halves are measured here.
+    let bragg = &test_stacks()[1];
+    let build_grazing = |case: &TestStack, grazing: usize| -> TestResult2 {
+        let (front, back) = (constant(case.n_front), constant(case.n_back));
+        CoatingLut::builder(case.stack.clone(), case.registry.clone(), &front, &back)
+            .angle_intervals(64)
+            .wavelength_range_nm(540.0, 560.0, 2.0)
+            .grazing_nodes(grazing)
+            .build()
+    };
+    let exact = NavetteCoating::new(bragg.stack.clone(), bragg.registry.clone());
+    let (ungraded, graded) = (build_grazing(bragg, 0)?, build_grazing(bragg, DEFAULT_GRAZING_NODES)?);
+    println!(
+        "12-layer mirror, 64 intervals, 540-560 nm: ungraded {}x{} nodes, amplitude {:.3e}, phase {:.3e} rad, power {:.3e}; \
+graded {}x{} nodes, amplitude {:.3e}, phase {:.3e} rad, power {:.3e}",
+        ungraded.nodes().0,
+        ungraded.nodes().1,
+        ungraded.max_error(),
+        ungraded.max_phase_error(),
+        ungraded.max_power_error(),
+        graded.nodes().0,
+        graded.nodes().1,
+        graded.max_error(),
+        graded.max_phase_error(),
+        graded.max_power_error()
+    );
+    // An eightfold quieter grazing band for under a tenth more angle nodes.
+    assert!(
+        graded.nodes().0 * 100 <= ungraded.nodes().0 * 112,
+        "grading costs at most 12 % more angle nodes: {} vs {}",
+        graded.nodes().0,
+        ungraded.nodes().0
+    );
+    assert!(
+        graded.max_error() * 4.0 < ungraded.max_error(),
+        "the graded grazing band is at least four times quieter in amplitude: {:.3e} vs {:.3e}",
+        graded.max_error(),
+        ungraded.max_error()
+    );
+    assert!(
+        graded.max_power_error() * 4.0 < ungraded.max_power_error(),
+        "and in power: {:.3e} vs {:.3e}",
+        graded.max_power_error(),
+        ungraded.max_power_error()
+    );
+    // The first cell itself, at both sides' cell midpoints, against the exact
+    // solve: this is the cell the plan's scorecard is about.
+    let first_cell = |lut: &CoatingLut| -> f64 {
+        let nodes = lut.cos_nodes().to_vec();
+        let wavs = lut.wavelength_nodes_nm().to_vec();
+        let mut worst = 0.0_f64;
+        for (front_ray, a, b) in [(true, bragg.n_front, bragg.n_back), (false, bragg.n_back, bragg.n_front)] {
+            for &wavelength in &wavs {
+                let cos_i = 0.5 * (nodes[0] + nodes[1]);
+                let table = lut.lookup_amplitudes(cos_i, wavelength, a, b, front_ray).unwrap_or_else(|| panic!("inside the grid"));
+                let want = exact.amplitudes(cos_i, wavelength, a, b, front_ray);
+                for (got, want) in [(table.0, want.0), (table.1, want.1)] {
+                    worst = worst.max((got.norm() - want.norm()).abs() / want.norm().max(1.0));
+                }
+            }
+        }
+        worst
+    };
+    let (ungraded_cell, graded_cell) = (first_cell(&ungraded), first_cell(&graded));
+    println!("first cell from grazing: amplitude error {ungraded_cell:.3e} ungraded, {graded_cell:.3e} graded");
+    assert!(
+        graded_cell * 4.0 < ungraded_cell,
+        "the first cell is at least four times quieter: {graded_cell:.3e} vs {ungraded_cell:.3e}"
+    );
+
+    // A phase gate the grazing *band* was costing, on a stack whose phase turns
+    // over there without a zero of its own: the MgF2 AR layer on a total
+    // reflection side. On the base grid — no refinement involved — grading
+    // takes it from `1.6e-2` rad to `2.0e-3` and so from missing a `5e-3` gate
+    // to meeting it.
+    let ar = &test_stacks()[0];
+    let (ar_ungraded, ar_graded) = (build_grazing(ar, 0)?, build_grazing(ar, DEFAULT_GRAZING_NODES)?);
+    println!(
+        "AR stack, 64 intervals, 540-560 nm: phase {:.3e} rad ungraded, {:.3e} rad graded (gate 5e-3)",
+        ar_ungraded.max_phase_error(),
+        ar_graded.max_phase_error()
+    );
+    assert!(ar_ungraded.max_phase_error() > 5e-3, "the ungraded band misses a 5e-3 rad gate: {:.3e}", ar_ungraded.max_phase_error());
+    assert!(ar_graded.max_phase_error() <= 5e-3, "the graded band meets it: {:.3e}", ar_graded.max_phase_error());
+
+    // And the part that stays out of reach: with per-cell refinement the mirror
+    // reaches a few `1e-3` rad but not `1e-3`, because the cell that holds the
+    // zero of `r_p` cannot pass *any* phase gate until its midpoint sits within
+    // `PHASE_MIN_MODULUS / |dr/dcos θ|` of the zero — a cell width of `1e-5`
+    // in `cos θ`, i.e. five orders of magnitude more nodes than a table is for.
+    // The builder reports the number and `target_met == false` rather than
+    // claiming otherwise.
+    let (front, back) = (constant(bragg.n_front), constant(bragg.n_back));
+    let tight = CoatingLut::builder(bragg.stack.clone(), bragg.registry.clone(), &front, &back)
+        .angle_intervals(64)
+        .wavelength_range_nm(540.0, 560.0, 2.0)
+        .target_error(1e-3)
+        .target_phase_error(1e-3)
+        .build()?;
+    println!(
+        "phase gate of 1e-3 rad: {}x{} nodes, {} rounds, met {}, amplitude {:.2e}, phase {:.2e} rad",
+        tight.nodes().0,
+        tight.nodes().1,
+        tight.refinements(),
+        tight.target_met(),
+        tight.max_error(),
+        tight.max_phase_error()
+    );
+    assert!(tight.max_error() <= 1e-3, "the amplitude gate is reachable: {:.2e}", tight.max_error());
+    assert!(!tight.target_met(), "the zero of r_p still bounds the phase gate");
+    assert!(
+        tight.max_phase_error() < graded.max_phase_error() / 10.0,
+        "refinement still improves it: {:.2e} vs {:.2e}",
+        tight.max_phase_error(),
+        graded.max_phase_error()
+    );
+    Ok(())
+}

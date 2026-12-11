@@ -94,10 +94,25 @@
 //!
 //! [`Stokes`] is the incoherent side of the same story: what an unpolarized
 //! input adds up to.
+//!
+//! # One pair per hit is not a pair along the ray
+//!
+//! [`sp_basis`] and [`p_out`] answer for **one** hit. Chaining hits, the pair a
+//! reflection leaves by and the pair the next hit names for the same direction
+//! differ in `p̂` by a sign: [`p_out`] carries `p̂` unflipped, and
+//! [`sp_basis`] names it as `ŝ × k̂`, so an even number of reflections reverses
+//! the name. A 2×2 readout written in that mixed pair picks the reversal up as
+//! a π of *basis*, not of light, and retardance — a phase difference — comes
+//! back off by π. [`BeamFrame`] is the accumulator's answer: one transverse pair
+//! carried along the beam and re-expressed at each hit by the change of basis
+//! the hit implies, so a folded path reads out in the pair its unfolded twin
+//! would have carried.
 
+mod beam;
 mod jones;
 mod transfer;
 
+pub use beam::BeamFrame;
 pub use jones::{ComplexField, JonesMatrix, JonesVector, Stokes, as_complex, dot_real, rotation};
 pub use transfer::{
     AmplitudeSource, BranchAmplitudes, branch_amplitudes, branch_prt, branch_side, prt_in_frame,

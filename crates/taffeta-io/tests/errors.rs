@@ -80,17 +80,39 @@ fn an_unknown_surface_type_is_an_error() {
 }
 
 #[test]
-fn a_grating_from_a_real_file_is_an_error_not_a_silent_drop() {
-    // Optiland's flat transmission grating starts with a DGRATING surface.
-    let error = common::parse_error(include_bytes!("fixtures/flat_transmission_grating.zmx"));
-    assert_eq!(
-        error,
-        FormatParseError::UnsupportedSurfaceType {
-            line: 102,
-            surface_type: "DGRATING".to_string()
-        },
+fn a_grating_parameter_the_reader_cannot_place_is_an_error() {
+    // `PARM 1` and `PARM 2` of a `DGRATING` surface are its line density and
+    // its order. A third parameter would change the traced geometry, so it is
+    // refused rather than dropped.
+    let error = common::parse_error(
+        b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0.2\nPARM 2 -1\nPARM 3 5\nCURV 0\n",
+    );
+    assert!(
+        matches!(error, FormatParseError::UnsupportedParameter { line: 7, .. }),
         "{error}"
     );
+    assert!(error.to_string().contains("DGRATING"), "{error}");
+}
+
+#[test]
+fn a_grating_without_a_density_or_an_order_is_an_error() {
+    // Half a grating is not a plane: without `PARM 2` there is no order to
+    // trace, and without `PARM 1` no lines to diffract off.
+    let no_order = common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0.2\n");
+    assert!(
+        matches!(no_order, FormatParseError::UnsupportedParameter { line: 5, .. }),
+        "{no_order}"
+    );
+    assert!(no_order.to_string().contains("PARM 2"), "{no_order}");
+    let no_density = common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 2 -1\n");
+    assert!(no_density.to_string().contains("PARM 1"), "{no_density}");
+    // A density of zero is no grating, and a fractional order is not an order.
+    let zero_density =
+        common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0\nPARM 2 -1\n");
+    assert!(zero_density.to_string().contains("positive"), "{zero_density}");
+    let fractional_order =
+        common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0.2\nPARM 2 -0.5\n");
+    assert!(fractional_order.to_string().contains("whole number"), "{fractional_order}");
 }
 
 #[test]

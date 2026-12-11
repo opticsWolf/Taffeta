@@ -2,11 +2,12 @@
 //!
 //! [`Scene::nearest`](crate::Scene::nearest) has to answer "which surface does
 //! this ray meet first" for every ray of every branch, and the linear scan
-//! behind [`LinearScan`] answers it by intersecting every surface. That is the
-//! whole cost of a scene with more than a handful of surfaces: the four edge
-//! walls of a slab ([`EdgeWalls`](crate::EdgeWalls)) cost about 12 % on the
-//! expansion fixture, and a 40-mirror [`CascadeBuilder`](crate::CascadeBuilder)
-//! cascade pays 40 intersections per hit.
+//! behind [`LinearScan`](crate::scene::LinearScan) answers it by intersecting
+//! every surface. That is the whole cost of a scene with more than a handful of
+//! surfaces: the four edge walls of a slab ([`EdgeWalls`](crate::EdgeWalls))
+//! cost about 12 % on the expansion fixture, and a 40-mirror
+//! [`CascadeBuilder`](crate::CascadeBuilder) cascade pays 40 intersections per
+//! hit.
 //!
 //! This module fills the [`BroadPhase`] seam with a binary bounding-volume
 //! hierarchy of axis-aligned boxes: one leaf per surface, inner nodes that are
@@ -41,7 +42,7 @@
 //!   which every ray sees.
 //!
 //! The sampled hull is the one place where a box is not derived in closed form:
-//! no [`Geometry`](taffeta_core::Geometry) promises a curvature bound, so the
+//! no [`Geometry`] promises a curvature bound, so the
 //! margin is a first-order estimate from the sampled
 //! [`sag_gradient`](taffeta_core::Geometry::sag_gradient). It is exact for a
 //! plane and comfortable for a conic or an asphere over the apertures the
@@ -63,6 +64,13 @@
 //! [`Scene::build_bvh`](crate::Scene::build_bvh) builds it eagerly, and
 //! [`Scene::use_linear_scan`](crate::Scene::use_linear_scan) pins the reference
 //! scan.
+//!
+//! A leaf is entered as the union of its surfaces' boxes, and then tests each
+//! surface's own box: a large box beside a small one — an edge wall beside a
+//! mirror, the case [`CascadeBuilder`](crate::CascadeBuilder)'s rim makes — is
+//! then one slab test rather than an intersection the ray could never have
+//! made. `tests/broad_phase.rs` keeps the tree and the reference scan in
+//! agreement on the whole ledger, bit for bit.
 //!
 //! The hierarchy itself falls back to the linear scan below
 //! [`DEFAULT_MIN_SURFACES`] surfaces, because walking a tree costs more than it
@@ -424,6 +432,14 @@ pub struct Bvh {
     order: Vec<usize>,
     /// Surfaces with no usable box, which every ray tests.
     always: Vec<usize>,
+    /// Each surface's own box, by the id it had at the build.
+    ///
+    /// A leaf holds up to [`LEAF_SIZE`] surfaces and is entered as a union, so
+    /// a large box beside a small one — an edge wall beside a mirror, the case
+    /// the cascade's rim makes — would otherwise drag its neighbour into every
+    /// query that meets the leaf at all. Testing the surface's own box is one
+    /// slab test, and it stops there instead of paying for an intersection.
+    boxes: Vec<Option<Aabb>>,
 }
 
 impl Bvh {
@@ -440,9 +456,12 @@ impl Bvh {
     #[must_use]
     pub fn with_min_surfaces(surfaces: &[SceneSurface], min_surfaces: usize) -> Self {
         let mut always = Vec::new();
+        let mut boxes: Vec<Option<Aabb>> = Vec::with_capacity(surfaces.len());
         let mut items: Vec<(usize, Aabb)> = Vec::with_capacity(surfaces.len());
         for (id, scene_surface) in surfaces.iter().enumerate() {
-            match surface_bounds(scene_surface).aabb {
+            let bounds = surface_bounds(scene_surface).aabb;
+            boxes.push(bounds);
+            match bounds {
                 Some(bounds) => items.push((id, bounds)),
                 None => always.push(id),
             }
@@ -454,7 +473,7 @@ impl Bvh {
         } else {
             nodes.clear();
         }
-        Self { nodes, order, always }
+        Self { nodes, order, always, boxes }
     }
 
     /// Surface ids that every ray tests, because their shape is not bounded.
@@ -473,6 +492,19 @@ impl Bvh {
     #[must_use]
     pub fn is_built(&self) -> bool {
         !self.nodes.is_empty()
+    }
+
+    /// Whether the ray reaches the surface inside its own box.
+    ///
+    /// This is the leaf-level prune: a surface with no box is reachable (it is
+    /// on the always-test list anyway), and a surface whose box the ray misses
+    /// cannot be hit inside its aperture, so `consider` would have thrown the
+    /// hit away.
+    fn reaches(&self, id: usize, ray: &Ray, reciprocal: &Reciprocal, t_min: f64) -> bool {
+        match self.boxes.get(id) {
+            Some(Some(bounds)) => bounds.entry(ray, reciprocal, t_min).is_some(),
+            _ => true,
+        }
     }
 }
 
@@ -540,7 +572,13 @@ impl BroadPhase for Bvh {
             top -= 1;
             let (node, _) = stack[top];
             match self.nodes[node].kind {
-                NodeKind::Leaf { start, count } => out.extend(self.order[start..start + count].iter().copied()),
+                NodeKind::Leaf { start, count } => {
+                    for &id in &self.order[start..start + count] {
+                        if self.reaches(id, ray, &reciprocal, f64::NEG_INFINITY) {
+                            out.push(id);
+                        }
+                    }
+                }
                 NodeKind::Inner { left, right } => {
                     let mut children = [
                         (left, self.nodes[left].bounds.entry(ray, &reciprocal, f64::NEG_INFINITY)),
@@ -599,7 +637,9 @@ impl BroadPhase for Bvh {
             match self.nodes[node].kind {
                 NodeKind::Leaf { start, count } => {
                     for &id in &self.order[start..start + count] {
-                        consider(surfaces, id, ray, t_min, &mut best)?;
+                        if self.reaches(id, ray, &reciprocal, t_min) {
+                            consider(surfaces, id, ray, t_min, &mut best)?;
+                        }
                     }
                 }
                 NodeKind::Inner { left, right } => {

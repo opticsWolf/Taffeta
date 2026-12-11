@@ -48,7 +48,7 @@
 //! [`Tracer::trace`] follows power weights, which is all a scalar ledger needs.
 //! [`Tracer::trace_one_polarized`] follows the **field**: every branch carries a
 //! complex 3-vector, its operator comes from
-//! [`branch_amplitudes`](taffeta_core::polarization::branch_amplitudes) — the
+//! [`branch_amplitudes`] — the
 //! coating's `r_s, r_p` and `t_s, t_p`, or the bare interface's — and its
 //! **energy is `|E|²`** rather than the interaction's scalar weight. The ledger is
 //! the same five buckets computed the same way, so
@@ -77,15 +77,17 @@
 //! order, so results are in a fixed order and — with per-ray streams — bitwise
 //! identical from run to run.
 
+use std::cell::RefCell;
+
 use rayon::prelude::*;
 
 use taffeta_core::fresnel::Index;
-use taffeta_core::interaction::{Branch, BranchKind, Context};
+use taffeta_core::interaction::{Branch, BranchKind, Context, InteractionKind};
 use taffeta_core::nalgebra::Matrix3;
 use taffeta_core::polarization::{
     ComplexField, JonesMatrix, JonesVector, Stokes, branch_amplitudes,
 };
-use taffeta_core::{Outgoing, Ray, Vec3};
+use taffeta_core::{Frame, Outgoing, Ray, Vec3};
 
 use crate::error::Result;
 use crate::path::{PathRecord, PathStep};
@@ -248,6 +250,112 @@ impl TraceResult {
     }
 }
 
+/// Where one step of a recorded path sits in [`LoopScratch::paths`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PathLink(usize);
+
+impl PathLink {
+    /// No step at all: the launch state.
+    const NONE: Self = Self(usize::MAX);
+}
+
+/// One recorded step, and the step before it.
+///
+/// A recorded branch is a chain of steps, and every child extends its parent's
+/// chain by one. Keeping the steps in one array and linking each to its parent
+/// means a branching trace records its paths without a heap vector per child.
+#[derive(Debug, Clone)]
+struct PathNode {
+    /// The interaction itself.
+    step: PathStep,
+    /// The step before it, or [`PathLink::NONE`] at the launch.
+    parent: PathLink,
+}
+
+/// The buffers one trace reuses across the rays it traces.
+///
+/// Every ray of a batch runs the same loop, so the pending stack, the branch
+/// lists and the recorded paths are grown once and cleared between rays: a
+/// trace allocates for the tree it explores, not once per ray it starts.
+#[derive(Debug, Default)]
+struct LoopScratch {
+    /// Candidate list of the surface search.
+    candidates: Vec<usize>,
+    /// Branches of one interaction.
+    branches: Vec<Branch>,
+    /// Outgoing rays of one interaction, as `Surface::interact` builds them.
+    outgoing: Vec<Outgoing>,
+    /// Children of one interaction, with their fields (roulette mode only).
+    children: Vec<ChildState>,
+    /// The scalar pending stack.
+    pending: Vec<Pending>,
+    /// The polarized pending stack.
+    polarized: Vec<PolarizedPending>,
+    /// Path nodes, linked into the recorded chains.
+    paths: Vec<PathNode>,
+}
+
+impl LoopScratch {
+    /// Empty buffers.
+    fn new() -> Self {
+        Self::default()
+    }
+}
+
+thread_local! {
+    /// The buffers of the calling thread, grown once and reused by every trace
+    /// it runs.
+    ///
+    /// A batch hands each ray a slice of one thread's work, so the buffers of a
+    /// thread outlive its rays; keeping them here rather than in the loop is
+    /// what makes a trace allocate for the tree it explores instead of for
+    /// every ray it starts. Re-entry would borrow twice, which no tracer path
+    /// does: a trace never calls another trace.
+    static SCRATCH: RefCell<LoopScratch> = RefCell::new(LoopScratch::new());
+}
+
+/// Runs `body` with the calling thread's buffers.
+fn with_scratch<T>(body: impl FnOnce(&mut LoopScratch) -> T) -> T {
+    SCRATCH.with(|cell| body(&mut cell.borrow_mut()))
+}
+
+/// The steps of the chain ending at `link`, first step first.
+fn recorded(paths: &[PathNode], link: PathLink) -> PathRecord {
+    let mut steps = Vec::new();
+    let mut cursor = link;
+    while let Some(node) = paths.get(cursor.0) {
+        steps.push(node.step.clone());
+        cursor = node.parent;
+    }
+    steps.reverse();
+    PathRecord { steps }
+}
+
+/// Records `step` behind `parent` and returns the new link.
+fn push_path(paths: &mut Vec<PathNode>, parent: PathLink, step: PathStep) -> PathLink {
+    paths.push(PathNode { step, parent });
+    PathLink(paths.len() - 1)
+}
+
+/// Whether both indices are finite, as
+/// [`Surface::interact`](taffeta_core::Surface::interact) asks before it
+/// interacts.
+///
+/// [`Surface::interact`](taffeta_core::Surface::interact) is not used by the hot
+/// loop (it allocates a branch list per call), so its guard is asked here, with
+/// its own message.
+fn check_indices(n1: Index, n2: Index) -> Result<()> {
+    for (name, index) in [("n1", n1), ("n2", n2)] {
+        if !(index.re.is_finite() && index.im.is_finite()) {
+            return Err(taffeta_core::Error::InvalidParameter(format!(
+                "{name} is not a finite index: {index}; the material has no value here"
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
 /// One ray waiting to be traced.
 #[derive(Debug, Clone)]
 struct Pending {
@@ -257,8 +365,8 @@ struct Pending {
     depth: u32,
     /// TIR steps behind it.
     tir: u32,
-    /// The path, empty unless recording.
-    path: Vec<PathStep>,
+    /// The last step of its path, or [`PathLink::NONE`] unless recording.
+    path: PathLink,
 }
 
 /// A tracer over one scene with one configuration.
@@ -283,15 +391,24 @@ impl<'a> Tracer<'a> {
     /// Propagates surface intersection, interaction and ray construction
     /// errors from `taffeta-core`.
     pub fn trace_one(&self, ray: &Ray, seed: u64) -> Result<TraceResult> {
+        with_scratch(|scratch| self.trace_one_with(scratch, ray, seed))
+    }
+
+    /// [`Tracer::trace_one`], into buffers that outlive the call.
+    ///
+    /// The loop is the same either way; sharing the buffers between the rays of
+    /// a batch is what keeps it off the heap.
+    fn trace_one_with(&self, scratch: &mut LoopScratch, ray: &Ray, seed: u64) -> Result<TraceResult> {
         let cfg = self.config;
         let record = cfg.max_paths > 0;
         let mut rng = Rng::new(seed);
-        let mut scratch: Vec<usize> = Vec::with_capacity(self.scene.len());
-        let mut branches: Vec<Outgoing> = Vec::with_capacity(4);
-        let mut stack: Vec<Pending> = vec![Pending { ray: *ray, depth: 0, tir: 0, path: Vec::new() }];
+        let LoopScratch { candidates, branches, outgoing, pending, paths, .. } = scratch;
+        pending.clear();
+        paths.clear();
+        pending.push(Pending { ray: *ray, depth: 0, tir: 0, path: PathLink::NONE });
         let mut out = TraceResult { input: ray.energy, ..TraceResult::default() };
 
-        while let Some(item) = stack.pop() {
+        while let Some(item) = pending.pop() {
             let energy = item.ray.energy;
             if energy < cfg.energy_cutoff {
                 out.cutoff += energy;
@@ -303,20 +420,44 @@ impl<'a> Tracer<'a> {
                 out.cutoff += energy;
                 continue;
             }
-            let Some((id, hit)) = self.scene.nearest(&item.ray, cfg.t_min, &mut scratch)? else {
+            let Some((id, hit)) = self.scene.nearest(&item.ray, cfg.t_min, candidates)? else {
                 out.escaped += energy;
                 continue;
             };
             let scene_surface = &self.scene.surfaces()[id];
             let (n1, n2) = scene_surface.media(hit.global.front_face, item.ray.wavelength_nm);
+            let surface = &scene_surface.surface;
+            // The interaction and its outgoing rays, resolved here rather than
+            // through `Surface::interact`: that one builds a branch list of its
+            // own on every call, which is a heap allocation per hit.
+            check_indices(n1, n2)?;
+            let ctx = Context {
+                direction: hit.local_ray.direction,
+                hit: &hit.local,
+                n1,
+                n2,
+                wavelength_nm: item.ray.wavelength_nm,
+                coating: surface.interaction.coating().or(surface.coating.as_deref()),
+            };
             branches.clear();
-            scene_surface.surface.interact(&hit, n1, n2, &mut branches)?;
+            surface.interaction.interact(&ctx, branches);
+            outgoing.clear();
+            for branch in branches.iter() {
+                let direction = surface.frame.to_global_direction(branch.direction);
+                let child = Ray::new(
+                    hit.global.point,
+                    direction,
+                    hit.local_ray.wavelength_nm,
+                    hit.local_ray.energy * branch.weight,
+                )?;
+                outgoing.push(Outgoing { ray: child, kind: branch.kind });
+            }
             out.interactions += 1;
             out.max_depth = out.max_depth.max(item.depth + 1);
 
             // Whatever the branches do not carry was removed at this surface:
             // a coating's absorption, an absorbing interaction, a blocked ray.
-            let carried: f64 = branches.iter().map(|b| b.ray.energy).sum();
+            let carried: f64 = outgoing.iter().map(|b| b.ray.energy).sum();
             let removed = (energy - carried).max(0.0);
             if removed > 0.0 {
                 match scene_surface.role {
@@ -332,7 +473,7 @@ impl<'a> Tracer<'a> {
                             stokes: None,
                         });
                         if record && out.paths.len() < cfg.max_paths {
-                            out.paths.push(PathRecord { steps: item.path.clone() });
+                            out.paths.push(recorded(paths, item.path));
                         }
                     }
                     SurfaceRole::Optical => out.absorbed += removed,
@@ -340,7 +481,7 @@ impl<'a> Tracer<'a> {
                 }
             }
 
-            if branches.is_empty() {
+            if outgoing.is_empty() {
                 continue;
             }
             let chosen = match cfg.mode {
@@ -348,13 +489,13 @@ impl<'a> Tracer<'a> {
                 TraceMode::RussianRoulette => {
                     // Probability proportional to weight, full energy carried
                     // down the chosen branch, so E[carried along i] = wᵢ.
-                    Some(roulette_pick(&branches, rng.next_f64(), carried))
+                    Some(roulette_pick(outgoing, rng.next_f64(), carried))
                 }
             };
             // `energy − removed` rather than `carried`, so an interaction whose
             // weights overshoot 1.0 cannot invent energy along the roulette path.
             let full = energy - removed;
-            for (i, branch) in branches.drain(..).enumerate() {
+            for (i, branch) in outgoing.drain(..).enumerate() {
                 if chosen.is_some_and(|pick| pick != i) {
                     continue;
                 }
@@ -366,18 +507,22 @@ impl<'a> Tracer<'a> {
                 if is_tir {
                     out.tir_count += 1;
                 }
-                let mut path = Vec::new();
-                if record {
-                    path.clone_from(&item.path);
-                    path.push(PathStep {
-                        surface: id,
-                        kind: branch.kind,
-                        energy: child.energy,
-                        point: hit.global.point,
-                        field: None,
-                    });
-                }
-                stack.push(Pending {
+                let path = if record {
+                    push_path(
+                        paths,
+                        item.path,
+                        PathStep {
+                            surface: id,
+                            kind: branch.kind,
+                            energy: child.energy,
+                            point: hit.global.point,
+                            field: None,
+                        },
+                    )
+                } else {
+                    PathLink::NONE
+                };
+                pending.push(Pending {
                     ray: child,
                     depth: item.depth + 1,
                     tir: item.tir + u32::from(is_tir),
@@ -399,7 +544,9 @@ impl<'a> Tracer<'a> {
             .map(|(index, ray)| {
                 #[allow(clippy::cast_possible_truncation)]
                 let index = index as u64;
-                self.trace_one(ray, Rng::stream_seed(self.config.seed, index))
+                with_scratch(|scratch| {
+                    self.trace_one_with(scratch, ray, Rng::stream_seed(self.config.seed, index))
+                })
             })
             .collect()
     }
@@ -502,9 +649,6 @@ struct PolarizedPending {
     ray: Ray,
     /// The field it carries, in world coordinates.
     field: ComplexField,
-    /// The input state, for the one item launched before a plane of incidence
-    /// exists; every child carries `None`.
-    state: Option<JonesVector>,
     /// The operator accumulated behind it.
     prt: Matrix3<Index>,
     /// The `(ŝ, p̂)` pair of the last surface it met.
@@ -513,8 +657,8 @@ struct PolarizedPending {
     depth: u32,
     /// TIR steps behind it.
     tir: u32,
-    /// The path, empty unless recording.
-    path: Vec<PathStep>,
+    /// The last step of its path, or [`PathLink::NONE`] unless recording.
+    path: PathLink,
 }
 
 /// The state a trace resolves last: its field, its accumulated operator and the
@@ -538,6 +682,47 @@ impl ChildState {
     /// The power the field carries, `|E|²`.
     fn power(&self) -> f64 {
         self.field.iter().map(|z| z.norm_sqr()).sum()
+    }
+}
+
+/// The incident side of one interaction, in the form a branch's operator needs.
+///
+/// Every branch of a hit shares the incident field, the incident direction, the
+/// normal and the `ŝ` of the plane of incidence; only the branch's own
+/// amplitudes and direction differ. Bundling the shared half keeps the inner
+/// loop to one call per branch.
+struct Handed<'a> {
+    /// The interaction's context.
+    ctx: &'a Context<'a>,
+    /// What kind of interaction it is.
+    kind: InteractionKind,
+    /// The incident direction, in world coordinates.
+    k_in: &'a Vec3,
+    /// The world normal at the hit.
+    normal: &'a Vec3,
+    /// The `ŝ` of the plane of incidence at the hit.
+    s_hat: &'a Vec3,
+    /// The surface's frame, for the outgoing directions.
+    frame: &'a Frame,
+    /// The field arriving at the hit.
+    incident: &'a ComplexField,
+}
+
+impl Handed<'_> {
+    /// What `branch` makes of the incident field.
+    fn of(&self, branch: &Branch) -> ChildState {
+        let direction = self.frame.to_global_direction(branch.direction);
+        let amplitudes = branch_amplitudes(self.ctx, branch, self.kind);
+        let matrix = amplitudes.prt(self.k_in, self.normal, &direction);
+        ChildState {
+            field: matrix * *self.incident,
+            matrix,
+            basis: (
+                *self.s_hat,
+                taffeta_core::polarization::p_out(self.s_hat, &direction, amplitudes.side),
+            ),
+            direction,
+        }
     }
 }
 
@@ -615,12 +800,21 @@ impl Tracer<'_> {
         field: Option<ComplexField>,
         seed: u64,
     ) -> Result<PolarizedTraceResult> {
+        with_scratch(|scratch| self.trace_polarized_with(scratch, ray, state, field, seed))
+    }
+
+    /// [`Tracer::trace_polarized_inner`], into buffers that outlive the call.
+    fn trace_polarized_with(
+        &self,
+        scratch: &mut LoopScratch,
+        ray: &Ray,
+        state: Option<JonesVector>,
+        field: Option<ComplexField>,
+        seed: u64,
+    ) -> Result<PolarizedTraceResult> {
         let cfg = self.config;
         let record = cfg.max_paths > 0;
         let mut rng = Rng::new(seed);
-        let mut scratch: Vec<usize> = Vec::with_capacity(self.scene.len());
-        let mut branches: Vec<Branch> = Vec::with_capacity(4);
-        let mut children: Vec<ChildState> = Vec::with_capacity(4);
         let given = field.unwrap_or_else(ComplexField::zeros);
         let given_power: f64 = given.iter().map(|z| z.norm_sqr()).sum();
         // In polarized mode `energy` is `|E|²` everywhere, from the launch on.
@@ -628,21 +822,26 @@ impl Tracer<'_> {
         if field.is_some() {
             root.energy = given_power;
         }
-        let mut stack: Vec<PolarizedPending> = vec![PolarizedPending {
+        let LoopScratch { candidates, branches, children, polarized, paths, .. } = scratch;
+        polarized.clear();
+        paths.clear();
+        polarized.push(PolarizedPending {
             ray: root,
             field: given,
-            state,
             prt: Matrix3::identity(),
             basis: None,
             depth: 0,
             tir: 0,
-            path: Vec::new(),
-        }];
+            path: PathLink::NONE,
+        });
         let mut out = TraceResult { input: root.energy, ..TraceResult::default() };
         let mut input_basis: Option<(Vec3, Vec3)> = None;
         let mut resolved: Option<ResolvedState> = None;
+        // The launched state is the one item that still has to be written in a
+        // plane of incidence; every child carries its field instead.
+        let mut launched = state;
 
-        while let Some(item) = stack.pop() {
+        while let Some(item) = polarized.pop() {
             let energy = item.ray.energy;
             // The stack is LIFO, so the state popped last is the one the tracer
             // resolved last — which is what the result reports.
@@ -657,7 +856,7 @@ impl Tracer<'_> {
                 out.cutoff += energy;
                 continue;
             }
-            let Some((id, hit)) = self.scene.nearest(&item.ray, cfg.t_min, &mut scratch)? else {
+            let Some((id, hit)) = self.scene.nearest(&item.ray, cfg.t_min, candidates)? else {
                 out.escaped += energy;
                 continue;
             };
@@ -675,12 +874,11 @@ impl Tracer<'_> {
                 coating,
             };
             branches.clear();
-            surface.interaction.interact(&ctx, &mut branches);
+            surface.interaction.interact(&ctx, branches);
             out.interactions += 1;
             out.max_depth = out.max_depth.max(item.depth + 1);
 
             // The field every branch would carry, and the pair it is written in.
-            children.clear();
             let basis_in = taffeta_core::polarization::sp_basis(&item.ray.direction, &hit.global.normal);
             if input_basis.is_none() {
                 input_basis = Some(basis_in);
@@ -688,28 +886,81 @@ impl Tracer<'_> {
             // A launched state becomes a field here, where the plane of incidence
             // first exists.
             let mut incident = item.field;
-            if let Some(launched) = item.state {
+            if let Some(started) = launched.take() {
                 let scale = energy.max(0.0).sqrt();
-                incident = launched.to_field(&basis_in.0, &basis_in.1);
+                incident = started.to_field(&basis_in.0, &basis_in.1);
                 for z in incident.iter_mut() {
                     *z *= scale;
                 }
             }
-            for branch in &branches {
-                let direction = surface.frame.to_global_direction(branch.direction);
-                let amplitudes = branch_amplitudes(&ctx, branch, kind);
-                let matrix = amplitudes.prt(&item.ray.direction, &hit.global.normal, &direction);
-                let p_hat = taffeta_core::polarization::p_out(&basis_in.0, &direction, amplitudes.side);
-                children.push(ChildState {
-                    field: matrix * incident,
-                    matrix,
-                    basis: (basis_in.0, p_hat),
-                    direction,
-                });
+
+            // The children, in branch order, with their fields.
+            let handed = Handed {
+                ctx: &ctx,
+                kind,
+                k_in: &item.ray.direction,
+                normal: &hit.global.normal,
+                s_hat: &basis_in.0,
+                frame: &surface.frame,
+                incident: &incident,
+            };
+            let mut carried = 0.0;
+            children.clear();
+            match cfg.mode {
+                TraceMode::Deterministic => {
+                    for branch in branches.iter() {
+                        let child = handed.of(branch);
+                        let power = child.power();
+                        carried += power;
+                        let is_tir = branch.kind == BranchKind::TotalInternalReflection;
+                        if is_tir {
+                            out.tir_count += 1;
+                        }
+                        let mut next = Ray::new(
+                            hit.global.point,
+                            child.direction,
+                            item.ray.wavelength_nm,
+                            power,
+                        )?;
+                        next.energy = power;
+                        let path = if record {
+                            push_path(
+                                paths,
+                                item.path,
+                                PathStep {
+                                    surface: id,
+                                    kind: branch.kind,
+                                    energy: power,
+                                    point: hit.global.point,
+                                    field: Some(child.field),
+                                },
+                            )
+                        } else {
+                            PathLink::NONE
+                        };
+                        polarized.push(PolarizedPending {
+                            ray: next,
+                            field: child.field,
+                            prt: child.matrix * item.prt,
+                            basis: Some(child.basis),
+                            depth: item.depth + 1,
+                            tir: item.tir + u32::from(is_tir),
+                            path,
+                        });
+                    }
+                }
+                TraceMode::RussianRoulette => {
+                    // The draw needs every child's power, so they are collected
+                    // before one of them is followed.
+                    for branch in branches.iter() {
+                        let child = handed.of(branch);
+                        carried += child.power();
+                        children.push(child);
+                    }
+                }
             }
 
             // Whatever the branches do not carry was removed at this surface.
-            let carried: f64 = children.iter().map(ChildState::power).sum();
             let removed = (energy - carried).max(0.0);
             if removed > 0.0 {
                 let stokes = Some(Stokes::from_field(&incident, &basis_in.0, &basis_in.1));
@@ -726,7 +977,7 @@ impl Tracer<'_> {
                             stokes,
                         });
                         if record && out.paths.len() < cfg.max_paths {
-                            out.paths.push(PathRecord { steps: item.path.clone() });
+                            out.paths.push(recorded(paths, item.path));
                         }
                     }
                     SurfaceRole::Optical => out.absorbed += removed,
@@ -737,62 +988,56 @@ impl Tracer<'_> {
             if children.is_empty() {
                 continue;
             }
-            let chosen = match cfg.mode {
-                TraceMode::Deterministic => None,
-                TraceMode::RussianRoulette => Some(roulette_pick_fields(&children, rng.next_f64(), carried)),
-            };
+            let chosen = roulette_pick_fields(children, rng.next_f64(), carried);
             let full = energy - removed;
-            for (i, child) in children.iter().enumerate() {
-                if chosen.is_some_and(|pick| pick != i) {
-                    continue;
+            let mut child_field = children[chosen].field;
+            let mut child_power = children[chosen].power();
+            // The chosen branch carries the whole non-absorbed energy:
+            // renormalize its field, which keeps its state.
+            if child_power > f64::MIN_POSITIVE {
+                let scale = (full / child_power).sqrt();
+                for z in child_field.iter_mut() {
+                    *z *= scale;
                 }
-                let mut child_field = child.field;
-                let mut child_power = child.power();
-                if chosen.is_some() {
-                    // The chosen branch carries the whole non-absorbed energy:
-                    // renormalize its field, which keeps its state.
-                    if child_power > f64::MIN_POSITIVE {
-                        let scale = (full / child_power).sqrt();
-                        for z in child_field.iter_mut() {
-                            *z *= scale;
-                        }
-                        child_power = full;
-                    }
-                }
-                let branch = &branches[i];
-                let is_tir = branch.kind == BranchKind::TotalInternalReflection;
-                if is_tir {
-                    out.tir_count += 1;
-                }
-                let mut path = Vec::new();
-                if record {
-                    path.clone_from(&item.path);
-                    path.push(PathStep {
+                child_power = full;
+            }
+            let child = &children[chosen];
+            let branch = &branches[chosen];
+            let is_tir = branch.kind == BranchKind::TotalInternalReflection;
+            if is_tir {
+                out.tir_count += 1;
+            }
+            let path = if record {
+                push_path(
+                    paths,
+                    item.path,
+                    PathStep {
                         surface: id,
                         kind: branch.kind,
                         energy: child_power,
                         point: hit.global.point,
                         field: Some(child_field),
-                    });
-                }
-                let mut next = Ray::new(
-                    hit.global.point,
-                    child.direction,
-                    item.ray.wavelength_nm,
-                    child_power,
-                )?;
-                next.energy = child_power;
-                stack.push(PolarizedPending {
-                    ray: next,
-                    field: child_field,
-                    state: None,
-                    prt: child.matrix * item.prt,
-                    basis: Some(child.basis),
-                    depth: item.depth + 1,
-                    tir: item.tir + u32::from(is_tir),
-                    path,
-                });
-            }
+                    },
+                )
+            } else {
+                PathLink::NONE
+            };
+            let mut next = Ray::new(
+                hit.global.point,
+                child.direction,
+                item.ray.wavelength_nm,
+                child_power,
+            )?;
+            next.energy = child_power;
+            polarized.push(PolarizedPending {
+                ray: next,
+                field: child_field,
+                prt: child.matrix * item.prt,
+                basis: Some(child.basis),
+                depth: item.depth + 1,
+                tir: item.tir + u32::from(is_tir),
+                path,
+            });
         }
 
         let (exit_field, prt, basis) = match resolved {
@@ -818,7 +1063,15 @@ impl Tracer<'_> {
             .map(|(index, ray)| {
                 #[allow(clippy::cast_possible_truncation)]
                 let index = index as u64;
-                self.trace_one_polarized(ray, input, Rng::stream_seed(self.config.seed, index))
+                with_scratch(|scratch| {
+                    self.trace_polarized_with(
+                        scratch,
+                        ray,
+                        Some(*input),
+                        None,
+                        Rng::stream_seed(self.config.seed, index),
+                    )
+                })
             })
             .collect()
     }

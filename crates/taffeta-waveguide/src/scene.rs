@@ -13,13 +13,13 @@
 //!
 //! The search is behind the [`BroadPhase`] trait, which is what the tracer
 //! talks to. [`LinearScan`] tests every surface and is the reference answer;
-//! [`Bvh`](crate::bvh::Bvh) is a bounding-volume hierarchy built once per scene
+//! [`Bvh`] is a bounding-volume hierarchy built once per scene
 //! that tests the surfaces whose world box the ray meets and stops walking as
 //! soon as nothing left can beat the hit in hand. Both return the same hit, bit
 //! for bit, including the tie between two surfaces met at the same `t`.
 //!
 //! The search is automatic by default. A scene below
-//! [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES) surfaces uses the
+//! [`DEFAULT_MIN_SURFACES`] surfaces uses the
 //! scan. A larger one builds the hierarchy at its first query, and builds it
 //! again after a [`Scene::push`], so surfaces can be added in any order.
 //! [`Scene::use_linear_scan`] pins the reference scan (for A/B comparisons, or
@@ -231,7 +231,7 @@ static LINEAR_SCAN: LinearScan = LinearScan;
 #[derive(Debug)]
 enum Search {
     /// The default: the linear scan below
-    /// [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES) surfaces, a
+    /// [`DEFAULT_MIN_SURFACES`] surfaces, a
     /// hierarchy built on first use above it. A [`Scene::push`] empties the cell,
     /// so the next query rebuilds over the grown scene.
     Auto(OnceLock<Bvh>),
@@ -260,7 +260,7 @@ impl Default for Scene {
 impl Scene {
     /// An empty scene with the automatic search: the linear scan while it is
     /// small, a bounding-volume hierarchy, built on first use, once it reaches
-    /// [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES) surfaces.
+    /// [`DEFAULT_MIN_SURFACES`] surfaces.
     #[must_use]
     pub fn new() -> Self {
         Self { surfaces: Vec::new(), search: Search::Auto(OnceLock::new()) }
@@ -309,7 +309,7 @@ impl Scene {
     ///
     /// The automatic search is the default, so this is only needed to take the
     /// build out of a timed region, or to undo [`Scene::use_linear_scan`].
-    /// Below [`DEFAULT_MIN_SURFACES`](crate::bvh::DEFAULT_MIN_SURFACES) surfaces
+    /// Below [`DEFAULT_MIN_SURFACES`] surfaces
     /// the hierarchy leaves the linear scan in place, because a tree costs more
     /// than it saves there; the measured crossover is in
     /// `docs/milestone-2-report.md` §7. A later [`Scene::push`] rebuilds the

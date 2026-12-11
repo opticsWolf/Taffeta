@@ -10,7 +10,7 @@
 //! leaving the outline. With an absorbing rim — the default — that energy is
 //! booked as loss at the edge, in its own bucket, rather than as an optical
 //! loss. The guided beam itself is the order-0 branch of a
-//! [`GuidedGrating`](crate::grating::GuidedGrating) plus total internal
+//! [`GuidedGrating`] plus total internal
 //! reflection everywhere else — the loop the collected sources cannot express
 //! (MANIFEST §5.3).
 //!
@@ -223,6 +223,73 @@ impl EdgeWalls {
     pub const fn is_open(&self) -> bool {
         self.open
     }
+
+    /// One edge wall of a slab of the given outline: a plane on the outline
+    /// looking outward, spanned by the thickness and by the face side it
+    /// closes.
+    ///
+    /// The wall's local `+z` is its outward normal, so the plate material is on
+    /// its front side and the ambient behind it, and its role follows its
+    /// behaviour — an absorbing rim books its loss at the edge, a polished or
+    /// coated one is an optical surface like any other.
+    ///
+    /// # Errors
+    /// Propagates frame construction errors.
+    fn surface(
+        &self,
+        edge: Edge,
+        name: &str,
+        outline: Outline,
+        plate_material: &Arc<dyn Material>,
+        ambient: &Arc<dyn Material>,
+    ) -> Result<SceneSurface> {
+        let half_thickness = outline.thickness_mm / 2.0;
+        // The wall is centred at half thickness so its local (x, y) spans
+        // exactly `z ∈ [0, d]` and the whole side of the rectangle.
+        let (origin, aperture) = match edge {
+            Edge::MinusX => (
+                Vec3::new(-outline.half_width_mm, 0.0, half_thickness),
+                Aperture::rectangular(half_thickness, outline.half_height_mm),
+            ),
+            Edge::PlusX => (
+                Vec3::new(outline.half_width_mm, 0.0, half_thickness),
+                Aperture::rectangular(half_thickness, outline.half_height_mm),
+            ),
+            Edge::MinusY => (
+                Vec3::new(0.0, -outline.half_height_mm, half_thickness),
+                Aperture::rectangular(outline.half_width_mm, half_thickness),
+            ),
+            Edge::PlusY => (
+                Vec3::new(0.0, outline.half_height_mm, half_thickness),
+                Aperture::rectangular(outline.half_width_mm, half_thickness),
+            ),
+        };
+        let behaviour = self.behaviour(edge);
+        let surface = Surface::new(Arc::new(Conic::plane()), behaviour.interaction())
+            // Local +z points out of the plate, so the plate material is on
+            // the wall's front (−z, inward) side and the ambient behind it.
+            .with_frame(Frame::looking_along(origin, edge.outward())?)
+            .with_aperture(aperture);
+        Ok(SceneSurface::new(surface, plate_material.clone(), ambient.clone())
+            .with_role(behaviour.role())
+            .named(format!("{name}.edge.{}.{}", edge.label(), behaviour.label())))
+    }
+}
+
+/// The rectangle one family of slabs occupies: two parallel faces of
+/// `half_width_mm × half_height_mm` a `thickness_mm` apart, and the four sides
+/// that close them.
+///
+/// Both builders size their edge walls from it, so a wall of a cascade is the
+/// same surface as a wall of a grating plate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Outline {
+    /// Face half-width in mm.
+    half_width_mm: f64,
+    /// Face half-height in mm.
+    half_height_mm: f64,
+    /// Distance between the faces in mm.
+    thickness_mm: f64,
 }
 
 /// A grating patch on a face.
@@ -444,39 +511,18 @@ impl SlabBuilder {
         Ok(SceneSurface::new(surface, front, back).named(format!("{}.{side}", self.name)))
     }
 
-    /// One edge wall: a plane on the outline looking outward, spanned by the
-    /// thickness and by the face side it closes.
+    /// The rectangle this slab occupies.
+    fn outline(&self) -> Outline {
+        Outline {
+            half_width_mm: self.half_width_mm,
+            half_height_mm: self.half_height_mm,
+            thickness_mm: self.thickness_mm,
+        }
+    }
+
+    /// One edge wall of this slab, built by its rim's behaviour.
     fn wall_surface(&self, edge: Edge) -> Result<SceneSurface> {
-        let half_thickness = self.thickness_mm / 2.0;
-        // The wall is centred at half thickness so its local (x, y) spans
-        // exactly `z ∈ [0, d]` and the whole side of the rectangle.
-        let (origin, aperture) = match edge {
-            Edge::MinusX => (
-                Vec3::new(-self.half_width_mm, 0.0, half_thickness),
-                Aperture::rectangular(half_thickness, self.half_height_mm),
-            ),
-            Edge::PlusX => (
-                Vec3::new(self.half_width_mm, 0.0, half_thickness),
-                Aperture::rectangular(half_thickness, self.half_height_mm),
-            ),
-            Edge::MinusY => (
-                Vec3::new(0.0, -self.half_height_mm, half_thickness),
-                Aperture::rectangular(self.half_width_mm, half_thickness),
-            ),
-            Edge::PlusY => (
-                Vec3::new(0.0, self.half_height_mm, half_thickness),
-                Aperture::rectangular(self.half_width_mm, half_thickness),
-            ),
-        };
-        let behaviour = self.walls.behaviour(edge);
-        let surface = Surface::new(Arc::new(Conic::plane()), behaviour.interaction())
-            // Local +z points out of the plate, so the plate material is on
-            // the wall's front (−z, inward) side and the ambient behind it.
-            .with_frame(Frame::looking_along(origin, edge.outward())?)
-            .with_aperture(aperture);
-        Ok(SceneSurface::new(surface, self.plate_material.clone(), self.ambient.clone())
-            .with_role(behaviour.role())
-            .named(format!("{}.edge.{}.{}", self.name, edge.label(), behaviour.label())))
+        self.walls.surface(edge, &self.name, self.outline(), &self.plate_material, &self.ambient)
     }
 
     /// Builds the scene.
@@ -537,7 +583,8 @@ impl MirrorSpec {
 /// A built cascade with the ids of its faces and mirrors.
 #[derive(Debug)]
 pub struct Cascade {
-    /// The scene: two faces and the mirrors between them.
+    /// The scene: two faces, the mirrors between them and, unless the rim is
+    /// [`EdgeWalls::open`], the four edge walls.
     pub scene: Scene,
     /// Surface id of the bottom face.
     pub bottom: usize,
@@ -545,6 +592,17 @@ pub struct Cascade {
     pub top: usize,
     /// Surface ids of the mirrors, in insertion order.
     pub mirrors: Vec<usize>,
+    /// Surface ids of the edge walls, indexed by [`Edge::index`]. Empty when
+    /// the cascade was built open.
+    pub walls: Vec<usize>,
+}
+
+impl Cascade {
+    /// Surface id of one edge wall, or `None` when the cascade is open.
+    #[must_use]
+    pub fn wall(&self, edge: Edge) -> Option<usize> {
+        self.walls.get(edge.index()).copied()
+    }
 }
 
 /// A slab with a cascade of tilted partial mirrors inside it.
@@ -564,6 +622,8 @@ pub struct CascadeBuilder {
     mirrors: Vec<MirrorSpec>,
     /// Coating on both faces, if any.
     face_coating: Option<Arc<dyn Coating>>,
+    /// Edge treatment of the four side walls.
+    walls: EdgeWalls,
     /// Name prefix.
     name: String,
 }
@@ -583,6 +643,7 @@ impl CascadeBuilder {
             half_height_mm: 5.0,
             mirrors: Vec::new(),
             face_coating: None,
+            walls: EdgeWalls::open(),
             name: "cascade".to_string(),
         })
     }
@@ -616,6 +677,20 @@ impl CascadeBuilder {
     #[must_use]
     pub fn coat_faces(mut self, coating: Arc<dyn Coating>) -> Self {
         self.face_coating = Some(coating);
+        self
+    }
+
+    /// Sets the edge treatment of the four side walls.
+    ///
+    /// The walls are the ones [`SlabBuilder::walls`] builds, from the same
+    /// [`EdgeWalls`]: the same orientation, the same medium on each side and
+    /// the same role per behaviour. Unlike the slab, a cascade without this
+    /// call has **no** rim: the mirrors are embedded in a slab and the ladder
+    /// they form is what a study of the cascade measures, so the outline is
+    /// open unless it is asked for.
+    #[must_use]
+    pub fn walls(mut self, walls: EdgeWalls) -> Self {
+        self.walls = walls;
         self
     }
 
@@ -658,7 +733,24 @@ impl CascadeBuilder {
                     .named(format!("{}.mirror{index}", self.name)),
             ));
         }
-        Ok(Cascade { scene, bottom, top, mirrors })
+        let mut walls = Vec::new();
+        if !self.walls.is_open() {
+            let outline = Outline {
+                half_width_mm: self.half_width_mm,
+                half_height_mm: self.half_height_mm,
+                thickness_mm: self.thickness_mm,
+            };
+            for edge in Edge::ALL {
+                walls.push(scene.push(self.walls.surface(
+                    edge,
+                    &self.name,
+                    outline,
+                    &self.plate_material,
+                    &self.ambient,
+                )?));
+            }
+        }
+        Ok(Cascade { scene, bottom, top, mirrors, walls })
     }
 }
 

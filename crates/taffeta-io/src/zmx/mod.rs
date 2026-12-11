@@ -15,6 +15,14 @@
 //! operands `CLAP`, `OBSC`, `FLAP`, `SQAP`, `SQOB`, `ELAP` and `ELOB`, and the
 //! aperture decenter `OBDC`.
 //!
+//! A `DGRATING` surface's two `PARM` records are read as its grating data:
+//! `PARM 1` is the line density in lines per micrometre — per micrometre
+//! whatever the file's `UNIT`, since a density is not a length — and `PARM 2`
+//! the diffraction order, so the surface keeps
+//! [`FormatSurface::diffraction_grating`](crate::model::FormatSurface::diffraction_grating)
+//! and leaves `parameters` empty. A file that gives neither is an error rather
+//! than a plane.
+//!
 //! # Unsupported geometry is an error, not a silent drop
 //!
 //! A record that would change the traced geometry and that this crate does not
@@ -46,9 +54,9 @@ use taffeta_core::Aperture;
 
 use crate::error::FormatParseError;
 use crate::model::{
-    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatField, FormatFieldType,
-    FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit, SurfaceType,
-    Warning, WarningKind,
+    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatDiffractionGrating, FormatField,
+    FormatFieldType, FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit,
+    SurfaceType, Warning, WarningKind,
 };
 
 /// Operands that can change the ray path but that this reader does not apply.
@@ -268,6 +276,9 @@ impl Reader {
                     }
                 }
                 surface.coordinate_break = Some(coordinate_break);
+            }
+            SurfaceType::DiffractionGrating => {
+                surface.diffraction_grating = Some(read_grating(&parameters)?);
             }
             other => {
                 // The unit exponent of these higher-order parameters depends
@@ -908,6 +919,83 @@ impl Reader {
         }
         self.system.fields = fields;
     }
+}
+
+/// The line density and diffraction order of a `DGRATING` surface, from its
+/// `PARM` records.
+///
+/// Zemax writes `PARM 1` as the grating frequency in lines per micrometre —
+/// per micrometre whatever the file's `UNIT`, which is why this needs no
+/// rescaling — and `PARM 2` as the diffraction order the design diffracts
+/// into. Both are required: a grating with neither is a plane, and reading one
+/// as a plane would trace another system.
+fn read_grating(
+    parameters: &[PendingParameter],
+) -> Result<FormatDiffractionGrating, FormatParseError> {
+    let mut lines_per_um = None;
+    let mut order = None;
+    for parameter in parameters {
+        match parameter.index {
+            1 => {
+                if parameter.value <= 0.0 {
+                    return Err(FormatParseError::UnsupportedParameter {
+                        line: parameter.line,
+                        message: format!(
+                            "PARM 1 of a DGRATING surface is its line density in lines per \
+                             micrometre, so it must be positive, not {}",
+                            parameter.value
+                        ),
+                    });
+                }
+                lines_per_um = Some(parameter.value);
+            }
+            2 => {
+                if parameter.value.fract() != 0.0
+                    || parameter.value < f64::from(i32::MIN)
+                    || parameter.value > f64::from(i32::MAX)
+                {
+                    return Err(FormatParseError::UnsupportedParameter {
+                        line: parameter.line,
+                        message: format!(
+                            "PARM 2 of a DGRATING surface is its diffraction order, so it must be \
+                             a whole number, not {}",
+                            parameter.value
+                        ),
+                    });
+                }
+                order = Some(parameter.value as i32);
+            }
+            // A parameter the file leaves at zero changes nothing, so it is
+            // not worth an error; anything else on this surface would be a
+            // drop, which this reader never does in silence.
+            _ if parameter.value == 0.0 => {}
+            other => {
+                return Err(FormatParseError::UnsupportedParameter {
+                    line: parameter.line,
+                    message: format!(
+                        "PARM {other} has no meaning on a DGRATING surface (1 is the line density \
+                         in lines per micrometre and 2 the diffraction order)"
+                    ),
+                });
+            }
+        }
+    }
+    let Some(lines_per_um) = lines_per_um else {
+        return Err(FormatParseError::UnsupportedParameter {
+            line: parameters.first().map_or(0, |parameter| parameter.line),
+            message: "a DGRATING surface needs PARM 1, its line density in lines per micrometre, \
+                      or there is no grating to trace"
+                .to_string(),
+        });
+    };
+    let Some(order) = order else {
+        return Err(FormatParseError::UnsupportedParameter {
+            line: parameters.first().map_or(0, |parameter| parameter.line),
+            message: "a DGRATING surface needs PARM 2, the diffraction order to trace"
+                .to_string(),
+        });
+    };
+    Ok(FormatDiffractionGrating { lines_per_um, order })
 }
 
 /// Strip one pair of surrounding double quotes, as Zemax writes them around

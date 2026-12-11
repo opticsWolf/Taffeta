@@ -21,6 +21,7 @@ const ONE_MIRROR_UP_45DEG: &[u8] = include_bytes!("fixtures/one_mirror_up_45deg.
 const LENS_FLOA: &[u8] = include_bytes!("fixtures/lens_floa.zmx");
 const CIRCULAR_APERTURE: &[u8] =
     include_bytes!("fixtures/circular_aperture_example_with_aperture.zmx");
+const FLAT_TRANSMISSION_GRATING: &[u8] = include_bytes!("fixtures/flat_transmission_grating.zmx");
 
 #[test]
 fn lens1_reads_glass_hints_and_display_units() {
@@ -199,5 +200,33 @@ fn a_large_dump_round_trips() {
     assert_eq!(system.surfaces.len(), 24);
     assert_eq!(system.wavelengths.len(), 3);
     assert!(system.surfaces.iter().any(|s| s.aperture.is_some()));
+    common::round_trip(&system);
+}
+
+#[test]
+fn a_diffraction_grating_reads_its_density_and_order() {
+    // The file gives `PARM 1 0.2` and `PARM 2 -1` on its `DGRATING` surface:
+    // 0.2 lines per micrometre is one line every 5 µm, and the design
+    // diffracts into order −1. The density is per micrometre whatever the
+    // file's `UNIT`, so a `CM` file would read the same.
+    let system = common::parse(FLAT_TRANSMISSION_GRATING);
+    let grating = &system.surfaces[3];
+    assert_eq!(
+        grating.surface_type,
+        taffeta_io::model::SurfaceType::DiffractionGrating
+    );
+    assert!(grating.is_stop);
+    let data = grating.diffraction_grating.expect("the grating data");
+    common::assert_near(data.lines_per_um, 0.2, 1e-15);
+    assert_eq!(data.order, -1);
+    common::assert_near(data.period_mm(), 0.005, 1e-18);
+    // The two `PARM` records are the grating's own data, not shape
+    // parameters.
+    assert!(grating.parameters.is_empty());
+    // The substrate is the plane the file gives: zero curvature, no glass, so
+    // the light leaves the plate's back face.
+    assert_eq!(grating.curvature_per_mm, 0.0);
+    assert!(grating.glass.is_none());
+    assert_eq!(system.surfaces[2].glass.as_ref().map(|g| g.name.as_str()), Some("N-BK7"));
     common::round_trip(&system);
 }

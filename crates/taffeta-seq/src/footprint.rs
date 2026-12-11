@@ -14,7 +14,7 @@
 //! admits rather than its paraxial approximation. The pupil radius is the
 //! paraxial entrance pupil of the same stop, so normalized radius 1 means the
 //! stop edge; the ring itself is aimed a part in a million inside it, for the
-//! reason [`BOUNDARY_INSET`] gives.
+//! reason `BOUNDARY_INSET` gives.
 //!
 //! Heights are surface-local radial distances, the same measure
 //! [`taffeta_core::Aperture::max_radial_extent`] reports, so the solved value is

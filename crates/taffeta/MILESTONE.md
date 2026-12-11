@@ -2,9 +2,10 @@
 
 Report of step 3 of the Taffeta plan: the builders that turn a design file, a
 focal length or a waveguide recipe into systems the engines can trace. Everything
-below is inside `crates/taffeta/`, plus two additive changes to
-`crates/taffeta-seq/src/builder.rs` (§2). `taffeta-core`, `taffeta-coatings` and
-`taffeta-waveguide` were not touched.
+below is inside `crates/taffeta/`, plus additive changes to
+`crates/taffeta-seq/src/builder.rs` (§2) and to `crates/taffeta-io`'s surface
+model, which now reads Zemax `DGRATING` surfaces (§11). `taffeta-core`,
+`taffeta-coatings` and `taffeta-waveguide` were not touched.
 
 ## 1. Modules and public API
 
@@ -14,7 +15,7 @@ below is inside `crates/taffeta/`, plus two additive changes to
 | `error.rs` | `Error` (`thiserror`): `Decode`, `Format`, `Io`, `Seq`, `Waveguide`, `Core`, `UnknownGlass { surface, name, suggestion }`, `InvalidParameter`; `Result` |
 | `import/mod.rs` | `ImportedSystem { name, system, fields, wavelengths, primary_wavelength_index, aperture, report }`, `ImportedAperture { entrance_pupil_diameter_mm, f_number, stop_index }`, `from_model`, `from_zmx`, `from_zmx_bytes`, `from_zmx_file` |
 | `import/glass.rs` | `resolve(FormatGlass, &MaterialLibrary) -> Result<ResolvedGlass, UnknownGlass>`, `GlassSource { Catalogue, ModelGlass { nd, vd }, ConstantIndex { index } }` |
-| `import/report.rs` | `ImportReport { warnings }` (`push`, `surface`, `system`, `carry`, `len`, `is_empty`, `about`, `Display`), `ImportWarning { surface, line, kind, detail }`, `ImportWarningKind { UnsupportedSurfaceType, SolveNotApplied, PickupNotApplied, UnappliedOperand, IgnoredData, GlassModelled, Aperture, CoordinateBreak, FieldCoordinate }` |
+| `import/report.rs` | `ImportReport { warnings }` (`push`, `surface`, `system`, `carry`, `len`, `is_empty`, `about`, `Display`), `ImportWarning { surface, line, kind, detail }`, `ImportWarningKind { UnsupportedSurfaceType, SolveNotApplied, PickupNotApplied, UnappliedOperand, IgnoredData, GlassModelled, Aperture, CoordinateBreak, FieldCoordinate, GratingOrder }` |
 | `lenses.rs` | `SingletSpec` / `Singlet` (`design`, `build`), `AchromatSpec` / `Achromat` (`design`, `build`), `fold_mirror` |
 | `waveguides.rs` | `SlabMedia` (`new`, `of_glass`, `of_index`), `CouplerRegion` (`new`, `azimuth_rad`, `order`, `grating`), `DiffractiveSlabSpec` (`new`, `size`, `in_coupler`, `out_coupler`, `out_coupler_region`, `walls`, `named`), `diffractive_slab`, `MirrorPlane` (`new`, `tilted`, `reflectance`, `coating`), `ReflectiveSlabSpec` (`new`, `size`, `mirror`, `cascade`, `named`), `reflective_slab` |
 | `projector.rs` | `ProjectorPlacement` (`new`, `up`, `exit_pupil_gap_mm`), `ProjectorSource { grid, exit_pupil_diameter_mm, exit_pupil_distance_mm, beam_angles_rad, beam_angles_deg }`, `projector_source` |
@@ -27,9 +28,17 @@ below is inside `crates/taffeta/`, plus two additive changes to
   asphere base works too).
 - `Row::thickness(thickness_mm)`: the gap after the surface, which a row built in
   advance — a fold mirror — needs to place the surface that follows it.
+- `Row::grating(Grating)` and the `Grating { period_mm, order, angle_rad }` type:
+  `SystemBuilder::build` turns such a row into `taffeta_core`'s
+  `Diffractive::ideal`, transmitting into `order` (`Grating::new` disperses along
+  local `+y`, which is where a Zemax `DGRATING` does) or reflecting into it when
+  the row is also a `mirror()`. A period that is not positive and finite, and a
+  grating on a `dummy()` row, are `SeqError::InvalidSurface`.
 
-Two unit tests were added beside them (`builder::tests`, 2 tests). No existing
-behaviour changed: a row without terms is still the plain `Conic`.
+Four unit tests were added beside them (`builder::tests`, 4 tests: the
+transmitted order, the reflected one, a `PassThrough`-free evanescent report and
+the three refused rows). No existing behaviour changed: a row without a grating
+builds exactly as before.
 
 ## 3. What the import does
 
@@ -49,6 +58,13 @@ behaviour changed: a row without terms is still the plain `Conic`.
 - **Mirrors.** `GLAS MIRROR` is `Row::mirror()`. A stack whose gaps are all
   positive folds the axis after it; a stack that writes a negative gap is a
   double pass and keeps the file's own axes (§10).
+- **Gratings.** A `DGRATING` surface is `Row::grating(Grating::new(period_mm,
+  order))`: the period from `PARM 1` in lines per micrometre and the order from
+  `PARM 2`, both read by `taffeta-io` (§11). The row's radius and conic stay its
+  substrate, so a curved grating imports as a curved one. The trace follows that
+  order and nothing else, which is reported
+  (`ImportWarningKind::GratingOrder`), because a `.zmx` gives no efficiency
+  model for the orders either side of it.
 - **Coordinate breaks.** A `COORDBRK` is not an optical row: its tilt and decenter
   are folded onto the next surface's vertex, which is where the row model applies
   a break. A break that carries a thickness of its own becomes a reference row,
@@ -108,9 +124,9 @@ A mirror coat can be any `taffeta_coatings` stack.
 Every `.zmx` in `crates/taffeta-io/tests/fixtures` through
 `import::from_zmx_file`, with the catalogue the tests use (the presets plus the six
 glasses the fixtures name without a hint). EFL is `taffeta-seq`'s paraxial value at
-the primary wavelength; *findings* is how many entries the report has. Seventeen
-of the eighteen import; the grating file is refused by the reader, which is the
-one refusal left (§10).
+the primary wavelength; *findings* is how many entries the report has. All
+eighteen import, which is what `every_fixture_imports_or_fails_with_a_named_reason`
+pins by name.
 
 | File | Rows, stop | Fields, λ | EFL (mm) | Findings |
 |---|---|---|---|---|
@@ -119,7 +135,7 @@ one refusal left (§10).
 | `cooke_triplet_benchmark.zmx` | 7, 3 | 3, 3 | 53.433477 | 1 |
 | `cooke_triplet_f4_5.zmx` | 7, 3 | 3, 3 | 50.021351 | 1 |
 | `double_gauss_f2_0.zmx` | 12, 5 | 3, 3 | 50.002163 | 1 |
-| `flat_transmission_grating.zmx` | refused | — | — | `Line 102: surface type 'DGRATING' is not supported` |
+| `flat_transmission_grating.zmx` | 4, 2 | 3, 3 | — (afocal) | 30 |
 | `inactive_wavelengths.zmx` | 2, 0 | 1, 1 | — (afocal) | 1 |
 | `lens1.zmx` | 8, 4 | 3, 3 | 25.010630 | 3 |
 | `lens2.zmx` | 3, 0 | 1, 1 | 22.499351 | 6 |
@@ -159,6 +175,18 @@ the test asserts both bounds so the comparison cannot go vacuous.
 the preset is the 100.2 mm f/1.7 Lautenbacher design in S-LAM3/S-BAH11/N-SF5: the
 ratio is a half (0.499).
 
+**The grating diffracts where the grating equation says.** The fixture's axial
+chief ray at 587 nm leaves the `DGRATING` surface along
+`(0, −0.1174, 0.9930847093778054)`: `sin θ = −0.587/5` for a 5 µm period in order
+−1, and that vector is the one Optiland's own test of the same design records
+(`(0, −0.1174, 0.9930847094)`, `tests/test_grating.py`), an implementation that
+shares no code with this one. Its image lands at −3.5465252528222186 mm, which is
+`30 · tan(asin(−0.1174))` to 1e-12; the 10° field's lands at 1.6901210986431563 mm
+against `30 · tan(asin(sin 10° − 0.1174))`, to the aimer's 1e-9 mm residual. The
+grating equation itself, `n₂ sin θ₂ − n₁ sin θ₁ = m λ / d` read off the records,
+holds to 1e-12 at 486.1327, 587 and 656.2725 nm for all three fields, which is
+also the check that the density is per micrometre and the dispersion is in `y`.
+
 **Lenses.** Six singlets (equiconvex ±, plano-convex both ways, a meniscus, a fast
 flint) and four achromats (two glass pairs, both signs of focal length) hit their
 focal length to 1e-9 relative as `taffeta-seq`'s paraxial trace measures it — three
@@ -190,10 +218,11 @@ exit pupil rather than a guess.
 | Suite | Tests |
 |---|---|
 | `crates/taffeta/tests/import.rs` | 17 |
+| `crates/taffeta/tests/grating.rs` (new, §11) | 4 |
 | `crates/taffeta/tests/lenses.rs` | 8 |
 | `crates/taffeta/tests/waveguides.rs` | 8 |
 | `crates/taffeta/tests/projector.rs` | 5 |
-| `taffeta-seq` `builder::tests` | 3 |
+| `taffeta-seq` `builder::tests` | 7 |
 | `taffeta-seq` `system::tests` (new, §10) | 5 |
 | `taffeta-seq` `paraxial::tests` | 5 |
 | `taffeta-seq` `trace::tests` | 5 |
@@ -218,6 +247,10 @@ without warnings (`cargo doc -p taffeta --no-deps`).
   error.
 - **Freeform imports**: `TOROIDAL`, `BICONIC`, `ZERNIKE`, `QCON` and `QBFS` import
   as their conic base, with a finding.
+- **Grating efficiency**: an imported grating is ideal — every photon goes into the
+  order the file names, and the orders either side of it are not traced (§11). A
+  `DGRATING`'s grating profile, blaze and polarization dependence are not in a
+  `.zmx` surface record, so they are not modelled.
 - **The combined study is a fixture, not a design**: the projector is a singlet and
   the slab a flat two-region plate. Uniformity across the eyebox, graded
   out-couplers and a real projector prescription are the next steps' business.
@@ -300,3 +333,55 @@ which the test checks for three launch points. `simple_fold_mirror_up.zmx`'s
 vertices are also the ones a reader gets by hand: 40 mm to the first mirror, 50 mm
 up the folded beam to the second at `(0, 50, 40)`, its own −45° break returning
 the beam to `+z`, and 50 mm of return leg landing at `(0, 50, 90)`.
+
+## 11. Diffraction gratings (`DGRATING`)
+
+The last fixture the reader refused. `flat_transmission_grating.zmx` is a 5 mm
+N-BK7 plate with a `DGRATING` surface on its back face, 30 mm in front of the
+image plane, and it now imports and traces.
+
+**How the parameters are read.** Zemax writes the grating's two `PARM` records as
+
+- `PARM 1`: the grating frequency in **lines per micrometre**. The fixture writes
+  `0.2`, which is one line every `1/0.2 = 5 µm`, and 0.2 lines/mm would be a 5 mm
+  period whose first order at 587 nm is 0.0067° — a thousandth of the 6.7° the
+  file's rays actually take. A density is per micrometre and not per file unit, so
+  `UNIT` does not scale it and no other unit reading is consistent with the file.
+- `PARM 2`: the diffraction order the design uses. The fixture writes `−1`, and
+  order −1 at 5 µm gives `sin θ = −0.1174` in air, which is the direction
+  Optiland's test of the same design records — an independent confirmation of the
+  reading, and of the `y` axis the grating disperses along.
+
+The reader keeps both on `FormatSurface::diffraction_grating`
+(`FormatDiffractionGrating { lines_per_um, order }`, with `period_mm()` as the
+inverse) and leaves `parameters` empty, exactly as it does for a coordinate
+break. A missing density or order, a density that is not positive, a fractional
+order and any third parameter are `UnsupportedParameter` errors: half a grating
+is not a plane.
+
+**How it maps.** `Row::grating(Grating::new(period_mm, order))` and
+`SystemBuilder::build` gives the row `taffeta_core`'s
+`Diffractive::ideal(LinearGrating, Side::Transmit, order)`. There is no second
+grating equation in the workspace: the phase, `snell::diffract` and the branch
+kinds are all core's. `Grating::new` puts the grating vector along local `+y`
+(Zemax's grooves run along `x`), a `mirror()` row reflects its order instead of
+transmitting it, and the row's radius and conic remain the substrate. The import
+reports the one thing the file cannot say: the grating is ideal, so all its power
+goes into that order and the orders either side are not emitted.
+
+**The order that cannot propagate.** In the sequential trace a diffractive surface
+that emits nothing is `BlockReason::Evanescent { surface }`, the ray keeps the
+part of the path that exists, and `trace_through` turns that into an error naming
+the surface and the reason. `tests/grating.rs` pins it with a 0.5 µm period at
+587 nm from air, where `n sin θ = 1.174` fits neither the medium the light comes
+from nor the one it would leave into.
+
+**Tests.** `crates/taffeta/tests/grating.rs` (4): the fixture's rows, roles and
+findings; the grating equation at 486.1327, 587 and 656.2725 nm for all three
+fields to 1e-12; the axial and 10° image positions against hand-derived values
+`30 · tan(asin(sin θ_field + m λ / d))` — computed in the test, never read from
+the tracer — and the evanescent order. `builder::tests` adds 4 at the row level
+(transmitted order, reflected order, evanescent report, refused rows).
+`crates/taffeta-io` adds the reading (`tests/optiland.rs`) and the three refusal
+paths (`tests/errors.rs`), and its fixture README no longer calls the file
+refused.

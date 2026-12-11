@@ -167,22 +167,32 @@ fn write_surface(out: &mut String, surface: &FormatSurface) {
 /// The `PARM` records of a surface, in index order.
 ///
 /// A coordinate break keeps its tilt and decenter in
-/// [`FormatCoordinateBreak`](crate::model::FormatCoordinateBreak), so those are
-/// written first, and only where they are non-zero, which reads back as the
-/// same structure.
+/// [`FormatCoordinateBreak`](crate::model::FormatCoordinateBreak) and a grating
+/// its density and order in
+/// [`FormatDiffractionGrating`](crate::model::FormatDiffractionGrating), so
+/// those are written first, and a break's only where they are non-zero, which
+/// reads back as the same structure.
 fn write_parameters(out: &mut String, surface: &FormatSurface) {
     if surface.surface_type == SurfaceType::Standard {
         // A standard surface takes no shape parameters, so there is nothing to
         // write; a reader that meets one refuses it unless it is zero.
         return;
     }
+    let mut written: Vec<usize> = Vec::new();
+    if let Some(grating) = &surface.diffraction_grating {
+        for (index, value) in [(1, grating.lines_per_um), (2, f64::from(grating.order))] {
+            write_parameter(out, surface, index, value);
+            written.push(index);
+        }
+    }
     let coordinate_break =
         surface.coordinate_break.map(|c| coordinate_break_parameters(&c)).unwrap_or_default();
     for (index, value) in &coordinate_break {
         write_parameter(out, surface, *index, *value);
+        written.push(*index);
     }
     for (index, value) in &surface.parameters {
-        if coordinate_break.iter().any(|(taken, _)| taken == index) {
+        if written.contains(index) {
             continue;
         }
         write_parameter(out, surface, *index, *value);

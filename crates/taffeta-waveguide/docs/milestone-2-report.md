@@ -9,10 +9,11 @@ was added.
 Verification on this machine:
 
 ```
-cargo test -p taffeta-waveguide            → 108 passed, 0 failed (52 lib + 56 integration),
-                                             5 ignored (the cost measurements)
+cargo test -p taffeta-waveguide            → 117 passed, 0 failed (52 lib + 65 integration),
+                                             7 ignored (the cost measurements)
 cargo clippy -p taffeta-waveguide --all-targets → 0 warnings from this crate
-cargo test --workspace                     → 696 passed, 0 failed
+cargo test --workspace                     → 731 passed, 0 failed (with the other
+                                             workstreams' in-flight edits in the tree)
 ```
 
 Milestone 1's numbers still hold unchanged: the out-coupled series
@@ -502,3 +503,284 @@ polarized  254.9 ms   100 438 rays/s   2.72–2.99x
 The ratio was 1.16× in the step-4b report when faces did not branch. Each
 reflected child now carries its own field and accumulated transfer matrix, and
 the plate's uncoated faces produce a child at every sub-critical hit.
+
+## 9. Performance pass, 2026-12-11 (commit `0963484` + the changes below)
+
+W11 of `docs/plan-2026-12.md`. All edits stay inside `crates/taffeta-waveguide/`;
+no dependency was added, nothing outside the crate was touched, and the crate
+forbids `unsafe` throughout (which is why the allocation counter is a throwaway
+harness rather than a test here, §9.1).
+
+### 9.1 Profile first: allocations and where they came from
+
+A `#[global_allocator]` that counts allocations, reallocations and bytes,
+wrapped around the system allocator, run over the two fixtures: the
+pupil-expansion plate (64 rays, 2 504 interactions per batch) and the uncoated
+sub-critical slab of `tests/fresnel_slab.rs` (2 000 rays, 108 823 interactions).
+Both are counted through the batch API (`Tracer::trace`, `Tracer::trace_polarized`)
+after a warm-up, so the figures are what one batch of the cost tests pays. The
+harness lives outside the repository only because `unsafe_code = "forbid"` is a
+workspace lint and an `unsafe impl GlobalAlloc` cannot live in this crate's test
+tree; it uses nothing the public API does not.
+
+| Fixture, mode | Before: allocs / ray | bytes / ray | per interaction | After: allocs / ray | bytes / ray | per interaction |
+|---|---|---|---|---|---|---|
+| expansion, scalar | 50.6 | 16 814 | 1.294 allocs, 430 B | **5.3** | **1 918** | 0.134 allocs, 49 B |
+| expansion, polarized | 13.5 | 53 623 | 0.346 allocs, 1 371 B | **6.1** | **4 118** | 0.156 allocs, 105 B |
+| sub-critical slab, scalar | 64.7 | 22 945 | 1.189 allocs, 422 B | **1.8** | **561** | 0.034 allocs, 10 B |
+| sub-critical slab, polarized | 11.3 | 74 145 | 0.208 allocs, 1 363 B | **1.8** | **1 970** | 0.034 allocs, 36 B |
+
+Three allocations explained almost all of it.
+
+1. **A branch list per hit.** The scalar loop went through `Surface::interact`,
+   which builds a `Vec<Branch>` with capacity 2 on every call: one
+   `malloc`/`free` of 80 bytes per interaction, 1 189–1 294 of them per
+   thousand interactions. That is the whole of the scalar row.
+2. **A pending stack grown per ray.** The polarized stack holds a
+   `PolarizedPending` of 384 bytes and was a `vec![…]` per ray, so every ray
+   paid for growth (1 312, 1 664, 2 048 … byte blocks) and every reallocation
+   copied the live stack. The batch's `map_init` made it worse than it looks:
+   rayon calls the init closure per job split, not per thread, so the buffers
+   were rarely reused.
+3. **A path vector per child.** Recording is off by default, but the pending
+   item still carried a `Vec<PathStep>`, and a recording trace cloned the
+   parent's vector into every child.
+
+Bytes told the same story louder than allocations: 1 371 bytes of heap traffic
+per polarized interaction against 430 in scalar mode, which is where the 2.7×
+ratio came from rather than from arithmetic.
+
+The arithmetic was measured separately, as a loop of the core calls one branch
+makes (ns per call on this machine):
+
+| core call | ns |
+|---|---|
+| `sp_basis` | 21.8 |
+| `p_out` | 13.9 |
+| `BranchAmplitudes::prt` (the two above plus the four outer products) | 69.2 |
+| `Matrix3<Index> * Matrix3<Index>` | 46.8 |
+| `Matrix3<Index> * Vector3<Index>` | 15.8 |
+| `fresnel::amplitudes` | 37.8 |
+| `fresnel::power` | 40.7 |
+
+Measured one ray at a time, the polarized loop cost 1.76× the scalar one;
+measured as a 64-ray batch over 32 threads it cost 2.72–2.99×. The gap between
+those two numbers is the heap, not the optics — which is what the rewrite
+targets.
+
+### 9.2 What changed
+
+- `src/trace.rs`, **per-thread buffers.** A `LoopScratch` (`candidates`,
+  `branches`, `outgoing`, `children`, `pending`, `polarized`, `paths`) lives in
+  a `thread_local!` and is cleared between rays, so a thread allocates for the
+  tree it explores and not once per ray. `trace_one` and
+  `trace_one_polarized` use it too, so a loop over rays allocates nothing after
+  the first.
+- `src/trace.rs`, **paths as an arena.** A recorded path is a chain of
+  `PathNode { step, parent }` in one vector, and a pending item holds a
+  `PathLink` (one `usize`) rather than a vector. `max_paths > 0` is still the
+  only thing that records; a trace that does not record never touches the arena.
+- `src/trace.rs`, **the scalar loop resolves its own interaction.** It builds
+  the `Context` and calls the interaction into the reused branch list, then
+  turns each branch into a `Ray` exactly as `Surface::interact` did. The index
+  guard that call performs is repeated in the crate (`check_indices`) with the
+  same message, so an undefined material is still an error and not NaN geometry.
+- `src/trace.rs`, **a smaller pending item.** `PolarizedPending` lost its
+  `state: Option<JonesVector>` (only the launch item ever had one, and it is
+  now a local) and its `Vec<PathStep>`: 384 → 328 bytes. The field
+  (`ComplexField`) and the accumulated operator (`Matrix3<Index>`) stay inline,
+  as the plan asks.
+- `src/trace.rs`, **no child buffer in deterministic mode.** The deterministic
+  loop computes each branch and pushes it straight onto the stack, accumulating
+  `carried` as it goes; only Russian roulette still collects the children,
+  because its draw needs every child's power before one is followed.
+- `src/bvh.rs`, **a box test per leaf member** (§9.4): a leaf is still entered
+  as a union, but each surface's own box is tested before its intersection.
+- `src/plate.rs`, **`CascadeBuilder::walls`** (§9.4).
+
+### 9.3 Results
+
+Release, `-- --ignored --nocapture --test-threads=1`, interleaved A/B where a
+comparison is claimed, medians given with ranges. Each figure is at least three
+complete runs; the polarized ratio and the three scalar fixtures each got six,
+because the machine was shared (see the caveat below the listings).
+
+| Target | Baseline (§8) | Goal | After | Met |
+|---|---|---|---|---|
+| Polarized / scalar, expansion plate | 2.72–2.99× | ≤ 1.8× | **1.62×** (1.57–1.96) | met; 1.5× stretch missed |
+| Expansion fixture, scalar | 1.72 M rays/s | ≥ 1.65 M (+10 % aim) | **1.96 M** (1.55–2.02) | met (median +14 %) |
+| `fresnel_slab`, scalar | 2.67 M rays/s | ≥ 2.6 M | **3.22 M** (2.78–3.43) | met (median +21 %) |
+| 40-mirror cascade, default search | 556 k rays/s | ≥ 520 k | **593 k** (501–632) | met (median +7 %) |
+| Cascade walls under the BVH | n/a | ≤ 5 % | ~~+2.1 %~~ **+7 to +17 %** after the review (§9.8) | **missed** |
+| `cargo doc` warnings | 18 | 0 | 0 | yes |
+
+The polarized cost test, three complete runs on a quiet machine, plus two more:
+
+```text
+load  9 %   scalar  77.4 ms  330 841 rays/s   polarized  121.5 ms  210 619 rays/s   1.57x
+load 20 %   scalar  75.4 ms  339 705 rays/s   polarized  122.1 ms  209 617 rays/s   1.62x
+load 22 %   scalar  73.5 ms  348 325 rays/s   polarized  117.1 ms  218 668 rays/s   1.59x
+load  8 %   scalar  69.0 ms  371 243 rays/s   polarized  118.9 ms  215 283 rays/s   1.72x
+load 12 %   scalar  64.9 ms  394 568 rays/s   polarized  127.0 ms  201 574 rays/s   1.96x
+```
+
+The scalar fixtures, median of six runs each (the `fresnel_slab` and
+`expansion` lines are printed by the tests themselves, one line per run):
+
+```text
+expansion  50 000 rays, 670 000 interactions   1 555 849 … 2 015 406 rays/s, median 1.96 M
+fresnel    50 000 rays, 471 041 interactions   2 779 075 … 3 431 167 rays/s, median 3.22 M
+cascade    43 surf, 2 000 rays, 80 050 hits     500 776 …   632 231 rays/s, median 593 k
+```
+
+One caveat, stated as the bench protocol asks: this machine carried the other
+three workstreams' benches while these ran, so the ranges are wide and two runs
+were discarded outright (one descheduled the scalar half for five seconds and
+one gave 0.43×, both unphysical). The five quietest runs are the table above;
+their spread of 1.57–1.96× is the machine, not the code. The median, 1.62×, is
+what the target asks about. The same comparison measured one ray at a time, with
+no thread pool to walk — the honest floor of the mode — was 1.76× before the
+rewrite and is 1.70–1.72× after it: the heap bought almost all of this, and what
+is left is the per-branch physics of §9.7.
+
+The scalar fixtures are printed by the tests the plan names
+(`throughput_of_the_expansion_fixture` and the `tests/fresnel_slab.rs` cost
+test); the cascade and its rim by
+`cascade_walls::throughput_of_the_cascade_with_the_default_search` and
+`cascade_walls::cost_of_the_cascade_walls_under_the_hierarchy`. Every claim
+above is one grep-able line.
+
+### 9.4 The cascade's rim, and what it cost
+
+`CascadeBuilder::walls(EdgeWalls)` takes the same rim a slab takes, and both
+builders now ask `EdgeWalls` for the surface, so a cascade's wall is the same
+surface as a plate's: same outward normal, same medium on each side, same role
+per behaviour (`Edge` for an absorbing or coated rim, `Optical` for a polished
+one). `Cascade::walls` and `Cascade::wall(edge)` mirror `Plate`'s.
+
+One deliberate difference: a cascade built without `walls` has **no** rim, where
+a slab's default is absorbing. The cascade fixtures — and the 40-mirror numbers
+in §8 and above — were measured with an open outline, and a cascade's mirrors
+are embedded in a slab whose rim is outside the mirror ladder; turning a wall on
+by default would have changed every existing cascade number rather than adding a
+feature to it. The rustdoc says so at `CascadeBuilder::walls`.
+
+The rim costs in two ways, and they are measured apart:
+
+```text
+cascade walls in the hierarchy (BVH): open 42 surf 1 477 833 rays/s, rimmed 46 surf 1 508 144 rays/s,
+                                      walls cost +2.1 % (3 834 hits)
+cascade walls, full rim: open 653 481 rays/s (48 180 hits, 48 ns/hit),
+                         rimmed 450 545 rays/s (94 860 hits, 35 ns/hit), cost −31.1 % per ray, −26.3 % per hit
+```
+
+Five interleaved runs of the first line gave −2.8 %, +2.0 %, +2.1 %, +2.1 % and
++6.3 % (median +2.1 %); the second line ranged −31 % to −39 % per ray and
+−18 % to −26 % per hit.
+
+The hierarchy line is the one the 5 % target is about: with the beam kept on
+the axis, the only difference between the two scenes is four more boxes in the
+tree. It was 8.9 % worse before the leaf test (36.8 candidate surfaces per ray
+against 33.8) because a wall's box spans the whole 170 mm of the cascade and
+shared a leaf with a mirror: entering that leaf offered both to the query, and
+the wall cost an intersection per ray for light that could never reach it.
+Testing the surface's own box at the leaf — one slab test, §9.2 — brought the
+candidate lists to 33.4 and 33.4 and the rim inside the target. The prune is
+exact: a hit outside a surface's own box is outside its aperture, which
+`consider` throws away anyway, and `tests/broad_phase.rs` keeps the tree and the
+reference scan agreeing on the whole ledger, bit for bit, for every fixture it
+carries.
+
+The full rim, with the cutoff back at its default, is a different number: the
+reflected quarter of every mirror really does fly into the outline, and an
+absorbing wall stops it where an open one let it leave. Those interactions are
+the physics of a rimmed part, not overhead, so the report quotes them per
+interaction beside the per-ray figure.
+
+### 9.5 Bit identity
+
+`tests/ledger.rs` pins the five ledger buckets of five scalar fixtures — the
+expansion plate and its rimmed twin, the sub-critical slab, the 40-mirror
+cascade and the light pipe — and, for the polarized run, the resolved fields,
+the accumulated 3×3 operators, the Stokes parameters of every detector hit and
+each hit's energy and position. The digests were recorded from the tracer at
+commit `0963484`, before the loop was touched, and the rewritten loop
+reproduces every word of them. They are digests, not proofs: a failure says a
+bit moved, not which one.
+
+### 9.6 Doc warnings
+
+`cargo doc -p taffeta-waveguide --no-deps` reported 18 warnings: 17 redundant
+explicit link targets (`` [`Error`](error::Error) `` where `` [`Error`] `` already
+resolves to the same item) and one unresolved `` [`LinearScan`] `` in `bvh.rs`.
+All fixed; the count is 0.
+
+### 9.7 What is left
+
+The polarized loop now spends its time in the per-branch physics rather than on
+the heap: 1.76× scalar one ray at a time, where a hit costs two branches'
+`fresnel::amplitudes` + `fresnel::power` (`branch_amplitudes`), one `prt`
+assembly, one matrix-vector and one matrix-matrix product. Three of those are
+worth a Phase C look, and two are not this crate's to change:
+
+- `Refractive::interact` computes the Fresnel powers to make its weights, and
+  then `branch_amplitudes` computes both `fresnel::amplitudes` and
+  `fresnel::power` again for each branch of the same hit: three power
+  evaluations and two amplitude sets per two-branch hit, where one of each
+  would do. That is `taffeta-core`.
+- `BranchAmplitudes::prt` rebuilds the `(ŝ, p̂)` pair it is about to receive
+  from the tracer (`sp_basis` and `p_out` again: about 36 ns of the 69). A
+  core-side `prt` that takes the pair would remove the duplicate; doing it in
+  this crate would mean copying the operator's formula.
+- The accumulated operator is 144 of the 328 bytes of a pending item and one
+  3×3 complex product per child. A chain arena would defer that product to the
+  one state the result reports; it changes no arithmetic (the products happen
+  in the same order), but it trades memory for a single walk of the chain and
+  was not worth it here.
+
+### 9.8 Review corrections (Phase B, 2026-12-11)
+
+The coordinator re-ran every benchmark three times on a quiet machine, after all
+four workstreams had landed. Two faults in `tests/cascade_walls.rs` were found
+and fixed:
+
+- **Worst run, not best.** Both comparisons kept `best = best.min(rate)` over
+  *rates* (rays/s), so they kept the worst of five runs, not the best.
+- **Wrong sign.** "walls cost" was printed as `rimmed / open − 1`, which is
+  positive when the rimmed scene is *faster*. It is now `open / rimmed − 1`, so
+  positive means the walls cost time.
+- **Too short to measure.** The hierarchy comparison traced 1 500 rays at about
+  2.5 hits each, about 2 ms a run. Repeated runs swung from −6 % to +12 %. It now
+  traces 40 000 rays (102 684 hits, about 5 ms a run).
+
+After the fix, three runs give **+16.8 %, +15.0 % and +6.7 %**. The four walls
+cost the hierarchy 7–17 % on the cut cascade, so the ≤ 5 % target is **missed**.
+The reason is the one §9.4 names: every wall's box spans the whole 170 mm
+cascade, so the four wall boxes enclose every ray. The leaf test bounds the cost
+to one box test per wall per ray, but on a trace of about 2.5 hits per ray, those
+four extra box tests per query are a visible fraction. The full-rim line (default
+cutoff, the walls really are hit) reads +54 to +60 % per ray, with −19 to −22 %
+per hit: twice the interactions, each cheaper.
+
+Phase C target: keep the walls out of the tree, as an "edge" list tested only
+when the tree finds nothing nearer than the outline, or split each wall's box
+along its length. Goal ≤ 5 % on the corrected test.
+
+Other figures from the same review runs (three runs, median, range):
+
+| Fixture | §8 baseline | §9.3 (worker) | Review |
+|---|---|---|---|
+| Expansion fixture, scalar | 1.72 M | 1.96 M | **2.36 M** (2.35–2.42) |
+| `fresnel_slab`, scalar | 2.67 M | 3.22 M | **3.32 M** (3.18–3.41) |
+| 40-mirror cascade, default search | 556 k | 593 k | **637 k** (609–655 k) |
+| 40-mirror cascade, forced BVH vs scan | 5.37–5.70× | n/a | **6.95×** (6.85–6.99) |
+| Polarized / scalar, expansion plate | 2.72–2.99× | 1.62× | **1.71×** (1.68–1.81) |
+| Rimmed plate (7 surf), BVH vs scan | 0.90–0.95× | n/a | **1.15×** (1.14–1.18) |
+
+The rimmed plate's tree now beats the scan (1.15×), where §8 had it at 0.90–0.95×.
+That is the leaf box test. The default search still scans below 8 surfaces, so
+this is not used by default. A lower threshold is a Phase C question.
+
+Nothing else in the crate's own profile stands out: after the rewrite a batch
+allocates 1.8–6.1 blocks per ray, all of them the `Vec`s a `TraceResult` owns
+and returns.

@@ -168,6 +168,9 @@ pub enum SurfaceType {
     /// Coordinate break: a tilt and decenter with no optical power
     /// (`COORDBRK`).
     CoordinateBreak,
+    /// Plane or conic diffraction grating (`DGRATING`), whose line density and
+    /// order are in [`FormatSurface::diffraction_grating`].
+    DiffractionGrating,
 }
 
 impl SurfaceType {
@@ -184,6 +187,7 @@ impl SurfaceType {
             "QCON" | "QCONIC" | "FORBES_QCON" => Some(Self::ForbesQcon),
             "QBFS" | "Q2D" | "FORBES_QBFS" => Some(Self::ForbesQbfs),
             "COORDBRK" | "COORDINATE_BREAK" => Some(Self::CoordinateBreak),
+            "DGRATING" | "DIFFRACTION_GRATING" => Some(Self::DiffractionGrating),
             _ => None,
         }
     }
@@ -200,6 +204,7 @@ impl SurfaceType {
             Self::ForbesQcon => "QCON",
             Self::ForbesQbfs => "QBFS",
             Self::CoordinateBreak => "COORDBRK",
+            Self::DiffractionGrating => "DGRATING",
         }
     }
 }
@@ -312,6 +317,28 @@ pub struct FormatCoordinateBreak {
     pub order: CoordinateBreakOrder,
 }
 
+/// The line density and diffraction order of a `DGRATING` surface.
+///
+/// Zemax gives the density in **lines per micrometre** (`PARM 1`) whatever the
+/// file's `UNIT`, since a density is per micrometre and not per file unit, and
+/// the order in `PARM 2`. The trace wants the period, which is the inverse:
+/// [`FormatDiffractionGrating::period_mm`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FormatDiffractionGrating {
+    /// Grating line density in lines per micrometre (`PARM 1`).
+    pub lines_per_um: f64,
+    /// The diffraction order the trace follows (`PARM 2`).
+    pub order: i32,
+}
+
+impl FormatDiffractionGrating {
+    /// The grating period in mm, i.e. the distance between two lines.
+    #[must_use]
+    pub fn period_mm(&self) -> f64 {
+        1.0e-3 / self.lines_per_um
+    }
+}
+
 /// One surface of a sequential system.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormatSurface {
@@ -345,12 +372,15 @@ pub struct FormatSurface {
     /// the file's unit so that the sag keeps its meaning in mm. The
     /// higher-order types keep their parameters exactly as the file gives them,
     /// which is exact because the reader only accepts them from a millimetre
-    /// file. A standard surface takes no parameter, and a coordinate break keeps
-    /// its tilt and decenter in [`FormatSurface::coordinate_break`] instead, so
-    /// both leave this empty.
+    /// file. A standard surface takes no parameter, a coordinate break keeps
+    /// its tilt and decenter in [`FormatSurface::coordinate_break`] and a
+    /// grating its density and order in
+    /// [`FormatSurface::diffraction_grating`], so all three leave this empty.
     pub parameters: BTreeMap<usize, f64>,
     /// The tilt and decenter of a `COORDBRK` surface.
     pub coordinate_break: Option<FormatCoordinateBreak>,
+    /// The line density and order of a `DGRATING` surface.
+    pub diffraction_grating: Option<FormatDiffractionGrating>,
     /// Clear aperture, `None` when the surface is bounded by its
     /// semi-diameter only.
     ///
@@ -386,6 +416,7 @@ impl Default for FormatSurface {
             is_stop: false,
             parameters: BTreeMap::new(),
             coordinate_break: None,
+            diffraction_grating: None,
             aperture: None,
             aperture_is_floating: false,
             solves: SurfaceSolves::default(),

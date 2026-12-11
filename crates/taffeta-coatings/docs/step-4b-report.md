@@ -122,11 +122,10 @@ lookup: 224.1 ns per response, exact navette 11041.2 ns, 49x faster
 ```
 
 That is 190–300 ns per lookup, against the 130 ns above, while the exact solve is
-unchanged at 11 µs (15.6 µs in the first run). The spread between runs is larger
-than for the tracer benchmarks. It has not been investigated whether the gap to
-130 ns is real (for example the phase gates or the TIR segment's log-polar blend
-on the hot path) or the effect of the surrounding test binary. Quote "about 50×
-faster than an exact solve" until it has been profiled.
+unchanged at 11 µs (15.6 µs in the first run). **Answered in §7.2**: the gap was
+the machine, not the code. `9e8af25` and `0963484` carry the same `lut.rs` and the
+same test, and in one quiet window today they measure 150–183 ns each. §7 then
+profiles the lookup and takes it to a median of `105.7 ns` on this machine.
 
 ## 4. The rest of the changes
 
@@ -183,15 +182,18 @@ faster than an exact solve" until it has been profiled.
 
 ## 5. What is still a limit
 
-- The **first cell from grazing** is where every stack is worst: `r_p` can cross zero
-  inside it (`2.3e-2` for the Bragg mirror from the second cell on, `3.0e-1` in the
-  first), and on a TIR side the reflection phase turns over by π there. The powers
-  are less affected but not exact inside that cell. A phase gate on a table that
-  includes `cos θ = 0` can therefore be unreachable; tabulate from `cos θ = 0.05` or
-  so, or let per-cell refinement put nodes there.
-- A **phase target of `1e-3 rad` at `cos θ = 0`** on a mirror stays out of reach
-  within the round budget: the π turnover needs several halvings. The builder reports
-  `target_met() == false` and the achieved number rather than claiming otherwise.
+- The **first cell from grazing** is where every stack is worst, because what it
+  contains is the zero of `r_p` — a multilayer's p-reflectance minimum sits below
+  `cos θ ≈ 0.05` and the phase turns over by π across it. **Graded since §7.5**
+  (`CoatingLutBuilder::grazing_nodes`, on by default at 32 nodes): the amplitude
+  and power errors of that cell drop by a factor of eight to sixteen, and a
+  `1e-2 rad` phase gate becomes reachable. A `1e-3 rad` one does not: §7.5
+  derives the cell width it would need (`h ≤ √(8ε·PHASE_MIN_MODULUS/|r''|)`,
+  about `1e-5` in `cos θ`) and the builder reports `target_met() == false` with
+  the achieved number instead of claiming otherwise.
+- A **phase target of `1e-3 rad` at `cos θ = 0`** on a mirror stays out of reach,
+  and now for a reason that is derived rather than observed: see §7.5. Refinement
+  gets the mirror to `2.51e-3 rad` on 533×444 nodes and stops there.
 - The transmission channels above an evanescent exit are stored and interpolated but
   **not measured**: navette's tangential `t_p` is unbounded there and nothing
   transmits. The count is on the table.
@@ -211,3 +213,183 @@ At the moment this was finished, `crates/taffeta` (the umbrella crate, another
 worker's file — not touched here) was mid-edit: its `tests/import.rs` fixtures were
 failing, so a whole-workspace `cargo test` was red on that crate alone. Everything
 this task touched is green.
+
+## 7. Performance pass, 2026-12-12
+
+Measured against `0963484` (this file's code) and `9e8af25` (the commit whose
+`130.4 ns` is quoted in §3), both in release, both with the stages and the
+throughput test below. The machine is the same one as §3 and it is **shared with
+four other workers**: everything here was taken in a window where no `rustc`
+was running, and every stage number is the best of three passes over 200 000
+random queries (a stage benchmark reuses its queries, so it is L3-warm; the
+throughput test, one cold pass, is the number that counts).
+
+### 7.1 Where the time went
+
+The lookup was never solver-bound. Stage costs, ns per call:
+
+| stage | before (`0963484`) | after | what it is |
+|---|---|---|---|
+| axis searches, both | 24.9 | 12.6 | cos θ search + wavelength search |
+| … the cos θ search | 15.6 | 7.4 | down 448 graded nodes, then 464 |
+| … the wavelength search | 6.8 | 5.0 | uniform, one divide |
+| one blend coordinate | 8.9 | 8.4 | one square root and one division |
+| `locate` + `place` | 78.9 | 39.2 | the cell and its fraction |
+| the whole cell | 74.0 | 40.4 | + the ambient-media gate |
+| + the power blend | 121.5 | 113.0 | + four corners of `R`, `A` |
+| `lookup` (returns a `Power`) | 143.7 | 70.9 | the public door |
+| `response` (the trait door) | 136.0 | 80.8 | + the fallback counter |
+| `complex_at` (the amplitudes) | 262.4 | 205.1 | the log-polar TIR blend |
+| `lookup_amplitudes` | 253.0 | 227.0 | the public door for those |
+
+Each row re-measures the work of the rows above it, so the column is cumulative:
+`locate` + `place` and the whole cell are the same work plus the media gate, and
+they disagree by 5 %, which is the noise floor of a machine running four other
+workers. Read the column as ±5 %, and an individual stage as up to ±50 % between
+windows — the `axis` stage measured 12.6 and 27.8 ns in two quiet ones. The
+totals are the stable part: `lookup` was 70.9 and 70.0 ns in those two windows.
+
+Two findings, in order of size.
+
+**The power path was reading the amplitude table.** `place` decided the
+log-polar flag eagerly — four amplitude corners, eight `hypot`s — for a flag no
+power lookup reads (`real_at` has no amplitude channel). On this table that is
+four random probes of a 35 MB array, two of them a full cache line apart, in
+the middle of a lookup whose answer needs only the 8.9 MB powers array: 40 ns of
+the 79 ns `locate`+`place` took. The flag is now decided where the amplitudes are
+read, in `complex_at`, and the three-fold repeat of the same check there (once in
+`place`, once in `complex_at`, once inside `blend_complex`'s channel loop) is
+gone.
+
+**The rest of `place` was recomputing what the nodes already know.** The blend
+coordinate `v = sign(1 − s²)·√|1 − s²|` with `s = n₁sinθ₁/n₂` needs `sin θ`,
+which depends on the *angle alone*: the table now carries `sin θ` per cos θ node,
+so two of the three square roots per cell are gone, and the media guard
+(`lossless`) is hoisted so the three coordinates share one test. `real_at` builds
+its four corners straight from the powers instead of staging them in a
+`[[f64; 4]; 4]`, and `log_polar_blend` compares `|a|²` against `m²` instead of
+calling `hypot` eight times — the same cells, since squaring is monotone on
+non-negative reals and `0.5` is exact in both.
+
+### 7.2 What the 130 → 190–300 ns change was
+
+Neither. `9e8af25` and `0963484` have the same `lut.rs`, the same
+`lut_tests.rs` and the same throughput test; checked out at `9e8af25` in a
+worktree, the test gives **150.3, 153.4, 170.8 ns** today (three runs in the same
+quiet window as the table above), and `0963484` gives 150–183 ns. The `130.4 ns`
+was measured on a quieter machine than the `190–300 ns` baseline was, not on
+cheaper code: the test is 20 MB of random reads into an 8.9 MB powers array, so
+its cost follows whatever else is running. Every number in §7 is therefore
+quoted against a same-window measurement of the pre-pass code, never against
+§3's 130 ns.
+
+### 7.3 The bench, three runs
+
+`cargo test -p taffeta-coatings --release -- --ignored --nocapture --test-threads=1 throughput`,
+interleaved new/old in one window, machine quiet (no `rustc` running) and the
+three runs agreeing within 10 %:
+
+| run | `9e8af25` (pre-pass) | this pass | build |
+|---|---|---|---|
+| 1 | 170.8 ns | 101.7 ns | 151.2 ms (464×301) |
+| 2 | 153.4 ns | 105.7 ns | 147.1 ms |
+| 3 | 150.3 ns | 122.7 ns | 150.3 ms |
+| **median** | **153.4 ns** | **105.7 ns** | **150.3 ms** |
+
+| target | baseline | goal | result | status |
+|---|---|---|---|---|
+| median lookup | 153.4 ns | ≤ 130 ns | **105.7 ns** (101.7–122.7) | met |
+| stretch | | ≤ 100 ns | 101.7 ns (best run) | missed by 2 % |
+| exact navette solve | 10.5–11.5 µs | unchanged | 10.6–12.8 µs | unchanged |
+| build time | 141.6 ms (§3) / 146.9 ms (same window, `9e8af25`) | ≤ 1.2× | 147–151 ms in the bench window, **138.8 ms** in a later quiet one = 0.98× §3 | met |
+| node count | 448×301 | — | 464×301 (`+16`, the graded grazing band) | — |
+| measured error of the bench table | 8.26e-2 | no regression | **3.79e-2** | improved |
+| grazing cell | `target_met = false` | met or bounded | graded: amplitude and power 8× better, phase gate reachable; the `r_p` zero still bounds `1e-3 rad` (§7.5) | bounded |
+
+The 464×301 of the bench table is `+3.6 %` nodes over the old 448×301 — the
+graded grazing band of §7.5 — and not a change in the build's cost per node.
+
+### 7.4 What is left in the lookup
+
+Two cache lines — three when the wavelength index is odd, since four `f64` per
+node put a wavelength pair in one line only half the time — into the powers
+array, about 60 ns of the 106, and roughly 45 ns of arithmetic on top of them.
+The arithmetic is now under half of a lookup: the cos θ search over the graded
+axis uses a bucket index (2048 buckets, `8 KB`) with a one- or two-node walk
+instead of a nine-step binary search (15.6 → 7.4 ns), and `place` is down from
+79 to 39 ns. The next 20 ns are the bilinear blend's own memory access, and they
+are not reachable without a different table layout — a cell-major one would
+quadruple the powers to 35 MB and make the miss worse.
+
+`complex_at`, the door every polarized hit goes through, is still 165–205 ns
+because the TIR segment blends in `(ln|r|, arg r)`: eight `atan2` and eight `ln`
+per polar blend. Caching those per node would cost another 8.9 MB and one more
+random line, so it is left as the next thing to do *if* a polarized trace is ever
+lookup-bound. Under 1e-15 the number it returns is unchanged.
+
+### 7.5 The grazing cell, graded
+
+What the first cell from grazing actually contains is the **zero of `r_p`**: a
+multilayer's p-reflectance minimum sits below `cos θ ≈ 0.05`, and the phase turns
+over by π across it. That is why the cell could not pass a phase gate, and why
+"more nodes everywhere" did not help: the zero is not at a fixed angle, it moves
+with the wavelength.
+
+Grading fixes what grading can. `CoatingLutBuilder::grazing_nodes(n)` adds
+nodes at `cos₀ + (1 − cos₀)·(k/n)²` — the mirror image of what
+`critical_nodes` does above a critical angle — and is on by default at
+`DEFAULT_GRAZING_NODES = 32`, i.e. `+31` angle nodes for `+7 %` build time.
+Measured on the 64-interval test grid at 540–560 nm:
+
+| stack | amplitude, ungraded | graded | power, ungraded | graded |
+|---|---|---|---|---|
+| 12-layer Bragg mirror | 1.96e-2 | **2.42e-3** | 3.92e-2 | **4.78e-3** |
+| quarter-wave AR (MgF2) | 1.56e-2 | **1.92e-3** | 3.11e-2 | **3.80e-3** |
+| partial mirror | 1.11e-2 | **1.36e-3** | 2.23e-2 | **2.74e-3** |
+| absorbing metal layer | 5.01e-3 | **1.12e-3** | 1.12e-2 | **2.02e-3** |
+
+and the first cell itself, at its midpoint against the exact solve, on the
+12-layer mirror: `2.02e-2` → **`1.26e-3`**, sixteen times quieter. On the
+MgF2 stack the phase of the same cell goes `1.63e-2` → **`2.02e-3` rad**, i.e. a
+`5e-3 rad` gate on the base grid now passes where it did not.
+
+What grading cannot fix has a bound. With `r(cos θ) = c·(cos θ − z) + O(²)` about
+the zero `z` in a cell of width `h`, the bilinear blend at the midpoint differs
+from the exact value by `(h²/8)·r''`, and the phase error is that over `|r|`:
+
+```text
+|Δ phase| ≈ h²·|r''| / (8·|r(mid)|)      and the gate admits |r| ≥ PHASE_MIN_MODULUS
+  ⇒  h ≤ √(8·ε·PHASE_MIN_MODULUS / |r''|)   for a tolerance ε.
+```
+
+With the mirror's measured `|r''| ≈ 3e4` (in `cos θ`) that is `h ≈ 1e-5` for
+`ε = 1e-3 rad` — 100 000 angle nodes, five orders of magnitude more than a table
+is for. So a `1e-3 rad` phase gate on a grid that includes `cos θ = 0` is out of
+reach, and the builder says so: `target_met() == false`, the achieved
+`2.51e-3 rad` on the table (`533×444` nodes after refinement), and the zero
+located in §7.1's analysis. A `1e-2 rad` gate is reachable, and
+`the_grazing_band_is_graded_and_the_zero_inside_it_bounds_the_phase` pins both
+halves.
+
+### 7.6 New tests
+
+- `the_fast_lookup_is_the_pre_pass_lookup_bit_for_bit` (`lut.rs`): the pre-pass
+  algorithm — binary search, `sin θ` recomputed per endpoint, corners staged in
+  an array, `hypot` gate — is kept in the test module as an **oracle**, and
+  every power and every amplitude it answers is compared with the table's bit
+  for bit over 6 042 queries (random, every node, every midpoint, both sides,
+  both polarizations). This is the "identical results" claim, measured.
+- `the_bucket_walk_finds_the_cell_a_binary_search_finds` (`lut.rs`): the bucket
+  index against a binary search on 9 274 probes — every node, one ulp either
+  side of it, every midpoint, and the graded band's own distribution.
+- `the_grazing_band_is_graded_and_the_zero_inside_it_bounds_the_phase`
+  (`lut_tests.rs`), described in §7.5.
+- `lookup_stage_costs` (`lut.rs`, `#[ignore]`d): the stage table of §7.1, one
+  grep-able line plus the same command in its doc comment:
+  `cargo test -p taffeta-coatings --release -- --ignored --nocapture --test-threads=1 lookup_stage_costs`.
+
+`cargo test -p taffeta-coatings` → **63 passed, 0 failed, 2 ignored**: the three
+tests above are new, and the two ignored ones are
+`throughput_against_exact_navette` and the new `lookup_stage_costs`.
+`cargo clippy -p taffeta-coatings --all-targets` → clean.
+`cargo doc -p taffeta-coatings --no-deps` → no new warnings.

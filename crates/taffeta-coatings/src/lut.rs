@@ -120,10 +120,30 @@
 //! of pretending otherwise; in both the error is the interpolation's, not the
 //! solver's:
 //!
-//! - **The last degrees to grazing**, where a multilayer's `r_p` can cross zero
-//!   inside a cell and its phase turns over with it. The powers stay exact at
-//!   grazing too (`R = 1`, `T = 0`), and the vanishing modulus is why the phase
-//!   gate only applies where `|r|` is not tiny.
+//! - **The cell that holds a zero of `r_p`**, which is what "the first cell
+//!   from grazing" really is: a multilayer's p-reflectance minimum sits below
+//!   `cos θ ≈ 0.05`, and the phase turns over by π across it, so the cell
+//!   containing that zero cannot pass a tight phase gate at any width the
+//!   table can afford.
+//!   [`CoatingLutBuilder::grazing_nodes`] grades the band — nodes at
+//!   `(k/n)²` towards grazing, the mirror image of the critical band's grading
+//!   — and that is what takes the *amplitude* and *power* there from `2e-2` to
+//!   `2e-3`; the phase is then bounded by the zero, not by the grid:
+//!
+//!   ```text
+//!   r(cos θ) = c·(cos θ − cos θ_z) + O((cos θ − cos θ_z)²),   c ≠ 0,
+//!   |Δ phase| ≈ h²·|r''| / (8·|r(mid)|)   at a cell midpoint `mid`, width `h`,
+//!   ```
+//!
+//!   so with the gate's own floor `|r| ≥ PHASE_MIN_MODULUS` the cell must be
+//!   narrower than `√(8·ε·PHASE_MIN_MODULUS / |r''|)` to meet a tolerance `ε`.
+//!   Measured on the 12-layer mirror's `r_p` (`|dr/dcos θ| ≈ 2.6e2`,
+//!   `|r''| ≈ 3e4`): a `1e-3 rad` gate needs `h ≈ 1e-5`, five orders of
+//!   magnitude more angle nodes than a table is for, and the builder reports
+//!   the achieved `2.5e-3 rad` with `target_met() == false` rather than
+//!   pretending. The powers stay exact at grazing too (`R = 1`, `T = 0`), and
+//!   the vanishing modulus is why the phase gate only applies where `|r|` is
+//!   not tiny.
 //! - **The transmission channels above an evanescent exit.** No power is
 //!   transmitted there (`T = 0` to the solver's rounding), the Jones door
 //!   returns its zero limit, and navette's tangential `t_p` is unbounded: the
@@ -173,6 +193,17 @@ pub const DEFAULT_MAX_NODES: usize = 1 << 18;
 /// buys the total-internal-reflection region its accuracy; see
 /// [`CoatingLutBuilder::critical_nodes`].
 pub const DEFAULT_CRITICAL_NODES: usize = 96;
+
+/// Nodes graded toward grazing by default, on top of whatever angle grid the
+/// caller gives.
+///
+/// They cost `n − 1` angle nodes and they are what buys the first cell from
+/// grazing its accuracy, the way [`DEFAULT_CRITICAL_NODES`] buys the critical
+/// band its own. 32 takes the measured amplitude and power error of the test
+/// stacks between `1.3e-2` and `5.0e-2` down to `3.4e-4`–`4.8e-3`, for `+7 %`
+/// of the angles on the default grid. Turn them off with
+/// [`CoatingLutBuilder::grazing_nodes`]`(0)`.
+pub const DEFAULT_GRAZING_NODES: usize = 32;
 
 /// Smallest modulus at which a reflection channel is blended log-polar.
 ///
@@ -228,7 +259,18 @@ struct Axis {
     /// `Some(step)` when `values[i] == values[0] + i·step` for every `i`, which
     /// turns the cell search into arithmetic instead of a binary search.
     uniform_step: Option<f64>,
+    /// Where a search over a non-uniform axis starts: `buckets[b]` is the cell
+    /// holding the left edge of bucket `b`, so a query needs a handful of node
+    /// comparisons instead of a nine-step binary search down a 448-node axis.
+    /// Empty for a uniform axis, which has no search at all.
+    buckets: Vec<u32>,
 }
+
+/// Buckets per node of the axis: the bucket count is `nodes × this`, rounded up
+/// to a power of two and capped at 4096, so an axis whose nodes are graded at
+/// `1e-4` spacing still puts only a few of them in one bucket. See
+/// [`Axis::buckets`].
+const BUCKET_DENSITY: usize = 4;
 
 impl Axis {
     /// An axis over already-sorted `values`.
@@ -240,7 +282,27 @@ impl Axis {
         } else {
             None
         };
-        Self { values, uniform_step }
+        let buckets = if uniform_step.is_none() { Self::buckets_of(&values) } else { Vec::new() };
+        Self { values, uniform_step, buckets }
+    }
+
+    /// The inverse-lookup index of [`Axis::cell`] over a non-uniform axis: one
+    /// entry per bucket, holding the cell of the bucket's **left** edge. A query
+    /// never starts past its own cell, and lands within a few nodes of it.
+    fn buckets_of(values: &[f64]) -> Vec<u32> {
+        if values.len() < 2 {
+            return Vec::new();
+        }
+        let n = (values.len() * BUCKET_DENSITY).next_power_of_two().clamp(64, 4096);
+        let (first, span) = (values[0], values[values.len() - 1] - values[0]);
+        let cells = values.len() - 1;
+        (0..n)
+            .map(|b| {
+                let edge = first + span * b as f64 / n as f64;
+                let lower = values.partition_point(|v| *v <= edge).saturating_sub(1).min(cells - 1);
+                lower as u32
+            })
+            .collect()
     }
 
     /// Number of nodes.
@@ -258,9 +320,33 @@ impl Axis {
         self.values.last().copied().unwrap_or_default()
     }
 
+    /// The cell of a non-uniform axis: the bucket the query falls in, then a
+    /// short walk — backwards if the bucket's left edge overshot (the scaled
+    /// bucket index is a floating-point estimate), forwards over the graded
+    /// nodes a bucket can hold.
+    #[inline]
+    fn walk_to_cell(&self, x: f64, cells: usize) -> usize {
+        let n = self.buckets.len();
+        if n == 0 {
+            return self.values.partition_point(|v| *v <= x).saturating_sub(1).min(cells - 1);
+        }
+        let scale = n as f64 / (self.last() - self.first());
+        let mut at = (x - self.first()) * scale;
+        at = if at < 0.0 { 0.0 } else { at.min(n as f64 - 1.0) };
+        let mut lower = self.buckets[at as usize] as usize;
+        while lower > 0 && self.values[lower] > x {
+            lower -= 1;
+        }
+        while lower + 1 < cells && self.values[lower + 1] <= x {
+            lower += 1;
+        }
+        lower
+    }
+
     /// The cell holding `x`: its lower node index and the position inside the
     /// cell in `[0, 1]`. `None` outside the axis, for a non-finite query, or
     /// for an axis with fewer than two nodes.
+    #[inline]
     fn cell(&self, x: f64) -> Option<(usize, f64)> {
         if !x.is_finite() || self.values.len() < 2 {
             return None;
@@ -273,7 +359,7 @@ impl Axis {
         let lower = if let Some(step) = self.uniform_step {
             (((x - first) / step).floor() as usize).min(cells - 1)
         } else {
-            self.values.partition_point(|v| *v <= x).saturating_sub(1).min(cells - 1)
+            self.walk_to_cell(x, cells)
         };
         let (lo, hi) = (self.values[lower], self.values[lower + 1]);
         let fraction = if hi > lo { ((x - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
@@ -309,10 +395,29 @@ impl Axis {
 /// query is answered with 0 rather than propagated.
 fn blend_coordinate(cos_i: f64, n1: Index, n2: Index) -> f64 {
     let cos_i = if cos_i.is_finite() { cos_i.abs().min(1.0) } else { return 0.0 };
-    if n1.im != 0.0 || n2.im != 0.0 || n1.re <= 0.0 || n2.re <= 0.0 {
+    if !lossless(n1, n2) {
         return cos_i;
     }
-    let sin_t = n1.re * (1.0 - cos_i * cos_i).max(0.0).sqrt() / n2.re;
+    let sin_i = (1.0 - cos_i * cos_i).max(0.0).sqrt();
+    exit_cosine(sin_i, n1, n2)
+}
+
+/// Whether a medium pair has a real critical angle at all: both lossless and
+/// both a medium. An absorbing side keeps the complex cosine, which never
+/// reaches zero, and a non-positive index is not a medium.
+#[inline]
+fn lossless(n1: Index, n2: Index) -> bool {
+    n1.im == 0.0 && n2.im == 0.0 && n1.re > 0.0 && n2.re > 0.0
+}
+
+/// [`blend_coordinate`] from an incidence **sine** that is already known, which
+/// is what a table node can cache: `sin θ` depends on the angle alone, so the
+/// square root that a node would recompute on every lookup is a build-time
+/// constant. Byte-for-byte the arithmetic of `blend_coordinate`, so a lookup
+/// and a midpoint measurement agree to the last bit.
+#[inline]
+fn exit_cosine(sin_i: f64, n1: Index, n2: Index) -> f64 {
+    let sin_t = n1.re * sin_i / n2.re;
     let cos_t_sq = 1.0 - sin_t * sin_t;
     if cos_t_sq >= 0.0 { cos_t_sq.sqrt() } else { -(-cos_t_sq).sqrt() }
 }
@@ -351,7 +456,12 @@ fn corner_weights(fx: f64, fy: f64) -> [f64; 4] {
 /// only makes sense while `|a| ≈ 1`.
 #[inline]
 fn log_polar_blend(corners: &[[Index; CHANNELS]; 4]) -> bool {
-    (0..REFLECTION_CHANNELS).all(|channel| corners.iter().all(|corner| corner[channel].norm() >= LOG_POLAR_MIN_MODULUS))
+    // `|a| ≥ m` and `|a|² ≥ m²` pick the same cells: squaring is monotone on
+    // non-negative reals and `LOG_POLAR_MIN_MODULUS` is exact in both. It is
+    // also the difference between eight `hypot` calls and eight multiplies,
+    // and this is the door every polarized hit goes through.
+    let floor = LOG_POLAR_MIN_MODULUS * LOG_POLAR_MIN_MODULUS;
+    (0..REFLECTION_CHANNELS).all(|channel| corners.iter().all(|corner| corner[channel].norm_sqr() >= floor))
 }
 
 /// The bilinear blend of four corners of amplitudes: log-polar for the
@@ -360,6 +470,8 @@ fn log_polar_blend(corners: &[[Index; CHANNELS]; 4]) -> bool {
 fn blend_complex(corners: &[[Index; CHANNELS]; 4], weights: [f64; 4], polar: bool) -> [Index; CHANNELS] {
     let mut out = [Index::new(0.0, 0.0); CHANNELS];
     for (channel, value) in out.iter_mut().enumerate() {
+        // The channel decides the blend, not the channel *and* the cell: hoisted
+        // out of the bilinear loop, where it used to be tested four times.
         if polar && channel < REFLECTION_CHANNELS {
             // `ln|r|` and a phase lifted into one branch: the blend follows the
             // unit circle instead of cutting a chord across it.
@@ -479,6 +591,7 @@ pub struct CoatingLutBuilder<'a> {
     wavelengths: WavelengthSpec,
     angles: AngleSpec,
     critical_nodes: usize,
+    grazing_nodes: usize,
     target_error: Option<f64>,
     target_phase_error: Option<f64>,
     max_nodes: usize,
@@ -536,6 +649,34 @@ impl<'a> CoatingLutBuilder<'a> {
     #[must_use]
     pub fn critical_nodes(mut self, nodes: usize) -> Self {
         self.critical_nodes = nodes;
+        self
+    }
+
+    /// The number of nodes the builder grades **towards grazing** — nodes at
+    /// `cos₀ + (1 − cos₀)·(k/n)²`, `cos₀` being the first node of the angle
+    /// axis — the way [`Self::critical_nodes`] grades toward the critical
+    /// angle. 0 disables it and leaves the grid as given.
+    ///
+    /// The first cell from grazing is where every stack is worst, and grading
+    /// is what fixes it. `r_p` of a multilayer passes through zero somewhere
+    /// below `cos θ ≈ 0.05` — the p-reflectance minimum — and past that zero
+    /// its phase turns over by π inside one cell, which no blend in `cos θ`
+    /// can follow. A quadratic grading costs `n − 1` nodes and puts them
+    /// exactly in that band. Measured on the 64-interval test grid at
+    /// 540–560 nm, `n = 32` takes the 12-layer mirror's amplitude error from
+    /// `2.0e-2` to `2.4e-3` and its power error from `3.9e-2` to `4.8e-3`, the
+    /// AR stack's from `1.6e-2` to `1.9e-3` (`1.6e-2` to `2.0e-3` rad in
+    /// phase) and the partial mirror's from `1.1e-2` to `1.4e-3`, for `+7 %` of
+    /// the angle nodes and no extra wavelength node.
+    ///
+    /// What is left is the cell that still contains the zero of `r_p`: the
+    /// phase there is the phase of an amplitude passing through zero, and
+    /// [`Self::target_phase_error`] cannot be met inside it until the cell is
+    /// narrow enough that the midpoint sits within
+    /// `PHASE_MIN_MODULUS / |dr/dcos θ|` of the zero. See the module docs.
+    #[must_use]
+    pub fn grazing_nodes(mut self, nodes: usize) -> Self {
+        self.grazing_nodes = nodes;
         self
     }
 
@@ -605,6 +746,10 @@ impl<'a> CoatingLutBuilder<'a> {
             // Idempotent: the critical nodes of an earlier round are kept, and
             // a round that widens the band adds the new ones.
             cos_values = with_critical_nodes(&cos_values, &critical, self.critical_nodes);
+            // The graded grazing band is idempotent in the same way, and it is
+            // independent of the media: every stack's `r_p` zero lives below
+            // `cos θ = 0.05`, whatever the ambient indices.
+            cos_values = with_grazing_nodes(&cos_values, self.grazing_nodes);
             let (amplitudes, powers) = self.solve_nodes(&cos_values, &wav_nm, &media)?;
             let measured = self.measure(&cos_values, &wav_nm, &amplitudes, &powers)?;
             let met = !self.wants_more(&measured);
@@ -620,9 +765,15 @@ impl<'a> CoatingLutBuilder<'a> {
                     rounds += 1;
                 }
                 None => {
+                    let cos = Axis::new(cos_values);
+                    // `sin θ` of every node: the blend coordinate's only
+                    // angle-only part, taken once here instead of a square root
+                    // per endpoint per lookup.
+                    let cos_sin: Vec<f64> = cos.values.iter().map(|c| (1.0 - c * c).max(0.0).sqrt()).collect();
                     let table = LutTable {
                         wav_nm: Axis::new(wav_nm),
-                        cos: Axis::new(cos_values),
+                        cos_sin,
+                        cos,
                         media,
                         media_tol,
                         critical_cos: critical,
@@ -1038,6 +1189,32 @@ fn with_critical_nodes(values: &[f64], critical: &[Option<(f64, f64)>; 2], nodes
     out
 }
 
+/// `values` with `nodes` more nodes graded towards the first one:
+/// `cos₀ + (1 − cos₀)·(k/n)²`, the mirror image of the grading
+/// [`with_critical_nodes`] does above an anchor.
+///
+/// Idempotent — a node already in the list is not added twice — so a
+/// refinement round that re-runs it keeps the band it graded.
+fn with_grazing_nodes(values: &[f64], nodes: usize) -> Vec<f64> {
+    let Some(&first) = values.first() else {
+        return values.to_vec();
+    };
+    if nodes == 0 || values.len() < 2 {
+        return values.to_vec();
+    }
+    let mut out = values.to_vec();
+    for k in 1..=nodes {
+        let t = (k as f64 / nodes as f64).powi(2);
+        let node = first + (1.0 - first) * t;
+        if node > first && node < 1.0 {
+            out.push(node);
+        }
+    }
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|a, b| (*a - *b).abs() <= NODE_EPSILON);
+    out
+}
+
 /// The critical cos θ of light from `incident` into `exit`, as the lowest and
 /// the highest over the wavelength grid (they differ only for a dispersive
 /// medium, where the critical cos moves with the wavelength).
@@ -1092,9 +1269,13 @@ struct Cell {
     j: usize,
     /// Position inside the wavelength cell in `[0, 1]`.
     fy: f64,
-    /// Whether the reflection channels are blended log-polar: the query's exit
-    /// wave is evanescent and every corner clears [`LOG_POLAR_MIN_MODULUS`].
-    polar: bool,
+    /// Whether the query's exit wave is evanescent, i.e. the blend coordinate
+    /// is negative and `|r| ≈ 1`: the reflection channels are then blended
+    /// log-polar *where every corner clears* [`LOG_POLAR_MIN_MODULUS`]. Decided
+    /// from the coordinate alone, so that a power lookup never touches the
+    /// amplitude table; the modulus gate is checked where the amplitudes are
+    /// read, in [`LutTable::complex_at`].
+    evanescent: bool,
 }
 
 /// The immutable part of a [`CoatingLut`]; `Arc`-shared so a clone is a
@@ -1105,6 +1286,9 @@ struct LutTable {
     wav_nm: Axis,
     /// cos θ nodes in the incidence medium, ascending.
     cos: Axis,
+    /// `sin θ` of every cos θ node, `√max(0, 1 − cos²)`: the part of the blend
+    /// coordinate that depends on the angle alone, so the nodes carry it.
+    cos_sin: Vec<f64>,
     /// Ambient index per wavelength node: `[front, back]`.
     media: [Vec<Index>; 2],
     /// Per-wavelength "same medium" tolerance, see [`media_tolerances`].
@@ -1148,42 +1332,55 @@ impl LutTable {
     /// Where `(cos_i, λ)` lands, ignoring the ambient media: the cell and the
     /// position along the wavelength axis, with the angle fraction left to
     /// [`Self::place`], which needs the media to compute it.
+    #[inline]
     fn locate(&self, cos_i: f64, wavelength_nm: f64, front: bool) -> Option<Cell> {
-        if !cos_i.is_finite() {
-            return None;
-        }
-        let (i, _) = self.cos.cell(cos_i.abs().clamp(0.0, 1.0))?;
+        let cos_i = cos_i.abs().clamp(0.0, 1.0);
+        let (i, _) = self.cos.cell(cos_i)?;
         let (j, fy) = self.wav_nm.cell(wavelength_nm)?;
-        Some(Cell { side: if front { FRONT } else { BACK }, i, j, fx: 0.0, fy, polar: false })
+        Some(Cell { side: if front { FRONT } else { BACK }, i, j, fx: 0.0, fy, evanescent: false })
     }
 
-    /// Fills in the blend fraction and the log-polar choice of `cell` from the
+    /// Fills in the blend fraction and the evanescence flag of `cell` from the
     /// media of the query — which is what makes the blend coordinate follow the
     /// critical angle of its own wavelength.
+    ///
+    /// The three coordinates a cell needs — the query's and its two nodes' —
+    /// share one media guard, and a node's `sin θ` is a build-time constant: the
+    /// three square roots of [`blend_coordinate`]'s first line are gone from the
+    /// lookup, and so is the second copy of them.
+    #[inline]
     fn place(&self, cell: &mut Cell, cos_i: f64, n1: Index, n2: Index) {
-        let coordinate = blend_coordinate(cos_i, n1, n2);
-        let lo = blend_coordinate(self.cos.values[cell.i], n1, n2);
-        let hi = blend_coordinate(self.cos.values[cell.i + 1], n1, n2);
-        let cos_i = cos_i.abs().clamp(0.0, 1.0);
-        cell.fx = fraction(coordinate, lo, hi)
-            .or_else(|| fraction(cos_i, self.cos.values[cell.i], self.cos.values[cell.i + 1]))
-            .unwrap_or(0.5);
-        if coordinate >= 0.0 {
-            cell.polar = false;
-            return;
-        }
+        let (lo_value, hi_value) = (self.cos.values[cell.i], self.cos.values[cell.i + 1]);
+        let cos_i = if cos_i.is_finite() { cos_i.abs().min(1.0) } else { 0.0 };
+        let (coordinate, lo, hi) = if lossless(n1, n2) {
+            let sin_i = (1.0 - cos_i * cos_i).max(0.0).sqrt();
+            (
+                exit_cosine(sin_i, n1, n2),
+                exit_cosine(self.cos_sin[cell.i], n1, n2),
+                exit_cosine(self.cos_sin[cell.i + 1], n1, n2),
+            )
+        } else {
+            (cos_i, lo_value, hi_value)
+        };
+        // The blend coordinate is what the fraction is taken in; the plain
+        // cosine is the fallback for a cell too narrow in the coordinate to
+        // divide by (a table whose critical angle sits on a node).
+        let span = hi - lo;
+        cell.fx = if span.abs() > NODE_EPSILON && span.is_finite() {
+            ((coordinate - lo) / span).clamp(0.0, 1.0)
+        } else {
+            fraction(cos_i, lo_value, hi_value).unwrap_or(0.5)
+        };
         // Evanescent exit: `|r| ≈ 1` and only the phase moves, so a chord
-        // between two corners is the wrong thing to average — as long as no
-        // corner is small, where a log-polar blend is worse than a chord.
-        let offset = cell.side * self.n_nodes() * CHANNELS;
-        let nodes = corner_nodes(cell.i, cell.j, self.wav_nm.len());
-        cell.polar = (0..REFLECTION_CHANNELS).all(|channel| {
-            nodes.iter().all(|node| self.amplitudes[offset + node * CHANNELS + channel].norm() >= LOG_POLAR_MIN_MODULUS)
-        });
+        // between two corners is the wrong thing to average — as far as the
+        // amplitudes say so, which is [`Self::complex_at`]'s business, not a
+        // power lookup's.
+        cell.evanescent = coordinate < 0.0;
     }
 
     /// Where `(cos_i, λ, n1, n2, front)` lands, or `None` when the query is
     /// outside the grid or its media are not the tabulated ones.
+    #[inline]
     fn cell(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Option<Cell> {
         let mut cell = self.locate(cos_i, wavelength_nm, front)?;
         // The media are part of the answer, so a ray from another medium must
@@ -1250,23 +1447,34 @@ impl LutTable {
     fn complex_at(&self, cell: &Cell) -> [Index; CHANNELS] {
         let (nodes, weights) = self.corners(cell);
         let corners = self.amplitude_corners(cell, nodes);
-        let polar = cell.polar && log_polar_blend(&corners);
+        // The evanescence flag says the exit wave is evanescent; the modulus
+        // gate is the corners' own business, and this is the one place that
+        // reads them.
+        let polar = cell.evanescent && log_polar_blend(&corners);
         blend_complex(&corners, weights, polar)
     }
 
     /// The bilinear blend of the four powers at the cell, in the order
     /// `R_s, R_p, A_s, A_p`.
+    ///
+    /// Four per-channel accumulations straight out of the powers, in the
+    /// bilinear order [`blend_real`] sums in — no corner staging array, which is
+    /// what a power lookup can afford and an amplitude one cannot.
     #[inline]
     fn real_at(&self, cell: &Cell) -> [f64; CHANNELS] {
-        let (nodes, weights) = self.corners(cell);
-        let offset = cell.side * self.n_nodes() * CHANNELS;
-        let mut corners = [[0.0_f64; CHANNELS]; 4];
-        for (corner, node) in corners.iter_mut().zip(nodes) {
-            for (channel, value) in corner.iter_mut().enumerate() {
-                *value = self.powers[offset + node * CHANNELS + channel];
-            }
+        let nodes = corner_nodes(cell.i, cell.j, self.wav_nm.len());
+        let [w0, w1, w2, w3] = corner_weights(cell.fx, cell.fy);
+        let base = cell.side * self.n_nodes() * CHANNELS;
+        let powers = &self.powers[base..base + self.n_nodes() * CHANNELS];
+        let mut out = [0.0; CHANNELS];
+        for (channel, value) in out.iter_mut().enumerate() {
+            let mut sum = powers[nodes[0] * CHANNELS + channel] * w0;
+            sum += powers[nodes[1] * CHANNELS + channel] * w1;
+            sum += powers[nodes[2] * CHANNELS + channel] * w2;
+            sum += powers[nodes[3] * CHANNELS + channel] * w3;
+            *value = sum;
         }
-        blend_real(&corners, weights)
+        out
     }
 
     /// The power split of a cell: `R` and `A` as tabulated, `T = 1 − R − A`.
@@ -1365,6 +1573,7 @@ impl CoatingLut {
             },
             angles: AngleSpec::UniformIntervals(DEFAULT_ANGLE_INTERVALS),
             critical_nodes: DEFAULT_CRITICAL_NODES,
+            grazing_nodes: DEFAULT_GRAZING_NODES,
             target_error: None,
             target_phase_error: None,
             max_nodes: DEFAULT_MAX_NODES,
@@ -1798,7 +2007,429 @@ mod tests {
         assert_eq!(grown_wav, vec![500.0, 505.0, 510.0, 520.0]);
     }
 
+    /// The lookup as it stood before the performance pass, written out in full
+    /// so that the fast path is checked against an **oracle** rather than
+    /// against itself: the same blend coordinate, a cell search by binary
+    /// search, the four corners staged in an array, the same bilinear sum.
+    ///
+    /// Kept verbatim from `0963484` except for what the fast path keeps: the
+    /// media gate, the fallback fraction and the `T = 1 − R − A` closure.
+    mod pre_pass {
+        use super::*;
+
+        /// `blend_coordinate` as it was: every call re-derives `sin θ` and
+        /// re-checks the media.
+        fn coordinate(cos_i: f64, n1: Index, n2: Index) -> f64 {
+            let cos_i = if cos_i.is_finite() { cos_i.abs().min(1.0) } else { return 0.0 };
+            if n1.im != 0.0 || n2.im != 0.0 || n1.re <= 0.0 || n2.re <= 0.0 {
+                return cos_i;
+            }
+            let sin_t = n1.re * (1.0 - cos_i * cos_i).max(0.0).sqrt() / n2.re;
+            let cos_t_sq = 1.0 - sin_t * sin_t;
+            if cos_t_sq >= 0.0 { cos_t_sq.sqrt() } else { -(-cos_t_sq).sqrt() }
+        }
+
+        fn fraction(x: f64, lo: f64, hi: f64) -> Option<f64> {
+            let span = hi - lo;
+            (span.abs() > NODE_EPSILON && span.is_finite()).then(|| ((x - lo) / span).clamp(0.0, 1.0))
+        }
+
+        /// The binary search the pre-pass axis used, over the same nodes.
+        fn cell_of(values: &[f64], x: f64) -> Option<(usize, f64)> {
+            if !x.is_finite() || values.len() < 2 {
+                return None;
+            }
+            let (first, last) = (values[0], values[values.len() - 1]);
+            if x < first || x > last {
+                return None;
+            }
+            let cells = values.len() - 1;
+            let lower = values.partition_point(|v| *v <= x).saturating_sub(1).min(cells - 1);
+            let (lo, hi) = (values[lower], values[lower + 1]);
+            let fraction = if hi > lo { ((x - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
+            Some((lower, fraction))
+        }
+
+        /// The power split of one query, the way `CoatingLut::lookup` computed it.
+        pub fn power(
+            table: &LutTable,
+            cos_i: f64,
+            wavelength_nm: f64,
+            n1: Index,
+            n2: Index,
+            front: bool,
+        ) -> Option<Power> {
+            let cos = &table.cos.values;
+            let wav = &table.wav_nm.values;
+            let (i, _) = cell_of(cos, cos_i.abs().clamp(0.0, 1.0))?;
+            let (j, fy) = table.wav_nm.cell(wavelength_nm)?;
+            let nearest = if fy < 0.5 { j } else { j + 1 };
+            let tolerance = table.media_tol.get(nearest).copied().unwrap_or(MEDIA_TOLERANCE);
+            let (incident, exit) = if front {
+                (&table.media[FRONT], &table.media[BACK])
+            } else {
+                (&table.media[BACK], &table.media[FRONT])
+            };
+            if (n1 - incident[nearest]).norm_sqr() > tolerance * tolerance
+                || (n2 - exit[nearest]).norm_sqr() > tolerance * tolerance
+            {
+                return None;
+            }
+            let lo_coordinate = coordinate(cos[i], n1, n2);
+            let hi_coordinate = coordinate(cos[i + 1], n1, n2);
+            let cos_i_clamped = cos_i.abs().clamp(0.0, 1.0);
+            let fx = fraction(coordinate(cos_i, n1, n2), lo_coordinate, hi_coordinate)
+                .or_else(|| fraction(cos_i_clamped, cos[i], cos[i + 1]))
+                .unwrap_or(0.5);
+            let weights = corner_weights(fx, fy);
+            let nodes = corner_nodes(i, j, wav.len());
+            let side = if front { FRONT } else { BACK };
+            let offset = side * table.n_nodes() * CHANNELS;
+            let mut powers = [[0.0_f64; CHANNELS]; 4];
+            for (corner, node) in powers.iter_mut().zip(nodes) {
+                for (channel, value) in corner.iter_mut().enumerate() {
+                    *value = table.powers[offset + node * CHANNELS + channel];
+                }
+            }
+            let [rs, rp, absorptance_s, absorptance_p] = blend_real(&powers, weights);
+            Some(Power {
+                rs,
+                rp,
+                ts: (1.0 - rs - absorptance_s).max(0.0),
+                tp: (1.0 - rp - absorptance_p).max(0.0),
+            })
+        }
+
+        /// The four amplitudes of one query, the way `lookup_amplitudes` did.
+        pub fn amplitudes(
+            table: &LutTable,
+            cos_i: f64,
+            wavelength_nm: f64,
+            n1: Index,
+            n2: Index,
+            front: bool,
+        ) -> Option<(Index, Index, Index, Index)> {
+            let cos = &table.cos.values;
+            let (i, _) = cell_of(cos, cos_i.abs().clamp(0.0, 1.0))?;
+            let (j, fy) = table.wav_nm.cell(wavelength_nm)?;
+            let nearest = if fy < 0.5 { j } else { j + 1 };
+            let tolerance = table.media_tol.get(nearest).copied().unwrap_or(MEDIA_TOLERANCE);
+            let (incident, exit) = if front {
+                (&table.media[FRONT], &table.media[BACK])
+            } else {
+                (&table.media[BACK], &table.media[FRONT])
+            };
+            if (n1 - incident[nearest]).norm_sqr() > tolerance * tolerance
+                || (n2 - exit[nearest]).norm_sqr() > tolerance * tolerance
+            {
+                return None;
+            }
+            let lo_coordinate = coordinate(cos[i], n1, n2);
+            let hi_coordinate = coordinate(cos[i + 1], n1, n2);
+            let cos_i_clamped = cos_i.abs().clamp(0.0, 1.0);
+            let fx = fraction(coordinate(cos_i, n1, n2), lo_coordinate, hi_coordinate)
+                .or_else(|| fraction(cos_i_clamped, cos[i], cos[i + 1]))
+                .unwrap_or(0.5);
+            let weights = corner_weights(fx, fy);
+            let nodes = corner_nodes(i, j, table.wav_nm.len());
+            let side = if front { FRONT } else { BACK };
+            let offset = side * table.n_nodes() * CHANNELS;
+            let mut corners = [[Index::new(0.0, 0.0); CHANNELS]; 4];
+            for (corner, node) in corners.iter_mut().zip(nodes) {
+                for (channel, value) in corner.iter_mut().enumerate() {
+                    *value = table.amplitudes[offset + node * CHANNELS + channel];
+                }
+            }
+            // The gate as it was written: `hypot` per corner, not the squared
+            // comparison the fast path now uses.
+            let polar = coordinate(cos_i, n1, n2) < 0.0
+                && (0..REFLECTION_CHANNELS)
+                    .all(|channel| corners.iter().all(|corner| corner[channel].norm() >= LOG_POLAR_MIN_MODULUS));
+            let [rs, rp, ts, tp] = blend_complex(&corners, weights, polar);
+            Some((rs, rp, ts, tp))
+        }
+    }
+
+    /// A table of the 12-layer Bragg mirror the throughput test measures, for
+    /// the equivalence tests: air on the front, glass on the back, so one side
+    /// has a critical angle and the other does not.
+    fn bragg_table() -> Result<CoatingLut, crate::CoatingError> {
+        use taffeta_core::material::Constant;
+        let tio2 = Arc::new(Constant::real("TiO2", 2.35));
+        let sio2 = Arc::new(Constant::real("SiO2", 1.46));
+        let registry = MaterialRegistry::new().with(tio2.clone()).with(sio2.clone());
+        CoatingLut::builder(LayerStack::bragg_mirror(550.0, tio2.as_ref(), sio2.as_ref(), 6), registry, &Constant::real("air", 1.0), &Constant::real("glass", 1.52))
+            .wavelength_range_nm(400.0, 700.0, 4.0)
+            .angle_intervals(64)
+            .build()
+    }
+
     #[test]
+    fn the_fast_lookup_is_the_pre_pass_lookup_bit_for_bit() -> Result<(), Box<dyn std::error::Error>> {
+        // The performance pass rewrote the cell search, the blend coordinate and
+        // the power blend. None of it may move a *number*: every query below is
+        // answered by the pre-pass algorithm — binary search, `sin θ` recomputed
+        // per endpoint, corners staged in an array — and by the table, and the
+        // two are compared bit for bit, over both sides and over the
+        // total-internal-reflection segment where the blend changes shape.
+        let lut = bragg_table()?;
+        let table = &*lut.inner;
+        let (n_front, n_back) = (Index::new(1.0, 0.0), Index::new(1.52, 0.0));
+        let (cos_lo, cos_hi) = lut.cos_range();
+        let (wav_lo, wav_hi) = lut.wavelength_range_nm();
+        let mut rng = Rng(0xB0A7);
+        let mut queries = Vec::new();
+        for _ in 0..4000 {
+            let front = rng.uniform(0.0, 1.0) < 0.5;
+            queries.push((rng.uniform(cos_lo, cos_hi), rng.uniform(wav_lo, wav_hi), front));
+        }
+        // Plus every node and every cell midpoint, where a search is at its most
+        // delicate, and the critical angle itself.
+        let nodes = lut.cos_nodes().to_vec();
+        for pair in nodes.windows(2) {
+            for cos_i in [pair[0], 0.5 * (pair[0] + pair[1]), pair[1]] {
+                queries.push((cos_i, wav_lo, true));
+                queries.push((cos_i, 0.5 * (wav_lo + wav_hi), false));
+            }
+        }
+        for &cos_i in &nodes {
+            queries.push((cos_i, wav_hi, true));
+            queries.push((cos_i, wav_hi, false));
+        }
+        let mut checked = 0_u64;
+        for &(cos_i, wavelength, front) in &queries {
+            let (n1, n2) = if front { (n_front, n_back) } else { (n_back, n_front) };
+            let want = pre_pass::power(table, cos_i, wavelength, n1, n2, front).map(|p| [p.rs, p.rp, p.ts, p.tp]);
+            let got = lut.lookup(cos_i, wavelength, n1, n2, front).map(|p| [p.rs, p.rp, p.ts, p.tp]);
+            match (got, want) {
+                (Some(got), Some(want)) => {
+                    for (got, want) in got.iter().zip(&want) {
+                        assert_eq!(got.to_bits(), want.to_bits(), "power at cos = {cos_i}, λ = {wavelength} nm, front = {front}: {got} vs {want}");
+                    }
+                }
+                (None, None) => {}
+                _ => panic!("cos = {cos_i}, λ = {wavelength} nm, front = {front}: coverage disagrees"),
+            }
+            let want = pre_pass::amplitudes(table, cos_i, wavelength, n1, n2, front);
+            let got = lut.lookup_amplitudes(cos_i, wavelength, n1, n2, front);
+            match (got, want) {
+                (Some(got), Some(want)) => {
+                    for (got, want) in [got.0, got.1, got.2, got.3].iter().zip([want.0, want.1, want.2, want.3].iter()) {
+                        assert_eq!(got.re.to_bits(), want.re.to_bits(), "amplitude at cos = {cos_i}, λ = {wavelength} nm, front = {front}");
+                        assert_eq!(got.im.to_bits(), want.im.to_bits(), "amplitude at cos = {cos_i}, λ = {wavelength} nm, front = {front}");
+                    }
+                }
+                (None, None) => {}
+                _ => panic!("cos = {cos_i}, λ = {wavelength} nm, front = {front}: amplitude coverage disagrees"),
+            }
+            checked += 1;
+        }
+        // Out-of-grid and foreign-media queries refuse in both, so a query the
+        // table cannot serve is still counted rather than answered.
+        for &(cos_i, wavelength, front) in &[(cos_lo - 1e-9, wav_lo, true), (cos_hi + 1e-9, wav_lo, true), (0.5, wav_lo - 1e-9, true), (0.5, 0.5 * (wav_lo + wav_hi), true)] {
+            let (n1, n2) = if front { (n_front, n_back) } else { (n_back, n_front) };
+            let n1 = if cos_i > 0.4 && cos_i < 0.6 && wavelength != wav_lo { Index::new(n1.re + 1e-6, 0.0) } else { n1 };
+            assert_eq!(lut.lookup(cos_i, wavelength, n1, n2, front).is_some(), pre_pass::power(table, cos_i, wavelength, n1, n2, front).is_some(), "cos = {cos_i}, λ = {wavelength}: coverage");
+        }
+        println!("bit-for-bit equivalence with the pre-pass lookup: {checked} queries, both sides, powers and amplitudes");
+        Ok(())
+    }
+
+    #[test]
+    fn the_bucket_walk_finds_the_cell_a_binary_search_finds() {
+        // The search is the one thing a wrong index would break silently, so it
+        // is pinned against a binary search at every node, both sides of every
+        // node, every midpoint, and outside the axis — the graded bands around
+        // the critical angle included, which are what the bucket index exists
+        // for.
+        let uniform = Axis::new((0..=64).map(|i| i as f64 / 64.0).collect());
+        assert!(uniform.buckets.is_empty(), "a uniform axis needs no index");
+        let critical = (1.0 - (1.0_f64 / 1.52).powi(2)).sqrt();
+        let graded = Axis::new(with_critical_nodes(&uniform.values, &[Some((critical, critical)), None], DEFAULT_CRITICAL_NODES));
+        assert!(graded.uniform_step.is_none() && !graded.buckets.is_empty(), "a graded axis carries an index");
+        let mut rng = Rng(0x5EED);
+        for axis in [&graded] {
+            let cells = axis.len() - 1;
+            let mut probes = Vec::new();
+            for pair in axis.values.windows(2) {
+                probes.push(pair[0]);
+                probes.push(pair[1]);
+                probes.push(0.5 * (pair[0] + pair[1]));
+                probes.push(f64::from_bits(pair[0].to_bits().wrapping_sub(1)));
+                probes.push(f64::from_bits(pair[1].to_bits().wrapping_add(1)));
+            }
+            for _ in 0..4000 {
+                probes.push(rng.uniform(-0.05, 1.05));
+                // Squared spacing: the graded band's own distribution.
+                let u = rng.uniform(-1.0, 1.0);
+                probes.push(critical + (1.0 - critical) * u * u.abs());
+            }
+            let mut checked = 0_u64;
+            for x in probes {
+                // `Axis::cell` refuses a non-finite query before the search, so
+                // the search itself is only asked about finite ones.
+                if !x.is_finite() {
+                    assert_eq!(axis.cell(x), None, "a non-finite query is refused");
+                    continue;
+                }
+                let got = if x < axis.first() || x > axis.last() { None } else { Some(axis.walk_to_cell(x, cells)) };
+                let want = if x < axis.first() || x > axis.last() {
+                    None
+                } else {
+                    Some(axis.values.partition_point(|v| *v <= x).saturating_sub(1).min(cells - 1))
+                };
+                assert_eq!(got, want, "x = {x} ({:e} from {critical}): bucket walk vs binary search", x - critical);
+                checked += 1;
+            }
+            println!("bucket walk = binary search on {} probes over {} nodes", checked, axis.len());
+        }
+    }
+
+    /// Where a lookup's nanoseconds go, stage by stage.
+    ///
+    /// Release only, and diagnostic: the headline number is the median of three
+    /// runs of `throughput_against_exact_navette` in `lut_tests`, per the bench
+    /// protocol. This one splits that number: each stage runs `REPEATS` times
+    /// over the same query set and the **best** pass is reported, because a
+    /// build machine shared with other workers adds scheduling noise to every
+    /// pass and none to the minimum.
+    ///
+    /// ```text
+    /// cargo test -p taffeta-coatings --release -- --ignored --nocapture --test-threads=1 lookup_stage_costs
+    /// ```
+    #[test]
+    #[ignore = "timing: run with --release --ignored --nocapture"]
+    fn lookup_stage_costs() -> Result<(), crate::CoatingError> {
+        use core::hint::black_box;
+        use std::time::Instant;
+        use taffeta_core::material::Constant;
+
+        /// Queries per stage pass.
+        const QUERIES: usize = 200_000;
+        /// Passes per stage; the best is reported.
+        const REPEATS: usize = 3;
+        /// The best of `REPEATS` passes over `n` calls of `body`, in ns each.
+        fn bench(n: usize, mut body: impl FnMut(usize) -> u64) -> f64 {
+            let mut best = f64::INFINITY;
+            for _ in 0..REPEATS {
+                let started = Instant::now();
+                let mut sink = 0_u64;
+                for i in 0..n {
+                    sink = sink.wrapping_add(body(i));
+                }
+                let ns = started.elapsed().as_secs_f64() / n as f64 * 1e9;
+                best = best.min(ns);
+                black_box(sink);
+            }
+            best
+        }
+
+        let tio2 = Arc::new(Constant::real("TiO2", 2.35));
+        let sio2 = Arc::new(Constant::real("SiO2", 1.46));
+        let registry = MaterialRegistry::new().with(tio2.clone()).with(sio2.clone());
+        let stack = LayerStack::bragg_mirror(550.0, tio2.as_ref(), sio2.as_ref(), 6);
+        let air = Constant::real("air", 1.0);
+        let glass = Constant::real("glass", 1.52);
+        let lut = CoatingLut::builder(stack, registry, &air, &glass)
+            .wavelength_range_nm(400.0, 700.0, 1.0)
+            .angle_intervals(256)
+            .build()?;
+        let table = &*lut.inner;
+        let (n_front, n_back) = (air.index, glass.index);
+
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut uniform = move |low: f64, high: f64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let unit = (x >> 11) as f64 / (1u64 << 53) as f64;
+            low + (high - low) * unit
+        };
+        let (cos_lo, cos_hi) = lut.cos_range();
+        let (wav_lo, wav_hi) = lut.wavelength_range_nm();
+        let queries: Vec<(f64, f64, bool)> = (0..QUERIES)
+            .map(|_| {
+                let front = uniform(0.0, 1.0) < 0.5;
+                (uniform(cos_lo, cos_hi), uniform(wav_lo, wav_hi), front)
+            })
+            .collect();
+        let media = |front: bool| if front { (n_front, n_back) } else { (n_back, n_front) };
+
+        let axis = bench(QUERIES, |i| {
+            let (c, w, _) = queries[i];
+            let Some((i, _)) = black_box(table.cos.cell(c.abs().clamp(0.0, 1.0))) else { return 0 };
+            let Some((j, _)) = black_box(table.wav_nm.cell(w)) else { return 0 };
+            (i + j) as u64
+        });
+        let coordinate = bench(QUERIES, |i| {
+            let (c, _, front) = queries[i];
+            let (n1, n2) = media(front);
+            black_box(blend_coordinate(c, n1, n2)).to_bits()
+        });
+        let cos_axis = bench(QUERIES, |i| {
+            let (c, _, _) = queries[i];
+            table.cos.cell(c.abs().clamp(0.0, 1.0)).map_or(0, |(i, f)| (i as u64) ^ f.to_bits())
+        });
+        let wav_axis = bench(QUERIES, |i| {
+            let (_, w, _) = queries[i];
+            table.wav_nm.cell(w).map_or(0, |(j, f)| (j as u64) ^ f.to_bits())
+        });
+        let placed = bench(QUERIES, |i| {
+            let (c, w, front) = queries[i];
+            let (n1, n2) = media(front);
+            let Some(mut cell) = table.locate(c, w, front) else { return 0 };
+            table.place(&mut cell, c, n1, n2);
+            black_box(cell.fx).to_bits().wrapping_add(cell.i as u64)
+        });
+        let cell = bench(QUERIES, |i| {
+            let (c, w, front) = queries[i];
+            let (n1, n2) = media(front);
+            table.cell(c, w, n1, n2, front).map_or(0, |cell| (cell.i + cell.j) as u64)
+        });
+        let powers = bench(QUERIES, |i| {
+            let (c, w, front) = queries[i];
+            let (n1, n2) = media(front);
+            let Some(cell) = table.cell(c, w, n1, n2, front) else { return 0 };
+            black_box(table.real_at(&cell))[0].to_bits()
+        });
+        let power = bench(QUERIES, |i| {
+            let (c, w, front) = queries[i];
+            let (n1, n2) = media(front);
+            let Some(cell) = table.cell(c, w, n1, n2, front) else { return 0 };
+            black_box(table.power_at(&cell)).rs.to_bits()
+        });
+        let amplitudes = bench(QUERIES, |i| {
+            let (c, w, front) = queries[i];
+            let (n1, n2) = media(front);
+            let Some(cell) = table.cell(c, w, n1, n2, front) else { return 0 };
+            black_box(table.complex_at(&cell))[0].norm().to_bits()
+        });
+        let lookup = bench(QUERIES, |i| {
+            let (c, w, front) = queries[i];
+            let (n1, n2) = media(front);
+            black_box(lut.lookup(c, w, n1, n2, front)).map_or(0.0, |p| p.rs).to_bits()
+        });
+        let response = bench(QUERIES, |i| {
+            let (c, w, front) = queries[i];
+            let (n1, n2) = media(front);
+            black_box(lut.response(c, w, n1, n2, front)).rs.to_bits()
+        });
+        let lookup_amplitudes = bench(QUERIES, |i| {
+            let (c, w, front) = queries[i];
+            let (n1, n2) = media(front);
+            black_box(lut.lookup_amplitudes(c, w, n1, n2, front)).map_or(0.0, |a| a.0.norm()).to_bits()
+        });
+
+        println!(
+            "stage costs (ns/call, best of {REPEATS} x {QUERIES}): axis {axis:.1}, cos_axis {cos_axis:.1}, \
+wav_axis {wav_axis:.1}, coordinate {coordinate:.1}, \
+place {placed:.1}, cell {cell:.1}, powers {powers:.1}, power_at {power:.1}, complex_at {amplitudes:.1}, \
+lookup {lookup:.1}, response {response:.1}, lookup_amplitudes {lookup_amplitudes:.1}"
+        );
+        Ok(())
+    }
+
+#[test]
     fn critical_band_needs_a_real_lower_index_on_the_exit_side() {
         let glass = Index::new(1.52, 0.0);
         let air = Index::new(1.0, 0.0);

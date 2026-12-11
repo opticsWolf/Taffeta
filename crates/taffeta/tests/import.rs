@@ -712,15 +712,38 @@ fn every_fixture_imports_or_fails_with_a_named_reason() {
         }
     }
 
-    // The grating file is a surface type the reader refuses; everything else
-    // imports, including the two double-pass layouts, whose return paths are
-    // written with negative thicknesses.
+    // Every one of the eighteen imports, including the two double-pass layouts,
+    // whose return paths are written with negative thicknesses, and the grating,
+    // which diffracts into the order its `PARM` records ask for.
     let refused_names: Vec<&str> = refused.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(refused_names, ["flat_transmission_grating.zmx"]);
-    for (_, message) in &refused {
-        assert!(message.contains("DGRATING"), "{message}");
-    }
-    assert_eq!(imported.len() + refused.len(), paths.len());
+    assert!(refused_names.is_empty(), "nothing is refused, but {refused:?}");
+    assert_eq!(imported.len(), paths.len(), "every fixture in the directory imports");
+    // The set is pinned by name, so a file that quietly stops importing — or one
+    // that appears without a number in `MILESTONE.md` §6 — is a failure here.
+    assert_eq!(
+        imported,
+        [
+            "asphere_iso_8859_1.zmx",
+            "circular_aperture_example_with_aperture.zmx",
+            "cooke_triplet_benchmark.zmx",
+            "cooke_triplet_f4_5.zmx",
+            "double_gauss_f2_0.zmx",
+            "flat_transmission_grating.zmx",
+            "inactive_wavelengths.zmx",
+            "lens1.zmx",
+            "lens2.zmx",
+            "lens_floa.zmx",
+            "lens_offset_aperture.zmx",
+            "one_mirror_up_45deg.zmx",
+            "plano_convex_100mm.zmx",
+            "simple_fold_mirror_up.zmx",
+            "unit_cm.zmx",
+            "unit_in.zmx",
+            "unit_m.zmx",
+            "unit_mm.zmx",
+        ],
+        "eighteen of eighteen import"
+    );
 }
 
 #[test]

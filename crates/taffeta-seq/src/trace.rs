@@ -198,7 +198,7 @@ impl TraceResult {
     }
 
     /// The record at `system`'s image surface: the row whose role is
-    /// [`SurfaceRole::Image`](crate::system::SurfaceRole::Image), or the last row
+    /// [`SurfaceRole::Image`], or the last row
     /// when the design declares none.
     ///
     /// `None` when the ray did not reach that surface, which is what an

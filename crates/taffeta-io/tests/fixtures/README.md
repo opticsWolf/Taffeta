@@ -29,7 +29,7 @@ exercise what no ported parser test did:
 | `one_mirror_up_45deg.zmx` | UTF-16, two coordinate breaks and 24 wavelength slots |
 | `lens_floa.zmx` | `FLOA` (floating stop), preserved and flagged rather than applied |
 | `circular_aperture_example_with_aperture.zmx` | UTF-16, 24 surfaces and a clear aperture |
-| `flat_transmission_grating.zmx` | UTF-16, `TYPE DGRATING`, which must be refused, not dropped |
+| `flat_transmission_grating.zmx` | UTF-16, `TYPE DGRATING`: 0.2 lines per micrometre in order −1 on the back of an N-BK7 plate |
 
 ## `unit_mm.zmx`, `unit_cm.zmx`, `unit_m.zmx`, `unit_in.zmx`
 

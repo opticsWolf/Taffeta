@@ -15,15 +15,15 @@
 //!
 //! # Modules
 //!
-//! - [`error`] — [`Error`](error::Error) and the crate result alias.
+//! - [`error`] — [`Error`] and the crate result alias.
 //! - [`rng`] — xoshiro256\*\* per-ray streams, so roulette traces reproduce.
-//! - [`scene`] — [`Scene`](scene::Scene): surfaces with a medium on each side,
-//!   nearest-hit search over them, and the [`BroadPhase`](scene::BroadPhase)
-//!   seam the search sits behind: a [`LinearScan`](scene::LinearScan) reference
-//!   and a real [`Bvh`](bvh::Bvh).
+//! - [`scene`] — [`Scene`]: surfaces with a medium on each side,
+//!   nearest-hit search over them, and the [`BroadPhase`]
+//!   seam the search sits behind: a [`LinearScan`] reference
+//!   and a real [`Bvh`].
 //! - [`trace`] — the branching tracer: a work stack of weighted rays, exact
-//!   [`TraceMode::Deterministic`](trace::TraceMode::Deterministic) branching or
-//!   [`TraceMode::RussianRoulette`](trace::TraceMode::RussianRoulette), with a
+//!   [`TraceMode::Deterministic`] branching or
+//!   [`TraceMode::RussianRoulette`], with a
 //!   closed energy ledger. It traces power, and — opt-in — the complex **field**
 //!   too: [`Tracer::trace_one_polarized`](trace::Tracer::trace_one_polarized)
 //!   carries a 3-vector `E` per branch and takes each branch's energy from
@@ -33,15 +33,15 @@
 //!   sub-bin deposition ([`SubBin`]), **Stokes parameters**
 //!   ([`Eyebox::with_stokes`](eyebox::Eyebox::with_stokes)) and the efficiency
 //!   and uniformity metrics an eyebox study reports.
-//! - [`path`] — [`PathRecord`](path::PathRecord): which surfaces, which branch
+//! - [`path`] — [`PathRecord`]: which surfaces, which branch
 //!   kinds, how many TIRs, which orders.
-//! - [`grating`] — [`Regional`](grating::Regional) footprints on a face,
-//!   [`GuidedGrating`](grating::GuidedGrating) (order 0 guided, the rest out),
+//! - [`grating`] — [`Regional`] footprints on a face,
+//!   [`GuidedGrating`] (order 0 guided, the rest out),
 //!   and graded efficiency profiles in one dimension ([`Table1D`]) or two
 //!   ([`Table2D`], [`SeparableProfile`]).
 //! - [`plate`] — the slab builder with in-coupler / fold / out-coupler
 //!   regions and its four edge walls ([`EdgeWalls`]), plus the cascaded
-//!   partial-mirror builder.
+//!   partial-mirror builder, which takes the same rim ([`CascadeBuilder::walls`]).
 //! - [`source`] — collimated field × pupil × wavelength grids with radiometric
 //!   flux weights.
 //!

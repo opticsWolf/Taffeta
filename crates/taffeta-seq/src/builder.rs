@@ -11,13 +11,15 @@
 //!
 //! Changes from tpt: millimetres instead of metres, a mirror flag, a conic
 //! constant, and a tilt/decenter column that becomes a
-//! [`CoordinateBreak`](taffeta_core::CoordinateBreak) at the vertex; the
+//! [`CoordinateBreak`] at the vertex; the
 //! catalogue parameter is `taffeta-core`'s registry, so any materials crate can
 //! fill it.
 
 use std::sync::Arc;
 
 use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
+use taffeta_core::phase::LinearGrating;
+use taffeta_core::snell::Side;
 use taffeta_core::types::Vec3;
 use taffeta_core::{Aperture, Conic, CoordinateBreak, interaction, Surface};
 
@@ -56,6 +58,50 @@ impl MediumSpec {
     }
 }
 
+/// A diffraction grating on a row: its period, the order the trace follows and
+/// the direction it disperses in.
+///
+/// The row's own radius and conic are the grating's substrate — a curved
+/// grating is a conic with a phase on it — and the phase itself is
+/// [`taffeta_core::phase::LinearGrating`], so the workspace keeps exactly one
+/// grating equation and it is core's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grating {
+    /// Line spacing in mm, i.e. the inverse of the line density.
+    pub period_mm: f64,
+    /// The order the sequential trace follows.
+    pub order: i32,
+    /// Direction of the grating vector in the surface frame, radians from
+    /// local `+x`.
+    ///
+    /// [`Grating::new`] puts it along local `+y`, which is how a Zemax
+    /// `DGRATING` disperses: a negative order then lands at negative `y`, and a
+    /// meridional bundle is the one that is spread out.
+    pub angle_rad: f64,
+}
+
+impl Grating {
+    /// A grating of `period_mm` diffracting into `order`, dispersing along
+    /// local `+y`.
+    #[must_use]
+    pub fn new(period_mm: f64, order: i32) -> Self {
+        Self { period_mm, order, angle_rad: core::f64::consts::FRAC_PI_2 }
+    }
+
+    /// Disperses along local `+x` instead of `+y`.
+    #[must_use]
+    pub fn along_x(mut self) -> Self {
+        self.angle_rad = 0.0;
+        self
+    }
+
+    /// The phase profile the trace applies.
+    #[must_use]
+    pub fn phase(&self) -> LinearGrating {
+        LinearGrating { period_mm: self.period_mm, angle_rad: self.angle_rad }
+    }
+}
+
 /// One surface of a prescription table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -87,6 +133,12 @@ pub struct Row {
     /// [`SurfaceRole::Dummy`], so it is not an optical surface for the focal
     /// distances, and a ray that runs past it is not blocked by it.
     pub pass_through: bool,
+    /// A diffraction grating on the surface, if it has one.
+    ///
+    /// [`Row::grating`] sets it: the built row's interaction is
+    /// [`taffeta_core::interaction::Diffractive`], transmitting into the
+    /// grating's order, or reflecting into it when the row is also a mirror.
+    pub grating: Option<Grating>,
     /// Tilt about x, y and z in degrees, applied as a coordinate break at the
     /// vertex.
     pub tilt_deg: Vec3,
@@ -109,6 +161,7 @@ impl Row {
             even_asphere: Vec::new(),
             mirror: false,
             pass_through: false,
+            grating: None,
             tilt_deg: Vec3::zeros(),
             decenter_mm: Vec3::zeros(),
         }
@@ -204,6 +257,20 @@ impl Row {
     #[must_use]
     pub fn dummy(mut self) -> Self {
         self.pass_through = true;
+        self
+    }
+
+    /// Puts a diffraction grating on the row.
+    ///
+    /// The built interaction is [`taffeta_core::interaction::Diffractive`]:
+    /// the light leaves the row in `grating.order`, and only in that order,
+    /// because a `.zmx` `DGRATING` gives a density and an order and no
+    /// efficiency model. A row that is also a [`Row::mirror`] reflects its
+    /// order instead of transmitting it; a [`Row::dummy`] row cannot carry one,
+    /// since a reference plane does nothing to the light.
+    #[must_use]
+    pub fn grating(mut self, grating: Grating) -> Self {
+        self.grating = Some(grating);
         self
     }
 
@@ -319,6 +386,23 @@ impl SystemBuilder {
             {
                 return Err(SeqError::surface(index, "semi-diameter must be positive and finite"));
             }
+            if let Some(grating) = &row.grating {
+                if row.pass_through {
+                    return Err(SeqError::surface(
+                        index,
+                        "a reference plane does nothing to the light, so it cannot carry a grating",
+                    ));
+                }
+                if !(grating.period_mm.is_finite() && grating.period_mm > 0.0) {
+                    return Err(SeqError::surface(
+                        index,
+                        format!(
+                            "a grating period must be positive and finite, got {} mm",
+                            grating.period_mm
+                        ),
+                    ));
+                }
+            }
             let geometry: Arc<dyn taffeta_core::Geometry> = if row.is_asphere() {
                 // A flat asphere base is legitimate (a polynomial phase plate),
                 // and `Asphere::from_radius` refuses a zero radius, so the
@@ -338,13 +422,24 @@ impl SystemBuilder {
             } else {
                 Arc::new(Conic::from_radius(row.radius_mm, row.conic_constant)?)
             };
-            let interaction: Arc<dyn taffeta_core::Interaction> = if row.pass_through {
-                Arc::new(interaction::PassThrough)
-            } else if row.mirror {
-                Arc::new(interaction::Reflective::default())
-            } else {
-                Arc::new(interaction::Refractive::default())
-            };
+            let interaction: Arc<dyn taffeta_core::Interaction> =
+                if let Some(grating) = &row.grating {
+                    // A grating is the whole interaction: the row's radius and
+                    // conic are the substrate the phase sits on, and core's
+                    // diffractive interaction carries the order.
+                    let side = if row.mirror { Side::Reflect } else { Side::Transmit };
+                    Arc::new(interaction::Diffractive::ideal(
+                        Arc::new(grating.phase()),
+                        side,
+                        grating.order,
+                    ))
+                } else if row.pass_through {
+                    Arc::new(interaction::PassThrough)
+                } else if row.mirror {
+                    Arc::new(interaction::Reflective::default())
+                } else {
+                    Arc::new(interaction::Refractive::default())
+                };
             let mut surface = Surface::new(geometry, interaction);
             if let Some(sd) = row.semi_diameter_mm {
                 surface = surface.with_aperture(Aperture::circular(sd));
@@ -468,5 +563,93 @@ mod tests {
         assert!((next - expected).norm() < 1e-12, "{next:?} against {expected:?}");
         assert!((resolved.index_before(2, 587.5618)? - 1.0).abs() < 1e-15);
         Ok(())
+    }
+
+    // ---- gratings --------------------------------------------------------
+
+    use taffeta_core::types::Ray;
+
+    use crate::trace::{self, BlockReason};
+
+    type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
+
+    /// One ray along the axis, starting `distance_mm` in front of the origin.
+    fn axial_ray(wavelength_nm: f64) -> Result<Ray> {
+        Ok(Ray::new(
+            Vec3::new(0.0, 0.0, -10.0),
+            Vec3::z(),
+            wavelength_nm,
+            1.0,
+        )?)
+    }
+
+    #[test]
+    fn a_grating_row_diffracts_into_its_order() -> TestResult {
+        // A 5 µm period into order −1 at 587 nm: sin θ = −0.1174, and the
+        // grating vector is along local +y, so the kick is in y and not in x.
+        let system = SystemBuilder::new()
+            .row(Row::new(0.0, 0.0).grating(Grating::new(0.005, -1)))
+            .row(Row::new(0.0, 10.0))
+            .build(&air_catalogue())?;
+        let resolved = system.resolve()?;
+        assert_eq!(resolved.surfaces()[0].kind(), taffeta_core::InteractionKind::Diffract);
+        let result = trace::trace(&resolved, &axial_ray(587.0)?)?;
+        let record = result.record(0).ok_or(SeqError::Analysis("no grating record".into()))?;
+        assert!(
+            (record.direction.y + 0.1174).abs() < 1e-12,
+            "sin θ = {} against −0.1174",
+            record.direction.y
+        );
+        assert!(record.direction.x.abs() < 1e-15, "no kick in x: {}", record.direction.x);
+        Ok(())
+    }
+
+    #[test]
+    fn a_mirror_grating_reflects_its_order() -> TestResult {
+        // The same 5 µm period into order +1, on a mirror: the order leaves
+        // back along the way the ray came, kicked in +y.
+        let system = SystemBuilder::new()
+            .row(Row::new(0.0, 0.0).mirror().grating(Grating::new(0.005, 1)))
+            .row(Row::new(0.0, 0.0))
+            .build(&air_catalogue())?;
+        let resolved = system.resolve()?;
+        assert!(resolved.surfaces()[0].surface.interaction.is_reflective());
+        let result = trace::trace(&resolved, &axial_ray(587.0)?)?;
+        let record = result.record(0).ok_or(SeqError::Analysis("no grating record".into()))?;
+        assert!((record.direction.y - 0.1174).abs() < 1e-12, "{}", record.direction.y);
+        assert!(record.direction.z < 0.0, "the order goes back: {}", record.direction.z);
+        Ok(())
+    }
+
+    #[test]
+    fn a_grating_order_that_cannot_propagate_is_a_reported_failure() -> TestResult {
+        // A 0.5 µm period at 587 nm needs n sin θ = 1.174 from a medium of
+        // index 1: no order propagates, and that is a named block reason
+        // rather than a ray that silently vanishes.
+        let system = SystemBuilder::new()
+            .row(Row::new(0.0, 0.0).grating(Grating::new(0.0005, 1)))
+            .row(Row::new(0.0, 10.0))
+            .build(&air_catalogue())?;
+        let resolved = system.resolve()?;
+        let result = trace::trace(&resolved, &axial_ray(587.0)?)?;
+        assert_eq!(result.blocked, Some(BlockReason::Evanescent { surface: 0 }));
+        assert_eq!(result.reached(), 1, "the trace stops at the grating");
+        assert_eq!(result.kind_at(0), None, "the grating emitted nothing");
+        Ok(())
+    }
+
+    #[test]
+    fn a_grating_needs_a_period_and_a_surface_that_acts() {
+        let catalogue = air_catalogue();
+        for row in [
+            Row::new(0.0, 10.0).grating(Grating::new(0.0, -1)),
+            Row::new(0.0, 10.0).grating(Grating::new(f64::NAN, -1)),
+            Row::new(0.0, 10.0).dummy().grating(Grating::new(0.005, -1)),
+        ] {
+            match SystemBuilder::new().row(row).build(&catalogue) {
+                Err(SeqError::InvalidSurface { index: 0, .. }) => {}
+                other => panic!("the row is refused: {other:?}"),
+            }
+        }
     }
 }

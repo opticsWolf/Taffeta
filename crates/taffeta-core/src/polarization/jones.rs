@@ -403,15 +403,75 @@ impl JonesMatrix {
     /// `e^{iδ₁}`, `e^{iδ₂}`; the retardance is `|δ₁ − δ₂|`, read off the trace as
     /// `2·acos(|tr J_R|/2)` because `tr J_R = e^{iδ₁} + e^{iδ₂}`. It is a
     /// *magnitude*: which eigenpolarization leads is a sign that no ordering of
-    /// a 2×2's eigenvalues can settle, and the [module
-    /// convention](crate::polarization) reads the phases from the amplitudes
-    /// themselves where a sign is wanted (`arg(r_p/r_s)`).
+    /// a 2×2's eigenvalues can settle. [`Self::signed_retardance`] is the same
+    /// number with the sign an axis names.
     ///
     /// `None` where there is no retardance to speak of: a zero operator, and a
     /// `J` of rank one — a perfect polarizer — whose second eigenvalue has no
     /// phase. Numerical rank is `T_min ≤ 1e-15·T_max`.
     #[must_use]
     pub fn retardance(&self) -> Option<f64> {
+        let r = self.retarder_part()?;
+        let half_trace = (r.a + r.d).norm() / 2.0;
+        Some(2.0 * half_trace.clamp(0.0, 1.0).acos())
+    }
+
+    /// The **signed** retardance about a named linear axis, in `(−π, π]`.
+    ///
+    /// `axis_rad` is a linear polarization azimuth in the basis `self` is
+    /// written in — `0` is the first axis (`ŝ`, or the fast axis of a
+    /// [`Self::waveplate`] at `0`), `π/2` the second. With `u` the unit Jones
+    /// vector along that axis, `v` the orthogonal one, and `J_R` the retarder
+    /// part [`Self::retardance`] works from, the reported value is
+    ///
+    /// ```text
+    /// δ(θ) = arg(v†·J_R·v) − arg(u†·J_R·u),   wrapped to (−π, π]
+    /// ```
+    ///
+    /// # Sign convention
+    ///
+    /// Positive when the axis **orthogonal** to `axis_rad` carries its phase
+    /// farther than the axis itself — i.e. when `axis_rad` is the *fast* axis.
+    /// Concretely:
+    ///
+    /// - `waveplate(δ, θ).signed_retardance(θ)` is `+δ`, and
+    ///   `…signed_retardance(θ + π/2)` is `−δ`;
+    /// - a diagonal operator `diag(a_s, a_p)` reports `arg(a_p) − arg(a_s)` at
+    ///   `axis_rad = 0`, which is the `arg(r_p/r_s)` phase split the
+    ///   [module convention](crate::polarization) writes the amplitudes in, and
+    ///   its negative at `π/2`;
+    /// - `|δ(θ)|` equals [`Self::retardance`] only where `axis_rad` is an
+    ///   eigenaxis of `J_R`; away from it, `δ(θ)` is the phase excess along the
+    ///   named axis over its orthogonal, which falls smoothly to `0` at `45°`
+    ///   between the two eigenaxes (a retarder seen from `45°` is a rotator).
+    ///
+    /// An exact `π` is reported as `+π`, the interval being half-open at `−π`.
+    /// `None` in the cases [`Self::retardance`] refuses.
+    #[must_use]
+    pub fn signed_retardance(&self, axis_rad: f64) -> Option<f64> {
+        let r = self.retarder_part()?;
+        let (sin, cos) = axis_rad.sin_cos();
+        let along = JonesVector::new(Index::new(cos, 0.0), Index::new(sin, 0.0));
+        let across = JonesVector::new(Index::new(-sin, 0.0), Index::new(cos, 0.0));
+        // φ(x) = arg(x†·J_R·x), the phase the axis's own component carries.
+        let phase = |state: &JonesVector| -> f64 {
+            let out = state.apply(&r);
+            (state.ex.conj() * out.ex + state.ey.conj() * out.ey).arg()
+        };
+        let delta = phase(&across) - phase(&along);
+        let wrapped = delta.rem_euclid(core::f64::consts::TAU);
+        Some(if wrapped > core::f64::consts::PI { wrapped - core::f64::consts::TAU } else { wrapped })
+    }
+
+    /// `J_R = (J·J†)^{-1/2}·J`, the unitary part of the polar decomposition, or
+    /// `None` where there is no second polarization to speak of.
+    ///
+    /// A zero operator, and one of rank one (a perfect polarizer, whose second
+    /// eigenvalue has no phase), have no retarder part to report. The spectral
+    /// square root of `J·J†` is taken from its two eigenvalues `u ≥ v > 0`;
+    /// when they coincide (a pure retarder) the interpolation is replaced by
+    /// `1/√u`, which is where the two-eigenvalue form would divide by zero.
+    fn retarder_part(&self) -> Option<Self> {
         let (big, small) = self.transmittances();
         if big <= f64::MIN_POSITIVE || small <= big * 1e-15 {
             return None;
@@ -439,10 +499,7 @@ impl JonesMatrix {
             g.c * alpha,
             g.d * alpha + Index::new(beta, 0.0),
         );
-        let r = d.mul_matrix(self);
-        let trace_r = r.a + r.d;
-        let half_trace = (trace_r.norm() / 2.0).clamp(0.0, 1.0);
-        Some(2.0 * half_trace.acos())
+        Some(d.mul_matrix(self))
     }
 
     /// The 2×2 Jones matrix of a 3×3 polarization ray-tracing matrix, in the
@@ -911,6 +968,45 @@ mod tests {
         assert!(JonesMatrix::identity().retardance().unwrap_or_default().abs() < TOL);
         // A polarizer's second eigenvalue has no phase to split: `None`.
         assert!(JonesMatrix::polarizer(0.0).retardance().is_none());
+    }
+
+    #[test]
+    fn signed_retardance_is_the_phase_split_about_a_named_axis() {
+        // The sign convention, stated where a reader looks for it: at the fast
+        // axis it is `+δ`, a quarter turn away it is `−δ`, and the magnitude of
+        // either is the plain retardance.
+        let pi = core::f64::consts::PI;
+        for delta in [0.3_f64, 1.1, pi / 2.0, 2.5] {
+            for theta in [0.0_f64, 0.4, -1.2, pi / 4.0] {
+                let j = JonesMatrix::waveplate(delta, theta);
+                let fast = j.signed_retardance(theta).unwrap_or_else(|| panic!("δ = {delta}: none"));
+                let slow = j.signed_retardance(theta + pi / 2.0).unwrap_or_default();
+                assert!((fast - delta).abs() < 1e-12, "θ = {theta}: {fast} vs {delta}");
+                assert!((slow + delta).abs() < 1e-12, "θ = {theta}: {slow} vs −{delta}");
+                assert!((fast.abs() - j.retardance().unwrap_or_default()).abs() < 1e-12);
+            }
+        }
+        // Halfway between the two eigenaxes a retarder is a rotator: no phase
+        // excess along either axis, and the magnitude is still δ.
+        let j = JonesMatrix::waveplate(1.0, 0.0);
+        assert!(j.signed_retardance(pi / 4.0).unwrap_or_default().abs() < 1e-12);
+        assert!((j.retardance().unwrap_or_default() - 1.0).abs() < 1e-12);
+        // A diagonal operator reports `arg(a_p) − arg(a_s)` at the first axis:
+        // the `arg(r_p/r_s)` phase split the amplitude convention writes, and
+        // its negative a quarter turn away.
+        let diattenuated = JonesMatrix::from_amplitudes(re(1.0), Index::new(0.5, 0.0) * Index::new(0.0, 0.4).exp());
+        assert!((diattenuated.signed_retardance(0.0).unwrap_or_default() - 0.4).abs() < 1e-12);
+        assert!((diattenuated.signed_retardance(pi / 2.0).unwrap_or_default() + 0.4).abs() < 1e-12);
+        // A half wave is `+π` from either axis: the interval is half-open at
+        // `−π`, so the slow axis's `−π` wraps onto the same number.
+        let half = JonesMatrix::from_amplitudes(re(1.0), re(-1.0));
+        for axis in [0.0, pi / 2.0] {
+            assert!((half.signed_retardance(axis).unwrap_or_default() - pi).abs() < 1e-12);
+        }
+        // A mode-preserving operator has a retarder part with no split at all;
+        // a polarizer has no retarder part, so no signed retardance either.
+        assert!(JonesMatrix::identity().signed_retardance(0.3).unwrap_or_default().abs() < TOL);
+        assert!(JonesMatrix::polarizer(0.3).signed_retardance(0.3).is_none());
     }
 
     #[test]

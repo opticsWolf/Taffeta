@@ -72,7 +72,7 @@ impl LayerSpec {
 /// The stack does not know the media on either side: the incident and exit
 /// indices come from the coating call, so one stack serves both faces of a
 /// plate (a back-side ray sees the films reversed, see
-/// [`LayerStack::to_navette`]).
+/// `LayerStack::to_navette`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayerStack {
     layers: Vec<LayerSpec>,

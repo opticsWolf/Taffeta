@@ -19,13 +19,14 @@ bytes --text::decode--> str --zmx::read--> FormatOpticalSystem --zmx::write--> s
 | `lib.rs` | crate root: the pipeline above, the units policy and the error policy |
 | `error.rs` | `FormatParseError` (`thiserror`): 15 variants, each carrying the 1-based line and, where it applies, the operand; `From<DecodeError>` |
 | `text.rs` | `decode(&[u8])`, `DecodeError` (`OddUtf16Length`, `InvalidUtf16`, `InvalidUtf32`) — UTF-8 with or without a byte-order mark, UTF-16 LE/BE, UTF-32 LE/BE, Windows-1252 fallback (tpt, kept with its 10 tests) |
-| `model.rs` | the format-neutral DTO: `FormatOpticalSystem` (name, `ENPD`/`FNUM`, `FormatFieldType` + `FormatField`, `FormatWavelength`, primary wavelength, glass catalogs, surfaces, `extra_lines`, `warnings`), `FormatSurface` (index, `COMM`, `NAME`, `SurfaceType`, curvature, thickness, conic, semi-diameter, `FormatGlass`, coating name, stop flag, `PARM` map, `FormatCoordinateBreak` + `CoordinateBreakOrder`, `Aperture`, floating-aperture flag, `SurfaceSolves`, `extra_lines`), `SurfaceType` (Standard, EvenAsphere, Toroidal, Biconic, ZernikeSag, ForbesQcon, ForbesQbfs, CoordinateBreak), `LengthUnit`, `Warning` + `WarningKind` |
+| `model.rs` | the format-neutral DTO: `FormatOpticalSystem` (name, `ENPD`/`FNUM`, `FormatFieldType` + `FormatField`, `FormatWavelength`, primary wavelength, glass catalogs, surfaces, `extra_lines`, `warnings`), `FormatSurface` (index, `COMM`, `NAME`, `SurfaceType`, curvature, thickness, conic, semi-diameter, `FormatGlass`, coating name, stop flag, `PARM` map, `FormatCoordinateBreak` + `CoordinateBreakOrder`, `FormatDiffractionGrating`, `Aperture`, floating-aperture flag, `SurfaceSolves`, `extra_lines`), `SurfaceType` (Standard, EvenAsphere, Toroidal, Biconic, ZernikeSag, ForbesQcon, ForbesQbfs, CoordinateBreak, DiffractionGrating), `LengthUnit`, `Warning` + `WarningKind` |
 | `zmx/mod.rs` | `read(&str) -> Result<FormatOpticalSystem, FormatParseError>`, the operand table and the deferred `PARM` resolution |
 | `zmx/write.rs` | `write(&FormatOpticalSystem) -> String`, re-exported as `zmx::write` |
 
 Accessors that make the DTO usable without re-deriving anything: 
 `FormatSurface::{new, radius_mm, set_radius_mm, is_mirror,
-even_asphere_coefficients}`, `FormatGlass::{new, is_mirror, index_hint,
+even_asphere_coefficients}`, `FormatDiffractionGrating::period_mm`,
+`FormatGlass::{new, is_mirror, index_hint,
 abbe_hint}`, `FormatOpticalSystem::{primary_wavelength, stop}`,
 `SurfaceSolves::{is_empty, parameter}`, `SurfaceType::{from_mnemonic, mnemonic}`,
 `FieldType::{from_token, token, is_angular}`, `LengthUnit::{parse, mm_per_unit}`.
@@ -43,7 +44,7 @@ below is now either applied or an error naming the line.
 |---|---|---|---|
 | 1 | `UNIT` parsed and never applied, so a CM/M/IN file read as millimetres and gave quietly wrong geometry | OpticsLab `parser.rs` | lengths × unit, curvatures ÷ unit, even-asphere `PARM k` × unit^−(2k+1), all converted to mm once at the edge (tpt's rule) |
 | 2 | `UNIT` accepted after the first `SURF`, where the scale has no single value | OpticsLab, tpt (tpt errors) | `UnitAfterSurface`, line of the record |
-| 3 | Unknown surface `TYPE` silently became `Standard` (`FromStr` with `type Err = Infallible`), i.e. a grating or a freeform traced as a sphere | OpticsLab `model.rs` | `UnsupportedSurfaceType` (e.g. Optiland's `DGRATING` file fails on line 102) |
+| 3 | Unknown surface `TYPE` silently became `Standard` (`FromStr` with `type Err = Infallible`), i.e. a grating or a freeform traced as a sphere | OpticsLab `model.rs` | `UnsupportedSurfaceType`, with the mnemonic read; (`DGRATING` itself is now read, §7) |
 | 4 | Non-zero `PARM` on a `STANDARD` surface stored as if it meant something | OpticsLab | `UnsupportedParameter` (tpt's policy) |
 | 5 | A `PARM` with an unparsable index or value silently dropped (`if let (Ok, Ok)`) | OpticsLab | `InvalidInteger`/`InvalidFloat`, and out-of-range indices are errors |
 | 6 | Solve and pickup fields on `CURV`/`DISZ`/`CONI`/`DIAM`/`PARM`/`GLAS` dropped by both readers | OpticsLab, tpt | kept verbatim in `SurfaceSolves`, written back, listed in `warnings` |
@@ -64,17 +65,18 @@ exponent rule, its `INFINITY` thickness, its quoting rule; OpticsLab's
 
 ## 3. Tests
 
-`cargo test -p taffeta-io`: **99 tests in 8 targets, all passing.**
+`cargo test -p taffeta-io`: **102 tests in 9 targets, all passing.**
 
 | Target | Tests | Covers |
 |---|---|---|
 | `src/text.rs` (unit) | 10 | tpt's ten decoder tests, kept verbatim: UTF-8, BOM, UTF-16 LE/BE, odd length, unpaired surrogate, Windows-1252 fallback and punctuation, UTF-32 LE, invalid code point |
-| `tests/errors.rs` | 19 | exact line numbers and variants: `InvalidFloat`, `InvalidInteger`, `MissingOperandValue`, `NonFiniteNumber` (nan/inf/1e999), `UnsupportedSurfaceType`, `DGRATING` at line 102 of a real file, non-zero `PARM`, `PARM` index out of range, `COORDBRK` index out of range, an unscalable parameter, `SPID`, `HIDE` ignore flag vs clear flag, `InvalidSurfaceIndex`, `UnsupportedMode`, a record outside a surface, `NoSurfaces`, `TextDecode`, and `junk_never_panics` |
+| `tests/errors.rs` | 20 | exact line numbers and variants: `InvalidFloat`, `InvalidInteger`, `MissingOperandValue`, `NonFiniteNumber` (nan/inf/1e999), `UnsupportedSurfaceType`, non-zero `PARM`, `PARM` index out of range, `COORDBRK` index out of range, an unscalable parameter, `SPID`, `HIDE` ignore flag vs clear flag, `InvalidSurfaceIndex`, `UnsupportedMode`, a record outside a surface, `NoSurfaces`, `TextDecode`, a `DGRATING` `PARM` the reader cannot place or a grating missing its density or order, and `junk_never_panics` |
 | `tests/units.rs` | 10 | the same lens in MM/CM/M/IN reads as one model (curvature, thickness, conic, semi-diameter, `ENPD`, asphere terms), the per-term exponent rule, `UNIT` after `SURF`, unknown unit, no `UNIT` record, the display-unit tail of `UNIT` |
 | `tests/round_trip.rs` | 5 | read → write → read equal for **all 13 fixtures**, twice-written text identical, `UNIT MM` + one `WAVM` per wavelength + no blank line, `extra_lines` at their own level and in order, a hand-built model (asphere, coordinate break, aperture, stop, infinite thickness), the documented polygon approximation |
 | `tests/tpt_zmx.rs` | 26 | tpt's 29 `.zmx` tests: 21 ported directly, 5 adapted to the model (`glass_names_are_kept_verbatim_and_not_resolved`, `asphere_terms_follow_the_unit_exponent_rule`, `mirror_marks_the_surface`, `mirror_is_written_as_glas_mirror`, `infinite_object_thickness_is_kept`), 3 not ported because they need a tracer, a sequential system or a glass catalog (`converts_to_sequential_and_traces`, `from_sequential_round_trip`, `unknown_glass_error_suggests_a_near_miss`) |
 | `tests/presets.rs` | 6 | the OpticsLab presets: Cooke F/4.5, Double Gauss F/2.0, plano-convex f = 100 mm and the optimization benchmark, their names, apertures, primary wavelength, glass sequence, stop surface, radii and thicknesses, plus round trips |
-| `tests/optiland.rs` | 9 | the real OpticStudio files: glass `nd`/`vd` hints, UTF-16 with a byte-order mark, an even asphere with `FLAP`, `CLAP`+`OBDC` offset annular aperture, inactive wavelengths, `GLAS MIRROR` with its hints, coordinate breaks at 45°, `FLOA`, a catalog dump with `COAT`/`FLAP`/`PARM`, a 24-surface dump |
+| `tests/optiland.rs` | 9 | the real OpticStudio files: glass `nd`/`vd` hints, UTF-16 with a byte-order mark, an even asphere with `FLAP`, `CLAP`+`OBDC` offset annular aperture, inactive wavelengths, `GLAS MIRROR` with its hints, coordinate breaks at 45°, `FLOA`, a `DGRATING` with its line density and order, a catalog dump with `COAT`/`FLAP`/`PARM`, a 24-surface dump |
+| `tests/latin1.rs` | 2 | the ISO-8859-1 catalogue dump: single-byte decoding and the name round trip |
 | `tests/records.rs` | 14 | the rest of the operand table: `WAVL` list and pair forms, `WWGT`, `WAVM` slot and list forms, `FTYP 0` counts, a dangling `PWAV`, every aperture operand (`SQAP`, `ELAP`, `OBSC`, `ELOB`, `SQOB`), `OBDC` without an aperture, `SOLVES`/`PICKUP`, a system `COMM`, toroidal and Forbes parameters, coordinate-break order, the field-column mnemonics, bare `SURF` |
 
 Source: 2 303 lines in `src/`, 1 653 lines in `tests/`.
@@ -123,3 +125,29 @@ a central hole blocks a ray is a question for the conversion step (documented on
 written as its covering circle (documented on `zmx::write`, tested). Out of
 scope as instructed: CODE V `.seq`, OSLO `.len`, JSON projects, CAD export, and
 conversion into `taffeta-seq`.
+
+## 7. Diffraction gratings (`DGRATING`)
+
+The last surface type the reader refused, and the reason the one real file it came
+from failed. A `DGRATING` surface keeps its two `PARM` records as
+`FormatSurface::diffraction_grating`:
+
+- `PARM 1` is the grating frequency in **lines per micrometre** — per micrometre
+  whatever the file's `UNIT`, because a density is not a length, so no rescaling
+  applies and the record is exact in any unit. `FormatDiffractionGrating::period_mm`
+  inverts it into the period the trace wants.
+- `PARM 2` is the diffraction order.
+
+The pair is required: a density that is not positive, a fractional order, a third
+parameter, and a surface with no density or no order are all
+`UnsupportedParameter` with a message saying what the surface needs, because half
+a grating is not a plane. A zero-valued third parameter is tolerated (it changes
+nothing) as it is on a `STANDARD` surface. The writer emits the two records back in
+index order, in front of any other `PARM`, and every fixture round-trips.
+
+The reading is checked against the file's own geometry rather than a manual:
+`flat_transmission_grating.zmx` gives `0.2` and `−1`, i.e. a 5 µm period in order
+−1, which at 587 nm is `sin θ = −0.1174` in air — the direction Optiland's
+`tests/test_grating.py` records for the same design read as `grating_period = 5.0`
+µm, `grating_order = −1`, and 0.2 lines/mm would be a 5000 µm period whose first
+order is 0.0067°, a thousandth of it.
