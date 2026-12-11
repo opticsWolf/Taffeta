@@ -14,21 +14,40 @@ draws them exactly.
 
 ## Decisions, with the reasons
 
-### 1. The UI shell: egui/eframe first, GPUI later as an option
+### 1. The UI shell: gpui-kit (the owner's choice), 3-D through wgpu into a GPUI image
 
-The owner's notes rate GPUI (Zed's UI framework, now a standalone Apache-2.0
-crate) highly for a polished desktop CAD tool. They also say that GPUI has no 3-D
-viewport, and that putting wgpu under it needs shared-surface plumbing from
-community starter kits (GPUI-3D). egui through eframe has a wgpu paint callback
-out of the box, runs on Windows, Linux and macOS today, and is the notes' own
-pick for "quick 3D prototypes, internal engineering tools".
+The shell is **GPUI through `gpui-kit`** (longbridge, Apache-2.0; crates.io
+`gpui-kit`, which brings `gpui`, `gpui-base`, `gpui-component` and the default
+assets). Its components cover the panels:
+- a tree for the element list;
+- a dock or resizable panels;
+- forms or descriptions for the inspector;
+- a toolbar, a slider and a status bar.
 
-So:
-- the first shell is **eframe + egui + wgpu**;
-- all the optics-to-geometry work lives in a **UI-free crate** (`taffeta-view`),
-  so a GPUI shell can be added later (V6) without rewriting it;
-- the wgpu renderer depends on nothing from egui except the paint-callback
-  glue.
+egui is not used.
+
+GPUI draws 2-D only: quads, paths, text and images. It has no 3-D viewport. The
+3-D scene is therefore rendered by **wgpu, off-screen, on its own device**, into
+a texture of the viewport's size. The frame is read back and handed to GPUI as
+an image element (`ImageSource::Render` / `RenderImage`, or the equivalent the
+pinned gpui version offers).
+- It is re-rendered only when the camera, the scene or the viewport size
+  changes, not every frame.
+- At 1–2 megapixels the read-back costs a few milliseconds, which is fine for a
+  viewer.
+- All of it sits behind a small `Viewport` trait in the app. A zero-copy shared
+  surface (the GPUI-3D community approach: the same GPU device as GPUI,
+  composited without a copy) can replace it later without touching the rest.
+
+GPUI's mouse and keyboard events (drag, scroll, modifiers, keys) drive the
+camera in `taffeta-view`, and a click becomes a picking ray.
+
+Version pinning: pin `gpui-kit` to one release in `Cargo.toml` (0.13.x at the
+time of writing). gpui still changes between releases. Use the gpui that
+gpui-kit re-exports; do not add a second, separate `gpui` dependency.
+
+All the optics-to-geometry work still lives in the **UI-free crate**
+`taffeta-view`, so the shell stays thin.
 
 ### 2. No CAD kernel
 
@@ -57,7 +76,7 @@ so the picked point and normal are exact.
 | crate | what | depends on | in `default-members` |
 |---|---|---|---|
 | `crates/taffeta-view` | UI-free: scene extraction from Taffeta systems, tessellation, lens solids, ray polylines, camera maths, picking | taffeta-core, -seq, -waveguide, taffeta | no |
-| `crates/taffeta-viewer` | the app binary: eframe/egui shell, wgpu renderer, panels | taffeta-view, eframe (wgpu), egui, wgpu, bytemuck, glam | no |
+| `crates/taffeta-viewer` | the app binary: gpui-kit shell, off-screen wgpu renderer, panels | taffeta-view, gpui-kit, wgpu, bytemuck, glam, pollster | no |
 
 Both crates are workspace members, kept out of `default-members` like
 `taffeta-py`. A plain `cargo test` therefore never builds a GPU stack, and the
@@ -119,7 +138,7 @@ Each milestone ends with:
 
 ### V2: rendering (`taffeta-viewer`)
 
-- A wgpu pipeline behind egui's paint callback:
+- An off-screen wgpu pipeline whose frame is shown as a GPUI image (decision 1):
   - depth buffer and MSAA;
   - Blinn–Phong shading with a headlight;
   - glass drawn translucent (alpha, sorted back to front per element), metal
@@ -180,7 +199,7 @@ Each milestone ends with:
 
 ### V6: later, not in this branch's first pass
 
-- A GPUI shell over `taffeta-view`.
+- A zero-copy GPUI viewport (shared device and surface) in place of the read-back.
 - STEP export through truck.
 - Editing parameters with a live re-trace.
 - Spot diagrams and the eyebox map in a side panel.
