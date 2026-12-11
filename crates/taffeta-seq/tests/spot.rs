@@ -144,6 +144,76 @@ fn the_ray_fan_spans_the_pupil_and_shows_the_chief_ray_on_axis() {
 }
 
 #[test]
+fn the_cooke_triplet_with_the_dispersive_sk16_preset_records_its_own_numbers() {
+    // The same prescription and the same aperture as the test above, but with
+    // SK16 as `taffeta-materials`' N-SK16 Sellmeier preset instead of its d-line
+    // constant. Nothing else changes; the numbers below are this catalogue's,
+    // and they differ from the pinned ones only at the fourth decimal at the d
+    // line — the difference is the chromatic behaviour, not the geometry.
+    let catalogue = common::dispersive_catalogue();
+    let resolved = presets::cooke_triplet_50mm(&catalogue)
+        .expect("the Cooke triplet builds")
+        .with_image_plane(43.5928, Some(20.0))
+        .expect("the image plane is added")
+        .resolve()
+        .expect("the prescription resolves");
+
+    let launcher = Launcher::new(&resolved, common::D_LINE)
+        .expect("the launcher builds")
+        .with_pupil_radius(5.0)
+        .with_mode(AimingMode::Paraxial);
+    let spot = SpotDiagram::compute_with(&launcher, Field::on_axis(), PupilPattern::hexapolar(6))
+        .expect("the spot diagram computes");
+    assert_eq!(spot.used(), spot.points.len(), "no ray may be clipped");
+    println!(
+        "dispersive SK16, on axis: rms {:.12} mm, geo {:.12} mm",
+        spot.rms_radius_mm, spot.geometric_radius_mm
+    );
+    common::assert_close(spot.rms_radius_mm, 0.010743745378, 1e-9, "the dispersive RMS radius");
+    common::assert_close(
+        spot.geometric_radius_mm,
+        0.015937764671,
+        1e-9,
+        "the dispersive geometric radius",
+    );
+
+    // The crown now disperses like the datasheet says, so the triplet is
+    // achromatic: the focal shift between F and C is 0.024 mm, where the
+    // constant-index model (a crown that does not disperse) leaves 2.437 mm.
+    let efl = |nm: f64| {
+        ParaxialSystem::new(&resolved, nm)
+            .expect("the paraxial model builds")
+            .efl()
+            .expect("the triplet focuses")
+    };
+    let (d, f, c) = (efl(common::D_LINE), efl(486.1327), efl(656.2725));
+    println!("dispersive SK16 EFL: F {f:.9}, d {d:.9}, C {c:.9} mm");
+    common::assert_close(d, 50.001385904565, 1e-9, "the dispersive EFL at the d line");
+    common::assert_close(f, 50.043970476290, 1e-9, "the dispersive EFL at F");
+    common::assert_close(c, 50.019852274006, 1e-9, "the dispersive EFL at C");
+    assert!(
+        (f - c).abs() < 0.05,
+        "a crown-flint-crown triplet must be nearly achromatic, F-C = {}",
+        f - c
+    );
+
+    // Its spot grows off axis but stays achromatic too: F and C agree to 3 µm at
+    // a 5° field, where the constant-index model puts them 91 µm apart.
+    let at_5deg = |nm: f64| {
+        let launcher = Launcher::new(&resolved, nm)
+            .expect("the launcher builds")
+            .with_pupil_radius(5.0);
+        SpotDiagram::compute_with(&launcher, Field::angle_y(5.0), PupilPattern::hexapolar(4))
+            .expect("the spot diagram computes")
+            .rms_radius_mm
+    };
+    let (d, f, c) = (at_5deg(common::D_LINE), at_5deg(486.1327), at_5deg(656.2725));
+    println!("dispersive SK16, 5° field: F {f:.9}, d {d:.9}, C {c:.9} mm");
+    common::assert_close(d, 0.010705820, 1e-9, "the dispersive 5° RMS at the d line");
+    assert!((f - c).abs() < 5e-3, "the chromatic spread at 5° is {:.6} mm", f - c);
+}
+
+#[test]
 fn every_wavelength_gets_its_own_indices() {
     let resolved = cooke_with_image();
     let efl = |nm: f64| {

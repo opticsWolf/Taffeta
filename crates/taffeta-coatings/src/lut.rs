@@ -45,47 +45,91 @@
 //! with `side` 0 = front, 1 = back; complex `channel` 0..4 = `rs, rp, ts, tp`;
 //! real `channel` 0..4 = `R_s, R_p, A_s, A_p`.
 //!
+//! # The blend is phase-aware
+//!
+//! A cell is not blended in cos θ. What turns over at the critical angle is the
+//! *exit* wave: `cosθ₂ = √(1 − (n₁sinθ₁/n₂)²)` is real and small in the
+//! propagating segment and purely imaginary (`iκ`) past the critical angle, and
+//! both `q = Re cosθ₂` and `κ = Im cosθ₂` behave like `√|cosθ − cos_c|` there.
+//! A straight line in cos θ therefore cuts across the square-root kink, which is
+//! where the `8e-3 … 1.4e-2` errors in the cells next to the critical angle came
+//! from. This table blends in the **signed exit cosine**
+//!
+//! ```text
+//! v(cos θ) = q   (the propagating segment)      −κ   (the total-reflection segment)
+//! ```
+//!
+//! which is one monotone coordinate through both segments and through the
+//! critical angle itself, where it is 0. The angle axis is thus split at the
+//! critical angle of *every* wavelength — the coordinate is evaluated with the
+//! query's own media, so a dispersive medium moves the split with it — while the
+//! nodes stay a single list of cosines. See [`blend_coordinate`].
+//!
+//! In the total-internal-reflection segment `|r| = 1` to the solver's rounding
+//! and only the *phase* moves, so the two reflection channels are blended
+//! log-polar there (`ln|r|` and the phase, lifted into one branch before the
+//! blend) instead of as real and imaginary parts: a straight line between two
+//! points of the unit circle cuts inside it, which biases `R` low and drags the
+//! phase with it. Where `|r|` is not close to one — a lossy stack above an
+//! evanescent exit, or any point of the propagating segment — the real and
+//! imaginary parts are blended instead; the threshold is
+//! [`LOG_POLAR_MIN_MODULUS`].
+//!
 //! # Lookup
 //!
 //! [`CoatingLut::lookup`] and [`CoatingLut::lookup_amplitudes`] are
-//! allocation-free: two axis searches and a bilinear blend of the real and the
-//! imaginary parts (never magnitude and phase, which would need unwrapping).
-//! They answer `None` for a query outside the tabulated grid, or for one whose
-//! ambient media differ from the tabulated ones by more than 1e-9 (complex
-//! magnitude, with a per-wavelength allowance for a dispersive medium).
+//! allocation-free: two axis searches, one square root for the blend coordinate
+//! and a bilinear blend. They answer `None` for a query outside the tabulated
+//! grid, or for one whose ambient media differ from the tabulated ones by more
+//! than 1e-9 (complex magnitude, with a per-wavelength allowance for a
+//! dispersive medium).
 //!
 //! [`CoatingLut::response`] and [`CoatingLut::amplitudes`] — the doors the
 //! tracer uses — never clamp silently: an unserved query is answered by the
-//! exact [`NavetteCoating`] path and counted in [`CoatingLut::fallbacks`].
+//! exact [`NavetteCoating`] path and counted in [`CoatingLut::fallbacks`]. The
+//! fallible door, [`taffeta_core::Coating::try_response`], is the one that
+//! refuses instead: its `Err` says the query is outside the table.
 //!
 //! # Accuracy, and where it ends
 //!
-//! The builder measures its own error at the midpoint of every cell and reports
-//! it in [`CoatingLut::max_error`]; [`CoatingLutBuilder::target_error`] refines
-//! the grid until the measurement meets a target or the node budget ends the
-//! search. No cell is skipped: a cell that straddles a critical angle — which
-//! happens when a dispersive medium moves the critical cos θ across the
-//! wavelength band — is measured like any other and its error is reported as it
-//! stands. Measured over 0°–81° at 2 nm steps, the four test stacks of the
-//! suite reach `1e-4` (quarter-wave AR `9.2e-5`, a 12-layer Bragg mirror
-//! `2.5e-5`, a partial mirror `6.7e-5`, an absorbing metal layer `6.9e-5`).
+//! The builder measures its own error at the midpoint of **every** cell of both
+//! sides and reports three numbers:
 //!
-//! Two regions cannot be held to that, and the estimate says so instead of
-//! pretending otherwise; in both the error is the interpolation's, not the
+//! - [`CoatingLut::max_error`] — the error of the *modulus*,
+//!   `||a| − |a|̂|| / max(|a|̂, 1)`, i.e. absolute for an amplitude a propagating
+//!   wave can carry and relative above it. The scaling is not cosmetic:
+//!   navette's tangential `t_p` is
+//!   `cosθ₂/cosθ₁` times the field ratio, so on a total-reflection side it
+//!   carries a `1/cosθ₁` and reaches `1.3e2` at the grazing node of a 12-layer
+//!   mirror. An absolute norm over that divergence is not a measure of anything
+//!   a ray sees — it is what once made a coarse Bragg mirror report an error of
+//!   `1.2e2` while its powers were exact to `1e-6`.
+//! - [`CoatingLut::max_phase_error`] — radians, over the reflection channels and
+//!   only where `|r| ≥` [`PHASE_MIN_MODULUS`], because the phase of a vanishing
+//!   amplitude has no content.
+//! - [`CoatingLut::max_power_error`] — the largest `|ΔR|` or `|ΔT|` of either
+//!   polarization, which is what an energy-budgeting tracer consumes.
+//!
+//! [`CoatingLutBuilder::target_error`] and
+//! [`CoatingLutBuilder::target_phase_error`] turn these into gates, and the
+//! builder refines **only the cells that fail**: see
+//! [`CoatingLutBuilder::build`]. [`CoatingLut::target_met`] says whether both
+//! were reached before the node budget ended the search.
+//!
+//! Two regions cannot be held to a tight target, and the numbers say so instead
+//! of pretending otherwise; in both the error is the interpolation's, not the
 //! solver's:
 //!
-//! - **Just above and below a critical angle.** The reflected phase varies as
-//!   `√|cos_c − cos θ|`, the square root a wave carries through the critical
-//!   angle, so it turns over inside one cell. Grading the nodes in `√` buys
-//!   about a decade on a `MgF2` film (`2.3e-1` → `1.4e-2` on a 32-interval
-//!   table), not the five a smooth phase would need. The **power** is exact
-//!   throughout the TIR region (`R = 1`, `T = 0`), so a tracer's energy
-//!   bookkeeping does not depend on it; only the Jones phase of a totally
-//!   internally reflected ray carries the error.
 //! - **The last degrees to grazing**, where a multilayer's `r_p` can cross zero
-//!   inside a cell and its phase turns over with it, exactly as at a critical
-//!   angle and for the same reason. Tabulate from `cos θ = 0.1` or `0.15` for a
-//!   tight target; the powers stay exact at grazing too (`R = 1`, `T = 0`).
+//!   inside a cell and its phase turns over with it. The powers stay exact at
+//!   grazing too (`R = 1`, `T = 0`), and the vanishing modulus is why the phase
+//!   gate only applies where `|r|` is not tiny.
+//! - **The transmission channels above an evanescent exit.** No power is
+//!   transmitted there (`T = 0` to the solver's rounding), the Jones door
+//!   returns its zero limit, and navette's tangential `t_p` is unbounded: the
+//!   measure therefore reports those channels only where a wave propagates, and
+//!   counts the cells it did not measure
+//!   ([`CoatingLut::evanescent_transmissions_skipped`]) rather than hiding them.
 //!
 //! The one hard limit is the solver's input: navette takes **sin θ**, so an
 //! incidence cosine below about `1.5e-8` (the resolution of `1 − sin²θ` in
@@ -98,9 +142,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use taffeta_core::coating::Coating;
-use taffeta_core::fresnel::{Index, Power};
-use taffeta_core::polarization::JonesMatrix;
+use taffeta_core::coating::{Coating, CoatingError as CoreCoatingError};
+use taffeta_core::fresnel::{Amplitudes, Index, Power};
+use taffeta_core::polarization::{JonesMatrix, field_amplitudes};
 use taffeta_core::snell::Side;
 use taffeta_core::Material;
 
@@ -130,8 +174,27 @@ pub const DEFAULT_MAX_NODES: usize = 1 << 18;
 /// [`CoatingLutBuilder::critical_nodes`].
 pub const DEFAULT_CRITICAL_NODES: usize = 96;
 
-/// Times the builder halves both steps while chasing [`CoatingLutBuilder::target_error`].
-const MAX_REFINEMENTS: usize = 6;
+/// Smallest modulus at which a reflection channel is blended log-polar.
+///
+/// `ln|r|` is the right coordinate where `|r| ≈ 1` — the whole
+/// total-internal-reflection segment — and the wrong one where `|r|` spans
+/// decades inside a cell, because the geometric mean of `1e-3` and `1` is
+/// `3e-2` where the linear mean is `0.5`. This threshold keeps both regimes
+/// honest: at and above it the modulus runs at most a factor of two across the
+/// cell, so `ln|r|` is nearly linear, and below it the real and imaginary parts
+/// are blended instead. Every corner of the cell has to clear the threshold
+/// before the cell is blended log-polar.
+pub const LOG_POLAR_MIN_MODULUS: f64 = 0.5;
+
+/// Smallest modulus at which a phase error is measured.
+///
+/// The phase of a coefficient that is vanishing has no content — `arg(0)` is
+/// any angle — so a cell's phase is only judged against a reflection amplitude
+/// of at least this size, and only the reflection channels are judged at all.
+pub const PHASE_MIN_MODULUS: f64 = 1e-3;
+
+/// Rounds of per-cell refinement the builder will run while chasing a target.
+const MAX_REFINEMENT_ROUNDS: usize = 8;
 /// Grid points one navette solve may carry; a bigger grid is split along the
 /// wavelength axis into chunks of at most this many points.
 const CHUNK_POINTS: usize = 1 << 16;
@@ -145,6 +208,8 @@ const FRONT: usize = 0;
 const BACK: usize = 1;
 /// Channels stored per node: `rs, rp, ts, tp` (complex) or `R_s, R_p, A_s, A_p` (real).
 const CHANNELS: usize = 4;
+/// The leading channels that are reflection amplitudes, `rs` and `rp`.
+const REFLECTION_CHANNELS: usize = 2;
 
 /// The cos θ band a table's critical angle spans, as `(low, high)` in cos θ:
 /// the lowest and the highest the critical cos θ takes over the tabulated
@@ -216,6 +281,145 @@ impl Axis {
     }
 }
 
+/// The blend coordinate of an incidence cosine: the **signed exit cosine**,
+/// `q = Re cosθ₂` in the propagating segment and `−κ = −Im cosθ₂` in the
+/// total-internal-reflection segment.
+///
+/// This is what makes the angle axis phase-aware. The reflected amplitude and
+/// phase are smooth functions of the exit wave, not of the incidence angle:
+/// `cosθ₂ = √(1 − (n₁sinθ₁/n₂)²)` is real, and falls to zero at the critical
+/// angle, and past it the same square root is purely imaginary and grows.
+/// Written as one signed square root,
+///
+/// ```text
+/// v = sign(1 − s²)·√|1 − s²|,     s = n₁ sinθ₁ / n₂,
+/// ```
+///
+/// it is monotone and continuous in cos θ through the critical angle, equal to
+/// `q` above it and to `−κ` below it, and it is *linear in the square root* on
+/// both sides — so a straight line in `v` follows the curve the amplitudes and
+/// phases actually take, and the `√|cos θ − cos_c|` kink of a cos θ blend is
+/// gone. Evaluated with the query's own media it puts the split at the critical
+/// angle of *that* wavelength, which is what a dispersive medium needs.
+///
+/// Two cases fall back to the plain cosine, where there is nothing to smooth:
+/// an **absorbing** medium, which has no critical angle at all (`cosθ₂` never
+/// reaches zero and stays complex), and a non-positive index, which is not a
+/// medium. `cos_i` is taken as its magnitude, clamped to `[0, 1]`; a non-finite
+/// query is answered with 0 rather than propagated.
+fn blend_coordinate(cos_i: f64, n1: Index, n2: Index) -> f64 {
+    let cos_i = if cos_i.is_finite() { cos_i.abs().min(1.0) } else { return 0.0 };
+    if n1.im != 0.0 || n2.im != 0.0 || n1.re <= 0.0 || n2.re <= 0.0 {
+        return cos_i;
+    }
+    let sin_t = n1.re * (1.0 - cos_i * cos_i).max(0.0).sqrt() / n2.re;
+    let cos_t_sq = 1.0 - sin_t * sin_t;
+    if cos_t_sq >= 0.0 { cos_t_sq.sqrt() } else { -(-cos_t_sq).sqrt() }
+}
+
+/// The position of `x` inside the span `lo..hi`, in `[0, 1]`, or `None` when
+/// the span is too narrow to divide by.
+fn fraction(x: f64, lo: f64, hi: f64) -> Option<f64> {
+    let span = hi - lo;
+    (span.abs() > NODE_EPSILON && span.is_finite()).then(|| ((x - lo) / span).clamp(0.0, 1.0))
+}
+
+/// `angle` moved by whole turns into `reference ± π`, so that a blend of phases
+/// never crosses a branch cut: two corners of a cell whose phases differ by `2π`
+/// are the same direction, and averaging them as they stand would produce the
+/// opposite one.
+fn lift_phase(angle: f64, reference: f64) -> f64 {
+    let turns = ((reference - angle) / core::f64::consts::TAU).round();
+    angle + core::f64::consts::TAU * turns
+}
+
+/// The four node indices of the cell `(i, j)`, in the order
+/// `(i,j), (i,j+1), (i+1,j), (i+1,j+1)`.
+#[inline]
+fn corner_nodes(i: usize, j: usize, n_wav: usize) -> [usize; 4] {
+    let base = i * n_wav + j;
+    [base, base + 1, base + n_wav, base + n_wav + 1]
+}
+
+/// The bilinear weights of the corners [`corner_nodes`] returns.
+#[inline]
+fn corner_weights(fx: f64, fy: f64) -> [f64; 4] {
+    [(1.0 - fx) * (1.0 - fy), (1.0 - fx) * fy, fx * (1.0 - fy), fx * fy]
+}
+
+/// Whether four corners are far enough from zero for a log-polar blend, which
+/// only makes sense while `|a| ≈ 1`.
+#[inline]
+fn log_polar_blend(corners: &[[Index; CHANNELS]; 4]) -> bool {
+    (0..REFLECTION_CHANNELS).all(|channel| corners.iter().all(|corner| corner[channel].norm() >= LOG_POLAR_MIN_MODULUS))
+}
+
+/// The bilinear blend of four corners of amplitudes: log-polar for the
+/// reflection channels when `polar`, straight real-and-imaginary otherwise.
+#[inline]
+fn blend_complex(corners: &[[Index; CHANNELS]; 4], weights: [f64; 4], polar: bool) -> [Index; CHANNELS] {
+    let mut out = [Index::new(0.0, 0.0); CHANNELS];
+    for (channel, value) in out.iter_mut().enumerate() {
+        if polar && channel < REFLECTION_CHANNELS {
+            // `ln|r|` and a phase lifted into one branch: the blend follows the
+            // unit circle instead of cutting a chord across it.
+            let reference = corners[0][channel].arg();
+            let (mut ln_magnitude, mut phase) = (0.0, 0.0);
+            for (corner, weight) in corners.iter().zip(weights) {
+                let amplitude = corner[channel];
+                ln_magnitude += weight * amplitude.norm().ln();
+                phase += weight * lift_phase(amplitude.arg(), reference);
+            }
+            let magnitude = ln_magnitude.exp();
+            *value = Index::new(magnitude * phase.cos(), magnitude * phase.sin());
+        } else {
+            for (corner, weight) in corners.iter().zip(weights) {
+                value.re += corner[channel].re * weight;
+                value.im += corner[channel].im * weight;
+            }
+        }
+    }
+    out
+}
+
+/// The bilinear blend of four corners of real channels.
+#[inline]
+fn blend_real(corners: &[[f64; CHANNELS]; 4], weights: [f64; 4]) -> [f64; CHANNELS] {
+    let mut out = [0.0; CHANNELS];
+    for (channel, value) in out.iter_mut().enumerate() {
+        for (corner, weight) in corners.iter().zip(weights) {
+            *value += corner[channel] * weight;
+        }
+    }
+    out
+}
+
+/// The amplitude error of one channel: `||a| − |a|̂| / max(|a|̂, 1)` — the
+/// error of the *modulus*, absolute for an amplitude a propagating wave can
+/// carry (`|a| ≤ 1`) and relative above that, not the distance of the complex
+/// numbers.
+///
+/// Splitting modulus from phase is what makes the two gates say different
+/// things. The modulus error is bounded by construction: navette's `t_p` is a
+/// *tangential* ratio — `cosθ₂/cosθ₁` times the field one — so on a
+/// total-reflection side it carries a `1/cosθ₁` and runs to `1e2` near grazing,
+/// which a complex distance would report as an error of the whole table (that is
+/// where the old `1.2e2` came from). A phase that turns over inside a cell does
+/// not move the modulus at all, and belongs in [`phase_error`].
+#[inline]
+fn amplitude_error(got: Index, want: Index) -> f64 {
+    (got.norm() - want.norm()).abs() / want.norm().max(1.0)
+}
+
+/// The phase error of one channel in radians, in `[0, π]`.
+#[inline]
+fn phase_error(got: Index, want: Index) -> f64 {
+    if got.norm() <= f64::MIN_POSITIVE || want.norm() <= f64::MIN_POSITIVE {
+        return 0.0;
+    }
+    (lift_phase(got.arg(), want.arg()) - want.arg()).abs()
+}
+
 /// The wavelength grid a builder was given.
 #[derive(Debug, Clone, PartialEq)]
 enum WavelengthSpec {
@@ -234,6 +438,33 @@ enum AngleSpec {
     List(Vec<f64>),
 }
 
+/// What one round of midpoint measurement found.
+#[derive(Debug, Clone, Default)]
+struct Measured {
+    /// Largest [`amplitude_error`] over the measured channels.
+    max_amplitude_error: f64,
+    /// Largest [`phase_error`] over the reflection channels.
+    max_phase_error: f64,
+    /// Largest `|ΔR|` or `|ΔT|` of either polarization.
+    max_power_error: f64,
+    /// Transmission channels left unmeasured because the exit wave is
+    /// evanescent at the midpoint.
+    evanescent_transmissions: u64,
+    /// The cells that missed a gate, worst first.
+    failing: Vec<Failing>,
+}
+
+/// One cell that missed a gate, and the nodes that would refine it.
+#[derive(Debug, Clone, Copy)]
+struct Failing {
+    /// The larger of its amplitude and phase miss, in the units of the gates.
+    error: f64,
+    /// Its cos θ midpoint, to insert, or NaN when the failure is spectral.
+    cos_mid: f64,
+    /// Its wavelength midpoint, to insert, or NaN when it is angular.
+    wavelength_mid: f64,
+}
+
 /// Builds a [`CoatingLut`]: `CoatingLut::builder(stack, registry, front, back)`
 /// then the grid setters, then [`CoatingLutBuilder::build`].
 ///
@@ -249,6 +480,7 @@ pub struct CoatingLutBuilder<'a> {
     angles: AngleSpec,
     critical_nodes: usize,
     target_error: Option<f64>,
+    target_phase_error: Option<f64>,
     max_nodes: usize,
 }
 
@@ -294,29 +526,38 @@ impl<'a> CoatingLutBuilder<'a> {
     /// critical angle (0 disables the grading and leaves only the exact
     /// critical node).
     ///
-    /// The reflected phase near the critical angle behaves like
-    /// `√|cos_c − cos θ|`, so a grid even in cos θ cannot resolve it: with a
-    /// plain 32-interval table the interpolation error of a `MgF2` film on
-    /// glass is `2.3e-1` in amplitude in the cells that touch the critical
-    /// angle, and halving the step only divides it by `√2`. Grading the nodes
-    /// as `cos_c − cos_c·(k/n)²` (and mirrored above) makes the phase nearly
-    /// linear in the node index, which brings the same table to `1.4e-2` — one
-    /// decade per 32 graded nodes, and what is left is not a solver error to be
-    /// removed but the phase-aware axis this one is not.
+    /// The blend coordinate already removes the square-root kink in the
+    /// amplitude and phase, so the grading is no longer what carries the
+    /// accuracy next to the critical angle — it is what puts nodes where the
+    /// *curvature* still is, because the amplitudes turn over fastest within a
+    /// few times `cos_c·(k/n)²` of the anchor. Grading as
+    /// `cos_c − cos_c·(k/n)²` (and mirrored above) also makes the nodes uniform
+    /// in the blend coordinate, which is what a linear interpolation wants.
     #[must_use]
     pub fn critical_nodes(mut self, nodes: usize) -> Self {
         self.critical_nodes = nodes;
         self
     }
 
-    /// Refine both steps (halving them) until the measured maximum amplitude
-    /// error is at most `max_amplitude_error`, or until [`Self::max_nodes`] or
-    /// the refinement budget is reached. The achieved error is on
-    /// [`CoatingLut::max_error`] either way, and
-    /// [`CoatingLut::target_met`] says whether the target was reached.
+    /// Refine until the measured maximum amplitude error, `|Δa| / max(|a|, 1)`,
+    /// is at most `max_amplitude_error` — or until [`Self::max_nodes`] or the
+    /// refinement budget is reached. The achieved error is on
+    /// [`CoatingLut::max_error`] either way, and [`CoatingLut::target_met`] says
+    /// whether the target was reached.
     #[must_use]
     pub fn target_error(mut self, max_amplitude_error: f64) -> Self {
         self.target_error = Some(max_amplitude_error.abs());
+        self
+    }
+
+    /// Refine until the measured maximum phase error is at most `radians` — a
+    /// gate of its own, because a table can hold the modulus of a
+    /// total-internal reflection to `1e-3` while its phase is off by a
+    /// hundredth of a radian, and a Jones trace cares about the second. See
+    /// [`CoatingLut::max_phase_error`].
+    #[must_use]
+    pub fn target_phase_error(mut self, radians: f64) -> Self {
+        self.target_phase_error = Some(radians.abs());
         self
     }
 
@@ -330,10 +571,16 @@ impl<'a> CoatingLutBuilder<'a> {
 
     /// Solves the grid, measures the interpolation error and returns the table.
     ///
-    /// Two solves per side: one over the nodes, one over the cell midpoints
-    /// that measures the error. With [`Self::target_error`] the grid is halved
-    /// and both solves repeated until the target is met or the node cap ends
-    /// the search.
+    /// Two solves per side per round: one over the nodes, one over the cell
+    /// midpoints that measures the error. With a target set, the cells that
+    /// missed it are refined — a node is inserted at the midpoint of the failing
+    /// cell, along the axis the failure runs in (a failure that repeats across
+    /// the wavelength nodes of one cos θ cell is angular and gets an angle node;
+    /// one that repeats across the angle nodes of one wavelength is spectral and
+    /// gets a wavelength node) — and both solves are repeated, until both gates
+    /// are met or the node cap ends the search. Only failing cells are refined,
+    /// so a table pays for the accuracy it needs instead of halving both steps
+    /// everywhere.
     ///
     /// # Errors
     /// [`CoatingError::InvalidGrid`] for an unusable grid, and every refusal a
@@ -342,7 +589,7 @@ impl<'a> CoatingLutBuilder<'a> {
     pub fn build(self) -> Result<CoatingLut, CoatingError> {
         let mut wav_nm = self.wavelength_grid()?;
         let mut cos_values = self.cos_grid()?;
-        let mut refinements = 0;
+        let mut rounds = 0;
         loop {
             // The media are a function of the wavelength grid, which refinement
             // changes, so they are re-evaluated (and the critical band with
@@ -359,33 +606,49 @@ impl<'a> CoatingLutBuilder<'a> {
             // a round that widens the band adds the new ones.
             cos_values = with_critical_nodes(&cos_values, &critical, self.critical_nodes);
             let (amplitudes, powers) = self.solve_nodes(&cos_values, &wav_nm, &media)?;
-            let max_error = self.measure_error(&cos_values, &wav_nm, &amplitudes)?;
-            let next_nodes = (2 * cos_values.len() - 1).saturating_mul(2 * wav_nm.len() - 1);
-            let refine = self.target_error.is_some_and(|target| max_error > target)
-                && refinements < MAX_REFINEMENTS
-                && next_nodes <= self.max_nodes;
-            if !refine {
-                let table = LutTable {
-                    wav_nm: Axis::new(wav_nm),
-                    cos: Axis::new(cos_values),
-                    media,
-                    media_tol,
-                    critical_cos: critical,
-                    amplitudes,
-                    powers,
-                    max_error,
-                    target_error: self.target_error,
-                    target_met: self.target_error.is_none_or(|target| max_error <= target),
-                    refinements,
-                    fallbacks: AtomicU64::new(0),
-                    exact: NavetteCoating::new(self.stack.clone(), self.registry.clone()),
-                };
-                return Ok(CoatingLut { inner: Arc::new(table) });
+            let measured = self.measure(&cos_values, &wav_nm, &amplitudes, &powers)?;
+            let met = !self.wants_more(&measured);
+            // The nodes the failing cells ask for, if there is room for them.
+            let grown = (!met && rounds < MAX_REFINEMENT_ROUNDS)
+                .then(|| grow(&cos_values, &wav_nm, &measured.failing))
+                .filter(|(cos, wav)| cos.len() > cos_values.len() || wav.len() > wav_nm.len())
+                .filter(|(cos, wav)| cos.len().saturating_mul(wav.len()) <= self.max_nodes);
+            match grown {
+                Some((grown_cos, grown_wav)) => {
+                    cos_values = grown_cos;
+                    wav_nm = grown_wav;
+                    rounds += 1;
+                }
+                None => {
+                    let table = LutTable {
+                        wav_nm: Axis::new(wav_nm),
+                        cos: Axis::new(cos_values),
+                        media,
+                        media_tol,
+                        critical_cos: critical,
+                        amplitudes,
+                        powers,
+                        max_error: measured.max_amplitude_error,
+                        max_phase_error: measured.max_phase_error,
+                        max_power_error: measured.max_power_error,
+                        evanescent_transmissions: measured.evanescent_transmissions,
+                        target_error: self.target_error,
+                        target_phase_error: self.target_phase_error,
+                        target_met: met,
+                        refinements: rounds,
+                        fallbacks: AtomicU64::new(0),
+                        exact: NavetteCoating::new(self.stack.clone(), self.registry.clone()),
+                    };
+                    return Ok(CoatingLut { inner: Arc::new(table) });
+                }
             }
-            cos_values = subdivide(&cos_values);
-            wav_nm = subdivide(&wav_nm);
-            refinements += 1;
         }
+    }
+
+    /// Whether either gate is still missed.
+    fn wants_more(&self, measured: &Measured) -> bool {
+        self.target_error.is_some_and(|target| measured.max_amplitude_error > target)
+            || self.target_phase_error.is_some_and(|target| measured.max_phase_error > target)
     }
 
     /// The validated, sorted wavelength list.
@@ -532,89 +795,196 @@ impl<'a> CoatingLutBuilder<'a> {
         Ok((amplitudes, powers))
     }
 
-    /// The maximum amplitude error of the bilinear table, measured against an
-    /// exact solve at the midpoint of **every** cell of both sides (one extra
-    /// solve per side).
+    /// The error of the table at the midpoint of **every** cell of both sides:
+    /// one extra solve per side, and the only place the table is judged.
     ///
-    /// No cell is excluded. A cell that straddles a critical angle — the
-    /// critical cos θ moves with the wavelength when a medium is dispersive, so
-    /// one can — is measured like any other, and its error, which the `√` kink
-    /// makes large, is reported as it stands.
-    fn measure_error(
+    /// The blend at a midpoint is computed exactly as a lookup computes it — the
+    /// same blend coordinate from the same media, the same weights, the same
+    /// log-polar choice — so a number here is what a query there would see.
+    ///
+    /// What is measured, per channel:
+    ///
+    /// - **amplitude**, [`amplitude_error`]: `|Δa| / max(|a|, 1)`, so an
+    ///   amplitude a wave can carry is measured absolutely and a coefficient
+    ///   that cannot be one (navette's tangential `t_p` on a total-reflection
+    ///   side) is measured relative to itself;
+    /// - **phase**, [`phase_error`], over the reflection channels only and only
+    ///   where the reference modulus is at least [`PHASE_MIN_MODULUS`];
+    /// - **power**, `|ΔR|` and `|ΔT|` of both polarizations, from the table's own
+    ///   interpolation of `R` and `A`.
+    ///
+    /// The transmission channels are skipped where the exit wave is evanescent at
+    /// the midpoint: nothing is transmitted there, so the two coefficients belong
+    /// to a wave that does not propagate — navette's `t_p` is `cosθ₂/cosθ₁` times
+    /// the field ratio and diverges like `1/cosθ₁` towards grazing (`1.3e2` at
+    /// the grazing node of the 12-layer test mirror). Those skips are counted,
+    /// not hidden ([`CoatingLut::evanescent_transmissions_skipped`]).
+    #[allow(clippy::too_many_lines)]
+    fn measure(
         &self,
         cos_values: &[f64],
         wavelengths: &[f64],
         amplitudes: &[Index],
-    ) -> Result<f64, CoatingError> {
+        powers: &[f64],
+    ) -> Result<Measured, CoatingError> {
+        let mut measured = Measured::default();
         if cos_values.len() < 2 || wavelengths.len() < 2 {
-            return Ok(f64::INFINITY);
+            measured.max_amplitude_error = f64::INFINITY;
+            measured.max_phase_error = f64::INFINITY;
+            measured.max_power_error = f64::INFINITY;
+            return Ok(measured);
         }
-        let mid_cos: Vec<f64> = cos_values.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
-        let mid_wav: Vec<f64> = wavelengths.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
-        let sin_theta: Vec<f64> = mid_cos.iter().map(|c| (1.0 - c * c).max(0.0).sqrt()).collect();
         let n_cos = cos_values.len();
         let n_wav = wavelengths.len();
-        let n_mid_cos = mid_cos.len();
         let n_nodes = n_cos * n_wav;
-        let mut worst: f64 = 0.0;
+        let mid_cos: Vec<f64> = cos_values.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
+        let mid_wav: Vec<f64> = wavelengths.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
+        let n_mid_cos = mid_cos.len();
+        let n_mid_wav = mid_wav.len();
+        let sin_theta: Vec<f64> = mid_cos.iter().map(|c| (1.0 - c * c).max(0.0).sqrt()).collect();
         // The midpoints are not on the wavelength grid, so the media are
         // evaluated there rather than interpolated: the measurement must not
         // inherit the table's own wavelength error.
-        let mid_front: Vec<Index> = mid_wav.iter().map(|&l| self.n_front.nk(l)).collect();
-        let mid_back: Vec<Index> = mid_wav.iter().map(|&l| self.n_back.nk(l)).collect();
+        let mid_media = self.media_arrays(&mid_wav)?;
+        // Per-cell failure flags, to tell an angular failure from a spectral one
+        // before anything is refined.
+        let mut missed = vec![false; n_mid_cos * n_mid_wav];
+        let mut cell_error = vec![0.0_f64; n_mid_cos * n_mid_wav];
 
         for side in [FRONT, BACK] {
             let (incident, exit) = if side == FRONT {
-                (&mid_front, &mid_back)
+                (&mid_media[FRONT], &mid_media[BACK])
             } else {
-                (&mid_back, &mid_front)
+                (&mid_media[BACK], &mid_media[FRONT])
             };
             let solved = solve_grid(&self.stack, &self.registry, &mid_wav, &sin_theta, incident, exit, side == FRONT)?;
+            let offset = side * n_nodes * CHANNELS;
             for i in 0..n_mid_cos {
-                for j in 0..mid_wav.len() {
-                    let at = i * mid_wav.len() + j;
-                    // The reference is the solve itself, in the convention the
-                    // table stores: no conversion stands between them.
-                    let exact = (
-                        solved.rs_c[at],
-                        solved.rp_c[at],
-                        solved.ts_c[at],
-                        solved.tp_c[at],
-                    );
-                    // The cell centre is the quarter-average of the four
-                    // corners; that is exactly what the lookup would answer,
-                    // so this compares the table with the solver.
-                    let mut blended = [Index::new(0.0, 0.0); CHANNELS];
-                    for (node, weight) in [
-                        (i * n_wav + j, 0.25),
-                        (i * n_wav + j + 1, 0.25),
-                        ((i + 1) * n_wav + j, 0.25),
-                        ((i + 1) * n_wav + j + 1, 0.25),
-                    ] {
-                        let base = (side * n_nodes + node) * CHANNELS;
-                        for (channel, acc) in blended.iter_mut().enumerate() {
-                            acc.re += amplitudes[base + channel].re * weight;
-                            acc.im += amplitudes[base + channel].im * weight;
+                for j in 0..n_mid_wav {
+                    let at = i * n_mid_wav + j;
+                    // Exactly what a lookup with these media answers here.
+                    let coordinate = blend_coordinate(mid_cos[i], incident[j], exit[j]);
+                    let fraction_x = fraction(
+                        coordinate,
+                        blend_coordinate(cos_values[i], incident[j], exit[j]),
+                        blend_coordinate(cos_values[i + 1], incident[j], exit[j]),
+                    )
+                    .or_else(|| fraction(mid_cos[i], cos_values[i], cos_values[i + 1]))
+                    .unwrap_or(0.5);
+                    let weights = corner_weights(fraction_x, 0.5);
+                    let nodes = corner_nodes(i, j, n_wav);
+                    let mut corners = [[Index::new(0.0, 0.0); CHANNELS]; 4];
+                    for (corner, node) in corners.iter_mut().zip(nodes) {
+                        for (channel, value) in corner.iter_mut().enumerate() {
+                            *value = amplitudes[offset + node * CHANNELS + channel];
                         }
                     }
-                    for (channel, want) in [exact.0, exact.1, exact.2, exact.3].iter().enumerate() {
-                        worst = worst.max((blended[channel] - want).norm());
+                    let evanescent = coordinate < 0.0;
+                    let blended = blend_complex(&corners, weights, evanescent && log_polar_blend(&corners));
+                    let exact = [solved.rs_c[at], solved.rp_c[at], solved.ts_c[at], solved.tp_c[at]];
+                    let mut amplitude = 0.0_f64;
+                    let mut phase = 0.0_f64;
+                    for channel in 0..CHANNELS {
+                        if channel >= REFLECTION_CHANNELS && evanescent {
+                            // No propagating wave, nothing to measure; see above.
+                            measured.evanescent_transmissions += 1;
+                            continue;
+                        }
+                        amplitude = amplitude.max(amplitude_error(blended[channel], exact[channel]));
+                        if channel < REFLECTION_CHANNELS && exact[channel].norm() >= PHASE_MIN_MODULUS {
+                            phase = phase.max(phase_error(blended[channel], exact[channel]));
+                        }
+                    }
+                    measured.max_amplitude_error = measured.max_amplitude_error.max(amplitude);
+                    measured.max_phase_error = measured.max_phase_error.max(phase);
+                    // Power: the same blend of `R` and `A`, and `T` read back out
+                    // of the closure the table guarantees.
+                    let mut corner_powers = [[0.0_f64; CHANNELS]; 4];
+                    for (corner, node) in corner_powers.iter_mut().zip(nodes) {
+                        for (channel, value) in corner.iter_mut().enumerate() {
+                            *value = powers[offset + node * CHANNELS + channel];
+                        }
+                    }
+                    let blended_power = blend_real(&corner_powers, weights);
+                    for (channel, want) in [solved.rs[at], solved.rp[at], solved.ts[at], solved.tp[at]].iter().enumerate() {
+                        let got = if channel < REFLECTION_CHANNELS {
+                            blended_power[channel]
+                        } else {
+                            let absorptance = blended_power[channel];
+                            (1.0 - blended_power[channel - REFLECTION_CHANNELS] - absorptance).max(0.0)
+                        };
+                        measured.max_power_error = measured.max_power_error.max((got - want).abs());
+                    }
+                    if self.misses_gate(amplitude, phase) {
+                        missed[at] = true;
+                        cell_error[at] = cell_error[at].max(amplitude.max(phase));
                     }
                 }
             }
         }
-        Ok(worst)
+
+        // Collect the cells that missed a gate, worst first, so that a
+        // budget-limited round refines the cells that cost the most.
+        let failures = missed.iter().filter(|m| **m).count();
+        if failures > 0 {
+            // More than half the table failing is a grid that is too coarse in
+            // both directions, not a feature in one of them.
+            let global = 2 * failures > n_mid_cos * n_mid_wav;
+            let rows = |i: usize| (0..n_mid_wav).filter(|j| missed[i * n_mid_wav + j]).count();
+            let columns = |j: usize| (0..n_mid_cos).filter(|i| missed[i * n_mid_wav + j]).count();
+            let mut failing: Vec<Failing> = Vec::new();
+            for i in 0..n_mid_cos {
+                for j in 0..n_mid_wav {
+                    if !missed[i * n_mid_wav + j] {
+                        continue;
+                    }
+                    // Which way does the failure run? One that repeats across
+                    // the wavelengths of a single cos θ cell changes with the
+                    // angle and gets an angle node; one that repeats across the
+                    // angles of a single wavelength changes spectrally and gets a
+                    // wavelength node. A table that fails almost everywhere is
+                    // neither: it is simply too coarse, and both steps are
+                    // halved.
+                    let (row, column) = (rows(i), columns(j));
+                    let (angle, spectral) = if global {
+                        (true, true)
+                    } else {
+                        (row >= column, column >= row)
+                    };
+                    failing.push(Failing {
+                        error: cell_error[i * n_mid_wav + j],
+                        cos_mid: if angle { mid_cos[i] } else { f64::NAN },
+                        wavelength_mid: if spectral { mid_wav[j] } else { f64::NAN },
+                    });
+                }
+            }
+            failing.sort_by(|a, b| b.error.total_cmp(&a.error));
+            measured.failing = failing;
+        }
+        Ok(measured)
+    }
+
+    /// Whether a cell that missed at least one channel misses a gate.
+    fn misses_gate(&self, amplitude: f64, phase: f64) -> bool {
+        self.target_error.is_some_and(|target| amplitude > target)
+            || self.target_phase_error.is_some_and(|target| phase > target)
     }
 }
 
-/// `values` with the midpoints of every cell inserted.
-fn subdivide(values: &[f64]) -> Vec<f64> {
-    let mut out = Vec::with_capacity(2 * values.len());
-    for pair in values.windows(2) {
-        out.push(pair[0]);
-        out.push(0.5 * (pair[0] + pair[1]));
-    }
-    out.extend(values.last());
+/// `values` with the midpoints of the failing cells inserted, per axis.
+fn grow(cos_values: &[f64], wavelengths: &[f64], failing: &[Failing]) -> (Vec<f64>, Vec<f64>) {
+    let mut cos_extra: Vec<f64> = failing.iter().map(|f| f.cos_mid).filter(|v| v.is_finite()).collect();
+    let mut wav_extra: Vec<f64> = failing.iter().map(|f| f.wavelength_mid).filter(|v| v.is_finite()).collect();
+    cos_extra.sort_by(f64::total_cmp);
+    wav_extra.sort_by(f64::total_cmp);
+    (merged(cos_values, &cos_extra), merged(wavelengths, &wav_extra))
+}
+
+/// `values` with `extra` inserted, sorted and deduplicated.
+fn merged(values: &[f64], extra: &[f64]) -> Vec<f64> {
+    let mut out: Vec<f64> = values.iter().copied().chain(extra.iter().copied()).collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|a, b| (*a - *b).abs() <= NODE_EPSILON * b.abs().max(1.0));
     out
 }
 
@@ -716,12 +1086,15 @@ struct Cell {
     side: usize,
     /// Lower cos θ node index.
     i: usize,
-    /// Position inside the cos θ cell in `[0, 1]`.
+    /// Position inside the cos θ cell in `[0, 1]`, in the blend coordinate.
     fx: f64,
     /// Lower wavelength node index.
     j: usize,
     /// Position inside the wavelength cell in `[0, 1]`.
     fy: f64,
+    /// Whether the reflection channels are blended log-polar: the query's exit
+    /// wave is evanescent and every corner clears [`LOG_POLAR_MIN_MODULUS`].
+    polar: bool,
 }
 
 /// The immutable part of a [`CoatingLut`]; `Arc`-shared so a clone is a
@@ -746,9 +1119,17 @@ struct LutTable {
     powers: Vec<f64>,
     /// The measured maximum amplitude error over the cell midpoints.
     max_error: f64,
-    /// The error target the builder was given, if any.
+    /// The measured maximum phase error of the reflection amplitudes, in rad.
+    max_phase_error: f64,
+    /// The measured maximum `|ΔR|` or `|ΔT|`.
+    max_power_error: f64,
+    /// Transmission channels the measurement skipped, over both sides.
+    evanescent_transmissions: u64,
+    /// The amplitude target the builder was given, if any.
     target_error: Option<f64>,
-    /// Whether [`Self::target_error`] was met.
+    /// The phase target the builder was given, if any.
+    target_phase_error: Option<f64>,
+    /// Whether every target the builder was given was met.
     target_met: bool,
     /// Refinement rounds the builder ran.
     refinements: usize,
@@ -764,20 +1145,47 @@ impl LutTable {
         self.cos.len() * self.wav_nm.len()
     }
 
-    /// Where `(cos_i, λ)` lands, ignoring the ambient media.
-    fn cell_any(&self, cos_i: f64, wavelength_nm: f64, front: bool) -> Option<Cell> {
+    /// Where `(cos_i, λ)` lands, ignoring the ambient media: the cell and the
+    /// position along the wavelength axis, with the angle fraction left to
+    /// [`Self::place`], which needs the media to compute it.
+    fn locate(&self, cos_i: f64, wavelength_nm: f64, front: bool) -> Option<Cell> {
         if !cos_i.is_finite() {
             return None;
         }
-        let (i, fx) = self.cos.cell(cos_i.abs().clamp(0.0, 1.0))?;
+        let (i, _) = self.cos.cell(cos_i.abs().clamp(0.0, 1.0))?;
         let (j, fy) = self.wav_nm.cell(wavelength_nm)?;
-        Some(Cell { side: if front { FRONT } else { BACK }, i, fx, j, fy })
+        Some(Cell { side: if front { FRONT } else { BACK }, i, j, fx: 0.0, fy, polar: false })
+    }
+
+    /// Fills in the blend fraction and the log-polar choice of `cell` from the
+    /// media of the query — which is what makes the blend coordinate follow the
+    /// critical angle of its own wavelength.
+    fn place(&self, cell: &mut Cell, cos_i: f64, n1: Index, n2: Index) {
+        let coordinate = blend_coordinate(cos_i, n1, n2);
+        let lo = blend_coordinate(self.cos.values[cell.i], n1, n2);
+        let hi = blend_coordinate(self.cos.values[cell.i + 1], n1, n2);
+        let cos_i = cos_i.abs().clamp(0.0, 1.0);
+        cell.fx = fraction(coordinate, lo, hi)
+            .or_else(|| fraction(cos_i, self.cos.values[cell.i], self.cos.values[cell.i + 1]))
+            .unwrap_or(0.5);
+        if coordinate >= 0.0 {
+            cell.polar = false;
+            return;
+        }
+        // Evanescent exit: `|r| ≈ 1` and only the phase moves, so a chord
+        // between two corners is the wrong thing to average — as long as no
+        // corner is small, where a log-polar blend is worse than a chord.
+        let offset = cell.side * self.n_nodes() * CHANNELS;
+        let nodes = corner_nodes(cell.i, cell.j, self.wav_nm.len());
+        cell.polar = (0..REFLECTION_CHANNELS).all(|channel| {
+            nodes.iter().all(|node| self.amplitudes[offset + node * CHANNELS + channel].norm() >= LOG_POLAR_MIN_MODULUS)
+        });
     }
 
     /// Where `(cos_i, λ, n1, n2, front)` lands, or `None` when the query is
     /// outside the grid or its media are not the tabulated ones.
     fn cell(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Option<Cell> {
-        let cell = self.cell_any(cos_i, wavelength_nm, front)?;
+        let mut cell = self.locate(cos_i, wavelength_nm, front)?;
         // The media are part of the answer, so a ray from another medium must
         // not be served this table's numbers.
         let nearest = if cell.fy < 0.5 { cell.j } else { cell.j + 1 };
@@ -789,18 +1197,51 @@ impl LutTable {
         };
         let same = (n1 - incident[nearest]).norm_sqr() <= tolerance * tolerance
             && (n2 - exit[nearest]).norm_sqr() <= tolerance * tolerance;
-        same.then_some(cell)
+        if !same {
+            return None;
+        }
+        self.place(&mut cell, cos_i, n1, n2);
+        Some(cell)
+    }
+
+    /// Where `(cos_i, λ, front)` lands against the tabulated media of the
+    /// nearest wavelength node. This is the door of [`CoatingLut::jones`], which
+    /// is about the tabulated coating on its own.
+    fn cell_any(&self, cos_i: f64, wavelength_nm: f64, front: bool) -> Option<Cell> {
+        let mut cell = self.locate(cos_i, wavelength_nm, front)?;
+        let (incident, exit) = if front {
+            (
+                self.medium_at(&self.media[FRONT], wavelength_nm),
+                self.medium_at(&self.media[BACK], wavelength_nm),
+            )
+        } else {
+            (
+                self.medium_at(&self.media[BACK], wavelength_nm),
+                self.medium_at(&self.media[FRONT], wavelength_nm),
+            )
+        };
+        self.place(&mut cell, cos_i, incident, exit);
+        Some(cell)
     }
 
     /// The four corner node indices and their bilinear weights, in the order
     /// `(i,j), (i,j+1), (i+1,j), (i+1,j+1)`.
     #[inline]
     fn corners(&self, cell: &Cell) -> ([usize; 4], [f64; 4]) {
-        let n_wav = self.wav_nm.len();
-        let base = cell.i * n_wav + cell.j;
-        let (fx, fy) = (cell.fx, cell.fy);
-        let weights = [(1.0 - fx) * (1.0 - fy), (1.0 - fx) * fy, fx * (1.0 - fy), fx * fy];
-        ([base, base + 1, base + n_wav, base + n_wav + 1], weights)
+        (corner_nodes(cell.i, cell.j, self.wav_nm.len()), corner_weights(cell.fx, cell.fy))
+    }
+
+    /// The corner amplitudes of a cell, `[corner][channel]`.
+    #[inline]
+    fn amplitude_corners(&self, cell: &Cell, nodes: [usize; 4]) -> [[Index; CHANNELS]; 4] {
+        let offset = cell.side * self.n_nodes() * CHANNELS;
+        let mut corners = [[Index::new(0.0, 0.0); CHANNELS]; 4];
+        for (corner, node) in corners.iter_mut().zip(nodes) {
+            for (channel, value) in corner.iter_mut().enumerate() {
+                *value = self.amplitudes[offset + node * CHANNELS + channel];
+            }
+        }
+        corners
     }
 
     /// The bilinear blend of the four amplitudes at the cell, in the order
@@ -808,17 +1249,9 @@ impl LutTable {
     #[inline]
     fn complex_at(&self, cell: &Cell) -> [Index; CHANNELS] {
         let (nodes, weights) = self.corners(cell);
-        let offset = cell.side * self.n_nodes() * CHANNELS;
-        let mut out = [Index::new(0.0, 0.0); CHANNELS];
-        for (node, weight) in nodes.iter().zip(weights) {
-            let base = offset + node * CHANNELS;
-            for (channel, acc) in out.iter_mut().enumerate() {
-                let value = self.amplitudes[base + channel];
-                acc.re += value.re * weight;
-                acc.im += value.im * weight;
-            }
-        }
-        out
+        let corners = self.amplitude_corners(cell, nodes);
+        let polar = cell.polar && log_polar_blend(&corners);
+        blend_complex(&corners, weights, polar)
     }
 
     /// The bilinear blend of the four powers at the cell, in the order
@@ -827,14 +1260,13 @@ impl LutTable {
     fn real_at(&self, cell: &Cell) -> [f64; CHANNELS] {
         let (nodes, weights) = self.corners(cell);
         let offset = cell.side * self.n_nodes() * CHANNELS;
-        let mut out = [0.0_f64; CHANNELS];
-        for (node, weight) in nodes.iter().zip(weights) {
-            let base = offset + node * CHANNELS;
-            for (channel, acc) in out.iter_mut().enumerate() {
-                *acc += self.powers[base + channel] * weight;
+        let mut corners = [[0.0_f64; CHANNELS]; 4];
+        for (corner, node) in corners.iter_mut().zip(nodes) {
+            for (channel, value) in corner.iter_mut().enumerate() {
+                *value = self.powers[offset + node * CHANNELS + channel];
             }
         }
-        out
+        blend_real(&corners, weights)
     }
 
     /// The power split of a cell: `R` and `A` as tabulated, `T = 1 − R − A`.
@@ -852,8 +1284,8 @@ impl LutTable {
     /// The tabulated ambient index at `wavelength_nm`, linearly interpolated
     /// and clamped to the ends of the grid.
     ///
-    /// Only the exact fallback of [`CoatingLut::jones`] uses this: a query
-    /// outside the grid has no tabulated medium of its own.
+    /// Only [`Self::cell_any`] and the exact fallback of [`CoatingLut::jones`]
+    /// use this: a query outside the grid has no tabulated medium of its own.
     fn medium_at(&self, values: &[Index], wavelength_nm: f64) -> Index {
         if values.is_empty() {
             return Index::new(1.0, 0.0);
@@ -934,6 +1366,7 @@ impl CoatingLut {
             angles: AngleSpec::UniformIntervals(DEFAULT_ANGLE_INTERVALS),
             critical_nodes: DEFAULT_CRITICAL_NODES,
             target_error: None,
+            target_phase_error: None,
             max_nodes: DEFAULT_MAX_NODES,
         }
     }
@@ -980,26 +1413,73 @@ impl CoatingLut {
         &self.inner.wav_nm.values
     }
 
-    /// The maximum amplitude error of the bilinear table, measured at build
-    /// time against an exact solve at every cell midpoint.
+    /// The maximum amplitude error of the table, measured at build time against
+    /// an exact solve at every cell midpoint of both sides.
     ///
-    /// Every cell of both sides is measured, the cells next to a critical angle
-    /// included: the `√` phase there is not something a bilinear blend
-    /// reproduces, and the number says so. `f64::INFINITY` when the grid has a
-    /// single cell in either axis, where there is no midpoint to measure.
+    /// The error of one channel is the error of its modulus,
+    /// `||a| − |a|̂|| / max(|a|̂, 1)`: absolute for an amplitude a propagating
+    /// wave can carry, relative above that, and blind to the phase, which
+    /// [`Self::max_phase_error`] reports separately. The scaling is not
+    /// cosmetic — navette's `t_p` is a tangential ratio that carries a
+    /// `1/cosθ₁` on a total-reflection side, so an absolute norm over it would
+    /// report the divergence of a coefficient no tracer reads as the error of the
+    /// whole table. It is what once made a coarse 12-layer Bragg mirror report
+    /// `1.2e2`; see the module docs. The transmission channels are measured only
+    /// where a wave propagates, and the cells that skip them are counted in
+    /// [`Self::evanescent_transmissions_skipped`].
+    ///
+    /// `f64::INFINITY` when the grid has a single cell in either axis, where
+    /// there is no midpoint to measure.
     #[must_use]
     pub fn max_error(&self) -> f64 {
         self.inner.max_error
     }
 
-    /// The error target the builder was given, if any.
+    /// The maximum phase error of the reflection amplitudes, in radians,
+    /// measured at build time over the same cell midpoints.
+    ///
+    /// Only cells whose exact `|r|` is at least [`PHASE_MIN_MODULUS`] are judged:
+    /// the phase of a vanishing amplitude carries no information, which is also
+    /// why the transmission channels are not gated on their phase.
+    #[must_use]
+    pub fn max_phase_error(&self) -> f64 {
+        self.inner.max_phase_error
+    }
+
+    /// The maximum `|ΔR|` or `|ΔT|` of either polarization over the cell
+    /// midpoints — the error that reaches an energy-budgeting tracer, and small
+    /// even where the amplitudes are not.
+    #[must_use]
+    pub fn max_power_error(&self) -> f64 {
+        self.inner.max_power_error
+    }
+
+    /// How many transmission channels the build-time measurement left
+    /// unmeasured because the exit wave is evanescent there, over both sides.
+    ///
+    /// Nothing is transmitted above a total-reflection exit and navette's
+    /// tangential `t_p` is unbounded towards grazing, so those channels are
+    /// counted rather than folded into [`Self::max_error`]: the number is the
+    /// honest statement that the table does not claim accuracy for them.
+    #[must_use]
+    pub fn evanescent_transmissions_skipped(&self) -> u64 {
+        self.inner.evanescent_transmissions
+    }
+
+    /// The amplitude target the builder was given, if any.
     #[must_use]
     pub fn target_error(&self) -> Option<f64> {
         self.inner.target_error
     }
 
-    /// Whether [`Self::max_error`] met [`Self::target_error`] (always true
-    /// when no target was given).
+    /// The phase target the builder was given, if any.
+    #[must_use]
+    pub fn target_phase_error(&self) -> Option<f64> {
+        self.inner.target_phase_error
+    }
+
+    /// Whether every target given to the builder was met (always true when no
+    /// target was given).
     #[must_use]
     pub fn target_met(&self) -> bool {
         self.inner.target_met
@@ -1142,6 +1622,34 @@ impl Coating for CoatingLut {
             }
         }
     }
+
+    /// The same answers as [`Self::lookup_amplitudes`], in the field
+    /// normalization of [`Amplitudes`], with the same contract as
+    /// [`Self::response`]: the table when it covers the ray, the exact solve
+    /// (counted in [`Self::fallbacks`]) when it does not.
+    fn amplitudes(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Option<Amplitudes> {
+        Some(field_amplitudes(
+            CoatingLut::amplitudes(self, cos_i, wavelength_nm, n1, n2, front),
+            cos_i,
+            n1,
+            n2,
+        ))
+    }
+
+    /// The table's own answer, or an error — no exact solve, no counter.
+    ///
+    /// This is the door for a caller that has to know whether the table covered
+    /// its ray: an angle or wavelength outside the grid, ambient media other
+    /// than the tabulated ones, or a non-finite argument is
+    /// [`CoreCoatingError::OutOfRange`] rather than a silent fallback. Use
+    /// [`Self::response`] where a fallback is what is wanted.
+    fn try_response(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Result<Power, CoreCoatingError> {
+        self.lookup(cos_i, wavelength_nm, n1, n2, front).ok_or_else(|| {
+            CoreCoatingError::out_of_range(format!(
+                "cos θ = {cos_i}, λ = {wavelength_nm} nm, n1 = {n1}, n2 = {n2}, front = {front} is outside the tabulated grid"
+            ))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1209,10 +1717,85 @@ mod tests {
     }
 
     #[test]
-    fn subdivide_keeps_every_node_and_halves_the_step() {
-        let values = vec![0.0, 0.5, 1.0];
-        assert_eq!(subdivide(&values), vec![0.0, 0.25, 0.5, 0.75, 1.0]);
-        assert_eq!(subdivide(&[2.0]), vec![2.0]);
+    fn the_blend_coordinate_is_the_signed_exit_cosine() {
+        let (n1, n2) = (Index::new(1.52, 0.0), Index::new(1.0, 0.0));
+        let critical = (1.0 - (1.0_f64 / 1.52).powi(2)).sqrt();
+        // The critical angle itself, where both segments meet.
+        assert!(blend_coordinate(critical, n1, n2).abs() < 1e-12);
+        // Above it the coordinate is the propagating exit cosine, `q = cosθ₂`.
+        for cos_i in [critical + 0.01, critical + 0.1, 0.9, 1.0] {
+            let cos_t = (1.0 - (1.52 * (1.0 - cos_i * cos_i).sqrt()).powi(2)).sqrt();
+            assert!((blend_coordinate(cos_i, n1, n2) - cos_t).abs() < 1e-13, "cos = {cos_i}");
+        }
+        // Below it, minus the decay constant `κ = Im cosθ₂`.
+        for cos_i in [0.0, 0.1, critical - 1e-6, critical - 0.01] {
+            let kappa = ((1.52 * (1.0 - cos_i * cos_i).sqrt()).powi(2) - 1.0).sqrt();
+            assert!((blend_coordinate(cos_i, n1, n2) + kappa).abs() < 1e-12, "cos = {cos_i}");
+        }
+        // Grazing itself: `κ = √(n₁²/n₂² − 1)`, the largest decay there is.
+        assert!((blend_coordinate(0.0, n1, n2) + (1.52_f64.powi(2) - 1.0).sqrt()).abs() < 1e-15);
+        // Monotone all the way through the split, which is what lets one
+        // coordinate serve both segments.
+        let mut previous = f64::NEG_INFINITY;
+        for k in 0..=1000 {
+            let cos_i = k as f64 / 1000.0;
+            let v = blend_coordinate(cos_i, n1, n2);
+            assert!(v > previous - 1e-12, "not monotone at {cos_i}");
+            previous = v;
+        }
+        // Equal indices have no critical angle and the plain cosine is used.
+        let glass = Index::new(1.52, 0.0);
+        assert!((blend_coordinate(0.6, glass, glass) - 0.6).abs() < 1e-15);
+        // An absorbing exit has none either: there is nothing to smooth.
+        assert!((blend_coordinate(0.6, glass, Index::new(0.96, 6.69)) - 0.6).abs() < 1e-15);
+        // A non-finite query is answered, not propagated.
+        assert!(blend_coordinate(f64::NAN, n1, n2).is_finite());
+    }
+
+    #[test]
+    fn phases_are_lifted_into_one_branch_before_they_are_blended() {
+        let tau = core::f64::consts::TAU;
+        assert!((lift_phase(0.1 + tau, 0.0) - 0.1).abs() < 1e-12);
+        assert!((lift_phase(0.1 - tau, 0.0) - 0.1).abs() < 1e-12);
+        assert!((lift_phase(0.1, 4.0) - (0.1 + tau)).abs() < 1e-12);
+        // Within a half turn nothing moves.
+        assert!((lift_phase(0.1, 3.0) - 0.1).abs() < 1e-12);
+        // Two corners on either side of the branch cut are the same direction.
+        let a = Index::new(-1.0, -1e-16);
+        let b = Index::new(-1.0, 1e-16);
+        assert!((a.arg() - b.arg()).abs() > 3.0, "the raw arguments do straddle the cut");
+        assert!(phase_error(a, b) < 1e-6, "but the lifted ones agree: {}", phase_error(a, b));
+    }
+
+    #[test]
+    fn the_error_measures_are_scaled_where_an_amplitude_stops_meaning_anything() {
+        let one = Index::new(1.0, 0.0);
+        // Below unity the amplitude error is the plain distance.
+        assert!((amplitude_error(Index::new(0.5, 0.0), one) - 0.5).abs() < 1e-15);
+        // Above it, the same difference is measured against the coefficient
+        // itself: a `t_p` of 126 that is off by 40 is not a table that is off by
+        // 40.
+        let huge = Index::new(126.0, 0.0);
+        assert!((amplitude_error(Index::new(86.0, 0.0), huge) - 40.0 / 126.0).abs() < 1e-15);
+        // The phase error is the lifted angular distance.
+        let quarter = Index::new(0.0, 1.0);
+        assert!((phase_error(one, quarter) - core::f64::consts::FRAC_PI_2).abs() < 1e-15);
+        assert_eq!(phase_error(Index::new(0.0, 0.0), one), 0.0);
+    }
+
+    #[test]
+    fn growth_inserts_only_the_midpoints_it_is_given() {
+        let cos = vec![0.0, 0.5, 1.0];
+        let wav = vec![500.0, 510.0, 520.0];
+        let failing = [Failing { error: 1.0, cos_mid: 0.25, wavelength_mid: f64::NAN }];
+        let (grown_cos, grown_wav) = grow(&cos, &wav, &failing);
+        assert_eq!(grown_cos, vec![0.0, 0.25, 0.5, 1.0]);
+        assert_eq!(grown_wav, wav, "no wavelength node was asked for");
+        // A midpoint that is already a node is not inserted twice.
+        let failing = [Failing { error: 1.0, cos_mid: 0.5, wavelength_mid: 505.0 }];
+        let (grown_cos, grown_wav) = grow(&cos, &wav, &failing);
+        assert_eq!(grown_cos, cos);
+        assert_eq!(grown_wav, vec![500.0, 505.0, 510.0, 520.0]);
     }
 
     #[test]

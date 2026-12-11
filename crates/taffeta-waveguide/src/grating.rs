@@ -316,6 +316,179 @@ impl GradedProfile for Table1D {
     }
 }
 
+/// A profile tabulated on a regular (x, y) grid, bilinearly interpolated,
+/// clamped outside the grid.
+///
+/// The samples are the corners of a rectangular grid: `x_mm` is strictly
+/// ascending along the first axis, `y_mm` along the second, and
+/// `efficiency[iy * x_mm.len() + ix]` is the value at `(x_mm[ix], y_mm[iy])`
+/// (row-major, y outer). Between four samples the value is the bilinear
+/// interpolant, which reproduces a plane exactly and is continuous across cell
+/// boundaries.
+///
+/// Outside the grid the value is **clamped** to the nearest edge sample, the
+/// same rule [`Table1D`] uses: a hit just past the last sample keeps the last
+/// efficiency instead of dropping to zero, so a footprint slightly larger than
+/// the tabulated area cannot silently switch the out-coupler off.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Table2D {
+    /// Sample positions along x in mm, strictly ascending.
+    pub x_mm: Vec<f64>,
+    /// Sample positions along y in mm, strictly ascending.
+    pub y_mm: Vec<f64>,
+    /// Profile values, row-major with `x_mm.len()` values per row.
+    pub efficiency: Vec<f64>,
+}
+
+impl Table2D {
+    /// A table from a rectangular grid of samples.
+    ///
+    /// # Errors
+    /// [`Error::ShapeMismatch`] if a grid axis is empty or `efficiency` is not
+    /// `x_mm.len() * y_mm.len()` long; [`Error::InvalidParameter`] if an axis
+    /// is not strictly ascending or a value is not finite.
+    pub fn new(x_mm: Vec<f64>, y_mm: Vec<f64>, efficiency: Vec<f64>) -> Result<Self> {
+        if x_mm.is_empty() || y_mm.is_empty() {
+            return Err(Error::ShapeMismatch("empty profile grid".into()));
+        }
+        let expected = x_mm.len() * y_mm.len();
+        if efficiency.len() != expected {
+            return Err(Error::ShapeMismatch(format!(
+                "{} values for a {} × {} grid ({expected} expected)",
+                efficiency.len(),
+                x_mm.len(),
+                y_mm.len()
+            )));
+        }
+        if !x_mm
+            .iter()
+            .chain(y_mm.iter())
+            .chain(efficiency.iter())
+            .all(|v| v.is_finite())
+        {
+            return Err(Error::InvalidParameter("profile samples must be finite".into()));
+        }
+        if x_mm.windows(2).any(|w| w[1] <= w[0]) || y_mm.windows(2).any(|w| w[1] <= w[0]) {
+            return Err(Error::InvalidParameter(
+                "profile positions must be strictly ascending".into(),
+            ));
+        }
+        Ok(Self { x_mm, y_mm, efficiency })
+    }
+
+    /// A profile that is `value` everywhere on a `nx × ny` grid spanning
+    /// `[x0, x1] × [y0, y1]`, with the same values: the 2-D counterpart of a
+    /// constant coupler.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if an axis is not finite or has no extent,
+    /// or `value` is not finite; [`Error::ShapeMismatch`] if a count is below
+    /// two.
+    pub fn uniform(x0: f64, x1: f64, y0: f64, y1: f64, nx: usize, ny: usize, value: f64) -> Result<Self> {
+        if nx < 2 || ny < 2 {
+            return Err(Error::ShapeMismatch("a grid needs at least two samples per axis".into()));
+        }
+        let xs = sample_line(x0, x1, nx, "x")?;
+        let ys = sample_line(y0, y1, ny, "y")?;
+        let efficiency = vec![value; nx * ny];
+        Self::new(xs, ys, efficiency)
+    }
+
+    /// The value at one grid node, or `None` if the indices are out of range.
+    #[must_use]
+    pub fn at_node(&self, ix: usize, iy: usize) -> Option<f64> {
+        if ix >= self.x_mm.len() || iy >= self.y_mm.len() {
+            return None;
+        }
+        self.efficiency.get(iy * self.x_mm.len() + ix).copied()
+    }
+
+    /// The bracketing indices and the fraction between them for one axis.
+    fn bracket(samples: &[f64], value: f64) -> (usize, usize, f64) {
+        let last = samples.len() - 1;
+        if value <= samples[0] {
+            return (0, 0, 0.0);
+        }
+        if value >= samples[last] {
+            return (last, last, 0.0);
+        }
+        // The first sample strictly beyond `value` brackets it from above.
+        let hi = samples.partition_point(|&s| s <= value);
+        let lo = hi - 1;
+        let (a, b) = (samples[lo], samples[hi]);
+        (lo, hi, (value - a) / (b - a))
+    }
+}
+
+impl GradedProfile for Table2D {
+    fn at(&self, x_mm: f64, y_mm: f64) -> f64 {
+        let (ix0, ix1, fx) = Self::bracket(&self.x_mm, x_mm);
+        let (iy0, iy1, fy) = Self::bracket(&self.y_mm, y_mm);
+        let stride = self.x_mm.len();
+        let v00 = self.efficiency[iy0 * stride + ix0];
+        let v10 = self.efficiency[iy0 * stride + ix1];
+        let v01 = self.efficiency[iy1 * stride + ix0];
+        let v11 = self.efficiency[iy1 * stride + ix1];
+        let low = v00 + (v10 - v00) * fx;
+        let high = v01 + (v11 - v01) * fx;
+        low + (high - low) * fy
+    }
+}
+
+/// A regular sample line from `from` to `to` in `count` steps.
+fn sample_line(from: f64, to: f64, count: usize, what: &str) -> Result<Vec<f64>> {
+    if !(from.is_finite() && to.is_finite()) {
+        return Err(Error::InvalidParameter(format!("profile {what} range must be finite")));
+    }
+    if (to - from).abs() < f64::EPSILON {
+        return Err(Error::InvalidParameter(format!("profile {what} range has no extent")));
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let last = (count - 1) as f64;
+    Ok((0..count)
+        .map(|i| {
+            #[allow(clippy::cast_precision_loss)]
+            let t = i as f64 / last;
+            from + (to - from) * t
+        })
+        .collect())
+}
+
+/// A separable profile: an x profile times a y profile.
+///
+/// `at(x, y)` is `x_profile.at(x, y) * y_profile.at(y, x)`: each factor is
+/// queried so that its *first* argument is the coordinate it varies along, so a
+/// 1-D factor ([`LinearRamp`], [`Table1D`], which read the first argument and
+/// ignore the second) works on either axis. This is the cheap 2-D profile when
+/// the measured or optimised out-coupler factorises, and it needs no table: a
+/// linear ramp along the propagation direction already is one.
+///
+/// # Errors
+/// None: the product of two profiles is a profile. A factor outside `[0, 1]`
+/// makes the product leave the range too; [`GradedEfficiency`] clamps the
+/// result it uses.
+#[derive(Debug, Clone)]
+pub struct SeparableProfile {
+    /// Profile along x, queried as `at(x, y)`.
+    pub x: Arc<dyn GradedProfile>,
+    /// Profile along y, queried as `at(y, x)`.
+    pub y: Arc<dyn GradedProfile>,
+}
+
+impl SeparableProfile {
+    /// The product of an x profile and a y profile.
+    #[must_use]
+    pub fn new(x: Arc<dyn GradedProfile>, y: Arc<dyn GradedProfile>) -> Self {
+        Self { x, y }
+    }
+}
+
+impl GradedProfile for SeparableProfile {
+    fn at(&self, x_mm: f64, y_mm: f64) -> f64 {
+        self.x.at(x_mm, y_mm) * self.y.at(y_mm, x_mm)
+    }
+}
+
 /// How a [`GradedEfficiency`] combines the profile with the base model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GradeMode {
@@ -484,6 +657,124 @@ mod tests {
         assert!((table.at(7.0, 0.0) - 0.2).abs() < 1e-15);
         assert!(Table1D::new(vec![1.0, 0.0], vec![0.0, 1.0]).is_err());
         assert!(Table1D::new(vec![0.0], vec![0.0, 1.0]).is_err());
+        Ok(())
+    }
+
+    /// A 3 × 2 grid whose values are a plane, `0.1 + 0.2·x + 0.4·y`, so every
+    /// bilinear interpolant is exact and the test knows the answer everywhere.
+    fn plane_table() -> Result<Table2D> {
+        let xs = vec![0.0, 1.0, 2.0];
+        let ys = vec![0.0, 2.0];
+        let mut values = Vec::new();
+        for y in &ys {
+            for x in &xs {
+                values.push(0.1 + 0.2 * x + 0.4 * y);
+            }
+        }
+        Table2D::new(xs, ys, values)
+    }
+
+    #[test]
+    fn table_2d_is_exact_at_its_nodes() -> Result<()> {
+        let table = plane_table()?;
+        for (iy, y) in [0.0, 2.0].iter().enumerate() {
+            for (ix, x) in [0.0, 1.0, 2.0].iter().enumerate() {
+                let node = table.at_node(ix, iy).ok_or(Error::InvalidParameter("node".into()))?;
+                assert!((table.at(*x, *y) - node).abs() < 1e-15, "node ({ix}, {iy})");
+                assert!((node - (0.1 + 0.2 * x + 0.4 * y)).abs() < 1e-15);
+            }
+        }
+        assert!(table.at_node(3, 0).is_none());
+        assert!(table.at_node(0, 2).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn table_2d_interpolates_bilinearly_between_nodes() -> Result<()> {
+        let table = plane_table()?;
+        // Halfway in x between 0 and 1, at the y = 0 edge: 0.1 + 0.1.
+        assert!((table.at(0.5, 0.0) - 0.2).abs() < 1e-15);
+        // A quarter of the way across the cell in x, a quarter in y:
+        // 0.1 + 0.05 + 0.2.
+        assert!((table.at(0.25, 0.5) - 0.35).abs() < 1e-15);
+        // And the centre of a cell is the mean of its four corners.
+        let corners = [
+            table.at(0.0, 0.0),
+            table.at(1.0, 0.0),
+            table.at(0.0, 2.0),
+            table.at(1.0, 2.0),
+        ];
+        assert!((table.at(0.5, 1.0) - corners.iter().sum::<f64>() / 4.0).abs() < 1e-15);
+        Ok(())
+    }
+
+    #[test]
+    fn table_2d_clamps_outside_the_grid() -> Result<()> {
+        let table = plane_table()?;
+        // X below the first sample keeps the x = 0 value, y is still free.
+        assert!((table.at(-4.0, 1.0) - 0.5).abs() < 1e-15);
+        // Beyond both, the far corner.
+        assert!((table.at(9.0, 9.0) - 1.3).abs() < 1e-15);
+        assert!((table.at(-1.0, -1.0) - 0.1).abs() < 1e-15);
+        Ok(())
+    }
+
+    #[test]
+    fn table_2d_rejects_malformed_grids() {
+        assert!(Table2D::new(vec![0.0, 1.0], vec![0.0], vec![0.0, 1.0]).is_ok());
+        // The value count must be x × y.
+        assert!(Table2D::new(vec![0.0, 1.0], vec![0.0, 1.0], vec![0.0, 1.0]).is_err());
+        // Empty axes.
+        assert!(Table2D::new(Vec::new(), vec![0.0], Vec::new()).is_err());
+        assert!(Table2D::new(vec![0.0], Vec::new(), Vec::new()).is_err());
+        // Not strictly ascending, and not finite.
+        assert!(Table2D::new(vec![1.0, 0.0], vec![0.0], vec![0.0, 1.0]).is_err());
+        assert!(Table2D::new(vec![0.0, 1.0], vec![0.0, 0.0], vec![0.1; 4]).is_err());
+        assert!(Table2D::new(vec![0.0, f64::NAN], vec![0.0], vec![0.1; 2]).is_err());
+        assert!(Table2D::uniform(0.0, 1.0, 0.0, 1.0, 1, 4, 0.5).is_err());
+        assert!(Table2D::uniform(0.0, 0.0, 0.0, 1.0, 2, 2, 0.5).is_err());
+    }
+
+    #[test]
+    fn table_2d_uniform_is_flat() -> Result<()> {
+        let table = Table2D::uniform(-2.0, 3.0, -1.0, 1.0, 6, 4, 0.35)?;
+        assert_eq!(table.efficiency.len(), 24);
+        assert!((table.at(0.0, 0.0) - 0.35).abs() < 1e-15);
+        assert!((table.at(-2.0, -1.0) - 0.35).abs() < 1e-15);
+        assert!((table.at(3.0, 1.0) - 0.35).abs() < 1e-15);
+        Ok(())
+    }
+
+    #[test]
+    fn a_separable_profile_is_the_product_of_its_factors() -> Result<()> {
+        let ramp = Arc::new(LinearRamp::new((0.0, 0.2), (10.0, 1.0))?);
+        let table = Arc::new(Table1D::new(vec![-2.0, 2.0], vec![0.5, 1.0])?);
+        let profile = SeparableProfile::new(ramp, table);
+        // The 1-D factors read their first argument, so the ramp follows x and
+        // the table follows y.
+        assert!((profile.at(5.0, 0.0) - 0.6 * 0.75).abs() < 1e-15);
+        assert!((profile.at(0.0, 2.0) - 0.2 * 1.0).abs() < 1e-15);
+        assert!((profile.at(10.0, -2.0) - 1.0 * 0.5).abs() < 1e-15);
+        // A factor that is constant along y leaves only the x ramp.
+        let flat = SeparableProfile::new(
+            Arc::new(LinearRamp::new((0.0, 0.2), (10.0, 1.0))?),
+            Arc::new(UniformProfile(1.0)),
+        );
+        assert!((flat.at(5.0, -7.0) - 0.6).abs() < 1e-15);
+        Ok(())
+    }
+
+    #[test]
+    fn a_2d_table_reaches_a_graded_efficiency() -> Result<()> {
+        // The profile is read at the hit point in the face's frame, and the 2-D
+        // table varies along both axes, so the same order gets two different
+        // efficiencies at two different hits.
+        let table = Table2D::new(vec![0.0, 10.0], vec![0.0, 10.0], vec![0.1, 0.3, 0.5, 0.9])?;
+        let graded = GradedEfficiency::replacing(Arc::new(table), -1);
+        assert!((graded_value(&graded, 0.0, -1) - 0.1).abs() < 1e-15);
+        assert!((graded_value(&graded, 10.0, -1) - 0.3).abs() < 1e-15);
+        // Halfway along x at y = 0: the bilinear mix of 0.1 and 0.3.
+        assert!((graded_value(&graded, 5.0, -1) - 0.2).abs() < 1e-15);
         Ok(())
     }
 

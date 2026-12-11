@@ -42,7 +42,7 @@ fn mirror_system(radius_mm: f64, conic: f64, semi_diameter_mm: f64, distance_mm:
 
 #[test]
 fn the_per_surface_optical_paths_add_up_to_the_total() {
-    let catalogue = common::simple_catalogue();
+    let catalogue = common::dispersive_catalogue();
     let system = SystemBuilder::new()
         .row(Row::new(51.68, 4.0).glass("N-BK7").semi_diameter(12.5))
         .row(Row::new(-51.68, 95.0).semi_diameter(12.5))

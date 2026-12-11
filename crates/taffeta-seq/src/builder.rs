@@ -67,8 +67,17 @@ pub struct Row {
     pub medium: MediumSpec,
     /// Clear semi-diameter in mm; `None` leaves the surface unbounded.
     pub semi_diameter_mm: Option<f64>,
+    /// Whether the clear semi-diameter is solved from the ray footprint
+    /// ([`Row::solve_semi_diameter`]) instead of being pinned here.
+    pub semi_diameter_solved: bool,
     /// Conic constant of the base surface.
     pub conic_constant: f64,
+    /// Even polynomial terms added to the base conic, in `1/mm^(2i−1)`.
+    ///
+    /// The first entry is the coefficient of r², the second of r⁴, and so on —
+    /// the ordering of [`taffeta_core::geometry::Asphere::even_coefficients`].
+    /// Empty is a plain [`Conic`].
+    pub even_asphere: Vec<f64>,
     /// Whether the surface is a mirror (the axis folds after it).
     pub mirror: bool,
     /// Tilt about x, y and z in degrees, applied as a coordinate break at the
@@ -88,11 +97,24 @@ impl Row {
             thickness_mm,
             medium: MediumSpec::Air,
             semi_diameter_mm: None,
+            semi_diameter_solved: false,
             conic_constant: 0.0,
+            even_asphere: Vec::new(),
             mirror: false,
             tilt_deg: Vec3::zeros(),
             decenter_mm: Vec3::zeros(),
         }
+    }
+
+    /// Sets the distance along the axis to the next surface, in mm.
+    ///
+    /// The builder's row order carries the gap, so a row a caller creates in
+    /// advance — a fold mirror, say — needs this to say how far the folded leg
+    /// runs before the next surface.
+    #[must_use]
+    pub fn thickness(mut self, thickness_mm: f64) -> Self {
+        self.thickness_mm = thickness_mm;
+        self
     }
 
     /// Sets the medium after the surface to a catalogue glass.
@@ -116,11 +138,43 @@ impl Row {
         self
     }
 
+    /// Leaves the clear semi-diameter to
+    /// [`SequentialSystem::solve_semi_diameters`](crate::SequentialSystem::solve_semi_diameters).
+    ///
+    /// Any semi-diameter [`Row::semi_diameter`] also sets is built into the row
+    /// but marked solved, so the solve replaces it; without one the surface
+    /// starts unbounded.
+    #[must_use]
+    pub fn solve_semi_diameter(mut self) -> Self {
+        self.semi_diameter_solved = true;
+        self
+    }
+
     /// Sets the conic constant.
     #[must_use]
     pub fn conic(mut self, conic_constant: f64) -> Self {
         self.conic_constant = conic_constant;
         self
+    }
+
+    /// Adds even polynomial terms to the base conic, making the row an even
+    /// asphere.
+    ///
+    /// The coefficients are those of r², r⁴, r⁶, … in `1/mm^(2i−1)`, the
+    /// ordering of [`taffeta_core::geometry::Asphere::even_coefficients`]: a
+    /// surface whose lowest term is r⁴ starts with a zero. Without a call, or
+    /// with an empty list, the row is the plain [`Conic`] of its radius and
+    /// [`Row::conic`] constant.
+    #[must_use]
+    pub fn even_asphere(mut self, coefficients: impl Into<Vec<f64>>) -> Self {
+        self.even_asphere = coefficients.into();
+        self
+    }
+
+    /// Whether the row carries even asphere terms.
+    #[must_use]
+    pub fn is_asphere(&self) -> bool {
+        !self.even_asphere.is_empty()
     }
 
     /// Makes the row a mirror.
@@ -242,9 +296,21 @@ impl SystemBuilder {
             {
                 return Err(SeqError::surface(index, "semi-diameter must be positive and finite"));
             }
-            let geometry: Arc<dyn taffeta_core::Geometry> = if row.radius_mm == 0.0
-                || row.radius_mm.is_infinite()
-            {
+            let geometry: Arc<dyn taffeta_core::Geometry> = if row.is_asphere() {
+                // A flat asphere base is legitimate (a polynomial phase plate),
+                // and `Asphere::from_radius` refuses a zero radius, so the
+                // curvature is taken from the radius here.
+                let curvature = if row.radius_mm == 0.0 || row.radius_mm.is_infinite() {
+                    0.0
+                } else {
+                    1.0 / row.radius_mm
+                };
+                Arc::new(taffeta_core::geometry::Asphere::from_curvature(
+                    curvature,
+                    row.conic_constant,
+                    row.even_asphere.clone(),
+                )?)
+            } else if row.radius_mm == 0.0 || row.radius_mm.is_infinite() {
                 Arc::new(Conic::plane())
             } else {
                 Arc::new(Conic::from_radius(row.radius_mm, row.conic_constant)?)
@@ -267,6 +333,9 @@ impl SystemBuilder {
                 current = medium;
                 entry
             };
+            if row.semi_diameter_solved {
+                entry = entry.with_solved_semi_diameter();
+            }
             if row.has_break() {
                 entry = entry.with_break(CoordinateBreak::new(row.decenter_mm, row.tilt_deg));
             }
@@ -305,5 +374,45 @@ fn resolve_medium(spec: &MediumSpec, catalogue: &MaterialLibrary) -> Result<Arc<
             name: name.clone(),
             suggestion: catalogue.closest_name(name).map(str::to_string),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taffeta_core::material::Constant;
+
+    fn air_catalogue() -> MaterialLibrary {
+        let mut catalogue = MaterialLibrary::new();
+        catalogue.insert(Arc::new(Constant::real("air", 1.0)));
+        catalogue
+    }
+
+    #[test]
+    fn a_row_without_terms_is_the_plain_conic() -> Result<()> {
+        let system = SystemBuilder::new()
+            .row(Row::new(100.0, 10.0).conic(-1.0))
+            .build(&air_catalogue())?;
+        let resolved = system.resolve()?;
+        let sag = resolved.surfaces()[0].surface.geometry.sag(10.0, 0.0);
+        // The parabola z = c·r² / 2 with c = 0.01 at r = 10 mm, the same value
+        // `taffeta_core`'s own parabola test gives.
+        assert!(sag.is_some_and(|s| (s - 0.5).abs() < 1e-12), "{sag:?}");
+        assert!(!Row::new(1.0, 1.0).is_asphere());
+        Ok(())
+    }
+
+    #[test]
+    fn an_asphere_row_adds_its_polynomial_terms() -> Result<()> {
+        let row = Row::new(0.0, 10.0).even_asphere([0.0, 1e-4]);
+        assert!(row.is_asphere());
+        let system = SystemBuilder::new().row(row).build(&air_catalogue())?;
+        let resolved = system.resolve()?;
+        let geometry = &resolved.surfaces()[0].surface.geometry;
+        assert!(geometry.is_rotationally_symmetric());
+        // A flat base and a single r⁴ term: z = 1e-4 · r⁴.
+        let sag = geometry.sag(2.0, 0.0).ok_or(SeqError::Analysis("no sag".into()))?;
+        assert!((sag - 1e-4 * 16.0).abs() < 1e-15, "{sag}");
+        Ok(())
     }
 }

@@ -678,8 +678,11 @@ version = "0.1.0"
 dependencies = [
  "taffeta-coatings",
  "taffeta-core",
+ "taffeta-io",
+ "taffeta-materials",
  "taffeta-seq",
  "taffeta-waveguide",
+ "thiserror",
 ]
 
 [[package]]

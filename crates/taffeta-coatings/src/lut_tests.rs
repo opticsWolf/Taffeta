@@ -7,7 +7,7 @@ use super::*;
 use std::sync::Arc;
 use std::time::Instant;
 
-use taffeta_core::coating::{Coating, FresnelCoating};
+use taffeta_core::coating::{Coating, FresnelCoating, IdealCoating};
 use taffeta_core::fresnel::{self, Index};
 use taffeta_core::material::Constant;
 use taffeta_core::polarization::JonesVector;
@@ -157,9 +157,22 @@ type TestResult2 = core::result::Result<CoatingLut, crate::CoatingError>;
 /// included).
 const FIRST_COS: f64 = 1e-3;
 
-/// Max and RMS amplitude error of `lut` against the exact solve over `count`
-/// random points inside its grid, both sides, plus the worst power error.
-/// Returns `(max, rms, max_power)`.
+/// How far a table's answers are from the exact solve over `count` random
+/// points inside its grid, on both sides.
+#[derive(Debug, Clone, Copy, Default)]
+struct Swept {
+    /// The largest `||a| − |a|̂|| / max(|a|̂, 1)` — the builder's own amplitude
+    /// error, so it can be compared with [`CoatingLut::max_error`].
+    modulus: f64,
+    /// The largest complex distance `|a − â|`, i.e. modulus *and* phase.
+    complex: f64,
+    /// The RMS of the complex distance.
+    rms: f64,
+    /// The largest `|ΔR|` or `|ΔT|`.
+    power: f64,
+}
+
+/// Random-point sweep of the same comparison the builder makes.
 fn amplitude_errors(
     lut: &CoatingLut,
     exact: &NavetteCoating,
@@ -167,12 +180,12 @@ fn amplitude_errors(
     media: (Index, Index),
     count: usize,
     seed: u64,
-) -> (f64, f64, f64) {
+) -> Swept {
     let (cos_lo, cos_hi) = lut.cos_range();
     let (wav_lo, wav_hi) = lut.wavelength_range_nm();
     let mut rng = Rng::new(seed);
-    let (mut worst, mut sum_sq, mut samples) = (0.0_f64, 0.0_f64, 0.0_f64);
-    let mut worst_power = 0.0_f64;
+    let (mut modulus, mut complex, mut sum_sq, mut samples) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    let mut power = 0.0_f64;
     for _ in 0..count {
         let cos_i = rng.uniform(cos_lo.max(FIRST_COS), cos_hi);
         let wavelength = rng.uniform(wav_lo, wav_hi);
@@ -184,18 +197,19 @@ fn amplitude_errors(
             let want = exact.amplitudes(cos_i, wavelength, n1, n2, front);
             for (got, want) in [(table.0, want.0), (table.1, want.1), (table.2, want.2), (table.3, want.3)] {
                 let delta = (got - want).norm();
-                worst = worst.max(delta);
+                complex = complex.max(delta);
+                modulus = modulus.max((got.norm() - want.norm()).abs() / want.norm().max(1.0));
                 sum_sq += delta * delta;
                 samples += 1.0;
             }
             let got = lut.response(cos_i, wavelength, n1, n2, front);
             let want = exact.response(cos_i, wavelength, n1, n2, front);
             for (got, want) in [(got.rs, want.rs), (got.rp, want.rp), (got.ts, want.ts), (got.tp, want.tp)] {
-                worst_power = worst_power.max((got - want).abs());
+                power = power.max((got - want).abs());
             }
         }
     }
-    (worst, (sum_sq / samples).sqrt(), worst_power)
+    Swept { modulus, complex, rms: (sum_sq / samples).sqrt(), power }
 }
 
 #[test]
@@ -242,11 +256,14 @@ fn grazing_is_a_node_of_every_stack_and_the_powers_are_total() -> TestResult {
             assert!(power.ts < 1e-10 && power.tp < 1e-10, "{}: {power:?}", case.name);
         }
         println!(
-            "{}: {}x{} nodes, measured error {:.2e} over grazing..normal",
+            "{}: {}x{} nodes, measured amplitude {:.2e}, phase {:.2e} rad, power {:.2e} over grazing..normal              ({} evanescent transmission channels skipped)",
             case.name,
             lut.nodes().0,
             lut.nodes().1,
-            lut.max_error()
+            lut.max_error(),
+            lut.max_phase_error(),
+            lut.max_power_error(),
+            lut.evanescent_transmissions_skipped()
         );
     }
     Ok(())
@@ -272,20 +289,29 @@ fn lut_matches_exact_navette_over_random_points() -> TestResult {
             .target_error(1e-4)
             .build()?;
         let exact = NavetteCoating::new(case.stack.clone(), case.registry.clone());
-        let (worst, rms, worst_power) = amplitude_errors(&lut, &exact, case, media, 1000, 0x5EED_0000 + k as u64);
+        let swept = amplitude_errors(&lut, &exact, case, media, 1000, 0x5EED_0000 + k as u64);
         println!(
-            "{}: {}x{} nodes, {} refinements, target_met {}, measured error {:.2e}; \
-             1000 random points: max {worst:.2e}, rms {rms:.2e}, powers {worst_power:.2e}",
+            "{}: {}x{} nodes, {} refinements, target_met {}, measured {:.2e} ({:.2e} rad); \
+             1000 random points: modulus {:.2e}, complex {:.2e}, rms {:.2e}, powers {:.2e}",
             case.name,
             lut.nodes().0,
             lut.nodes().1,
             lut.refinements(),
             lut.target_met(),
             lut.max_error(),
+            lut.max_phase_error(),
+            swept.modulus,
+            swept.complex,
+            swept.rms,
+            swept.power,
         );
         assert!(lut.target_met(), "{}: the target was not reached ({:.2e})", case.name, lut.max_error());
-        assert!(worst <= 1e-4, "{}: max amplitude error {worst:.2e}", case.name);
-        assert!(worst_power <= 2e-3, "{}: max power error {worst_power:.2e}", case.name);
+        // The gate is the modulus error, and an independent sweep confirms it.
+        assert!(swept.modulus <= 1e-4, "{}: max modulus error {:.2e}", case.name, swept.modulus);
+        // The complex distance also carries the phase, which had no gate here:
+        // it stays within a small multiple of the amplitude gate.
+        assert!(swept.complex <= 3e-4, "{}: max complex amplitude error {:.2e}", case.name, swept.complex);
+        assert!(swept.power <= 2e-3, "{}: max power error {:.2e}", case.name, swept.power);
     }
     Ok(())
 }
@@ -332,21 +358,21 @@ fn the_critical_angle_is_a_node_and_the_tir_region_is_power_exact() -> TestResul
         let absorptance = 1.0 - 0.5 * (power.rs + power.rp) - 0.5 * (power.ts + power.tp);
         assert!(absorptance >= -1e-12, "{absorptance:e}");
     }
-    // The amplitudes still track the solver to the accuracy of the graded
-    // grid: 1e-3 rad of phase on a 1e-2-wide table is what a bilinear table
-    // buys near a √ kink, and the power does not depend on it.
+    // Either side of the node the amplitudes track the solver closely: with the
+    // blend in the signed exit cosine, a tenth of a milliradian of phase per
+    // `8e-4` of cos θ is what is left of the `√` kink, not the `1.4e-2` a cos θ
+    // blend left.
     for delta in [1e-3, 1e-2, -1e-3, -1e-2, -5e-2] {
         let cos_i = expected + delta;
         let table = lut.lookup_amplitudes(cos_i, 510.0, n1, n2, false).unwrap_or_else(|| panic!("inside the grid"));
         let want = exact.amplitudes(cos_i, 510.0, n1, n2, false);
         for (got, want) in [(table.0, want.0), (table.1, want.1), (table.2, want.2), (table.3, want.3)] {
-            assert!((got - want).norm() < 1e-2, "at cos = {cos_i}: {got:?} vs {want:?}");
+            assert!((got - want).norm() < 1e-3, "at cos = {cos_i}: {got:?} vs {want:?}");
         }
     }
-    // The two cells that touch the node are measured like every other cell:
-    // the `√` phase inside them is large and stays large until a phase-aware
-    // axis lands, so they are reported rather than hidden. Their error is part
-    // of the table's own measure.
+    // The two cells that touch the node are measured like every other cell, and
+    // their error is part of the table's own measure — it is simply no longer
+    // the largest of the table.
     let nodes = lut.cos_nodes();
     let at = nodes.iter().position(|c| *c == expected).unwrap_or_else(|| panic!("the critical cosine is a node"));
     for (label, cell) in [("below", at - 1), ("above", at)] {
@@ -365,6 +391,9 @@ fn the_critical_angle_is_a_node_and_the_tir_region_is_power_exact() -> TestResul
         }
         println!("cell {label} the critical angle [{lo:.12}, {hi:.12}] (width {:.1e}): error {worst:.2e}", hi - lo);
         assert!(worst.is_finite(), "{label}: {worst}");
+        // Against `1.4e-2` and `8.0e-3` for the same two cells with a cos θ
+        // blend.
+        assert!(worst < 1e-3, "{label}: the cell next to the critical angle is {worst:e}");
         assert!(
             lut.max_error() + 1e-12 >= worst,
             "{label}: the reported {} must cover the measured {worst:e}",
@@ -375,15 +404,15 @@ fn the_critical_angle_is_a_node_and_the_tir_region_is_power_exact() -> TestResul
 }
 
 #[test]
-fn the_reported_error_covers_every_cell_including_the_kink() {
-    // The builder's number is the maximum over the midpoints of all cells, on
-    // both sides. Sweeping the same midpoints through the public doors must
-    // reproduce it: a skipped cell — the cells at a critical angle were once
-    // excluded — would show up here as a reported error smaller than the
-    // measured one.
+fn the_reported_errors_cover_every_cell_midpoint() {
+    // The builder's numbers are the maxima over the midpoints of all cells, on
+    // both sides, in the units of the gates: the modulus error of each channel
+    // and the phase error of the two reflection channels. Sweeping the same
+    // midpoints through the public doors must reproduce them — a skipped cell
+    // would show up here as a reported number smaller than the measured one.
     let case = &test_stacks()[0];
-    // No square-root grading, so the two cells that touch the critical node are
-    // ordinary width and their error is by far the largest of the table: if the
+    // No square-root grading, so the cells that touch the critical node are of
+    // ordinary width and their error is the largest of the table: if the
     // measurement skipped them, `max_error` would collapse.
     let (front, back) = (constant(case.n_front), constant(case.n_back));
     let lut = CoatingLut::builder(case.stack.clone(), case.registry.clone(), &front, &back)
@@ -396,36 +425,62 @@ fn the_reported_error_covers_every_cell_including_the_kink() {
     let nodes = lut.cos_nodes().to_vec();
     let wavelengths = lut.wavelength_nodes_nm().to_vec();
     let mut worst = 0.0_f64;
+    let mut worst_phase = 0.0_f64;
     let mut worst_cell = (0.0, 0.0);
+    let mut skipped = 0u64;
     for side in [true, false] {
         let (n1, n2) = if side { (case.n_front, case.n_back) } else { (case.n_back, case.n_front) };
         for i in 0..nodes.len() - 1 {
             for j in 0..wavelengths.len() - 1 {
                 let (cos_i, wavelength) = (0.5 * (nodes[i] + nodes[i + 1]), 0.5 * (wavelengths[j] + wavelengths[j + 1]));
+                // The exit wave, and with it whether a transmission channel is
+                // measured at all: the builder skips it above an evanescent exit.
+                let sin_t = n1.re * (1.0 - cos_i * cos_i).max(0.0).sqrt() / n2.re;
+                let evanescent = n1.im == 0.0 && n2.im == 0.0 && 1.0 - sin_t * sin_t < 0.0;
                 let table = lut
                     .lookup_amplitudes(cos_i, wavelength, n1, n2, side)
                     .unwrap_or_else(|| panic!("every midpoint is inside the grid"));
                 let want = exact.amplitudes(cos_i, wavelength, n1, n2, side);
-                for (got, want) in [(table.0, want.0), (table.1, want.1), (table.2, want.2), (table.3, want.3)] {
-                    let error = (got - want).norm();
-                    if error > worst {
-                        worst = error;
+                for (channel, (got, want)) in [(table.0, want.0), (table.1, want.1), (table.2, want.2), (table.3, want.3)]
+                    .iter()
+                    .enumerate()
+                {
+                    if channel >= 2 && evanescent {
+                        skipped += 1;
+                        continue;
+                    }
+                    let amplitude = (got.norm() - want.norm()).abs() / want.norm().max(1.0);
+                    if amplitude > worst {
+                        worst = amplitude;
                         worst_cell = (cos_i, wavelength);
+                    }
+                    if channel < 2 && want.norm() >= 1e-3 {
+                        worst_phase = worst_phase.max((got.arg() - want.arg()).abs().min(std::f64::consts::TAU - (got.arg() - want.arg()).abs()));
                     }
                 }
             }
         }
     }
     println!(
-        "swept every cell midpoint: worst {worst:.3e} at {worst_cell:?}; the builder reports {:.3e}",
-        lut.max_error()
+        "swept every cell midpoint: amplitude {worst:.3e} at {worst_cell:?}, phase {worst_phase:.3e} rad; \
+         the builder reports {:.3e} and {:.3e} rad, skipping {skipped} evanescent transmissions of {}",
+        lut.max_error(),
+        lut.max_phase_error(),
+        lut.evanescent_transmissions_skipped()
     );
-    assert!(worst > 1e-2, "the kink cell must dominate this coarse table: {worst:e}");
+    assert!(worst > 1e-3, "the critical cell must dominate this coarse table: {worst:e}");
     assert!(
         (lut.max_error() - worst).abs() <= 1e-9 * worst.max(1.0),
         "reported {:.6e} vs swept {worst:.6e}: a cell is not being measured",
         lut.max_error()
     );
+    assert!(
+        (lut.max_phase_error() - worst_phase).abs() <= 1e-9 * worst_phase.max(1.0),
+        "reported phase {:.6e} vs swept {worst_phase:.6e}: a cell is not being measured",
+        lut.max_phase_error()
+    );
+    assert_eq!(skipped, lut.evanescent_transmissions_skipped(), "the skipped channels are counted");
+    assert!(skipped > 0, "this stack has a total-reflection side");
 }
 
 #[test]
@@ -443,6 +498,23 @@ fn lookups_at_grazing_and_at_the_critical_angle_are_the_solve() -> TestResult {
         ("grazing from the back (glass to air)", 0.0, case.n_back, case.n_front, false),
         ("the critical angle from the back", critical, case.n_back, case.n_front, false),
     ];
+    // Just either side of the critical angle, and just either side of grazing,
+    // are ordinary queries: finite in every channel and every power, whichever
+    // segment they land in and whichever way the blend is computed there.
+    for offset in [-1e-9, -1e-6, 1e-9, 1e-6, 1e-3] {
+        let cos_i = critical + offset;
+        let (table, power) = (
+            lut.lookup_amplitudes(cos_i, 510.0, case.n_back, case.n_front, false)
+                .unwrap_or_else(|| panic!("inside the grid")),
+            lut.lookup(cos_i, 510.0, case.n_back, case.n_front, false).unwrap_or_else(|| panic!("inside the grid")),
+        );
+        for (channel, value) in [table.0, table.1, table.2, table.3].iter().enumerate() {
+            assert!(value.re.is_finite() && value.im.is_finite(), "critical {offset:e}, channel {channel}: {value:?}");
+        }
+        for value in [power.rs, power.rp, power.ts, power.tp] {
+            assert!(value.is_finite() && (0.0..=1.0).contains(&value), "critical {offset:e}: {power:?}");
+        }
+    }
     for (label, cos_i, n1, n2, front) in queries {
         let table = lut
             .lookup_amplitudes(cos_i, 510.0, n1, n2, front)
@@ -1102,5 +1174,278 @@ fn the_two_conventions_produce_the_same_outgoing_field() -> TestResult {
     }
     println!("Born & Wolf and navette constructions agree to {worst:.2e} on the outgoing field");
     assert!(worst < 1e-12);
+    Ok(())
+}
+
+/// The smaller of `|a − b|` and `2π − |a − b|`, i.e. a phase difference in `[0, π]`.
+fn wrapped(delta: f64) -> f64 {
+    let turn = std::f64::consts::TAU;
+    let scaled = delta.abs() % turn;
+    scaled.min(turn - scaled)
+}
+
+#[test]
+fn the_cells_next_to_the_critical_angle_are_accurate_in_amplitude_and_phase() -> TestResult {
+    // The whole point of the phase-aware axis. With a cos θ blend these two
+    // cells carried `1.4e-2` of amplitude error and `1.4e-2` rad of phase error
+    // (the `√|cos θ − cos_c|` kink of the exit wave); blending in the signed
+    // exit cosine and, in the total-reflection segment, in `(ln|r|, arg r)`
+    // brings the same two cells — same stack, same grid — to the numbers below.
+    let case = &test_stacks()[0];
+    let lut = build(case, 32, 500.0, 520.0, 2.0, None)?;
+    let exact = NavetteCoating::new(case.stack.clone(), case.registry.clone());
+    let (n1, n2) = (case.n_back, case.n_front);
+    let critical = (1.0 - (1.0_f64 / 1.52).powi(2)).sqrt();
+    let nodes = lut.cos_nodes().to_vec();
+    let at = nodes
+        .iter()
+        .position(|c| *c == critical)
+        .unwrap_or_else(|| panic!("the critical cosine is a node"));
+    for (label, cell) in [("below", at - 1), ("above", at)] {
+        let (lo, hi) = (nodes[cell], nodes[cell + 1]);
+        let (mut amplitude, mut phase) = (0.0_f64, 0.0_f64);
+        for k in 0..10 {
+            let wavelength = 501.0 + 2.0 * k as f64;
+            // The cell midpoint: exactly the point the builder measures.
+            let cos_i = 0.5 * (lo + hi);
+            let table = lut
+                .lookup_amplitudes(cos_i, wavelength, n1, n2, false)
+                .unwrap_or_else(|| panic!("inside the grid"));
+            let want = exact.amplitudes(cos_i, wavelength, n1, n2, false);
+            for (got, want) in [(table.0, want.0), (table.1, want.1)] {
+                amplitude = amplitude.max((got.norm() - want.norm()).abs() / want.norm().max(1.0));
+                phase = phase.max(wrapped(got.arg() - want.arg()));
+            }
+        }
+        println!("cell {label} the critical angle (width {:.1e}): amplitude {amplitude:.2e}, phase {phase:.2e} rad", hi - lo);
+        // A gate of `5e-4` in both: an order of magnitude tighter than the
+        // `1.4e-2` a cos θ blend leaves, and what the graded nodes plus the
+        // phase-aware coordinate buy on a 32-interval table.
+        assert!(amplitude < 5e-4, "{label}: amplitude error {amplitude:.2e}");
+        assert!(phase < 5e-4, "{label}: phase error {phase:.2e} rad");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_phase_target_is_a_gate_of_its_own() -> TestResult {
+    // The amplitude gate does not imply the phase gate: a table can hold `|r|`
+    // to `1e-4` and still be a hundredth of a radian out in its phase. Both
+    // gates drive the same per-cell refinement, and `target_met` covers both.
+    let case = &test_stacks()[0];
+    let (front, back) = (constant(case.n_front), constant(case.n_back));
+    let lut = CoatingLut::builder(case.stack.clone(), case.registry.clone(), &front, &back)
+        // From 0.2 in cos θ: the grazing cell is a regime of its own, and this
+        // test is about the phase gate, not about it.
+        .angles_cos(uniform_cos(0.2, 1.0, 8))
+        .wavelength_range_nm(500.0, 520.0, 5.0)
+        .target_error(1e-4)
+        .target_phase_error(1e-3)
+        .build()?;
+    println!(
+        "{}x{} nodes, {} refinements: amplitude {:.2e}, phase {:.2e} rad (targets {:?} / {:?})",
+        lut.nodes().0,
+        lut.nodes().1,
+        lut.refinements(),
+        lut.max_error(),
+        lut.max_phase_error(),
+        lut.target_error(),
+        lut.target_phase_error()
+    );
+    assert!(lut.target_met(), "both gates must be met: {:.2e} and {:.2e}", lut.max_error(), lut.max_phase_error());
+    assert!(lut.max_error() <= 1e-4);
+    assert!(lut.max_phase_error() <= 1e-3);
+    assert!(lut.max_phase_error() > 0.0, "the gate is measured, not assumed");
+    assert!(lut.refinements() > 0, "reaching it takes refinement");
+    Ok(())
+}
+
+#[test]
+fn the_tir_phase_tracks_the_exact_solve() -> TestResult {
+    // In the total-internal-reflection segment `|r| = 1` and only the phase
+    // moves, which is what the log-polar blend is for. Sweeping the segment
+    // against the exact solve pins it: the modulus is exact to the solver's
+    // rounding, and the phase follows the `√` curve instead of a chord.
+    let case = &test_stacks()[0];
+    let lut = build(case, 32, 500.0, 520.0, 2.0, None)?;
+    let exact = NavetteCoating::new(case.stack.clone(), case.registry.clone());
+    let (n1, n2) = (case.n_back, case.n_front);
+    let critical = (1.0 - (1.0_f64 / 1.52).powi(2)).sqrt();
+    let (mut amplitude, mut phase, mut worst_at) = (0.0_f64, 0.0_f64, 0.0_f64);
+    // Clear of the first cell from grazing, which is a regime of its own.
+    for k in 0..=200 {
+        let cos_i = 0.05 + (critical - 0.05) * k as f64 / 200.0;
+        let table = lut
+            .lookup_amplitudes(cos_i, 510.0, n1, n2, false)
+            .unwrap_or_else(|| panic!("inside the grid"));
+        let want = exact.amplitudes(cos_i, 510.0, n1, n2, false);
+        for (got, want) in [(table.0, want.0), (table.1, want.1)] {
+            assert!((got.norm() - 1.0).abs() < 1e-9, "cos = {cos_i}: |r| = {}", got.norm());
+            amplitude = amplitude.max((got.norm() - want.norm()).abs());
+            let delta = wrapped(got.arg() - want.arg());
+            if delta > phase {
+                phase = delta;
+                worst_at = cos_i;
+            }
+        }
+    }
+    println!("TIR segment 0.05..{critical:.6}: modulus {amplitude:.2e}, worst phase {phase:.2e} rad at {worst_at:.4}");
+    assert!(amplitude < 1e-9, "the modulus is exact in the TIR segment: {amplitude:e}");
+    assert!(phase < 5e-3, "the TIR phase error is {phase:e} rad");
+    // The Jones door agrees: a total reflection is the unit-modulus operator
+    // `diag(r_s, r_p)`, with no transmission at all.
+    let reflect = lut.jones(0.4, 510.0, false, Side::Reflect);
+    assert!((reflect.a.norm() - 1.0).abs() < 1e-9 && (reflect.d.norm() - 1.0).abs() < 1e-9);
+    let transmit = lut.jones(0.4, 510.0, false, Side::Transmit);
+    assert!(transmit.a.norm() == 0.0 && transmit.d.norm() == 0.0);
+    Ok(())
+}
+
+#[test]
+fn the_bragg_mirror_reports_a_meaningful_max_error() -> TestResult {
+    // The number that used to be `1.2e2` on this exact grid. It was not
+    // interpolation error of anything a ray sees: on the total-reflection side
+    // navette's `t_p` is a tangential ratio, `cosθ₂/cosθ₁` times the field one,
+    // so it carries a `1/cosθ₁` and reaches `1.3e2` at the grazing node, and an
+    // absolute norm over all four channels reported that divergence as the
+    // error of the table. The measure now compares moduli (absolute for an
+    // amplitude a wave can carry, relative above it), skips the transmission
+    // channels where nothing is transmitted (and counts them), and reports the
+    // phase separately. What is left is the real limit: the first cell from
+    // grazing, where a 12-layer mirror's `r_p` turns over inside one cell.
+    let case = &test_stacks()[1];
+    let lut = build(case, 64, 400.0, 700.0, 1.0, None)?;
+    println!(
+        "12-layer Bragg, {}x{} nodes: amplitude {:.3e}, phase {:.3e} rad, power {:.3e}, \
+         {} evanescent transmission channels skipped",
+        lut.nodes().0,
+        lut.nodes().1,
+        lut.max_error(),
+        lut.max_phase_error(),
+        lut.max_power_error(),
+        lut.evanescent_transmissions_skipped()
+    );
+    assert!(lut.max_error().is_finite() && lut.max_error() < 0.5, "amplitude error {:.3e}", lut.max_error());
+    assert!(lut.evanescent_transmissions_skipped() > 0, "the total-reflection side is measured, and its skips counted");
+
+    // The worst cell is the one next to grazing — a documented regime, not a
+    // mis-scaled channel — and everything else is far quieter.
+    let exact = NavetteCoating::new(case.stack.clone(), case.registry.clone());
+    let nodes = lut.cos_nodes().to_vec();
+    let wavelengths = lut.wavelength_nodes_nm().to_vec();
+    let mut worst = (0.0_f64, 0.0_f64);
+    let mut away_amplitude = 0.0_f64;
+    let (mut phase_outliers, mut phase_samples) = (0u64, 0u64);
+    for i in 0..nodes.len() - 1 {
+        let cos_i = 0.5 * (nodes[i] + nodes[i + 1]);
+        for (front_ray, a, b) in [(true, case.n_front, case.n_back), (false, case.n_back, case.n_front)] {
+            for j in 0..wavelengths.len() - 1 {
+                let wavelength = 0.5 * (wavelengths[j] + wavelengths[j + 1]);
+                let table = lut
+                    .lookup_amplitudes(cos_i, wavelength, a, b, front_ray)
+                    .unwrap_or_else(|| panic!("inside the grid"));
+                let want = exact.amplitudes(cos_i, wavelength, a, b, front_ray);
+                for (got, want) in [(table.0, want.0), (table.1, want.1)] {
+                    let modulus = (got.norm() - want.norm()).abs() / want.norm().max(1.0);
+                    if modulus > worst.0 {
+                        worst = (modulus, cos_i);
+                    }
+                    // The first cell from grazing is the one this table cannot
+                    // follow; from the second on the modulus is quiet.
+                    if cos_i > 2.0 / 64.0 {
+                        away_amplitude = away_amplitude.max(modulus);
+                    }
+                    // The phase is a different story, and says so: it turns
+                    // over by π wherever `r_p` passes through zero, which a
+                    // 12-layer mirror's total-reflection side does along a curve
+                    // in (cos θ, λ). A quarter of a million cells and a tenth of
+                    // a percent of them — the phase gate's business, not the
+                    // amplitude gate's.
+                    if want.norm() >= 1e-3 {
+                        phase_samples += 1;
+                        if wrapped(got.arg() - want.arg()) > 0.1 {
+                            phase_outliers += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let outlier_fraction = phase_outliers as f64 / phase_samples as f64;
+    println!(
+        "worst modulus {:.3e} at cos {:.5}; beyond the first cell {:.3e}; phase outliers {phase_outliers}/{phase_samples} ({:.2e})",
+        worst.0, worst.1, away_amplitude, outlier_fraction
+    );
+    assert!(worst.1 < 2.0 / 64.0, "the worst cell is next to grazing: cos = {}", worst.1);
+    assert!(away_amplitude < 5e-2, "away from grazing: modulus {away_amplitude:.3e}");
+    assert!(outlier_fraction < 1e-2, "the phase is right almost everywhere: {outlier_fraction:.2e} off by more than 0.1 rad");
+
+    // And a target is reachable on a smaller table.
+    let refined = build(case, 16, 500.0, 560.0, 10.0, Some(1e-3))?;
+    println!(
+        "same stack, 16 intervals over 500–560 nm, target 1e-3: {}x{} nodes, {} refinements, met {}, {:.2e}",
+        refined.nodes().0,
+        refined.nodes().1,
+        refined.refinements(),
+        refined.target_met(),
+        refined.max_error()
+    );
+    assert!(refined.target_met(), "the target must be reachable: {:.2e}", refined.max_error());
+    Ok(())
+}
+
+#[test]
+fn the_coating_trait_doors_have_their_defaults_and_their_overrides() -> TestResult {
+    // `amplitudes` defaults to `None` and `try_response` to `Ok(response)`: a
+    // coating with no phase behind it and nothing to refuse needs neither.
+    let ideal = IdealCoating::splitter(0.4);
+    let ideal_power = Coating::response(&ideal, 0.9, 550.0, re(1.0), re(1.5), true);
+    assert!(Coating::amplitudes(&ideal, 0.9, 550.0, re(1.0), re(1.5), true).is_none());
+    assert_eq!(Coating::try_response(&ideal, 0.9, 550.0, re(1.0), re(1.5), true), Ok(ideal_power));
+
+    // The bare interface has both: Fresnel amplitudes in the module convention,
+    // and a power that comes back through the fallible door unchanged.
+    let fresnel = FresnelCoating;
+    let want = fresnel::amplitudes(re(1.0), re(1.52), 0.8);
+    let got = Coating::amplitudes(&fresnel, 0.8, 550.0, re(1.0), re(1.52), true)
+        .unwrap_or_else(|| panic!("the bare interface has amplitudes"));
+    assert!((got.rs - want.rs).norm() < 1e-15 && (got.tp - want.tp).norm() < 1e-15);
+    assert_eq!(
+        Coating::try_response(&fresnel, 0.8, 550.0, re(1.0), re(1.52), true),
+        Ok(Coating::response(&fresnel, 0.8, 550.0, re(1.0), re(1.52), true))
+    );
+
+    // The exact navette path answers through both doors, and a solve it cannot
+    // perform is an `Err` there while `response` still falls back.
+    let case = &test_stacks()[0];
+    let exact = NavetteCoating::new(case.stack.clone(), case.registry.clone());
+    let sample = Coating::response(&exact, 0.9, 510.0, case.n_front, case.n_back, true);
+    assert_eq!(Coating::try_response(&exact, 0.9, 510.0, case.n_front, case.n_back, true), Ok(sample));
+    // `t_p` is navette's tangential ratio, so the trait door carries the field
+    // one: `cosθ₁/cosθ₂` times it, as `field_amplitudes` does.
+    let amplitudes = Coating::amplitudes(&exact, 0.9, 510.0, case.n_front, case.n_back, true)
+        .unwrap_or_else(|| panic!("a solved stack has amplitudes"));
+    let raw = exact.amplitudes(0.9, 510.0, case.n_front, case.n_back, true);
+    assert!((amplitudes.rs - raw.0).norm() < 1e-12, "r_s passes through");
+    assert!((amplitudes.ts - raw.2).norm() < 1e-12, "t_s passes through");
+    assert!((amplitudes.tp - raw.3).norm() > 1e-3, "t_p is converted, not passed through");
+    assert!((amplitudes.tp * amplitudes.cos_t / re(0.9) - raw.3).norm() < 1e-12, "and the conversion is the cosine ratio");
+    // An absorbing incident medium cannot be solved: the fallible door says so.
+    let refused = Coating::try_response(&exact, 0.9, 510.0, cplx(1.0, 0.01), case.n_back, true);
+    assert!(matches!(refused, Err(taffeta_core::coating::CoatingError::SolveFailed { .. })), "{refused:?}");
+
+    // The table: the fallible door is the table's own answer and refuses an
+    // out-of-grid query; `response` still falls back to the exact solve.
+    let lut = build(case, 16, 500.0, 520.0, 5.0, None)?;
+    let inside = lut
+        .lookup(0.9, 510.0, case.n_front, case.n_back, true)
+        .unwrap_or_else(|| panic!("inside the grid"));
+    assert_eq!(Coating::try_response(&lut, 0.9, 510.0, case.n_front, case.n_back, true), Ok(inside));
+    let refused = Coating::try_response(&lut, 0.9, 1500.0, case.n_front, case.n_back, true);
+    assert!(matches!(refused, Err(taffeta_core::coating::CoatingError::OutOfRange { .. })), "{refused:?}");
+    assert_eq!(lut.fallbacks(), 0, "the fallible door never falls back");
+    let before = lut.fallbacks();
+    let _ = Coating::response(&lut, 0.9, 1500.0, case.n_front, case.n_back, true);
+    assert_eq!(lut.fallbacks(), before + 1, "the answering door does");
     Ok(())
 }

@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use navette::smatrix::core_engine::MODE_B;
 use navette::smatrix::solver::{Solution, Solver, amplitudes_request, rt_request};
 use navette::structure::providers::MaterialProvider;
-use taffeta_core::coating::{Coating, FresnelCoating};
-use taffeta_core::fresnel::{self, Index, Power};
+use taffeta_core::coating::{Coating, CoatingError as CoreCoatingError, FresnelCoating};
+use taffeta_core::fresnel::{self, Amplitudes, Index, Power};
+use taffeta_core::polarization::field_amplitudes;
 
 use crate::error::CoatingError;
 use crate::registry::MaterialRegistry;
@@ -324,7 +325,7 @@ fn extract(solution: &Solution, n_angles: usize, n_wavs: usize) -> Result<GridSo
 /// Every call solves the stack; the cache below only helps a repeated *exact*
 /// query. A trace — millions of hits at continuously varying angles and
 /// wavelengths — should build a [`crate::CoatingLut`] once and trace against
-/// that instead: the same answers from a precomputed table, ~100× faster, with
+/// that instead: the same answers from a precomputed table, ~80× faster, with
 /// the interpolation error measured at build time. This type stays the exact
 /// path: what the table falls back to, and what the reference tests compare
 /// against.
@@ -568,5 +569,27 @@ impl Coating for NavetteCoating {
                 self.fallback.response(cos_i, wavelength_nm, n1, n2, front)
             }
         }
+    }
+
+    /// [`NavetteCoating::amplitudes`] in the field normalization of
+    /// [`Amplitudes`] — navette's tangential `t_p` carried to the field one, as
+    /// [`field_amplitudes`] does — with the same fallback as [`Self::response`]:
+    /// a refused solve answers with the bare-interface pair and is counted.
+    fn amplitudes(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Option<Amplitudes> {
+        Some(field_amplitudes(
+            NavetteCoating::amplitudes(self, cos_i, wavelength_nm, n1, n2, front),
+            cos_i,
+            n1,
+            n2,
+        ))
+    }
+
+    /// The solve's own answer, or the refusal — no Fresnel stand-in, no counter
+    /// and no warning. This is the door for a caller that must not trace
+    /// against a stand-in; see [`CoatingError`] for what a solve can report.
+    fn try_response(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Result<Power, CoreCoatingError> {
+        self.sample(cos_i, wavelength_nm, n1, n2, front)
+            .map(|sample| sample.power())
+            .map_err(CoreCoatingError::from)
     }
 }

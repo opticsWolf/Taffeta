@@ -12,7 +12,7 @@ use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, OrderEfficiency, TableEfficiency};
 use taffeta_core::material::Constant;
 use taffeta_core::{Aperture, Frame, Material, Surface, Vec3};
-use taffeta_waveguide::{Face, GratingSpec, Plate, SceneSurface, SlabBuilder, SourceGrid};
+use taffeta_waveguide::{EdgeWalls, Face, GratingSpec, Plate, SceneSurface, SlabBuilder, SourceGrid};
 
 /// Vacuum wavelength used by every test, nm.
 pub const LAMBDA_NM: f64 = 532.0;
@@ -134,6 +134,23 @@ pub fn out_couple_positions() -> Vec<f64> {
 /// # Errors
 /// Propagates builder errors.
 pub fn expansion_plate(out_efficiency: Arc<dyn OrderEfficiency>) -> Result<(Plate, usize), taffeta_waveguide::Error> {
+    // The guided beam that overshoots the out-coupler leaves through the open
+    // rim and is measured in `escaped`; the edge walls of a default plate would
+    // stop it instead (see `tests/side_walls.rs`).
+    expansion_plate_with_rim(out_efficiency, EdgeWalls::open())
+}
+
+/// The same fixture with a chosen edge treatment.
+///
+/// The default rim is absorbing, so the guided leftover is booked as loss at
+/// the edge instead of escaping — the delivered series is the same either way.
+///
+/// # Errors
+/// Propagates builder errors.
+pub fn expansion_plate_with_rim(
+    out_efficiency: Arc<dyn OrderEfficiency>,
+    walls: EdgeWalls,
+) -> Result<(Plate, usize), taffeta_waveguide::Error> {
     let in_coupler = GratingSpec::with_table(
         Aperture::rectangular(0.5, 3.0).decentered(IN_X, 0.0),
         PERIOD_MM,
@@ -151,6 +168,7 @@ pub fn expansion_plate(out_efficiency: Arc<dyn OrderEfficiency>) -> Result<(Plat
         .size(HALF_WIDTH, 3.0)?
         .region(Face::Bottom, in_coupler)
         .region(Face::Top, out_coupler)
+        .walls(walls)
         .build()?;
     let detector = plate.scene.push(
         SceneSurface::new(

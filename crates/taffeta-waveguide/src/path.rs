@@ -6,6 +6,7 @@
 //! Recording costs one allocation per branched ray, so it is switched off by
 //! default through [`crate::trace::TraceConfig::max_paths`].
 
+use taffeta_core::polarization::ComplexField;
 use taffeta_core::{BranchKind, Vec3};
 
 /// One interaction of a traced branch.
@@ -15,10 +16,17 @@ pub struct PathStep {
     pub surface: usize,
     /// How the ray left the surface.
     pub kind: BranchKind,
-    /// Energy carried by the outgoing ray.
+    /// Energy carried by the outgoing ray — in a polarized trace, `|E|²`.
     pub energy: f64,
     /// Global hit point in mm.
     pub point: Vec3,
+    /// The field the branch carried after this step, in world coordinates, or
+    /// `None` in a scalar trace.
+    ///
+    /// This is the whole reason a polarized path is worth recording: two paths
+    /// with the same energy can arrive with orthogonal fields, and only the
+    /// fields say so.
+    pub field: Option<ComplexField>,
 }
 
 /// The interactions one branch of a trace went through, in order.
@@ -57,6 +65,20 @@ impl PathRecord {
         self.steps.iter().map(|s| s.kind)
     }
 
+    /// The field the branch carried after the last step, when the trace was
+    /// polarized.
+    #[must_use]
+    pub fn final_field(&self) -> Option<&ComplexField> {
+        self.steps.last().and_then(|s| s.field.as_ref())
+    }
+
+    /// Number of steps that recorded a field, i.e. whether this record came from
+    /// a polarized trace.
+    #[must_use]
+    pub fn polarized_steps(&self) -> usize {
+        self.steps.iter().filter(|s| s.field.is_some()).count()
+    }
+
     /// Number of total-internal-reflection steps.
     #[must_use]
     pub fn tir_count(&self) -> usize {
@@ -82,7 +104,12 @@ mod tests {
     use taffeta_core::snell::Side;
 
     fn step(surface: usize, kind: BranchKind, energy: f64) -> PathStep {
-        PathStep { surface, kind, energy, point: Vec3::new(surface as f64, 0.0, 0.0) }
+        PathStep { surface, kind, energy, point: Vec3::new(surface as f64, 0.0, 0.0), field: None }
+    }
+
+    /// A step with a field, the way a polarized trace writes one.
+    fn polarized_step(surface: usize, energy: f64, field: ComplexField) -> PathStep {
+        PathStep { field: Some(field), ..step(surface, BranchKind::Reflected, energy) }
     }
 
     #[test]
@@ -94,6 +121,17 @@ mod tests {
         assert!(record.surface_ids().next().is_none());
         assert!(record.orders().is_empty());
         assert_eq!(record.tir_count(), 0);
+    }
+
+    #[test]
+    fn a_polarized_record_carries_its_fields() {
+        let field = taffeta_core::polarization::as_complex(&Vec3::new(0.0, 1.0, 0.0));
+        let record = PathRecord { steps: vec![polarized_step(1, 0.5, field)] };
+        assert_eq!(record.polarized_steps(), 1);
+        let power: f64 = record.final_field().map_or(0.0, |e| e.iter().map(|z| z.norm_sqr()).sum());
+        assert!((power - 1.0).abs() < 1e-15);
+        assert!(PathRecord::default().final_field().is_none());
+        assert_eq!(PathRecord::default().polarized_steps(), 0);
     }
 
     #[test]

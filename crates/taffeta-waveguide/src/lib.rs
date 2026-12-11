@@ -23,18 +23,26 @@
 //! - [`trace`] — the branching tracer: a work stack of weighted rays, exact
 //!   [`TraceMode::Deterministic`](trace::TraceMode::Deterministic) branching or
 //!   [`TraceMode::RussianRoulette`](trace::TraceMode::RussianRoulette), with a
-//!   closed energy ledger.
+//!   closed energy ledger. It traces power, and — opt-in — the complex **field**
+//!   too: [`Tracer::trace_one_polarized`](trace::Tracer::trace_one_polarized)
+//!   carries a 3-vector `E` per branch and takes each branch's energy from
+//!   `|E|²`, so a coated or bare interface answers with `r_s` and `r_p` instead
+//!   of one weight.
+//! - [`eyebox`] — detector-plane accumulation, with optional cloud-in-cell
+//!   sub-bin deposition ([`SubBin`]), **Stokes parameters**
+//!   ([`Eyebox::with_stokes`](eyebox::Eyebox::with_stokes)) and the efficiency
+//!   and uniformity metrics an eyebox study reports.
 //! - [`path`] — [`PathRecord`](path::PathRecord): which surfaces, which branch
 //!   kinds, how many TIRs, which orders.
 //! - [`grating`] — [`Regional`](grating::Regional) footprints on a face,
 //!   [`GuidedGrating`](grating::GuidedGrating) (order 0 guided, the rest out),
-//!   and gradiented efficiency profiles.
+//!   and graded efficiency profiles in one dimension ([`Table1D`]) or two
+//!   ([`Table2D`], [`SeparableProfile`]).
 //! - [`plate`] — the slab builder with in-coupler / fold / out-coupler
-//!   regions, and the cascaded partial-mirror builder.
+//!   regions and its four edge walls ([`EdgeWalls`]), plus the cascaded
+//!   partial-mirror builder.
 //! - [`source`] — collimated field × pupil × wavelength grids with radiometric
 //!   flux weights.
-//! - [`eyebox`] — detector-plane accumulation and the efficiency and
-//!   uniformity metrics an eyebox study reports.
 //!
 //! # Units
 //!
@@ -65,11 +73,19 @@ pub mod source;
 pub mod trace;
 
 pub use error::{Error, Result};
-pub use eyebox::{Eyebox, Uniformity};
-pub use grating::{GradeMode, GradedEfficiency, GradedProfile, GuidedGrating, LinearRamp, Regional, Table1D, UniformProfile};
+pub use eyebox::{Eyebox, SubBin, Uniformity};
+pub use grating::{
+    GradeMode, GradedEfficiency, GradedProfile, GuidedGrating, LinearRamp, Regional,
+    SeparableProfile, Table1D, Table2D, UniformProfile,
+};
 pub use path::{PathRecord, PathStep};
-pub use plate::{Cascade, CascadeBuilder, Face, GratingSpec, MirrorSpec, Plate, SlabBuilder, equal_output_reflectances};
+pub use plate::{
+    Cascade, CascadeBuilder, Edge, EdgeWalls, Face, GratingSpec, MirrorSpec, Plate, SlabBuilder,
+    WallBehaviour, equal_output_reflectances,
+};
 pub use rng::Rng;
 pub use scene::{BroadPhase, LinearScan, Scene, SceneSurface, SurfaceRole};
 pub use source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
-pub use trace::{DetectorHit, TraceConfig, TraceMode, TraceResult, Tracer};
+pub use trace::{
+    DetectorHit, PolarizedTraceResult, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
+};

@@ -4,8 +4,12 @@
 //! [`SlabBuilder`] makes a plate of thickness `d` with an in-coupler, folds
 //! and an out-coupler as [`GratingSpec`] footprints on either face, which is
 //! MANIFEST §5.1: one body, several named 2-D regions per face, each with its
-//! own grating vector and order set. The two faces are the only surfaces, so
-//! the guided beam is the order-0 branch of a
+//! own grating vector and order set. The two large faces carry the optics; the
+//! four edge faces of the rectangle are real surfaces too ([`EdgeWalls`]), so a
+//! guided ray that reaches the rim is stopped by a wall instead of quietly
+//! leaving the outline. With an absorbing rim — the default — that energy is
+//! booked as loss at the edge, in its own bucket, rather than as an optical
+//! loss. The guided beam itself is the order-0 branch of a
 //! [`GuidedGrating`](crate::grating::GuidedGrating) plus total internal
 //! reflection everywhere else — the loop the collected sources cannot express
 //! (MANIFEST §5.3).
@@ -21,13 +25,13 @@
 use std::sync::Arc;
 
 use taffeta_core::geometry::Conic;
-use taffeta_core::interaction::{OrderEfficiency, Reflective, Refractive};
+use taffeta_core::interaction::{Absorbing, Coated, OrderEfficiency, Reflective, Refractive};
 use taffeta_core::phase::LinearGrating;
 use taffeta_core::{Aperture, Coating, Frame, Interaction, Material, Surface, Vec3};
 
 use crate::error::{positive, Error, Result};
 use crate::grating::{GuidedGrating, Regional};
-use crate::scene::{Scene, SceneSurface};
+use crate::scene::{Scene, SceneSurface, SurfaceRole};
 
 /// Which face of a slab a region sits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +40,189 @@ pub enum Face {
     Bottom,
     /// The face at local z = `thickness`.
     Top,
+}
+
+/// One of the four edge faces of a rectangular slab.
+///
+/// The edges are the side walls of the plate, perpendicular to the two large
+/// faces and closing the rectangle of the outline. [`Edge::ALL`] is the order
+/// [`Plate::walls`] uses, and [`Edge::outward`] is the direction each one looks
+/// in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Edge {
+    /// The edge at local x = `−half_width`.
+    MinusX,
+    /// The edge at local x = `+half_width`.
+    PlusX,
+    /// The edge at local y = `−half_height`.
+    MinusY,
+    /// The edge at local y = `+half_height`.
+    PlusY,
+}
+
+impl Edge {
+    /// The four edges, in the order the builder creates them.
+    pub const ALL: [Self; 4] = [Self::MinusX, Self::PlusX, Self::MinusY, Self::PlusY];
+
+    /// Position of the edge in [`Edge::ALL`], which is also its index in
+    /// [`Plate::walls`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::MinusX => 0,
+            Self::PlusX => 1,
+            Self::MinusY => 2,
+            Self::PlusY => 3,
+        }
+    }
+
+    /// The outward normal of the edge in the slab's frame: the direction the
+    /// wall faces, away from the plate's interior.
+    #[must_use]
+    pub fn outward(self) -> Vec3 {
+        match self {
+            Self::MinusX => -Vec3::x(),
+            Self::PlusX => Vec3::x(),
+            Self::MinusY => -Vec3::y(),
+            Self::PlusY => Vec3::y(),
+        }
+    }
+
+    /// The name used in the surface's label, `slab.edge.plus_x` and so on.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MinusX => "minus_x",
+            Self::PlusX => "plus_x",
+            Self::MinusY => "minus_y",
+            Self::PlusY => "plus_y",
+        }
+    }
+}
+
+/// What an edge face of a slab does to the light that reaches it.
+///
+/// A real plate has a rim, and what happens there decides whether the guided
+/// light that overshoots the out-coupler comes back into the guide, leaves the
+/// part, or is swallowed by a blackened edge.
+#[derive(Debug, Clone)]
+pub enum WallBehaviour {
+    /// The default: the ray stops at the wall and its energy is booked as loss
+    /// at the edge, in [`TraceResult::edge`](crate::TraceResult::edge).
+    Absorbing,
+    /// A polished rim: a plain refractive face, so a ray below the critical
+    /// angle refracts out of the plate and one above it reflects by total
+    /// internal reflection and stays guided.
+    Polished,
+    /// A coated rim: the split between reflection and transmission is the
+    /// coating's, and the light it reflects stays in the plate.
+    Coated(Arc<dyn Coating>),
+}
+
+impl WallBehaviour {
+    /// The interaction this behaviour installs.
+    fn interaction(&self) -> Arc<dyn Interaction> {
+        match self {
+            // No branches at all, which is how an interaction says "absorbed".
+            Self::Absorbing => Arc::new(Absorbing),
+            Self::Polished => Arc::new(Refractive::default()),
+            Self::Coated(coating) => Arc::new(Coated::new(
+                Arc::new(Refractive { branching: true }),
+                coating.clone(),
+            )),
+        }
+    }
+
+    /// What energy removed here means for the ledger.
+    fn role(&self) -> SurfaceRole {
+        match self {
+            Self::Absorbing => SurfaceRole::Edge,
+            Self::Polished | Self::Coated(_) => SurfaceRole::Optical,
+        }
+    }
+
+    /// The word used in a wall surface's label.
+    const fn label(&self) -> &'static str {
+        match self {
+            Self::Absorbing => "absorbing",
+            Self::Polished => "polished",
+            Self::Coated(_) => "coated",
+        }
+    }
+}
+
+/// The edge treatment of a slab: one [`WallBehaviour`] per [`Edge`].
+///
+/// [`SlabBuilder`] builds an absorbing rim unless told otherwise, because a
+/// plate whose guided light silently leaves through the rim reports an
+/// efficiency that no physical part would have. A study of the guided loop
+/// alone can opt out with [`EdgeWalls::open`], the pre-wall behaviour, and then
+/// the leftover finds its way into
+/// [`TraceResult::escaped`](crate::TraceResult::escaped).
+#[derive(Debug, Clone)]
+pub struct EdgeWalls {
+    /// Behaviour per edge, indexed by [`Edge::index`].
+    behaviours: [WallBehaviour; 4],
+    /// Whether the walls exist at all.
+    open: bool,
+}
+
+impl Default for EdgeWalls {
+    fn default() -> Self {
+        Self::absorbing()
+    }
+}
+
+impl EdgeWalls {
+    /// The same behaviour on all four edges.
+    fn uniform(behaviour: WallBehaviour, open: bool) -> Self {
+        Self { behaviours: core::array::from_fn(|_| behaviour.clone()), open }
+    }
+
+    /// Four absorbing walls, the default.
+    #[must_use]
+    pub fn absorbing() -> Self {
+        Self::uniform(WallBehaviour::Absorbing, false)
+    }
+
+    /// Four polished walls: Fresnel refraction, or total internal reflection
+    /// for the guided beam.
+    #[must_use]
+    pub fn polished() -> Self {
+        Self::uniform(WallBehaviour::Polished, false)
+    }
+
+    /// Four walls carrying the same coating.
+    #[must_use]
+    pub fn coated(coating: Arc<dyn Coating>) -> Self {
+        Self::uniform(WallBehaviour::Coated(coating), false)
+    }
+
+    /// No walls at all: the slab outline is open, as it was before walls
+    /// existed, and light reaching the rim leaves the scene.
+    #[must_use]
+    pub fn open() -> Self {
+        Self::uniform(WallBehaviour::Absorbing, true)
+    }
+
+    /// Sets the behaviour of one edge, keeping the others.
+    #[must_use]
+    pub fn edge(mut self, edge: Edge, behaviour: WallBehaviour) -> Self {
+        self.behaviours[edge.index()] = behaviour;
+        self
+    }
+
+    /// The behaviour of one edge.
+    #[must_use]
+    pub fn behaviour(&self, edge: Edge) -> &WallBehaviour {
+        &self.behaviours[edge.index()]
+    }
+
+    /// Whether the slab has no edge surfaces.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.open
+    }
 }
 
 /// A grating patch on a face.
@@ -108,7 +295,8 @@ impl GratingSpec {
 /// A built grating plate with the ids of its faces.
 #[derive(Debug)]
 pub struct Plate {
-    /// The scene: two faces and nothing else.
+    /// The scene: the two large faces and, unless the rim is
+    /// [`EdgeWalls::open`], the four edge walls.
     pub scene: Scene,
     /// Surface id of the bottom face.
     pub bottom: usize,
@@ -116,13 +304,25 @@ pub struct Plate {
     pub top: usize,
     /// Plate thickness in mm.
     pub thickness_mm: f64,
+    /// Surface ids of the edge walls, indexed by [`Edge::index`]. Empty when
+    /// the slab was built open.
+    pub walls: Vec<usize>,
+}
+
+impl Plate {
+    /// Surface id of one edge wall, or `None` when the slab is open.
+    #[must_use]
+    pub fn wall(&self, edge: Edge) -> Option<usize> {
+        self.walls.get(edge.index()).copied()
+    }
 }
 
 /// A plate of thickness `d` with grating regions on its faces.
 ///
 /// The plate occupies local `z ∈ [0, d]` and the faces are rectangles of
 /// `half_width × half_height` about the local origin; a region's footprint is
-/// in the same (x, y).
+/// in the same (x, y). The four edges of that rectangle are surfaces too, see
+/// [`EdgeWalls`].
 #[derive(Debug, Clone)]
 pub struct SlabBuilder {
     /// Material between the faces.
@@ -141,6 +341,8 @@ pub struct SlabBuilder {
     top: Vec<GratingSpec>,
     /// Coating on both faces, if any.
     face_coating: Option<Arc<dyn Coating>>,
+    /// Edge treatment of the four side walls.
+    walls: EdgeWalls,
     /// Name prefix for the faces.
     name: String,
 }
@@ -164,6 +366,7 @@ impl SlabBuilder {
             bottom: Vec::new(),
             top: Vec::new(),
             face_coating: None,
+            walls: EdgeWalls::default(),
             name: "slab".to_string(),
         })
     }
@@ -202,6 +405,16 @@ impl SlabBuilder {
         self
     }
 
+    /// Sets the edge treatment of the four side walls.
+    ///
+    /// A slab without this call has an absorbing rim; [`EdgeWalls::open`] is
+    /// the opt-out.
+    #[must_use]
+    pub fn walls(mut self, walls: EdgeWalls) -> Self {
+        self.walls = walls;
+        self
+    }
+
     /// The face surface of one side.
     fn face_surface(&self, face: Face) -> Result<SceneSurface> {
         let (z_mm, regions, front, back) = match face {
@@ -229,6 +442,41 @@ impl SlabBuilder {
         Ok(SceneSurface::new(surface, front, back).named(format!("{}.{side}", self.name)))
     }
 
+    /// One edge wall: a plane on the outline looking outward, spanned by the
+    /// thickness and by the face side it closes.
+    fn wall_surface(&self, edge: Edge) -> Result<SceneSurface> {
+        let half_thickness = self.thickness_mm / 2.0;
+        // The wall is centred at half thickness so its local (x, y) spans
+        // exactly `z ∈ [0, d]` and the whole side of the rectangle.
+        let (origin, aperture) = match edge {
+            Edge::MinusX => (
+                Vec3::new(-self.half_width_mm, 0.0, half_thickness),
+                Aperture::rectangular(half_thickness, self.half_height_mm),
+            ),
+            Edge::PlusX => (
+                Vec3::new(self.half_width_mm, 0.0, half_thickness),
+                Aperture::rectangular(half_thickness, self.half_height_mm),
+            ),
+            Edge::MinusY => (
+                Vec3::new(0.0, -self.half_height_mm, half_thickness),
+                Aperture::rectangular(self.half_width_mm, half_thickness),
+            ),
+            Edge::PlusY => (
+                Vec3::new(0.0, self.half_height_mm, half_thickness),
+                Aperture::rectangular(self.half_width_mm, half_thickness),
+            ),
+        };
+        let behaviour = self.walls.behaviour(edge);
+        let surface = Surface::new(Arc::new(Conic::plane()), behaviour.interaction())
+            // Local +z points out of the plate, so the plate material is on
+            // the wall's front (−z, inward) side and the ambient behind it.
+            .with_frame(Frame::looking_along(origin, edge.outward())?)
+            .with_aperture(aperture);
+        Ok(SceneSurface::new(surface, self.plate_material.clone(), self.ambient.clone())
+            .with_role(behaviour.role())
+            .named(format!("{}.edge.{}.{}", self.name, edge.label(), behaviour.label())))
+    }
+
     /// Builds the scene.
     ///
     /// # Errors
@@ -237,7 +485,13 @@ impl SlabBuilder {
         let mut scene = Scene::new();
         let bottom = scene.push(self.face_surface(Face::Bottom)?);
         let top = scene.push(self.face_surface(Face::Top)?);
-        Ok(Plate { scene, bottom, top, thickness_mm: self.thickness_mm })
+        let mut walls = Vec::new();
+        if !self.walls.is_open() {
+            for edge in Edge::ALL {
+                walls.push(scene.push(self.wall_surface(edge)?));
+            }
+        }
+        Ok(Plate { scene, bottom, top, thickness_mm: self.thickness_mm, walls })
     }
 }
 
@@ -417,7 +671,9 @@ mod tests {
     #[test]
     fn slab_derives_the_media_from_the_faces() -> Result<()> {
         let plate = SlabBuilder::new(glass(), air(), 1.0)?.size(5.0, 2.0)?.build()?;
-        assert_eq!(plate.scene.len(), 2);
+        // Two large faces and the four edge walls.
+        assert_eq!(plate.scene.len(), 6);
+        assert_eq!(plate.walls.len(), 4);
         let bottom = plate.scene.surface(plate.bottom).ok_or(Error::InvalidParameter("bottom".into()))?;
         let top = plate.scene.surface(plate.top).ok_or(Error::InvalidParameter("top".into()))?;
         // The bottom face's -z side is outside, the top face's -z side is inside.
@@ -425,6 +681,61 @@ mod tests {
         assert!((bottom.back.nk(550.0).re - 1.8).abs() < 1e-12);
         assert!((top.front.nk(550.0).re - 1.8).abs() < 1e-12);
         assert!((top.back.nk(550.0).re - 1.0).abs() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn every_edge_wall_looks_outward_with_the_plate_inside() -> Result<()> {
+        let plate = SlabBuilder::new(glass(), air(), 1.0)?.size(5.0, 2.0)?.build()?;
+        for edge in Edge::ALL {
+            let id = plate.wall(edge).ok_or(Error::InvalidParameter(format!("{edge:?} wall")))?;
+            let wall = plate.scene.surface(id).ok_or(Error::InvalidParameter("wall".into()))?;
+            // The frame's +z is the outward normal, so the plate material is on
+            // the front side and the ambient behind the wall.
+            assert!((wall.surface.frame.axis() - edge.outward()).norm() < 1e-12, "{edge:?} faces out");
+            assert!((wall.front.nk(550.0).re - 1.8).abs() < 1e-12, "{edge:?} inside is the plate");
+            assert!((wall.back.nk(550.0).re - 1.0).abs() < 1e-12, "{edge:?} outside is the ambient");
+            assert_eq!(wall.role, SurfaceRole::Edge, "{edge:?} books its loss at the edge");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_open_slab_has_no_edge_walls() -> Result<()> {
+        let plate = SlabBuilder::new(glass(), air(), 1.0)?
+            .size(5.0, 2.0)?
+            .walls(EdgeWalls::open())
+            .build()?;
+        assert_eq!(plate.scene.len(), 2);
+        assert!(plate.walls.is_empty());
+        assert!(plate.wall(Edge::PlusX).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_wall_takes_the_behaviour_of_its_edge() -> Result<()> {
+        let coating: Arc<dyn Coating> = Arc::new(taffeta_core::coating::IdealCoating::splitter(0.5));
+        let walls = EdgeWalls::polished()
+            .edge(Edge::PlusX, WallBehaviour::Absorbing)
+            .edge(Edge::MinusY, WallBehaviour::Coated(coating));
+        assert!(matches!(walls.behaviour(Edge::MinusX), WallBehaviour::Polished));
+        assert!(matches!(walls.behaviour(Edge::PlusX), WallBehaviour::Absorbing));
+        assert!(matches!(walls.behaviour(Edge::MinusY), WallBehaviour::Coated(_)));
+        assert!(!walls.is_open());
+        // The default rim is absorbing on all four edges.
+        let default = EdgeWalls::default();
+        assert!(Edge::ALL.iter().all(|e| matches!(default.behaviour(*e), WallBehaviour::Absorbing)));
+
+        // A polished wall is a plain refractive face, and an absorbing one
+        // removes: the ids exist and the roles follow the behaviour.
+        let plate = SlabBuilder::new(glass(), air(), 1.0)?
+            .size(5.0, 2.0)?
+            .walls(walls)
+            .build()?;
+        let plus_x = plate.scene.surface(plate.wall(Edge::PlusX).ok_or(Error::InvalidParameter("wall".into()))?);
+        assert!(plus_x.is_some_and(|w| w.role == SurfaceRole::Edge));
+        let minus_x = plate.scene.surface(plate.wall(Edge::MinusX).ok_or(Error::InvalidParameter("wall".into()))?);
+        assert!(minus_x.is_some_and(|w| w.role == SurfaceRole::Optical));
         Ok(())
     }
 

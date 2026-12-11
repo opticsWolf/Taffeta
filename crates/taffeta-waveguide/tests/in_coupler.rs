@@ -14,7 +14,7 @@ use support::{air, grating_momentum, guided_sin, n_glass, LAMBDA_NM, N_PLATE, PE
 use taffeta_core::interaction::BranchKind;
 use taffeta_core::snell::Side;
 use taffeta_core::{Aperture, Outgoing, Ray, SurfaceHit, Vec3};
-use taffeta_waveguide::{Error, Face, GratingSpec, Plate, SlabBuilder, TraceConfig, Tracer};
+use taffeta_waveguide::{EdgeWalls, Error, Face, GratingSpec, Plate, SlabBuilder, TraceConfig, Tracer};
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -33,6 +33,9 @@ fn plate_with(period_mm: f64, orders: Vec<(i32, f64)>) -> core::result::Result<P
     SlabBuilder::new(n_glass(N_PLATE), air(), THICKNESS)?
         .size(12.0, 3.0)?
         .region(Face::Top, spec)
+        // The tests here follow the guided beam to the open rim, so the side
+        // walls of the default plate are switched off.
+        .walls(EdgeWalls::open())
         .build()
 }
 

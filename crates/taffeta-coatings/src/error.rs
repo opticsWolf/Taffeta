@@ -95,6 +95,15 @@ impl CoatingError {
     }
 }
 
+impl From<CoatingError> for taffeta_core::coating::CoatingError {
+    /// The same refusal as `taffeta_core::coating::CoatingError` sees it: the
+    /// coarse type that [`taffeta_core::coating::Coating::try_response`] reports
+    /// through, carrying this crate's own description verbatim.
+    fn from(error: CoatingError) -> Self {
+        Self::solve_failed(error.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

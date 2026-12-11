@@ -29,6 +29,13 @@
 //! [`presets`] build systems from lens-table rows or from the published
 //! prescriptions used as test cases.
 //!
+//! [`footprint`] closes the loop between a prescription and its clear apertures:
+//! [`SequentialSystem::solve_semi_diameters`] traces the marginal and chief rays
+//! of every field and wavelength and writes each [`ClearAperture::Solved`]
+//! surface's semi-diameter from the largest ray height that lands on it, leaving
+//! the stop and every [`ClearAperture::Fixed`] row exactly as the design pinned
+//! them.
+//!
 //! # Units
 //!
 //! Millimetres for lengths, nanometres for wavelengths, `f64` throughout, and
@@ -70,14 +77,21 @@ pub mod analysis;
 pub mod builder;
 pub mod error;
 pub mod field;
+pub mod footprint;
 pub mod paraxial;
+pub mod polarized;
 pub mod presets;
 pub mod system;
 pub mod trace;
 
 pub use error::{Result, SeqError};
 pub use field::{Field, FieldGroup, Pupil};
+pub use footprint::{FOOTPRINT_RING_SAMPLES, SemiDiameterSolve};
 pub use system::{
-    Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole,
+    ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem,
+    SurfaceRole,
+};
+pub use polarized::{
+    PolarizedStep, PolarizedTrace, trace_polarized, trace_polarized_field,
 };
 pub use trace::{BlockReason, SurfaceRecord, TraceResult};

@@ -16,7 +16,7 @@ use support::{air, light_pipe, n_glass};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::Absorbing;
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
-use taffeta_waveguide::{Error, Plate, SceneSurface, SlabBuilder, TraceConfig, Tracer};
+use taffeta_waveguide::{EdgeWalls, Error, Plate, SceneSurface, SlabBuilder, TraceConfig, Tracer};
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -26,8 +26,17 @@ const SIN_THETA: f64 = 0.8;
 const COS_THETA: f64 = 0.6;
 
 /// A glass slab with no gratings at all: every face met from inside is a TIR.
+///
+/// The rim is deliberately open ([`EdgeWalls::open`]): these tests follow the
+/// guided beam bouncing between the two large faces and measure where it
+/// exits, so the tube must have no side walls. A plate with its default
+/// absorbing rim stops that beam at the edge instead (see
+/// `tests/side_walls.rs`).
 fn pipe() -> core::result::Result<Plate, Error> {
-    SlabBuilder::new(n_glass(1.5), air(), THICKNESS)?.size(HALF_WIDTH, 5.0)?.build()
+    SlabBuilder::new(n_glass(1.5), air(), THICKNESS)?
+        .size(HALF_WIDTH, 5.0)?
+        .walls(EdgeWalls::open())
+        .build()
 }
 
 /// The same slab with a detector plane across the far end.

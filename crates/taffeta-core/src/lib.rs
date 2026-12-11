@@ -22,6 +22,14 @@
 //! the Fraunhofer [`material::lines`]. The dispersion formulas, tables, air,
 //! thermal coefficients and catalog readers live in `taffeta-materials`, which
 //! evaluates them through navette and adapts them to the trait.
+//!
+//! [`polarization`] is the complex-amplitude side of a hit: the s/p basis and
+//! its sign convention, [`polarization::JonesVector`] and
+//! [`polarization::JonesMatrix`] (with Chipman's diattenuation and retardance),
+//! the 3×3 polarization ray-tracing matrix, [`polarization::Stokes`], and
+//! [`polarization::branch_prt`] — the operator one [`Branch`] of an
+//! [`Interaction`] applies to a field, which is what a polarization tracer
+//! chains from surface to surface.
 
 pub use nalgebra;
 

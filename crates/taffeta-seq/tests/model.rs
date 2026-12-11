@@ -18,7 +18,7 @@ use taffeta_seq::trace;
 
 #[test]
 fn a_row_builder_places_surfaces_and_resolves_glasses() {
-    let catalogue = common::simple_catalogue();
+    let catalogue = common::dispersive_catalogue();
     let system = SystemBuilder::new()
         .row(Row::new(51.68, 4.0).glass("N-BK7").semi_diameter(12.5).conic(0.0))
         .row(Row::new(-51.68, 95.0).semi_diameter(12.5))
@@ -41,7 +41,7 @@ fn a_row_builder_places_surfaces_and_resolves_glasses() {
 
 #[test]
 fn a_mirror_row_folds_and_is_reflective() {
-    let catalogue = common::simple_catalogue();
+    let catalogue = common::dispersive_catalogue();
     let system = SystemBuilder::new()
         .row(Row::new(-100.0, 50.0).mirror().semi_diameter(10.0).tilt_deg(Vec3::zeros()))
         .row(Row::new(0.0, 0.0).semi_diameter(10.0))
@@ -58,7 +58,7 @@ fn a_mirror_row_folds_and_is_reflective() {
 
 #[test]
 fn an_unknown_glass_is_reported_with_a_suggestion() {
-    let catalogue = common::simple_catalogue();
+    let catalogue = common::dispersive_catalogue();
     let error = SystemBuilder::new()
         .row(Row::new(51.68, 4.0).glass("N-BK77"))
         .build(&catalogue)
@@ -88,7 +88,7 @@ fn a_constant_index_row_needs_no_catalogue() {
 
 #[test]
 fn validation_rejects_a_malformed_prescription() {
-    let catalogue = common::simple_catalogue();
+    let catalogue = common::dispersive_catalogue();
     // A non-positive semi-diameter.
     let error = SystemBuilder::new()
         .row(Row::new(50.0, 4.0).semi_diameter(-1.0))
@@ -183,7 +183,7 @@ fn a_ray_that_misses_is_reported_as_a_miss() {
 
 #[test]
 fn a_finite_conjugate_needs_an_object_height() {
-    let catalogue = common::simple_catalogue();
+    let catalogue = common::dispersive_catalogue();
     let system = SystemBuilder::new()
         .row(Row::new(51.68, 4.0).glass("N-BK7").semi_diameter(12.5))
         .row(Row::new(0.0, 95.0).semi_diameter(12.5))

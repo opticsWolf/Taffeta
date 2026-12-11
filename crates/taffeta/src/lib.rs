@@ -1,10 +1,57 @@
 //! Taffeta: system builders for lens, waveguide and combined optical systems.
 //!
-//! This crate re-exports the engines and adds builders that assemble
-//! complex systems quickly: lens and mirror systems, reflective and
-//! diffractive waveguides, and lens + waveguide combinations.
+//! This crate re-exports the engines and adds builders that assemble complex
+//! systems quickly: lens and mirror systems, reflective and diffractive
+//! waveguides, and lens + waveguide combinations.
+//!
+//! | Module | What it builds |
+//! |---|---|
+//! | [`import`] | a sequential system, its fields and its wavelengths from a `.zmx` (or any [`taffeta_io`]) design, with a report of everything the conversion approximated |
+//! | [`lenses`] | a singlet, a cemented achromat and a fold mirror from focal length, bending, glass and thickness |
+//! | [`waveguides`] | a diffractive slab (in-coupler and out-coupler from period, size and position) and a reflective slab (a cascade of partial mirrors) over [`taffeta_waveguide`] |
+//! | [`projector`] | a sequential lens's exit pupil and field angles as a [`SourceGrid`](taffeta_waveguide::SourceGrid) at a waveguide in-coupler |
+//!
+//! # Units
+//!
+//! Millimetres for lengths, nanometres for wavelengths, degrees for the angles
+//! the builders take, plain `f64`, and [`taffeta_core::Vec3`] for vectors — the
+//! same conventions as every other crate in the workspace.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use taffeta::import;
+//! use taffeta_materials::presets;
+//! use taffeta_seq::paraxial::ParaxialSystem;
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let catalogue = presets();
+//! let imported = import::from_zmx_file("cooke_triplet_f4_5.zmx", &catalogue)?;
+//! let resolved = imported.system.resolve()?;
+//! let paraxial = ParaxialSystem::new(&resolved, imported.primary_wavelength_nm().unwrap_or(587.5618))?;
+//! println!("EFL {:?} mm with {} findings", paraxial.efl(), imported.report.len());
+//! # Ok(())
+//! # }
+//! ```
 
 pub use taffeta_coatings as coatings;
 pub use taffeta_core as core;
+pub use taffeta_io as io;
+pub use taffeta_materials as materials;
 pub use taffeta_seq as seq;
 pub use taffeta_waveguide as waveguide;
+
+pub mod error;
+pub mod import;
+pub mod lenses;
+pub mod projector;
+pub mod waveguides;
+
+pub use error::{Error, Result};
+pub use import::{ImportedAperture, ImportedSystem, ImportReport, ImportWarning, ImportWarningKind};
+pub use lenses::{Achromat, AchromatSpec, Singlet, SingletSpec};
+pub use projector::{projector_source, ProjectorPlacement, ProjectorSource};
+pub use waveguides::{
+    diffractive_slab, reflective_slab, CouplerRegion, DiffractiveSlabSpec, MirrorPlane, ReflectiveSlabSpec,
+    SlabMedia,
+};

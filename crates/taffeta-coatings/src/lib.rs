@@ -20,7 +20,8 @@
 //!   single-shot query and too slow for a trace.
 //! - [`CoatingLut`] is the same coating tabulated once over an angle ×
 //!   wavelength grid and read back by allocation-free bilinear interpolation
-//!   (tens of nanoseconds instead of microseconds), with the interpolation
+//!   (~130 ns per response against 10.8 µs for a navette solve), with the
+//!   interpolation
 //!   error measured and reported at build time, the s/p amplitudes in navette's
 //!   convention (which is [`taffeta_core::polarization`]'s), and
 //!   [`CoatingLut::jones`] for the Jones matrices of a hit.
@@ -69,6 +70,22 @@
 //! grid, or from ambient media other than the tabulated ones, is answered by
 //! the exact path and counted in [`CoatingLut::fallbacks`] — never clamped
 //! silently.
+//!
+//! # The two doors that say more
+//!
+//! [`taffeta_core::Coating`] has two optional doors beside `response`, and both
+//! types here override them:
+//!
+//! - [`taffeta_core::Coating::amplitudes`] answers with the four amplitudes in
+//!   the *field* normalization of [`taffeta_core::fresnel::Amplitudes`] — the
+//!   tangential `t_p` above carried to the field one — so a caller that wants
+//!   the phase of a hit, rather than its power, does not have to know which
+//!   kind of coating it holds.
+//! - [`taffeta_core::Coating::try_response`] answers with the refusal instead of
+//!   a stand-in: [`NavetteCoating`] returns the solve's own error, and
+//!   [`CoatingLut`] returns `OutOfRange` for a query its table cannot serve.
+//!   Neither falls back, so a caller can tell an answer from a stand-in; the
+//!   always-answering doors above keep working as they did.
 
 mod coating;
 mod error;
@@ -88,7 +105,7 @@ pub use error::CoatingError;
 pub use lut::{
     CoatingLut, CoatingLutBuilder, CriticalBand, DEFAULT_ANGLE_INTERVALS, DEFAULT_CRITICAL_NODES,
     DEFAULT_MAX_NODES, DEFAULT_WAVELENGTH_FIRST_NM, DEFAULT_WAVELENGTH_LAST_NM,
-    DEFAULT_WAVELENGTH_STEP_NM,
+    DEFAULT_WAVELENGTH_STEP_NM, LOG_POLAR_MIN_MODULUS, PHASE_MIN_MODULUS,
 };
 pub use registry::MaterialRegistry;
 pub use stack::{LayerSpec, LayerStack, quarter_wave_nm};

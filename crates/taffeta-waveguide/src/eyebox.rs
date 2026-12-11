@@ -15,12 +15,26 @@
 //! weights are ([`SourceGrid`]), and the metrics are ratios of those weights,
 //! so the answer does not depend on the flux scale.
 //!
+//! By default a hit lands in the one cell that contains it. At low ray counts
+//! that under-samples the map — a cell either holds a whole ray or nothing —
+//! so [`SubBin::CloudInCell`] can spread each hit over the up-to-four cells
+//! whose corners surround it, with bilinear weights by its position in its
+//! cell. The total weight is unchanged either way; only its distribution is
+//! smoother.
+//!
 //! The algorithm follows the beam-tracing model of
 //! *Optimizing the uniformity and efficiency of AR waveguide displays with an
 //! open-source beam tracing method*, Opt. Express, doi 10.1364/OE.570463
 //! (cited, no code taken), which optimises exactly these two quantities over
 //! an eyebox sweep.
+//!
+//! Cloud-in-cell deposition is the standard particle-mesh assignment of the
+//! same name (Birdsall & Fuss, *Plasma Physics via Computer Simulation*,
+//! §8-3): linear weight to the nearest two cells per axis, which conserves the
+//! deposited quantity exactly and damps the grid noise of a sparse set of
+//! hits.
 
+use taffeta_core::polarization::Stokes;
 use taffeta_core::Vec3;
 
 use crate::error::{positive, Error, Result};
@@ -31,6 +45,21 @@ use crate::trace::TraceResult;
 /// The fractional positions of the nine points of the ISO/ANSI uniformity
 /// ratio, i.e. 10 %, 50 % and 90 % of each axis.
 const NINE_POINT: [f64; 3] = [0.1, 0.5, 0.9];
+
+/// How a detector hit is deposited into the eyebox map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SubBin {
+    /// The hit lands in the one cell that contains it. Exact for a dense map,
+    /// and the default, so existing maps do not move.
+    #[default]
+    Nearest,
+    /// The hit is spread over the cells whose corners surround it, with
+    /// bilinear weights by its position within its cell (cloud-in-cell). A hit
+    /// at a cell centre lands in one cell; a hit on a cell corner splits four
+    /// ways. The total weight is conserved, and a sparse uniform source comes
+    /// out flatter.
+    CloudInCell,
+}
 
 /// A flatness figure of merit over an eyebox map.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -98,12 +127,19 @@ pub struct Eyebox {
     pub n_fields: usize,
     /// Wavelength samples.
     pub n_wavelengths: usize,
+    /// How a hit is deposited into a map.
+    pub sub_bin: SubBin,
+    /// Whether the accumulator carries Stokes parameters; see
+    /// [`Eyebox::with_stokes`].
+    pub polarized: bool,
     /// `[field][λ][iy·bins_x + ix]` energies.
     bins: Vec<f64>,
     /// `[field][λ]` energy delivered to the detector, inside the extent or not.
     delivered: Vec<f64>,
     /// `[field][λ]` energy launched.
     launched: Vec<f64>,
+    /// `[field][λ][iy·bins_x + ix]` Stokes vectors, when [`Eyebox::polarized`].
+    stokes: Option<Vec<Stokes>>,
     /// Energy delivered outside the extent.
     outside: f64,
 }
@@ -147,11 +183,48 @@ impl Eyebox {
             extent_y_mm,
             n_fields,
             n_wavelengths,
+            sub_bin: SubBin::default(),
+            polarized: false,
             bins: vec![0.0; cells * bins_x * bins_y],
             delivered: vec![0.0; cells],
             launched: vec![0.0; cells],
+            stokes: None,
             outside: 0.0,
         })
+    }
+
+    /// Chooses how a hit is deposited into a map; [`SubBin::Nearest`] is the
+    /// default.
+    #[must_use]
+    pub fn with_sub_bin(mut self, sub_bin: SubBin) -> Self {
+        self.sub_bin = sub_bin;
+        self
+    }
+
+    /// Spreads each hit over the neighbouring cells by its position within its
+    /// cell; the short form of [`Eyebox::with_sub_bin`] with
+    /// [`SubBin::CloudInCell`].
+    #[must_use]
+    pub fn with_sub_bin_spreading(self) -> Self {
+        self.with_sub_bin(SubBin::CloudInCell)
+    }
+
+    /// Also accumulates the **Stokes parameters** of the delivered light, cell by
+    /// cell.
+    ///
+    /// A hit is deposited into the Stokes map with exactly the weight the energy
+    /// gets — the same one cell, or the same four bilinear weights — so `S₀` of
+    /// the sum is the energy map and `S₁, S₂, S₃` say *how* the light that
+    /// arrived is polarized, in the `(ŝ, p̂)` pair of the detector hit. A
+    /// polarized trace fills [`DetectorHit::stokes`](crate::trace::DetectorHit::stokes);
+    /// a scalar one leaves it
+    /// `None`, and then nothing is added and the map stays zero.
+    #[must_use]
+    pub fn with_stokes(mut self) -> Self {
+        let cells = self.n_fields * self.n_wavelengths * self.bins_x * self.bins_y;
+        self.stokes = Some(vec![Stokes::default(); cells]);
+        self.polarized = true;
+        self
     }
 
     /// An accumulator for a detector and a source grid, taking the bin counts
@@ -213,14 +286,77 @@ impl Eyebox {
                 continue;
             }
             self.delivered[slot] += hit.energy;
-            if let Some((ix, iy)) = scene.surface(self.detector).and_then(|s| self.bin(&s.surface.frame.to_local_point(hit.point))) {
-                let offset = self.offset(slot);
-                self.bins[offset + iy * self.bins_x + ix] += hit.energy;
-            } else {
+            let local = scene
+                .surface(self.detector)
+                .map(|s| s.surface.frame.to_local_point(hit.point));
+            let Some(local) = local else {
                 self.outside += hit.energy;
+                continue;
+            };
+            match self.sub_bin {
+                SubBin::Nearest => match self.bin(&local) {
+                    Some((ix, iy)) => {
+                        let offset = self.offset(slot);
+                        let index = offset + iy * self.bins_x + ix;
+                        self.bins[index] += hit.energy;
+                        if let (Some(map), Some(stokes)) = (self.stokes.as_mut(), hit.stokes)
+                            && let Some(cell) = map.get_mut(index)
+                        {
+                            cell.add(&stokes);
+                        }
+                    }
+                    None => self.outside += hit.energy,
+                },
+                SubBin::CloudInCell => self.deposit(slot, &local, hit.energy, hit.stokes),
             }
         }
         Ok(())
+    }
+
+    /// Deposits `energy` — and the Stokes vector that came with it — at `local`
+    /// cloud-in-cell style, or books it outside when the point is off the eyebox.
+    ///
+    /// A neighbour that falls off the grid is folded back onto the edge cell it
+    /// fell off, so a hit anywhere inside the extent deposits exactly `energy`
+    /// (and exactly `stokes`): the assignment conserves weight, it only smooths
+    /// it.
+    fn deposit(&mut self, slot: usize, local: &Vec3, energy: f64, stokes: Option<Stokes>) {
+        let (Some(ux), Some(uy)) = (
+            self.fraction_along(local.x, self.extent_x_mm),
+            self.fraction_along(local.y, self.extent_y_mm),
+        ) else {
+            self.outside += energy;
+            return;
+        };
+        let x = axis_weights(ux, self.bins_x);
+        let y = axis_weights(uy, self.bins_y);
+        let offset = self.offset(slot);
+        for (ix, wx) in x {
+            for (iy, wy) in y {
+                let index = offset + iy * self.bins_x + ix;
+                let weight = wx * wy;
+                self.bins[index] += energy * weight;
+                if let (Some(map), Some(stokes)) = (self.stokes.as_mut(), stokes)
+                    && let Some(cell) = map.get_mut(index)
+                {
+                    let mut part = stokes;
+                    part.s0 *= weight;
+                    part.s1 *= weight;
+                    part.s2 *= weight;
+                    part.s3 *= weight;
+                    cell.add(&part);
+                }
+            }
+        }
+    }
+
+    /// Where a coordinate sits across its extent, `0.0` at the low edge and
+    /// `1.0` at the high one, or `None` outside.
+    fn fraction_along(&self, value: f64, (low, high): (f64, f64)) -> Option<f64> {
+        if value < low || value > high {
+            return None;
+        }
+        Some((value - low) / (high - low))
     }
 
     /// Bins a whole batch of traces against a source's rays.
@@ -307,6 +443,59 @@ impl Eyebox {
         self.outside
     }
 
+    /// The Stokes map of one field and wavelength, row-major like
+    /// [`Eyebox::map`], or `None` when the accumulator was built without
+    /// [`Eyebox::with_stokes`].
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the indices are outside the grid.
+    pub fn stokes_map(&self, field: usize, wavelength: usize) -> Result<Option<&[Stokes]>> {
+        let slot = self
+            .slot(field, wavelength)
+            .ok_or_else(|| Error::InvalidParameter("stokes index outside the eyebox grid".into()))?;
+        let Some(map) = self.stokes.as_ref() else {
+            return Ok(None);
+        };
+        let offset = self.offset(slot);
+        let len = self.bins_x * self.bins_y;
+        match map.get(offset..offset + len) {
+            Some(slice) => Ok(Some(slice)),
+            None => Err(Error::InvalidParameter("stokes slice outside the accumulator".into())),
+        }
+    }
+
+    /// The Stokes vector of everything delivered to the eyebox for one field and
+    /// wavelength, summed over its cells; `S₀` is the energy in the extent.
+    ///
+    /// # Errors
+    /// See [`Eyebox::stokes_map`].
+    pub fn stokes_total(&self, field: usize, wavelength: usize) -> Result<Option<Stokes>> {
+        let Some(map) = self.stokes_map(field, wavelength)? else {
+            return Ok(None);
+        };
+        let mut total = Stokes::default();
+        for cell in map {
+            total.add(cell);
+        }
+        Ok(Some(total))
+    }
+
+    /// The degree of polarization of everything delivered for one field and
+    /// wavelength, in `[0, 1]`; `None` when the accumulator has no Stokes map or
+    /// delivered nothing.
+    ///
+    /// # Errors
+    /// See [`Eyebox::stokes_map`].
+    pub fn polarization_degree(&self, field: usize, wavelength: usize) -> Result<Option<f64>> {
+        let Some(total) = self.stokes_total(field, wavelength)? else {
+            return Ok(None);
+        };
+        if total.s0 <= f64::MIN_POSITIVE {
+            return Ok(None);
+        }
+        Ok(Some(total.degree_of_polarization()))
+    }
+
     /// `Φ_eye / Φ_in` for one field and wavelength.
     ///
     /// # Errors
@@ -366,6 +555,28 @@ impl Eyebox {
     }
 }
 
+/// The two cells one axis coordinate touches, and their weights.
+///
+/// `u` is the position across the extent on `[0, 1]` and the bins are
+/// cell-centred, so `u = 0.5 / bins` is the centre of cell 0 and `u = 0` is its
+/// low corner. The pair sums to exactly one weight; a cell index that falls off
+/// the grid — which happens only in the half-cell border where a corner lies
+/// inside the first or last cell — is folded back onto the edge cell, so the
+/// hit's weight is never lost.
+fn axis_weights(u: f64, bins: usize) -> [(usize, f64); 2] {
+    let last = bins.saturating_sub(1);
+    #[allow(clippy::cast_precision_loss)]
+    let continuous = u * bins as f64 - 0.5;
+    let base = continuous.floor();
+    let fraction = continuous - base;
+    #[allow(clippy::cast_possible_truncation)]
+    let low = base as i64;
+    // The indices are only ever `-1 ..= bins`, so clamping is the whole fold.
+    #[allow(clippy::cast_sign_loss)]
+    let fold = |index: i64| -> usize { index.clamp(0, last as i64) as usize };
+    [(fold(low), 1.0 - fraction), (fold(low + 1), fraction)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,7 +585,7 @@ mod tests {
     use taffeta_core::geometry::Conic;
     use taffeta_core::interaction::Absorbing;
     use taffeta_core::material::Constant;
-    use taffeta_core::{Aperture, Frame, Material, Surface};
+    use taffeta_core::{Aperture, Frame, Material, Ray, Surface};
 
     use crate::scene::SceneSurface;
     use crate::source::{FieldGrid, PupilGrid};
@@ -397,6 +608,18 @@ mod tests {
             .detector(),
         );
         Ok((scene, detector))
+    }
+
+    /// The trace of one ray launched at a detector point.
+    fn land_on(scene: &Scene, x: f64, y: f64) -> Result<TraceResult> {
+        let ray = Ray::new(Vec3::new(x, y, 0.0), Vec3::z(), 532.0, 1.0)?;
+        Tracer::new(scene, &TraceConfig::deterministic()).trace_one(&ray, 1)
+    }
+
+    /// A 4 × 4 eyebox over ±5 mm, i.e. 2.5 mm cells with centres at ±1.25 and
+    /// ±3.75 and corners on the multiples of 2.5.
+    fn four_by_four(detector: usize, mode: SubBin) -> Result<Eyebox> {
+        Ok(Eyebox::new(detector, 4, 4, (-5.0, 5.0), (-5.0, 5.0), 1, 1)?.with_sub_bin(mode))
     }
 
     #[test]
@@ -452,6 +675,79 @@ mod tests {
         assert!((eyebox.outside() - 1.0).abs() < 1e-12);
         assert!((eyebox.efficiency(0, 0)? - 1.0).abs() < 1e-12);
         assert!(eyebox.map(0, 0)?.iter().all(|v| *v == 0.0));
+        Ok(())
+    }
+
+    #[test]
+    fn spreading_is_off_unless_asked_for() -> Result<()> {
+        let (_, detector) = scene_with_detector()?;
+        let eyebox = Eyebox::new(detector, 4, 4, (-5.0, 5.0), (-5.0, 5.0), 1, 1)?;
+        assert_eq!(eyebox.sub_bin, SubBin::Nearest);
+        assert_eq!(eyebox.with_sub_bin_spreading().sub_bin, SubBin::CloudInCell);
+        Ok(())
+    }
+
+    #[test]
+    fn a_hit_at_a_bin_centre_stays_in_one_bin() -> Result<()> {
+        let (scene, detector) = scene_with_detector()?;
+        // Cell (2, 1) of 2.5 mm cells over ±5 mm has its centre at
+        // (1.25, −1.25).
+        let traced = land_on(&scene, 1.25, -1.25)?;
+        let mut eyebox = four_by_four(detector, SubBin::CloudInCell)?;
+        eyebox.accumulate(&scene, &traced, 0, 0)?;
+        let map = eyebox.map(0, 0)?;
+        assert_eq!(map.iter().filter(|v| **v > 0.0).count(), 1, "{map:?}");
+        assert!((map[4 + 2] - 1.0).abs() < 1e-15, "{map:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_hit_on_a_bin_corner_splits_four_ways() -> Result<()> {
+        let (scene, detector) = scene_with_detector()?;
+        // The origin is the corner of the four central cells.
+        let traced = land_on(&scene, 0.0, 0.0)?;
+        let mut eyebox = four_by_four(detector, SubBin::CloudInCell)?;
+        eyebox.accumulate(&scene, &traced, 0, 0)?;
+        let map = eyebox.map(0, 0)?;
+        for (ix, iy) in [(1, 1), (2, 1), (1, 2), (2, 2)] {
+            assert!((map[iy * 4 + ix] - 0.25).abs() < 1e-15, "cell ({ix}, {iy}): {map:?}");
+        }
+        assert_eq!(map.iter().filter(|v| **v > 0.0).count(), 4, "{map:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn spreading_conserves_the_weight_and_touches_more_cells() -> Result<()> {
+        let (scene, detector) = scene_with_detector()?;
+        let traced = land_on(&scene, 0.6, 0.3)?;
+        let mut nearest = four_by_four(detector, SubBin::Nearest)?;
+        let mut spread = four_by_four(detector, SubBin::CloudInCell)?;
+        nearest.accumulate(&scene, &traced, 0, 0)?;
+        spread.accumulate(&scene, &traced, 0, 0)?;
+
+        let total = |eyebox: &Eyebox| -> f64 { eyebox.map(0, 0).map(|m| m.iter().sum()).unwrap_or(f64::NAN) };
+        assert!((total(&nearest) - 1.0).abs() < 1e-15, "nearest {}", total(&nearest));
+        assert!((total(&spread) - 1.0).abs() < 1e-15, "spread {}", total(&spread));
+        // The same energy, deposited over four cells instead of one.
+        assert_eq!(nearest.map(0, 0)?.iter().filter(|v| **v > 0.0).count(), 1);
+        assert_eq!(spread.map(0, 0)?.iter().filter(|v| **v > 0.0).count(), 4);
+        assert!((spread.delivered(0, 0)? - 1.0).abs() < 1e-15);
+        assert!(spread.outside().abs() < 1e-15);
+        Ok(())
+    }
+
+    #[test]
+    fn a_hit_in_the_border_half_cell_keeps_all_its_weight() -> Result<()> {
+        let (scene, detector) = scene_with_detector()?;
+        // The low corner of the eyebox: the outer cell's neighbour is off the
+        // grid, so that share has to be folded back rather than dropped.
+        let traced = land_on(&scene, -5.0, -5.0)?;
+        let mut eyebox = four_by_four(detector, SubBin::CloudInCell)?;
+        eyebox.accumulate(&scene, &traced, 0, 0)?;
+        let map = eyebox.map(0, 0)?;
+        let total: f64 = map.iter().sum();
+        assert!((total - 1.0).abs() < 1e-15, "{map:?}");
+        assert!(eyebox.outside().abs() < 1e-15, "inside the extent is not outside");
         Ok(())
     }
 }

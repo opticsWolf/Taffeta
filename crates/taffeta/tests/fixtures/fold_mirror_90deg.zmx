@@ -1,0 +1,38 @@
+! A single 45 degree fold mirror, written for the taffeta import tests.
+! SURF 1 is the coordinate break that tilts the frame, SURF 2 the mirror, and
+! SURF 3 the image plane 20 mm along the folded axis.
+MODE SEQ
+UNIT MM
+NAME fold mirror 90
+ENPD 20
+FTYP 0 0 1 1 0 0 0 1
+YFLN 0
+WAVM 1 0.5875618 1
+PWAV 1
+SURF 0
+  TYPE STANDARD
+  CURV 0
+  DISZ INFINITY
+SURF 1
+  TYPE COORDBRK
+  PARM 1 0
+  PARM 2 0
+  PARM 3 45
+  PARM 4 0
+  PARM 5 0
+  PARM 6 0
+  DISZ 0
+  DIAM 0
+SURF 2
+  COMM fold
+  STOP
+  TYPE STANDARD
+  CURV 0
+  DISZ 20
+  GLAS MIRROR
+  DIAM 10
+SURF 3
+  TYPE STANDARD
+  CURV 0
+  DISZ 0
+  DIAM 10

@@ -14,9 +14,11 @@
 //! Out of scope for this milestone: PSF, MTF, Seidel sums and Zernike fitting.
 
 pub mod opd;
+pub mod polarized;
 pub mod sampling;
 pub mod spot;
 
 pub use opd::{OpdFan, PupilSample, Wavefront};
+pub use polarized::{PolarizedPupilMap, PolarizedPupilPoint};
 pub use sampling::{FanAxis, PupilPattern};
 pub use spot::{FanPoint, RayFan, SpotDiagram, SpotPoint, statistics};

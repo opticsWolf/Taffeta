@@ -1,0 +1,212 @@
+# taffeta — system builders, first pass
+
+Report of step 3 of the Taffeta plan: the builders that turn a design file, a
+focal length or a waveguide recipe into systems the engines can trace. Everything
+below is inside `crates/taffeta/`, plus two additive changes to
+`crates/taffeta-seq/src/builder.rs` (§2). `taffeta-core`, `taffeta-coatings` and
+`taffeta-waveguide` were not touched.
+
+## 1. Modules and public API
+
+| Module | What it adds |
+|---|---|
+| `lib.rs` | module map, re-exports of every engine (`core`, `seq`, `materials`, `io`, `coatings`, `waveguide`) and of the builders |
+| `error.rs` | `Error` (`thiserror`): `Decode`, `Format`, `Io`, `Seq`, `Waveguide`, `Core`, `UnknownGlass { surface, name, suggestion }`, `InvalidParameter`; `Result` |
+| `import/mod.rs` | `ImportedSystem { name, system, fields, wavelengths, primary_wavelength_index, aperture, report }`, `ImportedAperture { entrance_pupil_diameter_mm, f_number, stop_index }`, `from_model`, `from_zmx`, `from_zmx_bytes`, `from_zmx_file` |
+| `import/glass.rs` | `resolve(FormatGlass, &MaterialLibrary) -> Result<ResolvedGlass, UnknownGlass>`, `GlassSource { Catalogue, ModelGlass { nd, vd }, ConstantIndex { index } }` |
+| `import/report.rs` | `ImportReport { warnings }` (`push`, `surface`, `system`, `carry`, `len`, `is_empty`, `about`, `Display`), `ImportWarning { surface, line, kind, detail }`, `ImportWarningKind { UnsupportedSurfaceType, SolveNotApplied, PickupNotApplied, UnappliedOperand, IgnoredData, GlassModelled, Aperture, CoordinateBreak, FieldCoordinate }` |
+| `lenses.rs` | `SingletSpec` / `Singlet` (`design`, `build`), `AchromatSpec` / `Achromat` (`design`, `build`), `fold_mirror` |
+| `waveguides.rs` | `SlabMedia` (`new`, `of_glass`, `of_index`), `CouplerRegion` (`new`, `azimuth_rad`, `order`, `grating`), `DiffractiveSlabSpec` (`new`, `size`, `in_coupler`, `out_coupler`, `out_coupler_region`, `walls`, `named`), `diffractive_slab`, `MirrorPlane` (`new`, `tilted`, `reflectance`, `coating`), `ReflectiveSlabSpec` (`new`, `size`, `mirror`, `cascade`, `named`), `reflective_slab` |
+| `projector.rs` | `ProjectorPlacement` (`new`, `up`, `exit_pupil_gap_mm`), `ProjectorSource { grid, exit_pupil_diameter_mm, exit_pupil_distance_mm, beam_angles_rad, beam_angles_deg }`, `projector_source` |
+
+## 2. Additive changes to `taffeta-seq`
+
+- `Row::even_asphere(coefficients)` and `Row::is_asphere()`: the row's terms start
+  at r², the ordering of `Asphere::even_coefficients`, and `SystemBuilder::build`
+  turns a row with terms into an `Asphere` geometry (from the curvature, so a flat
+  asphere base works too).
+- `Row::thickness(thickness_mm)`: the gap after the surface, which a row built in
+  advance — a fold mirror — needs to place the surface that follows it.
+
+Two unit tests were added beside them (`builder::tests`, 2 tests). No existing
+behaviour changed: a row without terms is still the plain `Conic`.
+
+## 3. What the import does
+
+- **Units.** The reader has already applied `UNIT`, so the system is in mm whatever
+  the file declared. `unit_cm/in/m/mm` import to the same system (§6).
+- **Rows.** The object surface becomes the `Conjugate` and the object medium; each
+  later surface becomes one `Row`, so a row index is `SURF` − 1.
+- **Radii, conics, aspheres.** A zero curvature is the plane the row writes as
+  `0.0`. `EVENASPH` `PARM 1 … 8` (r⁴ … r¹⁸) go to `Row::even_asphere` behind one
+  leading zero.
+- **Glasses.** Looked up in the catalogue (case-insensitive, through its aliases);
+  a name the catalogue lacks is modelled from the file's `n_d`/`V_d` — a
+  `ModelGlass` fit with a declared 400–700 nm range — or as a constant index when
+  only `n_d` is given, and reported. Neither hint: `Error::UnknownGlass` naming the
+  glass and suggesting a near catalogue name. A hint that is not a possible index
+  (`0`, negative) counts as absent, because OpticStudio writes zeros there.
+- **Mirrors.** `GLAS MIRROR` is `Row::mirror()`, and the model folds the axis after
+  it.
+- **Coordinate breaks.** A `COORDBRK` is not a row: its tilt and decenter are
+  folded onto the next surface's vertex, which is where the row model applies a
+  break. The order flag, a non-zero break thickness (the file pivots at the break,
+  the row at the next vertex) and the sum of several breaks onto one vertex are
+  reported.
+- **Clear apertures.** `DIAM` is the row's semi-diameter, `CLAP` replaces it with
+  the file's own `Aperture`, `FLAP` marks the row for
+  `SequentialSystem::solve_semi_diameters`. An annulus is reported, because
+  `Aperture::contains` transmits inside the ring and a Zemax central hole is the
+  other way round.
+- **The pupil.** `ENPD` replaces the stop's clear semi-diameter with half of it —
+  in Zemax the entrance pupil diameter is what defines the pupil — and a
+  disagreement with the file's own `DIAM` is reported. `FNUM` is carried, not
+  applied. A file that declares a pupil but flags no stop is reported as such.
+- **The image.** A last surface that is a plane, carries no glass and is not the
+  stop becomes `SurfaceRole::Image`, so `bfl()` measures from the last optical
+  surface and a spot is read where the file puts the image.
+- **Fields.** `FTYP 0`/`4` are angles, `FTYP 1` object heights. `FTYP 2`/`3`
+  (image heights) are converted to `θ = atan(h / EFL)` with the paraxial focal
+  length at the primary wavelength, and reported.
+- **Never silent.** Every reader finding is carried into the report (solves,
+  pickups, unapplied operands, inactive data), and so is every conversion decision.
+- **Refused** with a message naming the surface: a negative thickness (the
+  double-pass layout), an infinite thickness with surfaces behind it, a glass with
+  no catalogue entry and no hint, an unnamed field type, nothing after the object,
+  no wavelength.
+
+## 4. Lenses
+
+`Singlet` and `Achromat` solve the **thick** system: thin-lens curvatures from the
+bending (Coddington's shape factor) or from the achromatic condition
+`φ₁/V₁ + φ₂/V₂ = 0`, then one uniform scale of every curvature (which leaves the
+bending alone) until the paraxial focal length of the real stack is the target. The
+scale is seeded in closed form — the `C` element of the product is a polynomial in
+the scale — and finished by Newton on the real system; a residual worse than
+1e-10 relative is an error, not a lens. `build` appends an image plane at the
+paraxial focus when that focus is real. Both check the semi-diameter against the
+edge thickness.
+
+`fold_mirror(turn_deg, semi_diameter_mm)` is a flat mirror whose tilt is
+`(180 − turn)/2`, so `90` is the classic 45° fold and `180` a normal-incidence
+retroreflection.
+
+## 5. Waveguides
+
+`diffractive_slab` fills a `SlabBuilder` with an in-coupler patch and one or more
+out-coupler patches (footprint, centre, azimuth, order, efficiency) on the two
+faces, plus the edge walls; it refuses a patch that reaches outside its face, since
+no ray would ever meet it. `reflective_slab` fills a `CascadeBuilder` with the
+mirror planes; `ReflectiveSlabSpec::cascade` places `n` parallel 45° splitters on a
+pitch with `equal_output_reflectances(n)`, so every out-coupled beam carries `1/n`.
+A mirror coat can be any `taffeta_coatings` stack.
+
+## 6. Fixtures
+
+Every `.zmx` in `crates/taffeta-io/tests/fixtures` through
+`import::from_zmx_file`, with the catalogue the tests use (the presets plus the six
+glasses the fixtures name without a hint). EFL is `taffeta-seq`'s paraxial value at
+the primary wavelength; *findings* is how many entries the report has.
+
+| File | Rows, stop | Fields, λ | EFL (mm) | Findings |
+|---|---|---|---|---|
+| `asphere_iso_8859_1.zmx` | 3, 0 | 12, 1 | 31.299926 | 26 |
+| `circular_aperture_example_with_aperture.zmx` | 23, 10 | 3, 3 | 18.544147 | 125 |
+| `cooke_triplet_benchmark.zmx` | 7, 3 | 3, 3 | 53.433477 | 1 |
+| `cooke_triplet_f4_5.zmx` | 7, 3 | 3, 3 | 50.021351 | 1 |
+| `double_gauss_f2_0.zmx` | 12, 5 | 3, 3 | 50.002163 | 1 |
+| `flat_transmission_grating.zmx` | refused | — | — | `Line 102: surface type 'DGRATING' is not supported` |
+| `inactive_wavelengths.zmx` | 2, 0 | 1, 1 | — (afocal) | 1 |
+| `lens1.zmx` | 8, 4 | 3, 3 | 25.010630 | 3 |
+| `lens2.zmx` | 3, 0 | 1, 1 | 22.499351 | 6 |
+| `lens_floa.zmx` | 4, 2 | 1, 1 | 20.210667 | 3 |
+| `lens_offset_aperture.zmx` | 2, 0 | 1, 1 | — (afocal) | 4 |
+| `one_mirror_up_45deg.zmx` | refused | — | — | `surface 5: the thickness -20 mm is negative … double-pass … return path` |
+| `plano_convex_100mm.zmx` | 3, none | 1, 1 | 99.999994 | 1 |
+| `simple_fold_mirror_up.zmx` | refused | — | — | `surface 6: the thickness -50 mm is negative … double-pass … return path` |
+| `unit_cm.zmx`, `unit_in.zmx`, `unit_m.zmx`, `unit_mm.zmx` | 2, none | 1, 1 | 65.240431 | 1 |
+
+The one finding the four `unit_*` files share is the entrance pupil diameter with
+no stop flag to attach it to; the others' findings are their solves, pickups,
+`MIRR`/`SLAB`/`POPS` records and modelled glasses, none of them silent.
+`crates/taffeta/tests/fixtures/fold_mirror_90deg.zmx` is written for this crate: a
+45° break, a mirror and an image 20 mm along the folded axis.
+
+## 7. Evidence
+
+**The import traces what the file says.** The Cooke triplet fixture's EFL is
+50.02135050591799 mm and the Double Gauss's 50.002162605980374 mm, each within
+1e-9 relative of the test's *own* y–nu trace of the same file — written out in
+`tests/import.rs`, sharing no code with the conversion or with `taffeta-seq`'s
+paraxial model. `plano_convex_100mm.zmx` lands at 99.9999943641899 mm, i.e. 100 mm.
+The four `unit_*` files import to one system: same curvatures, thicknesses,
+asphere sags at three heights and EFL, to 1e-12 relative. `N-BK7`, `n-bk7`, `BK7`
+and `bk7` all reach the catalogue rather than being modelled, i.e. the lookup is
+case-insensitive and follows the aliases.
+
+**Against `taffeta-seq`'s presets.** Neither fixture is the preset's prescription,
+so the comparison is a difference in design and not a precision check:
+`cooke_triplet_f4_5.zmx` is OpticsLab's f/4.5 Cooke — same SK16/F2 glasses, other
+radii and thicknesses — at 50.021 mm against the preset's
+50.00138590456503 mm (50.001377893984 with SK16 pinned to its d-line index, the
+number `MILESTONE.md` records): 0.04 % apart, 400 000 times the 1e-9 tolerance, and
+the test asserts both bounds so the comparison cannot go vacuous.
+`double_gauss_f2_0.zmx` is a 50 mm f/2.0 design in N-SSK2/N-SK2/F5/N-SK16, while
+the preset is the 100.2 mm f/1.7 Lautenbacher design in S-LAM3/S-BAH11/N-SF5: the
+ratio is a half (0.499).
+
+**Lenses.** Six singlets (equiconvex ±, plano-convex both ways, a meniscus, a fast
+flint) and four achromats (two glass pairs, both signs of focal length) hit their
+focal length to 1e-9 relative as `taffeta-seq`'s paraxial trace measures it — three
+orders inside the 1e-6 requirement — and the back focal distance the builder
+reports is the engine's to 1e-9. The SK16/F2 achromat's F–C focal shift is
+0.1065 mm against 1.6472 mm for a same-power SK16 singlet (6.5 %), which is the
+secondary spectrum the cement leaves.
+
+**Waveguides.** The diffractive slab's faces are grating regions, its aperture is
+the plate outline, and a trace through it closes its ledger to 1e-12. The
+three-mirror cascade's reflectances are 1/3, 1/2, 1 and one ray's ledger closes to
+1e-12.
+
+**Lens + waveguide.** A 60 mm plano-convex N-BK7 projector, its stop on the front
+surface, gives a source of 3 fields × 19 pupil points (a 16 mm exit pupil sampled
+by two rings) at the in-coupler of a 1 mm, n = 1.8 diffractive slab with a 380 µm
+period. The 57 rays trace through the plate with every ledger closing to 1e-12,
+and the eyebox books exactly what the traces delivered: `closes(1e-12, …)` and
+`outside() == 0`. 0.848 of the projector's flux reaches the eye plane — 0.878 for
+the axial field and 0.825 at 2°, 19 of 64 bins lit — which is the *through* flux
+as well as the out-coupled beams, because this fixture's eye plane sits above the
+whole plate and sees both; the assertion is only that the study is a closed,
+non-zero energy book, not that the fixture is an efficient combiner. A field the
+lens cannot carry is an error naming it, and the source's pupil grid is the paraxial
+exit pupil rather than a guess.
+
+## 8. Tests
+
+| Suite | Tests |
+|---|---|
+| `crates/taffeta/tests/import.rs` | 14 |
+| `crates/taffeta/tests/lenses.rs` | 8 |
+| `crates/taffeta/tests/waveguides.rs` | 8 |
+| `crates/taffeta/tests/projector.rs` | 5 |
+| `taffeta-seq` `builder::tests` (new) | 2 |
+| doc test in `lib.rs` | 1 |
+
+`cargo test -p taffeta -p taffeta-seq -p taffeta-io` and
+`cargo clippy -p taffeta -p taffeta-seq --all-targets` pass; the crate's docs build
+without warnings (`cargo doc -p taffeta --no-deps`).
+
+## 9. What is not here
+
+- **Polarization and coatings on imported glasses**: an imported system carries
+  materials and geometry; a coating named by `COAT` is reported as an unapplied
+  operand rather than looked up.
+- **Zemax solvers**: a `DIAM` solve is preserved and reported, not solved, apart
+  from `FLAP` (which is exactly the footprint solve). A "marginal ray height" solve
+  on a radius would need the solve engine the plan puts later.
+- **Backward propagation**: a double-pass layout is refused, not modelled.
+- **Freeform imports**: `TOROIDAL`, `BICONIC`, `ZERNIKE`, `QCON` and `QBFS` import
+  as their conic base, with a finding.
+- **The combined study is a fixture, not a design**: the projector is a singlet and
+  the slab a flat two-region plate. Uniformity across the eyebox, graded
+  out-couplers and a real projector prescription are the next steps' business.

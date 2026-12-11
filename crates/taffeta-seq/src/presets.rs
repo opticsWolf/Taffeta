@@ -114,42 +114,16 @@ pub fn double_gauss_100mm(catalogue: &MaterialLibrary) -> Result<SequentialSyste
 #[cfg(test)]
 mod tests {
     use super::*;
-    use taffeta_core::material::{Constant, Vacuum};
+    use taffeta_core::material::Constant;
     use taffeta_materials::{NavetteMaterial, SellmeierN, presets::presets};
 
-    /// A catalogue with the glasses the presets need.
-    ///
-    /// The three non-preset glasses use the Sellmeier fits of their datasheets,
-    /// with `(Bᵢ, Cᵢ)` in µm²: Schott N-SF5, and OHARA S-LAM3 and S-BAH11.
+    /// A catalogue with the glasses the presets need: `taffeta-materials`'
+    /// presets own N-SK16, N-SF5, S-LAM3 and S-BAH11, so nothing is written
+    /// down here twice. SK16 is pinned to its d-line index because the reference
+    /// numbers of the Cooke triplet were produced with that constant.
     fn catalogue() -> MaterialLibrary {
         let mut library = presets();
-        library.insert(std::sync::Arc::new(Vacuum));
-        // SK16 at its published d-line index; the reference test does the same.
         library.insert(std::sync::Arc::new(Constant::real("SK16", 1.62041)));
-        library.insert(std::sync::Arc::new(NavetteMaterial::new(
-            "s-lam3",
-            SellmeierN::from_pairs([
-                (1.642_587_13, 0.008_682_460_20),
-                (0.239_634_610, 0.035_122_624_2),
-                (1.224_830_26, 116.604_369),
-            ]),
-        )));
-        library.insert(std::sync::Arc::new(NavetteMaterial::new(
-            "s-bah11",
-            SellmeierN::from_pairs([
-                (1.571_388_60, 0.009_108_079_36),
-                (0.147_869_313, 0.040_240_168_4),
-                (1.280_928_46, 130.399_367),
-            ]),
-        )));
-        library.insert(std::sync::Arc::new(NavetteMaterial::new(
-            "n-sf5",
-            SellmeierN::from_pairs([
-                (1.524_818_89, 0.011_254_756),
-                (0.187_085_527, 0.058_899_539_2),
-                (1.427_290_15, 129.141_675),
-            ]),
-        )));
         library
     }
 

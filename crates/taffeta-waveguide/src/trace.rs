@@ -12,17 +12,21 @@
 //! mode:
 //!
 //! ```text
-//! delivered + absorbed + cutoff + escaped = input
+//! delivered + absorbed + cutoff + escaped + edge = input
 //! ```
 //!
 //! `delivered` is energy removed at a [`SurfaceRole::Detector`] surface,
-//! `absorbed` is energy removed anywhere else (an absorbing interaction, a
-//! coating's `R + T < 1`, an interaction that produced no branch at all),
-//! `cutoff` is energy dropped because a branch fell below
-//! [`TraceConfig::energy_cutoff`] or the depth limit, and `escaped` is energy
-//! that left the scene. Because each split deposits `parent − Σ children` in
-//! the absorbed bucket, the four numbers add up to the input whatever the
-//! interactions do, up to `f64` rounding of the summation.
+//! `absorbed` is energy removed at any other optical surface (an absorbing
+//! interaction, a coating's `R + T < 1`, an interaction that produced no
+//! branch at all),
+//! `edge` is energy removed at a [`SurfaceRole::Edge`] side wall — light the
+//! slab lost through its own rim, reported on its own so an absorbing wall
+//! does not look like a coating loss — `cutoff` is energy dropped because a
+//! branch fell below [`TraceConfig::energy_cutoff`] or the depth limit, and
+//! `escaped` is energy that left the scene. Because each split deposits
+//! `parent − Σ children` in the bucket of the surface it happened on, the five
+//! numbers add up to the input whatever the interactions do, up to `f64`
+//! rounding of the summation.
 //!
 //! # Two modes
 //!
@@ -39,6 +43,35 @@
 //! [`TraceConfig::seed`] and the ray index, so a batch is reproducible
 //! whatever the thread count.
 //!
+//! # Polarized mode
+//!
+//! [`Tracer::trace`] follows power weights, which is all a scalar ledger needs.
+//! [`Tracer::trace_one_polarized`] follows the **field**: every branch carries a
+//! complex 3-vector, its operator comes from
+//! [`branch_amplitudes`](taffeta_core::polarization::branch_amplitudes) — the
+//! coating's `r_s, r_p` and `t_s, t_p`, or the bare interface's — and its
+//! **energy is `|E|²`** rather than the interaction's scalar weight. The ledger is
+//! the same five buckets computed the same way, so
+//! `delivered + absorbed + edge + cutoff + escaped = input` still holds; what
+//! changes is that the two polarizations of one geometry no longer share a
+//! number, and [`PathStep::field`](crate::path::PathStep::field) and
+//! [`DetectorHit::stokes`] record which light went where.
+//!
+//! The input is a [`JonesVector`] written in the `(ŝ, p̂_in)` pair of the first
+//! surface the ray meets, or a world-frame field through
+//! [`Tracer::trace_one_polarized_field`]; an **unpolarized** beam is the
+//! incoherent sum of [`JonesVector::orthogonal_pair`], which
+//! [`Tracer::trace_polarized_unpolarized`] runs for you. Both modes work in
+//! [`TraceMode::Deterministic`] and [`TraceMode::RussianRoulette`], whose draw is
+//! proportional to the branch's field power and whose chosen branch is
+//! renormalized to the whole non-absorbed energy, keeping its state.
+//!
+//! One consequence is worth stating: an *uncoated* surface is ideal in the scalar
+//! trace (`weight = 1`) and Fresnel in the polarized one, because the polarization
+//! has real amplitudes to give. Attach a `FresnelCoating` to a surface whose losses
+//! are meant to be physical and the two modes agree there, which is what the tests
+//! compare.
+//!
 //! # Parallelism
 //!
 //! [`Tracer::trace`] maps over the input rays with rayon and collects in input
@@ -47,7 +80,12 @@
 
 use rayon::prelude::*;
 
-use taffeta_core::interaction::BranchKind;
+use taffeta_core::fresnel::Index;
+use taffeta_core::interaction::{Branch, BranchKind, Context};
+use taffeta_core::nalgebra::Matrix3;
+use taffeta_core::polarization::{
+    ComplexField, JonesMatrix, JonesVector, Stokes, branch_amplitudes,
+};
 use taffeta_core::{Outgoing, Ray, Vec3};
 
 use crate::error::Result;
@@ -142,6 +180,12 @@ pub struct DetectorHit {
     pub tir_count: u32,
     /// Number of interactions before it arrived.
     pub depth: u32,
+    /// The field that was removed here, in world coordinates, when the trace was
+    /// polarized; `None` in a scalar trace.
+    pub field: Option<ComplexField>,
+    /// The Stokes parameters of that field in the hit's `(ŝ, p̂)` pair, when the
+    /// trace was polarized.
+    pub stokes: Option<Stokes>,
 }
 
 /// What one input ray became.
@@ -151,8 +195,13 @@ pub struct TraceResult {
     pub input: f64,
     /// Energy removed at a detector surface.
     pub delivered: f64,
-    /// Energy removed at a non-detector surface.
+    /// Energy removed at an optical surface that is not a detector or a side
+    /// wall.
     pub absorbed: f64,
+    /// Energy removed at a side wall of the plate, i.e. light the slab lost
+    /// through its edge. Kept apart from [`TraceResult::absorbed`] so an
+    /// absorbing rim does not read as a coating loss.
+    pub edge: f64,
     /// Energy dropped below the cutoff, past the depth limit or past the
     /// interaction cap.
     pub cutoff: f64,
@@ -172,10 +221,10 @@ pub struct TraceResult {
 }
 
 impl TraceResult {
-    /// `delivered + absorbed + cutoff + escaped`.
+    /// `delivered + absorbed + edge + cutoff + escaped`.
     #[must_use]
     pub fn accounted(&self) -> f64 {
-        self.delivered + self.absorbed + self.cutoff + self.escaped
+        self.delivered + self.absorbed + self.edge + self.cutoff + self.escaped
     }
 
     /// Energy unaccounted for, `input − accounted`; zero in exact arithmetic.
@@ -271,12 +320,15 @@ impl<'a> Tracer<'a> {
                             energy: removed,
                             tir_count: item.tir,
                             depth: item.depth,
+                            field: None,
+                            stokes: None,
                         });
                         if record && out.paths.len() < cfg.max_paths {
                             out.paths.push(PathRecord { steps: item.path.clone() });
                         }
                     }
                     SurfaceRole::Optical => out.absorbed += removed,
+                    SurfaceRole::Edge => out.edge += removed,
                 }
             }
 
@@ -314,6 +366,7 @@ impl<'a> Tracer<'a> {
                         kind: branch.kind,
                         energy: child.energy,
                         point: hit.global.point,
+                        field: None,
                     });
                 }
                 stack.push(Pending {
@@ -356,6 +409,448 @@ fn roulette_pick(branches: &[Outgoing], u: f64, total: f64) -> usize {
     }
     // Only reachable through rounding at the far end of the last branch.
     branches.len().saturating_sub(1)
+}
+
+/// What one input ray became when its *field* was traced.
+///
+/// The ledger is the one a scalar trace produces, with the one difference that
+/// makes the mode worth having: every energy in it is a field power `|E|²`, not a
+/// scalar branch weight. At a coated or bare interface the two differ, because
+/// `r_s` and `r_p` are two operators; for an unpolarized input — the incoherent
+/// sum of [`JonesVector::orthogonal_pair`] — the two runs add up to the scalar
+/// numbers wherever the scene's surfaces carry physical losses of their own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PolarizedTraceResult {
+    /// The energy ledger, in field powers.
+    pub trace: TraceResult,
+    /// The field of the last state the tracer resolved, in world coordinates.
+    /// Every detector hit carries its own in [`DetectorHit::field`].
+    pub field: ComplexField,
+    /// The accumulated 3×3 polarization ray-tracing matrix of that state.
+    pub prt: Matrix3<Index>,
+    /// The `(ŝ, p̂_in)` pair of the **first** surface the ray met — the pair the
+    /// input state was written in, and the one the accumulated matrix is read
+    /// back from. `None` for a ray that met nothing.
+    pub input_basis: Option<(Vec3, Vec3)>,
+    /// The `(ŝ, p̂)` pair of the last surface it met, so that [`Self::stokes`]
+    /// has a basis to write the field in.
+    pub basis: Option<(Vec3, Vec3)>,
+}
+
+impl PolarizedTraceResult {
+    /// `|E|²` of the resolved state.
+    #[must_use]
+    pub fn power(&self) -> f64 {
+        self.field.iter().map(|z| z.norm_sqr()).sum()
+    }
+
+    /// The Stokes parameters of the resolved field in the last hit's `(ŝ, p̂)`
+    /// pair, or `None` for a state that never met a surface.
+    #[must_use]
+    pub fn stokes(&self) -> Option<Stokes> {
+        self.basis.map(|(s_hat, p_hat)| Stokes::from_field(&self.field, &s_hat, &p_hat))
+    }
+
+    /// The accumulated matrix read back as a 2×2 between the launch pair and the
+    /// pair of the last hit, or `None` for a state that never met a surface.
+    ///
+    /// This is what [`Self::diattenuation`] and [`Self::retardance`] describe; a
+    /// 3×3 in world coordinates cannot be two-dimensioned without naming the two
+    /// bases it runs between.
+    #[must_use]
+    pub fn jones(&self) -> Option<JonesMatrix> {
+        Some(JonesMatrix::from_prt(&self.prt, self.input_basis?, self.basis?))
+    }
+
+    /// Chipman's diattenuation of the accumulated matrix, in `[0, 1]`.
+    #[must_use]
+    pub fn diattenuation(&self) -> Option<f64> {
+        self.jones().map(|j| j.diattenuation())
+    }
+
+    /// Chipman's retardance of the accumulated matrix in radians, in `[0, π]`.
+    #[must_use]
+    pub fn retardance(&self) -> Option<f64> {
+        self.jones().and_then(|j| j.retardance())
+    }
+
+    /// `delivered + absorbed + edge + cutoff + escaped`, which is the input.
+    #[must_use]
+    pub fn accounted(&self) -> f64 {
+        self.trace.accounted()
+    }
+
+    /// Whether the ledger closes within `tolerance` absolute energy.
+    #[must_use]
+    pub fn closes(&self, tolerance: f64) -> bool {
+        self.trace.closes(tolerance)
+    }
+}
+
+/// One ray waiting to be traced, with its field.
+#[derive(Debug, Clone)]
+struct PolarizedPending {
+    /// The ray, whose energy is `|field|²`.
+    ray: Ray,
+    /// The field it carries, in world coordinates.
+    field: ComplexField,
+    /// The input state, for the one item launched before a plane of incidence
+    /// exists; every child carries `None`.
+    state: Option<JonesVector>,
+    /// The operator accumulated behind it.
+    prt: Matrix3<Index>,
+    /// The `(ŝ, p̂)` pair of the last surface it met.
+    basis: Option<(Vec3, Vec3)>,
+    /// Interactions behind it.
+    depth: u32,
+    /// TIR steps behind it.
+    tir: u32,
+    /// The path, empty unless recording.
+    path: Vec<PathStep>,
+}
+
+/// The state a trace resolves last: its field, its accumulated operator and the
+/// pair the operator ends in.
+type ResolvedState = (ComplexField, Matrix3<Index>, Option<(Vec3, Vec3)>);
+
+/// One outgoing branch of an interaction, with the field it would carry.
+#[derive(Debug, Clone)]
+struct ChildState {
+    /// The field after the branch's operator.
+    field: ComplexField,
+    /// The operator itself.
+    matrix: Matrix3<Index>,
+    /// The `(ŝ, p̂)` pair the outgoing field is written in.
+    basis: (Vec3, Vec3),
+    /// The outgoing direction.
+    direction: Vec3,
+}
+
+impl ChildState {
+    /// The power the field carries, `|E|²`.
+    fn power(&self) -> f64 {
+        self.field.iter().map(|z| z.norm_sqr()).sum()
+    }
+}
+
+/// The `(ŝ, p̂)` pair a Jones state is written in at the launch: the
+/// deterministic transverse pair of the ray's own direction
+/// ([`sp_basis`](taffeta_core::polarization::sp_basis) with a degenerate normal,
+/// which falls back to the documented axis).
+///
+/// Every ray of a parallel bundle starts in the same pair, so one [`JonesVector`]
+/// means the same thing for all of them.
+#[must_use]
+pub fn launch_basis(direction: &Vec3) -> (Vec3, Vec3) {
+    taffeta_core::polarization::sp_basis(direction, &-*direction)
+}
+
+/// Index of the child a field-power-proportional draw at `u` on `[0, total)`
+/// picks.
+fn roulette_pick_fields(children: &[ChildState], u: f64, total: f64) -> usize {
+    let target = u * total;
+    let mut acc = 0.0;
+    for (i, child) in children.iter().enumerate() {
+        acc += child.power();
+        if target < acc {
+            return i;
+        }
+    }
+    children.len().saturating_sub(1)
+}
+
+impl Tracer<'_> {
+    /// Traces one ray carrying `input`, from an explicit stream seed.
+    ///
+    /// The state is written in the `(ŝ, p̂_in)` pair of the **first surface the
+    /// ray meets**, which is the first place a plane of incidence exists; it
+    /// becomes [`PolarizedTraceResult::input_basis`]. Its power is the ray's
+    /// energy — the field is scaled so that `|E|² = ray.energy` — and every
+    /// branch's energy is its own `|E|²` afterwards. A ray that meets nothing is
+    /// read in its [launch basis](launch_basis).
+    ///
+    /// # Errors
+    /// Propagates surface intersection, interaction and ray construction errors
+    /// from `taffeta-core`.
+    pub fn trace_one_polarized(
+        &self,
+        ray: &Ray,
+        input: &JonesVector,
+        seed: u64,
+    ) -> Result<PolarizedTraceResult> {
+        self.trace_polarized_inner(ray, Some(*input), None, seed)
+    }
+
+    /// Traces one ray carrying a field already written in **world** coordinates.
+    ///
+    /// A component along the launch direction is not carried by any surface,
+    /// which projects onto its own transverse pair, so a caller that builds the
+    /// field from [`launch_basis`] loses nothing.
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_one_polarized`].
+    pub fn trace_one_polarized_field(
+        &self,
+        ray: &Ray,
+        field: &ComplexField,
+        seed: u64,
+    ) -> Result<PolarizedTraceResult> {
+        self.trace_polarized_inner(ray, None, Some(*field), seed)
+    }
+
+    /// The shared loop: `state` is written in the first hit's pair, `field` is a
+    /// field in world coordinates that needs no conversion.
+    fn trace_polarized_inner(
+        &self,
+        ray: &Ray,
+        state: Option<JonesVector>,
+        field: Option<ComplexField>,
+        seed: u64,
+    ) -> Result<PolarizedTraceResult> {
+        let cfg = self.config;
+        let record = cfg.max_paths > 0;
+        let mut rng = Rng::new(seed);
+        let mut scratch: Vec<usize> = Vec::with_capacity(self.scene.len());
+        let mut branches: Vec<Branch> = Vec::with_capacity(4);
+        let mut children: Vec<ChildState> = Vec::with_capacity(4);
+        let given = field.unwrap_or_else(ComplexField::zeros);
+        let given_power: f64 = given.iter().map(|z| z.norm_sqr()).sum();
+        // In polarized mode `energy` is `|E|²` everywhere, from the launch on.
+        let mut root = *ray;
+        if field.is_some() {
+            root.energy = given_power;
+        }
+        let mut stack: Vec<PolarizedPending> = vec![PolarizedPending {
+            ray: root,
+            field: given,
+            state,
+            prt: Matrix3::identity(),
+            basis: None,
+            depth: 0,
+            tir: 0,
+            path: Vec::new(),
+        }];
+        let mut out = TraceResult { input: root.energy, ..TraceResult::default() };
+        let mut input_basis: Option<(Vec3, Vec3)> = None;
+        let mut resolved: Option<ResolvedState> = None;
+
+        while let Some(item) = stack.pop() {
+            let energy = item.ray.energy;
+            // The stack is LIFO, so the state popped last is the one the tracer
+            // resolved last — which is what the result reports.
+            resolved = Some((item.field, item.prt, item.basis));
+            if energy < cfg.energy_cutoff {
+                out.cutoff += energy;
+                continue;
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let capped = out.interactions as usize >= cfg.max_interactions;
+            if item.depth > cfg.max_depth || capped {
+                out.cutoff += energy;
+                continue;
+            }
+            let Some((id, hit)) = self.scene.nearest(&item.ray, cfg.t_min, &mut scratch)? else {
+                out.escaped += energy;
+                continue;
+            };
+            let scene_surface = &self.scene.surfaces()[id];
+            let (n1, n2) = scene_surface.media(hit.global.front_face, item.ray.wavelength_nm);
+            let surface = &scene_surface.surface;
+            let coating = surface.interaction.coating().or(surface.coating.as_deref());
+            let kind = surface.interaction.kind();
+            let ctx = Context {
+                direction: hit.local_ray.direction,
+                hit: &hit.local,
+                n1,
+                n2,
+                wavelength_nm: item.ray.wavelength_nm,
+                coating,
+            };
+            branches.clear();
+            surface.interaction.interact(&ctx, &mut branches);
+            out.interactions += 1;
+            out.max_depth = out.max_depth.max(item.depth + 1);
+
+            // The field every branch would carry, and the pair it is written in.
+            children.clear();
+            let basis_in = taffeta_core::polarization::sp_basis(&item.ray.direction, &hit.global.normal);
+            if input_basis.is_none() {
+                input_basis = Some(basis_in);
+            }
+            // A launched state becomes a field here, where the plane of incidence
+            // first exists.
+            let mut incident = item.field;
+            if let Some(launched) = item.state {
+                let scale = energy.max(0.0).sqrt();
+                incident = launched.to_field(&basis_in.0, &basis_in.1);
+                for z in incident.iter_mut() {
+                    *z *= scale;
+                }
+            }
+            for branch in &branches {
+                let direction = surface.frame.to_global_direction(branch.direction);
+                let amplitudes = branch_amplitudes(&ctx, branch, kind);
+                let matrix = amplitudes.prt(&item.ray.direction, &hit.global.normal, &direction);
+                let p_hat = taffeta_core::polarization::p_out(&basis_in.0, &direction, amplitudes.side);
+                children.push(ChildState {
+                    field: matrix * incident,
+                    matrix,
+                    basis: (basis_in.0, p_hat),
+                    direction,
+                });
+            }
+
+            // Whatever the branches do not carry was removed at this surface.
+            let carried: f64 = children.iter().map(ChildState::power).sum();
+            let removed = (energy - carried).max(0.0);
+            if removed > 0.0 {
+                let stokes = Some(Stokes::from_field(&incident, &basis_in.0, &basis_in.1));
+                match scene_surface.role {
+                    SurfaceRole::Detector => {
+                        out.delivered += removed;
+                        out.detector_hits.push(DetectorHit {
+                            surface: id,
+                            point: hit.global.point,
+                            energy: removed,
+                            tir_count: item.tir,
+                            depth: item.depth,
+                            field: Some(incident),
+                            stokes,
+                        });
+                        if record && out.paths.len() < cfg.max_paths {
+                            out.paths.push(PathRecord { steps: item.path.clone() });
+                        }
+                    }
+                    SurfaceRole::Optical => out.absorbed += removed,
+                    SurfaceRole::Edge => out.edge += removed,
+                }
+            }
+
+            if children.is_empty() {
+                continue;
+            }
+            let chosen = match cfg.mode {
+                TraceMode::Deterministic => None,
+                TraceMode::RussianRoulette => Some(roulette_pick_fields(&children, rng.next_f64(), carried)),
+            };
+            let full = energy - removed;
+            for (i, child) in children.iter().enumerate() {
+                if chosen.is_some_and(|pick| pick != i) {
+                    continue;
+                }
+                let mut child_field = child.field;
+                let mut child_power = child.power();
+                if chosen.is_some() {
+                    // The chosen branch carries the whole non-absorbed energy:
+                    // renormalize its field, which keeps its state.
+                    if child_power > f64::MIN_POSITIVE {
+                        let scale = (full / child_power).sqrt();
+                        for z in child_field.iter_mut() {
+                            *z *= scale;
+                        }
+                        child_power = full;
+                    }
+                }
+                let branch = &branches[i];
+                let is_tir = branch.kind == BranchKind::TotalInternalReflection;
+                if is_tir {
+                    out.tir_count += 1;
+                }
+                let mut path = Vec::new();
+                if record {
+                    path.clone_from(&item.path);
+                    path.push(PathStep {
+                        surface: id,
+                        kind: branch.kind,
+                        energy: child_power,
+                        point: hit.global.point,
+                        field: Some(child_field),
+                    });
+                }
+                let mut next = Ray::new(
+                    hit.global.point,
+                    child.direction,
+                    item.ray.wavelength_nm,
+                    child_power,
+                )?;
+                next.energy = child_power;
+                stack.push(PolarizedPending {
+                    ray: next,
+                    field: child_field,
+                    state: None,
+                    prt: child.matrix * item.prt,
+                    basis: Some(child.basis),
+                    depth: item.depth + 1,
+                    tir: item.tir + u32::from(is_tir),
+                    path,
+                });
+            }
+        }
+
+        let (exit_field, prt, basis) = match resolved {
+            Some(state) => state,
+            None => {
+                // Nothing was reached: the launch pair is the only basis there is.
+                let pair = launch_basis(&ray.direction);
+                input_basis = Some(pair);
+                let incident = state.map_or(given, |s| s.to_field(&pair.0, &pair.1));
+                (incident, Matrix3::identity(), None)
+            }
+        };
+        Ok(PolarizedTraceResult { trace: out, field: exit_field, prt, input_basis, basis })
+    }
+
+    /// Traces a batch of rays carrying `input`, in input order.
+    ///
+    /// # Errors
+    /// Fails with the first ray's error; see [`Tracer::trace_one_polarized`].
+    pub fn trace_polarized(&self, rays: &[Ray], input: &JonesVector) -> Result<Vec<PolarizedTraceResult>> {
+        rays.par_iter()
+            .enumerate()
+            .map(|(index, ray)| {
+                #[allow(clippy::cast_possible_truncation)]
+                let index = index as u64;
+                self.trace_one_polarized(ray, input, Rng::stream_seed(self.config.seed, index))
+            })
+            .collect()
+    }
+
+    /// Traces one ray for the two orthogonal states an **unpolarized** beam is
+    /// decomposed into, from an explicit stream seed.
+    ///
+    /// `[0]` is the s state and `[1]` the p state of the ray's
+    /// [launch basis](launch_basis); the two are incoherent, so their energies
+    /// and their Stokes vectors add.
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_one_polarized`].
+    pub fn trace_one_polarized_unpolarized(
+        &self,
+        ray: &Ray,
+        seed: u64,
+    ) -> Result<[PolarizedTraceResult; 2]> {
+        let pair = JonesVector::orthogonal_pair();
+        Ok([
+            self.trace_one_polarized(ray, &pair[0], seed)?,
+            self.trace_one_polarized(ray, &pair[1], seed)?,
+        ])
+    }
+
+    /// Traces a batch of rays for the two orthogonal states an **unpolarized**
+    /// beam is decomposed into, in input order.
+    ///
+    /// The two results are incoherent: their energies add, and their Stokes
+    /// vectors add bin by bin. `[0]` is the s state and `[1]` the p state of each
+    /// ray's [launch basis](launch_basis).
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_polarized`].
+    pub fn trace_polarized_unpolarized(&self, rays: &[Ray]) -> Result<Vec<[PolarizedTraceResult; 2]>> {
+        let pair = JonesVector::orthogonal_pair();
+        let first = self.trace_polarized(rays, &pair[0])?;
+        let second = self.trace_polarized(rays, &pair[1])?;
+        Ok(first.into_iter().zip(second).map(|(a, b)| [a, b]).collect())
+    }
 }
 
 #[cfg(test)]

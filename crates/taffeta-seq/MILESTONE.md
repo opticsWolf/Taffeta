@@ -5,23 +5,31 @@ Everything below is inside `crates/taffeta-seq/`; no other crate, the root
 `Cargo.toml`, `Cargo.lock`, `collect/` or `NOTICE.md` was touched, and nothing
 is committed.
 
+Revised in a later tidy-up pass: the reference catalogues come from
+`taffeta-materials`' presets instead of hand-written fits (§2, §7), the
+clear-aperture footprint solve arrived (§2 "Clear apertures"), and Optiland's
+Tutorial 3d was traced from its own vendored recipe to settle the 0.03120 mm
+question (§2 "The Optiland Cooke triplet"). Every number already recorded here
+still passes.
+
 ## 1. Modules and public API
 
 | Module | What it is |
 |---|---|---|
 | `lib.rs` | crate root: module map, re-exports, a runnable example doc test |
 | `error.rs` | `SeqError` (`thiserror`) with `From<taffeta_core::Error>`, `Result` |
-| `system.rs` | the model: `Conjugate`, `SurfaceAction`, `SeqSurface`, `SequentialSystem` (`validate`, `frames`, `resolve`), `ResolvedSurface`, `ResolvedSystem` |
+| `system.rs` | the model: `ClearAperture` (fixed or footprint-solved), `Conjugate`, `SurfaceAction`, `SeqSurface`, `SequentialSystem` (`validate`, `frames`, `resolve`, `with_solved_apertures`, `semi_diameters_mm`), `ResolvedSurface`, `ResolvedSystem` |
 | `trace.rs` | the real trace loop: `BlockReason`, `SurfaceRecord`, `TraceResult`, `trace`, `trace_through` |
 | `paraxial.rs` | `ParaxialSurface`, `ParaxialSystem` (y–nu trace, `abcd`, `efl`, `bfl`, `focus_distance_from`, `magnification`, `entrance_pupil`, `exit_pupil`, `f_number`, `working_f_number`, `marginal_launch_height`, `marginal_states`, `chief_ray`, `paraxial_image_height`, `properties`), `PupilSize`, `ParaxialProperties` |
 | `abcd.rs` | `free_space`, `thin_lens`, `refracting_surface`, `mirror`, `keplerian_telescope` (tpt, kept; mirror sign adapted to core) |
 | `field.rs` | `Field` (angle / object height), `FieldGroup`, `Pupil` (normalized), `direction_from_angles` |
 | `aiming.rs` | `AimingMode`, `AimOutcome`, `Launcher` (`launch`, `aim`, `trace`, pupil radius override, tolerance, iteration cap) |
+| `footprint.rs` | the clear-aperture solve: `FOOTPRINT_RING_SAMPLES`, `SemiDiameterSolve`, `SequentialSystem::solve_semi_diameters` |
 | `analysis/mod.rs` | module map and re-exports |
 | `analysis/sampling.rs` | `PupilPattern` (hexapolar, rectangular, cross), `FanAxis`, fan points |
 | `analysis/spot.rs` | `SpotDiagram`, `SpotPoint`, `RayFan`, `FanPoint`, `statistics` (centroid, RMS, geometric radius) |
 | `analysis/opd.rs` | `Wavefront`, `PupilSample`, `OpdFan`: OPD against the chief ray with a reference sphere at the exit pupil, wavefront RMS/PV |
-| `builder.rs` | `Row`, `MediumSpec`, `SystemBuilder` (radius, thickness, material, semi-diameter, conic, mirror flag, tilt/decenter) |
+| `builder.rs` | `Row` (with `solve_semi_diameter`), `MediumSpec`, `SystemBuilder` (radius, thickness, material, semi-diameter, conic, mirror flag, tilt/decenter) |
 | `presets.rs` | `plano_convex`, `cooke_triplet_50mm`, `double_gauss_100mm` |
 
 Units are millimetres, nanometres and `f64` throughout; vectors are
@@ -32,8 +40,8 @@ reports zero warnings for `--all-targets`.
 
 ## 2. Tests
 
-`cargo test -p taffeta-seq`: **73 tests in 12 targets, all passing** (25 lib, 47
-integration, 1 doc test).
+`cargo test -p taffeta-seq`: **90 tests in 14 targets, all passing** (32 lib, 57
+integration across 12 test files, 1 doc test).
 
 | Gate (task) | Test | Measured |
 |---|---|---|
@@ -68,26 +76,134 @@ integration, 1 doc test).
 | paraxial aiming really misses the stop | same | **0.079761 mm** miss vs 9.3e-12 mm for real aiming (15°) |
 | finite object aims by direction | same | 1.5e-15 … 8.8e-11 mm |
 | Cooke on-axis spot RMS at 587.6 nm + cross-check | `tests/spot.rs` | **0.010743470 mm**, geo 0.015937347 mm |
+| the same triplet with the dispersive N-SK16 preset | same | RMS **0.010743745 mm**, geo 0.015937765 mm; EFL F 50.043970, d 50.001386, C 50.019852 mm; F−C spot spread at 5° **0.002976 mm** (constant-index model: 0.091493) |
 | independent cross-check | `tests/cross_check.rs` | engine vs from-scratch tracer: EFL **50.001377893984** both, ENP **7.340192719296** both, RMS **0.010743470205** both, max radius **0.015937346673** both (1e-12) |
 | spot/fan behaviour, multi-wavelength | `tests/spot.rs` | centroid = paraxial image height (8.7636 vs 8.7361 mm at 10°); EFL F 51.747091, d 50.001378, C 49.310422 mm; odd-symmetric axial fan |
 | model, builder, block reasons | `tests/model.rs` | rows/vertices (0, 4, 99 mm), mirror fold, unknown glass with suggestion, invalid rows, absorb, miss, conjugate mismatch |
+| singlet sized to its marginal-ray height | `src/footprint.rs` unit tests | back surface **4.999995 mm** for a 5 mm stop (1e-4 of the hand value) |
+| off-axis ring dominates the footprint | same | 2.0 mm axial → **4.304817 mm** at a 10° field = 2 + 20·tan(asin(sin 10°/n)) |
+| margin scales, fixed rows untouched, clipping reported | same | 1.1× exactly to 1e-12; a pinned 1 mm row stays 1 mm with `blocked > 0`; a solved stop, an empty field list, a margin < 1 and a wrong-conjugate field are refused |
+| Cooke triplet footprint | `tests/footprint.rs` | **8.876160 / 8.401399 / 6.617531 / (stop 6) / 6.561293 / 7.039324 mm** for fields 0°/5°/10° at the d line, 51 rays, 0 blocked; every row needs more than tpt's 6 mm (front surface +47.9%) |
+| a detector sized by the solve | same | 10° field → image-plane semi-diameter **8.820278 mm** |
+| Optiland Tutorial 3d on-axis RMS | `tests/optiland_cooke.rs` | **0.031203 mm** at 587.6 nm (published 0.03120), 0.030881 (0.03072), 0.033474 (0.03341); 127/127 rays |
+| the same with solved clear apertures | same | **0.031203 mm** again, 127/127 rays, stop untouched |
+| the tutorial's glasses are the presets | same | N-SK16 n_d 1.620410, V_d 60.324 within 2e-5 / 0.5; `SellmeierN::n_sk16` equals Optiland's shipped coefficients |
 
 ### The Cooke spot number, honestly
 
-`0.010743470 mm` is the on-axis RMS radius for the tutorial's aperture
-(entrance pupil diameter 10 mm) at 587.5618 nm with the image plane at the
-prescription's 43.5928 mm. It is pinned by `tests/cross_check.rs`, a
-from-scratch tracer (own sphere intersection, own Snell, own hexapolar
-sampling, own Sellmeier fit) that agrees to every printed digit.
+`0.010743470 mm` is the on-axis RMS radius of `presets::cooke_triplet_50mm` — the
+**transcribed** prescription, with tpt's uniform 6 mm semi-diameters and the
+43.5928 mm image distance — for the tutorial's aperture (entrance pupil diameter
+10 mm) at 587.5618 nm. The test fixture pins SK16 to its **d-line constant index**
+(`Constant::real("SK16", 1.62041)`), which is what tpt's reference test writes
+down and what this number was produced with; `tests/common/mod.rs` now names that
+catalogue and `dispersive_catalogue()` for the real N-SK16 Sellmeier preset. The
+number is pinned by `tests/cross_check.rs`, a from-scratch tracer (own sphere
+intersection, own Snell, own hexapolar sampling, own Sellmeier fit) that agrees to
+every printed digit.
 
-Optiland's tutorial reports **0.03120 mm** for this design at 588 nm, and that
-number is *not* reproduced here. It cannot be, from the collected prescription:
-the tutorial publishes neither its semi-diameters nor its final image distance,
-and tpt's uniform 6 mm semi-diameters already clip a beam that fills its own
-stop (the marginal ray reaches 6.04 mm at surface 2, so 66 of 127 rays are lost).
-Filling the stop therefore leaves a *smaller* spot (0.010449956 mm), not a
-larger one. Reproducing the tutorial exactly needs auto-sized clear apertures,
-which is a later "footprint solve", not a trace defect.
+Optiland's tutorial reports **0.03120 mm** at 0.588 µm, and that number belongs to
+a *different trace of the design*: its own final prescription, its own image
+distance and a beam defined by the entrance pupil instead of by the stop's clear
+size. With those assumptions it reproduces exactly (next subsection). With the
+transcribed prescription and 6 mm rows it cannot: the marginal ray of the
+stop-limited beam reaches 6.04 mm at surface 2, so 66 of 127 rays are lost and
+filling the stop leaves a *smaller* spot (0.010281 mm), not a larger one.
+
+### The Optiland Cooke triplet at 0.03120 mm
+
+Optiland's sources turn out to be vendored read-only in `Optiland/`, so the
+comparison is against its own code rather than against a summary of it. The
+tutorial is `docs/examples/Tutorial_3d_Optimization_Case_Study_Cooke_Triplet.ipynb`;
+its last cell prints a table of RMS spot radii per field and wavelength, and the
+final prescription is the variable table printed by `problem.info()` after the
+last optimisation:
+
+    radii (mm)    19.2459  -991.597  -35.6705  23.7161  995.722  -22.5734
+    thicknesses    4.0      2.48561    4.0       1.0      4.0     39.0944
+    glass          SK16               F2                  SK16
+
+The stop is Optiland's surface 4 (row 3: the back of the F2 element), the
+aperture is an `EPDAperture` of 10 mm, the fields are angles of 0°/14°/20°, the
+wavelengths 0.4861/0.5876/0.6563 µm, and `SpotDiagram` samples 6 hexapolar rings
+(127 rays) and reports `sqrt(mean(x²+y²))` about the chief ray. **Optiland's
+sequential surfaces carry no `semi_diameter` at all** — there is no clear-aperture
+clipping in that model — so the beam is the full entrance pupil and nothing
+vignettes it.
+
+Assumption sets tried, on-axis unless stated, RMS in mm:
+
+| Prescription | Image plane | Aperture / rows | λ (nm) | RMS |
+|---|---|---|---|---|
+| transcribed | 43.5928 given | EPD 10, 6 mm rows | 587.5618 | 0.010743 |
+| transcribed | 43.5928 given | EPD 10, 6 mm rows | 588 | 0.010567 |
+| transcribed | 43.5928 given | stop-limited (EPR 7.340), 6 mm rows | 588 | 0.010281 (61/127 rays) |
+| transcribed | 43.5928 given | stop-limited, rows solved | 588 | 0.019588 (91/127) |
+| transcribed | paraxial focus 44.0462 | EPD 10, 6 mm rows | 587.5618 | 0.031771 |
+| transcribed | paraxial focus 44.0462 | EPD 10, 6 mm rows | 588 | 0.032205 |
+| tutorial final | 39.0944 given | EPD 10, unbounded | **587.6** | **0.031203** |
+| tutorial final | 39.0944 given | EPD 10, unbounded | 486.1 | 0.030881 (published 0.03072) |
+| tutorial final | 39.0944 given | EPD 10, unbounded | 656.3 | 0.033474 (published 0.03341) |
+| tutorial final | 39.0944 given | EPD 10, rows solved ×1.05 | 587.6 | 0.031203 |
+| tutorial final | 39.0944 given | EPD 10, SK16 as a d-line constant | 486.1 | 0.138711 |
+| tutorial final | transcribed 43.5928 | EPD 10, unbounded | 587.6 | 0.322370 |
+| tutorial final | 39.0944 given | EPD 10, unbounded, **14° / 20° fields** | 587.6 | 0.075153 / 0.135608 |
+
+So the set that reproduces the published number is: **the tutorial's own final
+prescription, its printed 39.0944 mm image distance, a 10 mm entrance pupil
+filled paraxially, unbounded (or footprint-solved) clear apertures, the 587.6 nm
+primary wavelength and 6-ring hexapolar sampling** — 0.031203 mm against 0.03120,
+a part in 10⁵. Solved semi-diameters do not move the number (they are sized for
+the same bundle, so nothing vignettes), and the two other wavelengths land within
+0.5% and 0.2% of their published entries. The d-line-constant crown and the
+43.5928 mm plane are both decisively wrong, which is why the transcribed
+prescription cannot be made to fit.
+
+**What does not reproduce: the off-axis fields**, and this is left open rather
+than papered over. At 587.6 nm the same trace gives 0.075153 mm at 14° and
+0.135608 mm at 20° where the tutorial prints 0.02225 and 0.04768 — 3.4× and 2.8×,
+at every wavelength and on both sides of the field, with 127/127 rays reaching the
+image. No image distance explains it: scanning the plane from 36 to 40 mm (14°
+and 20° RMS) gives minima of 0.0650 and 0.1025, so both published values are
+smaller than anything this prescription produces at any focus. Two explanations
+remain, and neither is settled: the notebook's stored outputs are not necessarily
+from the same execution as the `problem.info()` table printed above them (an
+axial spot that matches to five digits next to off-axis spots that are 3× out
+implies a change in the aberration balance, which a small radii difference
+produces), or Optiland's field handling differs from `Field::angle_y` in a way its
+parameterisation does not show. Settling it needs Optiland's Python environment,
+which this workspace does not vendor.
+
+### Clear apertures, and how a surface is marked
+
+`SequentialSystem::solve_semi_diameters(&fields, &wavelengths_nm, margin)` traces
+the chief ray and a 16-ray ring on the stop edge (aimed at the **real** stop with
+`AimingMode::RealIterative`, the pupil radius taken from the design's own paraxial
+entrance pupil) for every field and wavelength, and sets each solved surface's
+clear semi-diameter to the largest surface-local ray height times `margin`.
+
+A row's `ClearAperture` decides what happens to it:
+
+* `ClearAperture::Fixed` (the default, and what every `Row::semi_diameter` builds)
+  is the designer's: the solve never touches it, the trace vignettes at it, and a
+  ray it stops is counted in `SemiDiameterSolve::blocked`.
+* `ClearAperture::Solved` is the footprint's: `Row::solve_semi_diameter()` builds
+  it, or `SeqSurface::with_solved_semi_diameter()`, or
+  `SequentialSystem::with_solved_apertures()` to mark every optical row except the
+  stop in one call. The solve replaces the surface's aperture outright, so a
+  preset's semi-diameter is a starting value at most.
+
+The stop must stay `Fixed` (it defines the pupil the solve launches into; a solved
+stop is refused with `SeqError::Analysis`), and `margin` must be at least 1, since
+a smaller factor would clip the ray it was computed from. One pass is enough: an
+aperture never bends a ray, so the solved rows are traced open and the sizes
+written afterwards cannot clip their own footprint. A solved surface that no ray
+reaches keeps its aperture and reports `None`.
+
+The image plane is the useful special case: marking the last row `Solved` turns
+the detector into "as big as the field needs" —
+`tests/footprint.rs::a_solved_image_plane_is_sized_for_the_field` gets 8.820278 mm
+for the Cooke triplet at a 10° field where the preset had pinned 20 mm.
 
 ## 3. Clippy
 
@@ -190,14 +306,28 @@ Zernike/PSF/MTF/Seidel/field-curve analysis, `spec.rs` and the ZMX fixtures.
 
 ## 7. Open problems
 
-* **Preset glasses.** `taffeta_materials::presets()` has no SK16, N-SF5, S-LAM3 or
-  S-BAH11. The tests build a catalogue with SK16 as a constant d-line index (as the
-  collected tpt reference test does) and the other three from their datasheet
-  Sellmeier fits. The materials area should own those fits.
-* **Semi-diameters.** tpt's uniform 6 mm clear apertures clip a pupil that fills
-  the declared stop, which is why Optiland's published spot radius is not
-  reproducible (see §2). Auto-sizing clear apertures from the ray footprint is the
-  missing solve.
+* **Preset glasses — done.** `taffeta_materials::presets()` now carries N-SK16
+  (alias SK16), N-SF5, S-LAM3 and S-BAH11, so no test writes a Sellmeier fit down
+  again: `tests/common/mod.rs` builds two catalogues out of the presets, and
+  `src/presets.rs`'s own tests use them too. The one remaining hand-pinned index is
+  deliberate: `catalogue()` shadows the `SK16` alias with its **d-line constant**
+  because the recorded Cooke triplet numbers of §2 were produced with it, and a
+  constant index has no chromatic behaviour. The dispersive catalogue keeps the
+  preset, and the numbers *it* produces are recorded in `tests/spot.rs`
+  (0.010743745 mm on axis at the d line, EFL F 50.043970 / d 50.001386 / C
+  50.019852 mm). Nothing recorded changed value.
+* **Semi-diameters — done.** `SequentialSystem::solve_semi_diameters` sizes the
+  `ClearAperture::Solved` rows from the real marginal and chief rays (§2, "Clear
+  apertures"). What is left is policy rather than physics: there is no mechanical
+  or edge-thickness constraint on the solved value, no "keep the semi-diameters
+  monotone along the beam" tidy-up, and obliquely seen surfaces get a circular
+  clear aperture even when the beam footprint on them is elliptical (a circular
+  aperture of the largest radial height always contains the footprint, so it is
+  conservative).
+* **The tutorial's off-axis spots.** Reproducing 0.02225 / 0.04768 mm at the 0.7
+  and 1.0 fields is unexplained (§2) — the axial numbers match to five digits and
+  the off-axis ones are 2.8–3.4× larger, at every wavelength and image distance
+  tried. Resolving it needs Optiland's Python environment.
 * **Aiming robustness.** The aimer is a damped Gauss–Newton with a numerical
   Jacobian from the paraxial start; it converges in 1–4 iterations for every case
   tested (to 1e-9 mm or better) but has no multi-start fallback for very wide

@@ -135,6 +135,37 @@ impl SurfaceRole {
     }
 }
 
+/// Whether a surface's clear semi-diameter is the designer's or the ray
+/// footprint's.
+///
+/// A prescription has two kinds of clear aperture: the ones the design pins —
+/// the stop, which defines the pupil, and any surface a designer has fixed to a
+/// known lens edge — and the ones that only exist because the beam needs room.
+/// [`ClearAperture::Solved`] marks the second kind:
+/// [`SequentialSystem::solve_semi_diameters`] sizes it from the marginal and
+/// chief rays and leaves every [`ClearAperture::Fixed`] surface exactly as it
+/// was. The marker lives on the row rather than in the
+/// [`Aperture`](taffeta_core::Aperture) so that a solved surface can also start
+/// out unbounded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClearAperture {
+    /// The aperture on the surface is the design's last word: the solve never
+    /// touches it, and a ray outside it is vignetted.
+    #[default]
+    Fixed,
+    /// [`SequentialSystem::solve_semi_diameters`] replaces the surface's
+    /// aperture with the largest ray height it sees, times the solve's margin.
+    Solved,
+}
+
+impl ClearAperture {
+    /// Whether the footprint solve sizes this surface.
+    #[must_use]
+    pub fn is_solved(self) -> bool {
+        matches!(self, Self::Solved)
+    }
+}
+
 /// One entry of a sequential surface stack.
 ///
 /// [`SeqSurface::surface`] holds the physics (geometry, interaction, coating,
@@ -150,6 +181,8 @@ pub struct SeqSurface {
     pub surface: Surface,
     /// What this row is for in the design.
     pub role: SurfaceRole,
+    /// Whether the row's clear semi-diameter is pinned or solved.
+    pub clear_aperture: ClearAperture,
     /// The medium the ray is in after the surface.
     ///
     /// After a mirror this is the medium the ray returns into, so a mirror
@@ -173,13 +206,38 @@ impl SeqSurface {
     /// follows from [`taffeta_core::Interaction::is_reflective`].
     #[must_use]
     pub fn new(surface: Surface, medium_after: Arc<dyn Material>, thickness_mm: f64) -> Self {
-        Self { surface, role: SurfaceRole::Normal, medium_after, thickness_mm, break_before: None }
+        Self {
+            surface,
+            role: SurfaceRole::Normal,
+            clear_aperture: ClearAperture::Fixed,
+            medium_after,
+            thickness_mm,
+            break_before: None,
+        }
     }
 
     /// Gives the row a role.
     #[must_use]
     pub fn with_role(mut self, role: SurfaceRole) -> Self {
         self.role = role;
+        self
+    }
+
+    /// Marks the row's clear semi-diameter as the footprint's to decide.
+    ///
+    /// The aperture the surface already carries is replaced by
+    /// [`SequentialSystem::solve_semi_diameters`]; a surface marked solved and
+    /// left unbounded is sized by the solve alone.
+    #[must_use]
+    pub fn with_solved_semi_diameter(mut self) -> Self {
+        self.clear_aperture = ClearAperture::Solved;
+        self
+    }
+
+    /// Pins the row's clear semi-diameter: the solve leaves it alone.
+    #[must_use]
+    pub fn with_fixed_semi_diameter(mut self) -> Self {
+        self.clear_aperture = ClearAperture::Fixed;
         self
     }
 
@@ -343,6 +401,30 @@ impl SequentialSystem {
     pub fn effective_stop(&self) -> Option<usize> {
         self.stop_index()
             .or_else(|| self.surfaces.iter().position(|s| s.semi_diameter_mm().is_some()))
+    }
+
+    /// Marks every optical surface except the stop as footprint-solved.
+    ///
+    /// This is the "size the whole stack" case: the stop keeps its fixed clear
+    /// semi-diameter because it is what defines the pupil the solve launches
+    /// into, and a dummy or an image plane is not a lens edge. Everything else
+    /// is handed to [`SequentialSystem::solve_semi_diameters`], which replaces
+    /// the preset's semi-diameters rather than trusting them.
+    #[must_use]
+    pub fn with_solved_apertures(mut self) -> Self {
+        let stop = self.effective_stop();
+        for (index, surface) in self.surfaces.iter_mut().enumerate() {
+            if Some(index) != stop && surface.role.is_optical() {
+                surface.clear_aperture = ClearAperture::Solved;
+            }
+        }
+        self
+    }
+
+    /// The clear semi-diameters of the stack in mm, `None` for an unbounded row.
+    #[must_use]
+    pub fn semi_diameters_mm(&self) -> Vec<Option<f64>> {
+        self.surfaces.iter().map(SeqSurface::semi_diameter_mm).collect()
     }
 
     /// Checks that the stack is a well-formed prescription.

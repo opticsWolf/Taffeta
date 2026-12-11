@@ -42,7 +42,7 @@ fn real_efl(system: &taffeta_seq::ResolvedSystem, height_mm: f64, wavelength_nm:
 
 #[test]
 fn the_paraxial_and_real_focal_lengths_agree_on_a_singlet() {
-    let catalogue = common::simple_catalogue();
+    let catalogue = common::dispersive_catalogue();
     let system = SystemBuilder::new()
         .row(Row::new(51.68, 4.0).glass("N-BK7").semi_diameter(12.5))
         .row(Row::new(-51.68, 95.0).semi_diameter(12.5))
@@ -64,7 +64,7 @@ fn the_paraxial_and_real_focal_lengths_agree_on_a_singlet() {
 
 #[test]
 fn a_plano_convex_lens_matches_the_thick_lens_formula() {
-    let catalogue = common::simple_catalogue();
+    let catalogue = common::dispersive_catalogue();
     let n = common::index_of(&catalogue, "N-BK7", common::D_LINE);
     // f = R/(n−1) at the d line, so R follows from the wanted 100 mm.
     let radius = 100.0 * (n - 1.0);
@@ -135,7 +135,7 @@ fn the_object_space_index_enters_the_trace() {
 #[test]
 fn a_finite_conjugate_images_at_the_analytic_distance() {
     // A thin plano-convex lens used at 1:1..: object at 2f, image at 2f.
-    let catalogue = common::simple_catalogue();
+    let catalogue = common::dispersive_catalogue();
     let n = common::index_of(&catalogue, "N-BK7", common::D_LINE);
     let radius = 100.0 * (n - 1.0);
     let mut system = presets::plano_convex(&catalogue, radius, 12.5, 1e-9, "N-BK7", 200.0)

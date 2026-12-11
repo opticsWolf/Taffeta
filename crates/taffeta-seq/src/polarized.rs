@@ -1,0 +1,504 @@
+//! Polarization ray tracing for the sequential engine: the field a ray carries
+//! and the operator that accumulated it.
+//!
+//! [`trace`](crate::trace::trace) follows the primary branch of every surface
+//! and multiplies the ray's energy by that branch's weight. That is all a scalar
+//! trace needs and it is exactly right for an unpolarized beam. A polarization
+//! trace has to know more: which way the field points, and how its phase moved,
+//! because two paths that carry the same power can interfere or not depending on
+//! it, and because a coating's `r_s` and `r_p` are two different operators, not
+//! one weight.
+//!
+//! # What a polarized trace carries
+//!
+//! [`trace_polarized`] runs the same loop as the scalar trace — the same
+//! intersections, the same aperture checks, the same branch, the same optical
+//! path and the same throughput — and carries three more things:
+//!
+//! - a complex 3-vector field `E` in world coordinates, `|E|²` being the power
+//!   on the ray in the sense [`taffeta_core::polarization`] documents;
+//! - the accumulated 3×3 polarization ray-tracing matrix
+//!   `P = P_n···P_1`, from which the pupil map's diattenuation and retardance
+//!   come;
+//! - one [`PolarizedStep`] per surface, with the operator that hit applied and
+//!   the power before and after it.
+//!
+//! The scalar [`TraceResult`] is inside [`PolarizedTrace::trace`], unchanged, so
+//! a caller gets the geometry, the optical path, the block reason and the scalar
+//! throughput without a second trace — and the two modes can be compared ray by
+//! ray.
+//!
+//! # The input state and its basis
+//!
+//! A Jones vector only means something in a transverse basis, and at the launch
+//! point a ray has no surface to define one. The state is therefore written in
+//! the `(ŝ, p̂_in)` basis of the **first surface the ray meets**, which is the
+//! first place a plane of incidence exists; [`PolarizedTrace::input_basis`]
+//! reports it in world coordinates. [`trace_polarized_field`] skips that step
+//! for a caller that has a world-frame field already.
+//!
+//! # Which power is which
+//!
+//! The field's power and the scalar branch weight are the same number for a
+//! coated surface, in the unpolarized sense: [`taffeta_core::polarization::branch_amplitudes`]
+//! renormalizes each channel to the modulus its reflectance or transmittance
+//! asks for, so the incoherent average of two orthogonal states is the branch
+//! weight the scalar trace multiplied by. It is **not** the same number for an
+//! *uncoated* surface, whose scalar interaction is ideal (`weight = 1`) while its
+//! polarization has real Fresnel losses. Attach a
+//! [`FresnelCoating`](taffeta_core::coating::FresnelCoating) — or any coating —
+//! to a surface whose losses are meant to be physical, and the two modes agree
+//! there to the last bit.
+//!
+//! [`PolarizedTrace::power`] is `|E|²`; [`PolarizedTrace::scalar_power`] is the
+//! scalar trace's throughput, so a test can compare them directly.
+
+use taffeta_core::nalgebra::Matrix3;
+
+use taffeta_core::coating::Coating;
+use taffeta_core::fresnel::Index;
+use taffeta_core::interaction::{Branch, BranchKind, Context, InteractionKind};
+use taffeta_core::polarization::{
+    AmplitudeSource, ComplexField, JonesMatrix, JonesVector, branch_amplitudes, sp_basis,
+};
+use taffeta_core::types::{Ray, Vec3};
+
+use crate::error::{Result, SeqError};
+use crate::system::ResolvedSystem;
+use crate::trace::{BlockReason, SurfaceRecord, TraceResult, t_min};
+
+/// One surface of a polarized trace.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PolarizedStep {
+    /// Index of the surface in the stack.
+    pub surface: usize,
+    /// How the primary branch was produced; `None` when there was none.
+    pub kind: Option<BranchKind>,
+    /// Where the two amplitudes came from: a coating, the bare interface, or the
+    /// non-polarizing `√weight` fallback.
+    pub source: AmplitudeSource,
+    /// The operator the hit applied, in world coordinates.
+    pub matrix: Matrix3<Index>,
+    /// Power on the ray before the hit, `|E|²`.
+    pub power_before: f64,
+    /// Power on the ray after it, `|E|²`.
+    pub power_after: f64,
+}
+
+impl PolarizedStep {
+    /// The power the step added or removed, `after − before`.
+    #[must_use]
+    pub fn gain(&self) -> f64 {
+        self.power_after - self.power_before
+    }
+}
+
+/// The outcome of a polarized sequential trace.
+#[derive(Debug, Clone)]
+pub struct PolarizedTrace {
+    /// The scalar trace of the same ray: geometry, optical path, weights.
+    pub trace: TraceResult,
+    /// The field leaving the last reached surface, world coordinates.
+    pub field: ComplexField,
+    /// The accumulated 3×3 polarization ray-tracing matrix, `P_n···P_1`.
+    pub prt: Matrix3<Index>,
+    /// `(ŝ, p̂_in)` of the first hit, the basis the input state was written in.
+    pub input_basis: Option<(Vec3, Vec3)>,
+    /// `(ŝ, p̂_out)` of the last reached surface, the basis of [`Self::field`].
+    pub output_basis: Option<(Vec3, Vec3)>,
+    /// One step per surface reached.
+    pub steps: Vec<PolarizedStep>,
+}
+
+impl PolarizedTrace {
+    /// Power in the exit field, `|E|²`, for the input state of the trace.
+    #[must_use]
+    pub fn power(&self) -> f64 {
+        self.field.iter().map(|z| z.norm_sqr()).sum()
+    }
+
+    /// Power the trace started with, `|E_in|²` (1 for a unit Jones state).
+    #[must_use]
+    pub fn power_in(&self) -> f64 {
+        self.steps.first().map_or(0.0, |s| s.power_before)
+    }
+
+    /// The scalar trace's throughput, the product of the primary branch weights.
+    #[must_use]
+    pub fn scalar_power(&self) -> f64 {
+        self.trace.throughput * self.power_in()
+    }
+
+    /// The ratio `power()/power_in()`, the power this state got through.
+    #[must_use]
+    pub fn transmission(&self) -> f64 {
+        let input = self.power_in();
+        if input <= f64::MIN_POSITIVE { 0.0 } else { self.power() / input }
+    }
+
+    /// The accumulated matrix read back as a 2×2 in the bases it started and
+    /// ended in, or `None` when the ray never met a surface.
+    ///
+    /// This is the operator [`Self::diattenuation`] and [`Self::retardance`]
+    /// describe: the 3×3 knows about world coordinates, and a Jones matrix only
+    /// makes sense in the transverse pair it is written in.
+    #[must_use]
+    pub fn jones(&self) -> Option<JonesMatrix> {
+        Some(JonesMatrix::from_prt(&self.prt, self.input_basis?, self.output_basis?))
+    }
+
+    /// Chipman's diattenuation of the accumulated matrix, in `[0, 1]`.
+    #[must_use]
+    pub fn diattenuation(&self) -> Option<f64> {
+        self.jones().map(|j| j.diattenuation())
+    }
+
+    /// Chipman's retardance of the accumulated matrix in radians, in `[0, π]`;
+    /// `None` where it is not defined (see [`JonesMatrix::retardance`]).
+    #[must_use]
+    pub fn retardance(&self) -> Option<f64> {
+        self.jones().and_then(|j| j.retardance())
+    }
+
+    /// Whether the trace reached the image surface, as the scalar trace means
+    /// it (no block reason and every surface reached).
+    #[must_use]
+    pub fn is_complete(&self, system: &ResolvedSystem) -> bool {
+        self.trace.is_complete(system)
+    }
+
+    /// The steps at a surface whose kind is one the field went through with real
+    /// amplitudes, i.e. everything that is not a `√weight` fallback.
+    #[must_use]
+    pub fn polarizing_steps(&self) -> usize {
+        self.steps.iter().filter(|s| s.source != AmplitudeSource::Scalar).count()
+    }
+}
+
+/// Checks the two indices the way [`taffeta_core::Surface`] does before it
+/// intersects anything, so a material with no value at this wavelength is an
+/// error here too.
+fn check_indices(n1: Index, n2: Index) -> Result<()> {
+    for (name, index) in [("n1", n1), ("n2", n2)] {
+        if !(index.re.is_finite() && index.im.is_finite()) {
+            return Err(SeqError::Core(taffeta_core::Error::InvalidParameter(format!(
+                "{name} is not a finite index: {index}; the material has no value here"
+            ))));
+        }
+    }
+    Ok(())
+}
+
+/// Traces one ray through a resolved system, carrying `input` as its field.
+///
+/// The state is written in the `(ŝ, p̂_in)` basis of the first surface the ray
+/// meets; see the [module docs](self).
+///
+/// # Errors
+/// As [`trace`](crate::trace::trace): [`SeqError::Core`] only when a core call
+/// rejects its input. Vignetting, total internal reflection, absorption and
+/// evanescent orders are recorded, not returned.
+pub fn trace_polarized(system: &ResolvedSystem, ray: &Ray, input: &JonesVector) -> Result<PolarizedTrace> {
+    trace_polarized_state(system, ray, None, Some(*input))
+}
+
+/// Traces one ray with a field given in **world** coordinates.
+///
+/// The caller is responsible for the field being transverse to the launch
+/// direction; a component along it is simply not carried by the surfaces, which
+/// project onto their own transverse pair.
+///
+/// # Errors
+/// As [`trace_polarized`].
+pub fn trace_polarized_field(system: &ResolvedSystem, ray: &Ray, field: &ComplexField) -> Result<PolarizedTrace> {
+    trace_polarized_state(system, ray, Some(*field), None)
+}
+
+/// The shared loop: `field` wins when two inputs are given, `state` is written in
+/// the first hit's basis.
+fn trace_polarized_state(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    field: Option<ComplexField>,
+    state: Option<JonesVector>,
+) -> Result<PolarizedTrace> {
+    let wavelength_nm = ray.wavelength_nm;
+    let mut current = *ray;
+    let mut n_current: Index = system.object().nk(wavelength_nm);
+    let mut records: Vec<SurfaceRecord> = Vec::with_capacity(system.len());
+    let mut steps: Vec<PolarizedStep> = Vec::with_capacity(system.len());
+    let mut opl_mm = 0.0;
+    let mut path_mm = 0.0;
+    let mut throughput = 1.0;
+    let mut tir = 0usize;
+    let mut blocked: Option<BlockReason> = None;
+    let mut e: Option<ComplexField> = field;
+    let mut prt = Matrix3::<Index>::identity();
+    let mut input_basis: Option<(Vec3, Vec3)> = None;
+    let mut output_basis: Option<(Vec3, Vec3)> = None;
+    let mut branches: Vec<Branch> = Vec::with_capacity(2);
+
+    for s in system.surfaces() {
+        let n_next: Index = s.medium_after.nk(wavelength_nm);
+        check_indices(n_current, n_next)?;
+        let Some(hit) = s.surface.intersect(&current, t_min())? else {
+            blocked = Some(BlockReason::Miss { surface: s.index });
+            break;
+        };
+        let segment_mm = hit.global.t;
+        if segment_mm < 0.0 {
+            blocked = Some(BlockReason::Miss { surface: s.index });
+            break;
+        }
+        let segment_opl = n_current.re * segment_mm;
+        opl_mm += segment_opl;
+        path_mm += segment_mm;
+
+        // The interaction, with the coating resolved exactly as
+        // `Surface::interact` resolves it: the interaction's own wins over the
+        // surface's.
+        let coating: Option<&dyn Coating> = s.surface.interaction.coating().or(s.surface.coating.as_deref());
+        let ctx = Context {
+            direction: hit.local_ray.direction,
+            hit: &hit.local,
+            n1: n_current,
+            n2: n_next,
+            wavelength_nm,
+            coating,
+        };
+        branches.clear();
+        s.surface.interaction.interact(&ctx, &mut branches);
+        let primary = branches.first().copied();
+
+        let crossing = primary.is_some_and(|o| o.kind.crosses());
+        let n_after_record = if crossing { n_next } else { n_current };
+        let direction = primary.map_or(current.direction, |o| s.frame().to_global_direction(o.direction));
+        let cos_i = (-current.direction.dot(&hit.global.normal)).clamp(-1.0, 1.0);
+        records.push(SurfaceRecord {
+            index: s.index,
+            point: hit.global.point,
+            local: hit.local.point,
+            normal: hit.global.normal,
+            incoming: current.direction,
+            direction,
+            kind: primary.map(|o| o.kind),
+            segment_mm,
+            opl_mm: segment_opl,
+            cumulative_opl_mm: opl_mm,
+            n_before: n_current.re,
+            n_after: n_after_record.re,
+            vignetted: hit.vignetted,
+            incident_angle_deg: cos_i.acos().to_degrees(),
+        });
+
+        // The field: the launch basis first, then one operator per surface.
+        let basis_in = sp_basis(&current.direction, &hit.global.normal);
+        let mut e_now = match e.take() {
+            Some(launched) => launched,
+            None => {
+                input_basis = Some(basis_in);
+                state.unwrap_or_else(JonesVector::linear_horizontal).to_field(&basis_in.0, &basis_in.1)
+            }
+        };
+        let power_before: f64 = e_now.iter().map(|z| z.norm_sqr()).sum();
+        let (source, matrix, power_after) = match primary {
+            None => {
+                // Nothing leaves the surface: the field ends here.
+                (AmplitudeSource::Scalar, Matrix3::zeros(), 0.0)
+            }
+            Some(branch) => {
+                let amplitudes = branch_amplitudes(&ctx, &branch, s.kind());
+                let k_out = s.frame().to_global_direction(branch.direction);
+                let matrix = amplitudes.prt(&current.direction, &hit.global.normal, &k_out);
+                e_now = matrix * e_now;
+                let power = e_now.iter().map(|z| z.norm_sqr()).sum();
+                let basis_out = (basis_in.0, taffeta_core::polarization::p_out(&basis_in.0, &k_out, amplitudes.side));
+                output_basis = Some(basis_out);
+                (amplitudes.source, matrix, power)
+            }
+        };
+        prt = matrix * prt;
+        steps.push(PolarizedStep {
+            surface: s.index,
+            kind: primary.map(|o| o.kind),
+            source,
+            matrix,
+            power_before,
+            power_after,
+        });
+        e = Some(e_now);
+
+        match primary {
+            None => {
+                blocked = Some(match s.kind() {
+                    InteractionKind::Diffract => BlockReason::Evanescent { surface: s.index },
+                    _ => BlockReason::Absorbed { surface: s.index },
+                });
+                break;
+            }
+            Some(branch) => {
+                let incoming_energy = current.energy;
+                if incoming_energy > 0.0 {
+                    throughput *= current.energy * branch.weight / incoming_energy;
+                }
+                if branch.kind == BranchKind::TotalInternalReflection {
+                    tir += 1;
+                }
+                if crossing {
+                    n_current = n_next;
+                }
+                let next_direction = s.frame().to_global_direction(branch.direction);
+                current = Ray::new(hit.global.point, next_direction, wavelength_nm, current.energy * branch.weight)?;
+            }
+        }
+
+        if hit.vignetted {
+            blocked = Some(BlockReason::Aperture { surface: s.index });
+            break;
+        }
+    }
+
+    Ok(PolarizedTrace {
+        trace: TraceResult {
+            start: *ray,
+            records,
+            blocked,
+            total_internal_reflections: tir,
+            exit: current,
+            opl_mm,
+            path_mm,
+            throughput,
+        },
+        field: e.unwrap_or_else(ComplexField::zeros),
+        prt,
+        input_basis,
+        output_basis,
+        steps,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+        use std::sync::Arc;
+
+    use taffeta_core::coating::FresnelCoating;
+    use taffeta_core::geometry::Conic;
+    use taffeta_core::interaction::{Interaction, Refractive};
+    use taffeta_core::material::{Constant, Material, Vacuum};
+    use taffeta_core::{Frame, Surface};
+
+    use crate::system::{Conjugate, SeqSurface, SequentialSystem};
+
+    fn air() -> Arc<dyn Material> {
+        Arc::new(Vacuum)
+    }
+
+    fn glass(n: f64) -> Arc<dyn Material> {
+        Arc::new(Constant::real("glass", n))
+    }
+
+    /// A plane face at `z` with an optional coating.
+    fn face(z: f64, reflective: bool, coating: Option<Arc<FresnelCoating>>) -> Result<Surface> {
+        let interaction: Arc<dyn Interaction> = if reflective {
+            Arc::new(taffeta_core::interaction::Reflective::default())
+        } else {
+            Arc::new(Refractive::default())
+        };
+        let mut surface = Surface::new(Arc::new(Conic::plane()), interaction)
+            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?);
+        if let Some(coating) = coating {
+            surface = surface.with_coating(coating);
+        }
+        Ok(surface)
+    }
+
+    /// One plane face of glass: air in, glass after, a Fresnel coating on it.
+    fn one_face() -> Result<ResolvedSystem> {
+        let mut system = SequentialSystem::new(air(), Conjugate::Infinite);
+        system.push(SeqSurface::new(
+            face(0.0, false, Some(Arc::new(FresnelCoating)))?,
+            glass(1.5),
+            10.0,
+        ));
+        system.resolve()
+    }
+
+    #[test]
+    fn a_polarized_trace_reproduces_the_scalar_one_surface_for_surface() -> Result<()> {
+        // The geometry, the optical path, the block reason and the weights are
+        // the scalar trace's: the polarization is additional, not instead.
+        let resolved = one_face()?;
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), 550.0, 1.0)?;
+        let scalar = crate::trace::trace(&resolved, &ray)?;
+        let polarized = trace_polarized(&resolved, &ray, &JonesVector::linear_45())?;
+        assert_eq!(polarized.trace.records.len(), scalar.records.len());
+        assert_eq!(polarized.trace.blocked, scalar.blocked);
+        for (a, b) in polarized.trace.records.iter().zip(&scalar.records) {
+            assert_eq!(a.index, b.index);
+            assert!((a.point - b.point).norm() < 1e-15);
+            assert!((a.direction - b.direction).norm() < 1e-15);
+            assert!((a.cumulative_opl_mm - b.cumulative_opl_mm).abs() < 1e-15);
+            assert_eq!(a.kind, b.kind);
+        }
+        assert!((polarized.trace.throughput - scalar.throughput).abs() < 1e-15);
+        assert!((polarized.trace.opl_mm - scalar.opl_mm).abs() < 1e-15);
+        // And the field carried the s/p average of the interface's response.
+        let power = taffeta_core::fresnel::power(1.0, Index::new(1.5, 0.0), 1.0);
+        assert!((polarized.power() - power.t()).abs() < 1e-12, "{}", polarized.power());
+        assert!((polarized.scalar_power() - power.t()).abs() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn a_normal_incidence_trace_stays_finite_and_the_basis_is_the_fallback() -> Result<()> {
+        // Normal incidence on a plane face: the plane of incidence is degenerate,
+        // and the documented fallback axis is what the input state is written in.
+        let resolved = one_face()?;
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), 550.0, 1.0)?;
+        let s = trace_polarized(&resolved, &ray, &JonesVector::from_sp(Index::new(1.0, 0.0), Index::new(0.0, 0.0)))?;
+        assert!(s.field.iter().all(|z| z.re.is_finite() && z.im.is_finite()));
+        let (s_hat, p_hat) = s.input_basis.unwrap_or_else(|| panic!("a basis"));
+        // The documented fallback for a ray along +z is the projection of +x.
+        assert!((s_hat - Vec3::x()).norm() < 1e-12, "s = {s_hat:?}");
+        let _ = p_hat;
+        // s and p are equal at normal incidence in this convention.
+        let p = trace_polarized(&resolved, &ray, &JonesVector::from_sp(Index::new(0.0, 0.0), Index::new(1.0, 0.0)))?;
+        assert!((s.power() - p.power()).abs() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn a_circular_state_keeps_its_power_through_a_lossless_mirror() -> Result<()> {
+        // A metal-free ideal mirror between equal media is the √weight fallback:
+        // the field keeps its modulus and the state, and the accumulated matrix
+        // is still a valid operator.
+        let mut system = SequentialSystem::new(air(), Conjugate::Infinite);
+        system.push(SeqSurface::new(face(0.0, true, None)?, air(), 10.0));
+        let resolved = system.resolve()?;
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), 550.0, 1.0)?;
+        let traced = trace_polarized(&resolved, &ray, &JonesVector::circular_right())?;
+        assert!((traced.power() - 1.0).abs() < 1e-12);
+        assert_eq!(traced.polarizing_steps(), 0);
+        let j = traced.jones().unwrap_or_else(|| panic!("a matrix"));
+        // Both channels carry the same modulus, so there is no diattenuation to
+        // report: an ideal mirror is a scalar operator here.
+        assert!(j.diattenuation().abs() < 1e-12, "D = {}", j.diattenuation());
+        assert!(traced.retardance().unwrap_or_default().abs() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn a_launched_field_needs_no_jones_state() -> Result<()> {
+        // The world-frame door: a field along +x on a face normal to z keeps its
+        // own power and gives the same answer as the s/p state that describes it.
+        let resolved = one_face()?;
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), 550.0, 1.0)?;
+        let field = taffeta_core::polarization::as_complex(&Vec3::x());
+        let traced = trace_polarized_field(&resolved, &ray, &field)?;
+        assert!(traced.input_basis.is_none(), "the caller brought its own basis");
+        let state = trace_polarized(&resolved, &ray, &JonesVector::linear_horizontal())?;
+        assert!((traced.power() - state.power()).abs() < 1e-12);
+        Ok(())
+    }
+}

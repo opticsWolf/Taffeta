@@ -312,7 +312,7 @@ pub fn trace(system: &ResolvedSystem, ray: &Ray) -> Result<TraceResult> {
 /// (two surfaces at the same vertex) produces; core geometry prefers a forward
 /// hit and falls back to the nearest one, so a zero bound never turns a real hit
 /// into a miss.
-fn t_min() -> f64 {
+pub(crate) fn t_min() -> f64 {
     0.0
 }
 

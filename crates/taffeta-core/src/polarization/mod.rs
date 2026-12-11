@@ -75,17 +75,85 @@
 //! test `navette_p_amplitude_is_the_tangential_field_coefficient`, this
 //! crate's by `bare_interface_rp_equals_rs_at_normal_incidence` in
 //! `polarization::jones`.
+//!
+//! # From an interaction's branches to operators
+//!
+//! A tracer follows [`Branch`](crate::interaction::Branch)es by their power
+//! weight, which a scalar trace is happy with. A polarization trace needs the
+//! complex operator behind each weight, in world coordinates, and
+//! [`branch_amplitudes`] is that door: given the [`Context`](crate::interaction::Context)
+//! an interaction was called with and one of the branches it produced, it
+//! answers the branch's two field amplitudes — from the coating's
+//! [`amplitudes`](crate::coating::Coating::amplitudes), from the bare interface
+//! when the surface has no coating, or as the non-polarizing `√weight` with the
+//! frame carried when neither applies. [`BranchAmplitudes::prt`] is the same
+//! thing as a 3×3 matrix, and [`JonesMatrix::diattenuation`] and
+//! [`JonesMatrix::retardance`] read an accumulated matrix back in Chipman's
+//! terms. The module documentation of `polarization::transfer` states the rule,
+//! its field normalization and its limits.
+//!
+//! [`Stokes`] is the incoherent side of the same story: what an unpolarized
+//! input adds up to.
 
 mod jones;
+mod transfer;
 
-pub use jones::{ComplexField, JonesMatrix, JonesVector, rotation};
+pub use jones::{ComplexField, JonesMatrix, JonesVector, Stokes, as_complex, dot_real, rotation};
+pub use transfer::{
+    AmplitudeSource, BranchAmplitudes, branch_amplitudes, branch_prt, branch_side, prt_in_frame,
+};
 
+use crate::fresnel::{Amplitudes, Index};
 use crate::snell::Side;
 use crate::types::Vec3;
 
 /// Below this `|k̂ × n̂|` the plane of incidence is degenerate (the ray runs
 /// along the normal) and [`sp_basis`] falls back to a fixed transverse axis.
 const DEGENERATE_SIN: f64 = 1e-12;
+
+/// The four amplitudes of a coating hit in the field normalization of
+/// [`Amplitudes`], from a coating's own pair — navette's (Macleod's) — and the
+/// two media.
+///
+/// `r_s`, `r_p` and `t_s` are passed through: the p axis of a coating is this
+/// module's, and an s coefficient is tangential either way. Only `t_p` needs
+/// the conversion, because a thin-film answer carries the **tangential**-field
+/// ratio, `cosθ₂/cosθ₁` times the field one, so the field ratio is that times
+/// `cosθ₁/cosθ₂`. `cos_t` is the principal branch of
+/// `√(1 − (n₁sinθ₁/n₂)²)`, the same complex exit cosine
+/// [`crate::fresnel::amplitudes`] reports.
+///
+/// # At and beyond the critical angle
+///
+/// For a lossless exit medium `cosθ₂` is zero exactly at the critical angle and
+/// imaginary past it. Past it, the transmitted wave is evanescent and has a
+/// finite field amplitude at the interface, so the ratio is taken with the
+/// complex `cosθ₂ = iκ` that `cos_t` carries: `t_p` stays a field ratio for a
+/// wave that decays. *Exactly* at the critical angle `cosθ₂` vanishes with
+/// nothing to cancel it, so `t_p` is zero there — the same value
+/// [`JonesMatrix::from_coating_amplitudes`] uses past it, because a Jones
+/// vector is a flux-carrying transverse field and none leaves. An
+/// **absorbing** exit medium never reaches either case: `cosθ₂` stays complex
+/// and nonzero, and the ratio is left as it stands.
+#[must_use]
+pub fn field_amplitudes(amplitudes: (Index, Index, Index, Index), cos_i: f64, n1: Index, n2: Index) -> Amplitudes {
+    let (rs, rp, ts, tp) = amplitudes;
+    let cos_i = cos_i.abs().clamp(0.0, 1.0);
+    let one = Index::new(1.0, 0.0);
+    let sin_t = if n2.norm() > f64::MIN_POSITIVE {
+        Index::new((1.0 - cos_i * cos_i).max(0.0).sqrt(), 0.0) * n1 / n2
+    } else {
+        one
+    };
+    let cos_t = (one - sin_t * sin_t).sqrt();
+    let usable = cos_i > f64::MIN_POSITIVE && cos_t.norm() > f64::MIN_POSITIVE;
+    let tp = if usable {
+        tp * (Index::new(cos_i, 0.0) / cos_t)
+    } else {
+        Index::new(0.0, 0.0)
+    };
+    Amplitudes { rs, rp, ts, tp, cos_t }
+}
 
 /// `v / |v|`, or `None` for a zero or non-finite vector.
 fn unit(v: &Vec3) -> Option<Vec3> {

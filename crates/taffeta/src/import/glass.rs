@@ -1,0 +1,110 @@
+//! Resolving a `.zmx` glass record against a material catalogue.
+//!
+//! A file names a glass three ways, in decreasing authority:
+//!
+//! 1. by a catalogue name (`GLAS N-BK7`), which is looked up in the
+//!    [`MaterialLibrary`] — ignoring case, and resolving the aliases the
+//!    catalogue carries (`SK16` for `N-SK16`, `BK7` for `N-BK7`, `SiO2` for
+//!    fused silica in [`presets()`](taffeta_materials::presets::presets));
+//! 2. by an index and an Abbe number (`GLAS myglass 0 0 1.62041 60.32`), from
+//!    which a [`ModelGlass`] dispersion is fitted when the catalogue has no
+//!    entry under the name;
+//! 3. by nothing at all, which is an error naming the glass: silently turning
+//!    it into air would trace a different system.
+//!
+//! A model glass is a fit anchored at four spectral lines, not a measurement,
+//! so a glass resolved that way is reported as [`ImportWarningKind::GlassModelled`]
+//! rather than trusted quietly.
+//!
+//! [`ImportWarningKind::GlassModelled`]: super::ImportWarningKind::GlassModelled
+
+use std::sync::Arc;
+
+use taffeta_core::material::{Constant, Material, MaterialLibrary};
+use taffeta_io::FormatGlass;
+use taffeta_materials::{ModelGlass, NavetteMaterial};
+
+/// The wavelength range a model glass is given, in nm.
+///
+/// [`ModelGlass`] is fitted at the `d`, `C`, `F` and `g` lines and is only
+/// reliable across the visible; the range is declared so a trace further into
+/// the infrared reports an undefined index instead of an invented one.
+const MODEL_GLASS_RANGE_NM: (f64, f64) = (400.0, 700.0);
+
+/// Where a material came from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GlassSource {
+    /// The catalogue holds the name the file writes.
+    Catalogue,
+    /// The name is not in the catalogue, so a dispersion was fitted from the
+    /// file's `n_d` and `V_d`.
+    ModelGlass {
+        /// Refractive index at the `d` line, from the file.
+        nd: f64,
+        /// Abbe number, from the file.
+        vd: f64,
+    },
+    /// The name is not in the catalogue and the file gives only an index, so a
+    /// constant-index material was made.
+    ConstantIndex {
+        /// The index from the file.
+        index: f64,
+    },
+}
+
+/// A material and where it came from.
+#[derive(Debug, Clone)]
+pub struct ResolvedGlass {
+    /// The material to put in the catalogue's place.
+    pub material: Arc<dyn Material>,
+    /// How it was obtained.
+    pub source: GlassSource,
+}
+
+/// A glass the conversion could not resolve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownGlass {
+    /// The glass name as written.
+    pub name: String,
+    /// A near name in the catalogue, within two edits.
+    pub suggestion: Option<String>,
+}
+
+/// Resolves a glass record against the catalogue.
+///
+/// # Errors
+/// [`UnknownGlass`] when the catalogue has no entry under the name and the file
+/// gives no index to model the glass from.
+pub fn resolve(
+    glass: &FormatGlass,
+    catalogue: &MaterialLibrary,
+) -> core::result::Result<ResolvedGlass, UnknownGlass> {
+    if let Some(material) = catalogue.get(&glass.name) {
+        return Ok(ResolvedGlass { material, source: GlassSource::Catalogue });
+    }
+    // A file that knows nothing about the glass writes zeros on the record, so a
+    // hint only counts when it could be an index or an Abbe number.
+    let nd = glass.index_hint().filter(|nd| nd.is_finite() && *nd > 1.0);
+    let vd = glass.abbe_hint().filter(|vd| vd.is_finite() && *vd > 0.0);
+    match (nd, vd) {
+        (Some(nd), Some(vd)) => {
+            let model = ModelGlass::new(nd, vd).map_err(|_| UnknownGlass {
+                name: glass.name.clone(),
+                suggestion: catalogue.closest_name(&glass.name).map(str::to_string),
+            })?;
+            let material: Arc<dyn Material> = Arc::new(
+                NavetteMaterial::new(glass.name.clone(), model)
+                    .with_validity(MODEL_GLASS_RANGE_NM.0, MODEL_GLASS_RANGE_NM.1),
+            );
+            Ok(ResolvedGlass { material, source: GlassSource::ModelGlass { nd, vd } })
+        }
+        (Some(index), None) => {
+            let material: Arc<dyn Material> = Arc::new(Constant::real(glass.name.clone(), index));
+            Ok(ResolvedGlass { material, source: GlassSource::ConstantIndex { index } })
+        }
+        _ => Err(UnknownGlass {
+            name: glass.name.clone(),
+            suggestion: catalogue.closest_name(&glass.name).map(str::to_string),
+        }),
+    }
+}

@@ -133,6 +133,113 @@ impl JonesVector {
     }
 }
 
+impl JonesVector {
+    /// The field this state stands for as a world-frame 3-vector,
+    /// `E = E_s ŝ + E_p p̂`, from the two transverse unit vectors of the hit.
+    #[must_use]
+    pub fn to_field(&self, s_hat: &Vec3, p_hat: &Vec3) -> ComplexField {
+        as_complex(s_hat) * self.ex + as_complex(p_hat) * self.ey
+    }
+
+    /// The Stokes parameters of this fully polarized state, in the `(ŝ, p̂)`
+    /// basis the two components are written in.
+    #[must_use]
+    pub fn stokes(&self) -> Stokes {
+        Stokes::from_sp(self.ex, self.ey)
+    }
+
+    /// The two orthogonal unit states an unpolarized beam is decomposed into:
+    /// `s` and `p` of the basis they are written in.
+    ///
+    /// They carry half the power each, their Stokes vectors add in `S₀` and
+    /// cancel in `S₁`, `S₂` and `S₃`, and every *power* of an unpolarized trace
+    /// is the sum of the two — which is what makes an incoherent sum of these
+    /// two the scalar answer, not an average of amplitudes.
+    #[must_use]
+    pub fn orthogonal_pair() -> [Self; 2] {
+        [Self::from_sp(Index::new(1.0, 0.0), Index::new(0.0, 0.0)), Self::from_sp(Index::new(0.0, 0.0), Index::new(1.0, 0.0))]
+    }
+}
+
+/// The Stokes parameters of a field, in a stated `(ŝ, p̂)` basis.
+///
+/// `S₀` is the total power, `S₁` the linear difference along the basis axes,
+/// `S₂` the linear difference at 45°, and `S₃` the circular difference in the
+/// IEEE convention — `S₃ < 0` for [`JonesVector::circular_right`], as its own
+/// documentation states. A field assembled from several incoherent parts adds
+/// their Stokes vectors, which is what makes an unpolarized input the sum of two
+/// orthogonal states.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Stokes {
+    /// Total power, `|E_s|² + |E_p|²`.
+    pub s0: f64,
+    /// `|E_s|² − |E_p|²`, the linear difference along the basis axes.
+    pub s1: f64,
+    /// `2·Re(E_s E_p*)`, the linear difference at 45°.
+    pub s2: f64,
+    /// `−2·Im(E_s E_p*)`, the circular difference (IEEE: right circular is
+    /// negative).
+    pub s3: f64,
+}
+
+impl Stokes {
+    /// The Stokes vector of the two components written in one `(ŝ, p̂)` basis.
+    #[must_use]
+    pub fn from_sp(s: Index, p: Index) -> Self {
+        let cross = s * p.conj();
+        Self {
+            s0: s.norm_sqr() + p.norm_sqr(),
+            s1: s.norm_sqr() - p.norm_sqr(),
+            s2: 2.0 * cross.re,
+            s3: -2.0 * cross.im,
+        }
+    }
+
+    /// The Stokes vector of a world-frame field, projected onto the stated
+    /// transverse basis.
+    #[must_use]
+    pub fn from_field(field: &ComplexField, s_hat: &Vec3, p_hat: &Vec3) -> Self {
+        Self::from_sp(dot_real(field, s_hat), dot_real(field, p_hat))
+    }
+
+    /// `S₀`, the power this vector describes.
+    #[must_use]
+    pub fn power(&self) -> f64 {
+        self.s0
+    }
+
+    /// `√(S₁² + S₂² + S₃²)/S₀`, in `[0, 1]`: 0 for unpolarized light, 1 for a
+    /// fully polarized state. Zero power is reported as 0.
+    #[must_use]
+    pub fn degree_of_polarization(&self) -> f64 {
+        if self.s0 <= f64::MIN_POSITIVE {
+            return 0.0;
+        }
+        (self.s1 * self.s1 + self.s2 * self.s2 + self.s3 * self.s3).sqrt() / self.s0
+    }
+
+    /// Adds another (incoherent) part in the same basis.
+    pub fn add(&mut self, other: &Self) {
+        self.s0 += other.s0;
+        self.s1 += other.s1;
+        self.s2 += other.s2;
+        self.s3 += other.s3;
+    }
+}
+
+/// A real 3-vector as a complex one, the identity between [`Vec3`] and
+/// [`ComplexField`].
+#[must_use]
+pub fn as_complex(v: &Vec3) -> ComplexField {
+    v.map(|c| Index::new(c, 0.0))
+}
+
+/// The complex dot product with a real vector, `Σ E_i·v_i`.
+#[must_use]
+pub fn dot_real(field: &ComplexField, v: &Vec3) -> Index {
+    field.iter().zip(v.iter()).map(|(z, c)| z * *c).sum()
+}
+
 /// A 2×2 complex Jones matrix, row-major: `[[a, b], [c, d]]`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct JonesMatrix {
@@ -203,11 +310,18 @@ impl JonesMatrix {
         n2: Index,
         side: Side,
     ) -> Self {
-        let (rs, rp, ts, tp) = amplitudes;
         match side {
-            Side::Reflect => Self::from_amplitudes(rs, rp),
+            Side::Reflect => {
+                let (rs, rp, _, _) = amplitudes;
+                Self::from_amplitudes(rs, rp)
+            }
             Side::Transmit => match field_cosines(cos_i, n1, n2) {
-                Some((cos_i, cos_t)) => Self::from_amplitudes(ts, tp * (cos_i / cos_t)),
+                Some(_) => {
+                    let field = crate::polarization::field_amplitudes(amplitudes, cos_i, n1, n2);
+                    Self::from_amplitudes(field.ts, field.tp)
+                }
+                // An evanescent exit carries no flux: the operator that acts
+                // on propagating fields is the zero one.
                 None => Self::from_amplitudes(Index::new(0.0, 0.0), Index::new(0.0, 0.0)),
             },
         }
@@ -235,6 +349,121 @@ impl JonesMatrix {
     #[must_use]
     pub fn determinant(&self) -> Index {
         self.a * self.d - self.b * self.c
+    }
+
+    /// `J·J†`, the Hermitian matrix whose eigenvalues are the two principal
+    /// transmittances.
+    #[must_use]
+    pub fn mul_adjoint(&self) -> Self {
+        Self::new(
+            self.a * self.a.conj() + self.b * self.b.conj(),
+            self.a * self.c.conj() + self.b * self.d.conj(),
+            self.c * self.a.conj() + self.d * self.b.conj(),
+            self.c * self.c.conj() + self.d * self.d.conj(),
+        )
+    }
+
+    /// The two principal transmittances `(T_max, T_min)`, with
+    /// `T_max ≥ T_min ≥ 0`: the eigenvalues of `J†J`, i.e. the largest and the
+    /// smallest power the operator can deliver to a unit-intensity input.
+    ///
+    /// They are the eigenvalues of [`Self::mul_adjoint`] (whose non-zero
+    /// spectrum is the same as `J†J`), so a diagonal operator's pair is its two
+    /// `|a|²`s and a perfect polarizer's is `(1, 0)`.
+    #[must_use]
+    pub fn transmittances(&self) -> (f64, f64) {
+        let g = self.mul_adjoint();
+        let trace = (g.a + g.d).re;
+        let det = (g.a * g.d - g.b * g.c).re;
+        let half = 0.5 * trace;
+        let disc = (half * half - det).max(0.0).sqrt();
+        let big = (half + disc).max(0.0);
+        let small = (half - disc).max(0.0);
+        (big, small)
+    }
+
+    /// Chipman's **diattenuation**: `(T_max − T_min)/(T_max + T_min)` on the
+    /// principal transmittances of [`Self::transmittances`], in `[0, 1]`.
+    ///
+    /// Zero for an operator that delivers the same power whatever the input
+    /// state (a bare interface's normal incidence, a waveplate), one for a
+    /// perfect polarizer. A zero operator has no diattenuation and reports 0.
+    #[must_use]
+    pub fn diattenuation(&self) -> f64 {
+        let (big, small) = self.transmittances();
+        let sum = big + small;
+        if sum <= f64::MIN_POSITIVE { 0.0 } else { (big - small) / sum }
+    }
+
+    /// Chipman's **retardance** in radians, in `[0, π]`: the phase split between
+    /// the two eigenpolarizations of the retarder part of the polar
+    /// decomposition `J = J_D·J_R`.
+    ///
+    /// `J_R = (J·J†)^{-1/2}·J` is unitary, and its two eigenvalues are
+    /// `e^{iδ₁}`, `e^{iδ₂}`; the retardance is `|δ₁ − δ₂|`, read off the trace as
+    /// `2·acos(|tr J_R|/2)` because `tr J_R = e^{iδ₁} + e^{iδ₂}`. It is a
+    /// *magnitude*: which eigenpolarization leads is a sign that no ordering of
+    /// a 2×2's eigenvalues can settle, and the [module
+    /// convention](crate::polarization) reads the phases from the amplitudes
+    /// themselves where a sign is wanted (`arg(r_p/r_s)`).
+    ///
+    /// `None` where there is no retardance to speak of: a zero operator, and a
+    /// `J` of rank one — a perfect polarizer — whose second eigenvalue has no
+    /// phase. Numerical rank is `T_min ≤ 1e-15·T_max`.
+    #[must_use]
+    pub fn retardance(&self) -> Option<f64> {
+        let (big, small) = self.transmittances();
+        if big <= f64::MIN_POSITIVE || small <= big * 1e-15 {
+            return None;
+        }
+        let g = self.mul_adjoint();
+        let trace = (g.a + g.d).re;
+        let det = (g.a * g.d - g.b * g.c).re;
+        let half = 0.5 * trace;
+        let u = (half + (half * half - det).max(0.0).sqrt()).max(f64::MIN_POSITIVE);
+        let v = (half - (half * half - det).max(0.0).sqrt()).max(f64::MIN_POSITIVE);
+        // (J·J†)^{-1/2} = α·(J·J†) + β·I, the spectral form of the two
+        // eigenvalues u and v of the Hermitian matrix.
+        let (su, sv) = (u.sqrt(), v.sqrt());
+        // A scalar J·J† (a pure retarder, a multiple of the identity) has no
+        // spectral gap to divide by: its inverse square root is just 1/√u.
+        let (alpha, beta) = if u - v > u * 1e-12 {
+            let alpha = (1.0 / su - 1.0 / sv) / (u - v);
+            (alpha, 1.0 / sv - alpha * v)
+        } else {
+            (0.0, 1.0 / su)
+        };
+        let d = Self::new(
+            g.a * alpha + Index::new(beta, 0.0),
+            g.b * alpha,
+            g.c * alpha,
+            g.d * alpha + Index::new(beta, 0.0),
+        );
+        let r = d.mul_matrix(self);
+        let trace_r = r.a + r.d;
+        let half_trace = (trace_r.norm() / 2.0).clamp(0.0, 1.0);
+        Some(2.0 * half_trace.acos())
+    }
+
+    /// The 2×2 Jones matrix of a 3×3 polarization ray-tracing matrix, in the
+    /// transverse bases it was chained between:
+    /// `J_ij = out_i · P · in_j`.
+    ///
+    /// An accumulated `P` is a world-frame operator, and the two bases it started
+    /// and ended in are the only way back to the 2×2 whose diattenuation and
+    /// retardance a report asks for. For one surface that is the surface's own
+    /// `(ŝ, p̂_in)` and `(ŝ, p̂_out)`, which gives back the diagonal operator the
+    /// hit applied.
+    #[must_use]
+    pub fn from_prt(prt: &Matrix3<Index>, input: (Vec3, Vec3), output: (Vec3, Vec3)) -> Self {
+        let column = |v: &Vec3| *prt * as_complex(v);
+        let (in_s, in_p) = (column(&input.0), column(&input.1));
+        Self::new(
+            dot_real(&in_s, &output.0),
+            dot_real(&in_p, &output.0),
+            dot_real(&in_s, &output.1),
+            dot_real(&in_p, &output.1),
+        )
     }
 
     /// The same operator with its axes rotated by `theta` rad:
@@ -351,11 +580,12 @@ fn outer(a: &Vec3, b: &Vec3) -> Matrix3<f64> {
 ///
 /// `None` where it has not: for a lossless exit medium `1 − sin²θ₂` is real and
 /// `≤ 0` exactly at and beyond the critical angle, which is where
-/// [`JonesMatrix::from_coating_amplitudes`] takes its transmission to be the
+/// [`JonesMatrix::from_coating_amplitudes`] and
+/// [`crate::polarization::field_amplitudes`] take the transmission to be the
 /// limit zero. An absorbing exit medium gives that difference a nonzero
 /// imaginary part, so the wave does enter and the ratio is well defined; a
 /// vanishing cosine is refused in both cases rather than divided by.
-fn field_cosines(cos_i: f64, n1: Index, n2: Index) -> Option<(Index, Index)> {
+pub(crate) fn field_cosines(cos_i: f64, n1: Index, n2: Index) -> Option<(Index, Index)> {
     if n2.norm() <= f64::MIN_POSITIVE {
         return None;
     }
@@ -644,5 +874,105 @@ mod tests {
         assert!((scaled.ex - re(1.0)).norm() < TOL);
         let zero = JonesVector::new(Index::new(0.0, 0.0), Index::new(0.0, 0.0)).normalized();
         assert!(zero.intensity() == 0.0);
+    }
+    #[test]
+    fn diattenuation_is_chipmans_ratio_of_the_principal_transmittances() {
+        // A diagonal operator with amplitudes 1 and 0.5 has transmittances 1 and
+        // 0.25, so D = (1 − 0.25)/(1 + 0.25) = 0.6 — Chipman's definition on
+        // *intensities*, not on the amplitudes.
+        let j = JonesMatrix::from_amplitudes(re(1.0), re(0.5));
+        let (big, small) = j.transmittances();
+        assert!((big - 1.0).abs() < TOL && (small - 0.25).abs() < TOL);
+        assert!((j.diattenuation() - 0.6).abs() < TOL);
+        // A perfect polarizer and an equal split are the extremes.
+        assert!((JonesMatrix::polarizer(0.3).diattenuation() - 1.0).abs() < TOL);
+        assert!(JonesMatrix::identity().diattenuation().abs() < TOL);
+        assert!(JonesMatrix::quarter_wave(0.2).diattenuation().abs() < TOL);
+        // A zero operator delivers nothing: no ratio, reported as zero.
+        let zero = JonesMatrix::from_amplitudes(Index::new(0.0, 0.0), Index::new(0.0, 0.0));
+        assert!(zero.diattenuation().abs() < TOL);
+        assert!(zero.retardance().is_none());
+    }
+
+    #[test]
+    fn retardance_is_the_phase_split_of_the_retarder_part() {
+        // A waveplate of δ: and it is the *amplitude* phases that matter, so a
+        // diattenuated diagonal operator keeps them separate from its
+        // diattenuation.
+        for delta in [0.3_f64, 0.7, core::f64::consts::PI / 2.0, 2.5] {
+            let j = JonesMatrix::waveplate(delta, 0.4);
+            let got = j.retardance().unwrap_or_else(|| panic!("δ = {delta}: no retardance"));
+            assert!((got - delta).abs() < 1e-12, "δ = {delta}: got {got}");
+        }
+        let j = JonesMatrix::new(re(1.0), Index::new(0.0, 0.0), Index::new(0.0, 0.0), Index::new(0.5, 0.0) * Index::new(0.0, 0.4).exp());
+        assert!((j.diattenuation() - 0.6).abs() < 1e-12);
+        assert!((j.retardance().unwrap_or_default() - 0.4).abs() < 1e-12);
+        // A mode-preserving operator has no phase split at all.
+        assert!(JonesMatrix::identity().retardance().unwrap_or_default().abs() < TOL);
+        // A polarizer's second eigenvalue has no phase to split: `None`.
+        assert!(JonesMatrix::polarizer(0.0).retardance().is_none());
+    }
+
+    #[test]
+    fn the_stokes_vector_follows_the_ieee_sign_convention() {
+        let horizontal = JonesVector::linear_horizontal().stokes();
+        assert!((horizontal.s1 - 1.0).abs() < TOL && horizontal.s2.abs() < TOL && horizontal.s3.abs() < TOL);
+        let vertical = JonesVector::linear_vertical().stokes();
+        assert!((vertical.s1 + 1.0).abs() < TOL);
+        let diagonal = JonesVector::linear_45().stokes();
+        assert!((diagonal.s2 - 1.0).abs() < TOL, "S₂ = {}", diagonal.s2);
+        let anti = JonesVector::linear_135().stokes();
+        assert!((anti.s2 + 1.0).abs() < TOL);
+        // The module's own convention: right circular is S₃ < 0.
+        let right = JonesVector::circular_right().stokes();
+        assert!((right.s3 + 1.0).abs() < TOL, "S₃ = {}", right.s3);
+        let left = JonesVector::circular_left().stokes();
+        assert!((left.s3 - 1.0).abs() < TOL);
+        for state in [JonesVector::linear_45(), JonesVector::circular_right()] {
+            assert!((state.stokes().degree_of_polarization() - 1.0).abs() < TOL);
+        }
+        // Two orthogonal states of an unpolarized input add up to an unpolarized
+        // one: the linear terms cancel and the power doubles.
+        let mut mixed = JonesVector::linear_horizontal().stokes();
+        mixed.add(&JonesVector::linear_vertical().stokes());
+        assert!((mixed.s0 - 2.0).abs() < TOL && mixed.s1.abs() < TOL);
+        assert!(mixed.degree_of_polarization().abs() < TOL);
+    }
+
+    #[test]
+    fn a_state_and_its_world_field_agree() {
+        let k = Vec3::new(0.2, -0.1, -1.0);
+        let (s_hat, p_in) = crate::polarization::sp_basis(&k, &Vec3::z());
+        for state in [JonesVector::linear_45(), JonesVector::circular_right()] {
+            let field = state.to_field(&s_hat, &p_in);
+            let back = Stokes::from_field(&field, &s_hat, &p_in);
+            let direct = state.stokes();
+            assert!((back.s0 - direct.s0).abs() < TOL, "power");
+            assert!((back.s1 - direct.s1).abs() < TOL);
+            assert!((back.s2 - direct.s2).abs() < TOL);
+            assert!((back.s3 - direct.s3).abs() < TOL);
+        }
+    }
+
+    #[test]
+    fn a_prt_matrix_projects_back_to_the_jones_matrix_it_was_built_from() {
+        // The 3×3 of one hit, read back in the basis it was built in, is the
+        // 2×2 the hit applied — which is what every accumulated-matrix report
+        // starts from.
+        let j = JonesMatrix::from_amplitudes(Index::new(0.4, 0.3), Index::new(-0.4, -0.1));
+        let k_in = Vec3::new(0.3, 0.1, -1.0).normalize();
+        let normal = Vec3::z();
+        let (s_hat, p_in) = crate::polarization::sp_basis(&k_in, &normal);
+        for (k_out, side) in [
+            (crate::snell::reflect(&k_in, &normal), Side::Reflect),
+            (crate::snell::refract(&k_in, &normal, 1.0, 1.5).unwrap_or_else(|| panic!("refracts")), Side::Transmit),
+        ] {
+            let prt = j.prt_matrix(&k_in, &normal, &k_out, side);
+            let p_out = crate::polarization::p_out(&s_hat, &k_out, side);
+            let back = JonesMatrix::from_prt(&prt, (s_hat, p_in), (s_hat, p_out));
+            for (got, want) in [(back.a, j.a), (back.b, j.b), (back.c, j.c), (back.d, j.d)] {
+                assert!((got - want).norm() < 1e-12, "{got:?} vs {want:?}");
+            }
+        }
     }
 }

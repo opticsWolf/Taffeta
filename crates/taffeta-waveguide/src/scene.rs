@@ -29,6 +29,10 @@ pub enum SurfaceRole {
     Optical,
     /// A detector: energy removed here is *delivered* light.
     Detector,
+    /// A side wall of the plate: energy removed here left the slab through its
+    /// edge, and is reported in its own bucket rather than mixed with the
+    /// optical losses.
+    Edge,
 }
 
 /// One surface of a scene, with the medium on each side.
@@ -57,11 +61,24 @@ impl SceneSurface {
         Self { surface, front, back, role: SurfaceRole::Optical, name: None }
     }
 
+    /// Sets the role in the energy ledger.
+    #[must_use]
+    pub fn with_role(mut self, role: SurfaceRole) -> Self {
+        self.role = role;
+        self
+    }
+
     /// Marks the surface as a detector.
     #[must_use]
-    pub fn detector(mut self) -> Self {
-        self.role = SurfaceRole::Detector;
-        self
+    pub fn detector(self) -> Self {
+        self.with_role(SurfaceRole::Detector)
+    }
+
+    /// Marks the surface as a side wall of the plate, so what it removes is
+    /// booked as loss at the edge.
+    #[must_use]
+    pub fn edge(self) -> Self {
+        self.with_role(SurfaceRole::Edge)
     }
 
     /// Names the surface.
