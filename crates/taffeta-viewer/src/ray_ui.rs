@@ -20,16 +20,6 @@ pub(crate) struct RayControls {
 
 impl RayControls {
     pub(crate) fn new(set: RaySet, primary_nm: f64, cx: &mut Context<Viewer>) -> Self {
-        let closest = set
-            .wavelengths_nm
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| (*a - primary_nm).abs().total_cmp(&(*b - primary_nm).abs()))
-            .map(|(index, _)| index);
-        let fields = (0..set.fields.len()).map(|index| index == 0).collect();
-        let wavelengths = (0..set.wavelengths_nm.len())
-            .map(|index| Some(index) == closest)
-            .collect();
         let floor = cx.new(|_| {
             SliderState::new()
                 .min(-8.0)
@@ -45,15 +35,31 @@ impl RayControls {
             }
         })
         .detach();
-        Self {
-            set,
-            fields,
-            wavelengths,
+        let mut controls = Self {
+            set: RaySet::default(),
+            fields: Vec::new(),
+            wavelengths: Vec::new(),
             color: RayColor::Wavelength,
             visible: true,
             floor_log10: -4.0,
             floor,
-        }
+        };
+        controls.replace(set, primary_nm);
+        controls
+    }
+
+    pub(crate) fn replace(&mut self, set: RaySet, primary_nm: f64) {
+        let closest = set
+            .wavelengths_nm
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (*a - primary_nm).abs().total_cmp(&(*b - primary_nm).abs()))
+            .map(|(index, _)| index);
+        self.fields = (0..set.fields.len()).map(|index| index == 0).collect();
+        self.wavelengths = (0..set.wavelengths_nm.len())
+            .map(|index| Some(index) == closest)
+            .collect();
+        self.set = set;
     }
 
     pub(crate) fn segments(&self) -> Vec<RaySegment> {
@@ -69,15 +75,40 @@ impl RayControls {
             Vec::new()
         }
     }
+
+    fn display_path_count(&self) -> usize {
+        if !self.visible {
+            return 0;
+        }
+        let threshold = if self.set.waveguide {
+            10.0_f64.powf(f64::from(self.floor_log10))
+        } else {
+            0.0
+        };
+        self.set
+            .groups
+            .iter()
+            .filter(|group| self.fields[group.field] && self.wavelengths[group.wavelength])
+            .flat_map(|group| &group.paths)
+            .filter(|path| {
+                path.segment_energy
+                    .iter()
+                    .any(|&energy| energy >= threshold)
+            })
+            .count()
+    }
 }
 
 impl Viewer {
     pub(crate) fn refresh_rays(&mut self) {
-        self.viewport.set_rays(&self.ray_controls.segments());
+        let segments = self.ray_controls.segments();
+        self.ray_paths = self.ray_controls.display_path_count();
+        self.ray_segments = segments.len();
+        self.viewport.set_rays(&segments);
         self.rendered = None;
     }
 
-    pub(crate) fn ray_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn ray_panel(&self, cx: &mut Context<Self>) -> Div {
         let controls = &self.ray_controls;
         div()
             .flex()
@@ -88,17 +119,7 @@ impl Viewer {
             .bg(rgb(0x151d27))
             .text_color(rgb(0xe4eaf3))
             .text_sm()
-            .child(
-                Checkbox::new("ray-visibility")
-                    .label("Rays")
-                    .checked(controls.visible)
-                    .on_change(cx.listener(|viewer, visible: &bool, _, cx| {
-                        viewer.ray_controls.visible = *visible;
-                        viewer.refresh_rays();
-                        cx.notify();
-                    })),
-            )
-            .when(controls.visible, |panel| {
+            .when(!controls.set.groups.is_empty(), |panel| {
                 panel
                     .child(
                         div()

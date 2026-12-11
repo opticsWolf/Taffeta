@@ -55,6 +55,16 @@ pub trait Geometry: Send + Sync + core::fmt::Debug {
     /// Paraxial (vertex) curvature in 1/mm, used by paraxial tracing.
     fn paraxial_curvature(&self) -> f64;
 
+    /// Conic base prescription, when the geometry is defined by a conic.
+    fn base_conic(&self) -> Option<Conic> {
+        None
+    }
+
+    /// Even and odd radial departures from the conic base, in power order.
+    fn radial_coefficients(&self) -> (&[f64], &[f64]) {
+        (&[], &[])
+    }
+
     /// Whether the shape is rotationally symmetric about z.
     fn is_rotationally_symmetric(&self) -> bool {
         false

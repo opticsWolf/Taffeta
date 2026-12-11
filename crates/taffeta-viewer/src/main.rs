@@ -1,70 +1,169 @@
 //! Taffeta desktop optical viewer.
 
 mod optics;
+mod panels;
 mod ray_ui;
 mod viewport;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use gpui_kit::component::theme::{Theme, ThemeMode};
+use gpui_kit::component::tree::TreeState;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use panels::{PresetSelect, Selection};
 use ray_ui::RayControls;
-use taffeta_view::presets;
+use taffeta_view::presets::Preset;
 use taffeta_view::{Camera, Pick, Ray, RaySet, Vec2, Vec3, ViewScene};
 use viewport::{Offscreen, RenderOptions, Viewport};
+
+type AppResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+struct Design {
+    preset: Preset,
+    scene: ViewScene,
+    wavelength_nm: f64,
+    rays: RaySet,
+    message: Option<String>,
+}
+
+impl Design {
+    fn from_preset(preset: Preset) -> AppResult<Self> {
+        let system = preset.build()?;
+        let scene = system.view()?;
+        let wavelength_nm = system.wavelength_nm();
+        let (rays, message) = match system.trace_rays() {
+            Ok(rays) => (rays, None),
+            Err(error) => (RaySet::default(), Some(format!("Ray trace: {error}"))),
+        };
+        Ok(Self {
+            preset,
+            scene,
+            wavelength_nm,
+            rays,
+            message,
+        })
+    }
+}
 
 struct Viewer {
     camera: Camera,
     scene: ViewScene,
+    preset: Preset,
     wavelength_nm: f64,
     viewport: Box<dyn Viewport>,
+    viewport_bounds: Bounds<Pixels>,
     image: Option<Arc<RenderImage>>,
     rendered: Option<(Camera, [u32; 2], RenderOptions)>,
     options: RenderOptions,
-    error: Option<String>,
+    needs_fit: bool,
+    message: Option<String>,
+    frame_ms: f64,
+    triangles: usize,
+    ray_paths: usize,
+    ray_segments: usize,
     focus: FocusHandle,
     pointer: Option<Point<Pixels>>,
     press: Option<Point<Pixels>>,
     hovered: Option<(usize, usize)>,
     ray_controls: RayControls,
+    tree: Entity<TreeState>,
+    preset_select: Entity<PresetSelect>,
+    selection: Option<Selection>,
+    picked: Option<Pick>,
+    capture_at_start: Option<PathBuf>,
 }
 
 impl Viewer {
     fn new(
         mut viewport: impl Viewport + 'static,
-        scene: ViewScene,
-        wavelength_nm: f64,
-        rays: RaySet,
-        window: &Window,
+        design: Design,
+        capture_at_start: Option<PathBuf>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        viewport.set_scene(&scene);
-        let camera = Camera {
-            yaw: 1.0,
-            pitch: 0.4,
-            ..Default::default()
-        };
+        viewport.set_scene(&design.scene);
+        let tree = panels::new_tree(design.preset.label(), &design.scene, cx);
+        let preset_select = panels::new_preset_select(design.preset, window, cx);
+        let triangles = design
+            .scene
+            .elements
+            .iter()
+            .map(|object| object.mesh.triangles.len())
+            .sum();
         let mut viewer = Self {
-            camera,
-            scene,
-            wavelength_nm,
+            camera: Camera {
+                yaw: -1.0,
+                pitch: 0.4,
+                ..Default::default()
+            },
+            scene: design.scene,
+            preset: design.preset,
+            wavelength_nm: design.wavelength_nm,
             viewport: Box::new(viewport),
+            viewport_bounds: Bounds::default(),
             image: None,
             rendered: None,
             options: RenderOptions::default(),
-            error: None,
+            needs_fit: true,
+            message: design.message,
+            frame_ms: 0.0,
+            triangles,
+            ray_paths: 0,
+            ray_segments: 0,
             focus: cx.focus_handle(),
             pointer: None,
             press: None,
             hovered: None,
-            ray_controls: RayControls::new(rays, wavelength_nm, cx),
+            ray_controls: RayControls::new(design.rays, design.wavelength_nm, cx),
+            tree,
+            preset_select,
+            selection: None,
+            picked: None,
+            capture_at_start,
         };
         viewer.refresh_rays();
-        viewer.fit(window.viewport_size());
         viewer
     }
 
-    fn refresh_image(&mut self, window: &mut Window) {
-        let extent = window.viewport_size();
+    fn load_design(&mut self, design: Design, window: &mut Window, cx: &mut Context<Self>) {
+        self.triangles = design
+            .scene
+            .elements
+            .iter()
+            .map(|object| object.mesh.triangles.len())
+            .sum();
+        self.viewport.set_scene(&design.scene);
+        self.scene = design.scene;
+        self.wavelength_nm = design.wavelength_nm;
+        self.preset = design.preset;
+        self.selection = None;
+        self.picked = None;
+        self.hovered = None;
+        self.options.selected = None;
+        self.options.section = self.options.section.map(|_| self.section_from_eye());
+        self.message = design.message;
+        self.tree.update(cx, |tree, cx| {
+            tree.set_items(panels::tree_items(design.preset.label(), &self.scene), cx);
+            tree.set_selected_index(None, cx);
+        });
+        self.ray_controls.replace(design.rays, design.wavelength_nm);
+        self.refresh_rays();
+        self.fit(self.viewport_bounds.size);
+        window.set_window_title(&format!("Taffeta Viewer · {}", self.preset.label()));
+    }
+
+    fn refresh_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let extent = self.viewport_bounds.size;
+        if extent.width <= px(0.0) || extent.height <= px(0.0) {
+            return;
+        }
+        if self.needs_fit {
+            self.fit(extent);
+            self.needs_fit = false;
+        }
         let scaled = |value| (f32::from(value) * window.scale_factor()).round().max(1.0) as u32;
         let size = [scaled(extent.width), scaled(extent.height)];
         let key = (self.camera.clone(), size, self.options);
@@ -72,21 +171,77 @@ impl Viewer {
             return;
         }
         self.rendered = Some(key);
+        let start = Instant::now();
         match self.viewport.render(&self.camera, size, self.options) {
             Ok(pixels) => {
+                self.frame_ms = start.elapsed().as_secs_f64() * 1_000.0;
                 if let Some(buffer) = image::RgbaImage::from_raw(size[0], size[1], pixels) {
                     let frame = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
                     if let Some(previous) = self.image.replace(frame) {
                         let _ = window.drop_image(previous);
                     }
-                    self.error = None;
                 }
             }
             Err(error) => {
-                eprintln!("Viewport: {error}");
-                self.error = Some(error.to_string());
+                if self.capture_at_start.is_some() {
+                    eprintln!("Viewport: {error}");
+                    std::process::exit(1);
+                }
+                self.message = Some(format!("Viewport: {error}"));
+                if let Some(previous) = self.image.take() {
+                    let _ = window.drop_image(previous);
+                }
             }
         }
+        if let Some(path) = self.capture_at_start.take() {
+            match self.save_screenshot(&path) {
+                Ok(()) => println!("Saved {}", path.display()),
+                Err(error) => {
+                    eprintln!("Screenshot: {error}");
+                    std::process::exit(1);
+                }
+            }
+            window.defer(cx, |_, cx| cx.quit());
+        }
+    }
+
+    fn save_screenshot(&self, path: &Path) -> AppResult<()> {
+        let image = self
+            .image
+            .as_ref()
+            .ok_or("the viewport has no rendered frame")?;
+        let (_, [width, height], _) = self.rendered.as_ref().ok_or("the frame size is unknown")?;
+        let mut rgba = image.as_bytes(0).ok_or("the frame has no pixels")?.to_vec();
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        image::save_buffer_with_format(
+            path,
+            &rgba,
+            *width,
+            *height,
+            image::ColorType::Rgba8,
+            image::ImageFormat::Png,
+        )?;
+        Ok(())
+    }
+
+    fn save_toolbar_screenshot(&mut self) {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let path = PathBuf::from("screenshots").join(format!("{}-{stamp}.png", self.preset.id()));
+        self.message = Some(match self.save_screenshot(&path) {
+            Ok(()) => format!("Saved {}", path.display()),
+            Err(error) => format!("Screenshot: {error}"),
+        });
     }
 
     fn fit(&mut self, size: Size<Pixels>) {
@@ -96,12 +251,14 @@ impl Viewer {
         self.camera.fit(center, radius, width / height);
     }
 
-    fn pick(&self, point: Point<Pixels>, size: Size<Pixels>) -> Option<Pick> {
-        let width = f64::from(f32::from(size.width));
-        let height = f64::from(f32::from(size.height));
+    fn pick(&self, point: Point<Pixels>) -> Option<Pick> {
+        let bounds = self.viewport_bounds;
+        let width = f64::from(f32::from(bounds.size.width));
+        let height = f64::from(f32::from(bounds.size.height));
         if width <= 0.0 || height <= 0.0 {
             return None;
         }
+        let point = point - bounds.origin;
         let x = f64::from(f32::from(point.x));
         let y = f64::from(f32::from(point.y));
         let ndc = Vec2::new(2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
@@ -110,7 +267,24 @@ impl Viewer {
         self.scene.pick(&ray, self.options.section).ok().flatten()
     }
 
-    fn move_pointer(&mut self, event: &MouseMoveEvent, size: Size<Pixels>, cx: &mut Context<Self>) {
+    fn select_pick(&mut self, hit: Option<Pick>, cx: &mut Context<Self>) {
+        self.selection = hit.map(|hit| Selection {
+            element: hit.element,
+            surface: Some(hit.surface),
+        });
+        self.picked = hit;
+        self.options.selected = self.selection.map(|selection| selection.element);
+        self.tree.update(cx, |tree, cx| {
+            let index = self.selection.and_then(|selection| {
+                let id = selection.tree_id();
+                tree.reveal_item(&id, ScrollStrategy::Top, cx);
+                tree.index_of(&id)
+            });
+            tree.set_selected_index(index, cx);
+        });
+    }
+
+    fn move_pointer(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let previous = self.pointer.replace(event.position);
         if let Some(press) = self.press {
             let delta = event.position - press;
@@ -126,7 +300,7 @@ impl Viewer {
                 MouseButton::Left => self.camera.orbit(-dx * 0.008, dy * 0.008),
                 MouseButton::Right | MouseButton::Middle => self.camera.pan(
                     Vec2::new(dx, dy),
-                    f64::from(f32::from(size.height)).max(1.0),
+                    f64::from(f32::from(self.viewport_bounds.size.height)).max(1.0),
                 ),
                 _ => return,
             }
@@ -134,7 +308,7 @@ impl Viewer {
             cx.notify();
         } else {
             let hit = self
-                .pick(event.position, size)
+                .pick(event.position)
                 .map(|hit| (hit.element, hit.surface));
             if self.hovered != hit {
                 self.hovered = hit;
@@ -148,17 +322,46 @@ impl Viewer {
             .options
             .section
             .is_none()
-            .then(|| self.scene.section_plane());
+            .then(|| self.section_from_eye());
+        self.hovered = None;
     }
-}
 
-impl Render for Viewer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.refresh_image(window);
+    fn section_from_eye(&self) -> taffeta_view::SectionPlane {
+        let mut section = self.scene.section_plane();
+        if section.distance(self.camera.eye()) < 0.0 {
+            section.normal = -section.normal;
+        }
+        section
+    }
+
+    fn viewport_element(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let entity = cx.entity().downgrade();
+        let last = self.viewport_bounds;
+        let measure = canvas(
+            move |bounds, window, cx| {
+                if bounds != last {
+                    window.defer(cx, move |_, cx| {
+                        let _ = entity.update(cx, |viewer, cx| {
+                            if viewer.viewport_bounds != bounds {
+                                viewer.viewport_bounds = bounds;
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         div()
             .id("viewport")
             .size_full()
             .relative()
+            .overflow_hidden()
+            .bg(rgb(0x171e28))
             .track_focus(&self.focus)
             .on_any_mouse_down(cx.listener(|viewer, event: &MouseDownEvent, window, cx| {
                 viewer.pointer = Some(event.position);
@@ -167,21 +370,22 @@ impl Render for Viewer {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|viewer, event: &MouseUpEvent, window, cx| {
+                cx.listener(|viewer, event: &MouseUpEvent, _, cx| {
                     if viewer.press.take().is_some() {
-                        viewer.options.selected = viewer
-                            .pick(event.position, window.viewport_size())
-                            .map(|hit| hit.element);
+                        viewer.select_pick(viewer.pick(event.position), cx);
                         cx.notify();
                     }
                 }),
             )
-            .on_mouse_move(cx.listener(|viewer, event: &MouseMoveEvent, window, cx| {
-                viewer.move_pointer(event, window.viewport_size(), cx);
-            }))
+            .on_mouse_move(
+                cx.listener(|viewer, event: &MouseMoveEvent, _, cx| viewer.move_pointer(event, cx)),
+            )
             .on_hover(cx.listener(|viewer, hovered: &bool, _, cx| {
-                if !hovered && viewer.hovered.take().is_some() {
-                    cx.notify();
+                if !hovered {
+                    viewer.pointer = None;
+                    if viewer.hovered.take().is_some() {
+                        cx.notify();
+                    }
                 }
             }))
             .on_scroll(cx.listener(|viewer, event: &ScrollEvent, _, cx| {
@@ -192,9 +396,9 @@ impl Render for Viewer {
                 viewer.camera.zoom(f64::from(steps));
                 cx.notify();
             }))
-            .on_key_down(cx.listener(|viewer, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|viewer, event: &KeyDownEvent, _, cx| {
                 match event.keystroke.key.as_str() {
-                    "f" => viewer.fit(window.viewport_size()),
+                    "f" => viewer.fit(viewer.viewport_bounds.size),
                     "s" => viewer.toggle_section(),
                     "r" => {
                         viewer.ray_controls.visible = !viewer.ray_controls.visible;
@@ -204,10 +408,11 @@ impl Render for Viewer {
                 }
                 cx.notify();
             }))
+            .child(measure)
             .children(
                 self.image
                     .as_ref()
-                    .map(|frame| img(frame.clone()).size_full()),
+                    .map(|frame| img(frame.clone()).absolute().top_0().left_0().size_full()),
             )
             .children(self.hovered.map(|(element, face)| {
                 let element = &self.scene.elements[element];
@@ -228,47 +433,87 @@ impl Render for Viewer {
                     .py_2()
                     .child(label)
             }))
-            .children(self.error.as_ref().map(|error| {
-                div()
-                    .absolute()
-                    .top_4()
-                    .left_4()
-                    .text_color(rgb(0xeeeeee))
-                    .child(error.clone())
-            }))
-            .child(
-                div()
-                    .absolute()
-                    .bottom_4()
-                    .left_4()
-                    .child(self.ray_panel(cx)),
-            )
+            .when(self.ray_controls.visible, |viewport| {
+                viewport.child(
+                    div()
+                        .absolute()
+                        .bottom_4()
+                        .left_4()
+                        .child(self.ray_panel(cx)),
+                )
+            })
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    let name = match args.as_slice() {
-        [] => "cooke",
-        [flag, name] if flag == "--preset" => name,
-        _ => return Err("Usage: taffeta-viewer [--preset cooke|cascade|facets]".into()),
+impl Render for Viewer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_image(window, cx);
+        let toolbar = self.toolbar(cx);
+        let viewport = self.viewport_element(cx);
+        let panels = self.layout(viewport, cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .child(div().flex_1().min_h_0().child(panels))
+            .child(self.status(cx))
+    }
+}
+
+#[derive(Default)]
+struct Args {
+    preset: Preset,
+    screenshot: Option<PathBuf>,
+}
+
+impl Args {
+    fn parse() -> AppResult<Option<Self>> {
+        let mut parsed = Self::default();
+        let mut args = std::env::args_os().skip(1);
+        while let Some(flag) = args.next() {
+            match flag.to_str() {
+                Some("--preset") => {
+                    let name = args.next().ok_or("--preset requires a name")?;
+                    parsed.preset = Preset::ALL
+                        .into_iter()
+                        .find(|preset| name == preset.id())
+                        .ok_or_else(|| format!("Unknown preset {}", name.to_string_lossy()))?;
+                }
+                Some("--screenshot") => {
+                    parsed.screenshot =
+                        Some(args.next().ok_or("--screenshot requires a path")?.into())
+                }
+                Some("--help" | "-h") => return Ok(None),
+                _ => {
+                    return Err(format!(
+                        "Unknown option {}. Run with --help.",
+                        flag.to_string_lossy()
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(Some(parsed))
+    }
+}
+
+fn main() -> AppResult<()> {
+    let Some(args) = Args::parse()? else {
+        println!("taffeta-viewer [--preset NAME] [--screenshot PATH]");
+        println!("Presets: {}", Preset::ALL.map(Preset::id).join(", "));
+        return Ok(());
     };
-    let prescription = match name {
-        "cooke" => presets::cooke()?,
-        "cascade" => presets::cascade()?,
-        "facets" => presets::facets()?,
-        _ => return Err(format!("Unknown preset {name}").into()),
-    };
-    let scene = prescription.view()?;
-    let wavelength = prescription.wavelength_nm();
-    let rays = prescription.trace_rays()?;
-    let title = format!("Taffeta Viewer · {name}");
+    let design = Design::from_preset(args.preset)?;
     let viewport = pollster::block_on(Offscreen::new())?;
+    let title = format!("Taffeta Viewer · {}", args.preset.label());
     application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
-        let bounds = Bounds::centered(None, size(px(1100.0), px(720.0)), cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        let bounds = Bounds::centered(None, size(px(1300.0), px(790.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(780.0), px(440.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some(title.into()),
                 ..Default::default()
@@ -277,7 +522,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
-                let viewer = Viewer::new(viewport, scene, wavelength, rays, window, cx);
+                let viewer = Viewer::new(viewport, design, args.screenshot, window, cx);
                 viewer.focus.focus(window, cx);
                 viewer
             })

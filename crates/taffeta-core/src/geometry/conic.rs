@@ -94,6 +94,10 @@ impl Conic {
 }
 
 impl Geometry for Conic {
+    fn base_conic(&self) -> Option<Self> {
+        Some(*self)
+    }
+
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let c = self.curvature;
         let r2 = x * x + y * y;

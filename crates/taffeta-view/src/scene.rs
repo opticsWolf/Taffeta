@@ -86,6 +86,57 @@ pub struct ViewSurface {
     pub reflectance: Option<f64>,
 }
 
+impl ViewSurface {
+    /// Human-readable clear aperture in millimetres.
+    pub fn aperture_label(&self) -> String {
+        let Some(aperture) = &self.surface.aperture else {
+            return "Unbounded".into();
+        };
+        let mut label = match &aperture.shape {
+            ApertureShape::Circular { radius_mm } => format!("Circle · r {radius_mm:.3} mm"),
+            ApertureShape::Annular {
+                inner_radius_mm,
+                outer_radius_mm,
+            } => {
+                format!("Annulus · {inner_radius_mm:.3}–{outer_radius_mm:.3} mm")
+            }
+            ApertureShape::Rectangular {
+                half_width_mm,
+                half_height_mm,
+            } => {
+                format!(
+                    "Rectangle · {:.3} × {:.3} mm",
+                    half_width_mm * 2.0,
+                    half_height_mm * 2.0
+                )
+            }
+            ApertureShape::Elliptical {
+                semi_axis_x_mm,
+                semi_axis_y_mm,
+            } => {
+                format!(
+                    "Ellipse · {:.3} × {:.3} mm",
+                    semi_axis_x_mm * 2.0,
+                    semi_axis_y_mm * 2.0
+                )
+            }
+            ApertureShape::Polygonal { vertices } => {
+                format!("Polygon · {} vertices", vertices.len())
+            }
+        };
+        if aperture.is_obscuration {
+            label.push_str(" · obscuration");
+        }
+        if aperture.decenter_x_mm != 0.0 || aperture.decenter_y_mm != 0.0 {
+            label.push_str(&format!(
+                " · center ({:.2}, {:.2}) mm",
+                aperture.decenter_x_mm, aperture.decenter_y_mm
+            ));
+        }
+        label
+    }
+}
+
 /// Drawable object and the optical surfaces that contribute to it.
 #[derive(Clone, Debug)]
 pub struct Element {

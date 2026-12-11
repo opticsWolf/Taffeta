@@ -7,6 +7,15 @@ it, and press **S** to toggle a longitudinal section.
 Press **R** to toggle rays. The ray controls filter fields and wavelengths,
 change the color mode, and set the waveguide energy floor.
 
+Use the toolbar to switch presets, change orientation, fit the optics, toggle a
+section or take a PNG of the viewport. The toolbar saves PNGs to `screenshots/`
+under the working directory. To capture a preset from the command line and
+close the app after the frame is saved, run
+`cargo run -p taffeta-viewer --release -- --preset cooke --screenshot cooke.png`.
+
+Preset identifiers are `singlet`, `achromat`, `cooke`, `fold`, `slab`,
+`cascade`, `facets` and `facets-2d`.
+
 ## Dependencies
 
 | Crate | Purpose |
@@ -21,6 +30,6 @@ change the color mode, and set the waveguide energy floor.
 | `wgpu` | Off-screen 3-D rendering |
 | `bytemuck` | GPU buffer serialization |
 | `pollster` | Wait for GPU device initialization |
-| `image` | Pixel buffer for GPUI image compositing |
+| `image` | Pixel buffer for GPUI image compositing and PNG screenshots |
 
 Both viewer crates are opt-in workspace members.

@@ -56,3 +56,20 @@
   37 ignored), Clippy was clean, and all three presets opened in release.
 - Existing-crate accessors added: none.
 - Next: preset and view controls, element tree, inspector and PNG capture.
+
+## 2026-12-11 · V4
+
+- Added the resizable GPUI element tree and inspector, preset and orientation
+  controls, fit, section and ray toggles, and a frame-time and geometry status
+  bar. Selecting a surface in the tree highlights it in the viewport.
+- All eight built-in prescriptions build and trace. The inspector reports
+  geometry, aperture, glass index, coating, grating parameters and facet tilt
+  and reflectance as applicable.
+- The app captured `screenshots/cooke.png`, `screenshots/cascade.png`,
+  `screenshots/facets.png` and `screenshots/facets-2d.png` in release.
+- Fourteen viewer-library tests passed. Workspace tests passed (863 passed,
+  37 ignored), Clippy was clean, and all eight presets opened in release.
+- Added read-only `Geometry::base_conic`, `Geometry::radial_coefficients`
+  and `Coating::name`.
+- Next: wire the existing Zemax conversion into the viewer with strict
+  surface diagnostics.
