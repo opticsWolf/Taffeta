@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use taffeta_view::{Camera, SectionPlane, ViewScene};
+use taffeta_view::{Camera, RaySegment, SectionPlane, ViewScene};
 use wgpu::util::DeviceExt;
 
 use crate::optics::Optics;
@@ -16,6 +16,7 @@ pub(crate) struct RenderOptions {
 
 pub(crate) trait Viewport {
     fn set_scene(&mut self, scene: &ViewScene);
+    fn set_rays(&mut self, rays: &[RaySegment]);
 
     /// Render tightly packed BGRA pixels for the given camera and size.
     fn render(
@@ -46,6 +47,8 @@ pub(crate) struct Offscreen {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    ray_pipeline: wgpu::RenderPipeline,
+    rays: Option<(wgpu::Buffer, u32)>,
     optics: Optics,
     grid: wgpu::Buffer,
     count: u32,
@@ -92,43 +95,47 @@ impl Offscreen {
         });
         let optics = Optics::new(&device, &layout);
         let shader = device.create_shader_module(wgpu::include_wgsl!("viewport.wgsl"));
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Viewport grid"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(FORMAT.into())],
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: SAMPLES,
-                ..Default::default()
-            },
-            multiview: None,
-            cache: None,
-        });
+        let line_pipeline = |label, vertex, fragment| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+                    }],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(FORMAT.into())],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::LineList,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: false,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                multiview: None,
+                cache: None,
+            })
+        };
+        let pipeline = line_pipeline("Viewport grid", "vs_main", "fs_main");
+        let ray_pipeline = line_pipeline("Traced rays", "vs_main", "fs_ray");
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View projection"),
             size: std::mem::size_of::<Uniform>() as u64,
@@ -153,6 +160,8 @@ impl Offscreen {
             device,
             queue,
             pipeline,
+            ray_pipeline,
+            rays: None,
             optics,
             grid,
             count: vertices.len() as u32,
@@ -237,6 +246,28 @@ impl Viewport for Offscreen {
         self.optics.set_scene(&self.device, scene);
     }
 
+    fn set_rays(&mut self, rays: &[RaySegment]) {
+        let vertices: Vec<_> = rays
+            .iter()
+            .flat_map(|ray| {
+                ray.points.map(|point| Vertex {
+                    position: point.cast::<f32>().into(),
+                    color: ray.color,
+                })
+            })
+            .collect();
+        self.rays = (!vertices.is_empty()).then(|| {
+            let buffer = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Traced ray segments"),
+                    contents: bytemuck::cast_slice(&vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            (buffer, vertices.len() as u32)
+        });
+    }
+
     fn render(
         &mut self,
         camera: &Camera,
@@ -309,6 +340,11 @@ impl Viewport for Offscreen {
             pass.set_vertex_buffer(0, self.grid.slice(..));
             pass.draw(0..self.count, 0..1);
             self.optics.draw(&mut pass, camera);
+            if let Some((rays, count)) = &self.rays {
+                pass.set_pipeline(&self.ray_pipeline);
+                pass.set_vertex_buffer(0, rays.slice(..));
+                pass.draw(0..*count, 0..1);
+            }
         }
         encoder.copy_texture_to_buffer(
             target.texture.as_image_copy(),

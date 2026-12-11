@@ -13,7 +13,7 @@ use taffeta_waveguide::{
     SceneSurface, out_coupling_facet,
 };
 
-use crate::ViewScene;
+use crate::{RaySet, ViewScene};
 
 type PresetResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -31,6 +31,23 @@ pub enum Prescription {
 }
 
 impl Prescription {
+    /// Trace bounded display paths through this prescription.
+    pub fn trace_rays(&self) -> PresetResult<RaySet> {
+        match self {
+            Self::Sequential(system) => RaySet::for_sequential(system),
+            Self::Waveguide { scene, rays } => {
+                let config = taffeta_waveguide::TraceConfig {
+                    max_interactions: 12_000,
+                    ..taffeta_waveguide::TraceConfig::deterministic()
+                        .recording(96)
+                        .with_max_depth(160)
+                        .with_energy_cutoff(1e-8)
+                };
+                Ok(RaySet::for_waveguide(scene, rays, &config)?)
+            }
+        }
+    }
+
     /// Extract display geometry from this prescription.
     pub fn view(&self) -> PresetResult<ViewScene> {
         match self {

@@ -36,7 +36,8 @@ pub struct Pick {
 
 impl ViewScene {
     /// Construct a longitudinal section through the first optical surface's
-    /// resolved axis, using world Y as the preferred section normal.
+    /// resolved axis. The preferred normal preserves the meridional fan in
+    /// sequential layouts and the expansion axis of a waveguide plate.
     pub fn section_plane(&self) -> SectionPlane {
         let frame = self
             .elements
@@ -47,10 +48,12 @@ impl ViewScene {
         let (origin, axis) = frame.map_or((Vec3::zeros(), Vec3::z()), |frame| {
             (frame.origin(), frame.axis())
         });
-        let up = if axis.y.abs() >= 0.9 {
-            Vec3::x()
+        let has_plate = self.elements.iter().any(|e| e.role == Role::Plate);
+        let preferred = if has_plate { Vec3::y() } else { Vec3::x() };
+        let up = if axis.dot(&preferred).abs() >= 0.9 {
+            Vec3::z()
         } else {
-            Vec3::y()
+            preferred
         };
         let normal = (up - axis * up.dot(&axis)).normalize();
         SectionPlane { origin, normal }

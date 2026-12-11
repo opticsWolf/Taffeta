@@ -42,3 +42,17 @@
   and Cooke, cascade and facets opened in release.
 - Existing-crate accessors added: none.
 - Next: draw traced hits as ray fans and waveguide paths.
+
+## 2026-12-11 · V3
+
+- Sequential rays use nine-sample meridional fans per field and wavelength.
+  The controls filter either dimension and switch between spectral and field
+  colors.
+- Waveguide rays use bounded deterministic path records and actual detector
+  hits. The display coalesces shared segments, colors by log energy and caps
+  the strongest visible segments at 12,000. The slider sets the energy floor.
+- Thirteen viewer-library tests passed, including exact sequential and
+  waveguide trace-point comparisons. Workspace tests passed (862 passed,
+  37 ignored), Clippy was clean, and all three presets opened in release.
+- Existing-crate accessors added: none.
+- Next: preset and view controls, element tree, inspector and PNG capture.

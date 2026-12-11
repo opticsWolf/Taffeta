@@ -1,0 +1,173 @@
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use taffeta_view::{RayColor, RaySegment, RaySet};
+
+use crate::Viewer;
+
+const SEGMENT_CAP: usize = 12_000;
+
+pub(crate) struct RayControls {
+    set: RaySet,
+    fields: Vec<bool>,
+    wavelengths: Vec<bool>,
+    color: RayColor,
+    pub(crate) visible: bool,
+    floor_log10: f32,
+    floor: Entity<SliderState>,
+}
+
+impl RayControls {
+    pub(crate) fn new(set: RaySet, primary_nm: f64, cx: &mut Context<Viewer>) -> Self {
+        let closest = set
+            .wavelengths_nm
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (*a - primary_nm).abs().total_cmp(&(*b - primary_nm).abs()))
+            .map(|(index, _)| index);
+        let fields = (0..set.fields.len()).map(|index| index == 0).collect();
+        let wavelengths = (0..set.wavelengths_nm.len())
+            .map(|index| Some(index) == closest)
+            .collect();
+        let floor = cx.new(|_| {
+            SliderState::new()
+                .min(-8.0)
+                .max(0.0)
+                .step(0.25)
+                .default_value(-4.0)
+        });
+        cx.subscribe(&floor, |viewer, _, event: &SliderEvent, cx| {
+            if let SliderEvent::Change(value) = event {
+                viewer.ray_controls.floor_log10 = value.start();
+                viewer.refresh_rays();
+                cx.notify();
+            }
+        })
+        .detach();
+        Self {
+            set,
+            fields,
+            wavelengths,
+            color: RayColor::Wavelength,
+            visible: true,
+            floor_log10: -4.0,
+            floor,
+        }
+    }
+
+    pub(crate) fn segments(&self) -> Vec<RaySegment> {
+        if self.visible {
+            self.set.segments(
+                &self.fields,
+                &self.wavelengths,
+                self.color,
+                10.0_f64.powf(f64::from(self.floor_log10)),
+                SEGMENT_CAP,
+            )
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+impl Viewer {
+    pub(crate) fn refresh_rays(&mut self) {
+        self.viewport.set_rays(&self.ray_controls.segments());
+        self.rendered = None;
+    }
+
+    pub(crate) fn ray_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let controls = &self.ray_controls;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded_md()
+            .bg(rgb(0x151d27))
+            .text_color(rgb(0xe4eaf3))
+            .text_sm()
+            .child(
+                Checkbox::new("ray-visibility")
+                    .label("Rays")
+                    .checked(controls.visible)
+                    .on_change(cx.listener(|viewer, visible: &bool, _, cx| {
+                        viewer.ray_controls.visible = *visible;
+                        viewer.refresh_rays();
+                        cx.notify();
+                    })),
+            )
+            .when(controls.visible, |panel| {
+                panel
+                    .child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .children(controls.set.fields.iter().enumerate().map(
+                                |(index, field)| {
+                                    Checkbox::new(("field", index))
+                                        .label(field.clone())
+                                        .checked(controls.fields[index])
+                                        .on_change(cx.listener(
+                                            move |viewer, checked: &bool, _, cx| {
+                                                viewer.ray_controls.fields[index] = *checked;
+                                                viewer.refresh_rays();
+                                                cx.notify();
+                                            },
+                                        ))
+                                },
+                            )),
+                    )
+                    .child(
+                        div().flex().gap_3().children(
+                            controls
+                                .set
+                                .wavelengths_nm
+                                .iter()
+                                .enumerate()
+                                .map(|(index, nm)| {
+                                    Checkbox::new(("wavelength", index))
+                                        .label(format!("{nm:.0} nm"))
+                                        .checked(controls.wavelengths[index])
+                                        .on_change(cx.listener(
+                                            move |viewer, checked: &bool, _, cx| {
+                                                viewer.ray_controls.wavelengths[index] = *checked;
+                                                viewer.refresh_rays();
+                                                cx.notify();
+                                            },
+                                        ))
+                                }),
+                        ),
+                    )
+                    .when(controls.set.waveguide, |panel| {
+                        panel
+                            .child(format!(
+                                "Energy floor {:.1e}",
+                                10.0_f32.powf(controls.floor_log10)
+                            ))
+                            .child(
+                                Slider::new(&controls.floor)
+                                    .accessibility_label("Log energy floor")
+                                    .w(px(180.0)),
+                            )
+                    })
+                    .when(!controls.set.waveguide, |panel| {
+                        panel.child(
+                            Checkbox::new("color-by-field")
+                                .label("Color by field")
+                                .checked(controls.color == RayColor::Field)
+                                .on_change(cx.listener(|viewer, checked: &bool, _, cx| {
+                                    viewer.ray_controls.color = if *checked {
+                                        RayColor::Field
+                                    } else {
+                                        RayColor::Wavelength
+                                    };
+                                    viewer.refresh_rays();
+                                    cx.notify();
+                                })),
+                        )
+                    })
+            })
+    }
+}

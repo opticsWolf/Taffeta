@@ -4,6 +4,8 @@ Run the viewer with `cargo run -p taffeta-viewer --release -- --preset cooke`.
 Drag with the left button to orbit, drag with the middle or right button to pan,
 scroll to zoom and press **F** to fit. Hover for a surface name, click to select
 it, and press **S** to toggle a longitudinal section.
+Press **R** to toggle rays. The ray controls filter fields and wavelengths,
+change the color mode, and set the waveguide energy floor.
 
 ## Dependencies
 

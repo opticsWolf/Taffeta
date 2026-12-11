@@ -1,13 +1,15 @@
 //! Taffeta desktop optical viewer.
 
 mod optics;
+mod ray_ui;
 mod viewport;
 
 use std::sync::Arc;
 
 use gpui_kit::*;
+use ray_ui::RayControls;
 use taffeta_view::presets;
-use taffeta_view::{Camera, Pick, Ray, Vec2, Vec3, ViewScene};
+use taffeta_view::{Camera, Pick, Ray, RaySet, Vec2, Vec3, ViewScene};
 use viewport::{Offscreen, RenderOptions, Viewport};
 
 struct Viewer {
@@ -23,6 +25,7 @@ struct Viewer {
     pointer: Option<Point<Pixels>>,
     press: Option<Point<Pixels>>,
     hovered: Option<(usize, usize)>,
+    ray_controls: RayControls,
 }
 
 impl Viewer {
@@ -30,6 +33,7 @@ impl Viewer {
         mut viewport: impl Viewport + 'static,
         scene: ViewScene,
         wavelength_nm: f64,
+        rays: RaySet,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -52,7 +56,9 @@ impl Viewer {
             pointer: None,
             press: None,
             hovered: None,
+            ray_controls: RayControls::new(rays, wavelength_nm, cx),
         };
+        viewer.refresh_rays();
         viewer.fit(window.viewport_size());
         viewer
     }
@@ -190,6 +196,10 @@ impl Render for Viewer {
                 match event.keystroke.key.as_str() {
                     "f" => viewer.fit(window.viewport_size()),
                     "s" => viewer.toggle_section(),
+                    "r" => {
+                        viewer.ray_controls.visible = !viewer.ray_controls.visible;
+                        viewer.refresh_rays();
+                    }
                     _ => return,
                 }
                 cx.notify();
@@ -226,6 +236,13 @@ impl Render for Viewer {
                     .text_color(rgb(0xeeeeee))
                     .child(error.clone())
             }))
+            .child(
+                div()
+                    .absolute()
+                    .bottom_4()
+                    .left_4()
+                    .child(self.ray_panel(cx)),
+            )
     }
 }
 
@@ -244,6 +261,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let scene = prescription.view()?;
     let wavelength = prescription.wavelength_nm();
+    let rays = prescription.trace_rays()?;
     let title = format!("Taffeta Viewer · {name}");
     let viewport = pollster::block_on(Offscreen::new())?;
     application().with_assets(assets::Assets).run(move |cx| {
@@ -259,7 +277,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
-                let viewer = Viewer::new(viewport, scene, wavelength, window, cx);
+                let viewer = Viewer::new(viewport, scene, wavelength, rays, window, cx);
                 viewer.focus.focus(window, cx);
                 viewer
             })
