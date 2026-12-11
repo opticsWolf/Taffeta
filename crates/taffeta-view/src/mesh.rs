@@ -1,0 +1,384 @@
+use std::collections::BTreeMap;
+use std::f64::consts::TAU;
+
+use taffeta_core::aperture::ApertureShape;
+use taffeta_core::{Aperture, Error, Result, Surface, Vec2, Vec3};
+
+/// One double-precision world-space sample of an analytic surface.
+#[derive(Clone, Copy, Debug)]
+pub struct Vertex {
+    /// Sample position in millimetres.
+    pub position: Vec3,
+    /// World-space unit normal returned by the sampled geometry.
+    pub normal: Vec3,
+}
+
+/// Indexed triangle geometry in world millimetres.
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
+    /// Shared vertex array.
+    pub vertices: Vec<Vertex>,
+    /// Three indices per triangle.
+    pub triangles: Vec<[u32; 3]>,
+    /// First wall triangle, if the mesh closes a pair of surfaces.
+    pub wall_start: Option<usize>,
+}
+
+/// Visible radius in mm for a surface with no prescribed aperture.
+pub const UNBOUNDED_RADIUS_MM: f64 = 10.0;
+
+/// Sample a surface over its aperture, using a finite display extent for an
+/// unbounded surface or obscuration.
+pub fn tessellate(surface: &Surface) -> Result<Mesh> {
+    sample(surface, resolution(surface))
+}
+
+pub(crate) fn quad(surface: &Surface) -> Result<Mesh> {
+    sample(surface, 1)
+}
+
+/// Join two analytic caps by their rims. Rim vertices are shared with the
+/// caps, so the closed boundary is also watertight in index space.
+pub fn lens_solid(front: &Surface, back: &Surface) -> Result<Mesh> {
+    let segments = resolution(front).max(resolution(back));
+    let mut solid = sample(front, segments)?;
+    let mut rear = sample(back, segments)?;
+    let axis = back.frame.origin() - front.frame.origin();
+    if axis.dot(&front.frame.axis()) >= 0.0 {
+        reverse(&mut solid.triangles);
+    }
+    if axis.dot(&back.frame.axis()) < 0.0 {
+        reverse(&mut rear.triangles);
+    }
+    let front_rims = boundaries(&solid);
+    let back_rims = boundaries(&rear);
+    if front_rims.len() != back_rims.len() || front_rims.is_empty() {
+        return Err(Error::InvalidSurface(
+            "lens caps have incompatible rims".into(),
+        ));
+    }
+    let offset = solid.vertices.len() as u32;
+    solid.vertices.extend(rear.vertices);
+    solid
+        .triangles
+        .extend(rear.triangles.into_iter().map(|t| t.map(|i| i + offset)));
+    solid.wall_start = Some(solid.triangles.len());
+    for (a, mut b) in front_rims.iter().zip(back_rims) {
+        b.reverse();
+        for index in &mut b {
+            *index += offset;
+        }
+        let start = solid.vertices[a[0] as usize].position;
+        let nearest = b.iter().enumerate().min_by(|(_, i), (_, j)| {
+            let distance =
+                |index: u32| (solid.vertices[index as usize].position - start).norm_squared();
+            distance(**i).total_cmp(&distance(**j))
+        });
+        if let Some((index, _)) = nearest {
+            b.rotate_left(index);
+        }
+        join_rims(&mut solid.triangles, a, &b);
+    }
+    Ok(solid)
+}
+
+fn reverse(triangles: &mut [[u32; 3]]) {
+    for t in triangles {
+        t.swap(1, 2);
+    }
+}
+
+fn boundaries(mesh: &Mesh) -> Vec<Vec<u32>> {
+    let mut edges = BTreeMap::new();
+    for &[a, b, c] in &mesh.triangles {
+        for (start, end) in [(a, b), (b, c), (c, a)] {
+            if edges.remove(&(end, start)).is_none() {
+                edges.insert((start, end), ());
+            }
+        }
+    }
+    let mut next: BTreeMap<_, _> = edges.into_keys().collect();
+    let mut rims = Vec::new();
+    while let Some((first, mut vertex)) = next.pop_first() {
+        let mut rim = vec![first];
+        while let Some(after) = next.remove(&vertex) {
+            rim.push(vertex);
+            vertex = after;
+        }
+        if vertex == first {
+            rims.push(rim);
+        }
+    }
+    // Outer rim first, then holes by perimeter.
+    let perimeter = |rim: &[u32]| {
+        rim.iter()
+            .zip(rim.iter().cycle().skip(1))
+            .map(|(&a, &b)| {
+                (mesh.vertices[a as usize].position - mesh.vertices[b as usize].position).norm()
+            })
+            .sum::<f64>()
+    };
+    rims.sort_by(|a, b| perimeter(b).total_cmp(&perimeter(a)));
+    rims
+}
+
+fn join_rims(triangles: &mut Vec<[u32; 3]>, a: &[u32], b: &[u32]) {
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() || j < b.len() {
+        let front = a[i % a.len()];
+        let back = b[j % b.len()];
+        if (i + 1) * b.len() <= (j + 1) * a.len() {
+            i += 1;
+            triangles.push([front, back, a[i % a.len()]]);
+        } else {
+            j += 1;
+            triangles.push([front, back, b[j % b.len()]]);
+        }
+    }
+}
+
+fn resolution(surface: &Surface) -> usize {
+    let aperture = surface.aperture.as_ref();
+    let radius = aperture.map_or(UNBOUNDED_RADIUS_MM, Aperture::max_radial_extent);
+    let center = aperture.map_or(Vec2::zeros(), |a| {
+        Vec2::new(a.decenter_x_mm, a.decenter_y_mm)
+    });
+    let mut curvature = surface.geometry.paraxial_curvature().abs();
+    let base = surface.geometry.sag_gradient(center.x, center.y);
+    if let Some((dx, dy)) = base {
+        for direction in [Vec2::x(), -Vec2::x(), Vec2::y(), -Vec2::y()] {
+            let step = radius * 0.75;
+            let point = center + direction * step;
+            if let Some((x, y)) = surface.geometry.sag_gradient(point.x, point.y) {
+                curvature = curvature.max((x - dx).hypot(y - dy) / step);
+            }
+        }
+    }
+    let spacing = (8.0 * 0.015 / curvature).sqrt().min(8.0);
+    (radius / spacing).ceil().clamp(1.0, 32.0) as usize
+}
+
+#[derive(Default)]
+struct Layout {
+    points: Vec<Vec2>,
+    triangles: Vec<[u32; 3]>,
+}
+
+fn sample(surface: &Surface, segments: usize) -> Result<Mesh> {
+    let fallback = Aperture::circular(UNBOUNDED_RADIUS_MM);
+    let aperture = surface.aperture.as_ref().unwrap_or(&fallback);
+    let center = Vec2::new(aperture.decenter_x_mm, aperture.decenter_y_mm);
+    let sectors = (segments * 8).clamp(24, 128);
+    let layout = if aperture.is_obscuration {
+        obscuration(&aperture.shape, sectors)?
+    } else {
+        match &aperture.shape {
+            ApertureShape::Circular { radius_mm } => {
+                polar(Vec2::repeat(*radius_mm), 0.0, segments, sectors)
+            }
+            ApertureShape::Elliptical {
+                semi_axis_x_mm,
+                semi_axis_y_mm,
+            } => polar(
+                Vec2::new(*semi_axis_x_mm, *semi_axis_y_mm),
+                0.0,
+                segments,
+                sectors,
+            ),
+            ApertureShape::Annular {
+                inner_radius_mm,
+                outer_radius_mm,
+            } => polar(
+                Vec2::repeat(*outer_radius_mm),
+                inner_radius_mm / outer_radius_mm,
+                segments,
+                sectors,
+            ),
+            ApertureShape::Rectangular {
+                half_width_mm,
+                half_height_mm,
+            } => rectangle(Vec2::new(*half_width_mm, *half_height_mm), segments),
+            ApertureShape::Polygonal { vertices } => {
+                let points = vertices.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
+                polygon(points, &[], segments.ilog2().min(3))?
+            }
+        }
+    };
+    let vertices = layout
+        .points
+        .into_iter()
+        .map(|point| {
+            let point = point + center;
+            let z = surface
+                .geometry
+                .sag(point.x, point.y)
+                .filter(|z| z.is_finite())
+                .ok_or(Error::GeometryOutsideAperture)?;
+            let local = point.push(z);
+            let normal = surface
+                .geometry
+                .normal(&local)
+                .filter(|n| n.iter().all(|v| v.is_finite()))
+                .ok_or(Error::GeometryOutsideAperture)?;
+            Ok(Vertex {
+                position: surface.frame.to_global_point(local),
+                normal: surface.frame.to_global_direction(normal),
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(Mesh {
+        vertices,
+        triangles: layout.triangles,
+        wall_start: None,
+    })
+}
+
+fn rectangle(half: Vec2, n: usize) -> Layout {
+    let mut layout = Layout::default();
+    for y in 0..=n {
+        for x in 0..=n {
+            let uv = Vec2::new(x as f64, y as f64) * (2.0 / n as f64) - Vec2::repeat(1.0);
+            layout.points.push(uv.component_mul(&half));
+        }
+    }
+    let stride = (n + 1) as u32;
+    for y in 0..n as u32 {
+        for x in 0..n as u32 {
+            let a = y * stride + x;
+            let b = a + 1;
+            let c = b + stride;
+            let d = a + stride;
+            layout.triangles.extend([[a, b, c], [a, c, d]]);
+        }
+    }
+    layout
+}
+
+fn circle(axes: Vec2, sectors: usize) -> impl Iterator<Item = Vec2> {
+    (0..sectors).map(move |i| {
+        let (sine, cosine) = (TAU * i as f64 / sectors as f64).sin_cos();
+        // Keep round-off on the clear side of a circular or elliptical rim.
+        Vec2::new(cosine, sine).component_mul(&axes) * (1.0 - 4.0 * f64::EPSILON)
+    })
+}
+
+fn polar(axes: Vec2, inner: f64, rings: usize, sectors: usize) -> Layout {
+    let mut layout = Layout::default();
+    let disk = inner == 0.0;
+    if disk {
+        layout.points.push(Vec2::zeros());
+    }
+    for ring in usize::from(disk)..=rings {
+        let fraction = ring as f64 / rings as f64;
+        let radius = if ring == 0 {
+            inner * (1.0 + 8.0 * f64::EPSILON)
+        } else {
+            inner + (1.0 - inner) * fraction
+        };
+        let start = layout.points.len() as u32;
+        layout.points.extend(circle(axes * radius, sectors));
+        for i in 0..sectors as u32 {
+            let a = start + i;
+            let b = start + (i + 1) % sectors as u32;
+            if disk && ring == 1 {
+                layout.triangles.push([0, a, b]);
+            } else if ring > 0 {
+                let c = b - sectors as u32;
+                let d = a - sectors as u32;
+                layout.triangles.extend([[d, a, b], [d, b, c]]);
+            }
+        }
+    }
+    layout
+}
+
+fn obscuration(shape: &ApertureShape, sectors: usize) -> Result<Layout> {
+    let (rim, inner_disk): (Vec<Vec2>, Option<f64>) = match shape {
+        ApertureShape::Circular { radius_mm } => {
+            (circle(Vec2::repeat(*radius_mm), sectors).collect(), None)
+        }
+        ApertureShape::Elliptical {
+            semi_axis_x_mm,
+            semi_axis_y_mm,
+        } => (
+            circle(Vec2::new(*semi_axis_x_mm, *semi_axis_y_mm), sectors).collect(),
+            None,
+        ),
+        ApertureShape::Annular {
+            inner_radius_mm,
+            outer_radius_mm,
+        } => (
+            circle(Vec2::repeat(*outer_radius_mm), sectors).collect(),
+            Some(*inner_radius_mm),
+        ),
+        ApertureShape::Rectangular {
+            half_width_mm,
+            half_height_mm,
+        } => (
+            vec![
+                Vec2::new(-half_width_mm, -half_height_mm),
+                Vec2::new(*half_width_mm, -half_height_mm),
+                Vec2::new(*half_width_mm, *half_height_mm),
+                Vec2::new(-half_width_mm, *half_height_mm),
+            ],
+            None,
+        ),
+        ApertureShape::Polygonal { vertices } => (
+            vertices.iter().map(|&(x, y)| Vec2::new(x, y)).collect(),
+            None,
+        ),
+    };
+    let radius = (rim.iter().map(Vec2::norm).fold(0.0, f64::max) * 1.2).max(UNBOUNDED_RADIUS_MM);
+    let mut points: Vec<_> = circle(Vec2::repeat(radius), sectors).collect();
+    points.extend(rim);
+    let mut layout = polygon(points, &[sectors], 2)?;
+    if let Some(radius) = inner_disk {
+        let disk = polar(Vec2::repeat(radius), 0.0, 4, sectors);
+        let offset = layout.points.len() as u32;
+        layout.points.extend(disk.points);
+        layout
+            .triangles
+            .extend(disk.triangles.into_iter().map(|t| t.map(|i| i + offset)));
+    }
+    Ok(layout)
+}
+
+fn polygon(mut points: Vec<Vec2>, holes: &[usize], subdivisions: u32) -> Result<Layout> {
+    let coords: Vec<_> = points.iter().flat_map(|point| [point.x, point.y]).collect();
+    let indices = earcutr::earcut(&coords, holes, 2)
+        .map_err(|error| Error::InvalidSurface(format!("polygon triangulation: {error}")))?;
+    let mut triangles: Vec<_> = indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[a, b, c]| {
+            let ccw = (points[b] - points[a]).perp(&(points[c] - points[a])) > 0.0;
+            if ccw {
+                [a as u32, b as u32, c as u32]
+            } else {
+                [a as u32, c as u32, b as u32]
+            }
+        })
+        .collect();
+    if triangles.is_empty() {
+        return Err(Error::InvalidSurface("polygon has no area".into()));
+    }
+    for _ in 0..subdivisions {
+        let mut midpoints = BTreeMap::new();
+        let mut midpoint = |a: u32, b: u32| {
+            *midpoints.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                let index = points.len() as u32;
+                points.push((points[a as usize] + points[b as usize]) * 0.5);
+                index
+            })
+        };
+        triangles = triangles
+            .into_iter()
+            .flat_map(|[a, b, c]| {
+                let (ab, bc, ca) = (midpoint(a, b), midpoint(b, c), midpoint(c, a));
+                [[a, ab, ca], [ab, b, bc], [bc, c, ca], [ab, bc, ca]]
+            })
+            .collect();
+    }
+    Ok(Layout { points, triangles })
+}

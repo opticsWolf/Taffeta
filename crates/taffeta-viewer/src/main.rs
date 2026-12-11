@@ -5,6 +5,7 @@ mod viewport;
 use std::sync::Arc;
 
 use gpui_kit::*;
+use taffeta_view::presets;
 use taffeta_view::{Camera, Vec2, Vec3};
 use viewport::{Offscreen, Viewport};
 
@@ -120,7 +121,25 @@ impl Render for Viewer {
     }
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let title = match args.as_slice() {
+        [] => "Taffeta Viewer".to_owned(),
+        [flag, name] if flag == "--preset" => {
+            let prescription = match name.as_str() {
+                "cooke" => presets::cooke()?,
+                "cascade" => presets::cascade()?,
+                "facets" => presets::facets()?,
+                _ => return Err(format!("Unknown preset {name}").into()),
+            };
+            let scene = prescription.view()?;
+            format!(
+                "Taffeta Viewer · {name} · {} elements",
+                scene.elements.len()
+            )
+        }
+        _ => return Err("Usage: taffeta-viewer [--preset cooke|cascade|facets]".into()),
+    };
     let viewport = match pollster::block_on(Offscreen::new()) {
         Ok(viewport) => viewport,
         Err(error) => {
@@ -134,7 +153,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Taffeta Viewer".into()),
+                title: Some(title.into()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -149,4 +168,5 @@ fn main() {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+    Ok(())
 }

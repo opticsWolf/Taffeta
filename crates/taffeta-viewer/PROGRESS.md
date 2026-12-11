@@ -7,8 +7,26 @@
 - The app renders a ground grid and XYZ axes on its own wgpu device and
   displays the readback as a GPUI image. The image is cached by camera and
   viewport size. Mouse orbit, pan, scroll zoom and **F** to fit are wired up.
-- Three tests cover orbit, screen-to-world rays and aspect-aware fitting. The
-  release app opened a native window on Windows.
+- Three tests cover orbit, screen-to-world rays and aspect-aware fitting.
+  Workspace tests passed (852 passed, 37 ignored) and the release app opened a
+  native window on Windows.
 - Existing-crate accessors added: none.
 - Next: surface tessellation, lens solids and scene extraction from the
   sequential and waveguide engines.
+
+## 2026-12-11 · V1
+
+- Added adaptive sag meshes and analytic normals, including circular, annular,
+  rectangular, elliptical and polygonal apertures. Lens and plate walls share
+  their rim vertices with both caps.
+- Extracts lenses, stops, images, mirrors, plates, grating patches, facets,
+  prism interfaces and detectors. Added the Cooke, 40-mirror cascade and
+  40-facet prescriptions. The cascade's optically open edges are closed in
+  the display solid.
+- Ten viewer-library tests passed, including sag and normal comparisons at
+  1e-9, oriented edge incidence, fixture counts and grating metadata. Workspace
+  tests passed (859 passed, 37 ignored), Clippy was clean, and all three
+  presets opened in release.
+- Added read-only `Interaction::regions` and `Interaction::diffractive` with
+  forwarding implementations for the coated and waveguide wrappers.
+- Next: shade the meshes, pick exact optical surfaces, and add sections.

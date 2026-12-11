@@ -9,6 +9,10 @@ scroll to zoom and press **F** to fit.
 | Crate | Purpose |
 |---|---|
 | `taffeta-core` | Shared double-precision vector and matrix types in the UI-free library |
+| `taffeta-seq` | Resolved sequential prescriptions |
+| `taffeta-waveguide` | Waveguide scene geometry and surface roles |
+| `taffeta` | Optical builders, coatings and glass catalogue for presets |
+| `earcutr` | Pure Rust triangulation of polygonal apertures and obscurations |
 | `taffeta-view` | Camera and optical display data |
 | `gpui-kit` | Native window, input, image compositing and widgets |
 | `wgpu` | Off-screen 3-D rendering |
