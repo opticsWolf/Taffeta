@@ -226,6 +226,26 @@ is cheaper per interaction because a guided ray stays on cheap surfaces, and
 because the polarized loop reuses its branch and child vectors while the scalar
 path goes through `Surface::interact`, which allocates a branch vector per hit.
 
+**Baseline, 2026-12-11 (commit `d0fc83c`).** These were re-measured after uncoated
+refracting faces became Fresnel interfaces in every mode (`366b6e6`). There were
+three runs on a quiet machine, and the middle value is quoted:
+
+```text
+seq Cooke spot, 127 rays x 200 rounds:
+scalar        52.3 ms      485 292 rays/s
+polarized     80.4 ms      315 966 rays/s      1.54-1.64x
+
+waveguide pupil-expansion plate, 64 rays x 400 rounds,
+2 504 interactions per round in both modes (was 488):
+scalar        91.8 ms      278 985 rays/s
+polarized    254.9 ms      100 438 rays/s      2.72-2.99x
+```
+
+The sequential ratio is unchanged, because the sequential tracer follows one
+branch and the Fresnel split is a weight, not a new ray. The waveguide ratio grew
+from 1.16× because the plate's uncoated faces now branch. Every reflected child is
+traced, and in polarized mode each child carries its own field and transfer matrix.
+
 ## 6. Verification
 
 ```text

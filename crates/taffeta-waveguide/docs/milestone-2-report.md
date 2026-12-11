@@ -449,3 +449,50 @@ really does add 50 000 interactions (one per ray, as §4 says). The 12 % was loa
 not geometry. The same applies to the absolute rates: milestone 1's 1.75 Mrays/s
 for the expansion fixture now measures 1.95 Mrays/s with the code on the same
 path. Only the ratios measured *within one run*, as in §7.2, are comparable.
+
+## 8. Baseline, 2026-12-11 (commit `d0fc83c`)
+
+The reference numbers to compare later runs against. Release, 32 logical cores,
+`cargo test --release --workspace -- --include-ignored --nocapture
+--test-threads=1`, three complete runs on a quiet machine. The runs agree within
+about 5 %, so the middle value is quoted and the range is given where it is wider.
+Uncoated faces are Fresnel interfaces and branch (commit `366b6e6`), so any
+fixture with sub-critical hits on an uncoated face traces more interactions than
+it did before that commit. The TIR-guided fixtures below are not affected.
+
+| Fixture | Surfaces | Rays | Interactions | rays/s |
+|---|---|---|---|---|
+| `throughput_of_the_expansion_fixture` | 3 | 50 000 | 670 000 | 1 719 472 (1.59–1.74 M) |
+| `side_walls`, open | 3 | 50 000 | 670 000 | 1 724 144 |
+| `side_walls`, rimmed | 7 | 50 000 | 720 000 | 1 663 323 |
+| `fresnel_slab` (uncoated, sub-critical) | 2 | 50 000 | 471 041 | 2 673 325 (2.55e7 rays·hits/s) |
+
+The rim costs about 3 % today, which is between the 0.3 % of §7.5 and the 12 % of
+§4. The order of magnitude is settled: a few percent, not a tenth.
+
+Broad phase, scan against hierarchy forced on (the hierarchy is opt-in through
+`Scene::build_bvh`, and below `DEFAULT_MIN_SURFACES` it falls back to the scan in
+normal use):
+
+| Fixture | Surfaces | Scan rays/s | BVH rays/s | BVH |
+|---|---|---|---|---|
+| expansion | 3 | 2 186 605 | 2 135 046 | 0.97–0.98× |
+| rimmed plate | 7 | 1 703 357 | 1 569 908 | 0.90–0.95× |
+| 40-mirror cascade | 43 | 98 617 | 556 499 | **5.37–5.70×** |
+| fresnel slab | 2 | 2 716 284 | 2 540 005 | 0.91–0.94× |
+
+The bare query loop costs 5.41 M queries/s through the `BroadPhase` seam against
+6.56 M inline (1.21–1.22×), as in §7.2.
+
+Polarized against scalar mode on the pupil-expansion plate (64 rays × 400 rounds,
+2 504 interactions per round in both modes, up from 488 before uncoated faces
+branched):
+
+```text
+scalar      91.8 ms   278 985 rays/s
+polarized  254.9 ms   100 438 rays/s   2.72–2.99x
+```
+
+The ratio was 1.16× in the step-4b report when faces did not branch. Each
+reflected child now carries its own field and accumulated transfer matrix, and
+the plate's uncoated faces produce a child at every sub-critical hit.

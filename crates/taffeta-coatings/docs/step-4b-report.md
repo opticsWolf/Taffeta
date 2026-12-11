@@ -112,6 +112,22 @@ a `response`. The build is two navette solves per side per round (one over the
 nodes, one over the midpoints) — unchanged in structure, and now it stops earlier
 because a round only adds the nodes the gates asked for.
 
+**Baseline, 2026-12-11 (commit `d0fc83c`).** Three runs of the same test on a
+quiet machine, with the full workspace suite in release:
+
+```text
+lookup: 297.5 ns per response, exact navette 15602.4 ns, 52x faster
+lookup: 190.9 ns per response, exact navette 11136.6 ns, 58x faster
+lookup: 224.1 ns per response, exact navette 11041.2 ns, 49x faster
+```
+
+That is 190–300 ns per lookup, against the 130 ns above, while the exact solve is
+unchanged at 11 µs (15.6 µs in the first run). The spread between runs is larger
+than for the tracer benchmarks. It has not been investigated whether the gap to
+130 ns is real (for example the phase gates or the TIR segment's log-polar blend
+on the hot path) or the effect of the surrounding test binary. Quote "about 50×
+faster than an exact solve" until it has been profiled.
+
 ## 4. The rest of the changes
 
 - **`blend_coordinate`** (private): the signed exit cosine
