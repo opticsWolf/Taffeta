@@ -62,6 +62,8 @@ type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
 #[path = "support/guided.rs"]
 mod guided;
+#[path = "support/j2b.rs"]
+mod j2b;
 #[path = "support/sobol.rs"]
 mod sobol;
 
@@ -1736,6 +1738,179 @@ fn sobol_go_no_go_table() -> TestResult {
             &reference.map,
         )?;
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "J2b Experiment A; run with --release -- --ignored --nocapture --test-threads=1"]
+fn j2b_experiment_a() -> TestResult {
+    for (label, fixture) in [
+        ("40 facets", fixture(&ArrayDesign::bench())?),
+        ("2-D facets", two_axis_fixture(&two_axis_design())?),
+    ] {
+        let eye = eyebox(&fixture)?;
+        let per_ray_ref =
+            j2b::per_ray_references(&fixture.scene, &fixture.rays, &eye, &limits(REFERENCE))?;
+        let config = TraceConfig {
+            mode: TraceMode::RussianRoulette,
+            ..limits(CUTOFF)
+        }
+        .with_eyebox(fixture.eye);
+        let best_dims = j2b::exp_a_fixed_n(
+            label,
+            &fixture.scene,
+            &fixture.rays,
+            &eye,
+            &config,
+            &per_ray_ref,
+        )?;
+        j2b::exp_a_target_loop(
+            label,
+            &fixture.scene,
+            &fixture.rays,
+            &eye,
+            &config,
+            &per_ray_ref,
+            best_dims,
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "J2b Experiment A diagnostic (cutoff bias + 2D stride aliasing)"]
+fn j2b_exp_a_diag() -> TestResult {
+    // 1. Check cutoff bias on 40 facets: CUTOFF=1e-4 vs 1e-6 at N=16384 (R=16).
+    let f40 = fixture(&ArrayDesign::bench())?;
+    let eye40 = eyebox(&f40)?;
+    let ref40 = j2b::per_ray_references(&f40.scene, &f40.rays, &eye40, &limits(REFERENCE))?;
+    let n = 16384usize;
+    let batch40: Vec<Ray> = f40.rays.iter().copied().cycle().take(n).collect();
+    let r40 = j2b::reference_for_cycled_batch(&ref40, n);
+    println!("=== Diag 1: 40 facets cutoff bias at N={n} (R=16) ===");
+    for cutoff in [1e-4, 1e-6, 1e-8] {
+        for (name, seq) in [("pseudo", Sampling::Pseudo), ("sobol32", Sampling::ScrambledSobol { dims: 32 })] {
+            let mut sq = 0.0;
+            let mut spread = taffeta_waveguide::MapSpread::new(eye40.bins().len());
+            for s in 0..16u64 {
+                let cfg = TraceConfig {
+                    seed: 10_000 + s * 10_007,
+                    mode: TraceMode::RussianRoulette,
+                    ..limits(cutoff)
+                }
+                .with_eyebox(f40.eye)
+                .with_sampling(seq);
+                let mut acc = eye40.clone();
+                for res in Tracer::new(&f40.scene, &cfg).trace(&batch40)? {
+                    acc.accumulate(&f40.scene, &res, 0, 0)?;
+                }
+                let e = MapError::of(acc.bins(), &r40).rms;
+                sq += e * e;
+                spread.push(acc.bins())?;
+            }
+            let rms = (sq / 16.0).sqrt();
+            let decl = spread.rms() * 4.0;
+            println!("  cutoff={cutoff:.0e} {name:7}: meas={:.4}%, decl={:.4}%, decl/meas={:.3}", rms * 100.0, decl * 100.0, decl / rms);
+        }
+    }
+
+    // 2. Check 2-D facets Sobol degradation: cycled (i % 9) vs grouped (contiguous blocks) vs single ray.
+    let f2d = two_axis_fixture(&two_axis_design())?;
+    let eye2d = eyebox(&f2d)?;
+    let ref2d = j2b::per_ray_references(&f2d.scene, &f2d.rays, &eye2d, &limits(REFERENCE))?;
+    println!("\n=== Diag 2: 2-D facets Sobol at N=8192 (R=16, cutoff=1e-6) ===");
+    let n2 = 8192usize;
+    let batch_cycled: Vec<Ray> = f2d.rays.iter().copied().cycle().take(n2).collect();
+    let ref_cycled = j2b::reference_for_cycled_batch(&ref2d, n2);
+    // Grouped: ray 0 repeated n2/9 times, etc.
+    let mut batch_grouped = Vec::with_capacity(n2);
+    let m = f2d.rays.len();
+    for (idx, &ray) in f2d.rays.iter().enumerate() {
+        let copies = n2 / m + usize::from(idx < n2 % m);
+        batch_grouped.extend(std::iter::repeat_n(ray, copies));
+    }
+    let batch_single: Vec<Ray> = vec![f2d.rays[4]; n2];
+    let ref_single: Vec<f64> = ref2d[4].iter().map(|v| v * n2 as f64).collect();
+
+    for (mode_name, batch, reference) in [
+        ("cycled (i%9)", &batch_cycled, &ref_cycled),
+        ("grouped", &batch_grouped, &ref_cycled),
+        ("single ray", &batch_single, &ref_single),
+    ] {
+        for (name, seq) in [("pseudo", Sampling::Pseudo), ("sobol8", Sampling::ScrambledSobol { dims: 8 })] {
+            let mut sq = 0.0;
+            for s in 0..16u64 {
+                let cfg = TraceConfig {
+                    seed: 10_000 + s * 10_007,
+                    mode: TraceMode::RussianRoulette,
+                    ..limits(1e-6)
+                }
+                .with_eyebox(f2d.eye)
+                .with_sampling(seq);
+                let mut acc = eye2d.clone();
+                for res in Tracer::new(&f2d.scene, &cfg).trace(batch)? {
+                    acc.accumulate(&f2d.scene, &res, 0, 0)?;
+                }
+                let e = MapError::of(acc.bins(), reference).rms;
+                sq += e * e;
+            }
+            let rms = (sq / 16.0).sqrt();
+            println!("  {mode_name:12} {name:7}: meas={:.4}%", rms * 100.0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "J2b Experiment B; run with --release -- --ignored --nocapture --test-threads=1"]
+fn j2b_experiment_b() -> TestResult {
+    // 1. 40-facet 1-D array with 3x3 eyebox (9 positions) and 5D continuous source.
+    let f40 = fixture(&ArrayDesign::bench())?;
+    let eye40 = Eyebox::new(f40.eye, 3, 3, f40.extent_x, (-3.5, 3.5), 1, 1)?;
+    let spec40 = j2b::StochasticSourceSpec {
+        pupil_center: Vec3::new(-HALF_WIDTH, 0.0, THICKNESS / 2.0),
+        pupil_radius_mm: 0.45,
+        nominal_dir: f40.rays[0].direction,
+        backoff_mm: 0.5,
+        field_half_deg: 3.0,
+        lambda_band_nm: (LAMBDA_NM - 20.0, LAMBDA_NM + 20.0),
+    };
+    j2b::exp_b_stochastic_source(
+        "40 facets",
+        &f40.scene,
+        &eye40,
+        &spec40,
+        &limits(1e-6),
+        1e-6,
+        &[256, 512, 1024, 2048],
+        &[256, 512, 1024, 2048, 4096, 8192, 16384],
+        16,
+        2048,
+    )?;
+
+    // 2. 2-D facet array with 3x3 eyebox (9 positions) and 5D continuous source.
+    let f2d = two_axis_fixture(&two_axis_design())?;
+    let eye2d = Eyebox::new(f2d.eye, 3, 3, (2.5, 14.5), (-0.5, 17.5), 1, 1)?;
+    let spec2d = j2b::StochasticSourceSpec {
+        pupil_center: Vec3::new(-20.0, 0.0, THICKNESS / 2.0),
+        pupil_radius_mm: 0.45,
+        nominal_dir: f2d.rays[0].direction,
+        backoff_mm: 0.5,
+        field_half_deg: 3.0,
+        lambda_band_nm: (LAMBDA_NM - 20.0, LAMBDA_NM + 20.0),
+    };
+    j2b::exp_b_stochastic_source(
+        "2-D facets",
+        &f2d.scene,
+        &eye2d,
+        &spec2d,
+        &limits(1e-6),
+        1e-6,
+        &[256, 512, 1024],
+        &[256, 512, 1024, 2048, 4096, 8192, 16384],
+        16,
+        1024,
+    )?;
     Ok(())
 }
 
