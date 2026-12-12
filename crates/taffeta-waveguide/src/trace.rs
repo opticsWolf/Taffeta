@@ -168,6 +168,33 @@ pub enum RouletteSampling {
     Guided,
 }
 
+/// Policy applied when a branch's energy (or field power) falls below
+/// [`TraceConfig::energy_cutoff`].
+///
+/// Defaults to [`Self::Roulette`] so [`TraceMode::RussianRoulette`] is
+/// unbiased down to arbitrary error targets. [`TraceMode::Deterministic`]
+/// always truncates regardless of this setting. The [`TraceConfig::max_depth`]
+/// and [`TraceConfig::max_interactions`] caps also remain hard truncations
+/// under both policies: they are limits of the trace, not of the estimator.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CutoffPolicy {
+    /// Drop every branch below [`TraceConfig::energy_cutoff`] and book its
+    /// energy into [`TraceResult::cutoff`].
+    Truncate,
+    /// In [`TraceMode::RussianRoulette`], play Russian roulette at the cutoff:
+    /// a branch with energy `E < energy_cutoff` survives with probability
+    /// `p = E / energy_cutoff`, carrying `energy_cutoff` (weight `1/p`, and
+    /// field amplitude scaled by `sqrt(1/p)` in polarized mode), and is
+    /// otherwise booked into [`TraceResult::cutoff`].
+    ///
+    /// This is the default for [`TraceMode::RussianRoulette`]: it removes the
+    /// deterministic cutoff bias floor while keeping the per-ray ledger exact
+    /// through [`TraceResult::roulette_adjustment`]. Survival draws use the
+    /// per-ray PRNG stream.
+    #[default]
+    Roulette,
+}
+
 /// Limits and mode of a trace.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TraceConfig {
@@ -176,7 +203,12 @@ pub struct TraceConfig {
     /// Proposal used in roulette mode. The default preserves the eyebox-aware
     /// draw when a detector is set, and the plain draw otherwise.
     pub roulette_sampling: RouletteSampling,
-    /// A branch carrying less than this absolute energy is dropped.
+    /// Policy applied to branches below [`TraceConfig::energy_cutoff`].
+    /// Defaults to [`CutoffPolicy::Roulette`] for [`TraceMode::RussianRoulette`];
+    /// ignored in [`TraceMode::Deterministic`], which always truncates.
+    pub cutoff_policy: CutoffPolicy,
+    /// A branch carrying less than this absolute energy is subject to
+    /// [`TraceConfig::cutoff_policy`].
     pub energy_cutoff: f64,
     /// Maximum number of interactions along one branch.
     pub max_depth: u32,
@@ -221,6 +253,7 @@ impl Default for TraceConfig {
         Self {
             mode: TraceMode::Deterministic,
             roulette_sampling: RouletteSampling::EyeboxAware,
+            cutoff_policy: CutoffPolicy::Roulette,
             energy_cutoff: 1e-12,
             max_depth: 64,
             t_min: 0.0,
@@ -284,8 +317,21 @@ impl TraceConfig {
         self
     }
 
+    /// Selects the policy applied when a branch falls below
+    /// [`TraceConfig::energy_cutoff`]. Ignored in [`TraceMode::Deterministic`],
+    /// which always truncates.
+    #[must_use]
+    pub fn with_cutoff_policy(mut self, policy: CutoffPolicy) -> Self {
+        self.cutoff_policy = policy;
+        self
+    }
+
     fn look_ahead(&self) -> bool {
         self.eyebox.is_some() && self.roulette_sampling != RouletteSampling::Plain
+    }
+
+    fn roulette_cutoff(&self) -> bool {
+        self.mode == TraceMode::RussianRoulette && self.cutoff_policy == CutoffPolicy::Roulette
     }
 }
 
@@ -548,10 +594,10 @@ pub struct TraceResult {
     pub cutoff: f64,
     /// Energy that left the scene.
     pub escaped: f64,
-    /// Signed correction for guided sampling. At each draw this books the
-    /// drawable power minus the reweighted survivor power. Its expectation
-    /// is zero for energy-conserving interactions. It is included in
-    /// [`Self::accounted`].
+    /// Signed correction for guided sampling and [`CutoffPolicy::Roulette`].
+    /// At each reweighted draw this books the pre-draw power minus the
+    /// realized survivor power, so [`Self::accounted`] still closes to the
+    /// input energy for every ray.
     pub roulette_adjustment: f64,
     /// Every detector hit, in the order the tracer resolved them.
     pub detector_hits: Vec<DetectorHit>,
@@ -867,6 +913,21 @@ impl<'a> Tracer<'a> {
         scratch: &mut LoopScratch,
         ray: &Ray,
         seed: u64,
+        sampling: Sampling<'_>,
+        eyebox: Option<&Eyebox>,
+    ) -> Result<TraceResult> {
+        if self.config.roulette_cutoff() {
+            self.trace_one_loop::<true>(scratch, ray, seed, sampling, eyebox)
+        } else {
+            self.trace_one_loop::<false>(scratch, ray, seed, sampling, eyebox)
+        }
+    }
+
+    fn trace_one_loop<const ROULETTE_CUTOFF: bool>(
+        &self,
+        scratch: &mut LoopScratch,
+        ray: &Ray,
+        seed: u64,
         mut sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<TraceResult> {
@@ -890,10 +951,22 @@ impl<'a> Tracer<'a> {
 
         while let Some(item) = pending.pop() {
             let cached = if cache_hits { pending_hits.pop().flatten() } else { None };
-            let energy = item.ray.energy;
+            let mut energy = item.ray.energy;
             if energy < cfg.energy_cutoff {
-                out.cutoff += energy;
-                continue;
+                if ROULETTE_CUTOFF {
+                    if item.depth > cfg.max_depth
+                        || out.interactions as usize >= cfg.max_interactions
+                        || !cutoff_survives(&mut rng, energy, cfg.energy_cutoff)
+                    {
+                        out.cutoff += energy;
+                        continue;
+                    }
+                    out.roulette_adjustment += energy - cfg.energy_cutoff;
+                    energy = cfg.energy_cutoff;
+                } else {
+                    out.cutoff += energy;
+                    continue;
+                }
             }
             #[allow(clippy::cast_possible_truncation)]
             let capped = out.interactions as usize >= cfg.max_interactions;
@@ -1048,8 +1121,19 @@ impl<'a> Tracer<'a> {
                     // it. The cutoff and depth limits that the branch would have
                     // met on the stack are applied here instead.
                     let waste = branch.ray.energy;
-                    if branch.ray.energy < cfg.energy_cutoff || item.depth >= cfg.max_depth || capped {
+                    if item.depth >= cfg.max_depth || capped {
                         out.cutoff += waste;
+                    } else if waste < cfg.energy_cutoff {
+                        if ROULETTE_CUTOFF && cutoff_survives(&mut rng, waste, cfg.energy_cutoff) {
+                            out.roulette_adjustment += waste - cfg.energy_cutoff;
+                            if plan == Worth::Edge {
+                                out.edge += cfg.energy_cutoff;
+                            } else {
+                                out.escaped += cfg.energy_cutoff;
+                            }
+                        } else {
+                            out.cutoff += waste;
+                        }
                     } else if plan == Worth::Edge {
                         out.edge += waste;
                     } else {
@@ -1798,6 +1882,24 @@ impl Tracer<'_> {
         state: Option<JonesVector>,
         field: Option<ComplexField>,
         seed: u64,
+        sampling: Sampling<'_>,
+        eyebox: Option<&Eyebox>,
+    ) -> Result<PolarizedTraceResult> {
+        if self.config.roulette_cutoff() {
+            self.trace_polarized_loop::<true>(scratch, ray, state, field, seed, sampling, eyebox)
+        } else {
+            self.trace_polarized_loop::<false>(scratch, ray, state, field, seed, sampling, eyebox)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn trace_polarized_loop<const ROULETTE_CUTOFF: bool>(
+        &self,
+        scratch: &mut LoopScratch,
+        ray: &Ray,
+        state: Option<JonesVector>,
+        field: Option<ComplexField>,
+        seed: u64,
         mut sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<PolarizedTraceResult> {
@@ -1844,13 +1946,31 @@ impl Tracer<'_> {
         let mut launched = state;
 
         while let Some(item) = polarized.pop() {
-            let energy = item.ray.energy;
+            let mut energy = item.ray.energy;
+            let mut field = item.field;
             // The stack is LIFO, so the state popped last is the one the tracer
             // resolved last — which is what the result reports.
-            resolved = Some((item.field, item.prt, item.beam.map(|b| b.pair())));
+            resolved = Some((field, item.prt, item.beam.map(|b| b.pair())));
             if energy < cfg.energy_cutoff {
-                out.cutoff += energy;
-                continue;
+                if ROULETTE_CUTOFF {
+                    if item.depth > cfg.max_depth
+                        || out.interactions as usize >= cfg.max_interactions
+                        || !cutoff_survives(&mut rng, energy, cfg.energy_cutoff)
+                    {
+                        out.cutoff += energy;
+                        continue;
+                    }
+                    let scale = (cfg.energy_cutoff / energy).sqrt();
+                    for z in field.iter_mut() {
+                        *z *= scale;
+                    }
+                    out.roulette_adjustment += energy - cfg.energy_cutoff;
+                    energy = cfg.energy_cutoff;
+                    resolved = Some((field, item.prt, item.beam.map(|b| b.pair())));
+                } else {
+                    out.cutoff += energy;
+                    continue;
+                }
             }
             #[allow(clippy::cast_possible_truncation)]
             let capped = out.interactions as usize >= cfg.max_interactions;
@@ -1891,7 +2011,7 @@ impl Tracer<'_> {
             }
             // A launched state becomes a field here, where the plane of incidence
             // first exists.
-            let mut incident = item.field;
+            let mut incident = field;
             if let Some(started) = launched.take() {
                 let scale = energy.max(0.0).sqrt();
                 incident = started.to_field(&basis_in.0, &basis_in.1);
@@ -2063,8 +2183,19 @@ impl Tracer<'_> {
                 if matches!(plan, Worth::Edge | Worth::Escape) {
                     // Booked where the deterministic trace would have booked it,
                     // without tracing the branch to find out; see the scalar loop.
-                    if power < cfg.energy_cutoff || item.depth >= cfg.max_depth || capped {
+                    if item.depth >= cfg.max_depth || capped {
                         out.cutoff += power;
+                    } else if power < cfg.energy_cutoff {
+                        if ROULETTE_CUTOFF && cutoff_survives(&mut rng, power, cfg.energy_cutoff) {
+                            out.roulette_adjustment += power - cfg.energy_cutoff;
+                            if plan == Worth::Edge {
+                                out.edge += cfg.energy_cutoff;
+                            } else {
+                                out.escaped += cfg.energy_cutoff;
+                            }
+                        } else {
+                            out.cutoff += power;
+                        }
                     } else if plan == Worth::Edge {
                         out.edge += power;
                     } else {
@@ -2228,6 +2359,13 @@ impl Tracer<'_> {
         let second = self.trace_polarized(rays, &pair[1])?;
         Ok(first.into_iter().zip(second).map(|(a, b)| [a, b]).collect())
     }
+}
+
+/// Cold survival draw for a below-cutoff branch under [`CutoffPolicy::Roulette`].
+#[cold]
+#[inline(never)]
+fn cutoff_survives(rng: &mut Rng, energy: f64, energy_cutoff: f64) -> bool {
+    energy > 0.0 && rng.next_f64() < energy / energy_cutoff
 }
 
 #[cfg(test)]

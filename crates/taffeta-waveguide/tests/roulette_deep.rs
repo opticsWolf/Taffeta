@@ -557,7 +557,9 @@ fn on_the_cascade_the_look_ahead_follows_every_branch_too() -> TestResult {
     let (fixture, _rays) = cascade_fixture(40, 200)?;
     let configs = configs(&fixture);
     let exact = map_of(&fixture, &configs[0].1)?;
-    let aware = map_of(&fixture, &configs[2].1)?;
+    // Pin the old truncate-identical-to-deterministic behaviour explicitly.
+    let aware_cfg = configs[2].1.clone().with_cutoff_policy(taffeta_waveguide::CutoffPolicy::Truncate);
+    let aware = map_of(&fixture, &aware_cfg)?;
     for (drawn, tree) in aware.iter().zip(&exact) {
         assert!((drawn - tree).abs() < 1e-12, "{drawn} against {tree}");
     }
@@ -566,7 +568,7 @@ fn on_the_cascade_the_look_ahead_follows_every_branch_too() -> TestResult {
         .iter()
         .map(|r| r.interactions)
         .sum::<u32>();
-    let drawn = Tracer::new(&fixture.scene, &configs[2].1)
+    let drawn = Tracer::new(&fixture.scene, &aware_cfg)
         .trace(&fixture.rays)?
         .iter()
         .map(|r| r.interactions)

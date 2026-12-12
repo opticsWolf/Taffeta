@@ -3050,3 +3050,131 @@ and fails the 1.5× go/no-go gate.
     polarized `trace_to_target` results on 1 vs 4 Rayon threads for both
     `EyeboxAware`/`Estimate` and `Guided`/`Conservative`.
 - All existing waveguide tests and digests pass unchanged.
+
+
+## 22. Phase K1: an unbiased roulette cutoff, 2026-12-12
+
+Note: §21 (J2b) lives on the `experiment/j2-rqmc` branch, so §22 follows §20 on
+`main`.
+
+**Verdict: both targets met on 40 facets and on the 2-D array.** Playing
+Russian roulette at `energy_cutoff` (`CutoffPolicy::Roulette`) removes the
+~0.50 % bias floor at `CUTOFF = 1e-4` completely: at a 0.1 % target (`batch =
+512`, `StopRule::Estimate`, 16 seeds against the `1e-9` reference), median
+measured error drops from **0.5054 % to 0.0752 %** on 40 facets (`0/16 → 14/16`
+within 1.1×) and from **0.4702 % to 0.0776 %** on the 2-D array (`0/16 → 10/16`
+within 1.1×), while 1 % ray counts do not increase (0.0 % at 512-ray batches and
+−6.8 % at 25-ray batches on 40 facets; −5.3 % and −2.8 % on 2-D facets).
+
+### Design and ledger closure
+
+- **`CutoffPolicy::{Truncate, Roulette}`** added to `TraceConfig` (with
+  `TraceConfig::with_cutoff_policy`, default `CutoffPolicy::Roulette` for
+  `TraceMode::RussianRoulette`, re-exported at the crate root).
+  `CutoffPolicy::Truncate` remains available as an explicit option. No
+  existing ledger digest changes.
+- In `TraceMode::RussianRoulette` with `CutoffPolicy::Roulette`, any branch
+  with `0 < E < energy_cutoff` survives with probability `p = E / energy_cutoff`
+  carrying weight `energy_cutoff` (scale `1/p` in power, `sqrt(1/p)` in field
+  amplitude in the polarized loop, scaling all four Stokes parameters by `1/p`),
+  and is otherwise booked into `out.cutoff`.
+- Applied at every energy-cutoff site: the stack pop and the `Worth::Edge` /
+  `Worth::Escape` booking branch in both the scalar and polarized loops.
+- `TraceResult::roulette_adjustment` records `E - energy_cutoff` on survival,
+  so `delivered + absorbed + edge + cutoff + escaped + roulette_adjustment ==
+  input` continues to close to machine precision for every individual ray.
+- Survival draws use the per-ray xoshiro256\*\* PRNG stream and never consume a
+  guided or Sobol dimension.
+- `TraceMode::Deterministic` always truncates regardless of `cutoff_policy`.
+  The `max_depth` and `max_interactions` caps remain hard truncations under
+  both policies: they are limits of the trace, not of the estimator.
+
+### Bias fixture (256 seeds, `cutoff = 0.04` vs `1e-12` reference)
+
+Test: `tests/facet_array.rs::cutoff_roulette_eliminates_bias_scalar_and_stokes_and_closes_ledger`
+on the reduced 8-facet array (`REDUCED_PUPIL = 3 × 1`, ray energy `1/3`,
+`energy_cutoff = 0.04` so nearly all out-coupled branches fall below cutoff):
+
+| Policy | Scalar map RMS | Scalar worst bias | Stokes worst bias (`S₀..S₃`) | Per-ray ledger closure |
+|---|---:|---:|---:|---|
+| `Truncate` | **45.73 %** | (zeroed bins) | **59.06 SE** | `≤ 1e-10` |
+| `Roulette` | **1.83 %** | **1.57 SE** | **0.54 SE** | `≤ 1e-10` |
+
+`cutoff_roulette_is_thread_count_independent` confirms bit-identical scalar,
+polarized, and targeted results on 1 vs 4 Rayon threads.
+
+### Phase H configuration measurements
+
+Run `cargo test --release -p taffeta-waveguide --test facet_array
+k1_cutoff_policy_table -- --ignored --nocapture --test-threads=1`. Measured at
+`9431d07` + Phase K2/K1 edits, `CUTOFF = 1e-4`, `1e-9` deterministic reference
+(exact per-ray reference summed to the batch multiplicity), `StopRule::Estimate`,
+`EyeboxAware`, 16 seeds per row (`min_batches = 4` for `batch = 512`,
+`min_batches = 16` for default batches). Timings on the shared machine are
+indicative; rays and errors decide.
+
+**40-facet array:**
+
+| Batch | Target | Policy | Rays med [range] | Ray Δ | Time ms | Est med | Meas med [range] | ≤ 1.1× | Met |
+|---:|---:|---|---:|---:|---:|---:|---|---:|---:|
+| 512 | 1.0 % | `Truncate` | 2,048 [2,048–3,584] | — | 16.7 | 0.8193 % | 0.7683 % [0.3128–1.5917 %] | 12/16 | 16/16 |
+| 512 | 1.0 % | `Roulette` | 2,048 [2,048–3,072] | **0.0 %** | 17.6 | 0.8035 % | 0.6757 % [0.2549–1.2037 %] | 14/16 | 16/16 |
+| 512 | 0.3 % | `Truncate` | 14,848 [5,632–20,480] | — | 127.8 | 0.2981 % | 0.4782 % [0.2347–1.1190 %] | 6/16 | 16/16 |
+| 512 | 0.3 % | `Roulette` | 15,360 [8,192–20,992] | +3.4 % | 127.8 | 0.2966 % | 0.3006 % [0.1444–0.5132 %] | 11/16 | 16/16 |
+| 512 | 0.1 % | `Truncate` | 143,872 [126,464–155,136] | — | 1,067.3 | 0.0999 % | **0.5054 %** [0.3711–0.6235 %] | 0/16 | 16/16 |
+| 512 | 0.1 % | `Roulette` | 138,752 [127,488–155,136] | −3.6 % | 1,087.4 | 0.0999 % | **0.0752 %** [0.0410–0.1368 %] | **14/16** | 16/16 |
+| 25 | 1.0 % | `Truncate` | 1,475 [925–1,850] | — | 22.2 | 0.9956 % | 0.9493 % [0.4105–1.8108 %] | 10/16 | 16/16 |
+| 25 | 1.0 % | `Roulette` | 1,375 [750–1,775] | **−6.8 %** | 22.5 | 0.9944 % | 0.8604 % [0.4457–1.8967 %] | 11/16 | 16/16 |
+
+**2-D facet array:**
+
+| Batch | Target | Policy | Rays med [range] | Ray Δ | Time ms | Est med | Meas med [range] | ≤ 1.1× | Met |
+|---:|---:|---|---:|---:|---:|---:|---|---:|---:|
+| 512 | 1.0 % | `Truncate` | 9,728 [5,120–11,776] | — | 37.9 | 0.9815 % | 1.2785 % [0.4174–2.3160 %] | 6/16 | 16/16 |
+| 512 | 1.0 % | `Roulette` | 9,216 [5,632–12,288] | **−5.3 %** | 39.3 | 0.9812 % | 1.1108 % [0.4578–1.4206 %] | 8/16 | 16/16 |
+| 512 | 0.3 % | `Truncate` | 100,864 [88,064–116,736] | — | 395.9 | 0.2996 % | 0.5215 % [0.2862–0.6743 %] | 1/16 | 16/16 |
+| 512 | 0.3 % | `Roulette` | 103,424 [88,576–111,616] | +2.5 % | 425.1 | 0.2997 % | 0.2760 % [0.1677–0.7722 %] | 12/16 | 16/16 |
+| 512 | 0.1 % | `Truncate` | 923,648 [907,264–956,928] | — | 3,911.4 | 0.1000 % | **0.4702 %** [0.3693–0.5379 %] | 0/16 | 16/16 |
+| 512 | 0.1 % | `Roulette` | 933,888 [905,728–963,072] | +1.1 % | 4,301.0 | 0.1000 % | **0.0776 %** [0.0325–0.1867 %] | **10/16** | 16/16 |
+| 9 | 1.0 % | `Truncate` | 9,486 [9,036–9,837] | — | 616.0 | 0.9997 % | 1.0646 % [0.4451–1.6997 %] | 9/16 | 16/16 |
+| 9 | 1.0 % | `Roulette` | 9,216 [8,721–9,612] | **−2.8 %** | 836.2 | 0.9998 % | 1.0262 % [0.3278–1.6501 %] | 9/16 | 16/16 |
+
+**Depth and interaction cap shares (4,096 `Roulette` rays at `CUTOFF = 1e-4`):**
+- 40 facets: `max_depth_seen = 213 / 1,048,576` (0 capped rays, share `0.000e0`),
+  `max_inter_seen = 365 / 40,000,000` (0 capped rays).
+- 2-D facets: `max_depth_seen = 90 / 1,048,576` (0 capped rays, share `0.000e0`),
+  `max_inter_seen = 120 / 40,000,000` (0 capped rays).
+
+Neither cap binds or forms a new floor. (Note that `TraceConfig::default()` sets
+`max_depth = 64`, so deep waveguides should keep a generous `max_depth` as the
+bench fixtures already do.)
+
+### Review updates: `Roulette` default and deterministic hot-path A/B
+
+Following the K1 review, `CutoffPolicy::Roulette` became the default for
+`TraceMode::RussianRoulette` (deterministic mode still always truncates, and
+`CutoffPolicy::Truncate` remains opt-in). Re-running `guided_target_table` (1 %,
+5 seeds, default batches) under the new default confirms nothing else moved:
+- 40 facets (`Estimate`): `aware` **1,425 rays** / 22.43 ms / meas **0.728 %**
+  (vs 1,575 rays / 1.127 % in §19), `guided` **1,564 rays** / 24.85 ms / meas
+  **0.724 %**; (`Conservative`): `aware` **3,675 rays** / 57.46 ms / meas
+  **0.529 %**, `guided` **3,764 rays** / 56.27 ms / meas **0.588 %**.
+- 2-D facets (`Estimate`): `aware` **9,360 rays** / 169.33 ms / meas **0.694 %**
+  (vs 9,252 rays / 0.630 % in §19), `guided` **9,586 rays** / 148.07 ms / meas
+  **0.904 %**; (`Conservative`): `aware` **21,717 rays** / 385.62 ms / meas
+  **0.522 %**, `guided` **21,871 rays** / 337.40 ms / meas **0.486 %**.
+
+Specializing `trace_one_loop<const ROULETTE_CUTOFF: bool>` and
+`trace_polarized_loop<const ROULETTE_CUTOFF: bool>` (with a `#[cold]
+#[inline(never)]` `cutoff_survives` helper) removes the cutoff-policy branch
+from the deterministic and `Truncate` machine code completely. Interleaved A/B
+against HEAD (`82d0140`, 10 pairs, direct release test binaries,
+`--test-threads=1`):
+
+| Benchmark | HEAD median | NEW median | Delta |
+|---|---:|---:|---:|
+| `polarized.rs` scalar | 44.30 ms | 44.35 ms | **+0.11 %** |
+| `polarized.rs` polarized | 68.70 ms | 68.95 ms | **+0.36 %** |
+| `roulette.rs` deterministic | 830.6 k rays/s | 844.6 k rays/s | **+1.69 %** |
+| `roulette.rs` eyebox-aware | 728.9 k rays/s | 735.3 k rays/s | **+0.88 %** |
+

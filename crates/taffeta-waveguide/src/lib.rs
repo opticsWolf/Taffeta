@@ -23,7 +23,8 @@
 //!   and a real [`Bvh`].
 //! - [`trace`] — the branching tracer: a work stack of weighted rays, exact
 //!   [`TraceMode::Deterministic`] branching or
-//!   [`TraceMode::RussianRoulette`], with a
+//!   [`TraceMode::RussianRoulette`] (with unbiased [`CutoffPolicy::Roulette`]
+//!   by default, or opt-in [`CutoffPolicy::Truncate`]), with a
 //!   closed energy ledger. It traces power, and — opt-in — the complex **field**
 //!   too: [`Tracer::trace_one_polarized`](trace::Tracer::trace_one_polarized)
 //!   carries a 3-vector `E` per branch and takes each branch's energy from
@@ -99,6 +100,6 @@ pub use rng::Rng;
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
 pub use source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
 pub use trace::{
-    DetectorHit, PolarizedTraceResult, RouletteSampling, StopRule, TargetError, TargetOutcome,
-    TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
+    CutoffPolicy, DetectorHit, PolarizedTraceResult, RouletteSampling, StopRule, TargetError,
+    TargetOutcome, TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
 };

@@ -30,6 +30,11 @@
 //! [`polarization::branch_prt`] — the operator one [`Branch`] of an
 //! [`Interaction`] applies to a field, which is what a polarization tracer
 //! chains from surface to surface.
+//!
+//! [`sampling`] holds Owen-scrambled Sobol low-discrepancy sequences, a
+//! unified [`sampling::Sequence`] helper, and stratification-preserving domain
+//! maps (concentric disk, rectangle, field cone, wavelength band and tabulated
+//! [`sampling::Spectrum`]).
 
 pub use nalgebra;
 
@@ -44,6 +49,7 @@ pub mod interaction;
 pub mod material;
 pub mod phase;
 pub mod polarization;
+pub mod sampling;
 pub mod snell;
 pub mod surface;
 pub mod types;

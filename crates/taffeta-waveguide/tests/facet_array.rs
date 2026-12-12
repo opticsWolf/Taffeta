@@ -53,9 +53,9 @@ use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_waveguide::{
-    CouplingFace, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, MapError, RouletteGuide,
-    RouletteSampling, Scene, SceneSurface, StopRule, TargetError, TargetOutcome, TraceConfig,
-    TraceMode, Tracer, Uniformity, out_coupling_facet, turning_normal,
+    CouplingFace, CutoffPolicy, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, MapError,
+    RouletteGuide, RouletteSampling, Scene, SceneSurface, StopRule, TargetError, TargetOutcome,
+    TraceConfig, TraceMode, Tracer, Uniformity, out_coupling_facet, turning_normal,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -384,6 +384,8 @@ struct Run {
     map: Vec<f64>,
     /// Ledger sums: input, delivered, absorbed, edge, escaped, cutoff.
     ledger: [f64; 6],
+    /// Sum of signed `roulette_adjustment` across the batch's rays.
+    adjustment: f64,
     /// Interactions per ray.
     hits: f64,
     /// Deliveries per ray.
@@ -393,9 +395,9 @@ struct Run {
 
 
 impl Run {
-    /// Whether the ledger closes.
+    /// Whether the ledger closes (including signed `roulette_adjustment`).
     fn closes(&self) -> bool {
-        let total: f64 = self.ledger[1..].iter().sum();
+        let total: f64 = self.ledger[1..].iter().sum::<f64>() + self.adjustment;
         (self.ledger[0] - total).abs() <= 1e-12 * self.ledger[0].max(1.0)
     }
 }
@@ -408,6 +410,7 @@ fn run(fixture: &Fixture, config: &TraceConfig, rays: &[Ray]) -> core::result::R
     let results = Tracer::new(&fixture.scene, config).trace(rays)?;
     let mut eyebox = eyebox(fixture)?;
     let mut ledger = [0.0; 6];
+    let mut adjustment = 0.0;
     let mut deliveries = 0.0;
     let mut hits = 0.0;
     for result in &results {
@@ -418,6 +421,7 @@ fn run(fixture: &Fixture, config: &TraceConfig, rays: &[Ray]) -> core::result::R
         ledger[3] += result.edge;
         ledger[4] += result.escaped;
         ledger[5] += result.cutoff;
+        adjustment += result.roulette_adjustment;
         deliveries += f64::from(u32::try_from(result.detector_hits.len()).unwrap_or(0));
         hits += f64::from(result.interactions);
     }
@@ -426,6 +430,7 @@ fn run(fixture: &Fixture, config: &TraceConfig, rays: &[Ray]) -> core::result::R
     Ok(Run {
         map: eyebox.map(0, 0)?.to_vec(),
         ledger,
+        adjustment,
         hits: hits / count,
         deliveries: deliveries / count,
     })
@@ -2465,4 +2470,352 @@ fn worst_bias_row(
         maps.push(run(fixture, &TraceConfig { seed, ..config.clone() }, &fixture.rays)?.map);
     }
     Ok(worst_bias(&maps, reference))
+}
+
+// ---------------------------------------------------------------------------
+// §22: Phase K1 — unbiased roulette cutoff
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cutoff_roulette_eliminates_bias_scalar_and_stokes_and_closes_ledger() -> TestResult {
+    // Use the reduced facet array with a deliberately high cutoff (0.02) so a
+    // large fraction of the out-coupled and ghost energy passes through
+    // below-cutoff branches. Against the 1e-12 deterministic reference,
+    // `CutoffPolicy::Truncate` must show a large bias while
+    // `CutoffPolicy::Roulette` must remain unbiased in both scalar energy and
+    // all four Stokes parameters, with exact per-ray ledger closure.
+    const HIGH_CUTOFF: f64 = 4e-2;
+    let fixture = fixture(&ArrayDesign::reduced())?;
+    let eye = eyebox(&fixture)?.with_stokes();
+    let state = JonesVector::new(Index::new(0.6, 0.0), Index::new(0.48, 0.64));
+    let exact = limits(1e-12);
+    let reference = run(&fixture, &exact, &fixture.rays)?.map;
+    let (_, reference_stokes) = polarized_run(&fixture, &exact, &state)?;
+    let reference_stokes = stokes_totals(&reference_stokes);
+
+    // Deterministic mode must always truncate, regardless of CutoffPolicy.
+    let det_trunc = run(
+        &fixture,
+        &limits(HIGH_CUTOFF).with_cutoff_policy(CutoffPolicy::Truncate),
+        &fixture.rays,
+    )?;
+    let det_roul = run(
+        &fixture,
+        &limits(HIGH_CUTOFF).with_cutoff_policy(CutoffPolicy::Roulette),
+        &fixture.rays,
+    )?;
+    assert_eq!(det_trunc.map, det_roul.map, "deterministic mode must ignore CutoffPolicy::Roulette");
+
+    let mut trunc_scalar = Vec::with_capacity(SEEDS);
+    let mut roul_scalar = Vec::with_capacity(SEEDS);
+    let mut trunc_stokes = Vec::with_capacity(SEEDS);
+    let mut roul_stokes = Vec::with_capacity(SEEDS);
+    let mut saw_nonzero_adjustment = false;
+
+    for seed in 0..SEEDS as u64 {
+        let base = TraceConfig {
+            mode: TraceMode::RussianRoulette,
+            seed: 50_000 + seed,
+            ..limits(HIGH_CUTOFF)
+        }
+        .with_eyebox(fixture.eye)
+        .with_roulette_sampling(RouletteSampling::EyeboxAware);
+
+        for (policy, s_dst, p_dst) in [
+            (CutoffPolicy::Truncate, &mut trunc_scalar, &mut trunc_stokes),
+            (CutoffPolicy::Roulette, &mut roul_scalar, &mut roul_stokes),
+        ] {
+            let cfg = base.clone().with_cutoff_policy(policy);
+            let tracer = Tracer::new(&fixture.scene, &cfg);
+
+            let mut e_map = eye.clone();
+            for res in tracer.trace(&fixture.rays)? {
+                assert!(
+                    res.closes(1e-10),
+                    "{policy:?} scalar ledger imbalance: {}",
+                    res.imbalance()
+                );
+                if policy == CutoffPolicy::Roulette && res.roulette_adjustment.abs() > 1e-12 {
+                    saw_nonzero_adjustment = true;
+                }
+                e_map.accumulate(&fixture.scene, &res, 0, 0)?;
+            }
+            s_dst.push(e_map.bins().to_vec());
+
+            let mut st_map = eye.clone();
+            for res in tracer.trace_polarized(&fixture.rays, &state)? {
+                assert!(
+                    res.closes(1e-10),
+                    "{policy:?} polarized ledger imbalance: {}",
+                    res.trace.imbalance()
+                );
+                st_map.accumulate(&fixture.scene, &res.trace, 0, 0)?;
+            }
+            let stokes = st_map.stokes_bins().ok_or("missing Stokes map")?;
+            for (energy, bin) in st_map.bins().iter().zip(stokes) {
+                assert!(
+                    (energy - bin.s0).abs() <= 1e-10,
+                    "{policy:?} S0 mismatch: energy={energy}, s0={}",
+                    bin.s0
+                );
+            }
+            p_dst.push(stokes_totals(stokes).to_vec());
+        }
+    }
+
+    assert!(saw_nonzero_adjustment, "expected cutoff roulette to trigger at least once");
+
+    let trunc_mean = mean_map(&trunc_scalar);
+    let roul_mean = mean_map(&roul_scalar);
+    let trunc_rms = MapError::of(&trunc_mean, &reference).rms;
+    let roul_rms = MapError::of(&roul_mean, &reference).rms;
+    let trunc_se = worst_bias(&trunc_scalar, &reference);
+    let roul_se = worst_bias(&roul_scalar, &reference);
+    let trunc_stokes_se = worst_component_bias(&trunc_stokes, &reference_stokes);
+    let roul_stokes_se = worst_component_bias(&roul_stokes, &reference_stokes);
+
+    println!(
+        "K1 bias fixture (cutoff={HIGH_CUTOFF}, 256 seeds vs 1e-12 ref): \
+         Truncate scalar RMS={:.2}% ({trunc_se:.2} SE) Stokes={trunc_stokes_se:.2} SE | \
+         Roulette scalar RMS={:.2}% ({roul_se:.2} SE) Stokes={roul_stokes_se:.2} SE",
+        trunc_rms * 100.0,
+        roul_rms * 100.0,
+    );
+
+    // Truncate must show a clear, large bias (some bins are deterministically
+    // zeroed across every seed so their sample SE is 0; check map RMS and Stokes SE).
+    assert!(
+        trunc_rms > 0.25,
+        "expected strong Truncate scalar bias at cutoff={HIGH_CUTOFF}, got RMS={trunc_rms:.4}"
+    );
+    assert!(
+        trunc_stokes_se > 10.0,
+        "expected strong Truncate Stokes bias at cutoff={HIGH_CUTOFF}, got {trunc_stokes_se:.2} SE"
+    );
+
+    // Roulette must be unbiased within 4 standard errors in both scalar and Stokes.
+    assert!(roul_rms < 0.05, "Roulette scalar RMS unexpectedly high: {roul_rms:.4}");
+    assert!(roul_se < 4.0, "Roulette scalar bias too large: {roul_se:.2} SE");
+    assert!(roul_stokes_se < 4.0, "Roulette Stokes bias too large: {roul_stokes_se:.2} SE");
+    Ok(())
+}
+
+#[test]
+fn cutoff_roulette_is_thread_count_independent() -> TestResult {
+    let fixture = fixture(&ArrayDesign::reduced())?;
+    let eye = eyebox(&fixture)?.with_stokes();
+    let state = JonesVector::new(Index::new(0.6, 0.0), Index::new(0.48, 0.64));
+    let bundle: Vec<Ray> = fixture.rays.iter().copied().cycle().take(48).collect();
+    let cfg = TraceConfig {
+        mode: TraceMode::RussianRoulette,
+        seed: 77_001,
+        ..limits(2e-2)
+    }
+    .with_eyebox(fixture.eye)
+    .with_roulette_sampling(RouletteSampling::EyeboxAware)
+    .with_cutoff_policy(CutoffPolicy::Roulette);
+    let target = TargetError::new(0.08)
+        .with_batch_rays(12)
+        .with_min_batches(4)
+        .with_max_rays(120);
+
+    let run_with = |threads: usize| -> core::result::Result<_, Boxed> {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
+        let res = pool.install(|| -> taffeta_waveguide::Result<_> {
+            let tracer = Tracer::new(&fixture.scene, &cfg);
+            let scalar = tracer.trace(&bundle)?;
+            let polarized = tracer.trace_polarized(&bundle, &state)?;
+            let targeted = tracer.trace_to_target(&bundle, &eye, &target)?;
+            let targeted_pol = tracer.trace_to_target_polarized(&bundle, &eye, &state, &target)?;
+            Ok((scalar, polarized, targeted, targeted_pol))
+        })?;
+        Ok(res)
+    };
+
+    let (s1, p1, t1, tp1) = run_with(1)?;
+    let (s4, p4, t4, tp4) = run_with(4)?;
+
+    assert_eq!(s1.len(), s4.len());
+    for (a, b) in s1.iter().zip(&s4) {
+        assert_eq!(a.delivered.to_bits(), b.delivered.to_bits());
+        assert_eq!(a.cutoff.to_bits(), b.cutoff.to_bits());
+        assert_eq!(a.roulette_adjustment.to_bits(), b.roulette_adjustment.to_bits());
+        assert_eq!(a.interactions, b.interactions);
+    }
+    for (a, b) in p1.iter().zip(&p4) {
+        assert_eq!(a.trace.delivered.to_bits(), b.trace.delivered.to_bits());
+        assert_eq!(a.trace.cutoff.to_bits(), b.trace.cutoff.to_bits());
+        assert_eq!(
+            a.trace.roulette_adjustment.to_bits(),
+            b.trace.roulette_adjustment.to_bits()
+        );
+    }
+    assert_eq!(t1.rays, t4.rays);
+    assert_eq!(t1.batches, t4.batches);
+    assert_eq!(t1.map, t4.map);
+    assert_eq!(t1.rms.to_bits(), t4.rms.to_bits());
+    assert_eq!(tp1.rays, tp4.rays);
+    assert_eq!(tp1.batches, tp4.batches);
+    assert_eq!(tp1.map, tp4.map);
+    assert_eq!(tp1.rms.to_bits(), tp4.rms.to_bits());
+    Ok(())
+}
+
+/// Computes the exact deterministic `1e-9` reference map for a cycled batch of
+/// length `batch_rays` from per-ray deterministic traces (zero composition bias).
+fn cycled_reference(
+    fixture: &Fixture,
+    per_ray: &[Vec<f64>],
+    batch_rays: usize,
+) -> Vec<f64> {
+    let m = fixture.rays.len();
+    let bins = per_ray[0].len();
+    let full = batch_rays / m;
+    let rem = batch_rays % m;
+    let mut out = vec![0.0_f64; bins];
+    for (idx, map) in per_ray.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)]
+        let copies = (full + usize::from(idx < rem)) as f64;
+        for (slot, &val) in out.iter_mut().zip(map) {
+            *slot += copies * val;
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "Phase K1 cutoff-policy measurement; run with --release --ignored --nocapture --test-threads=1"]
+fn k1_cutoff_policy_table() -> TestResult {
+    const K1_SEEDS: u64 = 16;
+    const MAX_RAYS: usize = 4_000_000;
+    const MAX_TIME: Duration = Duration::from_secs(120);
+
+    for (label, fixture) in [
+        ("40 facets", fixture(&ArrayDesign::bench())?),
+        ("2-D facets", two_axis_fixture(&two_axis_design())?),
+    ] {
+        let eye = eyebox(&fixture)?;
+        // Per-ray 1e-9 deterministic reference so both default-batch and 512-ray
+        // batches have zero composition bias.
+        let det_cfg = limits(REFERENCE);
+        let det_tracer = Tracer::new(&fixture.scene, &det_cfg);
+        let det_results = det_tracer.trace(&fixture.rays)?;
+        let mut per_ray_ref = Vec::with_capacity(fixture.rays.len());
+        for res in &det_results {
+            let mut acc = eye.clone();
+            acc.accumulate(&fixture.scene, res, 0, 0)?;
+            per_ray_ref.push(acc.bins().to_vec());
+        }
+
+        println!(
+            "\n=== K1 cutoff policy ({label}, CUTOFF={CUTOFF:.0e}, ref={REFERENCE:.0e}, StopRule::Estimate, {K1_SEEDS} seeds) ===\n\
+             | batch | target % | policy | rays med [range] | ms med | est med % | meas med % [range] | <=1.1x | met |"
+        );
+
+        let default_batch = fixture.rays.len();
+        let rows: &[(usize, usize, f64)] = &[
+            (512, 4, 0.01),
+            (512, 4, 0.003),
+            (512, 4, 0.001),
+            (default_batch, 16, 0.01),
+        ];
+
+        for &(batch_rays, min_batches, target_rms) in rows {
+            let reference = cycled_reference(&fixture, &per_ray_ref, batch_rays);
+            let target = TargetError::new(target_rms)
+                .with_batch_rays(batch_rays)
+                .with_min_batches(min_batches)
+                .with_max_rays(MAX_RAYS)
+                .with_max_time(MAX_TIME)
+                .with_stop_rule(StopRule::Estimate);
+
+            for (pol_name, policy) in [
+                ("Truncate", CutoffPolicy::Truncate),
+                ("Roulette", CutoffPolicy::Roulette),
+            ] {
+                let mut counts = Vec::with_capacity(K1_SEEDS as usize);
+                let mut times = Vec::with_capacity(K1_SEEDS as usize);
+                let mut ests = Vec::with_capacity(K1_SEEDS as usize);
+                let mut meass = Vec::with_capacity(K1_SEEDS as usize);
+                let mut met = 0usize;
+                let mut within_11 = 0usize;
+
+                for s in 0..K1_SEEDS {
+                    let cfg = TraceConfig {
+                        mode: TraceMode::RussianRoulette,
+                        seed: 20_000 + s * 7_919,
+                        ..limits(CUTOFF)
+                    }
+                    .with_eyebox(fixture.eye)
+                    .with_roulette_sampling(RouletteSampling::EyeboxAware)
+                    .with_cutoff_policy(policy);
+                    let traced = Tracer::new(&fixture.scene, &cfg)
+                        .trace_to_target(&fixture.rays, &eye, &target)?;
+                    let err = MapError::of(&traced.map, &reference).rms;
+                    counts.push(traced.rays);
+                    times.push(traced.seconds * 1e3);
+                    ests.push(traced.rms * 100.0);
+                    meass.push(err * 100.0);
+                    met += usize::from(traced.outcome == TargetOutcome::Met);
+                    within_11 += usize::from(err <= 1.1 * target_rms);
+                }
+
+                counts.sort_unstable();
+                times.sort_by(f64::total_cmp);
+                ests.sort_by(f64::total_cmp);
+                meass.sort_by(f64::total_cmp);
+                let mid = counts.len() / 2;
+                println!(
+                    "| {batch_rays:5} | {:7.1} | {pol_name:8} | {} [{}–{}] | {:.1} | {:.4} | {:.4} [{:.4}–{:.4}] | {within_11}/{K1_SEEDS} | {met}/{K1_SEEDS} |",
+                    target_rms * 100.0,
+                    counts[mid],
+                    counts[0],
+                    counts[counts.len() - 1],
+                    times[mid],
+                    ests[mid],
+                    meass[mid],
+                    meass[0],
+                    meass[meass.len() - 1],
+                );
+            }
+        }
+
+        // Report depth and interaction cap shares under CutoffPolicy::Roulette
+        // across 4,096 rays to confirm they do not form a new floor.
+        let sample_rays: Vec<Ray> = fixture.rays.iter().copied().cycle().take(4_096).collect();
+        let cap_cfg = TraceConfig {
+            mode: TraceMode::RussianRoulette,
+            seed: 99_001,
+            ..limits(CUTOFF)
+        }
+        .with_eyebox(fixture.eye)
+        .with_roulette_sampling(RouletteSampling::EyeboxAware)
+        .with_cutoff_policy(CutoffPolicy::Roulette);
+        let cap_results = Tracer::new(&fixture.scene, &cap_cfg).trace(&sample_rays)?;
+        let mut max_depth_seen = 0u32;
+        let mut max_inter_seen = 0u32;
+        let mut depth_capped_rays = 0usize;
+        let mut inter_capped_rays = 0usize;
+        let mut depth_capped_energy = 0.0f64;
+        let mut total_input = 0.0f64;
+        for r in &cap_results {
+            total_input += r.input;
+            max_depth_seen = max_depth_seen.max(r.max_depth);
+            max_inter_seen = max_inter_seen.max(r.interactions);
+            if r.max_depth >= cap_cfg.max_depth {
+                depth_capped_rays += 1;
+                depth_capped_energy += r.cutoff;
+            }
+            if r.interactions as usize >= cap_cfg.max_interactions {
+                inter_capped_rays += 1;
+            }
+        }
+        println!(
+            "  [{label} caps, 4096 Roulette rays]: max_depth_seen={max_depth_seen}/{} (capped_rays={depth_capped_rays}, share={:.3e}), max_inter_seen={max_inter_seen}/{} (capped_rays={inter_capped_rays})",
+            cap_cfg.max_depth,
+            depth_capped_energy / total_input,
+            cap_cfg.max_interactions,
+        );
+    }
+    Ok(())
 }
