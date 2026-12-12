@@ -71,12 +71,12 @@ pub mod table;
 pub mod thermal;
 
 pub use adapter::{BoxedDispersion, ConstantIndex, NavetteMaterial};
-pub use agf::{AgfCatalog, AgfError, AgfGlass, parse_agf};
+pub use agf::{AgfCatalog, AgfError, AgfGlass, load_agf, parse_agf, parse_agf_named};
 pub use air::{Air, AirMaterial, air_index};
 pub use dispersion::{Cauchy, Conrady, DrudeLorentz, Herzberger, Oscillator, RefindexFormula, SellmeierN};
 pub use model_glass::ModelGlass;
 pub use presets::presets;
-pub use refindex::{Directory, RefindexSource, load_refindex, load_refindex_dir, parse_refindex};
+pub use refindex::{Directory, RefindexSource, load_refindex, load_refindex_dir, load_refindex_dir_in, parse_refindex};
 pub use table::{Absorbing, Interpolation, OutOfRange, SampleTable, Table, TableError};
 pub use thermal::{SchottThermal, Thermal, ThermalModel};
 

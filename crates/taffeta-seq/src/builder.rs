@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+use taffeta_core::coating::Coating;
 use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
 use taffeta_core::phase::LinearGrating;
 use taffeta_core::snell::Side;
@@ -102,6 +103,16 @@ impl Grating {
     }
 }
 
+/// A shared surface coating. Equality compares the identity of the model.
+#[derive(Debug, Clone)]
+pub struct RowCoating(pub Arc<dyn Coating>);
+
+impl PartialEq for RowCoating {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// One surface of a prescription table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -139,6 +150,8 @@ pub struct Row {
     /// [`taffeta_core::interaction::Diffractive`], transmitting into the
     /// grating's order, or reflecting into it when the row is also a mirror.
     pub grating: Option<Grating>,
+    /// A coating applied at the built surface.
+    pub coating: Option<RowCoating>,
     /// Tilt about x, y and z in degrees, applied as a coordinate break at the
     /// vertex.
     pub tilt_deg: Vec3,
@@ -162,6 +175,7 @@ impl Row {
             mirror: false,
             pass_through: false,
             grating: None,
+            coating: None,
             tilt_deg: Vec3::zeros(),
             decenter_mm: Vec3::zeros(),
         }
@@ -189,6 +203,13 @@ impl Row {
     #[must_use]
     pub fn index(mut self, index: f64) -> Self {
         self.medium = MediumSpec::Index(index);
+        self
+    }
+
+    /// Sets the coating applied at the built surface.
+    #[must_use]
+    pub fn coating(mut self, coating: Arc<dyn Coating>) -> Self {
+        self.coating = Some(RowCoating(coating));
         self
     }
 
@@ -441,6 +462,9 @@ impl SystemBuilder {
                     Arc::new(interaction::Refractive::default())
                 };
             let mut surface = Surface::new(geometry, interaction);
+            if let Some(coating) = &row.coating {
+                surface = surface.with_coating(Arc::clone(&coating.0));
+            }
             if let Some(sd) = row.semi_diameter_mm {
                 surface = surface.with_aperture(Aperture::circular(sd));
             }

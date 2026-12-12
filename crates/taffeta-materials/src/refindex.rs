@@ -70,6 +70,13 @@ pub struct RefindexSource {
     pub material: Arc<dyn Material>,
 }
 
+impl RefindexSource {
+    /// Registers this loaded material under its source name in a catalogue.
+    pub fn register(self, library: &mut MaterialLibrary, catalogue: &str) {
+        library.insert_as_in(catalogue, &self.name, self.material);
+    }
+}
+
 /// What a directory load produced.
 #[derive(Debug, Default)]
 pub struct Directory {
@@ -209,6 +216,14 @@ pub fn load_refindex(path: &Path) -> Result<RefindexSource> {
 /// # Errors
 /// [`Error::Io`] if `root` cannot be read.
 pub fn load_refindex_dir(root: &Path) -> Result<Directory> {
+    load_refindex_dir_in(root, "refindex")
+}
+
+/// Loads a refractiveindex.info directory under a caller-supplied catalogue name.
+///
+/// # Errors
+/// Returns the directory traversal errors described by [`load_refindex_dir`].
+pub fn load_refindex_dir_in(root: &Path, catalogue: &str) -> Result<Directory> {
     let mut files = Vec::new();
     collect_files(root, &mut files)?;
     files.sort();
@@ -223,7 +238,7 @@ pub fn load_refindex_dir(root: &Path) -> Result<Directory> {
             }
         };
         match parse_refindex(&name, &text) {
-            Ok(source) => directory.library.insert_as(&name, source.material),
+            Ok(source) => source.register(&mut directory.library, catalogue),
             Err(error) => directory.skipped.push((path.clone(), error)),
         }
     }

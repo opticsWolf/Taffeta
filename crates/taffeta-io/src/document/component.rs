@@ -328,6 +328,9 @@ pub struct ComponentDocument {
     pub kind: ComponentKind,
     /// Part name.
     pub name: String,
+    /// Catalogue search order for bare glass and coating references.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalogue_order: Option<Vec<String>>,
     /// Free-text description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

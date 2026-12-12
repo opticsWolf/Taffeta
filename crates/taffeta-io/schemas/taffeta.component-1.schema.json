@@ -7,6 +7,11 @@
   "additionalProperties": false,
   "required": ["format", "name", "medium", "surfaces"],
   "properties": {
+    "catalogue_order": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Catalogue search order for bare glass and coating references."
+    },
     "format": { "const": "taffeta.component/1" },
     "kind": {
       "enum": ["stack"],

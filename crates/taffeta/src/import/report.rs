@@ -32,6 +32,10 @@ pub enum ImportWarningKind {
     /// catalogue does not hold it, or as a constant index when only one hint is
     /// given.
     GlassModelled,
+    /// Multiple loaded glasses matched at the winning spelling rank.
+    GlassAmbiguous,
+    /// No GCAT catalogue had the glass; a different catalogue supplied it.
+    GlassOutsideCatalogues,
     /// The aperture the file declares differs from what the sequential model
     /// can carry, or was overridden by the file's own entrance pupil diameter.
     Aperture,
@@ -54,6 +58,8 @@ impl fmt::Display for ImportWarningKind {
             Self::UnappliedOperand => "operand not applied",
             Self::IgnoredData => "data ignored",
             Self::GlassModelled => "glass modelled",
+            Self::GlassAmbiguous => "ambiguous glass",
+            Self::GlassOutsideCatalogues => "glass found outside GCAT",
             Self::Aperture => "aperture adjusted",
             Self::CoordinateBreak => "coordinate break approximated",
             Self::FieldCoordinate => "field coordinate interpreted",

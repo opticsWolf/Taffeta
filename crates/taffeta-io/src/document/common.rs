@@ -108,13 +108,26 @@ pub struct InlineMedium {
 
 /// A bulk medium: a catalog name with an optional fallback, or an inline one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum MediumRef {
     /// A catalog name, resolved by the loader, with a fallback if it is absent.
     Ref {
         /// Catalog name, for example `N-BK7`.
         r#ref: String,
         /// Used when the catalog has no entry for `ref`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fallback: Option<RefractiveFallback>,
+        /// Material-level tolerances.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tolerances: Option<BulkTolerances>,
+    },
+    /// A reference restricted to a single catalogue.
+    ScopedRef {
+        /// Glass name.
+        r#ref: String,
+        /// The only catalogue to search.
+        catalogue: String,
+        /// Used on a miss in this catalogue.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fallback: Option<RefractiveFallback>,
         /// Material-level tolerances.
@@ -137,6 +150,7 @@ impl MediumRef {
     pub fn name(&self) -> &str {
         match self {
             Self::Ref { r#ref, .. } => r#ref,
+            Self::ScopedRef { r#ref, .. } => r#ref,
             Self::Inline { inline, .. } => &inline.name,
         }
     }
@@ -189,7 +203,7 @@ pub struct CoatingLayer {
 /// A coating: a catalog name with an optional explicit fallback, or an
 /// explicit stack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum CoatingRef {
     /// A catalog name, with a stack to use if the catalog does not have it.
     Ref {
@@ -198,6 +212,20 @@ pub enum CoatingRef {
         /// Used when the catalog has no entry for `ref`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fallback: Option<CoatingFallback>,
+    },
+    /// A named stack with a catalogue restriction or permission to omit it.
+    ExtendedRef {
+        /// Coating name.
+        r#ref: String,
+        /// Restricts the search to this catalogue when present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        catalogue: Option<String>,
+        /// Used when the named stack cannot be found.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fallback: Option<CoatingFallback>,
+        /// Whether a miss without fallback can be traced as a bare surface.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optional: Option<bool>,
     },
     /// An explicit stack.
     Stack {
@@ -220,6 +248,7 @@ impl CoatingRef {
     pub fn name(&self) -> Option<&str> {
         match self {
             Self::Ref { r#ref, .. } => Some(r#ref),
+            Self::ExtendedRef { r#ref, .. } => Some(r#ref),
             Self::Stack { .. } => None,
         }
     }
@@ -348,7 +377,7 @@ mod tests {
             MediumRef::Ref { tolerances, .. } => {
                 assert!(tolerances.is_some());
             }
-            MediumRef::Inline { .. } => panic!("expected a catalog reference"),
+            _ => panic!("expected a bare catalog reference"),
         }
         let again = serde_json::to_string(&medium).expect("serializes");
         let reparsed: MediumRef = serde_json::from_str(&again).expect("reparses");

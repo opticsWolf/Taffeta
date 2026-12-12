@@ -9,7 +9,7 @@
       "id": "front",
       "geometry": { "type": "conic", "radius_mm": 30.0, "conic": 0.0 },
       "interaction": { "type": "refractive" },
-      "coating": { "ref": "ar_bbar" },
+      "coating": { "ref": "ar_bbar", "optional": true },
       "aperture": {
         "outer": {
           "type": "intersection",

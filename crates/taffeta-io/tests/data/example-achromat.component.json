@@ -14,7 +14,7 @@
       "id": "front",
       "geometry": { "type": "conic", "radius_mm": 61.0, "conic": 0.0 },
       "interaction": { "type": "refractive" },
-      "coating": { "ref": "ar_bbar" },
+      "coating": { "ref": "ar_bbar", "optional": true },
       "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
       "to_next_mm": 6.5,
       "medium_after": { "ref": "N-BK7" },
@@ -47,7 +47,7 @@
       "id": "back",
       "geometry": { "type": "conic", "radius_mm": -120.0, "conic": 0.0 },
       "interaction": { "type": "refractive" },
-      "coating": { "ref": "ar_bbar" },
+      "coating": { "ref": "ar_bbar", "optional": true },
       "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
       "tolerances": {
         "standard": "ISO 10110",

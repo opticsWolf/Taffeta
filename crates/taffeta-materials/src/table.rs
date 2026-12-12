@@ -30,7 +30,7 @@ use navette::materials::Dispersion;
 use navette::materials::table::table_nk;
 use ndarray::{Array1, ArrayView1};
 use taffeta_core::fresnel::Index;
-use taffeta_core::material::Material;
+use taffeta_core::material::{Material, MaterialLibrary};
 
 use crate::adapter::NavetteMaterial;
 
@@ -333,6 +333,11 @@ impl Table {
     pub fn named(self, name: impl Into<String>) -> NavetteMaterial<Self> {
         let (lo, hi) = self.range_nm();
         NavetteMaterial::new(name, self).with_validity(lo, hi)
+    }
+
+    /// Registers the tabulated material under a name in the given catalogue.
+    pub fn register(self, library: &mut MaterialLibrary, catalogue: &str, name: &str) {
+        library.insert_in(catalogue, Arc::new(self.named(name)));
     }
 }
 

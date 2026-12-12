@@ -75,6 +75,7 @@
               "minLength": 1,
               "description": "Catalog name, for example N-BK7 or AIR."
             },
+            "catalogue": { "type": "string", "minLength": 1, "description": "Restricts lookup to this catalogue." },
             "fallback": {
               "type": "object",
               "additionalProperties": false,
@@ -117,6 +118,8 @@
           "required": ["ref"],
           "properties": {
             "ref": { "type": "string", "minLength": 1, "description": "Catalog name, for example ar_bbar." },
+            "catalogue": { "type": "string", "minLength": 1, "description": "Restricts lookup to this catalogue." },
+            "optional": { "type": "boolean", "default": false, "description": "Allows tracing the bare surface if the named coating and fallback are both unavailable." },
             "fallback": {
               "type": "object",
               "additionalProperties": false,

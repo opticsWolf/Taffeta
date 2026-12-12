@@ -11,6 +11,11 @@
     "instances"
   ],
   "properties": {
+    "catalogue_order": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Catalogue search order for bare glass and coating references."
+    },
     "format": {
       "const": "taffeta.assembly/1"
     },

@@ -10,7 +10,7 @@
       "id": "front",
       "geometry": { "type": "conic", "radius_mm": -44.0, "conic": 0.0 },
       "interaction": { "type": "refractive" },
-      "coating": { "ref": "ar_bbar" },
+      "coating": { "ref": "ar_bbar", "optional": true },
       "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
       "to_next_mm": 3.0,
       "medium_after": { "ref": "N-SF5" }
@@ -19,7 +19,7 @@
       "id": "rear",
       "geometry": { "type": "conic", "radius_mm": -120.0, "conic": 0.0 },
       "interaction": { "type": "refractive" },
-      "coating": { "ref": "ar_bbar" },
+      "coating": { "ref": "ar_bbar", "optional": true },
       "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
       "tolerances": {
         "standard": "ISO 10110",

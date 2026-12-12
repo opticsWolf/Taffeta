@@ -10,7 +10,7 @@
       "id": "mirror",
       "geometry": { "type": "conic", "radius_mm": -400.0, "conic": -1.0 },
       "interaction": { "type": "reflective" },
-      "coating": { "ref": "protected_silver" },
+      "coating": { "ref": "protected_silver", "optional": true },
       "aperture": {
         "outer": { "type": "circle", "radius_mm": 75.0 },
         "obscurations": [{ "type": "circle", "radius_mm": 20.0 }]

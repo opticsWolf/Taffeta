@@ -82,6 +82,13 @@ pub fn resolve(
     if let Some(material) = catalogue.get(&glass.name) {
         return Ok(ResolvedGlass { material, source: GlassSource::Catalogue });
     }
+    model(glass, catalogue)
+}
+
+pub(super) fn model(
+    glass: &FormatGlass,
+    catalogue: &MaterialLibrary,
+) -> core::result::Result<ResolvedGlass, UnknownGlass> {
     // A file that knows nothing about the glass writes zeros on the record, so a
     // hint only counts when it could be an index or an Abbe number.
     let nd = glass.index_hint().filter(|nd| nd.is_finite() && *nd > 1.0);

@@ -135,6 +135,34 @@ fn an_assembly_serializes_into_keys_its_schema_declares() {
 }
 
 #[test]
+fn catalogue_fields_round_trip_and_are_declared_in_the_schemas() {
+    let mut component: Value = serde_json::from_str(&example("example-l1.component.json")).expect("example");
+    component["catalogue_order"] = serde_json::json!(["SCHOTT", "presets"]);
+    component["surfaces"][0]["medium_after"]["catalogue"] = serde_json::json!("SCHOTT");
+    component["surfaces"][0]["coating"]["catalogue"] = serde_json::json!("vendor");
+    let parsed: ComponentDocument = serde_json::from_value(component.clone()).expect("scoped component");
+    let output = serde_json::to_value(parsed).expect("component serializes");
+    for key in ["medium_after", "coating"] {
+        assert_eq!(output["surfaces"][0][key], component["surfaces"][0][key]);
+    }
+    assert_eq!(output["catalogue_order"], component["catalogue_order"]);
+    assert_declared(&output, &schema_file("taffeta.component-1.schema.json"), "component");
+
+    let common = schema_file("taffeta.common-1.schema.json");
+    for key in ["medium_ref", "coating_ref"] {
+        assert_eq!(common["$defs"][key]["oneOf"][0]["properties"]["catalogue"]["type"], "string");
+    }
+    assert_eq!(common["$defs"]["coating_ref"]["oneOf"][0]["properties"]["optional"]["type"], "boolean");
+
+    let mut assembly: Value = serde_json::from_str(&example("example-doublet.assembly.json")).expect("example");
+    assembly["catalogue_order"] = serde_json::json!(["presets"]);
+    let parsed: AssemblyDocument = serde_json::from_value(assembly.clone()).expect("scoped assembly");
+    let output = serde_json::to_value(parsed).expect("assembly serializes");
+    assert_eq!(output["catalogue_order"], assembly["catalogue_order"]);
+    assert_declared(&output, &schema_file("taffeta.assembly-1.schema.json"), "assembly");
+}
+
+#[test]
 fn every_schema_referenced_by_id_is_present() {
     // The documents reference each other by $id, so a missing file is only
     // noticed at validation time. Catch it here instead.
@@ -170,14 +198,17 @@ const UNEXERCISED: &[(&str, &str)] = &[
     // sets, and optional scalars a drawing would carry. Each one is a field the DTO
     // does have; the list records that the examples do not reach it.
     ("aperture", "decenter_mm"),
+    ("assembly", "catalogue_order"),
     ("assembly", "fabrication"),
     ("bulk_tolerances", "inhomogeneity_class"),
     ("bulk_tolerances", "striae_class"),
     ("centering", "decenter_mm"),
     ("coating_layer", "material"),
     ("coating_layer", "thickness_nm"),
+    ("coating_ref", "catalogue"),
     ("coating_ref", "fallback"),
     ("coating_ref", "layers"),
+    ("component", "catalogue_order"),
     ("component_ref", "inline"),
     ("component_ref", "ref"),
     ("conventions", "angle_units"),
@@ -208,6 +239,7 @@ const UNEXERCISED: &[(&str, &str)] = &[
     ("interaction", "period_mm"),
     ("interaction", "side"),
     ("interface", "replace_with"),
+    ("medium_ref", "catalogue"),
     ("medium_ref", "fallback"),
     ("medium_ref", "inline"),
     ("medium_ref", "name"),

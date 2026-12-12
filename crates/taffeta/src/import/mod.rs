@@ -27,8 +27,9 @@
 //!   orders either side of it are not emitted, which is reported: a file gives
 //!   no efficiency model, so the grating is ideal and sends all its power into
 //!   the one order.
-//! - **Glasses.** A name the catalogue holds — ignoring case, and through its
-//!   aliases — is used as it is. A name it does not hold is modelled from the
+//! - **Glasses.** Names resolve by exact spelling first, then ASCII case folded, in
+//!   GCAT order, including aliases. A match outside GCAT or an ambiguous match
+//!   adds a finding. A name no loaded catalogue holds is modelled from the
 //!   file's `n_d`/`V_d` hints (or as a constant index when only `n_d` is given)
 //!   and reported as [`ImportWarningKind::GlassModelled`]; with neither hint the
 //!   import fails with [`Error::UnknownGlass`], because turning the glass into
@@ -97,6 +98,7 @@
 //!
 //! [`Aperture`]: taffeta_core::Aperture
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -117,6 +119,36 @@ pub use glass::{GlassSource, ResolvedGlass, UnknownGlass};
 pub use report::{ImportReport, ImportWarning, ImportWarningKind};
 
 use crate::error::{Error, Result};
+
+#[cfg(test)]
+mod catalogue_tests {
+    use super::*;
+    use taffeta_core::material::Constant;
+
+    #[test]
+    fn gcat_selects_the_glass_and_reports_matches_outside_its_scope() {
+        let mut catalogue = MaterialLibrary::new();
+        catalogue.insert_in("FIRST", Arc::new(Constant::real("BAF2", 1.6)));
+        catalogue.insert_in("SECOND", Arc::new(Constant::real("BAF2", 1.4)));
+        let design = |order| format!(
+            "MODE SEQ\nGCAT {order}\nWAVL 0.55\nENPD 10\nSURF 0\n DISZ INFINITY\nSURF 1\n DISZ 10\n GLAS BAF2\nSURF 2\n DISZ 0\n"
+        );
+        for (order, index, warning) in [
+            ("FIRST SECOND", 1.6, Some(ImportWarningKind::GlassAmbiguous)),
+            ("SECOND FIRST", 1.4, Some(ImportWarningKind::GlassAmbiguous)),
+            ("FIRST", 1.6, None),
+            ("OTHER", 1.4, Some(ImportWarningKind::GlassOutsideCatalogues)),
+        ] {
+            let import = from_zmx(&design(order), &catalogue).unwrap_or_else(|error| panic!("{error}"));
+            let system = import.system.resolve().unwrap_or_else(|error| panic!("{error}"));
+            assert!((system.surfaces()[0].medium_after.n(550.0) - index).abs() < 1e-12);
+            let lookup = import.report.about(1).into_iter().find(|finding| {
+                matches!(finding.kind, ImportWarningKind::GlassAmbiguous | ImportWarningKind::GlassOutsideCatalogues)
+            });
+            assert_eq!(lookup.map(|finding| finding.kind), warning);
+        }
+    }
+}
 
 /// The pupil data a file declares.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -222,7 +254,13 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
     for warning in &model.warnings {
         report.carry(warning);
     }
-    let mut catalogue = catalogue.clone();
+    let mut glasses = ImportGlasses {
+        base: catalogue,
+        working: catalogue.clone(),
+        order: model.glass_catalogs.iter().map(String::as_str).collect(),
+        bound: 0,
+        modelled: BTreeMap::new(),
+    };
 
     let Some((object_surface, rows)) = model.surfaces.split_first() else {
         return Err(Error::InvalidParameter(format!(
@@ -237,7 +275,7 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
         )));
     };
 
-    let object = object_medium(object_surface, &mut catalogue, &mut report)?;
+    let object = object_medium(object_surface, &mut glasses, &mut report)?;
     let conjugate = conjugate_of(object_surface)?;
     let mut builder = SystemBuilder::new().with_object(object).with_conjugate(conjugate);
 
@@ -277,7 +315,7 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
             continue;
         }
         let break_before = pending.take(&mut report);
-        let (row, aperture) = row_for(surface, number, &mut catalogue, &mut report, break_before)?;
+        let (row, aperture) = row_for(surface, number, &mut glasses, &mut report, break_before)?;
         if surface.is_stop {
             if stop_index.is_some() {
                 report.surface(
@@ -299,7 +337,7 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
         builder = builder.with_stop(stop);
     }
 
-    let mut system = builder.build(&catalogue)?;
+    let mut system = builder.build(&glasses.working)?;
     let image_plane = is_image_plane(&system.surfaces, last_surface);
     if image_plane && let Some(last) = system.surfaces.last_mut() {
         last.role = SurfaceRole::Image;
@@ -347,7 +385,7 @@ fn surface_number(surface: &FormatSurface, fallback: usize) -> usize {
 /// The object's medium: its glass when it names one, vacuum otherwise.
 fn object_medium(
     surface: &FormatSurface,
-    catalogue: &mut MaterialLibrary,
+    glasses: &mut ImportGlasses<'_>,
     report: &mut ImportReport,
 ) -> Result<Arc<dyn Material>> {
     let Some(glass) = &surface.glass else {
@@ -360,7 +398,7 @@ fn object_medium(
         );
         return Ok(Arc::new(Vacuum));
     }
-    let resolved = resolve_into_catalogue(glass, catalogue).map_err(|unknown| Error::UnknownGlass {
+    let resolved = glasses.resolve(glass, 0, report).map_err(|unknown| Error::UnknownGlass {
         surface: 0,
         name: unknown.name,
         suggestion: unknown.suggestion,
@@ -377,19 +415,64 @@ fn object_medium(
     Ok(resolved.material)
 }
 
-/// Resolves a glass and, when the catalogue does not hold it, registers the
-/// modelled material in the copy under the name the file writes.
-fn resolve_into_catalogue(
-    glass: &FormatGlass,
-    catalogue: &mut MaterialLibrary,
-) -> core::result::Result<ResolvedGlass, UnknownGlass> {
-    let resolved = glass::resolve(glass, catalogue)?;
-    if resolved.source != GlassSource::Catalogue {
-        // The row model names a glass and resolves it at build time, so a
-        // modelled material has to be reachable under the file's own name.
-        catalogue.insert_as(&glass.name, Arc::clone(&resolved.material));
+/// Resolves source names against the original library and binds row names
+/// in a private copy for the legacy sequential builder.
+struct ImportGlasses<'a> {
+    base: &'a MaterialLibrary,
+    working: MaterialLibrary,
+    order: Vec<&'a str>,
+    bound: usize,
+    modelled: BTreeMap<String, Arc<dyn Material>>,
+}
+
+impl ImportGlasses<'_> {
+    fn resolve(
+        &mut self,
+        glass: &FormatGlass,
+        surface: usize,
+        report: &mut ImportReport,
+    ) -> core::result::Result<ResolvedGlass, UnknownGlass> {
+        let name = &glass.name;
+        let scoped = self.base.resolve(name, &self.order);
+        let outside = scoped.is_none() && !self.order.is_empty();
+        let resolution = if outside { self.base.resolve(name, &[]) } else { scoped };
+        let Some(resolution) = resolution else {
+            let key = name.to_ascii_lowercase();
+            if let Some(material) = self.modelled.get(&key) {
+                return Ok(ResolvedGlass { material: Arc::clone(material), source: GlassSource::Catalogue });
+            }
+            let resolved = glass::model(glass, self.base)?;
+            self.modelled.insert(key, Arc::clone(&resolved.material));
+            self.working.insert_as_in("document", name, Arc::clone(&resolved.material));
+            return Ok(resolved);
+        };
+        let winner = resolution.winner;
+        if outside {
+            report.surface(surface, ImportWarningKind::GlassOutsideCatalogues, format!(
+                "`{name}` was absent from GCAT ({}); using `{}` in `{}`",
+                self.order.join(", "), winner.name, winner.catalogue,
+            ));
+        }
+        if let Some(detail) = resolution.ambiguity() {
+            report.surface(surface, ImportWarningKind::GlassAmbiguous, detail);
+        }
+        Ok(ResolvedGlass { material: Arc::clone(&winner.value), source: GlassSource::Catalogue })
     }
-    Ok(resolved)
+
+    fn bind(&mut self, name: &str, resolved: ResolvedGlass) -> String {
+        if self.working.get(name).is_some_and(|legacy| Arc::ptr_eq(&legacy, &resolved.material))
+        {
+            return name.to_owned();
+        }
+        loop {
+            self.bound += 1;
+            let key = format!("<ZMX glass {}: {name}>", self.bound);
+            if self.working.get(&key).is_none() {
+                self.working.insert_as_in("document", &key, resolved.material);
+                return key;
+            }
+        }
+    }
 }
 
 /// The conjugate the object surface's thickness declares.
@@ -555,7 +638,7 @@ impl PendingBreak {
 fn row_for(
     surface: &FormatSurface,
     number: usize,
-    catalogue: &mut MaterialLibrary,
+    glasses: &mut ImportGlasses<'_>,
     report: &mut ImportReport,
     break_before: Break,
 ) -> Result<(Row, Option<Aperture>)> {
@@ -610,7 +693,7 @@ fn row_for(
     if surface.is_mirror() {
         row = row.mirror();
     } else if let Some(glass) = &surface.glass {
-        let resolved = resolve_into_catalogue(glass, catalogue).map_err(|unknown| {
+        let resolved = glasses.resolve(glass, number, report).map_err(|unknown| {
             Error::UnknownGlass {
                 surface: number,
                 name: unknown.name,
@@ -638,7 +721,7 @@ fn row_for(
                 ),
             ),
         }
-        row = row.glass(glass.name.clone());
+        row = row.glass(glasses.bind(&glass.name, resolved));
     }
 
     if surface.semi_diameter_mm > 0.0 {

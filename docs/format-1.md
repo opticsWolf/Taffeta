@@ -194,33 +194,69 @@ checks above and resolves the placements. The two are kept in step by the shared
 resolve; a reverse alignment test in `tests/schema_alignment.rs` also requires every property a
 schema declares to be exercised by an example or listed as deliberately unexercised.
 
+## Additive Format 1 fields
+
+Optional fields can extend Format 1 without a format bump. Existing files read
+unchanged. A strict older reader rejects a new field with an `unknown field`
+error or a reference-form error. The schema rejects unknown fields inside
+references as well as at the document root.
+
+One exception concerns older builds. Taffeta builds before catalogue scoping
+(commit `3511905` and earlier) read references without schema validation. They
+ignore an unknown key inside a medium reference. Such a build reads
+`{"ref": "BAF2", "catalogue": "SCHOTT"}` as a bare `BAF2` and resolves it
+across every loaded catalogue, without a warning. A root-level
+`catalogue_order` is still rejected with `unknown field`. Validate against the
+schema when an older build has to read a scoped file.
+
 ## The bridge into the engine
 
 `taffeta::document` is the only place these documents become traceable geometry:
 
 - `component_rows(&component, &catalogue)` turns one `stack` component into engine `Row`s, and
-  returns in `ComponentBuild::materials` the media it had to model — build them against
+  returns in `ComponentBuild::materials` the models and aliases it adds. Build the rows against
   `ComponentBuild::catalogue(&catalogue)`, which registers those and leaves the caller's catalogue
   untouched;
 - `assembly_system(&assembly, load, &catalogue)` resolves the placements, then builds one
-  `SequentialSystem` from the whole assembly, in placement order.
+  `SequentialSystem` from the whole assembly, in placement order;
+- `component_rows_with_coatings` and `assembly_system_with_coatings` also
+  take a `taffeta_coatings::CoatingCatalogue`. All four functions support
+  explicit stacks and fallback layers.
 
 The cemented gap becomes the previous part's trailing row thickness and the cement becomes that
 row's medium, so the 5 µm of `bond_thickness_mm` appears in exactly one place in the traced chain.
 An assembly with no image plane leaves the last row at zero thickness and says so.
 
 `Row` carries a radius, a conic, an even asphere, a mirror flag, one grating, one circular
-semi-diameter and one medium. Everything the format can state beyond that arrives as a
-`Finding` rather than as a silent approximation: a dropped coating, a grating vector that is not
-along x, orders other than the design order, a non-circular or decentred aperture (only its extent
-survives). Version 1 also refuses what a sequential chain cannot represent at all — an absorbing
+semi-diameter, one medium and an optional coating. A `Finding` records a
+grating vector away from x, orders other than the design order, and any
+non-circular or decentered aperture carried by its extent. Version 1 also refuses what a sequential chain cannot represent at all — an absorbing
 face, an ideal thin lens, a biconic/freeform base, an instance off the axis, and two instances
 that overlap along it — because a surface that passes light when the file says it stops is worse
 than an error.
 
 ### Media
 
-A medium is resolved the way the `.zmx` importer resolves a glass:
+A bare reference such as `{"ref":"BAF2"}` uses the document's optional
+`catalogue_order`, an array such as `["SCHOTT", "crystals"]`. The bridge
+first looks for exact spelling across that list, then looks again with
+ASCII case folded. Catalogue identifiers also ignore ASCII case. Within
+the winning spelling rank, the first listed catalogue wins. The bridge
+reports the winner and every other match at that rank. An omitted or empty
+order searches all loaded catalogues. The most recent registration wins a
+tie in an unrestricted search or within a single catalogue.
+
+For a component inside an assembly, its own `catalogue_order` takes
+precedence when present. Otherwise it inherits the assembly order. Cement
+references use the assembly order. An explicit reference such as
+`{"ref":"BAF2","catalogue":"SCHOTT"}` searches only that catalogue. If it
+misses, the bridge uses the fallback if supplied or returns an error naming
+the catalogue.
+
+The `.zmx` importer uses the file's `GCAT` list with the same spelling and
+collision rules. On a miss in a nonempty `GCAT` list, it searches the
+other loaded catalogues and reports a finding if one supplies the glass.
+Glass models derived from the file's hints are registered in `document`.
 
 | the document says | the row carries | the finding |
 | --- | --- | --- |
@@ -231,8 +267,8 @@ A medium is resolved the way the `.zmx` importer resolves a glass:
 | a name the catalogue lacks and no fallback | nothing | it is an error, as for a glass |
 
 An inline medium is the document overriding the catalogue, so it is modelled from its own numbers
-even when a catalogue glass carries the same name. The modelled material is registered in a copy of
-the catalogue under a key that carries the declared name *and* the numbers — `N-BK7 (nd=1.6,
+even when a catalogue glass carries the same name. The bridge registers the model in the
+`document` catalogue of its working library under a key that carries the declared name *and* the numbers — `N-BK7 (nd=1.6,
 vd=50)` — so it can neither replace the catalogue's `N-BK7` for every other component nor merge
 with a second melt of one name. `component_rows` returns those materials in
 `ComponentBuild::materials`; build the rows against `ComponentBuild::catalogue(&base)` and their
@@ -249,6 +285,23 @@ difference. Both example cements — the doublet's interface and the achromat's 
 `{"fallback": {"nd": 1.56, "vd": 40}}`, so they load against the shipped `presets()`, which is a
 glass catalogue and holds no cement. Those numbers are approximate NOA61 values, for the fallback
 only, and each file says so in its `fabrication.notes`.
+
+### Coatings
+
+A named `coating_ref` uses the same lookup and ambiguity reporting rules as
+glass, including an optional `catalogue` field. A miss uses the reference's
+`fallback.layers` if supplied. Without a fallback, a miss is a build
+error unless the reference has `"optional": true`. An optional miss
+traces the bare interface and emits `CoatingDropped`. The examples mark
+their illustrative coating names optional so they can be traced with the
+shipped glass presets alone.
+
+The bridge attaches the resolved stack to the surface and evaluates it at
+trace time. A stack entry supplied by a coating catalogue names its layer
+materials in the glass library. Explicit layers and fallback layers
+accept the full `medium_ref` forms. At an assembly interface,
+`replace` attaches the replacement to the first face listed in `between`
+and clears the second face.
 
 ## What is deliberately not here
 

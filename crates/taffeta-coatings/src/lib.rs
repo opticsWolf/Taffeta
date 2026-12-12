@@ -87,6 +87,7 @@
 //!   Neither falls back, so a caller can tell an answer from a stand-in; the
 //!   always-answering doors above keep working as they did.
 
+mod catalogue;
 mod coating;
 mod error;
 mod lut;
@@ -100,6 +101,7 @@ mod oracle;
 #[cfg(test)]
 mod tests;
 
+pub use catalogue::CoatingCatalogue;
 pub use coating::{DEFAULT_CACHE_CAPACITY, NavetteCoating, NavetteSample};
 pub use error::CoatingError;
 pub use lut::{

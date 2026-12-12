@@ -35,6 +35,7 @@
 //! - `IT` is kept (tpt dropped it), and `nd`/`V_d` are read from `NM` instead
 //!   of being defaulted to 1.5/50.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use taffeta_core::material::{Material, MaterialLibrary};
@@ -102,6 +103,8 @@ pub struct AgfGlass {
 /// A catalog: the glasses that loaded and the records that were skipped.
 #[derive(Debug, Default)]
 pub struct AgfCatalog {
+    /// Catalogue name for registering the loaded glasses.
+    pub name: Option<String>,
     /// The glasses that loaded, in file order.
     pub glasses: Vec<AgfGlass>,
     /// The records left out, one error each, naming the record's `NM` line.
@@ -114,7 +117,7 @@ impl AgfCatalog {
     pub fn library(&self) -> MaterialLibrary {
         let mut library = MaterialLibrary::new();
         for glass in &self.glasses {
-            library.insert(Arc::clone(&glass.material));
+            library.insert_as_in(self.name.as_deref().unwrap_or("default"), &glass.name, Arc::clone(&glass.material));
         }
         library
     }
@@ -130,6 +133,32 @@ impl AgfCatalog {
     pub fn is_empty(&self) -> bool {
         self.glasses.is_empty()
     }
+}
+
+/// Reads an AGF file and gives its catalogue the file stem.
+///
+/// # Errors
+/// Returns an I/O or AGF parse error.
+pub fn load_agf(path: &Path) -> crate::Result<AgfCatalog> {
+    let text = std::fs::read_to_string(path).map_err(|error| crate::Error::Io {
+        path: path.to_owned(),
+        message: error.to_string(),
+    })?;
+    let name = path.file_stem().map(|name| name.to_string_lossy()).unwrap_or_default();
+    parse_agf_named(&name, &text).map_err(|error| crate::Error::Invalid {
+        origin: path.display().to_string(),
+        message: error.to_string(),
+    })
+}
+
+/// Parses an AGF catalogue from text with a caller-supplied catalogue name.
+///
+/// # Errors
+/// Returns the parse errors described by [`parse_agf`].
+pub fn parse_agf_named(name: &str, text: &str) -> Result<AgfCatalog, AgfError> {
+    let mut catalog = parse_agf(text)?;
+    catalog.name = Some(name.to_owned());
+    Ok(catalog)
 }
 
 /// One record under construction.
@@ -435,6 +464,22 @@ IT 0.550 0.998 10.0
         assert_eq!(bk7.vd, Some(64.17));
         assert!((bk7.material.n(lines::D) - 1.5168).abs() < 1e-4, "n_d = {}", bk7.material.n(lines::D));
         assert_eq!(catalogue.library().get("n-bk7").map(|material| material.name().to_string()), Some("N-BK7".to_owned()));
+    }
+
+    #[test]
+    fn a_named_agf_catalogue_merges_without_losing_its_spelling() {
+        let schott = parse_agf_named("SCHOTT", N_BK7).unwrap_or_else(|error| panic!("{error}"));
+        let other = parse_agf_named("other", &N_BK7.replace("N-BK7", "N-bk7"))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut library = schott.library();
+        library.extend(other.library());
+        let exact = library.resolve("N-BK7", &["other", "SCHOTT"])
+            .unwrap_or_else(|| panic!("SCHOTT entry missing"));
+        let folded = library.resolve("n-bk7", &["other", "SCHOTT"])
+            .unwrap_or_else(|| panic!("folded lookup missed"));
+        assert_eq!(exact.winner.catalogue, "SCHOTT");
+        assert_eq!(folded.winner.name, "N-bk7");
+        assert_eq!(folded.alternatives.len(), 1);
     }
 
     #[test]

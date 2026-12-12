@@ -1,8 +1,8 @@
 // Adapted from tpt-optics @ 2169dbe, crates/tpt-optics-core/src/material.rs (MIT OR Apache-2.0).
-//! A named registry of materials: `name → material`.
+//! Named materials and catalogue-scoped lookup.
 //!
-//! Lookup ignores case, because Zemax, Schott and a designer's spreadsheet do
-//! not agree on capitalisation, and a miss reports the closest name it has, so
+//! Legacy lookup ignores ASCII case. Scoped lookup prefers exact spelling.
+//! A legacy miss reports the closest name it has, so
 //! `N-BK77` says "did you mean N-BK7?" instead of just failing. An alias (a
 //! second name for one material, such as `BK7` for `N-BK7`) resolves to the
 //! same [`Arc`], so a system that references both spellings shares one model.
@@ -24,10 +24,93 @@ use crate::material::Material;
 /// How many edits away a suggested name may be.
 const SUGGESTION_DISTANCE: usize = 2;
 
+/// A named value and its catalogue, retaining the registered spelling.
+#[derive(Debug, Clone)]
+pub struct CatalogueEntry<T> {
+    /// Catalogue name as supplied on insertion.
+    pub catalogue: String,
+    /// Registered name, which may be an alias.
+    pub name: String,
+    /// Registered value.
+    pub value: T,
+}
+
+/// The winner and any other matches at the winning spelling rank.
+#[derive(Debug)]
+pub struct Resolution<'a, T> {
+    /// The entry selected by the catalogue order.
+    pub winner: &'a CatalogueEntry<T>,
+    /// Other exact matches, or other folded matches if there was no exact match.
+    pub alternatives: Vec<&'a CatalogueEntry<T>>,
+}
+
+impl<T> Resolution<'_, T> {
+    /// A diagnostic describing the winning entry and other matches, if any.
+    #[must_use]
+    pub fn ambiguity(&self) -> Option<String> {
+        if self.alternatives.is_empty() {
+            return None;
+        }
+        let alternatives = self.alternatives.iter()
+            .map(|entry| format!("`{}` in `{}`", entry.name, entry.catalogue))
+            .collect::<Vec<_>>().join(", ");
+        Some(format!("selected `{}` in `{}`; also matched {alternatives}",
+            self.winner.name, self.winner.catalogue))
+    }
+}
+
+/// A registry for values whose names are scoped by catalogue.
+#[derive(Debug, Clone)]
+pub struct NamedCatalogue<T> {
+    entries: BTreeMap<String, Vec<CatalogueEntry<T>>>,
+}
+
+impl<T> Default for NamedCatalogue<T> {
+    fn default() -> Self {
+        Self { entries: BTreeMap::new() }
+    }
+}
+
+impl<T> NamedCatalogue<T> {
+    /// Inserts a value, replacing only the same catalogue and exact name.
+    /// Catalogue identifiers ignore ASCII case.
+    pub fn insert(&mut self, catalogue: &str, name: &str, value: T) {
+        let entries = self.entries.entry(name.to_ascii_lowercase()).or_default();
+        entries.retain(|entry| !(entry.catalogue.eq_ignore_ascii_case(catalogue) && entry.name == name));
+        entries.push(CatalogueEntry { catalogue: catalogue.to_owned(), name: name.to_owned(), value });
+    }
+
+    /// Looks for an exact match across the listed catalogues, then repeats
+    /// with ASCII case folded. An empty list searches all catalogues.
+    ///
+    /// Within the winning spelling rank, catalogue order chooses the winner.
+    /// Ties within one catalogue, or across an unrestricted search, go to the
+    /// most recent registration. All other matches at that rank are reported.
+    #[must_use]
+    pub fn resolve(&self, name: &str, catalogues: &[&str]) -> Option<Resolution<'_, T>> {
+        let entries = self.entries.get(&name.to_ascii_lowercase())?;
+        let mut matches: Vec<_> = entries.iter().rev().filter_map(|entry| {
+            let priority = if catalogues.is_empty() {
+                0
+            } else {
+                catalogues.iter().position(|catalogue| entry.catalogue.eq_ignore_ascii_case(catalogue))?
+            };
+            Some((entry.name != name, priority, entry))
+        }).collect();
+        matches.sort_by_key(|&(folded, priority, _)| (folded, priority));
+        let &(folded, _, winner) = matches.first()?;
+        let alternatives = matches.into_iter().skip(1)
+            .take_while(|&(other_folded, _, _)| other_folded == folded)
+            .map(|(_, _, entry)| entry)
+            .collect();
+        Some(Resolution { winner, alternatives })
+    }
+}
+
 /// A registry of named materials.
 #[derive(Debug, Clone, Default)]
 pub struct MaterialLibrary {
-    entries: BTreeMap<String, Arc<dyn Material>>,
+    catalogue: NamedCatalogue<Arc<dyn Material>>,
 }
 
 impl MaterialLibrary {
@@ -37,25 +120,53 @@ impl MaterialLibrary {
         Self::default()
     }
 
-    /// Insert a material under its own name, replacing a name that exists.
+    /// Inserts a material under its own name in the `default` catalogue.
     pub fn insert(&mut self, material: Arc<dyn Material>) {
-        let key = material.name().to_ascii_lowercase();
-        self.entries.insert(key, material);
+        self.insert_in("default", material);
     }
 
-    /// Insert a material under another name, keeping the material's own name
-    /// for display.
+    /// Inserts an alias in the `default` catalogue.
     pub fn insert_as(&mut self, name: &str, material: Arc<dyn Material>) {
-        self.entries.insert(name.to_ascii_lowercase(), material);
+        self.insert_as_in("default", name, material);
     }
 
-    /// Look up by name, ignoring case.
+    /// Inserts a material under its own name in the given catalogue.
+    pub fn insert_in(&mut self, catalogue: &str, material: Arc<dyn Material>) {
+        let name = material.name().to_owned();
+        self.insert_as_in(catalogue, &name, material);
+    }
+
+    /// Registers a material or alias, replacing only the same catalogue and
+    /// exact name. The material keeps its display name.
+    pub fn insert_as_in(&mut self, catalogue: &str, name: &str, material: Arc<dyn Material>) {
+        self.catalogue.insert(catalogue, name, material);
+    }
+
+    /// Adds another library, preserving its catalogue names, aliases and
+    /// registration order within each case-folded name.
+    pub fn extend(&mut self, other: Self) {
+        for entry in other.catalogue.entries.into_values().flatten() {
+            self.insert_as_in(&entry.catalogue, &entry.name, entry.value);
+        }
+    }
+
+    /// Resolves a material by exact spelling first, then ASCII case folded.
+    /// See [`NamedCatalogue::resolve`] for ordering and collision reporting.
+    #[must_use]
+    pub fn resolve(&self, name: &str, catalogues: &[&str]) -> Option<Resolution<'_, Arc<dyn Material>>> {
+        self.catalogue.resolve(name, catalogues)
+    }
+
+    /// Legacy lookup. The most recently registered spelling of this name
+    /// wins across all catalogues, ignoring ASCII case.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<Arc<dyn Material>> {
-        self.entries.get(&name.to_ascii_lowercase()).map(Arc::clone)
+        self.catalogue.entries.get(&name.to_ascii_lowercase())?
+            .last().map(|entry| Arc::clone(&entry.value))
     }
 
-    /// Look up by name, with a "did you mean" suggestion on a miss.
+    /// Look up with the legacy collision rule of [`Self::get`], with a
+    /// "did you mean" suggestion on a miss.
     ///
     /// # Errors
     /// [`Error::MaterialNotFound`], whose message names the closest entry
@@ -72,7 +183,7 @@ impl MaterialLibrary {
     }
 
     /// The registered name closest to `query`, ignoring case, within two
-    /// edits.
+    /// edits. Colliding names suggest the same entry as [`Self::get`].
     #[must_use]
     pub fn closest_name(&self, query: &str) -> Option<&str> {
         self.closest_name_within(query, SUGGESTION_DISTANCE)
@@ -83,9 +194,9 @@ impl MaterialLibrary {
     #[must_use]
     pub fn closest_name_within(&self, query: &str, max_distance: usize) -> Option<&str> {
         let query = query.to_ascii_lowercase();
-        self.entries
+        self.catalogue.entries
             .iter()
-            .map(|(key, material)| (edit_distance(&query, key), material.name()))
+            .filter_map(|(key, bucket)| bucket.last().map(|entry| (edit_distance(&query, key), entry.value.name())))
             .filter(|(distance, _)| *distance <= max_distance)
             .min_by_key(|(distance, _)| *distance)
             .map(|(_, name)| name)
@@ -95,7 +206,7 @@ impl MaterialLibrary {
     /// duplicates: two spellings of one glass are listed once.
     #[must_use]
     pub fn names(&self) -> Vec<&str> {
-        let mut names: Vec<&str> = self.entries.values().map(|material| material.name()).collect();
+        let mut names: Vec<&str> = self.catalogue.entries.values().flatten().map(|entry| entry.value.name()).collect();
         names.sort_unstable();
         names.dedup();
         names
@@ -104,13 +215,13 @@ impl MaterialLibrary {
     /// The number of names, aliases included.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.catalogue.entries.values().map(Vec::len).sum()
     }
 
     /// True when nothing is registered.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.catalogue.entries.is_empty()
     }
 }
 
@@ -155,6 +266,38 @@ mod tests {
         let bk7 = require(&library, "N-BK7");
         library.insert_as("BK7", bk7);
         library
+    }
+
+    #[test]
+    fn catalogue_resolution_keeps_case_distinct_entries_and_reports_ties() {
+        let mut library = MaterialLibrary::new();
+        library.insert_in("SCHOTT", Arc::new(Constant::real("BAF2", 1.6)));
+        library.insert_in("crystals", Arc::new(Constant::real("BaF2", 1.4)));
+        assert_eq!(library.len(), 2);
+
+        let schott = library.resolve("BAF2", &["schott"]).unwrap_or_else(|| panic!("SCHOTT glass missing"));
+        let crystal = library.resolve("BAF2", &["crystals"]).unwrap_or_else(|| panic!("crystal missing"));
+        assert_eq!(schott.winner.name, "BAF2");
+        assert_eq!(crystal.winner.name, "BaF2");
+        let bare = library.resolve("baf2", &[]).unwrap_or_else(|| panic!("folded lookup missed"));
+        assert!(bare.ambiguity().is_some());
+        assert_eq!(bare.alternatives.len(), 1);
+        let exact = library.resolve("BAF2", &["crystals", "SCHOTT"]).unwrap_or_else(|| panic!("exact lookup missed"));
+        assert_eq!(exact.winner.catalogue, "SCHOTT");
+        assert!(exact.alternatives.is_empty());
+
+        library.insert_in("crystals", Arc::new(Constant::real("BAF2", 1.45)));
+        library.insert_in("SCHOTT", Arc::new(Constant::real("BAF2", 1.7)));
+        assert_eq!(library.len(), 3);
+        let ordered = library.resolve("BAF2", &["crystals", "SCHOTT"]).unwrap_or_else(|| panic!("ordered lookup missed"));
+        assert_eq!(ordered.winner.catalogue, "crystals");
+        assert_eq!(ordered.alternatives[0].catalogue, "SCHOTT");
+        let within_catalogue = library.resolve("baf2", &["crystals"]).unwrap_or_else(|| panic!("crystal lookup missed"));
+        assert_eq!(within_catalogue.alternatives[0].name, "BaF2");
+
+        let legacy = require(&library, "BaF2");
+        assert_eq!(legacy.name(), "BAF2");
+        assert!((legacy.n(550.0) - 1.7).abs() < 1e-12);
     }
 
     #[test]
