@@ -59,6 +59,13 @@
 //! back into the plate, the look-ahead settles the deliveries and the tree stays
 //! 14× the draw's cost (`tests/roulette_deep.rs`, report §11).
 //!
+//! [`RouletteSampling::Guided`] uses the same look-ahead and learns continuation
+//! scores for the remaining choices. It reweights each chosen branch by the
+//! reciprocal of its selection probability, so the transported weight sees the
+//! same energy cutoff as the other roulette modes. The ledger includes
+//! [`TraceResult::roulette_adjustment`], a signed balance for the realized
+//! change in transported weight.
+//!
 //! A settled branch is terminal — a delivery, an absorbing wall, or nothing in
 //! front of it — so what a roulette trace *follows* is bounded by the branch count
 //! of the hits it draws for, never by the deterministic tree's size.
@@ -126,10 +133,11 @@ use taffeta_core::nalgebra::Matrix3;
 use taffeta_core::polarization::{
     BeamFrame, ComplexField, JonesMatrix, JonesVector, Stokes, branch_amplitudes,
 };
-use taffeta_core::{Frame, Outgoing, Ray, Vec3};
+use taffeta_core::{Frame, Outgoing, Ray, SurfaceHit, Vec3};
 
 use crate::error::{Error, Result};
 use crate::eyebox::{Eyebox, MapSpread};
+use crate::guide::{HitKey, Pilot, RouletteGuide, Sample, Sampling};
 use crate::path::{PathRecord, PathStep};
 use crate::rng::Rng;
 use crate::scene::{Scene, SurfaceRole};
@@ -140,9 +148,24 @@ pub enum TraceMode {
     /// Follow every branch: exact, and exponential in the branching depth.
     #[default]
     Deterministic,
-    /// Draw one branch per interaction with probability proportional to its
-    /// weight, and carry the whole non-absorbed energy down it. Unbiased.
+    /// Sample branches and correct for their selection probabilities.
     RussianRoulette,
+}
+
+/// Proposal used by [`TraceMode::RussianRoulette`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RouletteSampling {
+    /// Draw in proportion to branch power.
+    Plain,
+    /// Follow terminal deliveries using the two-step look-ahead when an
+    /// eyebox detector is configured. Draw remaining branches by power.
+    #[default]
+    EyeboxAware,
+    /// Keep the look-ahead and consult a pilot-trained table for the remaining
+    /// choices. A fixed-size bundle uses one pilot ray per 32 input
+    /// rays in addition to its input rays. To budget the pilot within a single
+    /// ray cap, use [`Tracer::trace_to_target`].
+    Guided,
 }
 
 /// Limits and mode of a trace.
@@ -150,6 +173,9 @@ pub enum TraceMode {
 pub struct TraceConfig {
     /// Branching mode.
     pub mode: TraceMode,
+    /// Proposal used in roulette mode. The default preserves the eyebox-aware
+    /// draw when a detector is set, and the plain draw otherwise.
+    pub roulette_sampling: RouletteSampling,
     /// A branch carrying less than this absolute energy is dropped.
     pub energy_cutoff: f64,
     /// Maximum number of interactions along one branch.
@@ -184,10 +210,9 @@ pub struct TraceConfig {
     /// The detector surface an eyebox sits on, for
     /// [`TraceMode::RussianRoulette`].
     ///
-    /// A branch whose next surface is this one hands its energy straight to the
-    /// eyebox, so the tracer follows it exactly rather than drawing for it: a
-    /// terminal delivery has no variance to sample, and following it costs one
-    /// branch, not a tree. `None` leaves the draw purely weight-proportional.
+    /// Eyebox-aware and guided roulette use this detector for the two-step
+    /// look-ahead. For a guided target-error trace, the supplied [`Eyebox`]
+    /// provides the detector and map extent.
     pub eyebox: Option<usize>,
 }
 
@@ -195,6 +220,7 @@ impl Default for TraceConfig {
     fn default() -> Self {
         Self {
             mode: TraceMode::Deterministic,
+            roulette_sampling: RouletteSampling::EyeboxAware,
             energy_cutoff: 1e-12,
             max_depth: 64,
             t_min: 0.0,
@@ -250,6 +276,43 @@ impl TraceConfig {
         self.eyebox = Some(detector);
         self
     }
+
+    /// Selects the roulette proposal.
+    #[must_use]
+    pub fn with_roulette_sampling(mut self, sampling: RouletteSampling) -> Self {
+        self.roulette_sampling = sampling;
+        self
+    }
+
+    fn look_ahead(&self) -> bool {
+        self.eyebox.is_some() && self.roulette_sampling != RouletteSampling::Plain
+    }
+}
+
+/// Stopping rule for [`Tracer::trace_to_target`] and
+/// [`Tracer::trace_to_target_polarized`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StopRule {
+    /// Stop as soon as the uninflated standard-error estimate `s / sqrt(B)` is
+    /// at or below [`TargetError::rms`], after [`TargetError::min_batches`].
+    ///
+    /// This is the Phase H default: median-calibrated with the lowest ray cost,
+    /// though individual runs can exceed the request because a 1σ point
+    /// estimate covers roughly two thirds of realizations and first-crossing
+    /// selection favours low draws of `s`.
+    #[default]
+    Estimate,
+    /// Stop only once an inflated upper bound on the relative RMS error clears
+    /// [`TargetError::rms`]: `1.40 * rms <= target` at
+    /// [`TargetError::min_batches`], and
+    /// `1.50 * (1 + 1 / sqrt(2 * (B - 1))) * rms <= target` for three
+    /// consecutive batches once `batches > min_batches`.
+    ///
+    /// Gives high per-run coverage (at least 80 % of seeds within 1.1× of the
+    /// request on the waveguide benchmarks) at roughly 2.4× the ray count of
+    /// [`Self::Estimate`]. [`TargetedTrace::rms`] still reports the uninflated
+    /// standard error estimate.
+    Conservative,
 }
 
 /// A target relative RMS error on an eyebox map, and the limits of the loop that
@@ -294,6 +357,9 @@ pub struct TargetError {
     pub max_rays: usize,
     /// Hard cap on the loop's wall-clock time; `None` for no time cap.
     pub max_time: Option<Duration>,
+    /// Rule used to decide when [`MapSpread::rms`] has cleared [`Self::rms`].
+    /// Defaults to [`StopRule::Estimate`].
+    pub stop_rule: StopRule,
 }
 
 impl Default for TargetError {
@@ -304,6 +370,7 @@ impl Default for TargetError {
             min_batches: 16,
             max_rays: 100_000,
             max_time: None,
+            stop_rule: StopRule::Estimate,
         }
     }
 }
@@ -341,6 +408,13 @@ impl TargetError {
     #[must_use]
     pub fn with_max_time(mut self, time: Duration) -> Self {
         self.max_time = Some(time);
+        self
+    }
+
+    /// Selects the stopping rule; defaults to [`StopRule::Estimate`].
+    #[must_use]
+    pub fn with_stop_rule(mut self, rule: StopRule) -> Self {
+        self.stop_rule = rule;
         self
     }
 
@@ -413,9 +487,11 @@ pub struct TargetedTrace {
     pub rms: f64,
     /// Bins that RMS was taken over.
     pub bins: usize,
-    /// Rays traced, `batches × TargetError::batch_rays`.
+    /// Total rays traced, including the pilot.
     pub rays: usize,
-    /// Batches traced.
+    /// Rays spent on training the guide, excluded from the error estimate.
+    pub pilot_rays: usize,
+    /// Main batches contributing to the map and its error estimate.
     pub batches: usize,
     /// Whether the target was met, or which cap stopped the loop.
     pub outcome: TargetOutcome,
@@ -472,6 +548,11 @@ pub struct TraceResult {
     pub cutoff: f64,
     /// Energy that left the scene.
     pub escaped: f64,
+    /// Signed correction for guided sampling. At each draw this books the
+    /// drawable power minus the reweighted survivor power. Its expectation
+    /// is zero for energy-conserving interactions. It is included in
+    /// [`Self::accounted`].
+    pub roulette_adjustment: f64,
     /// Every detector hit, in the order the tracer resolved them.
     pub detector_hits: Vec<DetectorHit>,
     /// The paths that led to the first [`TraceConfig::max_paths`] detector
@@ -486,10 +567,11 @@ pub struct TraceResult {
 }
 
 impl TraceResult {
-    /// `delivered + absorbed + edge + cutoff + escaped`.
+    /// The sum of the energy buckets and the roulette adjustment.
     #[must_use]
     pub fn accounted(&self) -> f64 {
         self.delivered + self.absorbed + self.edge + self.cutoff + self.escaped
+            + self.roulette_adjustment
     }
 
     /// Energy unaccounted for, `input − accounted`; zero in exact arithmetic.
@@ -544,6 +626,9 @@ struct LoopScratch {
     children: Vec<ChildState>,
     /// What a roulette hit is worth doing with each of its branches.
     plans: Vec<Worth>,
+    /// First look-ahead hits, in outgoing and pending order respectively.
+    planned_hits: Vec<Option<(usize, SurfaceHit)>>,
+    pending_hits: Vec<Option<(usize, SurfaceHit)>>,
     /// The scalar pending stack.
     pending: Vec<Pending>,
     /// The polarized pending stack.
@@ -677,6 +762,8 @@ struct Pending {
     /// The surface it has just left, if any: the one the next search keeps out
     /// unless it can be met again (see [`Forward`]).
     from: Option<usize>,
+    /// Likelihood and pilot history of this branch.
+    sample: Sample,
 }
 
 /// How far the next surface must be, and which one to leave out.
@@ -732,39 +819,77 @@ pub struct Tracer<'a> {
     scene: &'a Scene,
     /// Limits and mode.
     config: &'a TraceConfig,
+    guide: Option<&'a RouletteGuide>,
 }
 
 impl<'a> Tracer<'a> {
     /// A tracer of `scene` under `config`.
     #[must_use]
     pub fn new(scene: &'a Scene, config: &'a TraceConfig) -> Self {
-        Self { scene, config }
+        Self { scene, config, guide: None }
     }
 
-    /// Traces one ray from an explicit stream seed.
+    /// Supplies a frozen guide for guided roulette. This skips automatic
+    /// training. Reuse a table with the same scene, detector and launch setup.
+    #[must_use]
+    pub fn with_guide(mut self, guide: &'a RouletteGuide) -> Self {
+        self.guide = Some(guide);
+        self
+    }
+
+    fn guided(&self) -> bool {
+        self.config.mode == TraceMode::RussianRoulette
+            && self.config.roulette_sampling == RouletteSampling::Guided
+    }
+
+    fn main_sampling<'guide>(&self, guide: &'guide RouletteGuide) -> Sampling<'guide> {
+        if self.guided() { Sampling::Guided(guide) } else { Sampling::Legacy }
+    }
+
+    /// Traces one ray from an explicit stream seed. A single-ray trace uses
+    /// a supplied guide or the baseline proposal without a training pass.
     ///
     /// # Errors
     /// Propagates surface intersection, interaction and ray construction
     /// errors from `taffeta-core`.
     pub fn trace_one(&self, ray: &Ray, seed: u64) -> Result<TraceResult> {
-        with_scratch(|scratch| self.trace_one_with(scratch, ray, seed))
+        let empty = RouletteGuide::new(0);
+        let sampling = self.main_sampling(self.guide.unwrap_or(&empty));
+        with_scratch(|scratch| self.trace_one_with(scratch, ray, seed, sampling, None))
     }
 
     /// [`Tracer::trace_one`], into buffers that outlive the call.
     ///
     /// The loop is the same either way; sharing the buffers between the rays of
     /// a batch is what keeps it off the heap.
-    fn trace_one_with(&self, scratch: &mut LoopScratch, ray: &Ray, seed: u64) -> Result<TraceResult> {
+    fn trace_one_with(
+        &self,
+        scratch: &mut LoopScratch,
+        ray: &Ray,
+        seed: u64,
+        mut sampling: Sampling<'_>,
+        eyebox: Option<&Eyebox>,
+    ) -> Result<TraceResult> {
         let cfg = self.config;
         let record = cfg.max_paths > 0;
         let mut rng = Rng::new(seed);
-        let LoopScratch { candidates, branches, outgoing, pending, paths, plans, .. } = scratch;
+        let LoopScratch {
+            candidates, branches, outgoing, pending, paths, plans, planned_hits, pending_hits, ..
+        } = scratch;
+        let cache_hits = sampling.weighted() && cfg.look_ahead();
         pending.clear();
+        pending_hits.clear();
+        if cache_hits {
+            pending_hits.push(None);
+        }
         paths.clear();
-        pending.push(Pending { ray: *ray, depth: 0, tir: 0, path: PathLink::NONE, from: None });
+        pending.push(Pending {
+            ray: *ray, depth: 0, tir: 0, path: PathLink::NONE, from: None, sample: Sample::ROOT,
+        });
         let mut out = TraceResult { input: ray.energy, ..TraceResult::default() };
 
         while let Some(item) = pending.pop() {
+            let cached = if cache_hits { pending_hits.pop().flatten() } else { None };
             let energy = item.ray.energy;
             if energy < cfg.energy_cutoff {
                 out.cutoff += energy;
@@ -776,10 +901,13 @@ impl<'a> Tracer<'a> {
                 out.cutoff += energy;
                 continue;
             }
-            let forward = Forward::of(self.scene, cfg, item.from, &item.ray);
-            let Some((id, hit)) =
+            let next = if cached.is_some() {
+                cached
+            } else {
+                let forward = Forward::of(self.scene, cfg, item.from, &item.ray);
                 self.scene.nearest_avoiding(&item.ray, forward.t_min, forward.skip, candidates)?
-            else {
+            };
+            let Some((id, hit)) = next else {
                 out.escaped += energy;
                 continue;
             };
@@ -808,7 +936,7 @@ impl<'a> Tracer<'a> {
                     hit.global.point,
                     direction,
                     hit.local_ray.wavelength_nm,
-                    hit.local_ray.energy * branch.weight,
+                    energy * branch.weight,
                 )?;
                 outgoing.push(Outgoing { ray: child, kind: branch.kind });
             }
@@ -819,9 +947,17 @@ impl<'a> Tracer<'a> {
             // a coating's absorption, an absorbing interaction, a blocked ray.
             let carried: f64 = outgoing.iter().map(|b| b.ray.energy).sum();
             let removed = (energy - carried).max(0.0);
+            if sampling.weighted() {
+                out.roulette_adjustment += (energy - carried).min(0.0);
+            }
             if removed > 0.0 {
                 match scene_surface.role {
                     SurfaceRole::Detector => {
+                        if cfg.eyebox == Some(id)
+                            && eyebox.is_none_or(|eye| eye.contains(&hit.local.point))
+                        {
+                            sampling.deliver(item.sample, removed);
+                        }
                         out.delivered += removed;
                         out.detector_hits.push(DetectorHit {
                             surface: id,
@@ -854,12 +990,19 @@ impl<'a> Tracer<'a> {
             // Without an eyebox every branch is drawn for, exactly as before.
             let (mut split_energy, mut dropped_energy, mut drawable) = (0.0_f64, 0.0_f64, 0.0_f64);
             plans.clear();
+            planned_hits.clear();
             let chosen = match cfg.mode {
                 TraceMode::Deterministic => None,
                 TraceMode::RussianRoulette => {
                     for branch in outgoing.iter() {
-                        let plan = if cfg.eyebox.is_some() {
-                            plan_roulette(self.scene, cfg, &branch.ray, id, candidates)?
+                        let plan = if cfg.look_ahead() {
+                            let cache = if cache_hits {
+                                planned_hits.push(None);
+                                planned_hits.last_mut()
+                            } else {
+                                None
+                            };
+                            plan_roulette(self.scene, cfg, &branch.ray, id, candidates, cache)?
                         } else {
                             Worth::Draw
                         };
@@ -871,9 +1014,22 @@ impl<'a> Tracer<'a> {
                         }
                     }
                     if drawable > 0.0 {
-                        // Probability proportional to weight among the branches
-                        // left, so E[carried along i] = wᵢ.
-                        Some(roulette_pick(outgoing, plans, rng.next_f64(), drawable))
+                        let u = rng.next_f64();
+                        match &sampling {
+                            Sampling::Guided(guide) => guide.pick(
+                                || HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
+                                u,
+                                outgoing.iter().enumerate().zip(plans.iter()).filter_map(
+                                    |((index, branch), plan)| (*plan == Worth::Draw && branch.ray.energy > 0.0)
+                                        .then_some((index, branch.kind, branch.ray.energy)),
+                                ),
+                            ),
+                            Sampling::Training(_) => {
+                                let index = roulette_pick(outgoing, plans, u, drawable);
+                                Some((index, outgoing[index].ray.energy / drawable))
+                            }
+                            Sampling::Legacy => Some((roulette_pick(outgoing, plans, u, drawable), 1.0)),
+                        }
                     } else {
                         None
                     }
@@ -892,7 +1048,7 @@ impl<'a> Tracer<'a> {
                     // it. The cutoff and depth limits that the branch would have
                     // met on the stack are applied here instead.
                     let waste = branch.ray.energy;
-                    if waste < cfg.energy_cutoff || item.depth >= cfg.max_depth || capped {
+                    if branch.ray.energy < cfg.energy_cutoff || item.depth >= cfg.max_depth || capped {
                         out.cutoff += waste;
                     } else if plan == Worth::Edge {
                         out.edge += waste;
@@ -903,14 +1059,27 @@ impl<'a> Tracer<'a> {
                 }
                 // Only the drawn set is reduced to one branch: a split branch is
                 // followed whatever the draw said, and carries its own weight.
-                if plan == Worth::Draw && chosen.is_some_and(|pick| pick != i) {
-                    continue;
-                }
                 let mut child = branch.ray;
-                if plan == Worth::Draw && chosen.is_some() {
-                    // The drawn branch carries what the branches it stands for
-                    // were collectively worth: their weights times the energy.
-                    child.energy = full - split_energy - dropped_energy;
+                let mut sample = item.sample;
+                if plan == Worth::Draw && let Some((pick, probability)) = chosen {
+                    if pick != i {
+                        continue;
+                    }
+                    if sampling.weighted() {
+                        if probability < 1.0 {
+                            let weighted = child.energy / probability;
+                            out.roulette_adjustment += drawable - weighted;
+                            child.energy = weighted;
+                            sample = sampling.choose(
+                                item.sample,
+                                HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
+                                branch.kind,
+                                weighted,
+                            );
+                        }
+                    } else {
+                        child.energy = full - split_energy - dropped_energy;
+                    }
                 }
                 let is_tir = branch.kind == BranchKind::TotalInternalReflection;
                 if is_tir {
@@ -940,7 +1109,11 @@ impl<'a> Tracer<'a> {
                     tir: item.tir + u32::from(is_tir),
                     path,
                     from: Some(id),
+                    sample,
                 });
+                if cache_hits {
+                    pending_hits.push(planned_hits[i]);
+                }
             }
         }
 
@@ -952,24 +1125,78 @@ impl<'a> Tracer<'a> {
     /// # Errors
     /// Fails with the first ray's error; see [`Tracer::trace_one`].
     pub fn trace(&self, rays: &[Ray]) -> Result<Vec<TraceResult>> {
+        let guide = self.bundle_guide(rays, None)?;
+        let guide = self.guide.unwrap_or(&guide);
         rays.par_iter()
             .enumerate()
             .map(|(index, ray)| {
                 #[allow(clippy::cast_possible_truncation)]
                 let index = index as u64;
                 with_scratch(|scratch| {
-                    self.trace_one_with(scratch, ray, Rng::stream_seed(self.config.seed, index))
+                    self.trace_one_with(
+                        scratch, ray, Rng::stream_seed(self.config.seed, index),
+                        self.main_sampling(guide), None,
+                    )
                 })
             })
             .collect()
     }
 
+    fn bundle_guide(&self, rays: &[Ray], state: Option<JonesVector>) -> Result<RouletteGuide> {
+        let count = if self.guided() && self.guide.is_none() && self.config.eyebox.is_some() {
+            rays.len() / 32
+        } else {
+            0
+        };
+        self.train_guide(rays, None, state, count, None).map(|(guide, _)| guide)
+    }
+
+    fn train_guide(
+        &self,
+        rays: &[Ray],
+        eyebox: Option<&Eyebox>,
+        state: Option<JonesVector>,
+        count: usize,
+        time_cap: Option<(Instant, Duration)>,
+    ) -> Result<(RouletteGuide, usize)> {
+        let out_of_time = || time_cap.is_some_and(|(started, limit)| started.elapsed() >= limit);
+        if count == 0 || out_of_time() {
+            return Ok((RouletteGuide::new(0), 0));
+        }
+        let mut pilot = Pilot::new(self.scene.surfaces().len());
+        // Even coverage over the bundle. This domain is independent of the
+        // bundle's main streams and all target batches.
+        let pilot_seed = Rng::stream_seed(self.config.seed, u64::MAX);
+        let step = (rays.len() / count).max(1);
+        with_scratch(|scratch| {
+            let mut traced = 0;
+            for index in 0..count {
+                if out_of_time() {
+                    break;
+                }
+                let source = index % rays.len() * step;
+                let seed = Rng::stream_seed(pilot_seed, index as u64);
+                let sampling = Sampling::Training(&mut pilot);
+                if state.is_some() {
+                    self.trace_polarized_with(scratch, &rays[source], state, None, seed, sampling, eyebox)?;
+                } else {
+                    self.trace_one_with(scratch, &rays[source], seed, sampling, eyebox)?;
+                }
+                pilot.finish_ray();
+                traced += 1;
+            }
+            Ok((pilot.freeze(), traced))
+        })
+    }
+
     /// Traces batches of roulette rays until the eyebox map's **estimated**
     /// relative RMS error is at or below `target.rms`, or a cap is reached.
     ///
-    /// Each batch is traced under a seed of its own — every batch is an
-    /// independent estimate of the same map — and binned into a fresh copy of
-    /// `eyebox`. The mean and the standard error of the mean are updated batch by
+    /// Each batch is traced under a seed of its own and binned into an empty
+    /// accumulator of the supplied eyebox's shape. Guided roulette trains once
+    /// on a separate stream and holds that guide fixed for every measured
+    /// batch. Pilot rays count toward both caps. The mean and the standard
+    /// error of the mean are updated batch by
     /// batch ([`MapSpread`]), and once [`TargetError::min_batches`] batches are in,
     /// the loop stops as soon as that standard error's relative RMS is at or
     /// below the target. There is no reference map here: the loop knows nothing
@@ -978,10 +1205,9 @@ impl<'a> Tracer<'a> {
     ///
     /// Every traced ray is booked to field 0 and wavelength 0 of `eyebox`, as the
     /// report's bench does, so the call is for one field and wavelength at a
-    /// time. The eyebox-aware look-ahead is whatever the configuration says:
-    /// [`TraceConfig::with_eyebox`] to have it, and it is worth 80× against the
-    /// plain draw at equal error on a facet array (`tests/facet_array.rs`, report
-    /// §17.4).
+    /// time. Eyebox-aware roulette takes its look-ahead detector from
+    /// [`TraceConfig::with_eyebox`], while guided roulette takes it from
+    /// `eyebox`.
     ///
     /// The rays of a batch are the first [`TargetError::batch_rays`] of `rays`,
     /// cycled when the bundle is shorter, so every batch has the same launch
@@ -997,14 +1223,7 @@ impl<'a> Tracer<'a> {
         eyebox: &Eyebox,
         target: &TargetError,
     ) -> Result<TargetedTrace> {
-        let batch = batch_of(rays, target)?;
-        self.to_target(eyebox, target, |config, accumulator| {
-            let results = Tracer::new(self.scene, config).trace(&batch)?;
-            for result in &results {
-                accumulator.accumulate(self.scene, result, 0, 0)?;
-            }
-            Ok(())
-        })
+        self.to_target(rays, eyebox, target, None)
     }
 
     /// [`Tracer::trace_to_target`] on the **field**, stopping on the map's
@@ -1026,25 +1245,14 @@ impl<'a> Tracer<'a> {
         state: &JonesVector,
         target: &TargetError,
     ) -> Result<TargetedTrace> {
-        let batch = batch_of(rays, target)?;
-        let state = *state;
-        self.to_target(&eyebox.clone().with_stokes(), target, |config, accumulator| {
-            let results = Tracer::new(self.scene, config).trace_polarized(&batch, &state)?;
-            for result in &results {
-                accumulator.accumulate(self.scene, &result.trace, 0, 0)?;
-            }
-            Ok(())
-        })
+        self.to_target(rays, eyebox, target, Some(*state))
     }
 
     /// The loop both target methods share: one batch, one map, one update.
     ///
-    /// `batch` traces a batch under the seed it is handed and bins it into the
-    /// accumulator it is handed, which is a clean copy of `eyebox`'s definition.
-    fn to_target<F>(&self, eyebox: &Eyebox, target: &TargetError, mut batch: F) -> Result<TargetedTrace>
-    where
-        F: FnMut(&TraceConfig, &mut Eyebox) -> Result<()>,
-    {
+    fn to_target(
+        &self, rays: &[Ray], eyebox: &Eyebox, target: &TargetError, state: Option<JonesVector>,
+    ) -> Result<TargetedTrace> {
         target.validate()?;
         if self.config.mode != TraceMode::RussianRoulette {
             return Err(Error::InvalidParameter(format!(
@@ -1053,9 +1261,34 @@ impl<'a> Tracer<'a> {
             )));
         }
         let started = Instant::now();
+        let batch = batch_of(rays, target)?;
+        let mut config = self.config.clone();
+        if self.guided() {
+            config.eyebox = Some(eyebox.detector);
+        }
+        let pilot_budget = if self.guided() && self.guide.is_none() {
+            // Reserve room for the first measured batch and limit start-up
+            // work on requests whose ray cap is much greater than their need.
+            (target.max_rays / 32)
+                .min(target.batch_rays.saturating_mul(2).max(64))
+                .min(target.max_rays - target.batch_rays)
+        } else {
+            0
+        };
+        let (trained, pilot_rays) = Tracer::new(self.scene, &config).train_guide(
+            &batch, Some(eyebox), state, pilot_budget, target.max_time.map(|limit| (started, limit)),
+        )?;
+        let guide = self.guide.unwrap_or(&trained);
         let mut spread = MapSpread::new(eyebox.bins().len());
-        let mut rays = 0;
+        let mut accumulator = if state.is_some() {
+            eyebox.clone().with_stokes()
+        } else {
+            eyebox.clone()
+        };
+        let mut stokes_power = Vec::new();
+        let mut rays = pilot_rays;
         let mut batches = 0;
+        let mut streak = 0_usize;
         let outcome = loop {
             // The caps are checked before a batch, not during it: a loop over a
             // target always traces at least one batch, so a zero time cap still
@@ -1066,19 +1299,48 @@ impl<'a> Tracer<'a> {
             {
                 break TargetOutcome::TimeCap;
             }
-            if rays + target.batch_rays > target.max_rays {
+            if target.batch_rays > target.max_rays - rays {
                 break TargetOutcome::RayCap;
             }
             #[allow(clippy::cast_possible_truncation)]
             let seed = Rng::stream_seed(self.config.seed, batches as u64);
-            let config = TraceConfig { seed, ..self.config.clone() };
-            let mut accumulator = eyebox.clone();
-            batch(&config, &mut accumulator)?;
-            spread.push(&batch_map(&accumulator))?;
+            config.seed = seed;
+            let tracer = Tracer::new(self.scene, &config).with_guide(guide);
+            accumulator.clear();
+            if let Some(state) = state {
+                for result in tracer.trace_polarized(&batch, &state)? {
+                    accumulator.accumulate(self.scene, &result.trace, 0, 0)?;
+                }
+                stokes_power.clear();
+                stokes_power.extend(accumulator.stokes_bins().into_iter().flatten().map(|s| s.s0));
+                spread.push(&stokes_power)?;
+            } else {
+                for result in tracer.trace(&batch)? {
+                    accumulator.accumulate(self.scene, &result, 0, 0)?;
+                }
+                spread.push(accumulator.bins())?;
+            }
             batches += 1;
             rays += target.batch_rays;
-            if batches >= target.min_batches && spread.rms() <= target.rms {
-                break TargetOutcome::Met;
+            if batches >= target.min_batches {
+                match target.stop_rule {
+                    StopRule::Estimate => {
+                        if spread.rms() <= target.rms {
+                            break TargetOutcome::Met;
+                        }
+                    }
+                    StopRule::Conservative => {
+                        let sequential = batches > target.min_batches;
+                        if stopping_rms(spread.rms(), batches, sequential) <= target.rms {
+                            streak += 1;
+                            if !sequential || streak >= 3 {
+                                break TargetOutcome::Met;
+                            }
+                        } else {
+                            streak = 0;
+                        }
+                    }
+                }
             }
         };
         Ok(TargetedTrace {
@@ -1088,10 +1350,33 @@ impl<'a> Tracer<'a> {
             rms: spread.rms(),
             bins: spread.reported_bins(),
             rays,
+            pilot_rays,
             batches,
             outcome,
             seconds: started.elapsed().as_secs_f64(),
         })
+    }
+}
+
+/// Upper stopping bound on the relative RMS error from `batches` independent
+/// batches.
+///
+/// Stopping on the first crossing of the point estimate `s / sqrt(B)` selects a
+/// downward fluctuation of `s` and only covers ~68 % of realizations even when
+/// `s` is exact. Scaling by a tail quantile factor — and, once the loop peeks
+/// sequentially past `min_batches`, by a one-sigma upper bound on `s`'s own
+/// sampling uncertainty `1 + 1 / sqrt(2 (B - 1))` — makes the stopped map
+/// honour the requested error reliably while keeping [`TargetedTrace::rms`] as
+/// the uninflated standard error estimate.
+fn stopping_rms(rms: f64, batches: usize, sequential: bool) -> f64 {
+    if !rms.is_finite() || batches < 2 {
+        return f64::INFINITY;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    if sequential {
+        rms * 1.50 * (1.0 + 1.0 / (2.0 * (batches - 1) as f64).sqrt())
+    } else {
+        rms * 1.40
     }
 }
 
@@ -1105,14 +1390,6 @@ fn batch_of(rays: &[Ray], target: &TargetError) -> Result<Vec<Ray>> {
         return Err(Error::InvalidParameter("a trace to a target needs at least one ray".into()));
     }
     Ok((0..target.batch_rays).map(|index| rays[index % rays.len()]).collect())
-}
-
-/// The map a batch is averaged from: the energy bins of a scalar accumulator, or
-/// the `S₀` bins of a polarized one.
-fn batch_map(accumulator: &Eyebox) -> Vec<f64> {
-    accumulator
-        .stokes_bins()
-        .map_or_else(|| accumulator.bins().to_vec(), |stokes| stokes.iter().map(|s| s.s0).collect())
 }
 
 /// What a roulette hit is worth doing with one of its branches.
@@ -1161,11 +1438,16 @@ fn plan_roulette(
     ray: &Ray,
     from: usize,
     scratch: &mut Vec<usize>,
+    cache: Option<&mut Option<(usize, SurfaceHit)>>,
 ) -> Result<Worth> {
     // The branch stands on `from`, the surface its parent has just hit, so the
     // look-ahead obeys exactly the rule the trace itself applies to this branch.
     let forward = Forward::of(scene, config, Some(from), ray);
-    let Some((id, hit)) = scene.nearest_avoiding(ray, forward.t_min, forward.skip, scratch)? else {
+    let next = scene.nearest_avoiding(ray, forward.t_min, forward.skip, scratch)?;
+    if let Some(cache) = cache {
+        *cache = next;
+    }
+    let Some((id, hit)) = next else {
         return Ok(Worth::Escape);
     };
     if config.eyebox == Some(id) {
@@ -1331,6 +1613,8 @@ struct PolarizedPending {
     path: PathLink,
     /// The surface it has just left, if any; see [`Forward`].
     from: Option<usize>,
+    /// Likelihood and pilot history of this branch.
+    sample: Sample,
 }
 
 /// The state a trace resolves last: its field, the chain of operators behind it
@@ -1500,10 +1784,13 @@ impl Tracer<'_> {
         field: Option<ComplexField>,
         seed: u64,
     ) -> Result<PolarizedTraceResult> {
-        with_scratch(|scratch| self.trace_polarized_with(scratch, ray, state, field, seed))
+        let empty = RouletteGuide::new(0);
+        let sampling = self.main_sampling(self.guide.unwrap_or(&empty));
+        with_scratch(|scratch| self.trace_polarized_with(scratch, ray, state, field, seed, sampling, None))
     }
 
     /// [`Tracer::trace_polarized_inner`], into buffers that outlive the call.
+    #[allow(clippy::too_many_arguments)]
     fn trace_polarized_with(
         &self,
         scratch: &mut LoopScratch,
@@ -1511,6 +1798,8 @@ impl Tracer<'_> {
         state: Option<JonesVector>,
         field: Option<ComplexField>,
         seed: u64,
+        mut sampling: Sampling<'_>,
+        eyebox: Option<&Eyebox>,
     ) -> Result<PolarizedTraceResult> {
         let cfg = self.config;
         let record = cfg.max_paths > 0;
@@ -1545,6 +1834,7 @@ impl Tracer<'_> {
             tir: 0,
             path: PathLink::NONE,
             from: None,
+            sample: Sample::ROOT,
         });
         let mut out = TraceResult { input: root.energy, ..TraceResult::default() };
         let mut input_basis: Option<(Vec3, Vec3)> = None;
@@ -1620,7 +1910,7 @@ impl Tracer<'_> {
                 incident: &incident,
             };
             let mut carried = 0.0;
-            let (mut split_energy, mut dropped_energy) = (0.0_f64, 0.0_f64);
+            let (mut split_energy, mut dropped_energy, mut drawable) = (0.0_f64, 0.0_f64, 0.0_f64);
             children.clear();
             match cfg.mode {
                 TraceMode::Deterministic => {
@@ -1666,6 +1956,7 @@ impl Tracer<'_> {
                             tir: item.tir + u32::from(is_tir),
                             path,
                             from: Some(id),
+                            sample: Sample::ROOT,
                         });
                     }
                 }
@@ -1680,13 +1971,13 @@ impl Tracer<'_> {
                         let child = handed.of(branch);
                         let power = child.power();
                         carried += power;
-                        let plan = if cfg.eyebox.is_some() {
+                        let plan = if cfg.look_ahead() {
                             let probe = Ray {
                                 origin: hit.global.point,
                                 direction: child.direction,
                                 ..item.ray
                             };
-                            plan_roulette(self.scene, cfg, &probe, id, candidates)?
+                            plan_roulette(self.scene, cfg, &probe, id, candidates, None)?
                         } else {
                             Worth::Draw
                         };
@@ -1694,7 +1985,7 @@ impl Tracer<'_> {
                         match plan {
                             Worth::Split => split_energy += power,
                             Worth::Edge | Worth::Escape => dropped_energy += power,
-                            Worth::Draw => (),
+                            Worth::Draw => drawable += power,
                         }
                         children.push(child);
                     }
@@ -1703,10 +1994,18 @@ impl Tracer<'_> {
 
             // Whatever the branches do not carry was removed at this surface.
             let removed = (energy - carried).max(0.0);
+            if sampling.weighted() {
+                out.roulette_adjustment += (energy - carried).min(0.0);
+            }
             if removed > 0.0 {
-                let stokes = Some(Stokes::from_field(&incident, &basis_in.0, &basis_in.1));
                 match scene_surface.role {
                     SurfaceRole::Detector => {
+                        if cfg.eyebox == Some(id)
+                            && eyebox.is_none_or(|eye| eye.contains(&hit.local.point))
+                        {
+                            sampling.deliver(item.sample, removed);
+                        }
+                        let stokes = Some(Stokes::from_field(&incident, &basis_in.0, &basis_in.1));
                         out.delivered += removed;
                         out.detector_hits.push(DetectorHit {
                             surface: id,
@@ -1733,8 +2032,26 @@ impl Tracer<'_> {
             // One draw per hit, over the children the look-ahead left
             // undetermined; without an eyebox that is all of them, so the draw is
             // the weight-proportional one it always was.
-            let chosen =
-                roulette_pick_child(children, plans, rng.next_f64(), carried - split_energy - dropped_energy);
+            let u = rng.next_f64();
+            let chosen = match &sampling {
+                Sampling::Guided(guide) => guide.pick(
+                    || HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
+                    u,
+                    children.iter().enumerate().zip(plans.iter()).filter_map(|((index, child), plan)| {
+                        let power = child.power();
+                        (*plan == Worth::Draw && power > 0.0).then_some((index, branches[index].kind, power))
+                    }),
+                ),
+                Sampling::Training(_) if drawable > 0.0 => {
+                    roulette_pick_child(children, plans, u, drawable)
+                        .map(|index| (index, children[index].power() / drawable))
+                }
+                Sampling::Training(_) => None,
+                Sampling::Legacy => {
+                    roulette_pick_child(children, plans, u, carried - split_energy - dropped_energy)
+                        .map(|index| (index, 1.0))
+                }
+            };
             // What the drawn set was collectively worth: the branches it stands
             // for carry the non-absorbed energy the followed and booked ones
             // leave. Without a look-ahead it is the whole non-absorbed energy.
@@ -1757,13 +2074,30 @@ impl Tracer<'_> {
                 }
                 let mut child_field = child.field;
                 let mut child_power = power;
+                let mut sample = item.sample;
                 if plan == Worth::Draw {
-                    if chosen != Some(index) {
+                    let Some((pick, probability)) = chosen else { continue };
+                    if pick != index {
                         continue;
                     }
                     // The chosen branch carries what the drawn set was worth:
                     // renormalize its field, which keeps its state.
-                    if child_power > f64::MIN_POSITIVE {
+                    if sampling.weighted() {
+                        if probability < 1.0 {
+                            let scale = (1.0 / probability).sqrt();
+                            for z in child_field.iter_mut() {
+                                *z *= scale;
+                            }
+                            child_power = power / probability;
+                            out.roulette_adjustment += drawable - child_power;
+                            sample = sampling.choose(
+                                item.sample,
+                                HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
+                                branch.kind,
+                                child_power,
+                            );
+                        }
+                    } else if child_power > f64::MIN_POSITIVE {
                         let scale = (drawn_energy / child_power).sqrt();
                         for z in child_field.iter_mut() {
                             *z *= scale;
@@ -1809,6 +2143,7 @@ impl Tracer<'_> {
                     tir: item.tir + u32::from(is_tir),
                     path,
                     from: Some(id),
+                    sample,
                 });
             }
         }
@@ -1835,6 +2170,8 @@ impl Tracer<'_> {
     /// # Errors
     /// Fails with the first ray's error; see [`Tracer::trace_one_polarized`].
     pub fn trace_polarized(&self, rays: &[Ray], input: &JonesVector) -> Result<Vec<PolarizedTraceResult>> {
+        let guide = self.bundle_guide(rays, Some(*input))?;
+        let guide = self.guide.unwrap_or(&guide);
         rays.par_iter()
             .enumerate()
             .map(|(index, ray)| {
@@ -1847,6 +2184,8 @@ impl Tracer<'_> {
                         Some(*input),
                         None,
                         Rng::stream_seed(self.config.seed, index),
+                        self.main_sampling(guide),
+                        None,
                     )
                 })
             })

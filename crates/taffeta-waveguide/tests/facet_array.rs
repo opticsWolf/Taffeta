@@ -47,18 +47,21 @@ use std::time::{Duration, Instant};
 
 use taffeta_core::fresnel::Index;
 use taffeta_core::geometry::Conic;
-use taffeta_core::interaction::Absorbing;
+use taffeta_core::interaction::{Absorbing, BranchKind};
 use taffeta_core::material::Constant;
 use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_waveguide::{
-    CouplingFace, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, MapError, Scene,
-    SceneSurface, TargetError, TargetOutcome, TraceConfig, TraceMode, Tracer, Uniformity,
-    out_coupling_facet, turning_normal,
+    CouplingFace, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, MapError, RouletteGuide,
+    RouletteSampling, Scene, SceneSurface, StopRule, TargetError, TargetOutcome, TraceConfig,
+    TraceMode, Tracer, Uniformity, out_coupling_facet, turning_normal,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
+
+#[path = "support/guided.rs"]
+mod guided;
 
 /// A boxed error, which is what a test reports.
 type Boxed = Box<dyn std::error::Error>;
@@ -1642,6 +1645,314 @@ struct Calibration {
     map: Vec<f64>,
     /// The per-bin estimated standard errors.
     error: Vec<f64>,
+}
+
+#[test]
+#[ignore = "timing measurement; run with --release --ignored --nocapture"]
+fn guided_target_table() -> TestResult {
+    for (label, fixture) in [
+        ("40 facets", fixture(&ArrayDesign::bench())?),
+        ("2-D facets", two_axis_fixture(&two_axis_design())?),
+    ] {
+        let reference = run(&fixture, &limits(REFERENCE), &fixture.rays)?;
+        let row = measure(&fixture, &limits(1e-7), &reference.map, 1, 3)?;
+        println!(
+            "| {label} | deterministic 1e-7 | {} | 0 | {:.2} | — | {:.3} | — |",
+            fixture.rays.len(),
+            row.total() * 1e3,
+            row.error.rms * 100.0
+        );
+        let config = TraceConfig {
+            mode: TraceMode::RussianRoulette,
+            ..limits(CUTOFF)
+        }
+        .with_eyebox(fixture.eye);
+        guided::target_rows(
+            label,
+            &fixture.scene,
+            &fixture.rays,
+            &eyebox(&fixture)?,
+            &config,
+            &reference.map,
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "calibration measurement; run with --release --ignored --nocapture"]
+fn guided_calibration_table() -> TestResult {
+    for (label, fixture) in [
+        ("40 facets", fixture(&ArrayDesign::bench())?),
+        ("2-D facets", two_axis_fixture(&two_axis_design())?),
+    ] {
+        let reference = run(&fixture, &limits(REFERENCE), &fixture.rays)?;
+        let config = TraceConfig {
+            mode: TraceMode::RussianRoulette,
+            ..limits(CUTOFF)
+        }
+        .with_eyebox(fixture.eye);
+        guided::calibration_rows(
+            label,
+            &fixture.scene,
+            &fixture.rays,
+            &eyebox(&fixture)?,
+            &config,
+            &reference.map,
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn trained_roulette_preserves_scalar_and_stokes_maps() -> TestResult {
+    let fixture = fixture(&ArrayDesign::reduced())?;
+    let eye = eyebox(&fixture)?.with_stokes();
+    let state = JonesVector::new(
+        Index::new(0.6, 0.0),
+        Index::new(0.48, 0.64),
+    );
+    let exact = limits(REDUCED_REFERENCE);
+    let reference = run(&fixture, &exact, &fixture.rays)?.map;
+    let (_, reference_stokes) = polarized_run(&fixture, &exact, &state)?;
+    let reference_stokes = stokes_totals(&reference_stokes);
+    let mut guided = TraceConfig {
+        mode: TraceMode::RussianRoulette,
+        ..limits(CUTOFF)
+    }
+    .with_eyebox(fixture.eye)
+    .with_roulette_sampling(RouletteSampling::Guided);
+    let bundle: Vec<_> = fixture.rays.iter().copied().cycle().take(96).collect();
+    let mut scalar = Vec::new();
+    let mut polarized = Vec::new();
+    for seed in 0..SEEDS as u64 {
+        guided.seed = seed;
+        let tracer = Tracer::new(&fixture.scene, &guided);
+        let mut energy_map = eye.clone();
+        let mut stokes_map = eye.clone();
+        for result in tracer.trace(&bundle)? {
+            assert!(result.closes(1e-10), "scalar residual {}", result.imbalance());
+            energy_map.accumulate(&fixture.scene, &result, 0, 0)?;
+        }
+        for result in tracer.trace_polarized(&bundle, &state)? {
+            assert!(result.closes(1e-10), "polarized residual {}", result.trace.imbalance());
+            stokes_map.accumulate(&fixture.scene, &result.trace, 0, 0)?;
+        }
+        let stokes = stokes_map.stokes_bins().ok_or("missing Stokes map")?;
+        for (energy, bin) in stokes_map.bins().iter().zip(stokes) {
+            assert!((energy - bin.s0).abs() <= 1e-10);
+        }
+        scalar.push(energy_map.bins().iter().map(|energy| energy / 32.0).collect());
+        polarized.push(stokes_totals(stokes).map(|value| value / 32.0).to_vec());
+    }
+    let scalar_bias = worst_bias(&scalar, &reference);
+    let stokes_bias = worst_component_bias(&polarized, &reference_stokes);
+    println!("trained on 256 seeds: scalar {scalar_bias:.2} SE, Stokes {stokes_bias:.2} SE");
+    assert!(scalar_bias < 4.0);
+    assert!(stokes_bias < 4.0);
+    Ok(())
+}
+
+fn worst_component_bias(samples: &[Vec<f64>], reference: &[f64]) -> f64 {
+    let mean = mean_map(samples);
+    let variance = variance_map(samples, &mean);
+    mean.iter().zip(reference).zip(variance).map(|((mean, reference), variance)| {
+        let deviation = (mean - reference).abs();
+        if deviation < 1e-12 { 0.0 } else { deviation / (variance / 256.0).sqrt() }
+    }).fold(0.0, f64::max)
+}
+
+#[test]
+fn even_wrong_guides_converge() -> TestResult {
+    let fixture = fixture(&ArrayDesign::reduced())?;
+    let reference = run(&fixture, &limits(REDUCED_REFERENCE), &fixture.rays)?.map;
+    let mut config = TraceConfig {
+        mode: TraceMode::RussianRoulette,
+        ..limits(REDUCED_REFERENCE)
+    }
+    .with_eyebox(fixture.eye)
+    .with_roulette_sampling(RouletteSampling::Guided);
+    let bundle: Vec<_> = fixture.rays.iter().copied().cycle().take(96).collect();
+    for random in [false, true] {
+        let mut table = RouletteGuide::new(fixture.scene.surfaces().len());
+        let mut rng = taffeta_waveguide::rng::Rng::new(14);
+        for surface in 0..fixture.scene.surfaces().len() {
+            for front in [false, true] {
+                for bin in 0..8 {
+                    for kind in [BranchKind::Reflected, BranchKind::Refracted,
+                        BranchKind::Transmitted, BranchKind::TotalInternalReflection] {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let score = if random { (rng.next_f64() * 100.0) as f32 }
+                            else { f32::from(kind == BranchKind::Reflected) };
+                        table.set_score(surface, kind, front, (f64::from(bin) + 0.5) / 8.0, score);
+                    }
+                }
+            }
+        }
+        let mut samples = Vec::new();
+        let mut reweighted = false;
+        for seed in 0..SEEDS as u64 {
+            config.seed = seed;
+            let mut eye = eyebox(&fixture)?;
+            let tracer = Tracer::new(&fixture.scene, &config).with_guide(&table);
+            for result in tracer.trace(&bundle)? {
+                assert!(result.closes(1e-10), "residual {}", result.imbalance());
+                reweighted |= result.roulette_adjustment.abs() > 1e-10;
+                eye.accumulate(&fixture.scene, &result, 0, 0)?;
+            }
+            samples.push(eye.bins().iter().map(|energy| energy / 32.0).collect());
+        }
+        assert!(reweighted);
+        let bias = worst_bias(&samples, &reference);
+        println!("wrong guide, random={random}: {bias:.2} SE");
+        assert!(bias < 4.0);
+    }
+    Ok(())
+}
+
+#[test]
+fn frozen_pilot_and_main_batches_are_thread_count_independent() -> TestResult {
+    let fixture = fixture(&ArrayDesign::reduced())?;
+    let config = TraceConfig::roulette(765)
+        .with_max_depth(MAX_DEPTH)
+        .with_energy_cutoff(CUTOFF)
+        .with_roulette_sampling(RouletteSampling::Guided);
+    let eye = eyebox(&fixture)?;
+    let mut dirty_eye = eye.clone().with_stokes();
+    let result = Tracer::new(&fixture.scene, &limits(CUTOFF))
+        .trace_one(&fixture.rays[0], 0)?;
+    dirty_eye.accumulate(&fixture.scene, &result, 0, 0)?;
+    let target = TargetError::new(1e-12)
+        .with_batch_rays(6)
+        .with_min_batches(8)
+        .with_max_rays(200);
+    let trace = |threads, eye: &Eyebox| -> core::result::Result<_, Boxed> {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
+        let (scalar, polarized) = pool.install(|| {
+            let tracer = Tracer::new(&fixture.scene, &config);
+            (
+                tracer.trace_to_target(&fixture.rays, eye, &target),
+                tracer.trace_to_target_polarized(
+                    &fixture.rays, eye, &JonesVector::linear_at(0.53), &target,
+                ),
+            )
+        });
+        Ok([scalar?, polarized?])
+    };
+    for (mut single, mut parallel) in trace(1, &eye)?.into_iter().zip(trace(4, &dirty_eye)?) {
+        assert_eq!(single.pilot_rays, target.max_rays / 32);
+        assert_eq!(single.rays, single.pilot_rays + single.batches * target.batch_rays);
+        assert!(single.rays <= target.max_rays);
+        single.seconds = 0.0;
+        parallel.seconds = 0.0;
+        assert_eq!(single, parallel);
+    }
+    let capped = Tracer::new(&fixture.scene, &config).trace_to_target(
+        &fixture.rays, &eye, &target.with_max_time(Duration::ZERO),
+    )?;
+    assert_eq!(capped.outcome, TargetOutcome::TimeCap);
+    assert_eq!((capped.pilot_rays, capped.rays), (0, 6));
+    Ok(())
+}
+
+#[test]
+fn stopping_rule_honours_binding_target_for_aware_and_guided() -> TestResult {
+    let fixture = fixture(&ArrayDesign::reduced())?;
+    let reference = run(&fixture, &limits(REDUCED_REFERENCE), &fixture.rays)?.map;
+    let request = 0.05;
+    let target = TargetError::new(request)
+        .with_batch_rays(fixture.rays.len())
+        .with_min_batches(TARGET_MIN_BATCHES)
+        .with_max_rays(4_096)
+        .with_stop_rule(StopRule::Conservative);
+    let seeds = 32_u64;
+    for (label, sampling) in [
+        ("aware", RouletteSampling::EyeboxAware),
+        ("guided", RouletteSampling::Guided),
+    ] {
+        let base = TraceConfig {
+            mode: TraceMode::RussianRoulette,
+            ..limits(CUTOFF)
+        }
+        .with_eyebox(fixture.eye)
+        .with_roulette_sampling(sampling);
+        let mut measured = Vec::with_capacity(seeds as usize);
+        let mut inside = 0_usize;
+        for seed in 0..seeds {
+            let seeded = TraceConfig { seed: 500 + seed * 7_919, ..base.clone() };
+            let traced = Tracer::new(&fixture.scene, &seeded)
+                .trace_to_target(&fixture.rays, &eyebox(&fixture)?, &target)?;
+            assert!(traced.met(), "{label} seed {seed} did not meet target");
+            assert!(traced.rms <= request, "{label} declared {:.4} > {request}", traced.rms);
+            let err = MapError::of(&traced.map, &reference).rms;
+            if err <= 1.1 * request {
+                inside += 1;
+            }
+            measured.push(err);
+        }
+        measured.sort_by(f64::total_cmp);
+        let median = measured[measured.len() / 2];
+        assert!(
+            inside * 5 >= seeds as usize * 4,
+            "{label}: only {inside}/{seeds} seeds within 1.1x of {request:.2} (median {median:.4})"
+        );
+        assert!(
+            median <= request,
+            "{label}: median measured {median:.4} exceeds request {request:.2}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn default_stop_rule_matches_pre_j3_first_crossing() -> TestResult {
+    let fixture = fixture(&ArrayDesign::reduced())?;
+    let request = 0.05;
+    let default_target = TargetError::new(request)
+        .with_batch_rays(fixture.rays.len())
+        .with_min_batches(TARGET_MIN_BATCHES)
+        .with_max_rays(4_096);
+    assert_eq!(default_target.stop_rule, StopRule::Estimate);
+    let conservative_target = default_target.with_stop_rule(StopRule::Conservative);
+
+    let config = TraceConfig {
+        mode: TraceMode::RussianRoulette,
+        seed: 1007,
+        ..limits(CUTOFF)
+    }
+    .with_eyebox(fixture.eye);
+
+    let traced = Tracer::new(&fixture.scene, &config)
+        .trace_to_target(&fixture.rays, &eyebox(&fixture)?, &default_target)?;
+    assert!(traced.met());
+
+    // Reproduce the pre-J3 first-crossing loop manually with the same seed.
+    let mut spread = taffeta_waveguide::eyebox::MapSpread::new(eyebox(&fixture)?.bins().len());
+    let mut expected_batches = 0_usize;
+    loop {
+        let batch_seed = taffeta_waveguide::rng::Rng::stream_seed(config.seed, expected_batches as u64);
+        let batch_cfg = TraceConfig { seed: batch_seed, ..config.clone() };
+        let mut acc = eyebox(&fixture)?;
+        for result in Tracer::new(&fixture.scene, &batch_cfg).trace(&fixture.rays)? {
+            acc.accumulate(&fixture.scene, &result, 0, 0)?;
+        }
+        spread.push(acc.bins())?;
+        expected_batches += 1;
+        if expected_batches >= default_target.min_batches && spread.rms() <= request {
+            break;
+        }
+    }
+    assert_eq!(traced.batches, expected_batches);
+    assert_eq!(traced.rays, expected_batches * fixture.rays.len());
+    assert_eq!(traced.rms, spread.rms());
+    assert_eq!(traced.map, spread.mean());
+
+    let conservative = Tracer::new(&fixture.scene, &config)
+        .trace_to_target(&fixture.rays, &eyebox(&fixture)?, &conservative_target)?;
+    assert!(conservative.met());
+    assert!(conservative.batches >= traced.batches);
+    assert!(conservative.rms <= request);
+    Ok(())
 }
 
 /// Runs one seed of the target loop on the fixture's eyebox-aware draw.

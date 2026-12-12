@@ -2665,3 +2665,227 @@ Fresnel slab **4.02 M rays/s** (Phase H: 3.73–3.84 M), waveguide polarized/sca
 
 The accuracy side of Phase I — the compensated optical path, the sequential OPD, and
 what each does and does not fix — is §16 of `taffeta-seq/MILESTONE.md`.
+
+## 19. Phase J3: learned roulette survival probabilities
+
+`TraceConfig::with_roulette_sampling` selects `Plain`, `EyeboxAware` or
+`Guided`. The default remains `EyeboxAware`, which uses the original
+weight-proportional draw if no detector is configured. Guided roulette uses
+the target call's `Eyebox` as its detector and training extent. A fixed-size
+bundle with a configured detector trains on one extra ray per 32 input rays.
+`Tracer::with_guide` supplies a frozen table for a bundle, target loop or
+single-ray trace. `RouletteGuide::new` and `set_score` allow custom tables.
+
+The pilot uses the existing two-step plans and draws by physical branch
+power. It links each sampled choice to its parent decision and propagates the
+downstream in-map eye energy backwards once per pilot ray. A cell stores the
+RMS return relative to the selected branch's transported power immediately
+after sampling, requiring at least four pilot visits before freezing a cell
+score (cells with fewer visits remain unknown and fall back to the local
+power-weighted mean). The frozen table uses 256 bytes per surface for four
+ordinary branch kinds, eight bins in absolute incidence cosine and two
+incident sides. Diffraction orders have sparse entries keyed by order and
+transmission/reflection side. When at least one branch at a hit has a learned
+score, the main draw mixes 79.9% of the usual drawable-power distribution,
+20% of the power times the learned score, and 0.1% of a uniform floor over
+positive-power candidates; when no branch at a hit has a learned score, it
+uses the drawable-power distribution directly without floor distortion.
+
+For each sampled child, its probability times the reciprocal weight update is
+one, and that reciprocal weight is folded directly into the surviving branch's
+energy (and field amplitude in polarized mode). Deterministic look-ahead
+splits retain their own power. Because the energy cutoff sees the transported
+weight — matching `Plain` and `EyeboxAware` — guided roulette at the design
+cutoff (`1e-4`) converges to the same converged (`1e-9`) map rather than to
+the biased `1e-4` deterministic map. The signed
+`TraceResult::roulette_adjustment` accounts for the difference between
+drawable power and the realized reweighted survivor in the per-ray ledger, so
+every ray's ledger closes to round-off.
+
+The target loop spends up to 1/32 of the ray cap on training, limited to the
+larger of 64 rays and two batches, with room reserved for at least one main
+batch. The time cap is also checked between pilot rays.
+`TargetedTrace::rays` and `seconds` include the pilot.
+`TargetedTrace::pilot_rays` reports its size. Only independent main batches
+with the frozen table contribute to the map and its spread.
+
+### Calibration and stopping rule
+
+Two separate issues made round 1's stopped error estimates optimistic:
+
+1. **Physical-power cutoff bias in `Guided`.** Applying `energy_cutoff = 1e-4`
+   to unweighted physical power instead of transported weight caused `Guided`
+   at the Phase H cutoff to converge to the `1e-4` deterministic map rather
+   than the `1e-9` reference: fixed-batch measurements plateaued at 2.2% RMS
+   on 40 facets, 28.0% on 2-D facets, and 2.0% on the returning fold, with
+   0/16 seeds under 1.0% on all three fixtures. Folding `1/p` into the
+   transported branch weight eliminates that bias completely.
+2. **First-crossing stopping on a 1σ point estimate.** Even when fixed-batch
+   `MapSpread` is well-calibrated, stopping at the first batch where
+   `spread.rms() <= target.rms` only covers ~68–72% of realizations under a
+   1σ RMS bound and suffers downward optional-stopping bias on `s`.
+
+**API (`StopRule` and `TargetError::with_stop_rule`).** To preserve Phase H's
+default cost and semantics while offering per-run coverage when needed,
+`TargetError` carries `pub stop_rule: StopRule` with `TargetError::with_stop_rule`:
+
+- **`StopRule::Estimate` (default):** reproduces pre-J3 Phase H behaviour
+  exactly — stops as soon as `batches >= min_batches` and `spread.rms() <=
+  target.rms`. Median-calibrated with the lowest ray cost (40-facet
+  `EyeboxAware` returns to 1,475 rays / 22.6 ms over 24 seeds).
+- **`StopRule::Conservative` (opt-in):** stops when `1.40 * rms <= target` at
+  `batches == min_batches` (no sequential peeking), or when
+  `1.50 * (1 + 1 / sqrt(2 * (B - 1))) * rms <= target` holds for three
+  consecutive batches once `batches > min_batches`. Achieves ≥ 87.5% per-run
+  coverage within 1.1× of the request across all three fixtures at roughly
+  2.4× the ray count of `StopRule::Estimate`.
+
+`TargetedTrace::rms` always reports the uninflated standard error
+`spread.rms()` under both rules. **How to choose:** use the default
+`StopRule::Estimate` for design sweeps and median-calibrated budgets where
+Phase H's ray cost matters; opt into `StopRule::Conservative` when a single
+run must land near or below the requested error with high probability.
+
+All existing H2b calibrated tests pass unchanged against the default. Two new
+fast tests in `tests/facet_array.rs` pin both rules:
+`default_stop_rule_matches_pre_j3_first_crossing` (exact seed- and
+batch-count equivalence to the pre-J3 loop) and
+`stopping_rule_honours_binding_target_for_aware_and_guided` (≥ 80% coverage
+within 1.1× of a binding 5% request under `StopRule::Conservative`).
+
+Run `cargo test --release -p taffeta-waveguide --test facet_array --test
+roulette_loop guided_calibration_table -- --ignored --nocapture
+--test-threads=1`. Fixed-batch calibration over 24 seeds (`CUTOFF = 1e-4`,
+reference `1e-9`):
+
+| Fixture | Proposal | Batches | Declared RMS | Measured RMS | Ratio (decl/meas) | Median meas | Max meas |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 40 facets | aware | 16 | 1.900% | 1.538% | 1.235 | 1.423% | 2.894% |
+| 40 facets | aware | 32 | 1.352% | 1.090% | 1.241 | 0.978% | 1.681% |
+| 40 facets | aware | 64 | 0.959% | 1.002% | 0.956 | 0.826% | 2.533% |
+| 40 facets | guided | 16 | 1.979% | 1.680% | 1.178 | 1.347% | 3.545% |
+| 40 facets | guided | 32 | 1.399% | 1.199% | 1.166 | 1.164% | 1.936% |
+| 40 facets | guided | 64 | 0.988% | 1.046% | 0.944 | 0.937% | 2.796% |
+| 2-D facets | aware | 16 | 8.344% | 8.453% | 0.987 | 7.489% | 13.881% |
+| 2-D facets | aware | 32 | 5.745% | 5.458% | 1.053 | 4.692% | 9.881% |
+| 2-D facets | aware | 64 | 4.033% | 4.060% | 0.993 | 3.712% | 6.877% |
+| 2-D facets | guided | 16 | 8.350% | 8.440% | 0.989 | 7.482% | 13.859% |
+| 2-D facets | guided | 32 | 5.764% | 5.651% | 1.020 | 5.097% | 11.893% |
+| 2-D facets | guided | 64 | 4.053% | 4.034% | 1.005 | 4.159% | 6.767% |
+| Returning fold | aware | 16 | 2.866% | 3.374% | 0.849 | 2.648% | 7.053% |
+| Returning fold | aware | 32 | 1.985% | 2.081% | 0.954 | 1.620% | 4.308% |
+| Returning fold | aware | 64 | 1.401% | 1.264% | 1.108 | 1.074% | 2.183% |
+| Returning fold | guided | 16 | 3.044% | 3.397% | 0.896 | 2.672% | 7.019% |
+| Returning fold | guided | 32 | 2.123% | 2.076% | 1.022 | 1.537% | 3.931% |
+| Returning fold | guided | 64 | 1.505% | 1.331% | 1.131 | 1.066% | 2.172% |
+
+Stopped 1% target over 24 seeds under both rules (`CUTOFF = 1e-4`,
+`TargetError::default()`, pilot included in rays and time; indicative
+timings on the shared machine):
+
+| Fixture | Rule | Proposal | Rays median [range] | Time ms [range] | Met | ≤ 1.0% | ≤ 1.1% | Declared med | Measured med [range] |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| 40 facets | estimate | aware | 1,475 [1,125–1,950] | 22.63 [16.36–29.05] | 24/24 | 18/24 | 20/24 (83.3%) | 0.994% | 0.780% [0.323–2.516%] |
+| 40 facets | estimate | guided | 1,614 [1,314–2,164] | 26.12 [23.22–33.95] | 24/24 | 15/24 | 20/24 (83.3%) | 0.996% | 0.889% [0.349–2.568%] |
+| 40 facets | conservative | aware | 3,725 [3,125–4,725] | 60.42 [47.04–89.35] | 24/24 | 20/24 | 21/24 (87.5%) | 0.623% | 0.573% [0.169–1.349%] |
+| 40 facets | conservative | guided | 3,964 [3,339–4,964] | 56.88 [48.34–69.83] | 24/24 | 20/24 | 23/24 (95.8%) | 0.623% | 0.530% [0.255–1.259%] |
+| 2-D facets | estimate | aware | 9,351 [8,991–9,594] | 158.58 [153.16–164.31] | 24/24 | 15/24 | 17/24 (70.8%) | 1.000% | 0.967% [0.377–1.702%] |
+| 2-D facets | estimate | guided | 9,433 [9,046–9,946] | 140.95 [137.66–147.95] | 24/24 | 15/24 | 17/24 (70.8%) | 1.000% | 0.973% [0.539–1.644%] |
+| 2-D facets | conservative | aware | 21,897 [20,889–22,302] | 370.57 [349.28–378.36] | 24/24 | 21/24 | 24/24 (100%) | 0.657% | 0.780% [0.400–1.093%] |
+| 2-D facets | conservative | guided | 22,024 [21,187–22,411] | 328.33 [319.11–337.32] | 24/24 | 21/24 | 23/24 (95.8%) | 0.657% | 0.790% [0.375–1.100%] |
+| Returning fold | estimate | aware | 3,150 [2,600–4,100] | 51.47 [43.51–67.67] | 24/24 | 21/24 | 21/24 (87.5%) | 0.997% | 0.534% [0.177–1.739%] |
+| Returning fold | estimate | guided | 3,539 [3,064–4,664] | 55.07 [48.83–71.18] | 24/24 | 21/24 | 21/24 (87.5%) | 0.998% | 0.624% [0.187–2.030%] |
+| Returning fold | conservative | aware | 7,850 [6,750–9,350] | 129.13 [109.87–152.15] | 24/24 | 23/24 | 24/24 (100%) | 0.637% | 0.429% [0.109–1.061%] |
+| Returning fold | conservative | guided | 8,889 [7,864–10,364] | 132.56 [117.44–152.74] | 24/24 | 23/24 | 24/24 (100%) | 0.639% | 0.460% [0.102–1.004%] |
+
+Under `StopRule::Estimate`, every fixture is median-calibrated (medians
+0.53–0.97%), while 2-D facets land at 70.8% ≤ 1.1% with tails up to 1.70%.
+Under `StopRule::Conservative`, every row clears ≥ 87.5% ≤ 1.1% and keeps
+medians in 0.43–0.79% at 2.34–2.53× the rays.
+
+### Measurements (Phase H configuration)
+
+Run `cargo test --release -p taffeta-waveguide --test facet_array --test
+roulette_loop guided_target_table -- --ignored --nocapture --test-threads=1`.
+Every draw row uses the Phase H configuration: `CUTOFF = 1e-4`,
+`TargetError::default()` (1% RMS, 25 rays/batch on 40 facets and returning
+fold, 9 rays/batch on 2-D, `min_batches = 16`, `max_rays = 100,000`), and the
+deterministic `1e-9` reference. Medians and ranges are over five seeds
+(1007–1011), with the pilot included in rays and time. Timings on the shared
+machine are indicative.
+
+| Fixture | Rule | Proposal | Rays median [range] | Pilot | Time ms [range] | Declared RMS | Measured RMS [range] | Met |
+|---|---|---|---:|---:|---:|---:|---|---:|
+| 40 facets | — | deterministic `1e-7` | 25 | 0 | 12.74 | — | 0.589% | — |
+| 40 facets | estimate | plain | 100,000 [100,000–100,000] | 0 | 505.45 [492.15–511.19] | 1.257% | 1.272% [1.011–1.841%] | 0/5 |
+| 40 facets | estimate | eyebox-aware | 1,575 [1,350–1,600] | 0 | 23.96 [20.96–24.92] | 0.991% | 1.127% [0.407–1.423%] | 5/5 |
+| 40 facets | estimate | guided | 1,639 [1,539–1,964] | 64 | 26.55 [24.09–29.98] | 0.993% | 0.977% [0.365–1.297%] | 5/5 |
+| 40 facets | conservative | eyebox-aware | 3,750 [3,550–3,925] | 0 | 59.19 [56.15–66.08] | 0.623% | 0.875% [0.375–1.194%] | 5/5 |
+| 40 facets | conservative | guided | 3,989 [3,689–4,139] | 64 | 56.96 [52.35–59.09] | 0.623% | 0.749% [0.320–1.059%] | 5/5 |
+| 2-D facets | — | deterministic `1e-7` | 9 | 0 | 52.56 | — | 0.235% | — |
+| 2-D facets | estimate | plain | 99,999 [99,999–99,999] | 0 | 1,076.96 [1,072.12–1,085.31] | 1.638% | 1.017% [0.718–1.991%] | 0/5 |
+| 2-D facets | estimate | eyebox-aware | 9,252 [8,964–9,675] | 0 | 163.69 [157.95–170.48] | 1.000% | 0.630% [0.534–1.425%] | 5/5 |
+| 2-D facets | estimate | guided | 9,334 [9,037–9,739] | 64 | 142.21 [136.11–144.65] | 1.000% | 0.752% [0.591–1.439%] | 5/5 |
+| 2-D facets | conservative | eyebox-aware | 21,789 [21,069–21,987] | 0 | 369.70 [364.30–386.52] | 0.657% | 0.847% [0.537–1.097%] | 5/5 |
+| 2-D facets | conservative | guided | 21,961 [21,178–22,042] | 64 | 331.62 [317.82–341.16] | 0.657% | 0.823% [0.538–1.255%] | 5/5 |
+| Returning fold | estimate | plain | 100,000 [100,000–100,000] | 0 | 797.29 [790.39–809.06] | 1.403% | 0.954% [0.888–1.734%] | 0/5 |
+| Returning fold | estimate | eyebox-aware | 3,475 [2,925–3,650] | 0 | 55.78 [47.20–59.11] | 0.999% | 0.573% [0.289–1.524%] | 5/5 |
+| Returning fold | estimate | guided | 4,064 [3,564–4,289] | 64 | 62.14 [55.05–64.03] | 0.996% | 0.787% [0.227–1.520%] | 5/5 |
+| Returning fold | conservative | eyebox-aware | 8,050 [7,625–8,375] | 0 | 130.05 [123.52–137.11] | 0.638% | 0.317% [0.181–1.199%] | 5/5 |
+| Returning fold | conservative | guided | 8,864 [8,839–9,464] | 64 | 133.76 [128.63–138.41] | 0.640% | 0.438% [0.150–1.251%] | 5/5 |
+
+**Improvement tried and verdict against the plan's targets.** With the
+original 50% learned mix and no minimum pilot sample count (after fixing the
+cutoff bias), `Guided` used 9% more rays than `EyeboxAware` on 2-D facets
+and 17.5% more on the returning fold, and had heavier tails on 40 facets
+because sparsely sampled cells with false zero returns halved branch
+probabilities and inflated weights by `2^k` along deep paths. Changing to a
+conservative 20% learned mix, requiring `MIN_PILOT_SAMPLES = 4` before
+trusting a cell, and falling back to pure `baseline` (no uniform floor
+distortion) when no branch at a hit has a learned score eliminated the 2-D
+ray regression (9,433 vs 9,351 rays over 24 seeds, +0.9%, and 11% faster in
+wall time from look-ahead hit caching) and reduced returning-fold ray
+overhead from +17.5% to +12.3%.
+
+**Guided roulette missed all three plan targets** under both stopping rules
+(24-seed medians, `StopRule::Estimate` / `StopRule::Conservative`):
+- **40 facets (target: faster than deterministic 12.7 ms):** 26.1 ms / 1,614
+  rays (`Estimate`) and 56.9 ms / 3,964 rays (`Conservative`), against
+  `EyeboxAware` at 22.6 ms / 1,475 rays and 60.4 ms / 3,725 rays — **missed**.
+- **2-D facets (target: ≥ 2× fewer rays than `EyeboxAware`):** 9,433 vs 9,351
+  rays (`Estimate`, 1.01×) and 22,024 vs 21,897 rays (`Conservative`, 1.01×)
+  — **missed** (wall time is 11% faster from look-ahead hit caching: 141.0 vs
+  158.6 ms and 328.3 vs 370.6 ms).
+- **Returning fold (target: not worse):** 3,539 vs 3,150 rays (+12.3%, 55.1 vs
+  51.5 ms, `Estimate`) and 8,889 vs 7,850 rays (+13.2%, 132.6 vs 129.1 ms,
+  `Conservative`) — **missed** (+12–13% rays, +3–7% time).
+
+The physical reason is clear from what the table learned: because
+`EyeboxAware`'s two-step look-ahead already settles every direct delivery
+(`Worth::Split`) and every dead wall/escape (`Worth::Edge`, `Worth::Escape`),
+the remaining `Worth::Draw` decisions have nearly flat continuation value per
+unit power. On 40 facets, the guided beam already carries ~98% of the
+drawable power; on 2-D facets, both branches at a turn facet deliver to the
+eyebox with similar return per unit power (the variance is from picking one
+turn facet per ray, which needs splitting rather than survival probabilities,
+as §17.10 noted); on the returning fold, only two diffraction cells are
+sampled. Guided roulette therefore lands as an opt-in mode, with
+`EyeboxAware` remaining the default.
+
+### Accuracy and J2
+
+The 256-seed reduced facet tests train a separate guide per seed, compare the
+scalar map (reported bins) and Stokes totals with the converged `1e-9`
+deterministic trace, and check that every ledger closes. The largest
+discrepancies were 1.68 standard errors for scalar and 1.23 for Stokes.
+Separate 256-seed runs at `1e-9` use a table that favors reflections alone
+and a table with randomized scores; both pass well inside 4 standard errors.
+Targeted scalar and polarized results match bit for bit with one and four
+Rayon threads, apart from wall time. The existing digests were left in place.
+
+J2 can supply its uniforms where the scalar and polarized roulette loops call
+`rng.next_f64()`. The guided sampler takes the same uniform as
+`roulette_pick` or `roulette_pick_child` and returns the selected index and
+its interval width. The pilot has its own seed domain. Keep its table frozen
+across the independently scrambled main batches; the new stopping rule in
+`trace_to_target` applies automatically to scrambled batches as well.

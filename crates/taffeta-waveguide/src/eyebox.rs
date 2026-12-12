@@ -424,6 +424,17 @@ impl Eyebox {
         self
     }
 
+    /// Clears the accumulated samples while keeping the map definition.
+    pub(crate) fn clear(&mut self) {
+        self.bins.fill(0.0);
+        self.delivered.fill(0.0);
+        self.launched.fill(0.0);
+        if let Some(stokes) = &mut self.stokes {
+            stokes.fill(Stokes::default());
+        }
+        self.outside = 0.0;
+    }
+
     /// An accumulator for a detector and a source grid, taking the bin counts
     /// and the eye relief from the arguments.
     ///
@@ -580,12 +591,19 @@ impl Eyebox {
         Ok(())
     }
 
+    /// Whether a local detector hit can contribute energy to this map.
+    pub(crate) fn contains(&self, local: &Vec3) -> bool {
+        let (x0, x1) = self.extent_x_mm;
+        let (y0, y1) = self.extent_y_mm;
+        (x0..=x1).contains(&local.x) && (y0..=y1).contains(&local.y)
+    }
+
     /// The (ix, iy) cell of a point in the detector's local frame, or `None`
     /// outside the extent.
     fn bin(&self, local: &Vec3) -> Option<(usize, usize)> {
         let (x0, x1) = self.extent_x_mm;
         let (y0, y1) = self.extent_y_mm;
-        if local.x < x0 || local.x > x1 || local.y < y0 || local.y > y1 {
+        if !self.contains(local) {
             return None;
         }
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]

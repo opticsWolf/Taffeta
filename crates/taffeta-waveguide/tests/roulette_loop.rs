@@ -45,6 +45,8 @@
 //! --ignored --nocapture` prints the tables.
 
 mod support;
+#[path = "support/guided.rs"]
+mod guided;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -61,6 +63,48 @@ use taffeta_waveguide::{
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+#[ignore = "timing measurement; run with --release --ignored --nocapture"]
+fn guided_target_table() -> TestResult {
+    let plate = fixture(HALF_WIDTH, BENCH_PUPIL)?;
+    let reference = map_of(&plate, &limits(REFERENCE), &plate.rays)?.0;
+    let config = TraceConfig {
+        mode: TraceMode::RussianRoulette,
+        ..limits(CUTOFF)
+    }
+    .with_eyebox(plate.eye);
+    guided::target_rows(
+        "returning fold",
+        &plate.scene,
+        &plate.rays,
+        &eyebox(&plate)?,
+        &config,
+        &reference,
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "calibration measurement; run with --release --ignored --nocapture"]
+fn guided_calibration_table() -> TestResult {
+    let plate = fixture(HALF_WIDTH, BENCH_PUPIL)?;
+    let reference = map_of(&plate, &limits(REFERENCE), &plate.rays)?.0;
+    let config = TraceConfig {
+        mode: TraceMode::RussianRoulette,
+        ..limits(CUTOFF)
+    }
+    .with_eyebox(plate.eye);
+    guided::calibration_rows(
+        "returning fold",
+        &plate.scene,
+        &plate.rays,
+        &eyebox(&plate)?,
+        &config,
+        &reference,
+    )?;
+    Ok(())
+}
 
 /// A boxed error, which is what a test reports.
 type Boxed = Box<dyn std::error::Error>;

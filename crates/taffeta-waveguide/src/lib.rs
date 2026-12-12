@@ -73,6 +73,7 @@ pub mod bvh;
 pub mod error;
 pub mod eyebox;
 pub mod grating;
+pub mod guide;
 pub mod path;
 pub mod plate;
 pub mod rng;
@@ -87,6 +88,7 @@ pub use grating::{
     GradeMode, GradedEfficiency, GradedProfile, GuidedGrating, LinearRamp, Regional,
     SeparableProfile, Table1D, Table2D, UniformProfile,
 };
+pub use guide::RouletteGuide;
 pub use path::{PathRecord, PathStep};
 pub use plate::{
     Cascade, CascadeBuilder, CouplingFace, Edge, EdgeWalls, FACET_EDGE_MARGIN_MM, Face, FacetArray,
@@ -97,6 +99,6 @@ pub use rng::Rng;
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
 pub use source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
 pub use trace::{
-    DetectorHit, PolarizedTraceResult, TargetError, TargetOutcome, TargetedTrace, TraceConfig,
-    TraceMode, TraceResult, Tracer, launch_basis,
+    DetectorHit, PolarizedTraceResult, RouletteSampling, StopRule, TargetError, TargetOutcome,
+    TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
 };
