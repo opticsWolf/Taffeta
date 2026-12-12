@@ -526,15 +526,10 @@ pub(super) fn image_bandwidth(launcher: &Launcher<'_>, field: Field) -> Result<V
         .unwrap_or_else(Vec3::z);
     let normal = normal / normal.norm();
     let mut bandwidth = Vec2::zeros();
-    for (axis, a, b) in [
-        (0usize, Pupil::new(-1.0, 0.0), Pupil::new(1.0, 0.0)),
-        (1usize, Pupil::new(0.0, -1.0), Pupil::new(0.0, 1.0)),
-    ] {
-        let direction = |pupil: Pupil| -> Result<Option<Vec3>> {
-            let result = launcher.trace(field, pupil)?;
-            Ok(result.record_at_image(system).map(|record| record.direction))
-        };
-        let value = match (direction(a)?, direction(b)?) {
+    let pupils = [Pupil::new(-1.0, 0.0), Pupil::new(1.0, 0.0), Pupil::new(0.0, -1.0), Pupil::new(0.0, 1.0)];
+    let traces = launcher.trace_pupils(field, &pupils)?;
+    for (axis, pair) in traces.as_chunks::<2>().0.iter().enumerate() {
+        let value = match (pair[0].image.map(|r| r.direction), pair[1].image.map(|r| r.direction)) {
             (Some(first), Some(second)) => {
                 let difference = second - first;
                 let projected = difference - normal * difference.dot(&normal);
@@ -542,11 +537,7 @@ pub(super) fn image_bandwidth(launcher: &Launcher<'_>, field: Field) -> Result<V
             }
             _ => 2.0 * paraxial_slope(launcher),
         };
-        if axis == 0 {
-            bandwidth.x = value;
-        } else {
-            bandwidth.y = value;
-        }
+        bandwidth[axis] = value;
     }
     Ok(bandwidth)
 }

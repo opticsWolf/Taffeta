@@ -63,13 +63,14 @@
 //! produced them. Everything is in millimetres internally and reported in waves
 //! of the trace wavelength.
 
-use taffeta_core::types::Vec2;
+use taffeta_core::types::{Vec2, Vec3};
 
 use crate::aiming::{AimingMode, FieldLauncher, Launcher};
 use crate::error::{Result, SeqError};
 use crate::field::{Field, Pupil};
+use crate::packet::{BundleRay, PacketProgram};
 use crate::system::Conjugate;
-use crate::trace::{BlockReason, SurfaceRecord, TraceBuffers};
+use crate::trace::{BlockReason, SurfaceRecord, TraceBuffers, TraceSummary};
 
 use super::sampling::{FanAxis, PupilPattern};
 
@@ -173,7 +174,7 @@ impl Wavefront {
         pattern: PupilPattern,
     ) -> Result<Self> {
         let reference = Reference::build(launcher, field)?;
-        let samples = reference.samples(launcher, field, pattern)?;
+        let samples = reference.samples(launcher, field, &pattern.points())?;
         let values: Vec<f64> = samples.iter().filter_map(|s| s.opd_waves).collect();
         let rms_waves = rms_about_mean(&values);
         let peak_to_valley_waves = match (
@@ -231,15 +232,12 @@ impl OpdFan {
         samples: usize,
     ) -> Result<Self> {
         let reference = Reference::build(launcher, field)?;
-        let launches = launcher.for_field(field)?;
-        let mut buffers = TraceBuffers::with_capacity(reference.acting);
         let mut points = Vec::with_capacity(samples);
-        for pupil in PupilPattern::fan_points(axis, samples) {
-            let sample = reference.sample(&launches, &mut buffers, pupil)?;
+        for sample in reference.samples(launcher, field, &PupilPattern::fan_points(axis, samples))? {
             if let Some(waves) = sample.opd_waves {
                 let abscissa = match axis {
-                    FanAxis::Tangential => pupil.py,
-                    FanAxis::Sagittal => pupil.px,
+                    FanAxis::Tangential => sample.pupil.py,
+                    FanAxis::Sagittal => sample.pupil.px,
                 };
                 points.push((abscissa, waves));
             }
@@ -364,10 +362,34 @@ impl Reference {
         &self,
         launcher: &Launcher<'_>,
         field: Field,
-        pattern: PupilPattern,
+        points: &[Pupil],
     ) -> Result<Vec<PupilSample>> {
         let launches = launcher.for_field(field)?;
-        let points = pattern.points();
+        if !launcher.scalar_bundles()
+            && let Some(program) = PacketProgram::compile_with(
+                launcher.system(), launcher.wavelength_nm(), &self.indices,
+            )
+        {
+            let mut samples = vec![PupilSample {
+                pupil: Pupil::on_axis(),
+                image_point: None,
+                opl_mm: 0.0,
+                opd_mm: None,
+                opd_waves: None,
+                blocked: None,
+            }; points.len()];
+            if would_trace_in_parallel(points.len()) {
+                use rayon::prelude::*;
+                const RAYS_PER_JOB: usize = 32;
+                points
+                    .par_chunks(RAYS_PER_JOB)
+                    .zip(samples.par_chunks_mut(RAYS_PER_JOB))
+                    .try_for_each(|(pupils, out)| self.packet_samples(&launches, &program, pupils, out))?;
+            } else {
+                self.packet_samples(&launches, &program, points, &mut samples)?;
+            }
+            return Ok(samples);
+        }
         if would_trace_in_parallel(points.len()) {
             use rayon::prelude::*;
             points
@@ -381,6 +403,34 @@ impl Reference {
             let mut buffers = TraceBuffers::with_capacity(self.acting);
             points.iter().map(|pupil| self.sample(&launches, &mut buffers, *pupil)).collect()
         }
+    }
+
+    fn packet_samples(
+        &self,
+        launches: &FieldLauncher<'_, '_>,
+        program: &PacketProgram<'_>,
+        pupils: &[Pupil],
+        samples: &mut [PupilSample],
+    ) -> Result<()> {
+        let mut buffers = TraceBuffers::default();
+        let mut results = Vec::with_capacity(4);
+        for (chunk, out) in pupils.chunks(4).zip(samples.chunks_mut(4)) {
+            let first = launches.launch(chunk[0])?;
+            let mut rays = [first; 4];
+            for (pupil, ray) in chunk.iter().zip(&mut rays).skip(1) {
+                *ray = launches.launch(*pupil)?;
+            }
+            results.clear();
+            program.trace_packet(
+                &rays[..chunk.len()], Some(&self.segments_mm), &mut buffers, &mut results,
+            )?;
+            for (((pupil, ray), BundleRay { summary, image }), sample) in
+                chunk.iter().zip(rays).zip(&results).zip(out)
+            {
+                *sample = self.sample_from_trace(*pupil, ray.origin, *summary, image.as_ref());
+            }
+        }
+        Ok(())
     }
 
     fn sample(
@@ -397,31 +447,29 @@ impl Reference {
         // segments, which is where the OPD's digits come from.
         let result =
             buffers.trace_to_image_relative(system, &aim.ray, &self.indices, &self.segments_mm)?;
+        Ok(self.sample_from_trace(pupil, aim.ray.origin, result, self.image_record(buffers)))
+    }
+
+    fn sample_from_trace(
+        &self,
+        pupil: Pupil,
+        launch_origin: Vec3,
+        result: TraceSummary,
+        record: Option<&SurfaceRecord>,
+    ) -> PupilSample {
         // The absolute path, for the reporting field: the chief's total plus this
         // ray's difference from it.
-        let absolute_opl = self.opl_mm + result.opl_mm;
-        let Some(record) = self.image_record(buffers) else {
-            return Ok(PupilSample {
-                pupil,
-                image_point: None,
-                opl_mm: absolute_opl,
-                opd_mm: None,
-                opd_waves: None,
-                blocked: result.blocked,
-            });
+        let mut sample = PupilSample {
+            pupil,
+            image_point: record.map(|r| Vec2::new(r.local.x, r.local.y)),
+            opl_mm: self.opl_mm + result.opl_mm,
+            opd_mm: None,
+            opd_waves: None,
+            blocked: result.blocked,
         };
-        let blocked = result.blocked;
-        let image_point = Vec2::new(record.local.x, record.local.y);
-        if blocked.is_some() || result.reached != self.acting {
-            return Ok(PupilSample {
-                pupil,
-                image_point: Some(image_point),
-                opl_mm: absolute_opl,
-                opd_mm: None,
-                opd_waves: None,
-                blocked,
-            });
-        }
+        let Some(record) = record.filter(|_| sample.blocked.is_none() && result.reached == self.acting) else {
+            return sample;
+        };
         // Distance from the image-plane hit forward to the reference surface.
         // Sphere: t² − 2t(Δ·k) + |Δ|² − R² = 0, near root, and the *difference*
         // `t − R` is what the OPD needs, so it is formed as
@@ -435,14 +483,7 @@ impl Reference {
                 let along = delta.dot(&record.direction);
                 let discriminant = along * along - delta.norm_squared() + radius * radius;
                 if discriminant < 0.0 {
-                    return Ok(PupilSample {
-                        pupil,
-                        image_point: Some(image_point),
-                        opl_mm: absolute_opl,
-                        opd_mm: None,
-                        opd_waves: None,
-                        blocked: None,
-                    });
+                    return sample;
                 }
                 // The root itself, `sqrt(along² − |Δ|² + R²)`, which is `R` plus
                 // a small amount: `t = along + root`, and the difference the OPD
@@ -457,14 +498,7 @@ impl Reference {
             None => {
                 let cosine = record.direction.dot(&self.direction);
                 if cosine.abs() < 1e-12 {
-                    return Ok(PupilSample {
-                        pupil,
-                        image_point: Some(image_point),
-                        opl_mm: absolute_opl,
-                        opd_mm: None,
-                        opd_waves: None,
-                        blocked: None,
-                    });
+                    return sample;
                 }
                 -delta.dot(&self.direction) / cosine
             }
@@ -472,7 +506,7 @@ impl Reference {
         // The incident phase across the launch plane, along the *launch*
         // direction: without it an oblique beam would show a spurious tilt.
         let offset = if self.infinite {
-            self.n_object * self.launch_direction.dot(&(aim.ray.origin - self.origin))
+            self.n_object * self.launch_direction.dot(&(launch_origin - self.origin))
         } else {
             0.0
         };
@@ -481,14 +515,9 @@ impl Reference {
         // algebraically, which is the point: what is left is the ray's path
         // difference from the chief and the two reference-surface terms.
         let opd_mm = -result.opl_mm + self.n_image * beyond_reference - offset;
-        Ok(PupilSample {
-            pupil,
-            image_point: Some(image_point),
-            opl_mm: absolute_opl,
-            opd_mm: Some(opd_mm),
-            opd_waves: Some(opd_mm / self.wavelength_mm),
-            blocked,
-        })
+        sample.opd_mm = Some(opd_mm);
+        sample.opd_waves = Some(opd_mm / self.wavelength_mm);
+        sample
     }
 
     /// The image record in `buffers`, if the lean trace kept one.

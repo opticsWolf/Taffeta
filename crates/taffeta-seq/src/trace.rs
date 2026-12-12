@@ -504,6 +504,59 @@ impl Keep {
     }
 }
 
+/// Live accumulator shared with a packet lane on scalar continuation.
+pub(crate) struct TraceState {
+    pub(crate) current: Ray,
+    pub(crate) n_current: Index,
+    pub(crate) opl: CompensatedSum,
+    pub(crate) path: CompensatedSum,
+    pub(crate) throughput: f64,
+    pub(crate) tir: usize,
+    pub(crate) reached: usize,
+}
+
+impl TraceState {
+    pub(crate) fn new(current: Ray, n_current: Index) -> Self {
+        Self {
+            current,
+            n_current,
+            opl: CompensatedSum::new(),
+            path: CompensatedSum::new(),
+            throughput: 1.0,
+            tir: 0,
+            reached: 0,
+        }
+    }
+
+    pub(crate) fn finish(self, blocked: Option<BlockReason>) -> TraceSummary {
+        TraceSummary {
+            blocked,
+            total_internal_reflections: self.tir,
+            exit: self.current,
+            opl_mm: self.opl.value(),
+            path_mm: self.path.value(),
+            throughput: self.throughput,
+            reached: self.reached,
+        }
+    }
+}
+
+impl TraceBuffers {
+    /// Continues a live lane at the first surface the packet did not process.
+    pub(crate) fn resume_image(
+        &mut self,
+        system: &ResolvedSystem,
+        indices: &Indices,
+        start: usize,
+        state: TraceState,
+        reference: Option<&[f64]>,
+    ) -> Result<TraceSummary> {
+        self.records.clear();
+        let keep = system.image_index().map_or(Keep::None, Keep::Only);
+        trace_from(system, (start, state), indices, &mut self.outgoing, &mut self.records, keep, reference)
+    }
+}
+
 /// The trace loop itself, on caller-owned buffers.
 ///
 /// `reference` is the chief ray's segment length per surface index, when the
@@ -520,20 +573,30 @@ fn trace_into(
     keep: Keep,
     reference: Option<&[f64]>,
 ) -> Result<TraceSummary> {
-    let mut current = *ray;
-    let mut n_current: Index = indices.object;
-    let mut opl = CompensatedSum::new();
-    let mut path = CompensatedSum::new();
-    let mut throughput = 1.0;
-    let mut tir = 0usize;
-    let mut reached = 0usize;
+    trace_from(
+        system, (0, TraceState::new(*ray, indices.object)), indices, outgoing, records, keep, reference,
+    )
+}
+
+#[inline]
+fn trace_from(
+    system: &ResolvedSystem,
+    (start, state): (usize, TraceState),
+    indices: &Indices,
+    outgoing: &mut Vec<taffeta_core::Outgoing>,
+    records: &mut Vec<SurfaceRecord>,
+    keep: Keep,
+    reference: Option<&[f64]>,
+) -> Result<TraceSummary> {
+    let TraceState { mut current, mut n_current, mut opl, mut path, mut throughput, mut tir, mut reached } = state;
+    let wavelength_nm = current.wavelength_nm;
     let mut blocked: Option<BlockReason> = None;
 
     // One outgoing-branch buffer for the whole ray, cleared at every surface: a
     // bundle trace would otherwise allocate and free once per surface per ray
     // (5047 times for a 721-ray wavefront of the Cooke triplet), which measured
     // as a quarter of the trace's cost.
-    for (index, s) in system.surfaces().iter().enumerate() {
+    for (index, s) in system.surfaces().iter().enumerate().skip(start) {
         // From `indices` when it covers this surface, and evaluated here when it
         // does not: a trace must never silently stop at the last surface the
         // indices happen to know.
@@ -541,7 +604,7 @@ fn trace_into(
             .after
             .get(index)
             .copied()
-            .unwrap_or_else(|| s.medium_after.nk(ray.wavelength_nm));
+            .unwrap_or_else(|| s.medium_after.nk(wavelength_nm));
         outgoing.clear();
         let Some(hit) = s.surface.trace(
             &current,
@@ -635,15 +698,7 @@ fn trace_into(
         }
     }
 
-    Ok(TraceSummary {
-        blocked,
-        total_internal_reflections: tir,
-        exit: current,
-        opl_mm: opl.value(),
-        path_mm: path.value(),
-        throughput,
-        reached,
-    })
+    Ok(TraceState { current, n_current, opl, path, throughput, tir, reached }.finish(blocked))
 }
 
 /// The lower bound on the ray parameter when intersecting a surface.

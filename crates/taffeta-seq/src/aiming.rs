@@ -143,6 +143,7 @@ pub struct Launcher<'a> {
     tolerance_mm: f64,
     max_iterations: usize,
     multi_start: bool,
+    scalar_bundles: bool,
 }
 
 impl<'a> Launcher<'a> {
@@ -166,6 +167,7 @@ impl<'a> Launcher<'a> {
             tolerance_mm: 1e-9,
             max_iterations: 25,
             multi_start: true,
+            scalar_bundles: false,
         })
     }
 
@@ -174,6 +176,30 @@ impl<'a> Launcher<'a> {
     pub fn with_mode(mut self, mode: AimingMode) -> Self {
         self.mode = mode;
         self
+    }
+
+    /// Forces bundle analyses using this launcher to use the scalar tracer.
+    #[must_use]
+    pub fn with_scalar_bundles(mut self, enabled: bool) -> Self {
+        self.scalar_bundles = enabled;
+        self
+    }
+
+    pub(crate) fn scalar_bundles(&self) -> bool {
+        self.scalar_bundles
+    }
+
+    pub(crate) fn trace_pupils(&self, field: Field, pupils: &[Pupil]) -> Result<Vec<crate::BundleRay>> {
+        let launches = self.for_field(field)?;
+        let rays = pupils.iter().map(|&pupil| launches.launch(pupil)).collect::<Result<Vec<_>>>()?;
+        let mut traces = Vec::new();
+        crate::trace_bundle(
+            self.system,
+            &rays,
+            crate::BundleOptions { force_scalar: self.scalar_bundles, reference: None },
+            &mut traces,
+        )?;
+        Ok(traces)
     }
 
     /// Overrides the entrance pupil radius in mm, e.g. to launch a pupil that

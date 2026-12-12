@@ -95,6 +95,15 @@ impl Asphere {
         if self.curvature == 0.0 { f64::INFINITY } else { 1.0 / self.curvature }
     }
 
+    /// Whether the built-in asphere solver would try its Newton iteration.
+    ///
+    /// A positive answer does not imply an intersection. Batch solvers use
+    /// this same domain check before refining a conic seed.
+    #[must_use]
+    pub fn may_intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> bool {
+        !bounds::misses(ray, t_min, self.domain_slab(), aperture, bounds::Region::Domain)
+    }
+
     fn base_conic(&self) -> Option<super::Conic> {
         super::Conic::from_curvature(self.curvature, self.conic_constant).ok()
     }
@@ -153,6 +162,10 @@ impl Asphere {
 }
 
 impl Geometry for Asphere {
+    fn radial_profile(&self) -> Option<super::RadialProfile<'_>> {
+        Some(super::RadialProfile::Asphere(self))
+    }
+
     fn base_conic(&self) -> Option<super::Conic> {
         Some(super::Conic {
             curvature: self.curvature,

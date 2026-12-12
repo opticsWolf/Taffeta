@@ -182,9 +182,10 @@ pub trait Coating: Send + Sync + core::fmt::Debug {
     /// the door, and the reason a coated hit costs one coating evaluation
     /// instead of two.
     ///
-    /// A scalar trace does not call this door; it calls [`Self::response`], and
-    /// the interaction decides which one by the context's
-    /// [`Answer`](crate::interaction::Answer).
+    /// The returned powers must agree with [`Self::response`]. Callers may use
+    /// this door for the powers alone, as in a sequential packet trace.
+    /// A single-ray scalar trace calls [`Self::response`], as selected by the
+    /// context's [`Answer`](crate::interaction::Answer).
     fn answer(
         &self,
         cos_i: f64,

@@ -94,6 +94,10 @@ impl Conic {
 }
 
 impl Geometry for Conic {
+    fn radial_profile(&self) -> Option<super::RadialProfile<'_>> {
+        Some(super::RadialProfile::Conic(*self))
+    }
+
     fn base_conic(&self) -> Option<Self> {
         Some(*self)
     }

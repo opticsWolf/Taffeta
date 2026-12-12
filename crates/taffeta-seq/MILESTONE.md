@@ -2639,3 +2639,67 @@ Open after this wave:
 - **The far-coordinate half of I4 is a bound, not a bug fixed.** See the table in
   §16.4: the old floor was 1e5× away from failing at a realistic scale, and the
   number to watch is the 13–115× margin `origin_resolution` keeps.
+
+## 17. Phase J1a
+
+`PacketProgram` compiles a resolved prescription at one wavelength using the
+core radial and interaction descriptions. It verifies the described sag at
+five points bit for bit. Planes, conics, and even and odd aspheres compile
+with finite real indices and refractive, reflective, pass-through or absorbing
+interactions. Coated interfaces call the effective coating's fused answer once
+per lane on the regular path. Forbes Qbfs and Qcon, Zernike, XY polynomial,
+biconic, toroid, diffractive interactions, thin lenses, and media with nonzero
+imaginary index use the scalar tracer.
+
+The program carries four rays in SoA form. It uses masked Snell and TIR,
+Citardauque conic roots, and vector circle and annulus aperture tests. Rotated
+frames use the existing quaternion transform per lane to preserve rounding at
+edges and touching surfaces. The asphere takes the conic seed and at most
+three Newton updates with the existing Horner sag and slope evaluations. A lane
+that still needs the scalar solver resumes at that surface with its current
+index and both compensated sums. Virtual hits also resume there so the scalar
+loop can validate the interaction before skipping or blocking the ray.
+
+`trace_bundle` writes ordered summaries and image records. It accepts a scalar
+override and a chief segment reference for relative OPL. OPD and its fan, spot
+and ray fans, the PSF pupil and image bandwidth use packets where available.
+MTF and the Zernike fit inherit the pupil and OPD changes. The single-ray and
+polarized entry points still use their scalar tracers. Parallel OPD jobs write
+directly into disjoint slices of the ordered sample buffer.
+
+The equivalence tests use the 1e-12 gate and exact stopping reasons. They cover
+the Cooke at three fields with absolute and chief-relative OPL, even and odd
+asphere terms and a proven Newton continuation, the tilted and decentred fold,
+zero-gap cemented interfaces, a TIR prism, competing conic roots, the edges of
+circular and annular apertures, an obscuration, a rectangular aperture, misses,
+virtual and dummy rows, absorption, surface and interaction coatings including
+navette, mixed wavelengths, and tails of one, two, and three rays. The pinned
+analysis expectations passed with their existing values. The workspace tests,
+all-target Clippy and warning-denied workspace docs passed.
+
+### Release measurements
+
+The ignored `packet_release_cost` test alternates the forced scalar and
+automatic paths in eight blocks. Each column gives the fastest block average
+per call on the same fixtures. These readings were taken on the shared machine
+and are indicative. The coordinator will remeasure on a quiet machine.
+
+| Workload | Default scalar → packet | Speedup | PGO v3 scalar → packet | Speedup |
+|---|---:|---:|---:|---:|
+| Cooke, 721 rays | 1.124 → 3.632 M rays/s | 3.23× | 0.953 → 5.307 M rays/s | 5.57× |
+| MTF pupil, 64², 1 thread | 3.943 → 1.537 ms | 2.56× | 4.633 → 1.416 ms | 3.27× |
+| MTF pupil, 64², 8 threads | 0.830 → 0.341 ms | 2.43× | 0.997 → 0.314 ms | 3.17× |
+| Seidel + OPD(721) + 37-term Zernike, 1 thread | 0.751 → 0.295 ms | 2.55× | 0.854 → 0.232 ms | 3.68× |
+| Seidel + OPD(721) + 37-term Zernike, 8 threads | 0.195 → 0.095 ms | 2.05× | 0.214 → 0.088 ms | 2.43× |
+| Forbes, 721 rays, forced scalar → automatic refusal | 2.734 → 2.765 M rays/s | 1.01× | 2.482 → 2.497 M rays/s | 1.01× |
+
+With the same default-release kernel and test, the plain `[f64; 4]` backend
+traced 2.901 M Cooke rays/s against its scalar baseline of 1.126 M rays/s.
+`wide::f64x4` reached 3.714 M rays/s, 1.28× the array throughput, and is the
+backend kept. The array build passed the same per-ray gate.
+
+Run the table with `cargo test --release -p taffeta-seq --test packet -- --ignored --nocapture --test-threads=1`.
+For PGO v3, use `bash scripts/pgo-v3.sh cargo test -p taffeta-seq --test packet -- --ignored --nocapture --test-threads=1`.
+J1b can use the same program for lane-wise Jones and PRT accumulation and
+retain coating amplitudes from the fused door. Its performance gate compares
+packet polarized against both packet scalar and scalar polarized.

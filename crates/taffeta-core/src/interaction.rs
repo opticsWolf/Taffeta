@@ -340,8 +340,30 @@ pub enum InteractionKind {
     Composite,
 }
 
+/// Complete prescription of a built-in interaction supported by a batch solver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimpleInteraction {
+    /// Snell refraction with total internal reflection.
+    Refractive(Refractive),
+    /// Specular reflection.
+    Reflective(Reflective),
+    /// Transmits the incoming direction unchanged.
+    PassThrough,
+    /// Removes the ray.
+    Absorbing,
+}
+
 /// The physics of a surface.
 pub trait Interaction: Send + Sync + core::fmt::Debug {
+    /// Opts in to a batch solver with the supplied complete prescription.
+    ///
+    /// The description promises the built-in interaction's branch directions,
+    /// ordering and weights, with an effective coating from this answer or the
+    /// surface. A hit-dependent wrapper must return `None`.
+    fn simple_interaction(&self) -> Option<(SimpleInteraction, Option<&dyn Coating>)> {
+        None
+    }
+
     /// Footprints and optical interactions for a surface with local regions.
     fn regions(&self) -> &[(crate::Aperture, Arc<dyn Interaction>)] {
         &[]
@@ -432,6 +454,13 @@ impl Coated {
 }
 
 impl Interaction for Coated {
+    fn simple_interaction(&self) -> Option<(SimpleInteraction, Option<&dyn Coating>)> {
+        let (kind, inner_coating) = self.interaction.simple_interaction()?;
+        // The innermost wrapper installs its coating last.
+        let coating = inner_coating.unwrap_or(&*self.coating);
+        Some((kind, Some(coating)))
+    }
+
     fn regions(&self) -> &[(crate::Aperture, Arc<dyn Interaction>)] {
         self.interaction.regions()
     }
@@ -479,6 +508,10 @@ pub struct Refractive {
 }
 
 impl Interaction for Refractive {
+    fn simple_interaction(&self) -> Option<(SimpleInteraction, Option<&dyn Coating>)> {
+        Some((SimpleInteraction::Refractive(*self), None))
+    }
+
     #[inline]
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         let d = ctx.direction;
@@ -547,6 +580,10 @@ pub struct Reflective {
 }
 
 impl Interaction for Reflective {
+    fn simple_interaction(&self) -> Option<(SimpleInteraction, Option<&dyn Coating>)> {
+        Some((SimpleInteraction::Reflective(*self), None))
+    }
+
     #[inline]
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         let d = ctx.direction;
@@ -811,6 +848,10 @@ impl Interaction for ThinLens {
 pub struct PassThrough;
 
 impl Interaction for PassThrough {
+    fn simple_interaction(&self) -> Option<(SimpleInteraction, Option<&dyn Coating>)> {
+        Some((SimpleInteraction::PassThrough, None))
+    }
+
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         out.push(Branch::new(ctx.direction, 1.0, BranchKind::Transmitted));
     }
@@ -829,6 +870,10 @@ impl Interaction for PassThrough {
 pub struct Absorbing;
 
 impl Interaction for Absorbing {
+    fn simple_interaction(&self) -> Option<(SimpleInteraction, Option<&dyn Coating>)> {
+        Some((SimpleInteraction::Absorbing, None))
+    }
+
     fn interact(&self, _ctx: &Context<'_>, _out: &mut Vec<Branch>) {}
 
     fn paraxial_power(&self, _curvature: f64, _n1: f64, _n2: f64, _wavelength_nm: f64) -> f64 {

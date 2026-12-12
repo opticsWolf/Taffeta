@@ -80,14 +80,14 @@ impl SpotDiagram {
     ) -> Result<Self> {
         let mut points = Vec::with_capacity(pattern.count());
         let mut chief = None;
-        for pupil in pattern.points() {
-            let ray = launcher.launch(field, pupil)?;
-            let result = crate::trace::trace(launcher.system(), &ray)?;
+        let pupils = pattern.points();
+        let traces = launcher.trace_pupils(field, &pupils)?;
+        for (pupil, result) in pupils.into_iter().zip(traces) {
             let point = result
-                .record_at_image(launcher.system())
-                .filter(|_| result.blocked.is_none())
+                .image
+                .filter(|_| result.summary.blocked.is_none())
                 .map(|r| Vec2::new(r.local.x, r.local.y));
-            let blocked = result.blocked;
+            let blocked = result.summary.blocked;
             if pupil == Pupil::on_axis() {
                 chief = point;
             }
@@ -212,17 +212,17 @@ impl RayFan {
         samples: usize,
     ) -> Result<Self> {
         let mut points = Vec::new();
-        for pupil in PupilPattern::fan_points(axis, samples) {
-            let ray = launcher.launch(field, pupil)?;
-            let result = crate::trace::trace(launcher.system(), &ray)?;
+        let pupils = PupilPattern::fan_points(axis, samples);
+        let traces = launcher.trace_pupils(field, &pupils)?;
+        for (pupil, result) in pupils.into_iter().zip(traces) {
             let transverse_mm = result
-                .record_at_image(launcher.system())
-                .filter(|_| result.blocked.is_none())
+                .image
+                .filter(|_| result.summary.blocked.is_none())
                 .map(|r| match axis {
                     FanAxis::Tangential => r.local.y,
                     FanAxis::Sagittal => r.local.x,
                 });
-            points.push(FanPoint { pupil, transverse_mm, blocked: result.blocked });
+            points.push(FanPoint { pupil, transverse_mm, blocked: result.summary.blocked });
         }
         Ok(Self { field, wavelength_nm: launcher.wavelength_nm(), axis, points })
     }

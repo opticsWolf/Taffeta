@@ -827,6 +827,7 @@ dependencies = [
  "taffeta-core",
  "taffeta-materials",
  "thiserror",
+ "wide",
 ]
 
 [[package]]

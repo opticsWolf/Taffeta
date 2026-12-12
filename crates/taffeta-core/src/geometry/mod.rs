@@ -33,8 +33,37 @@ pub use polynomial::{XyPolynomial, XyTerm, Zernike, noll_to_nm};
 use crate::aperture::Aperture;
 use crate::types::{Hit, Ray, Vec3};
 
+/// Complete prescription of a geometry using the built-in radial solver.
+#[derive(Debug, Clone, Copy)]
+pub enum RadialProfile<'a> {
+    /// A plane or an undeformed conic.
+    Conic(Conic),
+    /// A conic with even and odd radial departures.
+    Asphere(&'a Asphere),
+}
+
+impl RadialProfile<'_> {
+    /// Evaluates the described prescription using the built-in sag kernel.
+    #[must_use]
+    pub fn sag(self, x: f64, y: f64) -> Option<f64> {
+        match self {
+            Self::Conic(conic) => conic.sag(x, y),
+            Self::Asphere(asphere) => asphere.sag(x, y),
+        }
+    }
+}
+
 /// A surface shape `z = sag(x, y)` in local coordinates (mm).
 pub trait Geometry: Send + Sync + core::fmt::Debug {
+    /// Opts in to a radial batch solver with the supplied complete prescription.
+    ///
+    /// A description promises the built-in shape's sag, normal, intersection
+    /// domain and choice among roots. Display-only approximations must return
+    /// `None`.
+    fn radial_profile(&self) -> Option<RadialProfile<'_>> {
+        None
+    }
+
     /// Sag in mm at (x, y), or `None` where the surface is undefined.
     fn sag(&self, x: f64, y: f64) -> Option<f64>;
 
