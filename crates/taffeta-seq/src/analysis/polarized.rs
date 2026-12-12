@@ -3,7 +3,7 @@
 //!
 //! The scalar analyses bin an image point and read the optical path; a
 //! polarization analysis wants two more numbers per pupil point, and both come
-//! from the accumulated 3×3 matrix of [`trace_polarized`]:
+//! from the accumulated 3×3 matrix of the polarized bundle trace:
 //!
 //! - the **power** the input state got through, `|E_out|²`, which for a unit
 //!   state is also the transmission — it equals the scalar trace's throughput
@@ -26,7 +26,7 @@ use taffeta_core::polarization::JonesVector;
 use crate::aiming::{AimingMode, Launcher};
 use crate::error::Result;
 use crate::field::{Field, Pupil};
-use crate::polarized::trace_polarized;
+use crate::packet::trace_polarized_bundle;
 use crate::system::ResolvedSystem;
 use crate::trace::BlockReason;
 
@@ -100,11 +100,14 @@ impl PolarizedPupilMap {
         pattern: PupilPattern,
         input: JonesVector,
     ) -> Result<Self> {
-        let mut points = Vec::with_capacity(pattern.count());
-        for pupil in pattern.points() {
-            let ray = launcher.launch(field, pupil)?;
-            let traced = trace_polarized(launcher.system(), &ray, &input)?;
-            let reached = !traced.steps.is_empty();
+        let pupils = pattern.points();
+        let launches = launcher.for_field(field)?;
+        let rays = pupils.iter().map(|&pupil| launches.launch(pupil)).collect::<Result<Vec<_>>>()?;
+        let mut traces = Vec::new();
+        trace_polarized_bundle(launcher.system(), &rays, &input, launcher.scalar_bundles(), &mut traces)?;
+        let mut points = Vec::with_capacity(pupils.len());
+        for (pupil, traced) in pupils.into_iter().zip(traces) {
+            let reached = traced.summary.reached != 0;
             let jones = traced.jones();
             points.push(PolarizedPupilPoint {
                 pupil,
@@ -112,8 +115,8 @@ impl PolarizedPupilMap {
                 scalar_power: reached.then(|| traced.scalar_power()),
                 diattenuation: jones.map(|j| j.diattenuation()),
                 retardance: jones.and_then(|j| j.retardance()),
-                signed_retardance: traced.signed_retardance(),
-                blocked: traced.trace.blocked,
+                signed_retardance: jones.and_then(|j| j.signed_retardance(0.0)),
+                blocked: traced.summary.blocked,
             });
         }
         Ok(Self { field, wavelength_nm: launcher.wavelength_nm(), input, points })

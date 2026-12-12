@@ -2703,3 +2703,160 @@ For PGO v3, use `bash scripts/pgo-v3.sh cargo test -p taffeta-seq --test packet 
 J1b can use the same program for lane-wise Jones and PRT accumulation and
 retain coating amplitudes from the fused door. Its performance gate compares
 packet polarized against both packet scalar and scalar polarized.
+
+## 18. Phase J1b
+
+`PacketProgram::trace_polarized` and `trace_polarized_bundle` use the J1a
+intersections, Snell and TIR masks, and aperture decisions. The new bundle
+result carries the exit field and a 2×2 operator in the transported basis, with
+Jones readout and 3×3 PRT expansion on demand. The polarized pupil map uses the
+bundle path and honors the launcher's scalar override.
+
+The packet carries the field, basis and operator in four lanes. Real Fresnel
+transmission uses the same amplitude normalization as the reference. The
+additive `Coating::is_bare_fresnel` opt-in lets the built-in Fresnel coating
+use those lane equations in both packet modes, with matching transmission
+powers. Other coatings use the existing powers-and-amplitudes context per
+polarized lane. The test with a counting coating verifies one fused answer per
+coated hit. An explicit-Fresnel Cooke test also checks the scalar packet output
+against the bare-interface packet and the single-ray reference off axis.
+
+The scalar polarized tracer has a separate continuation with the field, index,
+geometric and optical path, and the transported operator. The additive
+`BeamFrame::from_transported_pair` restores the carried axes on fallback
+without changing their rounding. The packet preserves the scalar polarized
+loop's sum order for geometric path and OPL. Rejected programs use that loop
+from launch, and exceptional lanes use it from the first surface they still
+need to process.
+
+The scalar recording loop retains its direct entry from launch. It carries a
+real field and real 2×2 operator in their real representations while the path
+permits it, and switches to the complex arithmetic when phase enters. The
+recording choice specializes the loop at compile time. In 16 alternated runs
+of the original pair test with a separate build of HEAD (`b90a244`), the median
+scalar time was 32.25 ms at HEAD and 32.45 ms with the changes. The scalar
+polarized median was 47.60 ms at HEAD and 47.95 ms with the changes (+0.7%).
+
+The per-ray gate compares geometry, throughput, field, and every Jones and
+PRT element against the full scalar polarized tracer. Coverage includes the
+Cooke at three fields, even and odd asphere terms with a Newton continuation,
+tilted and decentred folds, cemented surfaces, a TIR prism, competing conic
+roots, aperture edges, an obscuration, misses, virtual and dummy rows,
+absorption, Navette and interaction-owned coatings, mixed wavelengths, refusals,
+and packet tails of one, two, and three rays. The pinned analysis expectations
+passed with their existing values.
+
+The full single-ray history, field recording, and a launch defined directly
+as a world-frame field use the scalar entry points. Coated and complex
+interface answers, including TIR phases, are evaluated per lane, with the
+results accumulated by the packet transport.
+
+### Release measurements
+
+`polarized_packet_release_cost` uses the 127-ray Cooke pattern and 200
+repetitions from the original polarized pair test. Each row gives the fastest
+elapsed time for 25,400 rays across eight interleaved timing passes. These are
+indicative shared-machine measurements.
+
+| Build and Cooke configuration | Packet scalar | Packet polarized | Full scalar polarized | Packet polarized + PRT readout | Packet polarized / packet scalar | Packet polarized / full scalar polarized |
+|---|---:|---:|---:|---:|---:|---:|
+| Default, explicit Fresnel | 8.080 ms | 14.008 ms | 46.684 ms | 14.708 ms | 1.73× | 0.30× |
+| PGO v3, explicit Fresnel | 5.595 ms | 8.150 ms | 48.252 ms | 8.706 ms | 1.46× | 0.17× |
+| Default, bare interfaces | 8.073 ms | 14.045 ms | 45.647 ms | 14.639 ms | 1.74× | 0.31× |
+| PGO v3, bare interfaces | 5.581 ms | 8.101 ms | 47.516 ms | 8.714 ms | 1.45× | 0.17× |
+| Default, Navette entrance | 10.132 ms | 19.176 ms | 49.396 ms | 19.811 ms | 1.89× | 0.39× |
+| PGO v3, Navette entrance | 7.593 ms | 11.625 ms | 51.910 ms | 12.155 ms | 1.53× | 0.22× |
+
+Both Fresnel fixtures use the same lane transmission equations in each packet
+mode. With this equalized baseline the 1.35× target remains open.
+
+Temporary default-release ablation builds on the explicit Fresnel fixture
+measured 8.85 ms for polarized geometry and result assembly, 9.31 ms with
+amplitude normalization and per-surface coefficient materialization, 12.07 ms
+with hit basis and field transport, and 13.42 ms with carried-frame and
+operator accumulation. The stages add roughly 0.46, 2.76, and 1.35 ms per
+block respectively. These are differential measurements, including changes
+in register allocation between builds. The fast path retained from the trial
+skips the carried-frame cross terms when every live lane meets the existing
+alignment test. Reciprocal basis normalization, forcing a separate call for
+polarization, and additional full-packet mask branches did not improve the
+default bench. The diagnostic builds were discarded.
+
+On the J1a 721-ray scalar bundle benchmark, the PGO v3 rerun measured
+5.17 M rays/s. The J1a quiet-machine review remains the reference for that
+benchmark.
+
+Workspace tests, all-target Clippy and warning-denied workspace docs passed.
+Run the cost test with
+`cargo test --release -p taffeta-seq --test packet polarized_packet_release_cost -- --ignored --nocapture --test-threads=1`.
+Use `bash scripts/pgo-v3.sh cargo test -p taffeta-seq --test packet polarized_packet_release_cost -- --ignored --nocapture --test-threads=1`
+for PGO v3.
+
+### Local Jones transport and field-only output
+
+`trace_polarized_field_bundle` returns each exit field and its trace summary
+without carrying a frame or accumulating an operator. `trace_polarized_bundle`
+continues to return the Jones and PRT operator with the field. The pupil
+analysis still requests the operator. Unsupported systems and exceptional
+lanes use scalar polarized continuations with the corresponding output mode.
+The legacy single-ray recording loop is unchanged in this round.
+
+The packet uses the incident direction and normal as supplied by the kernel.
+It selects the degenerate transverse axis with lane masks, then normalizes
+the selected axis with a square root. With only this change, the full
+operator went from 13.883 to 13.690 ms with explicit Fresnel and from 13.944
+to 13.652 ms with bare interfaces. Carrying both local axes and their Jones
+coefficients took 15.058 and 14.993 ms. Keeping one axis with a handedness
+flag took 14.720 ms in both cases. Skipping the operator and its outgoing
+basis normalization then brought the field-only path to about 11.9 ms.
+
+The final field representation folds the reflection sign into the second
+coefficient. Two dot products provide the rotation between successive local
+bases. The kernel applies it directly to the complex coefficients and rebuilds
+the world field at exit or scalar continuation. The real and imaginary parts
+already occupy separate SIMD vectors. Surface coefficients feed the current
+hit directly and have no per-surface history storage.
+
+The default-release ablation on explicit Fresnel measured 8.485 ms with
+geometry and field-only result assembly, 8.616 ms with amplitudes forced
+live, and 10.288 ms with local field transport. Requesting the operator added
+3.970 ms, including the carried frame and the wider result. Expanding it to
+world PRT added 0.620 ms. Temporary diagnostic builds change how the compiler
+allocates registers, so these differences are estimates. Marking the operator
+accumulation out of line saved about 0.2 ms in the full path and added about
+0.3 ms to field-only output. The final build keeps the inline version.
+
+At an ordinary real Fresnel hit, the field path adds two cross products, a
+norm and square root with component divisions, two rotation dot products,
+four rotation multiplies and two sums, amplitude scaling, and lane selections
+to the shared geometric trace. The full operator also normalizes the exit p
+axis, evaluates four carried-frame dot products, and updates the carried pair
+and the 2×2 matrix. The field-only speed is therefore a lower bound for the
+measured build that also returns the operator.
+
+The existing per-ray equivalence suite checks both output modes against the
+full scalar polarized tracer, including the Navette and explicit Fresnel
+cases. In a new set of 16 interleaved original pair-test runs, the scalar
+median was 31.20 ms in both builds. The scalar polarized medians were 46.15 ms
+at the archived HEAD and 46.85 ms with J1b (+1.5%). A second run of 32
+interleaved pairs measured 31.50 and 32.10 ms for scalar and 46.85 and 47.30 ms
+for scalar polarized (+1.0%). The scalar polarized interquartile ranges
+overlapped at 46.4–47.7 and 47.0–48.1 ms.
+
+| Build and Cooke configuration | Packet scalar | Scalar polarized | Packet field only | Packet with operator | Expanded PRT | Field / packet scalar | Operator / packet scalar | PRT / packet scalar |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Default, explicit Fresnel | 7.892 ms | 46.499 ms | 10.288 ms | 14.258 ms | 14.878 ms | 1.30× | 1.81× | 1.89× |
+| PGO v3, explicit Fresnel | 5.770 ms | 49.488 ms | 6.490 ms | 8.557 ms | 9.160 ms | 1.12× | 1.48× | 1.59× |
+| Default, bare interfaces | 7.855 ms | 45.479 ms | 10.286 ms | 14.201 ms | 14.858 ms | 1.31× | 1.81× | 1.89× |
+| PGO v3, bare interfaces | 5.777 ms | 48.806 ms | 6.543 ms | 8.477 ms | 9.186 ms | 1.13× | 1.47× | 1.59× |
+| Default, Navette entrance | 9.989 ms | 49.512 ms | 14.149 ms | 18.849 ms | 19.437 ms | 1.42× | 1.89× | 1.95× |
+| PGO v3, Navette entrance | 7.735 ms | 52.589 ms | 9.990 ms | 12.037 ms | 12.598 ms | 1.29× | 1.56× | 1.63× |
+
+The field-only Fresnel path meets the 1.35× target in both builds. The full
+operator still exceeds it. Compared with the scalar polarized tracer, the
+explicit Fresnel field path took 22% of the time in the default build and
+13% with PGO v3. The full operator took 31% and 17%, respectively. The same
+shared-machine timing protocol applies to this table.
+
+The workspace test suite, all-target Clippy and warning-denied workspace docs
+passed after this round. The packet suite passed in both release builds.

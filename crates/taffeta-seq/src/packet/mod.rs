@@ -3,6 +3,11 @@
 mod geometry;
 mod kernel;
 mod lanes;
+mod polarized;
+
+pub use polarized::{
+    PolarizedBundleRay, PolarizedFieldRay, trace_polarized_bundle, trace_polarized_field_bundle,
+};
 
 use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::Index;
@@ -38,6 +43,7 @@ struct Operation<'a> {
     profile: RadialProfile<'a>,
     interaction: SimpleInteraction,
     coating: Option<&'a dyn Coating>,
+    bare_fresnel: bool,
     surface: &'a Surface,
     aperture: Option<&'a Aperture>,
     n_next: Index,
@@ -99,10 +105,12 @@ impl<'a> PacketProgram<'a> {
                     .rotation_matrix()
                     .is_identity(0.0)
                     .then(|| (frame.to_local_point(Vec3::zeros()), frame.origin()));
+                let coating = coating.or(surface.coating.as_deref());
                 Some(Operation {
                     profile,
                     interaction,
-                    coating: coating.or(surface.coating.as_deref()),
+                    coating,
+                    bare_fresnel: coating.is_none_or(Coating::is_bare_fresnel),
                     surface,
                     aperture: surface.aperture.as_ref(),
                     n_next,

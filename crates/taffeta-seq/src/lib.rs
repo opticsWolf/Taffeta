@@ -92,7 +92,7 @@ pub mod trace;
 pub use error::{Result, SeqError};
 pub use field::{Field, FieldGroup, Pupil};
 pub use footprint::{FOOTPRINT_RING_SAMPLES, SemiDiameterSolve};
-pub use packet::{BundleOptions, BundleRay, PacketProgram, trace_bundle};
+pub use packet::{BundleOptions, BundleRay, PacketProgram, PolarizedBundleRay, PolarizedFieldRay, trace_bundle, trace_polarized_bundle, trace_polarized_field_bundle};
 pub use system::{
     ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem,
     SurfaceRole,

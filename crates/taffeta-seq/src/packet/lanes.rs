@@ -11,6 +11,21 @@ pub(super) struct V {
 }
 
 impl V {
+    pub const ZERO: Self = Self {
+        x: F::ZERO,
+        y: F::ZERO,
+        z: F::ZERO,
+    };
+
+    #[inline]
+    pub fn cross(self, rhs: Self) -> Self {
+        Self {
+            x: self.y * rhs.z - self.z * rhs.y,
+            y: self.z * rhs.x - self.x * rhs.z,
+            z: self.x * rhs.y - self.y * rhs.x,
+        }
+    }
+
     #[inline]
     pub fn from_lanes(lanes: [Vec3; 4]) -> Self {
         Self {

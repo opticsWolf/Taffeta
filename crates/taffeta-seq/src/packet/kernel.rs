@@ -1,15 +1,23 @@
 use taffeta_core::compensated::CompensatedSum;
 use taffeta_core::fresnel::Index;
-use taffeta_core::interaction::{BranchKind, SimpleInteraction};
-use taffeta_core::{Ray, Vec3, snell};
+use taffeta_core::interaction::{BranchKind, Context, SimpleInteraction};
+use taffeta_core::polarization::{JonesVector, branch_amplitudes};
+use taffeta_core::{Hit, Ray, Vec3, snell};
 use wide::{CmpGe, CmpGt, CmpLt};
 
-use super::geometry::{aperture_mask, intersect};
+use super::geometry::{Intersection, aperture_mask, intersect};
 use super::lanes::{F, V, each, mask};
+use super::polarized::{C, Channels, LightHit, LightPacket, PolarizedOutput};
 use super::{BundleRay, Operation, PacketProgram};
 use crate::Result;
+use crate::polarized::{PolarizedState, return_branches, take_branches};
 use crate::system::SurfaceRole;
 use crate::trace::{BlockReason, SurfaceRecord, TraceBuffers, TraceState};
+
+enum Output<'a> {
+    Scalar(&'a mut TraceBuffers, &'a mut Vec<BundleRay>),
+    Polarized(JonesVector, PolarizedOutput<'a>),
+}
 
 impl PacketProgram<'_> {
     pub(crate) fn trace_packet(
@@ -19,6 +27,40 @@ impl PacketProgram<'_> {
         buffers: &mut TraceBuffers,
         out: &mut Vec<BundleRay>,
     ) -> Result<()> {
+        self.trace_kernel::<false, false>(rays, reference, Output::Scalar(buffers, out))
+    }
+
+    pub(super) fn trace_packet_polarized(
+        &self,
+        rays: &[Ray],
+        input: JonesVector,
+        out: PolarizedOutput<'_>,
+    ) -> Result<()> {
+        match out {
+            PolarizedOutput::Field(_) => {
+                self.trace_kernel::<true, false>(rays, None, Output::Polarized(input, out))
+            }
+            PolarizedOutput::Operator(_) => {
+                self.trace_kernel::<true, true>(rays, None, Output::Polarized(input, out))
+            }
+        }
+    }
+
+    #[inline]
+    fn trace_kernel<const POLARIZED: bool, const OPERATOR: bool>(
+        &self,
+        rays: &[Ray],
+        reference: Option<&[f64]>,
+        output: Output<'_>,
+    ) -> Result<()> {
+        let mut light = if POLARIZED {
+            let Output::Polarized(input, _) = &output else {
+                unreachable!()
+            };
+            Some(LightPacket::new(*input))
+        } else {
+            None
+        };
         let input: [Ray; 4] = std::array::from_fn(|i| rays.get(i).copied().unwrap_or(rays[0]));
         let mut p = V::from_lanes(input.map(|r| r.origin));
         let mut d = V::from_lanes(input.map(|r| r.direction));
@@ -31,6 +73,8 @@ impl PacketProgram<'_> {
         let mut image = [None; 4];
         let mut opl = [CompensatedSum::new(); 4];
         let mut path = [CompensatedSum::new(); 4];
+        let mut polarized_opl = F::ZERO;
+        let mut polarized_path = F::ZERO;
         let mut count = [0; 4];
         let mut tir = [0; 4];
         let mut throughput = F::ONE;
@@ -52,7 +96,8 @@ impl PacketProgram<'_> {
             let vignetted = !aperture_mask(op.aperture, hit.point);
             let front = incoming.dot(hit.normal).cmp_lt(F::ZERO);
             let normal = V::blend(front, hit.normal, hit.normal.scaled(-F::ONE));
-            let bend = op.bend(
+            let mut channels = Channels::UNIT;
+            let bend = op.bend::<POLARIZED>(
                 Incident {
                     direction: incoming,
                     normal,
@@ -62,11 +107,14 @@ impl PacketProgram<'_> {
                     front,
                     found,
                 },
+                &hit,
                 self.wavelength_nm,
+                &mut channels,
             );
             let n_next = F::splat(op.n_next.re);
             let global_point = op.global_point(hit.point);
-            let (direction, norm) = op.global_direction(bend.direction).normalized();
+            let outgoing_direction = op.global_direction(bend.direction);
+            let (direction, norm) = outgoing_direction.normalized();
             let outgoing_energy = energy * bend.weight;
             let good_output = if op.interaction == SimpleInteraction::Absorbing {
                 !F::ZERO
@@ -106,7 +154,13 @@ impl PacketProgram<'_> {
             let segments = hit.t.to_array();
             let optical = segment_opl.to_array();
             let accepted_bits = accepted.move_mask();
-            if accepted_bits == 0b1111 {
+            if POLARIZED {
+                polarized_opl = accepted.blend(polarized_opl + segment_opl, polarized_opl);
+                polarized_path = accepted.blend(polarized_path + hit.t, polarized_path);
+                for lane in each(accepted_bits) {
+                    count[lane] += 1;
+                }
+            } else if accepted_bits == 0b1111 {
                 for lane in 0..4 {
                     path[lane].add(segments[lane]);
                     opl[lane].add(optical[lane]);
@@ -123,7 +177,7 @@ impl PacketProgram<'_> {
                 tir[lane] += 1;
             }
             let n_after = crossed.blend(n_next, n);
-            if Some(row.index) == image_index && accepted_bits != 0 {
+            if !POLARIZED && Some(row.index) == image_index && accepted_bits != 0 {
                 let before = d.into_lanes();
                 let normals = op.global_direction(normal).into_lanes();
                 let points = global_point.into_lanes();
@@ -162,6 +216,17 @@ impl PacketProgram<'_> {
             }
 
             let outgoing = accepted & !absorbed;
+            if POLARIZED && let Some(light) = &mut light {
+                light.apply::<OPERATOR>(LightHit {
+                    incoming: d,
+                    normal: op.global_direction(normal),
+                    outgoing: outgoing_direction,
+                    active: accepted,
+                    branch: outgoing,
+                    reflected: !bend.crossed,
+                    channels,
+                });
+            }
             throughput = (outgoing & energy.cmp_gt(F::ZERO))
                 .blend(throughput * (outgoing_energy / energy), throughput);
             p = V::blend(outgoing, global_point, p);
@@ -181,6 +246,10 @@ impl PacketProgram<'_> {
         let media = n.to_array();
         let imaginary = n_im.to_array();
         let weights = throughput.to_array();
+        let polarized_opl = polarized_opl.to_array();
+        let polarized_path = polarized_path.to_array();
+        let fields = light.as_ref().map(|light| light.world_fields(d));
+        let mut output = output;
         for lane in 0..rays.len() {
             let state = TraceState {
                 current: Ray {
@@ -196,18 +265,54 @@ impl PacketProgram<'_> {
                 tir: tir[lane],
                 reached: count[lane],
             };
-            let summary = if let Some(start) = fallback[lane] {
-                let result =
-                    buffers.resume_image(self.system, &self.indices, start, state, reference)?;
-                image[lane] = buffers.records().first().copied().or(image[lane]);
-                result
-            } else {
-                state.finish(blocked[lane])
-            };
-            out.push(BundleRay {
-                summary,
-                image: image[lane],
-            });
+            match &mut output {
+                Output::Scalar(buffers, out) if !POLARIZED => {
+                    let summary = if let Some(start) = fallback[lane] {
+                        let result = buffers.resume_image(
+                            self.system,
+                            &self.indices,
+                            start,
+                            state,
+                            reference,
+                        )?;
+                        image[lane] = buffers.records().first().copied().or(image[lane]);
+                        result
+                    } else {
+                        state.finish(blocked[lane])
+                    };
+                    out.push(BundleRay {
+                        summary,
+                        image: image[lane],
+                    });
+                }
+                Output::Polarized(_, out) if POLARIZED => {
+                    let medium = state.n_current;
+                    let mut summary = state.finish(blocked[lane]);
+                    summary.opl_mm = polarized_opl[lane];
+                    summary.path_mm = polarized_path[lane];
+                    if let (Some(light), Some(fields)) = (&light, &fields) {
+                        if let Some(start) = fallback[lane] {
+                            let state = PolarizedState {
+                                summary,
+                                medium,
+                                light: light.lane(lane, fields[lane]),
+                            };
+                            out.finish_scalar(self.system, start, state)?;
+                        } else {
+                            match out {
+                                PolarizedOutput::Field(out) if !OPERATOR => {
+                                    out.push(light.complete_field(lane, summary, fields[lane]))
+                                }
+                                PolarizedOutput::Operator(out) if OPERATOR => {
+                                    out.push(light.complete(lane, summary, fields[lane]))
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                    }
+                }
+                _ => unreachable!(),
+            }
         }
         Ok(())
     }
@@ -222,6 +327,7 @@ struct Bend {
     fallback: F,
 }
 
+#[derive(Clone, Copy)]
 struct Incident {
     direction: V,
     normal: V,
@@ -272,7 +378,13 @@ impl Operation<'_> {
     }
 
     #[inline]
-    fn bend(&self, incident: Incident, wavelength: f64) -> Bend {
+    fn bend<const POLARIZED: bool>(
+        &self,
+        incident: Incident,
+        hit: &Intersection,
+        wavelength: f64,
+        channels: &mut Channels,
+    ) -> Bend {
         let Incident {
             direction: d,
             normal,
@@ -323,7 +435,31 @@ impl Operation<'_> {
                 .0;
             bend.direction = V::blend(bend.tir, reflected, refracted);
         }
-        if let Some(coating) = self.coating {
+        if !reflect && self.bare_fresnel {
+            let (t, valid, transmission) =
+                transmission::<POLARIZED>(n, F::splat(self.n_next.re), cos);
+            bend.weight = bend.tir.blend(F::ONE, t);
+            bend.fallback = !bend.tir & !valid;
+            if POLARIZED {
+                *channels = transmission;
+                if (found & bend.tir).any() {
+                    self.polarized_channels(
+                        incident,
+                        hit,
+                        wavelength,
+                        found & bend.tir,
+                        &mut bend,
+                        channels,
+                    );
+                }
+            } else if branching {
+                bend.fallback |= !bend.tir & energy.cmp_gt(F::splat(f64::MAX / 2.0));
+            }
+        } else if POLARIZED {
+            if found.any() {
+                self.polarized_channels(incident, hit, wavelength, found, &mut bend, channels);
+            }
+        } else if let Some(coating) = self.coating {
             let mut weights = [1.0; 4];
             let mut secondary = [false; 4];
             let cos = cos.to_array();
@@ -366,18 +502,74 @@ impl Operation<'_> {
             }
             bend.weight = F::new(weights);
             bend.fallback = mask(secondary);
-        } else if !reflect {
-            let (t, valid) = transmission(n, F::splat(self.n_next.re), cos);
-            bend.weight = bend.tir.blend(F::ONE, t);
-            // Validate extreme weights with the scalar secondary branch too.
-            let large_energy = if branching {
-                energy.cmp_gt(F::splat(f64::MAX / 2.0))
-            } else {
-                F::ZERO
-            };
-            bend.fallback = !bend.tir & (!valid | large_energy);
         }
         bend
+    }
+
+    /// The scalar fused interaction door for coated and complex-amplitude lanes.
+    fn polarized_channels(
+        &self,
+        incident: Incident,
+        hit: &Intersection,
+        wavelength: f64,
+        lanes: F,
+        bend: &mut Bend,
+        channels: &mut Channels,
+    ) {
+        let Incident {
+            direction,
+            normal,
+            n,
+            n_im,
+            front,
+            ..
+        } = incident;
+        let incoming = direction.into_lanes();
+        let normals = normal.into_lanes();
+        let points = hit.point.into_lanes();
+        let times = hit.t.to_array();
+        let n = n.to_array();
+        let n_im = n_im.to_array();
+        let front = front.move_mask();
+        let mut directions = bend.direction.into_lanes();
+        let mut weights = bend.weight.to_array();
+        let mut s = channels.s.re.to_array().map(|re| Index::new(re, 0.0));
+        let mut p = channels.p.re.to_array().map(|re| Index::new(re, 0.0));
+        let mut branches = take_branches();
+        for i in each(lanes.move_mask()) {
+            let hit = Hit {
+                t: times[i],
+                point: points[i],
+                normal: normals[i],
+                front_face: front & (1 << i) != 0,
+            };
+            let ctx = Context::new(
+                incoming[i],
+                &hit,
+                Index::new(n[i], n_im[i]),
+                self.n_next,
+                wavelength,
+                self.coating,
+            )
+            .with_amplitudes();
+            branches.clear();
+            self.surface.interaction.interact(&ctx, &mut branches);
+            if let Some(primary) = branches.first() {
+                let amplitudes = branch_amplitudes(&ctx, primary, self.surface.interaction.kind());
+                directions[i] = primary.direction;
+                weights[i] = primary.weight;
+                s[i] = amplitudes.s;
+                p[i] = amplitudes.p;
+            }
+        }
+        bend.direction = V::from_lanes(directions);
+        bend.weight = F::new(weights);
+        *channels = Channels {
+            s: C::lanes(s),
+            p: C::lanes(p),
+            real: s.iter().chain(&p).all(|z| z.im == 0.0),
+        };
+        return_branches(branches);
     }
 }
 
@@ -385,7 +577,7 @@ impl Operation<'_> {
 /// amplitude calculation. If its radicand crosses the critical angle due to
 /// rounding while Snell's does not, the scalar complex path settles that lane.
 #[inline]
-fn transmission(n1: F, n2: F, cos: F) -> (F, F) {
+fn transmission<const POLARIZED: bool>(n1: F, n2: F, cos: F) -> (F, F, Channels) {
     let s1 = (F::ONE - cos * cos).max(F::ZERO).sqrt();
     let s2 = s1 * n1 * n2 / (n2 * n2);
     let k = F::ONE - s2 * s2;
@@ -397,9 +589,27 @@ fn transmission(n1: F, n2: F, cos: F) -> (F, F) {
     let ts = (a * 2.0) * ab / (ab * ab);
     let tp = (a * 2.0) * pden / (pden * pden);
     let flux = a.cmp_gt(F::ZERO).blend(b / a, F::ZERO);
-    let t = (F::splat(0.5)) * ((ts * ts * flux).max(F::ZERO) + (tp * tp * flux).max(F::ZERO));
+    let ps = (ts * ts * flux).max(F::ZERO);
+    let pp = (tp * tp * flux).max(F::ZERO);
+    let t = F::splat(0.5) * (ps + pp);
+    let channels = if POLARIZED {
+        let amplitude = |raw: F, power: F| {
+            let target = power.sqrt();
+            let norm = raw.abs();
+            (norm.cmp_gt(F::splat(f64::MIN_POSITIVE)) & target.cmp_gt(F::ZERO))
+                .blend(raw * (target / norm), target)
+        };
+        Channels {
+            s: C::real(amplitude(ts, ps)),
+            p: C::real(amplitude(tp, pp)),
+            real: true,
+        }
+    } else {
+        Channels::UNIT
+    };
     (
         t,
         k.cmp_ge(F::ZERO) & ts.is_finite() & tp.is_finite() & flux.is_finite(),
+        channels,
     )
 }

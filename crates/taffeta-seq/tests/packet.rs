@@ -20,6 +20,7 @@ use taffeta_core::interaction::{
 };
 use taffeta_core::material::{Constant, Material, Vacuum};
 use taffeta_core::phase::LinearGrating;
+use taffeta_core::polarization::JonesVector;
 use taffeta_core::snell::Side;
 use taffeta_core::{CoordinateBreak, Hit, Ray, Surface, Vec3};
 use taffeta_seq::aiming::{AimingMode, Launcher};
@@ -70,6 +71,9 @@ fn ray(x: f64, y: f64, z: f64, d: Vec3) -> Ray {
 }
 
 fn comparison(system: &ResolvedSystem, rays: &[Ray], reference: Option<&[f64]>) -> Vec<BundleRay> {
+    if reference.is_none() {
+        compare_polarized(system, rays);
+    }
     let mut packet = Vec::new();
     let mut scalar = Vec::new();
     let program = PacketProgram::compile(system, NM).expect("fixture compiles");
@@ -150,6 +154,70 @@ fn comparison(system: &ResolvedSystem, rays: &[Ray], reference: Option<&[f64]>) 
     packet
 }
 
+fn compare_polarized(system: &ResolvedSystem, rays: &[Ray]) {
+    use taffeta_seq::{trace_polarized, trace_polarized_bundle, trace_polarized_field_bundle};
+    let input = JonesVector::new(Index::new(0.3, 0.6), Index::new(0.2, -0.5));
+    let mut packet = Vec::new();
+    let mut fields = Vec::new();
+    trace_polarized_bundle(system, rays, &input, false, &mut packet).unwrap();
+    trace_polarized_field_bundle(system, rays, &input, false, &mut fields).unwrap();
+    assert_eq!(rays.len(), packet.len());
+    assert_eq!(rays.len(), fields.len());
+    for (i, ((ray, p), field)) in rays.iter().zip(packet).zip(fields).enumerate() {
+        let s = trace_polarized(system, ray, &input).unwrap();
+        let check = |err: f64, part: &str| assert!(err <= 1e-12, "ray {i}, {part}: error {err:e}");
+        assert_eq!(p.summary.blocked, s.trace.blocked, "ray {i}");
+        assert_eq!(p.summary.reached, s.trace.reached(), "ray {i}");
+        assert_eq!(
+            p.summary.total_internal_reflections,
+            s.trace.total_internal_reflections
+        );
+        check(
+            (p.summary.exit.origin - s.trace.exit.origin).amax(),
+            "exit point",
+        );
+        check(
+            (p.summary.exit.direction - s.trace.exit.direction).amax(),
+            "exit direction",
+        );
+        check((p.summary.opl_mm - s.trace.opl_mm).abs(), "OPL");
+        check((p.summary.path_mm - s.trace.path_mm).abs(), "path");
+        check(
+            (p.summary.throughput - s.trace.throughput).abs(),
+            "throughput",
+        );
+        check(
+            (p.summary.exit.energy - s.trace.exit.energy).abs(),
+            "energy",
+        );
+        check((p.power() - s.power()).abs(), "exit power");
+        check((p.power_in() - s.power_in()).abs(), "launch power");
+        for (p, s) in p.field.iter().zip(&s.field) {
+            check((*p - s).norm(), "field");
+        }
+        assert_eq!(field.summary, p.summary);
+        check(
+            (field.power_in() - s.power_in()).abs(),
+            "field-only launch power",
+        );
+        for (f, s) in field.field.iter().zip(&s.field) {
+            check((*f - s).norm(), "field-only output");
+        }
+        for (p, s) in p.prt().iter().zip(&s.prt) {
+            check((*p - s).norm(), "PRT");
+        }
+        match (p.jones(), s.jones()) {
+            (Some(p), Some(s)) => {
+                for (p, s) in [p.a, p.b, p.c, p.d].into_iter().zip([s.a, s.b, s.c, s.d]) {
+                    check((p - s).norm(), "Jones");
+                }
+            }
+            (None, None) => {}
+            _ => panic!("ray {i}, Jones validity"),
+        }
+    }
+}
+
 fn cooke() -> ResolvedSystem {
     taffeta_seq::presets::cooke_triplet_50mm(&common::dispersive_catalogue())
         .unwrap()
@@ -184,6 +252,23 @@ fn cooke_full_bundle_tails_and_relative_opl() {
             comparison(&system, &rays[..8 + tail], None);
         }
     }
+}
+
+#[test]
+fn explicit_fresnel_uses_the_same_primary_packet_as_bare_interfaces() {
+    let catalogue = common::dispersive_catalogue();
+    let bare = taffeta_seq::presets::cooke_triplet_50mm(&catalogue).unwrap();
+    let mut coated = bare.clone();
+    for row in &mut coated.surfaces {
+        row.surface.coating = Some(Arc::new(taffeta_core::coating::FresnelCoating));
+    }
+    let bare = bare.resolve().unwrap();
+    let coated = coated.resolve().unwrap();
+    let rays = launch(&bare, Field::angle_y(8.0), PupilPattern::hexapolar(6));
+    assert_eq!(
+        comparison(&bare, &rays, None),
+        comparison(&coated, &rays, None)
+    );
 }
 
 #[test]
@@ -241,6 +326,7 @@ fn a_bundle_keeps_each_wavelength_and_input_order() {
             ray.wavelength_nm = 500.0;
         }
     }
+    compare_polarized(&system, &rays);
     let mut packet = Vec::new();
     let mut scalar = Vec::new();
     trace_bundle(&system, &rays, BundleOptions::default(), &mut packet).unwrap();
@@ -289,6 +375,7 @@ fn asphere_with_even_and_odd_terms() {
         })
         .collect();
     let result = comparison(&system, &rays, Some(&[10.0, 3.0, 7.0, 25.0]));
+    compare_polarized(&system, &rays);
     assert!(result.iter().any(|r| r.image.is_some()));
 }
 
@@ -312,6 +399,7 @@ fn asphere_continuation_keeps_the_earlier_path_and_index() {
         ray(0.0, 0.0, -28.0, Vec3::z()),
     ];
     let result = comparison(&system, &rays, Some(&[30.0, 12.0, 6.0]));
+    compare_polarized(&system, &rays);
     assert!(
         result
             .iter()
@@ -475,6 +563,56 @@ fn surface_and_interaction_coatings() {
     assert!(result.iter().all(|r| r.summary.throughput < 0.35));
 }
 
+#[test]
+fn each_coated_packet_lane_calls_the_fused_door_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use taffeta_core::coating::Coating;
+    use taffeta_core::fresnel::{self, Amplitudes, Power};
+
+    #[derive(Debug, Default)]
+    struct CountedFilm(AtomicUsize);
+
+    impl Coating for CountedFilm {
+        fn response(&self, cos: f64, _: f64, n1: Index, n2: Index, _: bool) -> Power {
+            fresnel::power(n1.re, n2, cos)
+        }
+
+        fn answer(
+            &self,
+            cos: f64,
+            _: f64,
+            n1: Index,
+            n2: Index,
+            _: bool,
+            out: &mut Option<Amplitudes>,
+        ) -> Power {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            let (amplitudes, power) = fresnel::amplitudes_and_power(n1, n2, cos);
+            *out = Some(amplitudes);
+            power
+        }
+    }
+
+    let film = Arc::new(CountedFilm::default());
+    let mut surface = row(
+        Conic::sphere(40.0).unwrap(),
+        Refractive { branching: true },
+        glass(1.52),
+        4.0,
+    );
+    surface.surface.coating = Some(film.clone());
+    let system = resolve(air(), [surface, flat(PassThrough, glass(1.52), 0.0)]);
+    let rays = [-0.5, 0.1, 0.25, 0.75, 1.0].map(|x| ray(x, 0.3, -5.0, Vec3::z()));
+    let program = PacketProgram::compile(&system, NM).unwrap();
+    let mut out = Vec::new();
+    program
+        .trace_polarized(&rays, &JonesVector::linear_45(), &mut out)
+        .unwrap();
+    assert_eq!(out.len(), rays.len());
+    assert_eq!(film.0.load(Ordering::Relaxed), rays.len());
+    compare_polarized(&system, &rays);
+}
+
 #[derive(Debug)]
 struct PartialProfile;
 
@@ -507,9 +645,12 @@ fn refuses_unsupported_prescriptions_and_incomplete_description() {
         Arc::new(Toroidal::from_radii(25.0, 35.0, 0.0).unwrap()),
         Arc::new(PartialProfile),
     ];
+    let rays = [-0.5, 0.0, 0.5, 1.0, 1.1].map(|x| ray(x, 0.0, -5.0, Vec3::z()));
     for shape in shapes {
         let row = SeqSurface::new(Surface::new(shape, Arc::new(PassThrough)), air(), 0.0);
-        assert!(PacketProgram::compile(&resolve(air(), [row]), NM).is_none());
+        let system = resolve(air(), [row]);
+        assert!(PacketProgram::compile(&system, NM).is_none());
+        compare_polarized(&system, &rays);
     }
     assert!(
         PacketProgram::compile(
@@ -676,4 +817,123 @@ fn packet_release_cost() {
         721.0 / auto,
         scalar / auto
     );
+}
+
+#[ignore = "release timing on a quiet machine"]
+#[test]
+fn polarized_packet_release_cost() {
+    use taffeta_core::coating::FresnelCoating;
+    use taffeta_seq::{trace_polarized, trace_polarized_bundle, trace_polarized_field_bundle};
+
+    let catalogue = common::catalogue();
+    let bare = taffeta_seq::presets::cooke_triplet_50mm(&catalogue)
+        .unwrap()
+        .with_image_plane(43.5928, Some(20.0))
+        .unwrap();
+    let mut fresnel = bare.clone();
+    for row in &mut fresnel.surfaces {
+        row.surface.coating = Some(Arc::new(FresnelCoating));
+    }
+    let mut coated = bare.clone();
+    let film = glass(1.38);
+    let stack = LayerStack::quarter_wave_ar(NM, film.as_ref());
+    coated.surfaces[0].surface.coating = Some(Arc::new(NavetteCoating::new(
+        stack,
+        MaterialRegistry::new().with(film),
+    )));
+    let state = JonesVector::linear_45();
+    let rounds = 200;
+    for (name, system) in [
+        ("explicit Fresnel Cooke", fresnel),
+        ("bare Cooke", bare),
+        ("Cooke with navette entrance", coated),
+    ] {
+        let system = system.resolve().unwrap();
+        let rays = launch(&system, Field::on_axis(), PupilPattern::hexapolar(6));
+        let mut scalar = Vec::new();
+        let mut polarized = Vec::new();
+        let mut fields = Vec::new();
+        let mut best = [f64::INFINITY; 5];
+        for pass in 0..8 {
+            for offset in 0..5 {
+                let mode = (pass + offset) % 5;
+                let start = Instant::now();
+                for _ in 0..rounds {
+                    match mode {
+                        0 => {
+                            trace_bundle(
+                                &system,
+                                black_box(&rays),
+                                BundleOptions::default(),
+                                &mut scalar,
+                            )
+                            .unwrap();
+                            black_box(scalar.iter().map(|r| r.summary.throughput).sum::<f64>());
+                        }
+                        1 => {
+                            trace_polarized_field_bundle(
+                                &system,
+                                black_box(&rays),
+                                &state,
+                                false,
+                                &mut fields,
+                            )
+                            .unwrap();
+                            black_box(fields.iter().map(|r| r.power()).sum::<f64>());
+                        }
+                        3 | 4 => {
+                            trace_polarized_bundle(
+                                &system,
+                                black_box(&rays),
+                                &state,
+                                false,
+                                &mut polarized,
+                            )
+                            .unwrap();
+                            if mode == 4 {
+                                for ray in &polarized {
+                                    black_box(ray.prt());
+                                }
+                            }
+                            black_box(polarized.iter().map(|r| r.power()).sum::<f64>());
+                        }
+                        _ => {
+                            let power = rays.iter().map(|r| {
+                                trace_polarized(&system, black_box(r), &state)
+                                    .unwrap()
+                                    .power()
+                            });
+                            black_box(power.sum::<f64>());
+                        }
+                    }
+                }
+                best[mode] = best[mode].min(start.elapsed().as_secs_f64());
+            }
+        }
+        let total = (rounds * rays.len()) as f64;
+        println!("{name}, {} rays per round", rays.len());
+        for (stage, duration) in [
+            "packet scalar",
+            "packet field only",
+            "scalar polarized",
+            "packet with operator",
+            "packet polarized + PRT",
+        ]
+        .into_iter()
+        .zip(best)
+        {
+            println!(
+                "  {stage:>22} {:>8.3} ms  {:>10.0} rays/s",
+                duration * 1e3,
+                total / duration
+            );
+        }
+        println!(
+            "  field / packet scalar {:.2}x, operator / packet scalar {:.2}x, PRT / packet scalar {:.2}x, field / scalar pol {:.2}x",
+            best[1] / best[0],
+            best[3] / best[0],
+            best[4] / best[0],
+            best[1] / best[2]
+        );
+    }
 }

@@ -111,6 +111,12 @@ impl CoatingError {
 /// One coating's answer for one hit: the powers, and the amplitudes behind them.
 /// Power reflectance and transmittance of a surface.
 pub trait Coating: Send + Sync + core::fmt::Debug {
+    /// Whether this coating gives exactly the built-in bare-interface Fresnel
+    /// answer for every query, including the field amplitudes.
+    fn is_bare_fresnel(&self) -> bool {
+        false
+    }
+
     /// Display name, defaulting to the short name of the implementation type.
     fn name(&self) -> &str {
         let name = std::any::type_name::<Self>();
@@ -206,6 +212,10 @@ pub trait Coating: Send + Sync + core::fmt::Debug {
 pub struct FresnelCoating;
 
 impl Coating for FresnelCoating {
+    fn is_bare_fresnel(&self) -> bool {
+        true
+    }
+
     #[inline]
     fn response(&self, cos_i: f64, _wavelength_nm: f64, n1: Index, n2: Index, _front: bool) -> Power {
         fresnel::power(n1.re, n2, cos_i)

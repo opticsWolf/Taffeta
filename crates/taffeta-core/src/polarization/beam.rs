@@ -76,6 +76,13 @@ pub struct BeamFrame {
 }
 
 impl BeamFrame {
+    /// Restores a pair already transported by the beam-frame algorithm,
+    /// preserving its coordinates when resuming a trace.
+    #[must_use]
+    pub fn from_transported_pair(s: Vec3, p: Vec3) -> Self {
+        Self { s, p }
+    }
+
     /// The frame of a ray arriving along `k_in` at a hit with `normal`: that
     /// hit's own `(ŝ, p̂_in)`, which is the basis
     /// [`sp_basis`](super::sp_basis) documents.
