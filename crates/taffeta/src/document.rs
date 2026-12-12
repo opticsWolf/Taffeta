@@ -7,19 +7,27 @@
 //! The bridge is deliberately narrow and says so. A [`Row`] carries a radius, a conic constant, an
 //! even asphere, a mirror flag, one grating, one circular semi-diameter and one medium. Everything
 //! a document can state that a `Row` cannot — a coating, a grating vector that is not along x, a
-//! non-circular aperture, dispersion from an inline medium — becomes a [`Finding`] instead of an
-//! approximation nobody recorded. What is impossible rather than merely lossy — an absorbing face
-//! or a thin lens in a sequential chain — is an error, because a surface that passes light when
-//! the file says it stops is worse than a refusal.
+//! non-circular aperture — becomes a [`Finding`] instead of an approximation nobody recorded. What
+//! is impossible rather than merely lossy — an absorbing face or a thin lens in a sequential chain
+//! — is an error, because a surface that passes light when the file says it stops is worse than a
+//! refusal.
+//!
+//! A medium the catalogue does not hold is modelled here rather than dropped: `n_d` with `V_d`
+//! becomes a [`ModelGlass`], registered in a copy of the catalogue under a key that carries the
+//! declared name *and* the numbers, so it can neither shadow the catalogue's own `N-BK7` nor merge
+//! with a different melt of the same name. The materials a build invents are returned in
+//! [`ComponentBuild::materials`] and [`ComponentBuild::catalogue`] registers them.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use taffeta_core::material::MaterialLibrary;
+use taffeta_core::material::{Material, MaterialLibrary};
 use taffeta_io::document::{
     ApertureSpec, AssemblyDocument, ComponentDocument, ComponentKind, ComponentRef, FrameSpec,
     GeometrySpec, GratingSide, InteractionSpec, MediumRef, ShapeSpec, SurfaceSpec,
     resolve_placements,
 };
+use taffeta_materials::{ModelGlass, NavetteMaterial};
 use taffeta_seq::SequentialSystem;
 use taffeta_seq::builder::{Grating, MediumSpec, Row, SystemBuilder};
 
@@ -28,6 +36,13 @@ use crate::{Error, Result};
 /// How close an assembly must be to the axis for the sequential bridge to accept it, in mm or
 /// degrees. A sequential system has one axis; a part off it is another system.
 const ON_AXIS: f64 = 1e-9;
+
+/// The wavelength range a modelled glass is declared valid over, in nm.
+///
+/// [`ModelGlass`] is fitted at the `d`, `C`, `F` and `g` lines and is only reliable across the
+/// visible; the range is declared so a trace further into the infrared reports an undefined index
+/// instead of an invented one. It matches the range the `.zmx` importer gives the same fit.
+const MODEL_GLASS_RANGE_NM: (f64, f64) = (400.0, 700.0);
 
 /// What the bridge could not carry, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,8 +67,12 @@ pub enum FindingKind {
     GratingDirectionDropped,
     /// The clear aperture is not a centred circle; only its extent could be carried.
     ApertureApproximated,
-    /// The medium was modelled as a constant index, so its dispersion is not applied.
+    /// The catalogue does not hold the medium, so the bridge modelled it: a normal-line glass
+    /// fitted from `n_d` and `V_d`, or a constant index when either is unusable.
     DispersionModelled,
+    /// One assembly declares the same medium name with different numbers; each surface keeps its
+    /// own values rather than the first one winning.
+    MediumConflict,
     /// A cemented joint declared no cement, so the gap is ambient.
     CementMissing,
     /// The assembly states no image plane, so the last row carries no thickness.
@@ -77,6 +96,26 @@ pub struct ComponentBuild {
     pub rows: Vec<Row>,
     /// Everything the conversion could not carry exactly.
     pub findings: Vec<Finding>,
+    /// Media the bridge modelled, under a key that carries the declared name and the exact
+    /// numbers it was fitted from. A row names its medium by that key, so these have to be
+    /// registered in the catalogue the rows are built against —
+    /// [`ComponentBuild::catalogue`] does it.
+    pub materials: Vec<(String, Arc<dyn Material>)>,
+}
+
+impl ComponentBuild {
+    /// `base` with this component's modelled media registered.
+    ///
+    /// The caller's catalogue is not modified, and the keys cannot collide with its own entries:
+    /// each carries the declared name plus the numbers, while a catalogue name is bare.
+    #[must_use]
+    pub fn catalogue(&self, base: &MaterialLibrary) -> MaterialLibrary {
+        let mut catalogue = base.clone();
+        for (key, material) in &self.materials {
+            catalogue.insert_as(key, Arc::clone(material));
+        }
+        catalogue
+    }
 }
 
 /// An assembly as a traceable system, plus its placements and findings.
@@ -94,17 +133,39 @@ pub struct AssemblyBuild {
 
 /// One component document as engine rows.
 ///
-/// Glass names are kept as names and resolved by [`SystemBuilder::build`] against the same
-/// `catalogue`, so a name the catalogue lacks is an error rather than a silent vacuum.
+/// Glass names are kept as names and resolved by [`SystemBuilder::build`] against the catalogue
+/// the rows are built with, so a name the catalogue lacks is an error rather than a silent vacuum.
+/// A medium the catalogue lacks but the document gives numbers for is modelled, and the material
+/// is returned in [`ComponentBuild::materials`]: build against [`ComponentBuild::catalogue`], not
+/// the bare catalogue, or the row names a glass nothing holds.
 pub fn component_rows(
     component: &ComponentDocument,
     catalogue: &MaterialLibrary,
 ) -> Result<ComponentBuild> {
+    let mut findings = Vec::new();
+    let mut media = Media::default();
+    let rows = rows_for(component, catalogue, &mut findings, &mut media)?;
+    Ok(ComponentBuild {
+        rows,
+        findings,
+        materials: media.materials.into_iter().collect(),
+    })
+}
+
+/// One component's rows, accumulating its media into `media`.
+///
+/// This is the whole of [`component_rows`] apart from collecting the results, so an assembly can
+/// share one [`Media`] across its parts and report a name declared twice with different numbers.
+fn rows_for(
+    component: &ComponentDocument,
+    catalogue: &MaterialLibrary,
+    findings: &mut Vec<Finding>,
+    media: &mut Media,
+) -> Result<Vec<Row>> {
     match component.kind {
         ComponentKind::Stack => {}
     }
     let name = &component.name;
-    let mut findings = Vec::new();
     let mut rows = Vec::with_capacity(component.surfaces.len());
     for (index, surface) in component.surfaces.iter().enumerate() {
         let path = format!("{name}.surfaces[{index}]");
@@ -113,10 +174,11 @@ pub fn component_rows(
             index,
             &path,
             catalogue,
-            &mut findings,
+            findings,
+            media,
         )?);
     }
-    Ok(ComponentBuild { rows, findings })
+    Ok(rows)
 }
 
 fn surface_row(
@@ -125,6 +187,7 @@ fn surface_row(
     path: &str,
     catalogue: &MaterialLibrary,
     findings: &mut Vec<Finding>,
+    media: &mut Media,
 ) -> Result<Row> {
     let thickness_mm = surface.to_next_mm.unwrap_or(0.0);
     let (radius_mm, conic) = match &surface.geometry {
@@ -225,7 +288,14 @@ fn surface_row(
     }
 
     let medium = match &surface.medium_after {
-        Some(reference) => medium_spec(reference, index, path, catalogue, findings)?,
+        Some(reference) => medium_spec(
+            reference,
+            index,
+            &format!("{path}.medium_after"),
+            catalogue,
+            findings,
+            media,
+        )?,
         None => MediumSpec::Air,
     };
     Ok(match medium {
@@ -287,12 +357,22 @@ fn apply_aperture(
     }
 }
 
+/// The media one document declares that the catalogue does not hold.
+#[derive(Debug, Default)]
+struct Media {
+    /// Registered materials, keyed by the declared name and the numbers it was fitted from.
+    materials: BTreeMap<String, Arc<dyn Material>>,
+    /// Every medium the document declared inline or as a fallback, for conflict reporting.
+    declared: Vec<(String, f64, Option<f64>)>,
+}
+
 fn medium_spec(
     reference: &MediumRef,
     surface: usize,
     path: &str,
     catalogue: &MaterialLibrary,
     findings: &mut Vec<Finding>,
+    media: &mut Media,
 ) -> Result<MediumSpec> {
     match reference {
         MediumRef::Ref {
@@ -304,18 +384,9 @@ fn medium_spec(
                 return Ok(MediumSpec::Glass(name.clone()));
             }
             match fallback {
-                Some(fallback) => {
-                    findings.push(Finding::new(
-                        FindingKind::DispersionModelled,
-                        format!("{path}.medium_after"),
-                        format!(
-                            "the catalogue has no `{name}`, so it is the constant index {} and V_d \
-                             = {:?} is not applied",
-                            fallback.nd, fallback.vd
-                        ),
-                    ));
-                    Ok(MediumSpec::Index(fallback.nd))
-                }
+                Some(fallback) => Ok(modelled_medium(
+                    name, fallback.nd, fallback.vd, path, findings, media,
+                )),
                 None => Err(Error::UnknownGlass {
                     surface,
                     name: name.clone(),
@@ -323,19 +394,117 @@ fn medium_spec(
                 }),
             }
         }
-        MediumRef::Inline { inline, .. } => {
-            findings.push(Finding::new(
-                FindingKind::DispersionModelled,
-                format!("{path}.medium_after"),
-                format!(
-                    "`{}` is declared inline, so it is the constant index {} and V_d = {:?} is not \
-                     applied",
-                    inline.name, inline.nd, inline.vd
-                ),
-            ));
-            Ok(MediumSpec::Index(inline.nd))
+        // An inline medium is the document overriding the catalogue, so it is modelled from its
+        // own numbers even when the catalogue holds the name — under a key that leaves the
+        // catalogue's entry alone.
+        MediumRef::Inline { inline, .. } => Ok(modelled_medium(
+            &inline.name,
+            inline.nd,
+            inline.vd,
+            path,
+            findings,
+            media,
+        )),
+    }
+}
+
+/// A medium the catalogue does not hold, as a normal-line glass when the numbers allow one.
+///
+/// `n_d` with an Abbe number is a [`ModelGlass`] fit, which is dispersive; anything less is a
+/// constant index, and the [`Finding`] says which and why.
+fn modelled_medium(
+    declared: &str,
+    nd: f64,
+    vd: Option<f64>,
+    path: &str,
+    findings: &mut Vec<Finding>,
+    media: &mut Media,
+) -> MediumSpec {
+    media.declared.push((declared.to_owned(), nd, vd));
+    let fit = match vd {
+        Some(vd) if nd.is_finite() && nd > 1.0 && vd.is_finite() && vd > 0.0 => {
+            ModelGlass::new(nd, vd).ok().map(|model| (vd, model))
+        }
+        _ => None,
+    };
+    let Some((abbe, model)) = fit else {
+        findings.push(Finding::new(
+            FindingKind::DispersionModelled,
+            path,
+            constant_reason(nd, vd),
+        ));
+        return MediumSpec::Index(nd);
+    };
+    // The key carries the numbers as well as the name: `MaterialLibrary` ignores case and
+    // `insert_as` replaces, so a bare `N-BK7` would overwrite the catalogue's own for every other
+    // component, and two melts of one name would silently share whichever came first.
+    let key = format!("{declared} (nd={nd}, vd={abbe})");
+    let material: Arc<dyn Material> = Arc::new(
+        NavetteMaterial::new(key.clone(), model)
+            .with_validity(MODEL_GLASS_RANGE_NM.0, MODEL_GLASS_RANGE_NM.1),
+    );
+    media.materials.insert(key.clone(), material);
+    findings.push(Finding::new(
+        FindingKind::DispersionModelled,
+        path,
+        format!("modelled from n_d = {nd}, V_d = {abbe} (normal-line glass)"),
+    ));
+    MediumSpec::Glass(key)
+}
+
+/// Why a medium stayed a constant index, in the words of whoever has to fix the file.
+fn constant_reason(nd: f64, vd: Option<f64>) -> String {
+    match vd {
+        None => "no V_d given, so the index is constant".to_owned(),
+        Some(_) if !(nd.is_finite() && nd > 1.0) => {
+            format!("n_d = {nd} is not an index a glass can have, so the index is constant")
+        }
+        Some(vd) if !(vd.is_finite() && vd > 0.0) => {
+            format!("V_d = {vd} is not an Abbe number, so the index is constant")
+        }
+        Some(vd) => format!(
+            "no normal-line glass fits n_d = {nd} and V_d = {vd}, so the index is constant"
+        ),
+    }
+}
+
+/// One finding per name an assembly declares with more than one set of numbers.
+///
+/// Neither declaration is wrong and neither is dropped: each surface traces its own values. What
+/// an assembly may not do is pretend one name means one glass.
+fn conflicts(name: &str, declared: &[(String, f64, Option<f64>)]) -> Vec<Finding> {
+    let mut groups: BTreeMap<String, Vec<(String, f64, Option<f64>)>> = BTreeMap::new();
+    for (declared_name, nd, vd) in declared {
+        let group = groups.entry(declared_name.to_ascii_lowercase()).or_default();
+        if !group
+            .iter()
+            .any(|(_, other_nd, other_vd)| other_nd == nd && other_vd == vd)
+        {
+            group.push((declared_name.clone(), *nd, *vd));
         }
     }
+    groups
+        .into_values()
+        .filter(|group| group.len() > 1)
+        .map(|group| {
+            let values: Vec<String> = group
+                .iter()
+                .map(|(_, nd, vd)| match vd {
+                    Some(vd) => format!("n_d = {nd}, V_d = {vd}"),
+                    None => format!("n_d = {nd} and no V_d"),
+                })
+                .collect();
+            Finding::new(
+                FindingKind::MediumConflict,
+                format!("{name}.instances[*].component.medium"),
+                format!(
+                    "`{}` is declared with {}; each surface keeps its own values",
+                    group[0].0,
+                    values.join(" and ")
+                ),
+            )
+        })
+        .collect()
 }
 
 fn geometry_name(geometry: &GeometrySpec) -> &'static str {
@@ -389,6 +558,7 @@ pub fn assembly_system(
     };
 
     let mut findings = Vec::new();
+    let mut media = Media::default();
     let mut pieces = Vec::with_capacity(assembly.instances.len());
     for instance in &assembly.instances {
         let Some(frame) = placements.get(&instance.id) else {
@@ -401,8 +571,7 @@ pub fn assembly_system(
             )));
         };
         check_on_axis(&instance.id, frame)?;
-        let build = component_rows(&component, catalogue)?;
-        findings.extend(build.findings);
+        let rows = rows_for(&component, catalogue, &mut findings, &mut media)?;
         let track_mm = component
             .surfaces
             .iter()
@@ -412,7 +581,7 @@ pub fn assembly_system(
             id: instance.id.clone(),
             origin_mm: frame.decenter_mm[2],
             track_mm,
-            rows: build.rows,
+            rows,
         });
     }
     pieces.sort_by(|a, b| a.origin_mm.total_cmp(&b.origin_mm));
@@ -448,13 +617,17 @@ pub fn assembly_system(
             .map(|next| next - (origin_mm + track_mm));
         let joint = match next {
             Some(gap_mm) => {
+                // An unknown cement is an error naming the row the gap follows, which is the row
+                // whose trailing medium it would become.
                 let medium = joint_medium(
                     assembly,
                     &ids[index],
                     &ids[index + 1],
+                    rows.len(),
                     catalogue,
                     &mut findings,
-                );
+                    &mut media,
+                )?;
                 Some((gap_mm, medium))
             }
             None => {
@@ -482,11 +655,23 @@ pub fn assembly_system(
         rows.extend(piece.rows.iter().cloned());
     }
 
+    for finding in conflicts(&assembly.name, &media.declared) {
+        findings.push(finding);
+    }
+
+    // The rows name modelled media by key, so the build runs against a copy of the caller's
+    // catalogue with every component's and every cement's material registered. The caller's
+    // catalogue is left as it was.
+    let mut working = catalogue.clone();
+    for (key, material) in media.materials {
+        working.insert_as(&key, material);
+    }
+
     let mut builder = SystemBuilder::new();
     for row in &rows {
         builder = builder.row(row.clone());
     }
-    let system = builder.build(catalogue)?;
+    let system = builder.build(&working)?;
 
     Ok(AssemblyBuild {
         system,
@@ -498,29 +683,40 @@ pub fn assembly_system(
 
 /// The medium the joint between two parts puts in the gap: the cement when an interface spans
 /// them, ambient otherwise.
+///
+/// # Errors
+/// [`Error::UnknownGlass`] when a cement names a medium neither the catalogue nor a fallback
+/// covers. The gap is not traced in air instead: a joint the file says is cemented is not a joint
+/// in air, and the difference is invisible in the result.
 fn joint_medium(
     assembly: &AssemblyDocument,
     first_id: &str,
     second_id: &str,
+    surface: usize,
     catalogue: &MaterialLibrary,
     findings: &mut Vec<Finding>,
-) -> MediumSpec {
-    let cement = assembly.interfaces.iter().find(|interface| {
-        if !matches!(
-            interface.kind,
-            taffeta_io::document::InterfaceKind::Cemented
-        ) {
-            return false;
-        }
-        let mentions: Vec<&str> = interface
-            .between
-            .iter()
-            .filter_map(|address| address.split('/').next())
-            .collect();
-        mentions.contains(&first_id) && mentions.contains(&second_id)
-    });
-    let Some(interface) = cement else {
-        return MediumSpec::Air;
+    media: &mut Media,
+) -> Result<MediumSpec> {
+    let cement = assembly
+        .interfaces
+        .iter()
+        .enumerate()
+        .find(|(_, interface)| {
+            if !matches!(
+                interface.kind,
+                taffeta_io::document::InterfaceKind::Cemented
+            ) {
+                return false;
+            }
+            let mentions: Vec<&str> = interface
+                .between
+                .iter()
+                .filter_map(|address| address.split('/').next())
+                .collect();
+            mentions.contains(&first_id) && mentions.contains(&second_id)
+        });
+    let Some((interface_index, interface)) = cement else {
+        return Ok(MediumSpec::Air);
     };
     let Some(reference) = &interface.cement else {
         findings.push(Finding::new(
@@ -528,12 +724,16 @@ fn joint_medium(
             format!("interfaces({first_id} -> {second_id})"),
             "a cemented joint declares no cement, so the gap is traced in air",
         ));
-        return MediumSpec::Air;
+        return Ok(MediumSpec::Air);
     };
-    match medium_spec(reference, 0, "interfaces", catalogue, findings) {
-        Ok(spec) => spec,
-        Err(_) => MediumSpec::Air,
-    }
+    medium_spec(
+        reference,
+        surface,
+        &format!("interfaces[{interface_index}].cement"),
+        catalogue,
+        findings,
+        media,
+    )
 }
 
 fn component_of(
@@ -565,6 +765,8 @@ fn check_on_axis(instance: &str, frame: &FrameSpec) -> Result<()> {
 mod tests {
     use std::path::PathBuf;
 
+    use taffeta_core::material::lines;
+    use taffeta_io::document::{InlineMedium, RefractiveFallback};
     use taffeta_materials::presets;
     use taffeta_seq::paraxial::ParaxialSystem;
 
@@ -637,6 +839,8 @@ mod tests {
 
     #[test]
     fn the_cemented_doublet_traces_its_cement_in_the_gap() {
+        // The example names NOA61, which no glass catalogue holds, so the interface gives it a
+        // fallback: the shipped presets are enough to trace the cement.
         let catalogue = presets();
         let built = assembly_system(
             &assembly("example-doublet.assembly.json"),
@@ -646,8 +850,21 @@ mod tests {
         .expect("the doublet builds");
         let thicknesses: Vec<f64> = built.rows.iter().map(|row| row.thickness_mm).collect();
         assert!((thicknesses[1] - 0.005).abs() < 1e-12, "{thicknesses:?}");
+        assert_eq!(
+            built.rows[1].medium,
+            MediumSpec::Glass("NOA61 (nd=1.56, vd=40)".to_owned())
+        );
         let l2 = built.placements.get("L2").expect("L2 is placed");
         assert!((l2.decenter_mm[2] - 7.005).abs() < 1e-12);
+
+        // The fallback is a normal-line glass, not a constant index: the cement disperses.
+        let resolved = built.system.resolve().expect("the system resolves");
+        let cement = &resolved.surfaces()[1].medium_after;
+        let (f_line, c_line) = (cement.n(lines::F), cement.n(lines::C));
+        assert!(
+            (f_line - c_line).abs() > 1e-3,
+            "the cement does not disperse: {f_line} vs {c_line}"
+        );
     }
 
     #[test]
@@ -707,5 +924,261 @@ mod tests {
         let doc: AssemblyDocument = serde_json::from_str(&text).expect("parses");
         let error = assembly_system(&doc, &load_example, &catalogue).expect_err("refused");
         assert!(error.to_string().contains("off the axis"), "{error}");
+    }
+
+    /// The example singlet with its own glass declared in the document.
+    fn inline_singlet(name: &str, nd: f64, vd: Option<f64>) -> ComponentDocument {
+        let mut doc = component("example-l1.component.json");
+        doc.name = name.to_owned();
+        let medium = MediumRef::Inline {
+            inline: InlineMedium {
+                name: name.to_owned(),
+                nd,
+                vd,
+            },
+            tolerances: None,
+        };
+        doc.medium = medium.clone();
+        doc.surfaces[0].medium_after = Some(medium);
+        doc
+    }
+
+    fn inline_value(name: &str, nd: f64, vd: Option<f64>) -> serde_json::Value {
+        serde_json::to_value(inline_singlet(name, nd, vd)).expect("a component serialises")
+    }
+
+    /// Two singletons side by side, both with their glass written in the assembly.
+    fn two_inline_components(
+        first: (&str, f64, Option<f64>),
+        second: (&str, f64, Option<f64>),
+    ) -> AssemblyDocument {
+        serde_json::from_value(serde_json::json!({
+            "format": "taffeta.assembly/1",
+            "name": "two-document-glasses",
+            "instances": [
+                {
+                    "id": "A",
+                    "component": { "inline": inline_value(first.0, first.1, first.2) },
+                    "frame": { "decenter_mm": [0, 0, 0] }
+                },
+                {
+                    "id": "B",
+                    "component": { "inline": inline_value(second.0, second.1, second.2) },
+                    "frame": { "decenter_mm": [0, 0, 7.0] }
+                }
+            ]
+        }))
+        .expect("the assembly parses")
+    }
+
+    fn system_of(build: &ComponentBuild) -> SequentialSystem {
+        let mut builder = SystemBuilder::new();
+        for row in &build.rows {
+            builder = builder.row(row.clone());
+        }
+        builder
+            .build(&build.catalogue(&presets()))
+            .expect("the rows build")
+    }
+
+    fn efl_at(system: &SequentialSystem, wavelength_nm: f64) -> f64 {
+        let resolved = system.resolve().expect("the system resolves");
+        ParaxialSystem::new(&resolved, wavelength_nm)
+            .expect("paraxial")
+            .efl()
+            .expect("an EFL")
+    }
+
+    fn finding(build: &ComponentBuild, kind: FindingKind) -> &Finding {
+        build
+            .findings
+            .iter()
+            .find(|finding| finding.kind == kind)
+            .unwrap_or_else(|| panic!("no {kind:?} in {:?}", build.findings))
+    }
+
+    #[test]
+    fn a_document_glass_with_an_abbe_number_is_dispersive() {
+        let built = component_rows(&inline_singlet("melt-4711", 1.5168, Some(64.17)), &presets())
+            .expect("the singlet builds");
+        assert_eq!(
+            built.rows[0].medium,
+            MediumSpec::Glass("melt-4711 (nd=1.5168, vd=64.17)".to_owned())
+        );
+        assert_eq!(built.materials.len(), 1);
+        assert_eq!(
+            finding(&built, FindingKind::DispersionModelled).detail,
+            "modelled from n_d = 1.5168, V_d = 64.17 (normal-line glass)"
+        );
+
+        let system = system_of(&built);
+        let [f_line, d_line, c_line] = [lines::F, lines::D, lines::C].map(|w| efl_at(&system, w));
+        let shift = f_line - c_line;
+        let expected = d_line / 64.17;
+        assert!(shift.abs() > 0.1, "no chromatic shift: {f_line} vs {c_line} mm");
+        assert!(
+            (shift.abs() - expected.abs()).abs() < 0.1 * expected.abs(),
+            "f_F - f_C = {shift} mm, f_d / V_d = {expected} mm"
+        );
+    }
+
+    #[test]
+    fn a_document_glass_without_an_abbe_number_is_a_constant_index() {
+        let built = component_rows(&inline_singlet("melt-4711", 1.5168, None), &presets())
+            .expect("the singlet builds");
+        assert_eq!(built.rows[0].medium, MediumSpec::Index(1.5168));
+        assert!(built.materials.is_empty());
+        assert_eq!(
+            finding(&built, FindingKind::DispersionModelled).detail,
+            "no V_d given, so the index is constant"
+        );
+        let system = system_of(&built);
+        let shift = (efl_at(&system, lines::F) - efl_at(&system, lines::C)).abs();
+        assert!(shift < 1e-9, "a constant index has no shift: {shift} mm");
+    }
+
+    #[test]
+    fn an_index_a_glass_cannot_have_stays_constant_and_says_why() {
+        let built = component_rows(&inline_singlet("water-like", 0.9, Some(60.0)), &presets())
+            .expect("the singlet builds");
+        assert_eq!(built.rows[0].medium, MediumSpec::Index(0.9));
+        assert!(built.materials.is_empty());
+        let detail = &finding(&built, FindingKind::DispersionModelled).detail;
+        assert!(detail.contains("n_d = 0.9"), "{detail}");
+        assert!(detail.contains("constant"), "{detail}");
+    }
+
+    #[test]
+    fn an_inline_glass_named_like_a_catalogue_glass_leaves_the_catalogue_alone() {
+        let catalogue = presets();
+        let inline = component_rows(&inline_singlet("N-BK7", 1.6, Some(50.0)), &catalogue)
+            .expect("the inline singlet builds");
+        assert_eq!(
+            inline.rows[0].medium,
+            MediumSpec::Glass("N-BK7 (nd=1.6, vd=50)".to_owned())
+        );
+
+        let merged = inline.catalogue(&catalogue);
+        let catalogued = catalogue.require("N-BK7").expect("the catalogue's N-BK7");
+        let still_catalogued = merged.require("N-BK7").expect("N-BK7 after registration");
+        assert!(
+            (still_catalogued.n(lines::D) - catalogued.n(lines::D)).abs() < 1e-12,
+            "registering the inline glass replaced the catalogue's own"
+        );
+        let modelled = merged
+            .require("N-BK7 (nd=1.6, vd=50)")
+            .expect("the modelled glass");
+        assert!((modelled.n(lines::D) - 1.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn one_name_with_two_sets_of_numbers_is_traced_twice_and_reported_once() {
+        let doc = two_inline_components(("melt", 1.5, Some(50.0)), ("melt", 1.6, Some(50.0)));
+        let built = assembly_system(&doc, &|_| None, &presets()).expect("the assembly builds");
+        assert_eq!(
+            built.rows[0].medium,
+            MediumSpec::Glass("melt (nd=1.5, vd=50)".to_owned())
+        );
+        assert_eq!(
+            built.rows[2].medium,
+            MediumSpec::Glass("melt (nd=1.6, vd=50)".to_owned())
+        );
+
+        let conflicts: Vec<&Finding> = built
+            .findings
+            .iter()
+            .filter(|finding| finding.kind == FindingKind::MediumConflict)
+            .collect();
+        assert_eq!(conflicts.len(), 1, "{:?}", built.findings);
+        let detail = &conflicts[0].detail;
+        assert!(detail.contains("n_d = 1.5"), "{detail}");
+        assert!(detail.contains("n_d = 1.6"), "{detail}");
+
+        let resolved = built.system.resolve().expect("the system resolves");
+        let first = resolved.surfaces()[0].medium_after.n(lines::D);
+        let second = resolved.surfaces()[2].medium_after.n(lines::D);
+        assert!((first - 1.5).abs() < 1e-9, "{first}");
+        assert!((second - 1.6).abs() < 1e-9, "{second}");
+    }
+
+    #[test]
+    fn identical_declarations_share_one_material_and_raise_no_conflict() {
+        let mut single = inline_singlet("melt", 1.6, Some(50.0));
+        single.surfaces[1].medium_after = single.surfaces[0].medium_after.clone();
+        let built = component_rows(&single, &presets()).expect("the singlet builds");
+        assert_eq!(built.materials.len(), 1);
+        assert_eq!(built.rows[0].medium, built.rows[1].medium);
+
+        let doc = two_inline_components(("melt", 1.6, Some(50.0)), ("melt", 1.6, Some(50.0)));
+        let built = assembly_system(&doc, &|_| None, &presets()).expect("the assembly builds");
+        assert!(
+            !built
+                .findings
+                .iter()
+                .any(|finding| finding.kind == FindingKind::MediumConflict),
+            "{:?}",
+            built.findings
+        );
+        assert_eq!(built.rows[0].medium, built.rows[2].medium);
+    }
+
+    /// The cemented doublet with its interface's cement replaced by `cement`.
+    fn doublet_with_cement(cement: &str) -> AssemblyDocument {
+        let text = std::fs::read_to_string(data_path("example-doublet.assembly.json"))
+            .expect("readable")
+            .replace(
+                "\"cement\": { \"ref\": \"NOA61\", \"fallback\": { \"nd\": 1.56, \"vd\": 40 } }",
+                cement,
+            );
+        serde_json::from_str(&text).expect("parses")
+    }
+
+    #[test]
+    fn a_cement_declared_in_the_assembly_is_dispersive_in_the_gap() {
+        let doc = doublet_with_cement(
+            "\"cement\": { \"inline\": { \"name\": \"cement\", \"nd\": 1.56, \"vd\": 40 } }",
+        );
+        let built = assembly_system(&doc, &load_example, &presets()).expect("the doublet builds");
+        assert_eq!(
+            built.rows[1].medium,
+            MediumSpec::Glass("cement (nd=1.56, vd=40)".to_owned())
+        );
+        assert!((built.rows[1].thickness_mm - 0.005).abs() < 1e-12);
+
+        let resolved = built.system.resolve().expect("the system resolves");
+        let cement = &resolved.surfaces()[1].medium_after;
+        let (f_line, c_line) = (cement.n(lines::F), cement.n(lines::C));
+        assert!(
+            (f_line - c_line).abs() > 1e-3,
+            "the cement does not disperse: {f_line} vs {c_line}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_cement_is_an_error_rather_than_air() {
+        let doc = doublet_with_cement("\"cement\": { \"ref\": \"UNOBTAINIUM\" }");
+        let error = assembly_system(&doc, &load_example, &presets()).expect_err("refused");
+        assert!(error.to_string().contains("UNOBTAINIUM"), "{error}");
+    }
+
+    #[test]
+    fn a_fallback_with_an_abbe_number_is_dispersive() {
+        let mut doc = component("example-l1.component.json");
+        doc.surfaces[0].medium_after = Some(MediumRef::Ref {
+            r#ref: "MyMelt".to_owned(),
+            fallback: Some(RefractiveFallback {
+                nd: 1.5,
+                vd: Some(55.0),
+            }),
+            tolerances: None,
+        });
+        let built = component_rows(&doc, &presets()).expect("the singlet builds");
+        assert_eq!(
+            built.rows[0].medium,
+            MediumSpec::Glass("MyMelt (nd=1.5, vd=55)".to_owned())
+        );
+        let system = system_of(&built);
+        let shift = (efl_at(&system, lines::F) - efl_at(&system, lines::C)).abs();
+        assert!(shift > 0.1, "the fallback is not dispersive: {shift} mm");
     }
 }

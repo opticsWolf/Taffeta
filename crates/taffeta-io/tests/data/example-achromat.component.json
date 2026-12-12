@@ -33,7 +33,7 @@
       "interaction": { "type": "refractive" },
       "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
       "to_next_mm": 0.005,
-      "medium_after": { "ref": "NOA61" }
+      "medium_after": { "ref": "NOA61", "fallback": { "nd": 1.56, "vd": 40 } }
     },
     {
       "id": "cement-back",
@@ -65,7 +65,10 @@
   "fabrication": {
     "edge": { "thickness_mm": 2.5 },
     "chamfer": { "face_width_mm": 0.3, "angle_deg": 45 },
-    "notes": ["Cement with NOA61, 5 um nominal bond line."]
+    "notes": [
+      "Cement with NOA61, 5 um nominal bond line.",
+      "NOA61 fallback values n_d 1.56, V_d 40 are approximate, for loading without a cement catalogue."
+    ]
   },
   "meta": { "sku": "EXAMPLE-ACHROMAT-100", "illustrative": true }
 }

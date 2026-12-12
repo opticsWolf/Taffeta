@@ -2,9 +2,11 @@
 
 Status: draft, frozen for review. Schemas in `crates/taffeta-io/schemas/`, Rust DTOs in
 `crates/taffeta-io/src/document/`, examples in `crates/taffeta-io/tests/data/`. The relation
-resolver and the frame cross-check described in §1 are the next change: until they land,
-`validate_assembly` checks structure — missing placement, relation cycles, unknown addresses —
-and does not derive or compare a placement.
+resolver and the frame cross-check described in §1 live in
+`crates/taffeta-io/src/document/placement.rs` behind `resolve_placements`, which returns the
+placements and every diagnostic together; `validate_assembly` checks structure — missing
+placement, relation cycles, unknown addresses — and `taffeta::document` is what turns the
+resolved placements into a traceable system.
 
 The root format is tracer-first. Anything a ray tracer does not need is either optional
 (`tolerances`, `fabrication`, `meta`) or absent. Nothing in the format requires a thin-film
@@ -196,7 +198,10 @@ schema declares to be exercised by an example or listed as deliberately unexerci
 
 `taffeta::document` is the only place these documents become traceable geometry:
 
-- `component_rows(&component, &catalogue)` turns one `stack` component into engine `Row`s;
+- `component_rows(&component, &catalogue)` turns one `stack` component into engine `Row`s, and
+  returns in `ComponentBuild::materials` the media it had to model — build them against
+  `ComponentBuild::catalogue(&catalogue)`, which registers those and leaves the caller's catalogue
+  untouched;
 - `assembly_system(&assembly, load, &catalogue)` resolves the placements, then builds one
   `SequentialSystem` from the whole assembly, in placement order.
 
@@ -208,10 +213,42 @@ An assembly with no image plane leaves the last row at zero thickness and says s
 semi-diameter and one medium. Everything the format can state beyond that arrives as a
 `Finding` rather than as a silent approximation: a dropped coating, a grating vector that is not
 along x, orders other than the design order, a non-circular or decentred aperture (only its extent
-survives), and dispersion from an inline medium or a fallback (modelled as a constant index).
-Version 1 also refuses what a sequential chain cannot represent at all — an absorbing face, an
-ideal thin lens, a biconic/freeform base, an instance off the axis, and two instances that overlap
-along it — because a surface that passes light when the file says it stops is worse than an error.
+survives). Version 1 also refuses what a sequential chain cannot represent at all — an absorbing
+face, an ideal thin lens, a biconic/freeform base, an instance off the axis, and two instances
+that overlap along it — because a surface that passes light when the file says it stops is worse
+than an error.
+
+### Media
+
+A medium is resolved the way the `.zmx` importer resolves a glass:
+
+| the document says | the row carries | the finding |
+| --- | --- | --- |
+| `{"ref": "N-BK7"}`, which the catalogue holds | that entry | none |
+| `n_d` and `V_d`, with `n_d > 1` | a normal-line `ModelGlass` fitted at `d`, `C`, `F` and `g`, valid 400–700 nm | `modelled from n_d = 1.5168, V_d = 64.17 (normal-line glass)` |
+| `n_d` only | a constant index | `no V_d given, so the index is constant` |
+| `n_d ≤ 1`, or a `V_d` no fit accepts | a constant index | the reason, in the same words |
+| a name the catalogue lacks and no fallback | nothing | it is an error, as for a glass |
+
+An inline medium is the document overriding the catalogue, so it is modelled from its own numbers
+even when a catalogue glass carries the same name. The modelled material is registered in a copy of
+the catalogue under a key that carries the declared name *and* the numbers — `N-BK7 (nd=1.6,
+vd=50)` — so it can neither replace the catalogue's `N-BK7` for every other component nor merge
+with a second melt of one name. `component_rows` returns those materials in
+`ComponentBuild::materials`; build the rows against `ComponentBuild::catalogue(&base)` and their
+names resolve. `assembly_system` does that for the whole assembly, cements included.
+
+Two components may declare one name with two sets of numbers. Each surface then keeps its own
+values and one `MediumConflict` finding names both: a name that means two glasses is a fact about
+the file, not something to resolve silently in favour of whichever instance came first.
+
+A cement is a medium like any other, so a cemented interface whose cement the catalogue lacks and
+whose fallback is absent is an error naming the row the gap would follow. It is not traced as air:
+a joint the file says is cemented is not a joint in air, and nothing in the result would show the
+difference. Both example cements — the doublet's interface and the achromat's bond layer — carry
+`{"fallback": {"nd": 1.56, "vd": 40}}`, so they load against the shipped `presets()`, which is a
+glass catalogue and holds no cement. Those numbers are approximate NOA61 values, for the fallback
+only, and each file says so in its `fabrication.notes`.
 
 ## What is deliberately not here
 
@@ -222,6 +259,6 @@ along it — because a surface that passes light when the file says it stops is 
 - **Booleans on solids.** 2-D apertures only.
 - **Solves and pickups.** That is a design document, not a component of record.
 - **Units.** Everything is mm and nm; there is no unit field to get wrong.
-- **Dispersion models.** A medium is a catalog name or `nd`/`vd`; fitting coefficients belongs to
-  the material catalog.
+- **Measured dispersion.** A medium is a catalog name or `nd`/`vd`, and `nd`/`vd` becomes a
+  normal-line model glass; a melt's own coefficients belong to the material catalog.
 - **Evaluated coating coefficients.** A coating is a name or a stack; evaluation is the tracer's.

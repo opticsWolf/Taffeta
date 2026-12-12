@@ -28,7 +28,7 @@
     {
       "between": ["L1/1", "L2/0"],
       "kind": "cemented",
-      "cement": { "ref": "NOA61" },
+      "cement": { "ref": "NOA61", "fallback": { "nd": 1.56, "vd": 40 } },
       "bond_thickness_mm": 0.005,
       "coatings": { "mode": "drop" },
       "tolerances": {
@@ -37,5 +37,8 @@
       }
     }
   ],
+  "fabrication": {
+    "notes": ["NOA61 fallback values n_d 1.56, V_d 40 are approximate, for loading without a cement catalogue."]
+  },
   "meta": { "sku": "EXAMPLE-CEMENTED-DOUBLET", "illustrative": true }
 }
