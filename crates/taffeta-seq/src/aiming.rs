@@ -171,6 +171,18 @@ impl<'a> Launcher<'a> {
         })
     }
 
+    /// Recompute the wavelength-dependent launch geometry with the same aiming settings.
+    pub(crate) fn at_wavelength(&self, wavelength_nm: f64) -> Result<Self> {
+        let mut launcher = Self::new(self.system, wavelength_nm)?;
+        launcher.mode = self.mode;
+        launcher.pupil_radius_mm = self.pupil_radius_mm;
+        launcher.tolerance_mm = self.tolerance_mm;
+        launcher.max_iterations = self.max_iterations;
+        launcher.multi_start = self.multi_start;
+        launcher.scalar_bundles = self.scalar_bundles;
+        Ok(launcher)
+    }
+
     /// Chooses the aiming mode.
     #[must_use]
     pub fn with_mode(mut self, mode: AimingMode) -> Self {

@@ -93,6 +93,12 @@ impl SpotDiagram {
             }
             points.push(SpotPoint { pupil, point, blocked });
         }
+        if matches!(pattern, PupilPattern::Sobol { .. }) && chief.is_none() {
+            chief = launcher.trace_pupils(field, &[Pupil::on_axis()])?.first()
+                .filter(|result| result.summary.blocked.is_none())
+                .and_then(|result| result.image)
+                .map(|r| Vec2::new(r.local.x, r.local.y));
+        }
         let diagram = Self::from_points(field, launcher.wavelength_nm(), points);
         Ok(Self { chief, ..diagram })
     }

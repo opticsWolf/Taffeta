@@ -2860,3 +2860,88 @@ shared-machine timing protocol applies to this table.
 
 The workspace test suite, all-target Clippy and warning-denied workspace docs
 passed after this round. The packet suite passed in both release builds.
+
+## 19. Phase K4
+
+`Mtf::geometric_sampled` integrates the complex transfer function over the
+pupil disc and takes the magnitude of the pooled phasors that reach the image.
+The area coordinates are squared radius and azimuth. `PupilSampling::Sobol`
+uses the same map for the spot diagram and its RMS radius, with the chief ray
+traced separately for the diagram. The diffraction pupil still uses its
+rectangular grid.
+
+`Mtf::geometric_sampled_with` can integrate a uniform wavelength band or a
+tabulated spectral density and a rectangular field patch. Patch rays use
+image positions relative to the nominal-wavelength chief ray of their field,
+so image height across the patch does not smear the PSF. The result retains
+the centre field's nominal wavelength and frequency calibration. Constant
+wavelength bundles use the packet kernel on supported prescriptions.
+Continuous wavelength samples typically form singleton runs in `trace_bundle`
+and use its scalar path.
+
+Error bars are per-frequency jackknife standard errors across independent
+scrambles, including the normalization by transmitted ray count. The complex
+mean of an unvignetted pupil is unbiased over scrambles. Taking its magnitude
+can introduce finite-sample bias near a null. `Mtf::geometric_sampled_to_error`
+doubles the point count up to a cap by extending each scramble's existing
+sequence. It reports whether every standard error reached the requested
+absolute tolerance.
+
+### Cooke ray counts and error bars
+
+The dispersive Cooke fixture in `tests/psf_mtf.rs` uses a 5 mm entrance pupil
+radius, paraxial aiming, and 5, 10, 15 and 25 cycles/mm on both axes. The
+reference integrates over 192 squared-radius midpoints and 192 azimuths.
+Polychromatic reference rays also use 32 wavelength midpoints from 486.1 to
+656.3 nm. Halving each grid dimension changed the reference by 0.010% to
+0.028% relative RMS. The error metric is RMS relative to the reference over
+directions and frequencies with modulation at least 0.05, then RMS over
+independently seeded estimates. Ray counts include eight scrambles per
+estimate. The dense-grid rays and five marginal/chief calibration rays are
+outside the sampling budget.
+
+| Field | Light | Sobol rays | Sobol error | Pseudo rays | Pseudo error | Pseudo / Sobol rays | Sobol / Pseudo time |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 0° | 587.6 nm | 1,024 | 0.976% | 131,072 | 0.763% | 128× | 0.174 / 37.407 ms |
+| 10° | 587.6 nm | 1,024 | 0.911% | 32,768 | 0.928% | 32× | 0.106 / 12.936 ms |
+| 0° | 486.1–656.3 nm | 1,024 | 0.969% | 131,072 | 0.815% | 128× | 0.983 / 101.995 ms |
+| 10° | 486.1–656.3 nm | 1,024 | 0.943% | 65,536 | 0.740% | 64× | 1.593 / 58.859 ms |
+
+Each row gives the first tested power-of-two budget below 1% in 64
+independently seeded estimates. The figures are measured at those discrete
+budgets. The wall times are medians using eight Rayon threads on the shared
+Ryzen 9 5950X machine.
+
+At 1,024 Sobol rays, a separate 512-seed calibration gave measured/estimated
+ratios of 0.946 and 0.963 for monochromatic on and off axis and 0.931 and
+0.941 for the corresponding wavelength-band cases. Each number is the median
+over 32 disjoint groups of 16 seeds. Within each group, the numerator is the
+RMS reference residual and the denominator is the RMS declared standard
+error, using the same relative weighting as the ray-count sweep.
+
+Run the ray-count sweep with
+`cargo test --release -p taffeta-seq --test psf_mtf sampled_mtf_ray_count -- --ignored --nocapture --test-threads=1`.
+The ordinary tests compare the estimates with the dense-grid reference for
+bias and error scale, check the binned MTF against a bound from the actual
+bin-centre displacements, and compare packet and scalar output. The
+single-thread and four-thread results have identical bits.
+
+### Packet benchmark A/B
+
+The two ignored release benchmarks in `tests/packet.rs` ran against a separate
+archive of `e525c41` and this build, with pair order alternating AB and BA.
+Both builds used the same eight logical CPUs. The comparison uses the median
+of paired percent changes in elapsed time, inverting reported throughput for
+the raw trace timings.
+
+The first eight pairs ran while the K3 release sweep was using the same
+machine. Median changes across all 27 timings ranged from −21.6% to +144.9%,
+including +10.2% for the Cooke packet bundle. The spread makes this run
+inconclusive at the ±1.5% gate.
+
+A second run of six pairs on the same CPUs at elevated process priority
+gave a range of −13.7% to +29.3%, with −4.5% for the same Cooke packet
+bundle. Both ignored benchmarks completed throughout both runs. K3 was
+still active, and the timing gate needs a quiet-machine rerun. The packet
+kernel and `tests/packet.rs` match `e525c41`. Workspace tests, all-target
+Clippy without warnings, and warning-denied workspace docs passed.

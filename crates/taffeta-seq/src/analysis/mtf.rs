@@ -2,8 +2,8 @@
 // Engineering*, 3rd ed., §11.9: the histogram Fourier transform of the spot)
 // and optiland/mtf/fft.py (the tangential/sagittal slices of the pupil
 // autocorrelation, and its frequency calibration): translated, not copied.
-//! Modulation transfer functions: the geometric one from a spot diagram and the
-//! diffraction one from the pupil function.
+//! Modulation transfer functions from geometric rays and from the diffraction
+//! pupil function.
 //!
 //! Both report the **modulation** of a sinusoidal target, from 0 to 1, as a
 //! function of spatial frequency in cycles per millimetre of the image plane,
@@ -23,6 +23,8 @@
 //! The bin count and the pupil sampling are part of the answer, not details of
 //! the implementation: a spot sampled with `n × n` rays and binned into `bins`
 //! cells resolves the impulse response to `bins` cells, and no more.
+//! [`Mtf::geometric_sampled`] also integrates the complex transfer function
+//! directly over the pupil and estimates its error from independent scrambles.
 //!
 //! # The diffraction MTF
 //!
@@ -41,15 +43,18 @@
 //! `n·bandwidth / λ`, where the two pupil edges stop overlapping and the MTF
 //! reaches zero.
 
+use rayon::prelude::*;
 use taffeta_core::nalgebra::Complex;
+use taffeta_core::sampling::sequence::SequenceIter;
 use taffeta_core::types::Vec2;
 
 use crate::aiming::Launcher;
 use crate::error::{Result, SeqError};
-use crate::field::Field;
+use crate::field::{Field, Pupil};
+use crate::packet::{BundleOptions, trace_bundle};
 
 use super::psf::{PupilFunction, image_bandwidth, image_index};
-use super::sampling::PupilPattern;
+use super::sampling::{MtfSampleDomain, PupilPattern, Sequence, disc_pupil};
 use super::spot::SpotDiagram;
 
 /// Which analysis produced a curve.
@@ -144,7 +149,102 @@ pub struct Mtf {
     pub sagittal: MtfCurve,
 }
 
+/// Work per replicate for a sampled geometric MTF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SampledMtf {
+    /// Points per scramble. Powers of two give the best Sobol stratification.
+    pub points: usize,
+    /// Number of independent scrambles (or pseudo-random streams), at least two.
+    pub scrambles: usize,
+    /// Sampling sequence.
+    pub sequence: Sequence,
+}
+
+/// Absolute standard-error target for both directions at every frequency.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MtfErrorTarget {
+    /// Requested standard error in modulation units, for example 0.002.
+    pub standard_error: f64,
+    /// Maximum points per scramble. The initial count doubles up to this limit.
+    pub max_points: usize,
+}
+
+/// Sampled curves and uncertainty at each of their frequencies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SampledMtfResult {
+    /// Geometric MTF. The reported wavelength and cutoffs refer to the nominal
+    /// launcher and the centre field.
+    pub mtf: Mtf,
+    /// One standard error per tangential value, in modulation units.
+    pub tangential_standard_error: Vec<f64>,
+    /// One standard error per sagittal value, in modulation units.
+    pub sagittal_standard_error: Vec<f64>,
+    /// Points drawn per scramble, including vignetted rays.
+    pub points: usize,
+    /// Number of scrambles.
+    pub scrambles: usize,
+    /// Number of sampled pupil rays reaching the image across all scrambles.
+    pub image_hits: usize,
+    /// Whether a requested target was met, or `None` with a fixed ray count.
+    pub target_met: Option<bool>,
+}
+
 impl Mtf {
+    /// Integrates the complex geometric transfer function directly over the
+    /// pupil, at one field and wavelength. See [`Self::geometric_sampled_with`].
+    ///
+    /// # Errors
+    /// As [`Self::geometric_sampled_with`].
+    pub fn geometric_sampled(
+        launcher: &Launcher<'_>,
+        field: Field,
+        frequencies_cpmm: &[f64],
+        sampling: &SampledMtf,
+    ) -> Result<SampledMtfResult> {
+        Self::geometric_sampled_with(launcher, field, frequencies_cpmm, sampling, &MtfSampleDomain::default())
+    }
+
+    /// Integrates the complex geometric transfer function over the pupil and
+    /// optional wavelength and field distributions. Each ray reaching the
+    /// image has equal weight. For a field patch, image positions are measured
+    /// from the nominal-wavelength chief ray at each sampled field. The
+    /// modulation is the magnitude of the resulting mean phasor.
+    ///
+    /// The standard error comes from deleting each scramble in turn
+    /// (the jackknife). The complex mean is unbiased for an unvignetted pupil,
+    /// but its magnitude can have finite-sample bias, especially near a null.
+    /// An infinite error indicates that only one scramble reached the image.
+    ///
+    /// # Errors
+    /// Invalid sampling parameters, launch or trace errors, a missing patch
+    /// chief-ray image at a transmitting field, or no ray reaching the image.
+    pub fn geometric_sampled_with(
+        launcher: &Launcher<'_>,
+        field: Field,
+        frequencies_cpmm: &[f64],
+        sampling: &SampledMtf,
+        domain: &MtfSampleDomain<'_>,
+    ) -> Result<SampledMtfResult> {
+        sampled_mtf(launcher, field, frequencies_cpmm, *sampling, *domain, None)
+    }
+
+    /// Starts with the given sampling budget and extends the same sequences
+    /// until every estimated standard error is within the absolute target or
+    /// the cap is reached. The estimate is returned in either case.
+    ///
+    /// # Errors
+    /// As [`Self::geometric_sampled_with`], or if the target or cap is invalid.
+    pub fn geometric_sampled_to_error(
+        launcher: &Launcher<'_>,
+        field: Field,
+        frequencies_cpmm: &[f64],
+        sampling: &SampledMtf,
+        domain: &MtfSampleDomain<'_>,
+        target: MtfErrorTarget,
+    ) -> Result<SampledMtfResult> {
+        sampled_mtf(launcher, field, frequencies_cpmm, *sampling, *domain, Some(target))
+    }
+
     /// The **geometric** MTF of a traced spot diagram.
     ///
     /// `pattern` samples the pupil; its samples outside the nominal pupil disc
@@ -283,6 +383,209 @@ impl Mtf {
             .map(|index| cutoff_cpmm * index as f64 / (points - 1) as f64)
             .collect()
     }
+}
+
+fn sampled_mtf(
+    launcher: &Launcher<'_>,
+    field: Field,
+    frequencies: &[f64],
+    sampling: SampledMtf,
+    domain: MtfSampleDomain<'_>,
+    target: Option<MtfErrorTarget>,
+) -> Result<SampledMtfResult> {
+    let max = target.map_or(sampling.points, |target| target.max_points);
+    if sampling.points == 0 || sampling.points > max || sampling.scrambles < 2
+        || max.checked_mul(sampling.scrambles).is_none()
+        || (sampling.sequence == Sequence::Sobol && max as u64 > u64::from(u32::MAX) + 1)
+        || target.is_some_and(|target| !target.standard_error.is_finite() || target.standard_error <= 0.0)
+    {
+        return Err(SeqError::Analysis("invalid sampled MTF point count, scramble count or error target".into()));
+    }
+    if frequencies.iter().any(|f| *f < 0.0 || !(core::f64::consts::TAU * f).is_finite())
+        || frequencies.windows(2).any(|pair| pair[0] > pair[1])
+    {
+        return Err(SeqError::Analysis("sampled MTF needs sorted, finite nonnegative frequencies".into()));
+    }
+    domain.validate()?;
+    let bandwidth = image_bandwidth(launcher, field)?;
+    let cutoff = bandwidth * (image_index(launcher)? / (launcher.wavelength_nm() * 1e-6));
+    let phase: Vec<_> = frequencies.iter().map(|f| core::f64::consts::TAU * f).collect();
+    let origin = if domain.field_patch.is_none() {
+        launcher.trace(field, Pupil::on_axis())?.image_record()
+            .map_or_else(Vec2::zeros, |r| Vec2::new(r.local.x, r.local.y))
+    } else {
+        Vec2::zeros()
+    };
+    let integration = MtfIntegration { launcher, field, domain, phase: &phase, origin };
+    match (domain.wavelengths.bounds().is_some(), domain.field_patch.is_some()) {
+        (false, false) => integration.run::<2>(sampling, target, frequencies, cutoff),
+        (true, false) => integration.run::<3>(sampling, target, frequencies, cutoff),
+        (false, true) => integration.run::<4>(sampling, target, frequencies, cutoff),
+        (true, true) => integration.run::<5>(sampling, target, frequencies, cutoff),
+    }
+}
+
+struct MtfIntegration<'a, 's> {
+    launcher: &'a Launcher<'s>,
+    field: Field,
+    domain: MtfSampleDomain<'a>,
+    phase: &'a [f64],
+    origin: Vec2,
+}
+
+struct Scramble<const D: usize> {
+    samples: SequenceIter<D>,
+    sums: Vec<[Complex<f64>; 2]>,
+    hits: usize,
+}
+
+impl MtfIntegration<'_, '_> {
+    fn run<const D: usize>(
+        &self,
+        sampling: SampledMtf,
+        target: Option<MtfErrorTarget>,
+        frequencies: &[f64],
+        cutoff: Vec2,
+    ) -> Result<SampledMtfResult> {
+        let mut runs: Vec<_> = (0..sampling.scrambles).map(|i| {
+            let seed = self.domain.seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            Scramble {
+                samples: sampling.sequence.iter::<D>(seed),
+                sums: vec![[Complex::default(); 2]; frequencies.len()],
+                hits: 0,
+            }
+        }).collect();
+        let mut points = sampling.points;
+        let mut previous = 0;
+        loop {
+            // Only independent scrambles run in parallel. Each sample sum
+            // and the final reduction always follow the same order.
+            runs.par_iter_mut().try_for_each(|run| self.extend(run, points - previous))?;
+            let hits = runs.iter().map(|run| run.hits).sum::<usize>();
+            if hits > 0 {
+                let estimates = |axis, cutoff_cpmm| {
+                    let (values, errors) = (0..frequencies.len())
+                        .map(|i| summarize_scrambles(&runs, hits, i, axis)).unzip();
+                    (MtfCurve { frequencies_cpmm: frequencies.to_vec(), values, cutoff_cpmm }, errors)
+                };
+                let (sagittal, sagittal_standard_error): (_, Vec<f64>) = estimates(0, cutoff.x);
+                let (tangential, tangential_standard_error) = estimates(1, cutoff.y);
+                let target_met = target.map(|target| {
+                    sagittal_standard_error.iter().chain(&tangential_standard_error)
+                        .all(|&error| error <= target.standard_error)
+                });
+                if target_met != Some(false) || target.is_some_and(|target| points == target.max_points) {
+                    return Ok(SampledMtfResult {
+                        mtf: Mtf {
+                            field: self.field,
+                            wavelength_nm: self.launcher.wavelength_nm(),
+                            kind: MtfKind::Geometric,
+                            tangential,
+                            sagittal,
+                        },
+                        tangential_standard_error,
+                        sagittal_standard_error,
+                        points,
+                        scrambles: sampling.scrambles,
+                        image_hits: hits,
+                        target_met,
+                    });
+                }
+            }
+            match target {
+                Some(target) if points < target.max_points => {
+                    previous = points;
+                    points = points.saturating_mul(2).min(target.max_points);
+                }
+                _ => return Err(SeqError::Analysis("no sampled MTF ray reaches the image".into())),
+            }
+        }
+    }
+
+    fn extend<const D: usize>(&self, run: &mut Scramble<D>, mut count: usize) -> Result<()> {
+        const CHUNK: usize = 512;
+        let options = BundleOptions { force_scalar: self.launcher.scalar_bundles(), reference: None };
+        let polychromatic = self.domain.wavelengths.bounds().is_some();
+        let max_phase = self.phase.last().copied().unwrap_or(0.0);
+        let fixed = self.launcher.for_field(self.field)?;
+        let mut rays = Vec::with_capacity(CHUNK.min(count));
+        let mut chiefs = Vec::new();
+        let mut traces = Vec::new();
+        let mut chief_traces = Vec::new();
+        while count > 0 {
+            let chunk = count.min(CHUNK);
+            rays.clear();
+            chiefs.clear();
+            for u in run.samples.by_ref().take(chunk) {
+                let pupil = disc_pupil(u[0], u[1]);
+                let mut field = self.field;
+                if let Some(patch) = self.domain.field_patch {
+                    field = patch.sample(field, u[D - 2], u[D - 1]);
+                    chiefs.push(self.launcher.launch(field, Pupil::on_axis())?);
+                }
+                let ray = if polychromatic {
+                    let wavelength = self.domain.wavelengths.sample(u[2], self.launcher.wavelength_nm());
+                    self.launcher.at_wavelength(wavelength)?.launch(field, pupil)?
+                } else if self.domain.field_patch.is_some() {
+                    self.launcher.launch(field, pupil)?
+                } else {
+                    fixed.launch(pupil)?
+                };
+                rays.push(ray);
+            }
+            trace_bundle(self.launcher.system(), &rays, options, &mut traces)?;
+            trace_bundle(self.launcher.system(), &chiefs, options, &mut chief_traces)?;
+            for (i, trace) in traces.iter().enumerate() {
+                let Some(image) = trace.image.filter(|_| trace.summary.blocked.is_none()) else { continue };
+                let origin = if let Some(chief) = chief_traces.get(i) {
+                    let image = chief.image.filter(|_| chief.summary.blocked.is_none())
+                        .ok_or_else(|| SeqError::Analysis("a sampled field has no chief-ray image for registration".into()))?;
+                    Vec2::new(image.local.x, image.local.y)
+                } else {
+                    self.origin
+                };
+                let delta = Vec2::new(image.local.x, image.local.y) - origin;
+                if !(max_phase * delta.x).is_finite() || !(max_phase * delta.y).is_finite() {
+                    return Err(SeqError::Analysis("non-finite phase in sampled MTF".into()));
+                }
+                for (sum, &phase) in run.sums.iter_mut().zip(self.phase) {
+                    for axis in 0..2 {
+                        let (sin, cos) = (phase * delta[axis]).sin_cos();
+                        sum[axis] += Complex::new(cos, sin);
+                    }
+                }
+                run.hits += 1;
+            }
+            count -= chunk;
+        }
+        Ok(())
+    }
+}
+
+fn summarize_scrambles<const D: usize>(
+    runs: &[Scramble<D>],
+    hits: usize,
+    frequency: usize,
+    axis: usize,
+) -> (f64, f64) {
+    let sum: Complex<f64> = runs.iter().map(|run| run.sums[frequency][axis]).sum();
+    let value = (sum.norm() / hits as f64).min(1.0);
+    let mut mean = 0.0;
+    let mut squares = 0.0;
+    for (i, run) in runs.iter().enumerate() {
+        let remaining = hits - run.hits;
+        if remaining == 0 {
+            // One scramble saw all the transmitted rays. More scrambles
+            // need to see the image before the uncertainty can be estimated.
+            return (value, f64::INFINITY);
+        }
+        let omit = (sum - run.sums[frequency][axis]).norm() / remaining as f64;
+        let delta = omit - mean;
+        mean += delta / (i + 1) as f64;
+        squares += delta * (omit - mean);
+    }
+    let n = runs.len() as f64;
+    (value, (squares * (n - 1.0) / n).max(0.0).sqrt())
 }
 
 /// The diffraction-limited MTF of a clear circular pupil at `frequency_cpmm`

@@ -20,6 +20,8 @@
 //!    `tests/optiland_cooke.rs` and `tests/seidel_zernike.rs` use.
 
 mod common;
+#[path = "support/sampled_mtf.rs"]
+mod sampled_mtf;
 
 use std::sync::Arc;
 

@@ -8,7 +8,11 @@
 //! concentric rings), a rectangular grid (a square pupil map), and a cross (the
 //! two fan axes, for ray fans and OPD fans).
 
-use crate::field::Pupil;
+use taffeta_core::sampling::maps::{Spectrum, rectangle, wavelength_band};
+pub use taffeta_core::sampling::sequence::Sequence;
+
+use crate::error::{Result, SeqError};
+use crate::field::{Field, Pupil};
 
 /// How to sample the pupil.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +36,17 @@ pub enum PupilPattern {
         /// Samples per half-axis.
         points: usize,
     },
+    /// Scrambled Sobol points uniformly distributed over the pupil disc.
+    Sobol {
+        /// Number of points. Powers of two give the best stratification.
+        points: usize,
+        /// Scramble seed.
+        seed: u64,
+    },
 }
+
+/// How a spot analysis samples the pupil.
+pub type PupilSampling = PupilPattern;
 
 impl Default for PupilPattern {
     fn default() -> Self {
@@ -59,7 +73,7 @@ impl PupilPattern {
         Self::Cross { points }
     }
 
-    /// The pupil points of the pattern, centre first.
+    /// The pupil points of the pattern. Ring and cross patterns start at the centre.
     #[must_use]
     pub fn points(&self) -> Vec<Pupil> {
         match *self {
@@ -104,6 +118,8 @@ impl PupilPattern {
                 }
                 out
             }
+            Self::Sobol { points, seed } => Sequence::Sobol.iter::<2>(seed).take(points)
+                .map(|[u, v]| disc_pupil(u, v)).collect(),
         }
     }
 
@@ -114,6 +130,7 @@ impl PupilPattern {
             Self::Hexapolar { rings } => 1 + 3 * rings * (rings + 1),
             Self::Rectangular { x, y } => x.max(1) * y.max(1),
             Self::Cross { points } => 1 + 4 * points,
+            Self::Sobol { points, .. } => points,
         }
     }
 
@@ -130,6 +147,93 @@ impl PupilPattern {
                 }
             })
             .collect()
+    }
+}
+
+pub(super) fn disc_pupil(u: f64, v: f64) -> Pupil {
+    // Sample area radius and azimuth. This has a constant area Jacobian
+    // and avoids the derivative seams of the concentric map in the MTF.
+    Pupil::from_polar(u.sqrt(), core::f64::consts::TAU * v)
+}
+
+/// Wavelength distribution of a sampled geometric MTF.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum MtfWavelengths<'a> {
+    /// Use the launcher's nominal wavelength.
+    #[default]
+    Mono,
+    /// A uniform band in nanometres.
+    Band {
+        /// Lower wavelength in nm.
+        min_nm: f64,
+        /// Upper wavelength in nm.
+        max_nm: f64,
+    },
+    /// A piecewise-linear spectral probability density.
+    Spectrum(&'a Spectrum),
+}
+
+impl MtfWavelengths<'_> {
+    pub(super) fn bounds(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Mono => None,
+            Self::Band { min_nm, max_nm } => Some((min_nm, max_nm)),
+            Self::Spectrum(spectrum) => Some(spectrum.bounds()),
+        }
+    }
+
+    pub(super) fn sample(self, u: f64, nominal_nm: f64) -> f64 {
+        match self {
+            Self::Mono => nominal_nm,
+            Self::Band { min_nm, max_nm } => wavelength_band(u, min_nm, max_nm),
+            Self::Spectrum(spectrum) => spectrum.sample(u),
+        }
+    }
+}
+
+/// A uniform rectangular patch centred on the requested field.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MtfFieldPatch {
+    /// Half-width along x, in degrees for an angular field or mm for a height.
+    pub half_x: f64,
+    /// Half-width along y, in degrees for an angular field or mm for a height.
+    pub half_y: f64,
+}
+
+impl MtfFieldPatch {
+    pub(super) fn sample(self, field: Field, u: f64, v: f64) -> Field {
+        let (x, y) = rectangle(u, v, self.half_x, self.half_y);
+        match field {
+            Field::Angle { x_deg, y_deg } => Field::angle(x_deg + x, y_deg + y),
+            Field::Height { x_mm, y_mm } => Field::height(x_mm + x, y_mm + y),
+        }
+    }
+}
+
+/// Optional sampling dimensions and the seed used to choose independent scrambles.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MtfSampleDomain<'a> {
+    /// Wavelength distribution.
+    pub wavelengths: MtfWavelengths<'a>,
+    /// The field patch. Its spots are registered to their nominal-wavelength chief rays.
+    pub field_patch: Option<MtfFieldPatch>,
+    /// Base seed. A fixed seed reproduces the same samples.
+    pub seed: u64,
+}
+
+impl MtfSampleDomain<'_> {
+    pub(super) fn validate(self) -> Result<()> {
+        if let Some((lo, hi)) = self.wavelengths.bounds()
+            && !(lo.is_finite() && hi.is_finite() && lo > 0.0 && hi > lo)
+        {
+            return Err(SeqError::Analysis("sampled MTF needs a finite positive wavelength interval".into()));
+        }
+        if let Some(patch) = self.field_patch
+            && (!patch.half_x.is_finite() || !patch.half_y.is_finite() || patch.half_x < 0.0 || patch.half_y < 0.0)
+        {
+            return Err(SeqError::Analysis("sampled MTF needs finite nonnegative field half-widths".into()));
+        }
+        Ok(())
     }
 }
 
