@@ -84,7 +84,10 @@ pub mod trace;
 
 pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
 pub use error::{Error, Result};
-pub use eyebox::{Eyebox, MapError, MapSpread, REPORT_THRESHOLD, SubBin, Uniformity};
+pub use eyebox::{
+    Eyebox, MIN_UNIFORMITY_BATCHES, MapError, MapSpread, REPORT_THRESHOLD, SubBin, Uniformity,
+    UniformityEstimate, UniformityMetric, UniformitySpread,
+};
 pub use grating::{
     GradeMode, GradedEfficiency, GradedProfile, GuidedGrating, LinearRamp, Regional,
     SeparableProfile, Table1D, Table2D, UniformProfile,
@@ -98,8 +101,13 @@ pub use plate::{
 };
 pub use rng::Rng;
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
-pub use source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
+pub use source::{
+    FieldDomain, FieldGrid, PupilDomain, PupilGrid, SourceGrid, SourceRay, StochasticSource,
+    WavelengthDomain,
+};
+pub use taffeta_core::sampling::{Sequence, Spectrum};
 pub use trace::{
-    CutoffPolicy, DetectorHit, PolarizedTraceResult, RouletteSampling, StopRule, TargetError,
-    TargetOutcome, TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
+    CutoffPolicy, DetectorHit, PolarizedTraceResult, RouletteSampling, SampledPosition,
+    SampledTrace, StopMetric, StopRule, TargetError, TargetOutcome, TargetedTrace, TraceConfig,
+    TraceMode, TraceResult, Tracer, launch_basis,
 };

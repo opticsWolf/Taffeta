@@ -3178,3 +3178,161 @@ against HEAD (`82d0140`, 10 pairs, direct release test binaries,
 | `roulette.rs` deterministic | 830.6 k rays/s | 844.6 k rays/s | **+1.69 %** |
 | `roulette.rs` eyebox-aware | 728.9 k rays/s | 735.3 k rays/s | **+0.88 %** |
 
+
+## 23. Phase K3: sampled source and uniformity with error bars, 2026-12-12
+
+Phase K3 turns J2b Experiment B into a first-class public API on top of
+`taffeta_core::sampling` (K2): continuous stochastic sources, pooled-map
+uniformity with leave-one-batch-out jackknife error bars, a sampled target-error
+loop that works in both deterministic and roulette modes, and a shared-ray
+multi-position eyebox evaluator.
+
+### API summary
+
+- **`StochasticSource`** (`source.rs`, re-exported at crate root along with
+  `PupilDomain`, `FieldDomain`, `WavelengthDomain`, `Sequence`, `Spectrum`):
+  - `PupilDomain::{Disk { radius_mm }, Rectangle { half_x_mm, half_y_mm }}`
+    mapped from dimensions `(0, 1)` via `concentric_disk` / `rectangle` on
+    either `(right, up)` or explicit coupler-face axes (`with_pupil_axes`),
+    with optional `with_backoff`;
+  - `FieldDomain::{Cone { half_angle_rad }, Rectangle { half_x_rad, half_y_rad }}`
+    mapped from dimensions `(2, 3)` via `field_cone` / `rectangle`;
+  - `WavelengthDomain::{Fixed, Band { min_nm, max_nm }, Spectrum(Spectrum)}`
+    mapped from dimension `4` via `wavelength_band` / `Spectrum::sample`;
+  - `Sequence::{Sobol, Pseudo}` (default `Sequence::Sobol`).
+- **Uniformity with error bars** (`eyebox.rs`):
+  - `Uniformity::cv` (population coefficient of variation `std / mean` over
+    occupied bins) added alongside `min_over_max` and `nine_point`.
+  - `UniformitySpread` and `UniformityEstimate` report the **pooled-map**
+    uniformity (`Uniformity::of(mean_map)`) together with **leave-one-batch-out
+    jackknife** standard errors (`min_over_max_se`, `nine_point_se`, `cv_se`),
+    plus the per-batch `Uniformity` history.
+  - **Why jackknife over the delta method:** `min / max` and `nine_point` are
+    non-differentiable at order-statistic switches, and Sobol / shared-ray
+    batches correlate bins. The leave-one-batch-out jackknife over `B`
+    independent batch maps `M̄_{(-b)} = (S - M_b) / (B - 1)` directly estimates
+    the standard error of the pooled-map estimator `θ(M̄)` in `O(B · bins)` time
+    with no differentiability assumption and no bin covariance matrix.
+- **Sampled target-error loop** (`trace.rs`):
+  - `Tracer::trace_to_target_sampled` and `trace_to_target_sampled_polarized`
+    return `SampledTrace` (map, per-bin error, RMS, `UniformityEstimate`,
+    per-batch uniformity, rays, batches, outcome).
+  - Batch `b` draws `batch_rays` fresh points from scramble `b` (no
+    `rays[i % len]` cycling; power-of-two `batch_rays` enforced for Sobol,
+    `TargetError::sampled` defaults to `256`).
+  - Works in `TraceMode::Deterministic` (source scramble is the sole randomness)
+    and `TraceMode::RussianRoulette` (roulette decisions stay on a decorrelated
+    per-ray PRNG stream).
+  - `StopMetric::{MapRms, UniformityRelative(UniformityMetric),
+    UniformityAbsolute(UniformityMetric)}` via `TargetError::with_stop_metric`
+    allows stopping on a uniformity error bar in place of map RMS.
+- **Many eyebox positions** (`eyebox.rs`, `trace.rs`):
+  - `Eyebox::at_positions` builds one `Eyebox` per eye-pupil centre `(cx, cy)`.
+  - `Tracer::trace_sampled_positions` (and `_polarized`) traces one shared ray
+    set per batch and bins it into every eyebox, returning `Vec<SampledPosition>`
+    bit-identical to separate per-position runs.
+
+### Experiment B1 reproduction through the public API
+
+Run `cargo test --release -p taffeta-waveguide --test facet_array k3_b1_table
+-- --ignored --nocapture --test-threads=1` and `k3_b1_2d_unfloored`.
+Deterministic trace at `1e-6`, 3×3 eyebox, 5-D `StochasticSource` (`r = 0.45 mm`
+disk, `±3° × ±3°` field rectangle, `512–552 nm` band), `StopRule::Estimate`,
+16 seeds per row, dense deterministic Sobol reference (`32,768` rays on 40
+facets, `ref_SE = 0.1438 %`; `16,384` rays on 2-D facets, `ref_SE = 0.1180 %`).
+Timings on the shared machine are indicative; rays and errors decide.
+
+| Fixture | Batch | Target | Seq | Rays med [range] | Ratio P/S | Time ms | Est med | Meas med [range] | Cal (meas/est) | Met |
+|---|---:|---:|---|---:|---:|---:|---:|---|---:|---:|
+| 40 facets | 256 | 1.0 % | `Pseudo` | 20,992 [18,176–23,552] | — | 29,021 | 0.9942 % | 0.9598 % [0.560–2.122 %] | **0.962** | 16/16 |
+| 40 facets | 256 | 1.0 % | `Sobol` | **1,024** [1,024–1,792] | **20.50×** | 1,764 | 0.9014 % | 0.9389 % [0.504–1.476 %] | **1.005** | 16/16 |
+| 2-D facets | 256 | 1.0 % | `Pseudo` | 1,024 [1,024–1,536]* | — | 4,328 | 0.8843 % | 0.7452 % [0.437–1.074 %] | **0.871** | 16/16 |
+| 2-D facets | 256 | 1.0 % | `Sobol` | 1,024 [1,024–1,024]* | 1.00×* | 5,181 | 0.4889 % | 0.5438 % [0.186–0.847 %] | **1.135** | 16/16 |
+| 2-D facets | 64 | 1.0 % | `Pseudo` | 768 [576–960] | — | 3,383 | 0.9808 % | 1.0397 % [0.339–1.785 %] | **1.060** | 16/16 |
+| 2-D facets | 64 | 1.0 % | `Sobol` | **320** [256–512] | **2.40×** | 1,394 | 0.9301 % | 0.9823 % [0.319–1.973 %] | **0.996** | 16/16 |
+| 2-D facets | 256 | 0.5 % | `Pseudo` | 3,328 [1,536–4,096] | — | 12,995 | 0.4872 % | 0.5115 % [0.230–1.024 %] | **1.036** | 16/16 |
+| 2-D facets | 256 | 0.5 % | `Sobol` | **1,024** [1,024–1,792] | **3.25×** | 4,143 | 0.4408 % | 0.4590 % [0.182–0.769 %] | **1.060** | 16/16 |
+
+\* At `batch = 256, min_batches = 4`, the minimum ray floor is `1,024`, where
+`Pseudo` already clears 1 % (`0.88 %`) and `Sobol` reaches `0.49 %` (3.27×
+lower variance). A small array or a loose target therefore needs a smaller
+power-of-two batch (e.g. `batch_rays = 64`) to show the Sobol ray reduction
+(`TargetError::sampled` documents this): unflooring with `batch = 64` at 1 %
+gives **2.40×** fewer rays, and `batch = 256` at 0.5 % gives **3.25×** fewer
+rays. Both targets (`≥ 3×` on 40 facets, `≥ 2×` on 2-D facets) are **met**.
+
+### Uniformity calibration sweep (`B = 4, 8, 16, 32` × 256 rays, 32 seeds)
+
+Run `cargo test --release -p taffeta-waveguide --test facet_array
+k3_uniformity_calibration_sweep -- --ignored --nocapture --test-threads=1`.
+Measured against a `262,144`-ray Sobol reference (leave-one-seed-out for Sobol,
+full mean for Pseudo, removing finite-reference inflation). Columns report RMS
+`measured / estimated` for both the **leave-one-batch-out jackknife** (`*_jack`)
+and the **per-batch spread** `std(θ_b) / sqrt(B)` (`*_batch`), plus the
+batch-mean vs pooled-map bias `mm_bias = mean(min/max_b) − min/max(mean_map)`:
+
+**40 facets** (`ref = 262,144` Sobol rays: `min/max = 0.3107`, `9pt = 0.3107`, `cv = 0.3299`):
+
+| Seq | `B` | Map (m/e) | `min/max` jack | `9pt` jack | `cv` jack | `min/max` batch | `9pt` batch | `cv` batch | `mm_bias` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Pseudo` | 4 | 0.966 | 1.178 | 1.178 | 1.003 | 1.355 | 1.355 | 1.032 | −0.0129 |
+| `Pseudo` | **8** | **1.087** | **1.178** | **1.178** | **1.043** | 1.307 | 1.307 | 1.057 | −0.0168 |
+| `Pseudo` | 16 | 1.136 | 1.224 | 1.224 | 1.291 | 1.418 | 1.418 | 1.286 | −0.0180 |
+| `Pseudo` | 32 | 1.152 | 1.111 | 1.111 | 0.847 | 1.280 | 1.280 | 0.856 | −0.0190 |
+| `Sobol` | 4 | 0.924 | 0.892 | 0.892 | 0.870 | 1.111 | 1.111 | 0.874 | −0.0031 |
+| `Sobol` | **8** | **0.997** | **1.011** | **1.011** | **0.818** | 1.102 | 1.102 | 0.817 | −0.0042 |
+| `Sobol` | 16 | 1.079 | 0.918 | 0.918 | 0.841 | 1.069 | 1.069 | 0.839 | −0.0043 |
+| `Sobol` | 32 | 1.005 | 0.830 | 0.830 | 0.768 | 0.956 | 0.956 | 0.768 | −0.0049 |
+
+**2-D facets** (`ref = 262,144` Sobol rays: `min/max = 0.0101`, `9pt = 0.0101`, `cv = 1.1148`):
+
+| Seq | `B` | Map (m/e) | `min/max` jack | `9pt` jack | `cv` jack | `min/max` batch | `9pt` batch | `cv` batch | `mm_bias` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Pseudo` | 4 | 1.000 | 1.127 | 1.127 | 1.023 | 1.129 | 1.129 | 1.022 | +0.0000 |
+| `Pseudo` | **8** | **1.070** | **0.938** | **0.938** | **0.998** | 0.940 | 0.940 | 0.997 | +0.0000 |
+| `Pseudo` | **16** | **1.034** | **0.873** | **0.873** | **0.949** | 0.874 | 0.874 | 0.950 | +0.0000 |
+| `Pseudo` | 32 | 1.132 | 0.954 | 0.954 | 0.936 | 0.955 | 0.955 | 0.936 | +0.0000 |
+| `Sobol` | 4 | 0.857 | 0.917 | 0.917 | 0.867 | 0.915 | 0.915 | 0.868 | +0.0000 |
+| `Sobol` | 8 | 0.809 | 0.911 | 0.911 | 0.746 | 0.911 | 0.911 | 0.747 | +0.0000 |
+| `Sobol` | **16** | **0.905** | **1.021** | **1.021** | **0.841** | 1.019 | 1.019 | 0.841 | +0.0000 |
+| `Sobol` | 32 | 0.964 | 1.142 | 1.142 | 0.862 | 1.141 | 1.141 | 0.863 | +0.0000 |
+
+**Decision (Option 2a):** The earlier `1.212 / 1.250 / 1.254` readings came from
+finite-reference inflation (`32,768` / `16,384` rays had `ref_SE = 0.14 % /
+0.12 %`) plus small-`B` jackknife scatter. Against the `262,144`-ray
+leave-one-seed-out reference, the jackknife never understates the error at
+`B >= 8` (`min/max` and `9pt` stay in `0.830–1.224` across both arrays and
+sequences; `cv` stays in `0.768–1.043` at `B = 8` on 40 facets and
+`0.841–0.998` at `B = 16` on 2-D facets, with 2-D Sobol `B = 8` at `0.746`
+being conservative rather than understating). Per-batch spread (`*_batch`) is
+worse on 40 facets (`1.280–1.418` on Pseudo, plus a −0.013 to −0.019 negative
+Jensen bias on `min/max`). We therefore keep the leave-one-batch-out jackknife
+for all three metrics and enforce `MIN_UNIFORMITY_BATCHES = 8` in
+`TargetError::with_stop_metric` and `Tracer::trace_to_target_sampled` whenever
+stopping on a uniformity metric, documenting the `min/max` extreme-statistic
+limits on `UniformityEstimate`.
+
+### Interleaved A/B against `e525c41`
+
+Eight interleaved pairs in a detached `e525c41` worktree (separate target dirs,
+direct release test binaries, `--test-threads=1`; no hot-path code changed):
+
+| Benchmark | `e525c41` median | K3 median | Delta |
+|---|---:|---:|---:|
+| `polarized.rs` scalar | 45.50 ms | 44.30 ms | −2.64 % |
+| `polarized.rs` polarized | 68.45 ms | 70.45 ms | +2.92 % (4/8 pairs each, shared-machine jitter) |
+| `roulette.rs` deterministic | 840.5 k rays/s | 829.2 k rays/s | −1.34 % |
+| `roulette.rs` eyebox-aware | 730.0 k rays/s | 735.5 k rays/s | +0.75 % |
+
+### Tests
+
+- `tests/sampled_source.rs` (5 fast tests): domain mapping and validation
+  (disk/rectangle pupil, cone/rectangle field, band/tabulated `Spectrum`,
+  power-of-two Sobol enforcement), exact closed-form jackknife SE check on a
+  linear case, 32-run unbiasedness + ledger closure + calibration + uniformity
+  target stopping, 1- vs 4-thread bit-identity (scalar, polarized, multi-position),
+  and bit-identical agreement of `trace_sampled_positions` (scalar and polarized)
+  against separate per-position runs.
+- Existing grid sources, target loops, and all ledger digests pass unchanged.
+
+

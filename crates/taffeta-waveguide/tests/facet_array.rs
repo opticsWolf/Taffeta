@@ -53,9 +53,10 @@ use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_waveguide::{
-    CouplingFace, CutoffPolicy, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, MapError,
-    RouletteGuide, RouletteSampling, Scene, SceneSurface, StopRule, TargetError, TargetOutcome,
-    TraceConfig, TraceMode, Tracer, Uniformity, out_coupling_facet, turning_normal,
+    CouplingFace, CutoffPolicy, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, FieldDomain,
+    MapError, PupilDomain, RouletteGuide, RouletteSampling, Scene, SceneSurface, Sequence,
+    StochasticSource, StopRule, TargetError, TargetOutcome, TraceConfig, TraceMode, Tracer,
+    Uniformity, WavelengthDomain, out_coupling_facet, turning_normal,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -2816,6 +2817,490 @@ fn k1_cutoff_policy_table() -> TestResult {
             depth_capped_energy / total_input,
             cap_cfg.max_interactions,
         );
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// §23: Phase K3 — sampled source B1 reproduction & uniformity calibration
+// ---------------------------------------------------------------------------
+
+#[test]
+#[ignore = "Phase K3 B1 benchmark & calibration; run with --release --ignored --nocapture --test-threads=1"]
+fn k3_b1_table() -> TestResult {
+    const TARGET_SEEDS: u64 = 16;
+    const CAL_SEEDS: u64 = 32;
+    const DET_CUTOFF: f64 = 1e-6;
+
+    let f40 = fixture(&ArrayDesign::bench())?;
+    let eye40 = Eyebox::new(f40.eye, 3, 3, f40.extent_x, (-3.5, 3.5), 1, 1)?;
+    let src40 = StochasticSource::with_axes(
+        Vec3::new(-HALF_WIDTH, 0.0, THICKNESS / 2.0),
+        f40.rays[0].direction,
+        Vec3::y(),
+        LAMBDA_NM,
+    )?
+    .with_pupil_axes(Vec3::y(), Vec3::z())?
+    .with_pupil(PupilDomain::Disk { radius_mm: 0.45 })?
+    .with_backoff(0.5)?
+    .with_field(FieldDomain::Rectangle {
+        half_x_rad: 3.0_f64.to_radians(),
+        half_y_rad: 3.0_f64.to_radians(),
+    })?
+    .with_wavelength(WavelengthDomain::Band {
+        min_nm: LAMBDA_NM - 20.0,
+        max_nm: LAMBDA_NM + 20.0,
+    })?;
+
+    let f2d = two_axis_fixture(&two_axis_design())?;
+    let eye2d = Eyebox::new(f2d.eye, 3, 3, (2.5, 14.5), (-0.5, 17.5), 1, 1)?;
+    let src2d = StochasticSource::with_axes(
+        Vec3::new(-20.0, 0.0, THICKNESS / 2.0),
+        f2d.rays[0].direction,
+        Vec3::y(),
+        LAMBDA_NM,
+    )?
+    .with_pupil_axes(Vec3::y(), Vec3::z())?
+    .with_pupil(PupilDomain::Disk { radius_mm: 0.45 })?
+    .with_backoff(0.5)?
+    .with_field(FieldDomain::Rectangle {
+        half_x_rad: 3.0_f64.to_radians(),
+        half_y_rad: 3.0_f64.to_radians(),
+    })?
+    .with_wavelength(WavelengthDomain::Band {
+        min_nm: LAMBDA_NM - 20.0,
+        max_nm: LAMBDA_NM + 20.0,
+    })?;
+
+    let det_cfg = limits(DET_CUTOFF);
+
+    for (label, scene, eye, base_src, ref_batch, cal_batches) in [
+        ("40 facets", &f40.scene, &eye40, &src40, 2048usize, 8usize),
+        ("2-D facets", &f2d.scene, &eye2d, &src2d, 1024usize, 4usize),
+    ] {
+        // Dense deterministic Sobol reference (16 scrambles x ref_batch).
+        let ref_target = TargetError::sampled(1e-12)
+            .with_batch_rays(ref_batch)
+            .with_min_batches(16)
+            .with_max_rays(16 * ref_batch);
+        let ref_run = Tracer::new(scene, &TraceConfig { seed: 900_001, ..det_cfg.clone() })
+            .trace_to_target_sampled(base_src, eye, &ref_target)?;
+        println!(
+            "\n=== K3 B1 ({label}, deterministic {DET_CUTOFF:.0e}, 3x3 eyebox, ref={} rays, ref_SE={:.4}%, min/max={:.4}, 9pt={:.4}, cv={:.4}) ===",
+            ref_run.rays,
+            ref_run.rms * 100.0,
+            ref_run.uniformity.value.min_over_max,
+            ref_run.uniformity.value.nine_point,
+            ref_run.uniformity.value.cv,
+        );
+
+        // Part 1: Adaptive 1% target (batch_rays = 256, min_batches = 4, 16 seeds).
+        println!(
+            "| seq | rays med [range] | ms med | est med % | meas med % [range] | cal (meas/est) | met |"
+        );
+        let target_1pct = TargetError::sampled(0.01)
+            .with_batch_rays(256)
+            .with_min_batches(4)
+            .with_max_rays(262_144)
+            .with_stop_rule(StopRule::Estimate);
+
+        let mut med_rays = [0usize; 2];
+        for (idx, (seq_name, seq)) in [("Pseudo", Sequence::Pseudo), ("Sobol", Sequence::Sobol)]
+            .into_iter()
+            .enumerate()
+        {
+            let src = base_src.clone().with_sequence(seq);
+            let mut rays = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut times = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut ests = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut meass = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut cals = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut met = 0usize;
+            for s in 0..TARGET_SEEDS {
+                let cfg = TraceConfig { seed: 30_000 + s * 7_919, ..det_cfg.clone() };
+                let tr = Tracer::new(scene, &cfg).trace_to_target_sampled(&src, eye, &target_1pct)?;
+                let meas = MapError::of(&tr.map, &ref_run.map).rms;
+                rays.push(tr.rays);
+                times.push(tr.seconds * 1e3);
+                ests.push(tr.rms * 100.0);
+                meass.push(meas * 100.0);
+                cals.push(meas / tr.rms);
+                met += usize::from(tr.met());
+            }
+            rays.sort_unstable();
+            times.sort_by(f64::total_cmp);
+            ests.sort_by(f64::total_cmp);
+            meass.sort_by(f64::total_cmp);
+            cals.sort_by(f64::total_cmp);
+            let mid = rays.len() / 2;
+            med_rays[idx] = rays[mid];
+            println!(
+                "| {seq_name:6} | {} [{}–{}] | {:.1} | {:.4} | {:.4} [{:.4}–{:.4}] | {:.3} | {met}/{TARGET_SEEDS} |",
+                rays[mid],
+                rays[0],
+                rays[rays.len() - 1],
+                times[mid],
+                ests[mid],
+                meass[mid],
+                meass[0],
+                meass[meass.len() - 1],
+                cals[mid],
+            );
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = med_rays[0] as f64 / med_rays[1] as f64;
+        println!("  [{label} 1% ray ratio Pseudo/Sobol = {ratio:.2}x]");
+
+        // Part 2: Fixed-batch calibration (32 seeds x cal_batches x 256 rays)
+        // for map RMS and jackknife uniformity error bars (min/max, 9pt, cv).
+        let cal_target = TargetError::sampled(1e-12)
+            .with_batch_rays(256)
+            .with_min_batches(cal_batches)
+            .with_max_rays(cal_batches * 256);
+        println!(
+            "  --- Calibration ({label}, {CAL_SEEDS} seeds x {cal_batches} x 256 = {} rays) ---\n\
+             | seq | map meas/est (RMS) | min/max meas/est (RMS) | 9pt meas/est (RMS) | cv meas/est (RMS) |",
+            cal_batches * 256
+        );
+        for (seq_name, seq) in [("Pseudo", Sequence::Pseudo), ("Sobol", Sequence::Sobol)] {
+            let src = base_src.clone().with_sequence(seq);
+            let (mut sq_m, mut sq_me) = (0.0_f64, 0.0_f64);
+            let (mut sq_mm, mut sq_mme) = (0.0_f64, 0.0_f64);
+            let (mut sq_np, mut sq_npe) = (0.0_f64, 0.0_f64);
+            let (mut sq_cv, mut sq_cve) = (0.0_f64, 0.0_f64);
+            for s in 0..CAL_SEEDS {
+                let cfg = TraceConfig { seed: 60_000 + s * 10_007, ..det_cfg.clone() };
+                let tr = Tracer::new(scene, &cfg).trace_to_target_sampled(&src, eye, &cal_target)?;
+                let em = MapError::of(&tr.map, &ref_run.map).rms;
+                sq_m += em * em;
+                sq_me += tr.rms * tr.rms;
+
+                let dmm = tr.uniformity.value.min_over_max - ref_run.uniformity.value.min_over_max;
+                sq_mm += dmm * dmm;
+                sq_mme += tr.uniformity.min_over_max_se * tr.uniformity.min_over_max_se;
+
+                let dnp = tr.uniformity.value.nine_point - ref_run.uniformity.value.nine_point;
+                sq_np += dnp * dnp;
+                sq_npe += tr.uniformity.nine_point_se * tr.uniformity.nine_point_se;
+
+                let dcv = tr.uniformity.value.cv - ref_run.uniformity.value.cv;
+                sq_cv += dcv * dcv;
+                sq_cve += tr.uniformity.cv_se * tr.uniformity.cv_se;
+            }
+            println!(
+                "| {seq_name:6} | {:.3} | {:.3} | {:.3} | {:.3} |",
+                (sq_m / sq_me).sqrt(),
+                (sq_mm / sq_mme).sqrt(),
+                (sq_np / sq_npe).sqrt(),
+                (sq_cv / sq_cve).sqrt(),
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Phase K3 2-D unfloored B1 check; run with --release --ignored --nocapture --test-threads=1"]
+fn k3_b1_2d_unfloored() -> TestResult {
+    const TARGET_SEEDS: u64 = 16;
+    const DET_CUTOFF: f64 = 1e-6;
+    let f2d = two_axis_fixture(&two_axis_design())?;
+    let eye2d = Eyebox::new(f2d.eye, 3, 3, (2.5, 14.5), (-0.5, 17.5), 1, 1)?;
+    let src2d = StochasticSource::with_axes(
+        Vec3::new(-20.0, 0.0, THICKNESS / 2.0),
+        f2d.rays[0].direction,
+        Vec3::y(),
+        LAMBDA_NM,
+    )?
+    .with_pupil_axes(Vec3::y(), Vec3::z())?
+    .with_pupil(PupilDomain::Disk { radius_mm: 0.45 })?
+    .with_backoff(0.5)?
+    .with_field(FieldDomain::Rectangle {
+        half_x_rad: 3.0_f64.to_radians(),
+        half_y_rad: 3.0_f64.to_radians(),
+    })?
+    .with_wavelength(WavelengthDomain::Band {
+        min_nm: LAMBDA_NM - 20.0,
+        max_nm: LAMBDA_NM + 20.0,
+    })?;
+    let det_cfg = limits(DET_CUTOFF);
+
+    let ref_target = TargetError::sampled(1e-12)
+        .with_batch_rays(1024)
+        .with_min_batches(16)
+        .with_max_rays(16_384);
+    let ref_run = Tracer::new(&f2d.scene, &TraceConfig { seed: 900_001, ..det_cfg.clone() })
+        .trace_to_target_sampled(&src2d, &eye2d, &ref_target)?;
+
+    for (batch_rays, target_rms) in [(64usize, 0.01), (256usize, 0.005)] {
+        println!(
+            "\n=== K3 B1 2-D facets (batch={batch_rays}, target={:.1}%, 16 seeds) ===\n\
+             | seq | rays med [range] | ms med | est med % | meas med % [range] | cal (meas/est) | met |",
+            target_rms * 100.0
+        );
+        let target = TargetError::sampled(target_rms)
+            .with_batch_rays(batch_rays)
+            .with_min_batches(4)
+            .with_max_rays(65_536)
+            .with_stop_rule(StopRule::Estimate);
+        let mut med_rays = [0usize; 2];
+        for (idx, (seq_name, seq)) in [("Pseudo", Sequence::Pseudo), ("Sobol", Sequence::Sobol)]
+            .into_iter()
+            .enumerate()
+        {
+            let src = src2d.clone().with_sequence(seq);
+            let mut rays = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut times = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut ests = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut meass = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut cals = Vec::with_capacity(TARGET_SEEDS as usize);
+            let mut met = 0usize;
+            for s in 0..TARGET_SEEDS {
+                let cfg = TraceConfig { seed: 30_000 + s * 7_919, ..det_cfg.clone() };
+                let tr = Tracer::new(&f2d.scene, &cfg).trace_to_target_sampled(&src, &eye2d, &target)?;
+                let meas = MapError::of(&tr.map, &ref_run.map).rms;
+                rays.push(tr.rays);
+                times.push(tr.seconds * 1e3);
+                ests.push(tr.rms * 100.0);
+                meass.push(meas * 100.0);
+                cals.push(meas / tr.rms);
+                met += usize::from(tr.met());
+            }
+            rays.sort_unstable();
+            times.sort_by(f64::total_cmp);
+            ests.sort_by(f64::total_cmp);
+            meass.sort_by(f64::total_cmp);
+            cals.sort_by(f64::total_cmp);
+            let mid = rays.len() / 2;
+            med_rays[idx] = rays[mid];
+            println!(
+                "| {seq_name:6} | {} [{}–{}] | {:.1} | {:.4} | {:.4} [{:.4}–{:.4}] | {:.3} | {met}/{TARGET_SEEDS} |",
+                rays[mid],
+                rays[0],
+                rays[rays.len() - 1],
+                times[mid],
+                ests[mid],
+                meass[mid],
+                meass[0],
+                meass[meass.len() - 1],
+                cals[mid],
+            );
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = med_rays[0] as f64 / med_rays[1] as f64;
+        println!("  [2-D facets {:.1}% (batch={batch_rays}) ray ratio Pseudo/Sobol = {ratio:.2}x]", target_rms * 100.0);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Phase K3 uniformity calibration sweep (B=4,8,16,32 x 32 seeds); run with --release --ignored --nocapture --test-threads=1"]
+fn k3_uniformity_calibration_sweep() -> TestResult {
+    use taffeta_waveguide::UniformitySpread;
+
+    const SEEDS: usize = 32;
+    const MAX_B: usize = 32;
+    const BATCH_RAYS: usize = 256;
+    const BS: [usize; 4] = [4, 8, 16, 32];
+    const DET_CUTOFF: f64 = 1e-6;
+
+    let f40 = fixture(&ArrayDesign::bench())?;
+    let eye40 = Eyebox::new(f40.eye, 3, 3, f40.extent_x, (-3.5, 3.5), 1, 1)?;
+    let src40 = StochasticSource::with_axes(
+        Vec3::new(-HALF_WIDTH, 0.0, THICKNESS / 2.0),
+        f40.rays[0].direction,
+        Vec3::y(),
+        LAMBDA_NM,
+    )?
+    .with_pupil_axes(Vec3::y(), Vec3::z())?
+    .with_pupil(PupilDomain::Disk { radius_mm: 0.45 })?
+    .with_backoff(0.5)?
+    .with_field(FieldDomain::Rectangle {
+        half_x_rad: 3.0_f64.to_radians(),
+        half_y_rad: 3.0_f64.to_radians(),
+    })?
+    .with_wavelength(WavelengthDomain::Band {
+        min_nm: LAMBDA_NM - 20.0,
+        max_nm: LAMBDA_NM + 20.0,
+    })?;
+
+    let f2d = two_axis_fixture(&two_axis_design())?;
+    let eye2d = Eyebox::new(f2d.eye, 3, 3, (2.5, 14.5), (-0.5, 17.5), 1, 1)?;
+    let src2d = StochasticSource::with_axes(
+        Vec3::new(-20.0, 0.0, THICKNESS / 2.0),
+        f2d.rays[0].direction,
+        Vec3::y(),
+        LAMBDA_NM,
+    )?
+    .with_pupil_axes(Vec3::y(), Vec3::z())?
+    .with_pupil(PupilDomain::Disk { radius_mm: 0.45 })?
+    .with_backoff(0.5)?
+    .with_field(FieldDomain::Rectangle {
+        half_x_rad: 3.0_f64.to_radians(),
+        half_y_rad: 3.0_f64.to_radians(),
+    })?
+    .with_wavelength(WavelengthDomain::Band {
+        min_nm: LAMBDA_NM - 20.0,
+        max_nm: LAMBDA_NM + 20.0,
+    })?;
+
+    let det_cfg = limits(DET_CUTOFF);
+
+    // Helper: sample SEEDS * MAX_B independent batch maps for a sequence.
+    let trace_all_batches = |scene: &Scene,
+                             eye: &Eyebox,
+                             src: &StochasticSource|
+     -> core::result::Result<Vec<Vec<Vec<f64>>>, Boxed> {
+        let mut all = Vec::with_capacity(SEEDS);
+        let tracer = Tracer::new(scene, &det_cfg);
+        #[allow(clippy::cast_precision_loss)]
+        let inv = 1.0 / BATCH_RAYS as f64;
+        for s in 0..SEEDS {
+            let mut seed_batches = Vec::with_capacity(MAX_B);
+            let base_seed = 70_000_u64 + (s as u64) * 10_007;
+            for b in 0..MAX_B {
+                let scramble = taffeta_waveguide::Rng::stream_seed(base_seed, b as u64);
+                let rays = src.sample_batch(BATCH_RAYS, scramble)?;
+                // Launch with unit energy (total_flux) and divide by BATCH_RAYS
+                // so DET_CUTOFF is scale-invariant, matching trace_to_target_sampled.
+                let unit_rays: Vec<Ray> = rays
+                    .into_iter()
+                    .map(|mut r| {
+                        r.energy = src.total_flux;
+                        r
+                    })
+                    .collect();
+                let results = tracer.trace(&unit_rays)?;
+                let mut acc = eye.clone();
+                for res in &results {
+                    acc.accumulate(scene, res, 0, 0)?;
+                }
+                seed_batches.push(acc.bins().iter().map(|&v| v * inv).collect());
+            }
+            all.push(seed_batches);
+        }
+        Ok(all)
+    };
+
+    let se_of = |vals: &[f64]| -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        let n = vals.len() as f64;
+        let mean = vals.iter().sum::<f64>() / n;
+        let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
+        (var / n).sqrt()
+    };
+
+    for (label, scene, eye, base_src) in [
+        ("40 facets", &f40.scene, &eye40, &src40),
+        ("2-D facets", &f2d.scene, &eye2d, &src2d),
+    ] {
+        let bins = eye.bins().len();
+        let sobol_src = base_src.clone().with_sequence(Sequence::Sobol);
+        let pseudo_src = base_src.clone().with_sequence(Sequence::Pseudo);
+
+        // Trace Sobol first so its pooled 32*32*256 = 262,144-ray mean provides
+        // a leave-one-seed-out reference with negligible ref_SE (~0.04%).
+        let sobol_batches = trace_all_batches(scene, eye, &sobol_src)?;
+        let pseudo_batches = trace_all_batches(scene, eye, &pseudo_src)?;
+
+        // Total sum of all Sobol batches (32 * 32 = 1024 batches).
+        let mut sobol_total = vec![0.0_f64; bins];
+        let mut sobol_seed_sums = vec![vec![0.0_f64; bins]; SEEDS];
+        for (s, sb) in sobol_batches.iter().enumerate() {
+            for bm in sb {
+                for i in 0..bins {
+                    sobol_total[i] += bm[i];
+                    sobol_seed_sums[s][i] += bm[i];
+                }
+            }
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let full_sobol_ref: Vec<f64> =
+            sobol_total.iter().map(|&v| v / (SEEDS * MAX_B) as f64).collect();
+        let full_u = Uniformity::of(&full_sobol_ref, eye.bins_x, eye.bins_y);
+        println!(
+            "\n=== K3 Uniformity Calibration Sweep ({label}, {SEEDS} seeds x B x {BATCH_RAYS} rays, ref=262144 Sobol rays: min/max={:.4}, 9pt={:.4}, cv={:.4}) ===\n\
+             | seq | B | map (m/e) | mm_jack (m/e) | 9pt_jack (m/e) | cv_jack (m/e) | mm_batch (m/e) | 9pt_batch (m/e) | cv_batch (m/e) | mm_bias |",
+            full_u.min_over_max, full_u.nine_point, full_u.cv
+        );
+
+        for (seq_name, all_batches, is_sobol) in [
+            ("Pseudo", &pseudo_batches, false),
+            ("Sobol", &sobol_batches, true),
+        ] {
+            for &b in &BS {
+                let (mut sq_map, mut sq_map_e) = (0.0_f64, 0.0_f64);
+                let (mut sq_mm, mut sq_mm_j, mut sq_mm_b) = (0.0_f64, 0.0_f64, 0.0_f64);
+                let (mut sq_np, mut sq_np_j, mut sq_np_b) = (0.0_f64, 0.0_f64, 0.0_f64);
+                let (mut sq_cv, mut sq_cv_j, mut sq_cv_b) = (0.0_f64, 0.0_f64, 0.0_f64);
+                let mut mm_batch_bias_sum = 0.0_f64;
+
+                for (s, sb) in all_batches.iter().enumerate() {
+                    // Leave-one-seed-out Sobol reference for Sobol (independent of seed s);
+                    // full 262,144-ray Sobol reference for Pseudo.
+                    let ref_map: Vec<f64> = if is_sobol {
+                        #[allow(clippy::cast_precision_loss)]
+                        let inv_ref = 1.0 / ((SEEDS - 1) * MAX_B) as f64;
+                        (0..bins)
+                            .map(|i| (sobol_total[i] - sobol_seed_sums[s][i]) * inv_ref)
+                            .collect()
+                    } else {
+                        full_sobol_ref.clone()
+                    };
+                    let ref_u = Uniformity::of(&ref_map, eye.bins_x, eye.bins_y);
+
+                    let mut ms = taffeta_waveguide::MapSpread::new(bins);
+                    let mut us = UniformitySpread::new(eye.bins_x, eye.bins_y);
+                    for bm in sb.iter().take(b) {
+                        ms.push(bm)?;
+                        us.push(bm)?;
+                    }
+                    let est = us.estimate();
+                    let pb = us.per_batch();
+                    let pb_mm: Vec<f64> = pb.iter().map(|u| u.min_over_max).collect();
+                    let pb_np: Vec<f64> = pb.iter().map(|u| u.nine_point).collect();
+                    let pb_cv: Vec<f64> = pb.iter().map(|u| u.cv).collect();
+                    #[allow(clippy::cast_precision_loss)]
+                    let mean_pb_mm = pb_mm.iter().sum::<f64>() / pb_mm.len() as f64;
+                    mm_batch_bias_sum += mean_pb_mm - est.value.min_over_max;
+
+                    let em = MapError::of(ms.mean(), &ref_map).rms;
+                    sq_map += em * em;
+                    sq_map_e += ms.rms() * ms.rms();
+
+                    let dmm = est.value.min_over_max - ref_u.min_over_max;
+                    sq_mm += dmm * dmm;
+                    sq_mm_j += est.min_over_max_se * est.min_over_max_se;
+                    let seb_mm = se_of(&pb_mm);
+                    sq_mm_b += seb_mm * seb_mm;
+
+                    let dnp = est.value.nine_point - ref_u.nine_point;
+                    sq_np += dnp * dnp;
+                    sq_np_j += est.nine_point_se * est.nine_point_se;
+                    let seb_np = se_of(&pb_np);
+                    sq_np_b += seb_np * seb_np;
+
+                    let dcv = est.value.cv - ref_u.cv;
+                    sq_cv += dcv * dcv;
+                    sq_cv_j += est.cv_se * est.cv_se;
+                    let seb_cv = se_of(&pb_cv);
+                    sq_cv_b += seb_cv * seb_cv;
+                }
+                #[allow(clippy::cast_precision_loss)]
+                let mm_bias = mm_batch_bias_sum / SEEDS as f64;
+                println!(
+                    "| {seq_name:6} | {b:2} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:+.4} |",
+                    (sq_map / sq_map_e).sqrt(),
+                    (sq_mm / sq_mm_j).sqrt(),
+                    (sq_np / sq_np_j).sqrt(),
+                    (sq_cv / sq_cv_j).sqrt(),
+                    (sq_mm / sq_mm_b).sqrt(),
+                    (sq_np / sq_np_b).sqrt(),
+                    (sq_cv / sq_cv_b).sqrt(),
+                    mm_bias,
+                );
+            }
+        }
     }
     Ok(())
 }

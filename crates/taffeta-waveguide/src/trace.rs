@@ -136,11 +136,15 @@ use taffeta_core::polarization::{
 use taffeta_core::{Frame, Outgoing, Ray, SurfaceHit, Vec3};
 
 use crate::error::{Error, Result};
-use crate::eyebox::{Eyebox, MapSpread};
+use crate::eyebox::{
+    Eyebox, MIN_UNIFORMITY_BATCHES, MapSpread, Uniformity, UniformityEstimate, UniformityMetric,
+    UniformitySpread,
+};
 use crate::guide::{HitKey, Pilot, RouletteGuide, Sample, Sampling};
 use crate::path::{PathRecord, PathStep};
 use crate::rng::Rng;
 use crate::scene::{Scene, SurfaceRole};
+use crate::source::StochasticSource;
 
 /// How much branching the tracer performs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -361,6 +365,20 @@ pub enum StopRule {
     Conservative,
 }
 
+/// Which error metric a sampled target-error loop stops on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StopMetric {
+    /// Energy-weighted relative RMS error of the eyebox map (default).
+    #[default]
+    MapRms,
+    /// Relative jackknife standard error of a [`UniformityMetric`] on the
+    /// pooled eyebox map (`SE(metric) / |metric| <= target.rms`).
+    UniformityRelative(UniformityMetric),
+    /// Absolute jackknife standard error of a [`UniformityMetric`] on the
+    /// pooled eyebox map (`SE(metric) <= target.rms`).
+    UniformityAbsolute(UniformityMetric),
+}
+
 /// A target relative RMS error on an eyebox map, and the limits of the loop that
 /// reaches it.
 ///
@@ -403,9 +421,12 @@ pub struct TargetError {
     pub max_rays: usize,
     /// Hard cap on the loop's wall-clock time; `None` for no time cap.
     pub max_time: Option<Duration>,
-    /// Rule used to decide when [`MapSpread::rms`] has cleared [`Self::rms`].
+    /// Rule used to decide when the tracked error has cleared [`Self::rms`].
     /// Defaults to [`StopRule::Estimate`].
     pub stop_rule: StopRule,
+    /// Metric tracked against [`Self::rms`] in sampled target loops.
+    /// Defaults to [`StopMetric::MapRms`].
+    pub stop_metric: StopMetric,
 }
 
 impl Default for TargetError {
@@ -417,6 +438,7 @@ impl Default for TargetError {
             max_rays: 100_000,
             max_time: None,
             stop_rule: StopRule::Estimate,
+            stop_metric: StopMetric::MapRms,
         }
     }
 }
@@ -427,6 +449,32 @@ impl TargetError {
     #[must_use]
     pub fn new(rms: f64) -> Self {
         Self { rms, ..Self::default() }
+    }
+
+    /// A target configured for [`Tracer::trace_to_target_sampled`]: power-of-two
+    /// batches of `256` rays (preserving Sobol stratification), `min_batches = 4`,
+    /// `max_rays = 100_000`, `StopRule::Estimate`, and `StopMetric::MapRms`.
+    ///
+    /// At `batch_rays = 256` and `min_batches = 4`, the minimum ray count is
+    /// `1,024`. On a small array or a loose target (for example 1 % on the 2-D
+    /// facet array) both `Pseudo` and `Sobol` can clear the target at that
+    /// floor; pass a smaller power-of-two batch (such as `64`) via
+    /// [`Self::with_batch_rays`] to realize the Sobol ray reduction there.
+    ///
+    /// When [`Self::with_stop_metric`] selects a uniformity metric, at least
+    /// [`MIN_UNIFORMITY_BATCHES`] (`8`) batches are required so the jackknife
+    /// standard error is calibrated.
+    #[must_use]
+    pub fn sampled(rms: f64) -> Self {
+        Self {
+            rms,
+            batch_rays: 256,
+            min_batches: 4,
+            max_rays: 100_000,
+            max_time: None,
+            stop_rule: StopRule::Estimate,
+            stop_metric: StopMetric::MapRms,
+        }
     }
 
     /// The rays of one batch.
@@ -461,6 +509,21 @@ impl TargetError {
     #[must_use]
     pub fn with_stop_rule(mut self, rule: StopRule) -> Self {
         self.stop_rule = rule;
+        self
+    }
+
+    /// Selects the metric tracked against [`Self::rms`] in
+    /// [`Tracer::trace_to_target_sampled`]; defaults to [`StopMetric::MapRms`].
+    ///
+    /// Selecting a uniformity metric raises [`Self::min_batches`] to at least
+    /// [`MIN_UNIFORMITY_BATCHES`] (`8`) so the jackknife standard error is
+    /// calibrated.
+    #[must_use]
+    pub fn with_stop_metric(mut self, metric: StopMetric) -> Self {
+        self.stop_metric = metric;
+        if !matches!(metric, StopMetric::MapRms) && self.min_batches < MIN_UNIFORMITY_BATCHES {
+            self.min_batches = MIN_UNIFORMITY_BATCHES;
+        }
         self
     }
 
@@ -552,6 +615,71 @@ impl TargetedTrace {
     pub fn met(&self) -> bool {
         self.outcome.met()
     }
+}
+
+/// The map, uniformity figures with jackknife error bars, and work summary of
+/// [`Tracer::trace_to_target_sampled`] and
+/// [`Tracer::trace_to_target_sampled_polarized`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SampledTrace {
+    /// Mean eyebox map across the independent scrambled batches, normalized to
+    /// [`StochasticSource::total_flux`].
+    pub map: Vec<f64>,
+    /// Estimated standard error of `map`, bin by bin.
+    pub error: Vec<f64>,
+    /// Estimated relative standard error of `map`, bin by bin.
+    pub relative: Vec<f64>,
+    /// Estimated relative RMS error of `map` over the reported bins.
+    pub rms: f64,
+    /// Number of reported bins (carrying at least 1 % of the mean map).
+    pub bins: usize,
+    /// Pooled-map uniformity (`min/max`, `nine_point`, `cv`) with
+    /// leave-one-batch-out jackknife standard errors.
+    pub uniformity: UniformityEstimate,
+    /// Per-batch uniformity figures in batch order.
+    pub per_batch_uniformity: Vec<Uniformity>,
+    /// Total rays traced across all batches (including any guided pilot rays).
+    pub rays: usize,
+    /// Guided pilot rays included in `rays` (`0` unless guided roulette ran).
+    pub pilot_rays: usize,
+    /// Independent scrambled batches traced.
+    pub batches: usize,
+    /// Why the loop stopped.
+    pub outcome: TargetOutcome,
+    /// Wall-clock time of the loop, seconds.
+    pub seconds: f64,
+}
+
+impl SampledTrace {
+    /// Whether the target error was met before either cap bit.
+    #[must_use]
+    pub fn met(&self) -> bool {
+        self.outcome.met()
+    }
+}
+
+/// One eye-pupil position's map, uniformity with jackknife error bars, and
+/// efficiency from [`Tracer::trace_sampled_positions`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SampledPosition {
+    /// Mean eyebox map at this position, normalized to
+    /// [`StochasticSource::total_flux`].
+    pub map: Vec<f64>,
+    /// Estimated standard error of `map`, bin by bin.
+    pub error: Vec<f64>,
+    /// Estimated relative standard error of `map`, bin by bin.
+    pub relative: Vec<f64>,
+    /// Estimated relative RMS error of `map` over the reported bins.
+    pub rms: f64,
+    /// Number of reported bins.
+    pub bins: usize,
+    /// Pooled-map uniformity with leave-one-batch-out jackknife standard errors.
+    pub uniformity: UniformityEstimate,
+    /// Mean efficiency (total delivered energy inside this eyebox divided by
+    /// `source.total_flux`).
+    pub efficiency: f64,
+    /// Number of independent batches accumulated.
+    pub batches: usize,
 }
 
 /// Energy that reached a detector surface.
@@ -1439,6 +1567,343 @@ impl<'a> Tracer<'a> {
             outcome,
             seconds: started.elapsed().as_secs_f64(),
         })
+    }
+
+    /// Traces independent scrambled batches from a continuous
+    /// [`StochasticSource`] until the estimated error (map RMS or a
+    /// [`UniformityMetric`] jackknife error via [`TargetError::stop_metric`])
+    /// clears `target.rms`, or a cap is reached.
+    ///
+    /// Works in both [`TraceMode::Deterministic`] (where the source scramble
+    /// is the sole randomness) and [`TraceMode::RussianRoulette`] (where
+    /// roulette decisions stay on a decorrelated per-ray PRNG stream).
+    ///
+    /// Each batch `b` draws `target.batch_rays` fresh points from scramble `b`
+    /// (with no `rays[i % len]` cycling). When `source.sequence` is
+    /// [`taffeta_core::sampling::Sequence::Sobol`], `target.batch_rays` must
+    /// be a power of two (use [`TargetError::sampled`], which defaults to
+    /// `256`) so Sobol's dyadic stratification holds within every batch.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `target` is invalid or `batch_rays` is
+    /// not a power of two for Sobol; plus any tracing or eyebox error.
+    pub fn trace_to_target_sampled(
+        &self,
+        source: &StochasticSource,
+        eyebox: &Eyebox,
+        target: &TargetError,
+    ) -> Result<SampledTrace> {
+        self.to_target_sampled(source, eyebox, target, None)
+    }
+
+    /// Polarized form of [`Tracer::trace_to_target_sampled`], carrying `state`
+    /// through every batch and estimating error from `S₀`.
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_to_target_sampled`], plus any polarized trace error.
+    pub fn trace_to_target_sampled_polarized(
+        &self,
+        source: &StochasticSource,
+        eyebox: &Eyebox,
+        state: &JonesVector,
+        target: &TargetError,
+    ) -> Result<SampledTrace> {
+        self.to_target_sampled(source, eyebox, target, Some(*state))
+    }
+
+    fn to_target_sampled(
+        &self,
+        source: &StochasticSource,
+        eyebox: &Eyebox,
+        target: &TargetError,
+        state: Option<JonesVector>,
+    ) -> Result<SampledTrace> {
+        target.validate()?;
+        if source.sequence == taffeta_core::sampling::Sequence::Sobol
+            && !target.batch_rays.is_power_of_two()
+        {
+            return Err(Error::InvalidParameter(format!(
+                "sampled Sobol trace requires power-of-two batch_rays, got {} (use TargetError::sampled)",
+                target.batch_rays
+            )));
+        }
+        let started = Instant::now();
+        let mut config = self.config.clone();
+        if self.guided() {
+            config.eyebox = Some(eyebox.detector);
+        }
+        let pilot_budget = if self.guided() && self.guide.is_none() {
+            (target.max_rays / 32)
+                .min(target.batch_rays.saturating_mul(2).max(64))
+                .min(target.max_rays - target.batch_rays)
+        } else {
+            0
+        };
+        let (trained, pilot_rays) = if pilot_budget > 0 {
+            let pilot_seed = Rng::stream_seed(self.config.seed, u64::MAX);
+            let pilot_batch =
+                source.sample_batch_with_energy(pilot_budget, pilot_seed, source.total_flux)?;
+            Tracer::new(self.scene, &config).train_guide(
+                &pilot_batch,
+                Some(eyebox),
+                state,
+                pilot_budget,
+                target.max_time.map(|limit| (started, limit)),
+            )?
+        } else {
+            (RouletteGuide::new(0), 0)
+        };
+        let guide = self.guide.unwrap_or(&trained);
+        let mut spread = MapSpread::new(eyebox.bins().len());
+        let mut u_spread = UniformitySpread::new(eyebox.bins_x, eyebox.bins_y);
+        let mut accumulator = if state.is_some() {
+            eyebox.clone().with_stokes()
+        } else {
+            eyebox.clone()
+        };
+        let mut norm_map = vec![0.0_f64; eyebox.bins().len()];
+        #[allow(clippy::cast_precision_loss)]
+        let inv_batch = 1.0 / target.batch_rays as f64;
+        let effective_min_batches = match target.stop_metric {
+            StopMetric::MapRms => target.min_batches,
+            StopMetric::UniformityRelative(_) | StopMetric::UniformityAbsolute(_) => {
+                target.min_batches.max(MIN_UNIFORMITY_BATCHES)
+            }
+        };
+        let mut rays = pilot_rays;
+        let mut batches = 0usize;
+        let mut streak = 0usize;
+
+        let outcome = loop {
+            if batches > 0
+                && let Some(limit) = target.max_time
+                && started.elapsed() >= limit
+            {
+                break TargetOutcome::TimeCap;
+            }
+            if target.batch_rays > target.max_rays - rays {
+                break TargetOutcome::RayCap;
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let batch_idx = batches as u64;
+            let src_seed = Rng::stream_seed(self.config.seed, batch_idx);
+            let trace_seed = Rng::stream_seed(self.config.seed ^ 0xA5A5_5A5A_D3C3_B2A1, batch_idx);
+            let batch_rays_vec =
+                source.sample_batch_with_energy(target.batch_rays, src_seed, source.total_flux)?;
+            config.seed = trace_seed;
+            let tracer = Tracer::new(self.scene, &config).with_guide(guide);
+            accumulator.clear();
+            if let Some(st) = state {
+                for result in tracer.trace_polarized(&batch_rays_vec, &st)? {
+                    accumulator.accumulate(self.scene, &result.trace, 0, 0)?;
+                }
+                if let Some(stokes) = accumulator.stokes_bins() {
+                    for (dst, s) in norm_map.iter_mut().zip(stokes) {
+                        *dst = s.s0 * inv_batch;
+                    }
+                }
+            } else {
+                for result in tracer.trace(&batch_rays_vec)? {
+                    accumulator.accumulate(self.scene, &result, 0, 0)?;
+                }
+                for (dst, &val) in norm_map.iter_mut().zip(accumulator.bins()) {
+                    *dst = val * inv_batch;
+                }
+            }
+            spread.push(&norm_map)?;
+            u_spread.push(&norm_map)?;
+            batches += 1;
+            rays += target.batch_rays;
+
+            if batches >= effective_min_batches {
+                let err_val = match target.stop_metric {
+                    StopMetric::MapRms => spread.rms(),
+                    StopMetric::UniformityRelative(m) => u_spread.estimate().relative_se(m),
+                    StopMetric::UniformityAbsolute(m) => u_spread.estimate().absolute_se(m),
+                };
+                match target.stop_rule {
+                    StopRule::Estimate => {
+                        if err_val <= target.rms {
+                            break TargetOutcome::Met;
+                        }
+                    }
+                    StopRule::Conservative => {
+                        let sequential = batches > effective_min_batches;
+                        if stopping_rms(err_val, batches, sequential) <= target.rms {
+                            streak += 1;
+                            if !sequential || streak >= 3 {
+                                break TargetOutcome::Met;
+                            }
+                        } else {
+                            streak = 0;
+                        }
+                    }
+                }
+            }
+        };
+
+        let uniformity = u_spread.estimate();
+        Ok(SampledTrace {
+            map: spread.mean().to_vec(),
+            error: spread.standard_error(),
+            relative: spread.relative(),
+            rms: spread.rms(),
+            bins: spread.reported_bins(),
+            uniformity,
+            per_batch_uniformity: u_spread.per_batch().to_vec(),
+            rays,
+            pilot_rays,
+            batches,
+            outcome,
+            seconds: started.elapsed().as_secs_f64(),
+        })
+    }
+
+    /// Evaluates one sampled run across a list of eye-pupil [`Eyebox`]
+    /// positions using a **single shared ray set** per batch, returning one
+    /// [`SampledPosition`] per eyebox.
+    ///
+    /// Each batch `b in 0..batches` samples `batch_rays` rays from `source`
+    /// under scramble `b`, traces them once, and bins the same trace results
+    /// into every eyebox in `eyeboxes`. This agrees bit-for-bit with tracing
+    /// each eyebox separately under the same seed while tracing the waveguide
+    /// only once.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `eyeboxes` is empty, `batch_rays == 0`,
+    /// `batches == 0`, or `batch_rays` is not a power of two for Sobol.
+    pub fn trace_sampled_positions(
+        &self,
+        source: &StochasticSource,
+        eyeboxes: &[Eyebox],
+        batch_rays: usize,
+        batches: usize,
+    ) -> Result<Vec<SampledPosition>> {
+        self.sampled_positions_inner(source, eyeboxes, None, batch_rays, batches)
+    }
+
+    /// Polarized form of [`Tracer::trace_sampled_positions`].
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_sampled_positions`], plus any polarized trace error.
+    pub fn trace_sampled_positions_polarized(
+        &self,
+        source: &StochasticSource,
+        eyeboxes: &[Eyebox],
+        state: &JonesVector,
+        batch_rays: usize,
+        batches: usize,
+    ) -> Result<Vec<SampledPosition>> {
+        self.sampled_positions_inner(source, eyeboxes, Some(*state), batch_rays, batches)
+    }
+
+    fn sampled_positions_inner(
+        &self,
+        source: &StochasticSource,
+        eyeboxes: &[Eyebox],
+        state: Option<JonesVector>,
+        batch_rays: usize,
+        batches: usize,
+    ) -> Result<Vec<SampledPosition>> {
+        if eyeboxes.is_empty() {
+            return Err(Error::InvalidParameter(
+                "trace_sampled_positions requires at least one eyebox".into(),
+            ));
+        }
+        if batch_rays == 0 || batches == 0 {
+            return Err(Error::InvalidParameter(
+                "batch_rays and batches must both be at least 1".into(),
+            ));
+        }
+        if source.sequence == taffeta_core::sampling::Sequence::Sobol
+            && !batch_rays.is_power_of_two()
+        {
+            return Err(Error::InvalidParameter(format!(
+                "sampled Sobol trace requires power-of-two batch_rays, got {batch_rays}"
+            )));
+        }
+
+        let mut accs: Vec<Eyebox> = eyeboxes
+            .iter()
+            .map(|e| if state.is_some() { e.clone().with_stokes() } else { e.clone() })
+            .collect();
+        let mut spreads: Vec<MapSpread> =
+            eyeboxes.iter().map(|e| MapSpread::new(e.bins().len())).collect();
+        let mut u_spreads: Vec<UniformitySpread> =
+            eyeboxes.iter().map(|e| UniformitySpread::new(e.bins_x, e.bins_y)).collect();
+        let mut norm_bufs: Vec<Vec<f64>> =
+            eyeboxes.iter().map(|e| vec![0.0_f64; e.bins().len()]).collect();
+
+        #[allow(clippy::cast_precision_loss)]
+        let inv_batch = 1.0 / batch_rays as f64;
+        let mut config = self.config.clone();
+
+        for b in 0..batches {
+            #[allow(clippy::cast_possible_truncation)]
+            let batch_idx = b as u64;
+            let src_seed = Rng::stream_seed(self.config.seed, batch_idx);
+            let trace_seed = Rng::stream_seed(self.config.seed ^ 0xA5A5_5A5A_D3C3_B2A1, batch_idx);
+            let rays = source.sample_batch_with_energy(batch_rays, src_seed, source.total_flux)?;
+            config.seed = trace_seed;
+            let tracer = Tracer::new(self.scene, &config);
+
+            for acc in &mut accs {
+                acc.clear();
+            }
+
+            if let Some(st) = state {
+                let results = tracer.trace_polarized(&rays, &st)?;
+                for res in &results {
+                    for acc in &mut accs {
+                        acc.accumulate(self.scene, &res.trace, 0, 0)?;
+                    }
+                }
+                for (i, acc) in accs.iter().enumerate() {
+                    if let Some(stokes) = acc.stokes_bins() {
+                        for (dst, s) in norm_bufs[i].iter_mut().zip(stokes) {
+                            *dst = s.s0 * inv_batch;
+                        }
+                    }
+                    spreads[i].push(&norm_bufs[i])?;
+                    u_spreads[i].push(&norm_bufs[i])?;
+                }
+            } else {
+                let results = tracer.trace(&rays)?;
+                for res in &results {
+                    for acc in &mut accs {
+                        acc.accumulate(self.scene, res, 0, 0)?;
+                    }
+                }
+                for (i, acc) in accs.iter().enumerate() {
+                    for (dst, &val) in norm_bufs[i].iter_mut().zip(acc.bins()) {
+                        *dst = val * inv_batch;
+                    }
+                    spreads[i].push(&norm_bufs[i])?;
+                    u_spreads[i].push(&norm_bufs[i])?;
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(eyeboxes.len());
+        for i in 0..eyeboxes.len() {
+            let mean = spreads[i].mean().to_vec();
+            let efficiency = if source.total_flux > 0.0 {
+                mean.iter().sum::<f64>() / source.total_flux
+            } else {
+                0.0
+            };
+            out.push(SampledPosition {
+                map: mean,
+                error: spreads[i].standard_error(),
+                relative: spreads[i].relative(),
+                rms: spreads[i].rms(),
+                bins: spreads[i].reported_bins(),
+                uniformity: u_spreads[i].estimate(),
+                efficiency,
+                batches,
+            });
+        }
+        Ok(out)
     }
 }
 

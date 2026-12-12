@@ -269,6 +269,9 @@ pub struct Uniformity {
     pub min_over_max: f64,
     /// `min / max` over the nine points at 10 %, 50 % and 90 % of each axis.
     pub nine_point: f64,
+    /// Coefficient of variation (`std / mean`) over the occupied bins; 0 when
+    /// empty or perfectly flat.
+    pub cv: f64,
     /// Bins holding any energy.
     pub occupied: usize,
     /// Total bins in the map.
@@ -303,8 +306,256 @@ impl Uniformity {
         let nine_max = nine.iter().copied().fold(0.0_f64, f64::max);
         let nine_min = nine.iter().copied().fold(f64::INFINITY, f64::min);
         let nine_point = if nine_max > 0.0 { nine_min / nine_max } else { 0.0 };
-        Self { min, max, min_over_max, nine_point, occupied, bins: map.len() }
+        let cv = if occupied > 0 {
+            #[allow(clippy::cast_precision_loss)]
+            let n = occupied as f64;
+            let mean = map.iter().filter(|v| **v > 0.0).sum::<f64>() / n;
+            if mean > 0.0 {
+                let var = map
+                    .iter()
+                    .filter(|v| **v > 0.0)
+                    .map(|v| (v - mean).powi(2))
+                    .sum::<f64>()
+                    / n;
+                var.sqrt() / mean
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        Self { min, max, min_over_max, nine_point, cv, occupied, bins: map.len() }
     }
+}
+
+/// Which uniformity metric a stopping rule or error-bar query selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UniformityMetric {
+    /// `min / max` over occupied bins.
+    MinOverMax,
+    /// `min / max` over the nine ISO/ANSI sample points.
+    NinePoint,
+    /// Coefficient of variation (`std / mean`) over occupied bins.
+    Cv,
+}
+
+/// Minimum number of independent batches recommended for jackknife uniformity
+/// error bars and enforced by [`crate::Tracer::trace_to_target_sampled`] when
+/// stopping on a [`UniformityMetric`].
+pub const MIN_UNIFORMITY_BATCHES: usize = 8;
+
+/// Pooled-map [`Uniformity`] together with leave-one-batch-out jackknife
+/// standard errors over independent batches.
+///
+/// The figures in [`Self::value`] are computed on the **pooled (mean) map**
+/// rather than averaged across noisy per-batch uniformity values, avoiding the
+/// finite-sample Jensen bias of `min / max` and `std / mean`. Standard errors
+/// come from the leave-one-batch-out jackknife ([`UniformitySpread`]): unlike
+/// the delta method, the jackknife handles arbitrary bin-to-bin correlations
+/// without requiring a full bin covariance matrix, and avoids the negative
+/// per-batch bias of `min / max`.
+///
+/// # Method limits for `min / max` and `nine_point`
+///
+/// `min / max` and `nine_point` are extreme (order-statistic) functionals. The
+/// delete-one jackknife is asymptotically exact for smooth statistics like `cv`
+/// and remains well-calibrated for `min / max` when the minimum and maximum
+/// bins are separated from their neighbours, but can lose accuracy or become
+/// noisy when very few batches are used (`B < 8`) or when two bins are nearly
+/// tied at the extreme so the argmin/argmax switches across leave-one-out
+/// subsamples. Use at least [`MIN_UNIFORMITY_BATCHES`] (`8`) independent
+/// batches before relying on uniformity error bars or stopping on a uniformity
+/// target.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UniformityEstimate {
+    /// Uniformity computed on the pooled mean map across all batches.
+    pub value: Uniformity,
+    /// Jackknife standard error of `value.min_over_max` (`0.0` until 2 batches).
+    pub min_over_max_se: f64,
+    /// Jackknife standard error of `value.nine_point` (`0.0` until 2 batches).
+    pub nine_point_se: f64,
+    /// Jackknife standard error of `value.cv` (`0.0` until 2 batches).
+    pub cv_se: f64,
+    /// Number of independent batches folded into this estimate.
+    pub batches: usize,
+}
+
+impl UniformityEstimate {
+    /// Pooled-map value of `metric`.
+    #[must_use]
+    pub fn metric_value(&self, metric: UniformityMetric) -> f64 {
+        match metric {
+            UniformityMetric::MinOverMax => self.value.min_over_max,
+            UniformityMetric::NinePoint => self.value.nine_point,
+            UniformityMetric::Cv => self.value.cv,
+        }
+    }
+
+    /// Jackknife absolute standard error of `metric`, or [`f64::INFINITY`]
+    /// when fewer than two batches have been folded in.
+    #[must_use]
+    pub fn absolute_se(&self, metric: UniformityMetric) -> f64 {
+        if self.batches < 2 {
+            return f64::INFINITY;
+        }
+        match metric {
+            UniformityMetric::MinOverMax => self.min_over_max_se,
+            UniformityMetric::NinePoint => self.nine_point_se,
+            UniformityMetric::Cv => self.cv_se,
+        }
+    }
+
+    /// Jackknife relative standard error `SE(metric) / |metric|`, or
+    /// [`f64::INFINITY`] when fewer than two batches are in or the pooled
+    /// metric is not positive.
+    #[must_use]
+    pub fn relative_se(&self, metric: UniformityMetric) -> f64 {
+        let se = self.absolute_se(metric);
+        let val = self.metric_value(metric).abs();
+        if !se.is_finite() || val <= 0.0 {
+            f64::INFINITY
+        } else {
+            se / val
+        }
+    }
+}
+
+/// Accumulator of independent eyebox batch maps producing pooled-map
+/// [`UniformityEstimate`] with leave-one-batch-out jackknife standard errors
+/// and per-batch [`Uniformity`] history.
+///
+/// For `B >= 2` independent batch maps `M_0, ..., M_{B-1}` with sum `S = Σ M_b`,
+/// each leave-one-out mean map is `M̄_{(-b)} = (S - M_b) / (B - 1)`. Evaluating
+/// `θ_{(-b)} = θ(M̄_{(-b)})` yields the jackknife standard error
+///
+/// ```text
+/// SE_jack(θ) = sqrt(((B - 1) / B) * Σ_b (θ_{(-b)} - θ̄_J)^2).
+/// ```
+///
+/// This directly estimates the standard error of the pooled-map estimator
+/// `θ(M̄)` for nonlinear and non-smooth metrics (`min/max`, `nine_point`, `cv`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UniformitySpread {
+    bins_x: usize,
+    bins_y: usize,
+    sum: Vec<f64>,
+    batches: Vec<Vec<f64>>,
+    per_batch: Vec<Uniformity>,
+}
+
+impl UniformitySpread {
+    /// Creates an accumulator for `bins_x × bins_y` eyebox maps.
+    #[must_use]
+    pub fn new(bins_x: usize, bins_y: usize) -> Self {
+        Self {
+            bins_x,
+            bins_y,
+            sum: vec![0.0; bins_x * bins_y],
+            batches: Vec::new(),
+            per_batch: Vec::new(),
+        }
+    }
+
+    /// Folds one independent batch map in and returns that batch's own
+    /// [`Uniformity`].
+    ///
+    /// # Errors
+    /// [`Error::ShapeMismatch`] if `map.len() != bins_x * bins_y`.
+    pub fn push(&mut self, map: &[f64]) -> Result<Uniformity> {
+        if map.len() != self.sum.len() {
+            return Err(Error::ShapeMismatch(format!(
+                "uniformity batch map has {} bins, expected {}",
+                map.len(),
+                self.sum.len()
+            )));
+        }
+        for (slot, &val) in self.sum.iter_mut().zip(map) {
+            *slot += val;
+        }
+        let u = Uniformity::of(map, self.bins_x, self.bins_y);
+        self.batches.push(map.to_vec());
+        self.per_batch.push(u);
+        Ok(u)
+    }
+
+    /// Number of batches folded in.
+    #[must_use]
+    pub fn batches(&self) -> usize {
+        self.batches.len()
+    }
+
+    /// Per-batch uniformity figures in push order.
+    #[must_use]
+    pub fn per_batch(&self) -> &[Uniformity] {
+        &self.per_batch
+    }
+
+    /// Computes the pooled-map [`Uniformity`] and its leave-one-batch-out
+    /// jackknife standard errors.
+    #[must_use]
+    pub fn estimate(&self) -> UniformityEstimate {
+        let b = self.batches.len();
+        if b == 0 {
+            return UniformityEstimate {
+                value: Uniformity::of(&self.sum, self.bins_x, self.bins_y),
+                min_over_max_se: 0.0,
+                nine_point_se: 0.0,
+                cv_se: 0.0,
+                batches: 0,
+            };
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let inv_b = 1.0 / b as f64;
+        let pooled: Vec<f64> = self.sum.iter().map(|&s| s * inv_b).collect();
+        let value = Uniformity::of(&pooled, self.bins_x, self.bins_y);
+        if b < 2 {
+            return UniformityEstimate {
+                value,
+                min_over_max_se: 0.0,
+                nine_point_se: 0.0,
+                cv_se: 0.0,
+                batches: b,
+            };
+        }
+
+        #[allow(clippy::cast_precision_loss)]
+        let inv_bm1 = 1.0 / (b - 1) as f64;
+        let mut loo_map = vec![0.0; self.sum.len()];
+        let mut mm_loo = Vec::with_capacity(b);
+        let mut np_loo = Vec::with_capacity(b);
+        let mut cv_loo = Vec::with_capacity(b);
+
+        for batch in &self.batches {
+            for ((slot, &s), &v) in loo_map.iter_mut().zip(&self.sum).zip(batch) {
+                *slot = (s - v) * inv_bm1;
+            }
+            let u = Uniformity::of(&loo_map, self.bins_x, self.bins_y);
+            mm_loo.push(u.min_over_max);
+            np_loo.push(u.nine_point);
+            cv_loo.push(u.cv);
+        }
+
+        UniformityEstimate {
+            value,
+            min_over_max_se: jackknife_se(&mm_loo),
+            nine_point_se: jackknife_se(&np_loo),
+            cv_se: jackknife_se(&cv_loo),
+            batches: b,
+        }
+    }
+}
+
+/// Leave-one-out jackknife standard error `sqrt(((B - 1) / B) * Σ (x_i - mean)^2)`.
+fn jackknife_se(loo: &[f64]) -> f64 {
+    let b = loo.len();
+    if b < 2 {
+        return 0.0;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let bf = b as f64;
+    let mean = loo.iter().sum::<f64>() / bf;
+    let ss: f64 = loo.iter().map(|&x| (x - mean).powi(2)).sum();
+    (((bf - 1.0) / bf) * ss).sqrt()
 }
 
 /// Delivered energy binned by field, wavelength and eyebox position.
@@ -433,6 +684,51 @@ impl Eyebox {
             stokes.fill(Stokes::default());
         }
         self.outside = 0.0;
+    }
+
+    /// Builds one [`Eyebox`] per eye-pupil position `(cx_mm, cy_mm)` on the
+    /// same `detector` surface, each spanning
+    /// `[cx - half_width_mm, cx + half_width_mm] × [cy - half_height_mm, cy + half_height_mm]`
+    /// with `bins_x × bins_y` cells (for one field and one wavelength slot).
+    ///
+    /// Intended for use with [`crate::Tracer::trace_sampled_positions`].
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `positions_mm` is empty, any position is
+    /// non-finite, or any extent/bin count is invalid.
+    pub fn at_positions(
+        detector: usize,
+        positions_mm: &[(f64, f64)],
+        half_width_mm: f64,
+        half_height_mm: f64,
+        bins_x: usize,
+        bins_y: usize,
+    ) -> Result<Vec<Self>> {
+        if positions_mm.is_empty() {
+            return Err(Error::InvalidParameter(
+                "at least one eye-pupil position is required".into(),
+            ));
+        }
+        positive(half_width_mm, "eye-pupil half-width")?;
+        positive(half_height_mm, "eye-pupil half-height")?;
+        let mut out = Vec::with_capacity(positions_mm.len());
+        for &(cx, cy) in positions_mm {
+            if !(cx.is_finite() && cy.is_finite()) {
+                return Err(Error::InvalidParameter(
+                    "eye-pupil position must be finite".into(),
+                ));
+            }
+            out.push(Self::new(
+                detector,
+                bins_x,
+                bins_y,
+                (cx - half_width_mm, cx + half_width_mm),
+                (cy - half_height_mm, cy + half_height_mm),
+                1,
+                1,
+            )?);
+        }
+        Ok(out)
     }
 
     /// An accumulator for a detector and a source grid, taking the bin counts
@@ -773,6 +1069,27 @@ impl Eyebox {
             max,
             min_over_max: if max > 0.0 { min / max } else { 0.0 },
             nine_point: if max > 0.0 { min / max } else { 0.0 },
+            cv: {
+                let occ = values.iter().filter(|v| **v > 0.0).count();
+                if occ > 0 {
+                    #[allow(clippy::cast_precision_loss)]
+                    let n = occ as f64;
+                    let mean = values.iter().filter(|v| **v > 0.0).sum::<f64>() / n;
+                    if mean > 0.0 {
+                        let var = values
+                            .iter()
+                            .filter(|v| **v > 0.0)
+                            .map(|v| (v - mean).powi(2))
+                            .sum::<f64>()
+                            / n;
+                        var.sqrt() / mean
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                }
+            },
             occupied: values.iter().filter(|v| **v > 0.0).count(),
             bins: values.len(),
         })
