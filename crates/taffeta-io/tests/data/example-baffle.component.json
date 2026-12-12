@@ -1,0 +1,20 @@
+{
+  "format": "taffeta.component/1",
+  "kind": "stack",
+  "name": "example-baffle",
+  "description": "An absorbing annular baffle. Absorption is an interaction, so the tracer kills the ray without evaluating a thin-film stack.",
+  "medium": { "ref": "AIR" },
+  "surfaces": [
+    {
+      "id": "baffle",
+      "geometry": { "type": "plane" },
+      "interaction": { "type": "absorbing" },
+      "aperture": {
+        "outer": { "type": "circle", "radius_mm": 18.0 },
+        "obscurations": [{ "type": "circle", "radius_mm": 12.5 }]
+      },
+      "to_next_mm": 0.0
+    }
+  ],
+  "fabrication": { "notes": ["Blackened aluminium, matte anodise."] }
+}

@@ -1,0 +1,359 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taffeta.dev/schema/taffeta.assembly/1",
+  "title": "Taffeta assembly 1",
+  "description": "A set of component instances positioned relative to each other, plus the interfaces where two parts meet. Placement has one source of truth: when an instance carries relations, those relations decide where it sits and a frame is only a hint; when it carries no relations, its frame is authoritative. A cycle in the relation graph is an error.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "name",
+    "instances"
+  ],
+  "properties": {
+    "format": {
+      "const": "taffeta.assembly/1"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "conventions": {
+      "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/conventions"
+    },
+    "datums": {
+      "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/datums"
+    },
+    "instances": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/instance"
+      }
+    },
+    "interfaces": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/interface"
+      },
+      "description": "Where two instances meet. An interface is where a cement layer, a bond-line thickness or an optical-contact rule belongs, because neither component owns the gap between them."
+    },
+    "fabrication": {
+      "$ref": "https://taffeta.dev/schema/taffeta.fabrication/1"
+    },
+    "meta": {
+      "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta"
+    }
+  },
+  "$defs": {
+    "surface_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(/([A-Za-z_][A-Za-z0-9_]*|[0-9]+))?$",
+      "description": "An address: <instance> or <instance>/<surface index or surface id>."
+    },
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "component"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "component": {
+          "$ref": "#/$defs/component_ref"
+        },
+        "frame": {
+          "$ref": "#/$defs/frame"
+        },
+        "relations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/relation"
+          }
+        },
+        "tolerances": {
+          "$ref": "#/$defs/instance_tolerances"
+        },
+        "fabrication": {
+          "$ref": "https://taffeta.dev/schema/taffeta.fabrication/1"
+        },
+        "meta": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "frame"
+          ]
+        },
+        {
+          "required": [
+            "relations"
+          ]
+        }
+      ],
+      "description": "At least one of frame and relations. With both, relations win and the frame is checked against the resolved placement."
+    },
+    "component_ref": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ref"
+          ],
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Catalog or library name resolved by the loader."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path to a taffeta.component/1 file, relative to the assembly file."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "inline"
+          ],
+          "properties": {
+            "inline": {
+              "$ref": "https://taffeta.dev/schema/taffeta.component/1"
+            }
+          }
+        }
+      ]
+    },
+    "frame": {
+      "type": "object",
+      "description": "Placement in the assembly's root frame. Absolute, not relative: relative placement is what relations are for.",
+      "additionalProperties": false,
+      "required": [
+        "decenter_mm"
+      ],
+      "properties": {
+        "decenter_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Origin [x, y, z] in mm."
+        },
+        "tilt_deg": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "description": "Tilt about [x, y, z] in degrees, the same convention as taffeta_core::frame::Frame::from_tilts_deg."
+        }
+      }
+    },
+    "relation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "to"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "face_contact",
+            "axis_coincident",
+            "concentric"
+          ],
+          "description": "face_contact stacks two faces along the axis with gap_mm between them; axis_coincident aligns the two axes without touching; concentric aligns axes and centers the outer cylinders."
+        },
+        "to": {
+          "$ref": "#/$defs/surface_ref"
+        },
+        "self_face": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ],
+          "description": "The face on this instance a face_contact reference is measured from. Defaults to the first surface, which is the face that meets the target."
+        },
+        "gap_mm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Separation along the axis for face_contact. Omitted means whatever the joint implies: the cemented interface's bond_thickness_mm when one spans the two faces, otherwise zero. A value that disagrees with the interface is an error (E026), because a pair has one gap and not two."
+        },
+        "flip": {
+          "type": "boolean",
+          "default": false,
+          "description": "Reverse the instance axis before applying the relation."
+        }
+      }
+    },
+    "interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "between",
+        "kind"
+      ],
+      "properties": {
+        "between": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/surface_ref"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "cemented",
+            "optical_contact",
+            "air_gap"
+          ],
+          "description": "cemented inserts the bond material and displaces the two faces by the bond thickness; optical_contact joins them with nothing between; air_gap asserts that the faces are separate and keeps the authored gap."
+        },
+        "cement": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/medium_ref"
+        },
+        "bond_thickness_mm": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.005,
+          "description": "Cement layer thickness. A cemented interface overrides both faces' trailing medium_after; the component files keep their authored air and are not edited."
+        },
+        "coatings": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What happens to coatings authored on the two joined faces. The default drops them, because a cement layer in contact with a coated face is a manufacturing error unless the shop explicitly allows it.",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "drop",
+                "keep",
+                "replace"
+              ],
+              "default": "drop"
+            },
+            "replace_with": {
+              "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/coating_ref"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "replace"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "required": [
+                  "replace_with"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "replace_with"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "tolerances": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cement_wedge_arcmin": {
+              "type": "number",
+              "minimum": 0,
+              "description": "ISO 10110-6 code 4/t wedge allowance across the cemented pair."
+            },
+            "bond_thickness_mm": {
+              "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/plus_minus"
+            }
+          }
+        },
+        "meta": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "cemented"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "cement"
+            ]
+          }
+        }
+      ]
+    },
+    "instance_tolerances": {
+      "type": "object",
+      "description": "How far this instance may sit from its nominal place, referenced to an assembly datum.",
+      "additionalProperties": false,
+      "properties": {
+        "centering": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/centering"
+        },
+        "axial_mm": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/plus_minus"
+        }
+      }
+    }
+  }
+}

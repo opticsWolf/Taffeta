@@ -1,0 +1,27 @@
+{
+  "format": "taffeta.component/1",
+  "kind": "stack",
+  "name": "example-primary-mirror",
+  "description": "Concave Cassegrain primary with a central hole. The hole is an aperture obscuration, not a boolean solid.",
+  "medium": { "ref": "N-BK7" },
+  "datums": { "A": { "kind": "surface_axis", "surface": 0 } },
+  "surfaces": [
+    {
+      "id": "mirror",
+      "geometry": { "type": "conic", "radius_mm": -400.0, "conic": -1.0 },
+      "interaction": { "type": "reflective" },
+      "coating": { "ref": "protected_silver" },
+      "aperture": {
+        "outer": { "type": "circle", "radius_mm": 75.0 },
+        "obscurations": [{ "type": "circle", "radius_mm": 20.0 }]
+      },
+      "tolerances": {
+        "standard": "ISO 10110",
+        "form": { "power_fringes": 2.0, "irregularity_fringes": 0.5 },
+        "centering": { "tilt_arcmin": 1.0, "datum_ref": "A" },
+        "imperfections": { "count": 5, "grade_mm": 0.25, "edge_chips_mm": 0.5 }
+      }
+    }
+  ],
+  "fabrication": { "edge": { "thickness_mm": 12.0 } }
+}

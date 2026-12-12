@@ -20,6 +20,7 @@
 //! The model in [`model`] is a serializer DTO only. It does not depend on
 //! `taffeta-seq`; building a traceable system from it comes later.
 
+pub mod document;
 pub mod error;
 pub mod model;
 pub mod text;

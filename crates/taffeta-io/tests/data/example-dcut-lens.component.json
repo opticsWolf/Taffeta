@@ -1,0 +1,40 @@
+{
+  "format": "taffeta.component/1",
+  "kind": "stack",
+  "name": "example-dcut-lens",
+  "description": "Plano-convex lens truncated flat on one side. The D-shape is a circle intersected with a half-plane, which is a 2-D aperture operation rather than a solid model.",
+  "medium": { "ref": "N-BK7" },
+  "surfaces": [
+    {
+      "id": "front",
+      "geometry": { "type": "conic", "radius_mm": 30.0, "conic": 0.0 },
+      "interaction": { "type": "refractive" },
+      "coating": { "ref": "ar_bbar" },
+      "aperture": {
+        "outer": {
+          "type": "intersection",
+          "shapes": [
+            { "type": "circle", "radius_mm": 12.5 },
+            { "type": "half_plane", "normal_deg": 0, "offset_mm": 9.0 }
+          ]
+        }
+      },
+      "to_next_mm": 4.0,
+      "medium_after": { "ref": "N-BK7" }
+    },
+    {
+      "id": "back",
+      "geometry": { "type": "plane" },
+      "interaction": { "type": "refractive" },
+      "aperture": {
+        "outer": {
+          "type": "intersection",
+          "shapes": [
+            { "type": "circle", "radius_mm": 12.5 },
+            { "type": "half_plane", "normal_deg": 0, "offset_mm": 9.0 }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "format": "taffeta.assembly/1",
+  "name": "example-cemented-doublet",
+  "description": "A custom doublet built from two separately made singletons and cemented at one interface. Contrast with example-achromat-100, which is one catalog unit whose cement layer lives inside the component.",
+  "conventions": { "frame_agreement_tolerance_mm": 0.001, "frame_agreement_tolerance_arcsec": 0.5 },
+  "datums": { "M": { "kind": "mechanical_axis" } },
+  "instances": [
+    {
+      "id": "L1",
+      "component": { "path": "example-l1.component.json" },
+      "frame": { "decenter_mm": [0, 0, 0] },
+      "tolerances": { "centering": { "tilt_arcmin": 1.0, "datum_ref": "M" } }
+    },
+    {
+      "id": "L2",
+      "component": { "path": "example-l2.component.json" },
+      "frame": { "decenter_mm": [0, 0, 7.005] },
+      "relations": [
+        { "kind": "face_contact", "to": "L1/1", "self_face": 0 }
+      ],
+      "tolerances": {
+        "centering": { "tilt_arcmin": 1.0, "datum_ref": "M" },
+        "axial_mm": { "plus": 0.01, "minus": -0.01 }
+      }
+    }
+  ],
+  "interfaces": [
+    {
+      "between": ["L1/1", "L2/0"],
+      "kind": "cemented",
+      "cement": { "ref": "NOA61" },
+      "bond_thickness_mm": 0.005,
+      "coatings": { "mode": "drop" },
+      "tolerances": {
+        "cement_wedge_arcmin": 0.5,
+        "bond_thickness_mm": { "plus": 0.002, "minus": -0.002 }
+      }
+    }
+  ],
+  "meta": { "sku": "EXAMPLE-CEMENTED-DOUBLET", "illustrative": true }
+}

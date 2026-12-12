@@ -7,6 +7,7 @@
 //! | Module | What it builds |
 //! |---|---|
 //! | [`import`] | a sequential system, its fields and its wavelengths from a `.zmx` (or any [`taffeta_io`]) design, with a report of everything the conversion approximated |
+//! | [`document`] | a sequential system from the `taffeta.component/1` and `taffeta.assembly/1` documents, with a finding for everything a row cannot carry |
 //! | [`lenses`] | a singlet, a cemented achromat and a fold mirror from focal length, bending, glass and thickness |
 //! | [`waveguides`] | a diffractive slab (in-coupler and out-coupler from period, size and position) and a reflective slab (a cascade of partial mirrors) over [`taffeta_waveguide`] |
 //! | [`projector`] | a sequential lens's exit pupil and field angles as a [`SourceGrid`](taffeta_waveguide::SourceGrid) at a waveguide in-coupler |
@@ -41,12 +42,16 @@ pub use taffeta_materials as materials;
 pub use taffeta_seq as seq;
 pub use taffeta_waveguide as waveguide;
 
+pub mod document;
 pub mod error;
 pub mod import;
 pub mod lenses;
 pub mod projector;
 pub mod waveguides;
 
+pub use document::{
+    AssemblyBuild, ComponentBuild, Finding, FindingKind, assembly_system, component_rows,
+};
 pub use error::{Error, Result};
 pub use import::{ImportedAperture, ImportedSystem, ImportReport, ImportWarning, ImportWarningKind};
 pub use lenses::{Achromat, AchromatSpec, Singlet, SingletSpec};

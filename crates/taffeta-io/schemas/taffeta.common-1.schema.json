@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taffeta.dev/schema/taffeta.common/1",
+  "title": "Taffeta shared definitions 1",
+  "description": "Definitions shared by taffeta.component/1 and taffeta.assembly/1. Not a document format on its own.",
+  "$defs": {
+    "meta": {
+      "type": "object",
+      "description": "Reserved escape hatch. The loader keeps this verbatim and the tracer ignores it, so downstream tools may attach SKUs, part numbers or inventory keys without forking the format. Nothing in this object may change traced geometry.",
+      "additionalProperties": true
+    },
+    "plus_minus": {
+      "type": "object",
+      "description": "A symmetric or asymmetric dimensional tolerance in mm.",
+      "additionalProperties": false,
+      "required": ["plus"],
+      "properties": {
+        "plus": { "type": "number" },
+        "minus": { "type": "number" },
+        "comment": { "type": "string" }
+      }
+    },
+    "centering": {
+      "type": "object",
+      "description": "ISO 10110-6 centering tolerance. One definition, because a surface and an instance are held to the same callout and the DTO shares one type.",
+      "additionalProperties": false,
+      "required": ["datum_ref"],
+      "properties": {
+        "tilt_arcmin": { "type": "number", "minimum": 0, "description": "ISO 10110-6 angular centering error, code 4/ alpha." },
+        "decenter_mm": { "type": "number", "minimum": 0, "description": "ISO 10110-6 lateral centering error, code 4/ L." },
+        "datum_ref": { "type": "string", "minLength": 1, "description": "Key in the document's datums map." }
+      }
+    },
+    "conventions": {
+      "type": "object",
+      "description": "House rules for the document. Defaults are chosen so that an omitted conventions block still produces ISO 10110-correct fringe interpretation.",
+      "additionalProperties": false,
+      "properties": {
+        "test_wavelength_nm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 546.07,
+          "description": "Wavelength that ISO 10110-5 fringe counts refer to. The standard's default is the mercury e-line, 546.07 nm. Shops that test at the HeNe line must set 632.8 here or per surface, or fringe-to-sag conversion is wrong by the wavelength ratio."
+        },
+        "frame_agreement_tolerance_mm": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.001,
+          "description": "Assembly only. How far a declarative relation may move an instance away from its authored frame before the loader emits a warning instead of staying quiet."
+        },
+        "frame_agreement_tolerance_arcsec": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.2,
+          "description": "Assembly only. How far a declarative relation may turn an instance's optical axis away from its authored frame before the loader emits a warning. 0.2 arcsec is 1e-6 rad, tight enough to catch a swapped or missing rotation and loose enough that an importer's rounding cannot trip it."
+        },
+        "angle_units": {
+          "type": "string",
+          "enum": ["deg"],
+          "default": "deg",
+          "description": "Angles in this format are degrees. The field exists so a future revision can add radians without ambiguity."
+        }
+      }
+    },
+    "medium_ref": {
+      "description": "A bulk medium, by catalog name or inline. An unknown name is a load error unless a fallback is supplied.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref"],
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Catalog name, for example N-BK7 or AIR."
+            },
+            "fallback": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Used when the catalog has no entry for ref, so a file stays loadable without the catalog. A load warning is still reported.",
+              "required": ["nd"],
+              "properties": {
+                "nd": { "type": "number", "exclusiveMinimum": 0 },
+                "vd": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            },
+            "tolerances": { "$ref": "#/$defs/bulk_tolerances" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["inline"],
+          "properties": {
+            "inline": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "nd"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "nd": { "type": "number", "exclusiveMinimum": 0 },
+                "vd": { "type": "number", "exclusiveMinimum": 0 }
+              }
+            },
+            "tolerances": { "$ref": "#/$defs/bulk_tolerances" }
+          }
+        }
+      ]
+    },
+    "coating_ref": {
+      "description": "A coating, by catalog name or as an explicit layer stack. The tracer evaluates it; a component never stores evaluated coefficients.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref"],
+          "properties": {
+            "ref": { "type": "string", "minLength": 1, "description": "Catalog name, for example ar_bbar." },
+            "fallback": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "An explicit stack to use when the catalog has no entry for ref.",
+              "required": ["layers"],
+              "properties": {
+                "layers": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "$ref": "#/$defs/coating_layer" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["layers"],
+          "properties": {
+            "layers": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/coating_layer" }
+            }
+          }
+        }
+      ]
+    },
+    "coating_layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["material", "thickness_nm"],
+      "properties": {
+        "material": { "$ref": "#/$defs/medium_ref" },
+        "thickness_nm": { "type": "number", "minimum": 0 }
+      }
+    },
+    "datums": {
+      "type": "object",
+      "description": "Named reference features for centering tolerances. A tilt or decenter is meaningless without one, so every centering tolerance names a datum.",
+      "additionalProperties": { "$ref": "#/$defs/datum" }
+    },
+    "datum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["surface_axis", "outer_cylinder", "mechanical_axis", "mount_flange"]
+        },
+        "surface": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Required by surface_axis: the 0-based index of the surface whose axis is the datum."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "surface_axis" } } },
+          "then": { "required": ["surface"] },
+          "else": { "not": { "required": ["surface"] } }
+        }
+      ]
+    },
+    "bulk_tolerances": {
+      "type": "object",
+      "description": "Material-level tolerances: ISO 10110-2 stress birefringence, -3 bubbles, -4 inhomogeneity and striae, and ISO 12123 / 10110-18 index and dispersion melt tolerances.",
+      "additionalProperties": false,
+      "properties": {
+        "stress_birefringence_nm_per_cm": { "type": "number", "minimum": 0 },
+        "bubbles": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "grade_mm"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "grade_mm": { "type": "number", "minimum": 0 }
+          }
+        },
+        "inhomogeneity_class": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "striae_class": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "delta_n": {
+          "type": "number",
+          "description": "Signed index melt tolerance, ISO 12123."
+        },
+        "delta_vd_pct": {
+          "type": "number",
+          "description": "Signed Abbe-number melt tolerance in percent, ISO 12123."
+        }
+      }
+    },
+    "surface_tolerances": {
+      "type": "object",
+      "description": "ISO 10110 tolerances for one surface, stored as structured numbers rather than drawing strings. A drawing exporter formats the canonical callouts; a tolerancing engine perturbs from the numbers.",
+      "additionalProperties": false,
+      "properties": {
+        "standard": { "type": "string", "enum": ["ISO 10110"] },
+        "to_next_mm": { "$ref": "#/$defs/plus_minus" },
+        "radius_mm": {
+          "$ref": "#/$defs/plus_minus",
+          "description": "ISO 10110-5 trap: a dimensionally toleranced radius forbids a power fringe count, and vice versa, so a tolerance analyzer never counts the same error twice."
+        },
+        "form": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "power_fringes": { "type": "number", "minimum": 0, "description": "ISO 10110-5 code A, peak-to-valley power in fringes at test_wavelength_nm." },
+            "irregularity_fringes": { "type": "number", "minimum": 0, "description": "ISO 10110-5 code B." },
+            "rot_sym_fringes": { "type": "number", "minimum": 0, "description": "ISO 10110-5 code C." },
+            "rms_t_nm": { "type": "number", "minimum": 0, "description": "ISO 10110-5 RMS total, code 3/ T." },
+            "rms_i_nm": { "type": "number", "minimum": 0, "description": "ISO 10110-5 RMS irregularity, code 3/ I." },
+            "rms_a_nm": { "type": "number", "minimum": 0, "description": "ISO 10110-5 RMS asymmetry, code 3/ A." },
+            "test_wavelength_nm": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "allOf": [{ "$ref": "#/$defs/form_wavelength_nonzero" }]
+        },
+        "centering": {
+          "$ref": "#/$defs/centering"
+        },
+        "imperfections": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "grade_mm"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0, "description": "ISO 10110-7 code 5/ N." },
+            "grade_mm": { "type": "number", "minimum": 0, "description": "ISO 10110-7 code 5/ grade, the maximum imperfection size in mm." },
+            "coating_blemish": { "type": "string", "description": "ISO 10110-7 code 5/ C." },
+            "long_scratches": { "type": "string", "description": "ISO 10110-7 code 5/ L." },
+            "edge_chips_mm": { "type": "number", "minimum": 0, "description": "ISO 10110-7 code 5/ E." }
+          }
+        },
+        "texture": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "grade": {
+              "type": "string",
+              "enum": ["P1", "P2", "P3", "P4", "G"],
+              "description": "ISO 10110-8 surface texture grade."
+            },
+            "rq_nm": { "type": "number", "minimum": 0, "description": "RMS roughness Ra in nm, if the shop states a number instead of a grade." }
+          }
+        },
+        "lidt": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "ISO 10110-17 laser-induced damage threshold.",
+          "required": ["mode", "value", "unit", "wavelength_nm"],
+          "properties": {
+            "mode": { "type": "string", "enum": ["cw", "pulsed"] },
+            "value": { "type": "number", "exclusiveMinimum": 0 },
+            "unit": { "type": "string", "enum": ["W/cm2", "J/cm2", "mW", "mJ"] },
+            "wavelength_nm": { "type": "number", "exclusiveMinimum": 0 },
+            "pulse_ns": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "mode": { "const": "pulsed" } } },
+              "then": { "required": ["pulse_ns"] },
+              "else": { "not": { "required": ["pulse_ns"] } }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["form"],
+            "properties": { "form": { "required": ["power_fringes"] } }
+          },
+          "then": { "not": { "required": ["radius_mm"] } }
+        },
+        {
+          "if": { "required": ["radius_mm"] },
+          "then": { "properties": { "form": { "not": { "required": ["power_fringes"] } } } }
+        }
+      ]
+    },
+    "form_wavelength_nonzero": {
+      "if": { "required": ["test_wavelength_nm"] },
+      "then": { "properties": { "test_wavelength_nm": { "exclusiveMinimum": 0 } } }
+    },
+    "component_tolerances": {
+      "type": "object",
+      "description": "Component-level mechanical tolerances, ISO 10110-11 for optics and ISO 2768 for the rest.",
+      "additionalProperties": false,
+      "properties": {
+        "standard": { "type": "string", "enum": ["ISO 10110"] },
+        "general_mechanical": {
+          "type": "string",
+          "enum": ["ISO 2768-f", "ISO 2768-m", "ISO 2768-c", "ISO 2768-v"],
+          "description": "ISO 2768 general tolerance class for untoleranced mechanical features."
+        },
+        "diameter_mm": { "$ref": "#/$defs/plus_minus" },
+        "center_thickness_mm": { "$ref": "#/$defs/plus_minus" }
+      }
+    }
+  }
+}

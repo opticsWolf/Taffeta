@@ -1,0 +1,20 @@
+{
+  "format": "taffeta.assembly/1",
+  "name": "example-airspaced-pair",
+  "description": "The same two elements, air-spaced instead of cemented. The gap is stated once, on the relation, because no interface spans the faces: face_contact's gap_mm is the only thickness in play. Contrast with example-doublet, where the interface's bond_thickness_mm owns it and the relation says nothing.",
+  "instances": [
+    {
+      "id": "L1",
+      "component": { "path": "example-l1.component.json" },
+      "frame": { "decenter_mm": [0, 0, 0] }
+    },
+    {
+      "id": "L2",
+      "component": { "path": "example-l2.component.json" },
+      "relations": [
+        { "kind": "face_contact", "to": "L1/1", "self_face": 0, "gap_mm": 7.5 }
+      ]
+    }
+  ],
+  "meta": { "illustrative": true }
+}

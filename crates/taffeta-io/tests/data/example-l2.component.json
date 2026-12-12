@@ -1,0 +1,31 @@
+{
+  "format": "taffeta.component/1",
+  "kind": "stack",
+  "name": "example-l2",
+  "description": "Negative meniscus rear element of a custom cemented doublet, R = -44 / -120; its front face is the one the assembly cements to L1.",
+  "medium": { "ref": "N-SF5" },
+  "datums": { "A": { "kind": "surface_axis", "surface": 0 } },
+  "surfaces": [
+    {
+      "id": "front",
+      "geometry": { "type": "conic", "radius_mm": -44.0, "conic": 0.0 },
+      "interaction": { "type": "refractive" },
+      "coating": { "ref": "ar_bbar" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
+      "to_next_mm": 3.0,
+      "medium_after": { "ref": "N-SF5" }
+    },
+    {
+      "id": "rear",
+      "geometry": { "type": "conic", "radius_mm": -120.0, "conic": 0.0 },
+      "interaction": { "type": "refractive" },
+      "coating": { "ref": "ar_bbar" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
+      "tolerances": {
+        "standard": "ISO 10110",
+        "form": { "power_fringes": 3.0, "irregularity_fringes": 0.5 },
+        "centering": { "tilt_arcmin": 2.0, "datum_ref": "A" }
+      }
+    }
+  ]
+}

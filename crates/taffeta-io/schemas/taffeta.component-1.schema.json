@@ -1,0 +1,359 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taffeta.dev/schema/taffeta.component/1",
+  "title": "Taffeta component 1",
+  "description": "One manufactured optical part: a bulk medium and an ordered list of surfaces along its axis. A catalog singlet or cemented doublet is one component; a custom stack built from separately made parts is an assembly. The tracer reads geometry, interaction, coating, aperture and the media; tolerances and fabrication are for analysis and drawings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "name", "medium", "surfaces"],
+  "properties": {
+    "format": { "const": "taffeta.component/1" },
+    "kind": {
+      "enum": ["stack"],
+      "default": "stack",
+      "description": "Which kind of part this is. Version 1 defines only `stack`, an ordered run of surfaces along one axis. A prism is a solid with faces meeting at edges and total internal reflection inside its body, so `solid` is deferred to a later version rather than approximated as a stack."
+    },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "conventions": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/conventions" },
+    "medium": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/medium_ref" },
+    "datums": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/datums" },
+    "surfaces": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/surface" }
+    },
+    "tolerances": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/component_tolerances" },
+    "fabrication": { "$ref": "https://taffeta.dev/schema/taffeta.fabrication/1" },
+    "meta": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta" }
+  },
+  "$defs": {
+    "surface": {
+      "type": "object",
+      "description": "One surface in the component's own frame: geometry, physics, optional coating and aperture, and the material between it and the next surface.",
+      "additionalProperties": false,
+      "required": ["geometry", "interaction"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional stable name, addressable from an assembly as <instance>/<id> instead of <instance>/<index>."
+        },
+        "geometry": { "$ref": "#/$defs/geometry" },
+        "interaction": { "$ref": "#/$defs/interaction" },
+        "coating": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/coating_ref" },
+        "aperture": { "$ref": "#/$defs/aperture" },
+        "to_next_mm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Axial distance along the component axis to the next surface. Required on every surface but the last; the loader reports a missing value as an error."
+        },
+        "medium_after": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/medium_ref",
+          "description": "Medium between this surface and the next. The last surface omits it: what follows a component is the assembly's business, and an assembly interface may override it."
+        },
+        "tolerances": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/surface_tolerances" },
+        "fabrication": { "$ref": "https://taffeta.dev/schema/taffeta.fabrication/1" },
+        "meta": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta" }
+      }
+    },
+    "geometry": {
+      "description": "A surface shape with its vertex at the local origin and its axis along +z.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "plane" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "radius_mm"],
+          "properties": {
+            "type": { "const": "conic" },
+            "radius_mm": { "type": "number", "description": "Vertex radius of curvature in mm. Negative for a surface concave towards -z." },
+            "conic": { "type": "number", "default": 0, "description": "Conic constant k: 0 sphere, -1 paraboloid, < -1 hyperboloid." }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "radius_mm"],
+          "properties": {
+            "type": { "const": "asphere" },
+            "radius_mm": { "type": "number" },
+            "conic": { "type": "number", "default": 0 },
+            "even_coefficients_mm": {
+              "type": "array",
+              "items": { "type": "number" },
+              "description": "Even departure coefficients [A2, A4, ...] in mm^(2i-1), the same convention as taffeta_core::geometry::Asphere."
+            },
+            "odd_coefficients_mm": {
+              "type": "array",
+              "items": { "type": "number" },
+              "description": "Odd departure coefficients [B1, B3, ...] in mm^(2j-2); omit for an even asphere."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "radius_x_mm", "radius_y_mm"],
+          "properties": {
+            "type": { "const": "biconic" },
+            "radius_x_mm": { "type": "number" },
+            "conic_x": { "type": "number", "default": 0 },
+            "radius_y_mm": { "type": "number" },
+            "conic_y": { "type": "number", "default": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "radius_mm", "terms"],
+          "properties": {
+            "type": { "const": "xy_polynomial" },
+            "radius_mm": { "type": "number" },
+            "conic": { "type": "number", "default": 0 },
+            "terms": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["x_power", "y_power", "coefficient_mm"],
+                "properties": {
+                  "x_power": { "type": "integer", "minimum": 0 },
+                  "y_power": { "type": "integer", "minimum": 0 },
+                  "coefficient_mm": { "type": "number" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "radius_mm", "norm_radius_mm", "coefficients"],
+          "properties": {
+            "type": { "const": "zernike" },
+            "radius_mm": { "type": "number" },
+            "conic": { "type": "number", "default": 0 },
+            "norm_radius_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "coefficients": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["noll", "coefficient_mm"],
+                "properties": {
+                  "noll": { "type": "integer", "minimum": 1, "description": "1-based Noll index." },
+                  "coefficient_mm": { "type": "number" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "radius_mm", "r_max_mm", "coefficients"],
+          "properties": {
+            "type": { "const": "forbes_qcon" },
+            "radius_mm": { "type": "number" },
+            "conic": { "type": "number", "default": 0 },
+            "r_max_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "coefficients": { "type": "array", "items": { "type": "number" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "radius_mm", "r_max_mm", "coefficients"],
+          "properties": {
+            "type": { "const": "forbes_qbfs" },
+            "radius_mm": { "type": "number" },
+            "r_max_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "coefficients": { "type": "array", "items": { "type": "number" } }
+          }
+        }
+      ]
+    },
+    "interaction": {
+      "description": "The physics at the surface. Absorbing is an interaction, not a coating with zero reflectance: the tracer must terminate the ray without evaluating a thin-film stack.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "refractive" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "reflective" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "absorbing" },
+            "meta": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "pass_through" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "focal_length_mm"],
+          "properties": {
+            "type": { "const": "thin_lens" },
+            "focal_length_mm": { "type": "number" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "grating", "design_order"],
+          "properties": {
+            "type": { "const": "diffractive" },
+            "grating": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["period_mm"],
+              "properties": {
+                "period_mm": { "type": "number", "exclusiveMinimum": 0 },
+                "angle_deg": { "type": "number", "default": 0, "description": "Grating vector direction, degrees from local +x." }
+              }
+            },
+            "side": { "type": "string", "enum": ["transmit", "reflect"], "default": "transmit" },
+            "design_order": { "type": "integer", "description": "Order a sequential trace follows." },
+            "orders": {
+              "type": "array",
+              "items": { "type": "integer" },
+              "description": "Further propagating orders when an efficiency table is given."
+            },
+            "guided_order0": { "type": "boolean", "default": false },
+            "efficiency": {
+              "type": "array",
+              "description": "Per-order efficiency table. Omit to put all power in the design order.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["order", "efficiency"],
+                "properties": {
+                  "order": { "type": "integer" },
+                  "efficiency": { "type": "number", "minimum": 0, "maximum": 1 }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "aperture": {
+      "type": "object",
+      "description": "Clear aperture as an outer boundary minus obscurations, all in surface-local x/y. This covers the 2-D cuts that matter in practice: a hole in a Cassegrain primary, a truncated or D-shaped lens, a spider vane, a slotted stop. Full 3-D solids are deliberately out of scope.",
+      "additionalProperties": false,
+      "required": ["outer"],
+      "properties": {
+        "outer": { "$ref": "#/$defs/shape" },
+        "obscurations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/shape" },
+          "description": "Removed from the outer region, in order. An obscured aperture may not itself contain obscurations."
+        },
+        "decenter_mm": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Aperture decenter [x, y] in mm, applied to outer and obscurations alike."
+        }
+      }
+    },
+    "shape": {
+      "description": "A closed 2-D region. Leaf shapes may be intersected to express a cut such as a D-shape (circle intersected with a half-plane); subtraction is expressed by an aperture obscuration, not by a nested difference.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "radius_mm"],
+          "properties": {
+            "type": { "const": "circle" },
+            "radius_mm": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "half_width_mm", "half_height_mm"],
+          "properties": {
+            "type": { "const": "rectangle" },
+            "half_width_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "half_height_mm": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "semi_axis_x_mm", "semi_axis_y_mm"],
+          "properties": {
+            "type": { "const": "ellipse" },
+            "semi_axis_x_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "semi_axis_y_mm": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "vertices_mm"],
+          "properties": {
+            "type": { "const": "polygon" },
+            "vertices_mm": {
+              "type": "array",
+              "minItems": 3,
+              "items": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "description": "Vertices [x, y] in mm, in order, closing implicitly."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "normal_deg", "offset_mm"],
+          "properties": {
+            "type": { "const": "half_plane" },
+            "normal_deg": { "type": "number", "description": "Outward normal direction in degrees from +x." },
+            "offset_mm": { "type": "number", "description": "Signed distance of the edge from the origin along the normal." }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "shapes"],
+          "properties": {
+            "type": { "const": "intersection" },
+            "shapes": {
+              "type": "array",
+              "minItems": 2,
+              "items": { "$ref": "#/$defs/shape" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

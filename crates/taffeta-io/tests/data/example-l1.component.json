@@ -1,0 +1,30 @@
+{
+  "format": "taffeta.component/1",
+  "kind": "stack",
+  "name": "example-l1",
+  "description": "Biconvex front element of a custom cemented doublet; R = 61 / -44.",
+  "medium": { "ref": "N-BK7" },
+  "datums": { "A": { "kind": "surface_axis", "surface": 0 } },
+  "surfaces": [
+    {
+      "id": "front",
+      "geometry": { "type": "conic", "radius_mm": 61.0, "conic": 0.0 },
+      "interaction": { "type": "refractive" },
+      "coating": { "ref": "ar_bbar" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
+      "to_next_mm": 7.0,
+      "medium_after": { "ref": "N-BK7" }
+    },
+    {
+      "id": "rear",
+      "geometry": { "type": "conic", "radius_mm": -44.0, "conic": 0.0 },
+      "interaction": { "type": "refractive" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
+      "tolerances": {
+        "standard": "ISO 10110",
+        "radius_mm": { "plus": 0.3, "minus": -0.3 },
+        "centering": { "tilt_arcmin": 2.0, "datum_ref": "A" }
+      }
+    }
+  ]
+}

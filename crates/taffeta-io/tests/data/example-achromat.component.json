@@ -1,0 +1,71 @@
+{
+  "format": "taffeta.component/1",
+  "kind": "stack",
+  "name": "example-achromat-100",
+  "description": "Illustrative single-unit cemented achromat, f = 100 mm, 25.4 mm diameter. Numbers are representative of a catalog doublet, not a specific part number.",
+  "conventions": { "test_wavelength_nm": 546.07 },
+  "medium": { "ref": "N-BK7", "tolerances": { "delta_n": 0.00002, "delta_vd_pct": 0.2, "bubbles": { "count": 2, "grade_mm": 0.25 }, "stress_birefringence_nm_per_cm": 10 } },
+  "datums": {
+    "A": { "kind": "surface_axis", "surface": 0 },
+    "B": { "kind": "outer_cylinder" }
+  },
+  "surfaces": [
+    {
+      "id": "front",
+      "geometry": { "type": "conic", "radius_mm": 61.0, "conic": 0.0 },
+      "interaction": { "type": "refractive" },
+      "coating": { "ref": "ar_bbar" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
+      "to_next_mm": 6.5,
+      "medium_after": { "ref": "N-BK7" },
+      "tolerances": {
+        "standard": "ISO 10110",
+        "to_next_mm": { "plus": 0.05, "minus": -0.05 },
+        "form": { "power_fringes": 3.0, "irregularity_fringes": 0.5, "test_wavelength_nm": 546.07 },
+        "centering": { "tilt_arcmin": 2.0, "datum_ref": "A" },
+        "imperfections": { "count": 3, "grade_mm": 0.16 },
+        "texture": { "grade": "P3", "rq_nm": 2.0 }
+      }
+    },
+    {
+      "id": "cement-front",
+      "geometry": { "type": "conic", "radius_mm": -44.0, "conic": 0.0 },
+      "interaction": { "type": "refractive" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
+      "to_next_mm": 0.005,
+      "medium_after": { "ref": "NOA61" }
+    },
+    {
+      "id": "cement-back",
+      "geometry": { "type": "conic", "radius_mm": -44.0, "conic": 0.0 },
+      "interaction": { "type": "refractive" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
+      "to_next_mm": 3.5,
+      "medium_after": { "ref": "N-SF5" }
+    },
+    {
+      "id": "back",
+      "geometry": { "type": "conic", "radius_mm": -120.0, "conic": 0.0 },
+      "interaction": { "type": "refractive" },
+      "coating": { "ref": "ar_bbar" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
+      "tolerances": {
+        "standard": "ISO 10110",
+        "radius_mm": { "plus": 0.5, "minus": -0.5 },
+        "centering": { "tilt_arcmin": 2.0, "datum_ref": "B" }
+      }
+    }
+  ],
+  "tolerances": {
+    "standard": "ISO 10110",
+    "general_mechanical": "ISO 2768-m",
+    "diameter_mm": { "plus": 0.0, "minus": -0.1 },
+    "center_thickness_mm": { "plus": 0.1, "minus": -0.1 }
+  },
+  "fabrication": {
+    "edge": { "thickness_mm": 2.5 },
+    "chamfer": { "face_width_mm": 0.3, "angle_deg": 45 },
+    "notes": ["Cement with NOA61, 5 um nominal bond line."]
+  },
+  "meta": { "sku": "EXAMPLE-ACHROMAT-100", "illustrative": true }
+}

@@ -762,6 +762,7 @@ dependencies = [
 name = "taffeta"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "taffeta-coatings",
  "taffeta-core",
  "taffeta-io",
@@ -794,6 +795,8 @@ dependencies = [
 name = "taffeta-io"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "taffeta-core",
  "thiserror",
 ]

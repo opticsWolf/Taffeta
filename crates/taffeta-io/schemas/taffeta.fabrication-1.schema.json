@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taffeta.dev/schema/taffeta.fabrication/1",
+  "title": "Taffeta fabrication block 1",
+  "description": "Manufacturing geometry and shop notes that the ray tracer ignores: edge profile, chamfers, drawing notes. Tolerances are not here — a diameter or a thickness tolerance lives in the tolerances block, so each has exactly one home and cannot disagree with itself. This block rides along inside a component, an assembly, a surface or an instance so catalog importers and drawing tools round-trip without a second file format. Validating it against this schema is independent of the optical content.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "thickness_mm": { "type": "number", "minimum": 0, "description": "Minimum edge thickness after centering and blocking." }
+      }
+    },
+    "chamfer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["face_width_mm"],
+      "properties": {
+        "face_width_mm": { "type": "number", "minimum": 0 },
+        "angle_deg": { "type": "number", "exclusiveMinimum": 0, "maximum": 90, "description": "45 when omitted." }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Free-text manufacturing notes for a drawing, never read by the tracer."
+    },
+    "meta": {
+      "type": "object",
+      "description": "Reserved escape hatch, kept verbatim and ignored by the tracer.",
+      "additionalProperties": true
+    }
+  }
+}
