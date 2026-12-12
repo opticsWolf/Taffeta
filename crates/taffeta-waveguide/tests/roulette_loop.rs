@@ -47,6 +47,8 @@
 mod support;
 #[path = "support/guided.rs"]
 mod guided;
+#[path = "support/sobol.rs"]
+mod sobol;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -75,6 +77,35 @@ fn guided_target_table() -> TestResult {
     }
     .with_eyebox(plate.eye);
     guided::target_rows(
+        "returning fold",
+        &plate.scene,
+        &plate.rays,
+        &eyebox(&plate)?,
+        &config,
+        &reference,
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "J2 go/no-go measurement; run with --release --ignored --nocapture --test-threads=1"]
+fn sobol_go_no_go_table() -> TestResult {
+    let plate = fixture(HALF_WIDTH, BENCH_PUPIL)?;
+    let reference = map_of(&plate, &limits(REFERENCE), &plate.rays)?.0;
+    let config = TraceConfig {
+        mode: TraceMode::RussianRoulette,
+        ..limits(CUTOFF)
+    }
+    .with_eyebox(plate.eye);
+    sobol::go_no_go_rows(
+        "returning fold",
+        &plate.scene,
+        &plate.rays,
+        &eyebox(&plate)?,
+        &config,
+        &reference,
+    )?;
+    sobol::variance_vs_n_rows(
         "returning fold",
         &plate.scene,
         &plate.rays,

@@ -262,13 +262,13 @@ impl Pilot {
     }
 }
 
-pub(crate) enum Sampling<'a> {
+pub(crate) enum Proposal<'a> {
     Legacy,
     Training(&'a mut Pilot),
     Guided(&'a RouletteGuide),
 }
 
-impl Sampling<'_> {
+impl Proposal<'_> {
     pub(crate) fn weighted(&self) -> bool {
         !matches!(self, Self::Legacy)
     }

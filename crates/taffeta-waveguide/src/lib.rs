@@ -16,6 +16,7 @@
 //! # Modules
 //!
 //! - [`error`] — [`Error`] and the crate result alias.
+//! - [`qmc`] — Owen-scrambled Sobol sequences for randomized quasi-Monte Carlo roulette draws.
 //! - [`rng`] — xoshiro256\*\* per-ray streams, so roulette traces reproduce.
 //! - [`scene`] — [`Scene`]: surfaces with a medium on each side,
 //!   nearest-hit search over them, and the [`BroadPhase`]
@@ -76,6 +77,7 @@ pub mod grating;
 pub mod guide;
 pub mod path;
 pub mod plate;
+pub mod qmc;
 pub mod rng;
 pub mod scene;
 pub mod source;
@@ -95,10 +97,11 @@ pub use plate::{
     FacetArrayBuilder, FacetRow, FacetSpec, GratingSpec, MirrorSpec, OutCouplingFacet, Plate,
     SlabBuilder, WallBehaviour, equal_output_reflectances, out_coupling_facet, turning_normal,
 };
+pub use qmc::{DEFAULT_SOBOL_DIMS, MAX_SOBOL_DIMS};
 pub use rng::Rng;
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
 pub use source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
 pub use trace::{
-    DetectorHit, PolarizedTraceResult, RouletteSampling, StopRule, TargetError, TargetOutcome,
-    TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
+    DetectorHit, PolarizedTraceResult, RouletteSampling, Sampling, StopRule, TargetError,
+    TargetOutcome, TargetedTrace, TraceConfig, TraceMode, Tracer, TraceResult, launch_basis,
 };

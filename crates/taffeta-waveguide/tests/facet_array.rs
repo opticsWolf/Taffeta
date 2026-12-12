@@ -54,14 +54,16 @@ use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_waveguide::{
     CouplingFace, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, MapError, RouletteGuide,
-    RouletteSampling, Scene, SceneSurface, StopRule, TargetError, TargetOutcome, TraceConfig,
-    TraceMode, Tracer, Uniformity, out_coupling_facet, turning_normal,
+    RouletteSampling, Sampling, Scene, SceneSurface, StopRule, TargetError, TargetOutcome,
+    TraceConfig, TraceMode, Tracer, Uniformity, out_coupling_facet, turning_normal,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
 #[path = "support/guided.rs"]
 mod guided;
+#[path = "support/sobol.rs"]
+mod sobol;
 
 /// A boxed error, which is what a test reports.
 type Boxed = Box<dyn std::error::Error>;
@@ -1700,6 +1702,149 @@ fn guided_calibration_table() -> TestResult {
             &config,
             &reference.map,
         )?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "J2 go/no-go measurement; run with --release --ignored --nocapture --test-threads=1"]
+fn sobol_go_no_go_table() -> TestResult {
+    for (label, fixture) in [
+        ("40 facets", fixture(&ArrayDesign::bench())?),
+        ("2-D facets", two_axis_fixture(&two_axis_design())?),
+    ] {
+        let reference = run(&fixture, &limits(REFERENCE), &fixture.rays)?;
+        let config = TraceConfig {
+            mode: TraceMode::RussianRoulette,
+            ..limits(CUTOFF)
+        }
+        .with_eyebox(fixture.eye);
+        sobol::go_no_go_rows(
+            label,
+            &fixture.scene,
+            &fixture.rays,
+            &eyebox(&fixture)?,
+            &config,
+            &reference.map,
+        )?;
+        sobol::variance_vs_n_rows(
+            label,
+            &fixture.scene,
+            &fixture.rays,
+            &eyebox(&fixture)?,
+            &config,
+            &reference.map,
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn sobol_roulette_is_unbiased_scalar_and_stokes_for_aware_and_guided() -> TestResult {
+    let fixture = fixture(&ArrayDesign::reduced())?;
+    let eye = eyebox(&fixture)?.with_stokes();
+    let state = JonesVector::new(Index::new(0.6, 0.0), Index::new(0.48, 0.64));
+    let exact = limits(REDUCED_REFERENCE);
+    let reference = run(&fixture, &exact, &fixture.rays)?.map;
+    let (_, reference_stokes) = polarized_run(&fixture, &exact, &state)?;
+    let reference_stokes = stokes_totals(&reference_stokes);
+    // 32x the 3-ray reduced bundle = 96 rays per batch so Sobol stratifies
+    // across rays and Guided trains 3 pilot rays (matching J3's unbiasedness test).
+    let mult = 32_usize;
+    let bundle: Vec<_> = fixture.rays.iter().copied().cycle().take(fixture.rays.len() * mult).collect();
+    #[allow(clippy::cast_precision_loss)]
+    let scale = 1.0 / mult as f64;
+
+    for (label, proposal) in [
+        ("aware", RouletteSampling::EyeboxAware),
+        ("guided", RouletteSampling::Guided),
+    ] {
+        let mut config = TraceConfig {
+            mode: TraceMode::RussianRoulette,
+            ..limits(CUTOFF)
+        }
+        .with_eyebox(fixture.eye)
+        .with_roulette_sampling(proposal)
+        .with_sampling(Sampling::scrambled_sobol());
+        let mut scalar = Vec::with_capacity(SEEDS);
+        let mut polarized = Vec::with_capacity(SEEDS);
+        let mut reweighted = false;
+        for seed in 0..SEEDS as u64 {
+            config.seed = 900 + seed * 7_919;
+            let tracer = Tracer::new(&fixture.scene, &config);
+            let mut energy_map = eye.clone();
+            let mut stokes_map = eye.clone();
+            for result in tracer.trace(&bundle)? {
+                assert!(result.closes(1e-10), "{label} scalar residual {}", result.imbalance());
+                reweighted |= result.roulette_adjustment.abs() > 1e-10;
+                energy_map.accumulate(&fixture.scene, &result, 0, 0)?;
+            }
+            for result in tracer.trace_polarized(&bundle, &state)? {
+                assert!(
+                    result.closes(1e-10),
+                    "{label} polarized residual {}",
+                    result.trace.imbalance()
+                );
+                stokes_map.accumulate(&fixture.scene, &result.trace, 0, 0)?;
+            }
+            let stokes = stokes_map.stokes_bins().ok_or("missing Stokes map")?;
+            for (energy, bin) in stokes_map.bins().iter().zip(stokes) {
+                assert!((energy - bin.s0).abs() <= 1e-10);
+            }
+            scalar.push(energy_map.bins().iter().map(|energy| energy * scale).collect());
+            polarized.push(stokes_totals(stokes).map(|value| value * scale).to_vec());
+        }
+        if proposal == RouletteSampling::Guided {
+            assert!(reweighted, "guided + sobol must exercise learned reweighting");
+        }
+        let scalar_bias = worst_bias(&scalar, &reference);
+        let stokes_bias = worst_component_bias(&polarized, &reference_stokes);
+        println!("sobol ({label}) on {SEEDS} seeds: scalar {scalar_bias:.2} SE, Stokes {stokes_bias:.2} SE");
+        assert!(scalar_bias < 4.0, "{label} scalar bias {scalar_bias:.2} SE");
+        assert!(stokes_bias < 4.0, "{label} stokes bias {stokes_bias:.2} SE");
+    }
+    Ok(())
+}
+
+#[test]
+fn sobol_roulette_is_thread_count_independent() -> TestResult {
+    let fixture = fixture(&ArrayDesign::reduced())?;
+    let eye = eyebox(&fixture)?;
+    let state = JonesVector::linear_at(0.53);
+    for (proposal, rule) in [
+        (RouletteSampling::EyeboxAware, StopRule::Estimate),
+        (RouletteSampling::Guided, StopRule::Conservative),
+    ] {
+        let config = TraceConfig::roulette(1337)
+            .with_max_depth(MAX_DEPTH)
+            .with_energy_cutoff(CUTOFF)
+            .with_eyebox(fixture.eye)
+            .with_roulette_sampling(proposal)
+            .with_sampling(Sampling::ScrambledSobol { dims: 8 });
+        let target = TargetError::new(1e-12)
+            .with_batch_rays(12)
+            .with_min_batches(8)
+            .with_max_rays(240)
+            .with_stop_rule(rule);
+        let run_on = |threads| -> core::result::Result<_, Boxed> {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
+            let (scalar, polarized) = pool.install(|| {
+                let tracer = Tracer::new(&fixture.scene, &config);
+                (
+                    tracer.trace_to_target(&fixture.rays, &eye, &target),
+                    tracer.trace_to_target_polarized(&fixture.rays, &eye, &state, &target),
+                )
+            });
+            Ok((scalar?, polarized?))
+        };
+        let (mut s1, mut p1) = run_on(1)?;
+        let (mut s4, mut p4) = run_on(4)?;
+        s1.seconds = 0.0;
+        s4.seconds = 0.0;
+        p1.seconds = 0.0;
+        p4.seconds = 0.0;
+        assert_eq!(s1, s4, "scalar mismatch for {proposal:?}/{rule:?}");
+        assert_eq!(p1, p4, "polarized mismatch for {proposal:?}/{rule:?}");
     }
     Ok(())
 }

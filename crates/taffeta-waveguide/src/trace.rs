@@ -137,8 +137,9 @@ use taffeta_core::{Frame, Outgoing, Ray, SurfaceHit, Vec3};
 
 use crate::error::{Error, Result};
 use crate::eyebox::{Eyebox, MapSpread};
-use crate::guide::{HitKey, Pilot, RouletteGuide, Sample, Sampling};
+use crate::guide::{HitKey, Pilot, Proposal, RouletteGuide, Sample};
 use crate::path::{PathRecord, PathStep};
+use crate::qmc::{DEFAULT_SOBOL_DIMS, UniformStream};
 use crate::rng::Rng;
 use crate::scene::{Scene, SurfaceRole};
 
@@ -168,6 +169,49 @@ pub enum RouletteSampling {
     Guided,
 }
 
+/// Random-number sequence used for roulette branch draws.
+///
+/// The default is [`Sampling::Pseudo`], which gives each input ray an
+/// independent xoshiro256\*\* stream.
+///
+/// [`Sampling::ScrambledSobol`] replaces the first `dims` genuine stochastic
+/// roulette decisions (hits with at least two positive-energy drawable
+/// branches) along each input ray's main guided chain with Owen-scrambled
+/// Sobol dimensions `0..dims` evaluated at the ray's index within the batch.
+/// Deterministic single-branch hits do not consume Sobol dimensions, branches
+/// spawned by look-ahead splits ([`RouletteSampling::EyeboxAware`] /
+/// [`RouletteSampling::Guided`]) stay on the PRNG stream so they never shift
+/// the main chain's dimension assignment, and decisions beyond `dims` fall
+/// back to the ray's xoshiro256\*\* stream. In
+/// [`Tracer::trace_to_target`], each batch uses an independent scramble seed
+/// derived from [`Rng::stream_seed`], keeping [`MapSpread`] an honest error
+/// estimate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sampling {
+    /// Independent per-ray xoshiro256\*\* pseudo-random streams (default).
+    #[default]
+    Pseudo,
+    /// Owen-scrambled Sobol sequence for the first `dims` stochastic decisions
+    /// along each input ray's guided chain, falling back to xoshiro256\*\* for
+    /// deeper decisions and look-ahead split descendants.
+    ///
+    /// Values of `dims` above [`crate::qmc::MAX_SOBOL_DIMS`] are clamped to
+    /// [`crate::qmc::MAX_SOBOL_DIMS`].
+    ScrambledSobol {
+        /// Number of leading stochastic roulette decisions taken from Sobol.
+        dims: usize,
+    },
+}
+
+impl Sampling {
+    /// Owen-scrambled Sobol with the default dimension count
+    /// ([`DEFAULT_SOBOL_DIMS`]).
+    #[must_use]
+    pub const fn scrambled_sobol() -> Self {
+        Self::ScrambledSobol { dims: DEFAULT_SOBOL_DIMS }
+    }
+}
+
 /// Limits and mode of a trace.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TraceConfig {
@@ -176,6 +220,9 @@ pub struct TraceConfig {
     /// Proposal used in roulette mode. The default preserves the eyebox-aware
     /// draw when a detector is set, and the plain draw otherwise.
     pub roulette_sampling: RouletteSampling,
+    /// Random-number sequence used for roulette draws. Defaults to
+    /// [`Sampling::Pseudo`].
+    pub sampling: Sampling,
     /// A branch carrying less than this absolute energy is dropped.
     pub energy_cutoff: f64,
     /// Maximum number of interactions along one branch.
@@ -221,6 +268,7 @@ impl Default for TraceConfig {
         Self {
             mode: TraceMode::Deterministic,
             roulette_sampling: RouletteSampling::EyeboxAware,
+            sampling: Sampling::Pseudo,
             energy_cutoff: 1e-12,
             max_depth: 64,
             t_min: 0.0,
@@ -281,6 +329,14 @@ impl TraceConfig {
     #[must_use]
     pub fn with_roulette_sampling(mut self, sampling: RouletteSampling) -> Self {
         self.roulette_sampling = sampling;
+        self
+    }
+
+    /// Selects the random-number sequence for roulette draws (default
+    /// [`Sampling::Pseudo`]).
+    #[must_use]
+    pub fn with_sampling(mut self, sampling: Sampling) -> Self {
+        self.sampling = sampling;
         self
     }
 
@@ -764,6 +820,9 @@ struct Pending {
     from: Option<usize>,
     /// Likelihood and pilot history of this branch.
     sample: Sample,
+    /// Next Sobol dimension for a stochastic draw on the main guided chain,
+    /// or `None` for branches spawned by a look-ahead split.
+    sobol_dim: Option<usize>,
 }
 
 /// How far the next surface must be, and which one to leave out.
@@ -842,8 +901,17 @@ impl<'a> Tracer<'a> {
             && self.config.roulette_sampling == RouletteSampling::Guided
     }
 
-    fn main_sampling<'guide>(&self, guide: &'guide RouletteGuide) -> Sampling<'guide> {
-        if self.guided() { Sampling::Guided(guide) } else { Sampling::Legacy }
+    fn main_sampling<'guide>(&self, guide: &'guide RouletteGuide) -> Proposal<'guide> {
+        if self.guided() { Proposal::Guided(guide) } else { Proposal::Legacy }
+    }
+
+    fn uniform_stream(&self, rng_seed: u64, scramble_seed: u64, point_index: u32) -> UniformStream {
+        match self.config.sampling {
+            Sampling::Pseudo => UniformStream::pseudo(rng_seed),
+            Sampling::ScrambledSobol { dims } => {
+                UniformStream::scrambled_sobol(rng_seed, scramble_seed, point_index, dims)
+            }
+        }
     }
 
     /// Traces one ray from an explicit stream seed. A single-ray trace uses
@@ -855,7 +923,8 @@ impl<'a> Tracer<'a> {
     pub fn trace_one(&self, ray: &Ray, seed: u64) -> Result<TraceResult> {
         let empty = RouletteGuide::new(0);
         let sampling = self.main_sampling(self.guide.unwrap_or(&empty));
-        with_scratch(|scratch| self.trace_one_with(scratch, ray, seed, sampling, None))
+        let uniforms = self.uniform_stream(seed, seed, 0);
+        with_scratch(|scratch| self.trace_one_with(scratch, ray, uniforms, sampling, None))
     }
 
     /// [`Tracer::trace_one`], into buffers that outlive the call.
@@ -866,13 +935,12 @@ impl<'a> Tracer<'a> {
         &self,
         scratch: &mut LoopScratch,
         ray: &Ray,
-        seed: u64,
-        mut sampling: Sampling<'_>,
+        mut uniforms: UniformStream,
+        mut sampling: Proposal<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<TraceResult> {
         let cfg = self.config;
         let record = cfg.max_paths > 0;
-        let mut rng = Rng::new(seed);
         let LoopScratch {
             candidates, branches, outgoing, pending, paths, plans, planned_hits, pending_hits, ..
         } = scratch;
@@ -884,7 +952,13 @@ impl<'a> Tracer<'a> {
         }
         paths.clear();
         pending.push(Pending {
-            ray: *ray, depth: 0, tir: 0, path: PathLink::NONE, from: None, sample: Sample::ROOT,
+            ray: *ray,
+            depth: 0,
+            tir: 0,
+            path: PathLink::NONE,
+            from: None,
+            sample: Sample::ROOT,
+            sobol_dim: Some(0),
         });
         let mut out = TraceResult { input: ray.energy, ..TraceResult::default() };
 
@@ -989,12 +1063,15 @@ impl<'a> Tracer<'a> {
             // are worth drawing for, and which are worth neither (see `Worth`).
             // Without an eyebox every branch is drawn for, exactly as before.
             let (mut split_energy, mut dropped_energy, mut drawable) = (0.0_f64, 0.0_f64, 0.0_f64);
+            let mut drawable_count = 0_usize;
+            let mut single_drawable = 0_usize;
             plans.clear();
             planned_hits.clear();
+            let mut drew_stochastic = false;
             let chosen = match cfg.mode {
                 TraceMode::Deterministic => None,
                 TraceMode::RussianRoulette => {
-                    for branch in outgoing.iter() {
+                    for (branch_idx, branch) in outgoing.iter().enumerate() {
                         let plan = if cfg.look_ahead() {
                             let cache = if cache_hits {
                                 planned_hits.push(None);
@@ -1010,25 +1087,43 @@ impl<'a> Tracer<'a> {
                         match plan {
                             Worth::Split => split_energy += branch.ray.energy,
                             Worth::Edge | Worth::Escape => dropped_energy += branch.ray.energy,
-                            Worth::Draw => drawable += branch.ray.energy,
+                            Worth::Draw => {
+                                drawable += branch.ray.energy;
+                                if branch.ray.energy > 0.0 {
+                                    drawable_count += 1;
+                                    single_drawable = branch_idx;
+                                }
+                            }
                         }
                     }
                     if drawable > 0.0 {
-                        let u = rng.next_f64();
-                        match &sampling {
-                            Sampling::Guided(guide) => guide.pick(
-                                || HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
-                                u,
-                                outgoing.iter().enumerate().zip(plans.iter()).filter_map(
-                                    |((index, branch), plan)| (*plan == Worth::Draw && branch.ray.energy > 0.0)
-                                        .then_some((index, branch.kind, branch.ray.energy)),
+                        if uniforms.uses_sobol() && drawable_count <= 1 {
+                            Some((single_drawable, 1.0))
+                        } else {
+                            let u = if uniforms.uses_sobol() {
+                                drew_stochastic = true;
+                                match item.sobol_dim {
+                                    Some(dim) => uniforms.next_decision(dim),
+                                    None => uniforms.next_pseudo(),
+                                }
+                            } else {
+                                uniforms.next_pseudo()
+                            };
+                            match &sampling {
+                                Proposal::Guided(guide) => guide.pick(
+                                    || HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
+                                    u,
+                                    outgoing.iter().enumerate().zip(plans.iter()).filter_map(
+                                        |((index, branch), plan)| (*plan == Worth::Draw && branch.ray.energy > 0.0)
+                                            .then_some((index, branch.kind, branch.ray.energy)),
+                                    ),
                                 ),
-                            ),
-                            Sampling::Training(_) => {
-                                let index = roulette_pick(outgoing, plans, u, drawable);
-                                Some((index, outgoing[index].ray.energy / drawable))
+                                Proposal::Training(_) => {
+                                    let index = roulette_pick(outgoing, plans, u, drawable);
+                                    Some((index, outgoing[index].ray.energy / drawable))
+                                }
+                                Proposal::Legacy => Some((roulette_pick(outgoing, plans, u, drawable), 1.0)),
                             }
-                            Sampling::Legacy => Some((roulette_pick(outgoing, plans, u, drawable), 1.0)),
                         }
                     } else {
                         None
@@ -1103,6 +1198,13 @@ impl<'a> Tracer<'a> {
                 } else {
                     PathLink::NONE
                 };
+                let child_sobol_dim = if plan == Worth::Split {
+                    None
+                } else if drew_stochastic {
+                    item.sobol_dim.map(|d| d + 1)
+                } else {
+                    item.sobol_dim
+                };
                 pending.push(Pending {
                     ray: child,
                     depth: item.depth + 1,
@@ -1110,6 +1212,7 @@ impl<'a> Tracer<'a> {
                     path,
                     from: Some(id),
                     sample,
+                    sobol_dim: child_sobol_dim,
                 });
                 if cache_hits {
                     pending_hits.push(planned_hits[i]);
@@ -1131,10 +1234,12 @@ impl<'a> Tracer<'a> {
             .enumerate()
             .map(|(index, ray)| {
                 #[allow(clippy::cast_possible_truncation)]
-                let index = index as u64;
+                let rng_seed = Rng::stream_seed(self.config.seed, index as u64);
+                #[allow(clippy::cast_possible_truncation)]
+                let uniforms = self.uniform_stream(rng_seed, self.config.seed, index as u32);
                 with_scratch(|scratch| {
                     self.trace_one_with(
-                        scratch, ray, Rng::stream_seed(self.config.seed, index),
+                        scratch, ray, uniforms,
                         self.main_sampling(guide), None,
                     )
                 })
@@ -1176,11 +1281,12 @@ impl<'a> Tracer<'a> {
                 }
                 let source = index % rays.len() * step;
                 let seed = Rng::stream_seed(pilot_seed, index as u64);
-                let sampling = Sampling::Training(&mut pilot);
+                let uniforms = UniformStream::pseudo(seed);
+                let sampling = Proposal::Training(&mut pilot);
                 if state.is_some() {
-                    self.trace_polarized_with(scratch, &rays[source], state, None, seed, sampling, eyebox)?;
+                    self.trace_polarized_with(scratch, &rays[source], state, None, uniforms, sampling, eyebox)?;
                 } else {
-                    self.trace_one_with(scratch, &rays[source], seed, sampling, eyebox)?;
+                    self.trace_one_with(scratch, &rays[source], uniforms, sampling, eyebox)?;
                 }
                 pilot.finish_ray();
                 traced += 1;
@@ -1615,6 +1721,9 @@ struct PolarizedPending {
     from: Option<usize>,
     /// Likelihood and pilot history of this branch.
     sample: Sample,
+    /// Next Sobol dimension for a stochastic draw on the main guided chain,
+    /// or `None` for branches spawned by a look-ahead split.
+    sobol_dim: Option<usize>,
 }
 
 /// The state a trace resolves last: its field, the chain of operators behind it
@@ -1786,7 +1895,10 @@ impl Tracer<'_> {
     ) -> Result<PolarizedTraceResult> {
         let empty = RouletteGuide::new(0);
         let sampling = self.main_sampling(self.guide.unwrap_or(&empty));
-        with_scratch(|scratch| self.trace_polarized_with(scratch, ray, state, field, seed, sampling, None))
+        let uniforms = self.uniform_stream(seed, seed, 0);
+        with_scratch(|scratch| {
+            self.trace_polarized_with(scratch, ray, state, field, uniforms, sampling, None)
+        })
     }
 
     /// [`Tracer::trace_polarized_inner`], into buffers that outlive the call.
@@ -1797,13 +1909,12 @@ impl Tracer<'_> {
         ray: &Ray,
         state: Option<JonesVector>,
         field: Option<ComplexField>,
-        seed: u64,
-        mut sampling: Sampling<'_>,
+        mut uniforms: UniformStream,
+        mut sampling: Proposal<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<PolarizedTraceResult> {
         let cfg = self.config;
         let record = cfg.max_paths > 0;
-        let mut rng = Rng::new(seed);
         let given = field.unwrap_or_else(ComplexField::zeros);
         let given_power: f64 = given.iter().map(|z| z.norm_sqr()).sum();
         // In polarized mode `energy` is `|E|²` everywhere, from the launch on.
@@ -1835,6 +1946,7 @@ impl Tracer<'_> {
             path: PathLink::NONE,
             from: None,
             sample: Sample::ROOT,
+            sobol_dim: Some(0),
         });
         let mut out = TraceResult { input: root.energy, ..TraceResult::default() };
         let mut input_basis: Option<(Vec3, Vec3)> = None;
@@ -1911,6 +2023,8 @@ impl Tracer<'_> {
             };
             let mut carried = 0.0;
             let (mut split_energy, mut dropped_energy, mut drawable) = (0.0_f64, 0.0_f64, 0.0_f64);
+            let mut drawable_count = 0_usize;
+            let mut single_drawable = 0_usize;
             children.clear();
             match cfg.mode {
                 TraceMode::Deterministic => {
@@ -1957,6 +2071,7 @@ impl Tracer<'_> {
                             path,
                             from: Some(id),
                             sample: Sample::ROOT,
+                            sobol_dim: None,
                         });
                     }
                 }
@@ -1967,7 +2082,7 @@ impl Tracer<'_> {
                     // of the child's own direction from the hit point: one query
                     // per branch, the query that branch would need anyway.
                     plans.clear();
-                    for branch in branches.iter() {
+                    for (branch_idx, branch) in branches.iter().enumerate() {
                         let child = handed.of(branch);
                         let power = child.power();
                         carried += power;
@@ -1985,7 +2100,13 @@ impl Tracer<'_> {
                         match plan {
                             Worth::Split => split_energy += power,
                             Worth::Edge | Worth::Escape => dropped_energy += power,
-                            Worth::Draw => drawable += power,
+                            Worth::Draw => {
+                                drawable += power;
+                                if power > 0.0 {
+                                    drawable_count += 1;
+                                    single_drawable = branch_idx;
+                                }
+                            }
                         }
                         children.push(child);
                     }
@@ -2032,24 +2153,37 @@ impl Tracer<'_> {
             // One draw per hit, over the children the look-ahead left
             // undetermined; without an eyebox that is all of them, so the draw is
             // the weight-proportional one it always was.
-            let u = rng.next_f64();
-            let chosen = match &sampling {
-                Sampling::Guided(guide) => guide.pick(
-                    || HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
-                    u,
-                    children.iter().enumerate().zip(plans.iter()).filter_map(|((index, child), plan)| {
-                        let power = child.power();
-                        (*plan == Worth::Draw && power > 0.0).then_some((index, branches[index].kind, power))
-                    }),
-                ),
-                Sampling::Training(_) if drawable > 0.0 => {
-                    roulette_pick_child(children, plans, u, drawable)
-                        .map(|index| (index, children[index].power() / drawable))
-                }
-                Sampling::Training(_) => None,
-                Sampling::Legacy => {
-                    roulette_pick_child(children, plans, u, carried - split_energy - dropped_energy)
-                        .map(|index| (index, 1.0))
+            let mut drew_stochastic = false;
+            let chosen = if uniforms.uses_sobol() && drawable_count <= 1 {
+                (drawable_count == 1).then_some((single_drawable, 1.0))
+            } else {
+                let u = if uniforms.uses_sobol() {
+                    drew_stochastic = true;
+                    match item.sobol_dim {
+                        Some(dim) => uniforms.next_decision(dim),
+                        None => uniforms.next_pseudo(),
+                    }
+                } else {
+                    uniforms.next_pseudo()
+                };
+                match &sampling {
+                    Proposal::Guided(guide) => guide.pick(
+                        || HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
+                        u,
+                        children.iter().enumerate().zip(plans.iter()).filter_map(|((index, child), plan)| {
+                            let power = child.power();
+                            (*plan == Worth::Draw && power > 0.0).then_some((index, branches[index].kind, power))
+                        }),
+                    ),
+                    Proposal::Training(_) if drawable > 0.0 => {
+                        roulette_pick_child(children, plans, u, drawable)
+                            .map(|index| (index, children[index].power() / drawable))
+                    }
+                    Proposal::Training(_) => None,
+                    Proposal::Legacy => {
+                        roulette_pick_child(children, plans, u, carried - split_energy - dropped_energy)
+                            .map(|index| (index, 1.0))
+                    }
                 }
             };
             // What the drawn set was collectively worth: the branches it stands
@@ -2134,6 +2268,13 @@ impl Tracer<'_> {
                     child_power,
                 )?;
                 next.energy = child_power;
+                let child_sobol_dim = if plan == Worth::Split {
+                    None
+                } else if drew_stochastic {
+                    item.sobol_dim.map(|d| d + 1)
+                } else {
+                    item.sobol_dim
+                };
                 polarized.push(PolarizedPending {
                     ray: next,
                     field: child_field,
@@ -2144,6 +2285,7 @@ impl Tracer<'_> {
                     path,
                     from: Some(id),
                     sample,
+                    sobol_dim: child_sobol_dim,
                 });
             }
         }
@@ -2176,14 +2318,16 @@ impl Tracer<'_> {
             .enumerate()
             .map(|(index, ray)| {
                 #[allow(clippy::cast_possible_truncation)]
-                let index = index as u64;
+                let rng_seed = Rng::stream_seed(self.config.seed, index as u64);
+                #[allow(clippy::cast_possible_truncation)]
+                let uniforms = self.uniform_stream(rng_seed, self.config.seed, index as u32);
                 with_scratch(|scratch| {
                     self.trace_polarized_with(
                         scratch,
                         ray,
                         Some(*input),
                         None,
-                        Rng::stream_seed(self.config.seed, index),
+                        uniforms,
                         self.main_sampling(guide),
                         None,
                     )

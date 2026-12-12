@@ -2889,3 +2889,157 @@ J2 can supply its uniforms where the scalar and polarized roulette loops call
 its interval width. The pilot has its own seed domain. Keep its table frozen
 across the independently scrambled main batches; the new stopping rule in
 `trace_to_target` applies automatically to scrambled batches as well.
+
+
+## 20. Phase J2: randomized quasi-Monte Carlo (Owen-scrambled Sobol), 2026-12-12
+
+**Go/no-go verdict: NO-GO on all three fixtures.** Owen-scrambled Sobol on the
+leading roulette decisions (`dims = 8`) reduces median rays to 1 % by only
+**1.09×** on the 40-facet array (1,350 vs 1,475 rays) and **1.20×** on the 2-D
+facet array (7,803 vs 9,351 rays), and increases rays by 4 % (**0.96×**, 3,275
+vs 3,150) on the returning fold — well below the plan's **≥ 1.5×** threshold.
+On the 2-D expander, the median measured error under `StopRule::Estimate` also
+crept above the 1.0 % request (1.093 %, with 13/24 seeds ≤ 1.1 %). The
+implementation is kept strictly opt-in behind `TraceConfig::with_sampling`
+(default `Sampling::Pseudo`, leaving every existing digest and test unchanged)
+so the coordinator can re-measure on a quiet machine and decide whether to
+keep it opt-in or drop it.
+
+### Implementation and decision-dimension rule
+
+- **`src/qmc.rs`** (no new crate dependency): 32-bit Sobol direction numbers
+  precomputed at compile time from Joe & Kuo (2008) `new-joe-kuo-6.21201` for
+  `MAX_SOBOL_DIMS = 32` dimensions (`DEFAULT_SOBOL_DIMS = 8`), paired with
+  hash-based Owen nested uniform scrambling (Laine & Karras 2011; Burley 2020)
+  using independent per-dimension 32-bit seeds derived from
+  `Rng::stream_seed(scramble_seed, dim)`. Evaluation is index-based and
+  stateless, so parallel Rayon traces are bit-identical across thread counts.
+- **Configuration:** `Sampling::{Pseudo, ScrambledSobol { dims }}` on
+  `TraceConfig` with `TraceConfig::with_sampling` and
+  `Sampling::scrambled_sobol()` (default `Sampling::Pseudo`).
+- **Rule for look-ahead splits and deterministic branches:** only a genuine
+  stochastic roulette hit (`drawable_count >= 2`, at least two positive-energy
+  `Worth::Draw` branches) on the input ray's main guided chain consumes a
+  Sobol dimension (`dim = 0..dims` at `point_index = ray_index` within the
+  batch). Deterministic single-branch hits (`drawable_count <= 1`, e.g. TIR
+  bounces or facet crossings where look-ahead settles the other branch) do not
+  consume Sobol dimensions. Branches spawned by look-ahead splits
+  (`Worth::Split`) and any secondary reflections they produce carry
+  `sobol_dim = None` and draw from the per-ray xoshiro256\*\* PRNG stream so
+  they never steal or shift dimensions from the main chain. Decisions beyond
+  `dims` fall back to the per-ray PRNG stream. Both scalar and polarized
+  (Stokes) loops follow this exact rule.
+- **Independent batches and J3 pilot:** in `Tracer::trace_to_target` and
+  `trace_to_target_polarized`, batch `b` uses scramble seed
+  `Rng::stream_seed(base, b)`, keeping `MapSpread` an honest error estimate
+  under both `StopRule::Estimate` and `StopRule::Conservative`. The J3 pilot
+  stays in its own PRNG seed domain (`Rng::stream_seed(base, u64::MAX)`) and
+  keeps its frozen table across scrambled main batches.
+- **Stochastic source skipped:** `PupilGrid` and `FieldGrid` store discrete
+  sample vectors rather than continuous pupil/field domains, and
+  `Tracer::trace_to_target` takes `&[Ray]` (fixed launch composition per batch
+  so `MapSpread` measures sampler variance against the fixed-ray `1e-9`
+  deterministic reference). Replacing `PupilGrid` with continuous scrambled
+  samples would neither fit the existing `SourceGrid` API cleanly nor converge
+  to the fixed-ray deterministic reference maps, so it was skipped.
+
+### Go/no-go and calibration measurements (Phase H configuration)
+
+Run `cargo test --release -p taffeta-waveguide --test facet_array --test
+roulette_loop sobol_go_no_go_table -- --ignored --nocapture --test-threads=1`.
+Measured at `cb03ec9` + Phase J2 edits, `CUTOFF = 1e-4`, `TargetError::default()`
+(1 % RMS, 25 rays/batch on 40 facets and returning fold, 9 rays/batch on 2-D
+facets, `min_batches = 16`, `max_rays = 100,000`), `1e-9` deterministic
+reference, 24 seeds per row, Sobol `dims = 8`. Timings on the shared machine
+are indicative.
+
+**Stopped 1 % target (24 seeds):**
+
+| Fixture | Rule | Sequence | Proposal | Rays median [range] | Ray ratio (pseudo/sobol) | Time ms [range] | Met | ≤ 1.0 % | ≤ 1.1 % | Declared med | Measured med [range] |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 40 facets | estimate | pseudo | aware | 1,475 [1,125–1,950] | — | 22.44 [16.74–28.51] | 24/24 | 18/24 | 20/24 (83.3%) | 0.994% | 0.780% [0.323–2.516%] |
+| 40 facets | estimate | sobol8 | aware | 1,350 [975–1,675] | **1.09×** | 20.09 [15.16–25.56] | 24/24 | 13/24 | 16/24 (66.7%) | 0.994% | 0.980% [0.308–1.829%] |
+| 40 facets | estimate | pseudo | guided | 1,614 [1,314–2,164] | — | 24.80 [21.28–32.14] | 24/24 | 15/24 | 20/24 (83.3%) | 0.996% | 0.889% [0.349–2.568%] |
+| 40 facets | estimate | sobol8 | guided | 1,439 [1,089–1,814] | **1.12×** | 22.30 [18.04–27.24] | 24/24 | 13/24 | 18/24 (75.0%) | 0.994% | 0.943% [0.483–1.913%] |
+| 40 facets | conservative | pseudo | aware | 3,725 [3,125–4,725] | — | 54.85 [46.76–69.54] | 24/24 | 20/24 | 21/24 (87.5%) | 0.623% | 0.573% [0.169–1.349%] |
+| 40 facets | conservative | sobol8 | aware | 3,525 [2,650–4,250] | **1.06×** | 52.49 [39.50–63.06] | 24/24 | 20/24 | 20/24 (83.3%) | 0.621% | 0.596% [0.278–1.650%] |
+| 2-D facets | estimate | pseudo | aware | 9,351 [8,991–9,594] | — | 155.86 [149.89–160.23] | 24/24 | 15/24 | 17/24 (70.8%) | 1.000% | 0.967% [0.377–1.702%] |
+| 2-D facets | estimate | sobol8 | aware | 7,803 [7,353–8,352] | **1.20×** | 130.29 [124.81–140.37] | 24/24 | 8/24 | 13/24 (54.2%) | 1.000% | 1.093% [0.477–1.967%] |
+| 2-D facets | estimate | pseudo | guided | 9,433 [9,046–9,946] | — | 139.40 [134.97–145.81] | 24/24 | 15/24 | 17/24 (70.8%) | 1.000% | 0.973% [0.539–1.644%] |
+| 2-D facets | estimate | sobol8 | guided | 7,912 [7,543–8,398] | **1.19×** | 116.32 [111.52–124.18] | 24/24 | 9/24 | 11/24 (45.8%) | 1.000% | 1.148% [0.421–1.959%] |
+| 2-D facets | conservative | pseudo | aware | 21,897 [20,889–22,302] | — | 365.71 [350.55–373.79] | 24/24 | 21/24 | 24/24 (100%) | 0.657% | 0.780% [0.400–1.093%] |
+| 2-D facets | conservative | sobol8 | aware | 17,973 [17,478–18,630] | **1.22×** | 301.93 [292.54–310.56] | 24/24 | 14/24 | 20/24 (83.3%) | 0.656% | 0.935% [0.444–1.335%] |
+| Returning fold | estimate | pseudo | aware | 3,150 [2,600–4,100] | — | 50.42 [42.29–67.49] | 24/24 | 21/24 | 21/24 (87.5%) | 0.997% | 0.534% [0.177–1.739%] |
+| Returning fold | estimate | sobol8 | aware | 3,275 [2,550–3,825] | **0.96×** | 53.42 [41.39–63.35] | 24/24 | 17/24 | 18/24 (75.0%) | 0.997% | 0.758% [0.237–1.979%] |
+| Returning fold | estimate | pseudo | guided | 3,539 [3,064–4,664] | — | 55.45 [47.52–71.13] | 24/24 | 21/24 | 21/24 (87.5%) | 0.998% | 0.624% [0.187–2.030%] |
+| Returning fold | estimate | sobol8 | guided | 3,639 [2,739–4,139] | **0.97×** | 55.29 [42.92–61.82] | 24/24 | 16/24 | 17/24 (70.8%) | 0.998% | 0.543% [0.135–2.459%] |
+| Returning fold | conservative | pseudo | aware | 7,850 [6,750–9,350] | — | 129.26 [109.62–153.32] | 24/24 | 23/24 | 24/24 (100%) | 0.637% | 0.429% [0.109–1.061%] |
+| Returning fold | conservative | sobol8 | aware | 7,800 [6,150–8,725] | **1.01×** | 126.23 [100.27–140.85] | 24/24 | 23/24 | 24/24 (100%) | 0.637% | 0.458% [0.155–1.038%] |
+
+**Fixed-batch calibration for scrambled Sobol (24 seeds, no early stop):**
+
+| Fixture | Proposal | Batches | Declared RMS | Measured RMS | Ratio (decl/meas) | Median meas | Max meas |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 40 facets | aware | 16 | 1.782% | 1.991% | 0.895 | 1.648% | 3.600% |
+| 40 facets | aware | 32 | 1.271% | 1.247% | 1.019 | 1.106% | 3.477% |
+| 40 facets | aware | 64 | 0.905% | 0.921% | 0.983 | 0.849% | 1.829% |
+| 40 facets | guided | 16 | 1.844% | 2.159% | 0.854 | 1.762% | 4.494% |
+| 40 facets | guided | 32 | 1.315% | 1.263% | 1.041 | 0.929% | 3.225% |
+| 40 facets | guided | 64 | 0.933% | 0.918% | 1.017 | 0.875% | 1.913% |
+| 2-D facets | aware | 16 | 7.279% | 7.761% | 0.938 | 6.636% | 16.344% |
+| 2-D facets | aware | 32 | 5.233% | 5.669% | 0.923 | 4.898% | 11.145% |
+| 2-D facets | aware | 64 | 3.681% | 3.766% | 0.977 | 3.527% | 6.678% |
+| 2-D facets | guided | 16 | 7.280% | 7.767% | 0.937 | 6.602% | 16.370% |
+| 2-D facets | guided | 32 | 5.242% | 5.715% | 0.917 | 5.204% | 11.303% |
+| 2-D facets | guided | 64 | 3.693% | 3.942% | 0.937 | 3.713% | 5.969% |
+| Returning fold | aware | 16 | 2.896% | 2.343% | 1.236 | 1.438% | 5.458% |
+| Returning fold | aware | 32 | 1.988% | 1.615% | 1.231 | 1.074% | 3.262% |
+| Returning fold | aware | 64 | 1.402% | 1.342% | 1.045 | 1.133% | 2.776% |
+| Returning fold | guided | 16 | 3.015% | 2.556% | 1.180 | 1.677% | 6.117% |
+| Returning fold | guided | 32 | 2.093% | 1.997% | 1.048 | 1.615% | 3.764% |
+| Returning fold | guided | 64 | 1.482% | 1.456% | 1.018 | 1.100% | 2.808% |
+
+All declared/measured ratios stay within **0.854–1.236**, matching J3's
+calibration band (0.849–1.241), confirming that `MapSpread` over independent
+Owen scrambles remains an honest error estimator.
+
+**Variance vs batch size `N` (32 independent scrambles, `EyeboxAware`,
+multipliers `1×..16×` of the fixture's bundle):**
+
+| Fixture | Sequence | `1×` RMS | `2×` RMS | `4×` RMS | `8×` RMS | `16×` RMS | Variance slope (`N^β`) | RMS slope (`N^α`) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 40 facets (`N = 25..400`) | pseudo | 7.359% | 6.095% | 4.682% | 3.081% | 2.186% | −0.897 | −0.449 |
+| 40 facets (`N = 25..400`) | sobol8 | 6.814% | 4.732% | 3.469% | 2.165% | 1.541% | **−1.083** | **−0.542** |
+| 2-D facets (`N = 9..144`) | pseudo | 32.064% | 21.202% | 15.466% | 9.779% | 6.721% | −1.125 | −0.562 |
+| 2-D facets (`N = 9..144`) | sobol8 | 29.230% | 19.553% | 14.113% | 9.245% | 5.607% | **−1.169** | **−0.585** |
+| Returning fold (`N = 25..400`) | pseudo | 11.440% | 8.869% | 7.169% | 4.956% | 3.271% | −0.891 | −0.445 |
+| Returning fold (`N = 25..400`) | sobol8 | 12.016% | 8.261% | 6.198% | 4.191% | 3.025% | **−0.992** | **−0.496** |
+
+**Why RQMC does not clear 1.5× here.** Each roulette draw is a discrete step
+discontinuity (`u < p`) on a long path of stochastic splits, so the
+integrand is neither smooth nor low-dimensional; the convergence rate stays
+near `N^(-1/2)` (RMS slopes −0.50 to −0.59, only marginally steeper than
+pseudo-random). In addition, `TargetError::default()` traces small,
+non-power-of-two batches (`25` or `9` rays per independent scramble) over
+distinct pupil points and averages across independent batches (which always
+scales as `B^(-1/2)`). At larger single-batch sizes (`N = 400` on 40 facets),
+Sobol does reach a 2.0× variance reduction (1.54% vs 2.19% RMS), but at the
+default batch sizes needed for adaptive stopping, the gain is only 1.09×–1.20×
+and fails the 1.5× go/no-go gate.
+
+### Verification
+
+- `qmc::tests` (5 unit tests): GF(2) primitivity of all 31 Joe–Kuo
+  polynomials and initial direction numbers, `[0, 1)` bounds, exact base-2
+  stratification for `2^1..2^8` before and after Owen scrambling across all 32
+  dimensions, unbiasedness over 512 scrambles for an 8-D integral, and
+  cross-scramble independence.
+- `tests/facet_array.rs`:
+  - `sobol_roulette_is_unbiased_scalar_and_stokes_for_aware_and_guided`
+    (256 seeds, 96-ray bundle): scalar 1.63 SE / Stokes 2.19 SE (`EyeboxAware`)
+    and scalar 1.63 SE / Stokes 2.21 SE (`Guided`, reweighting asserted), with
+    exact ledger closure (`≤ 1e-10`) on every ray.
+  - `sobol_roulette_is_thread_count_independent`: bit-identical scalar and
+    polarized `trace_to_target` results on 1 vs 4 Rayon threads for both
+    `EyeboxAware`/`Estimate` and `Guided`/`Conservative`.
+- All existing waveguide tests and digests pass unchanged.
