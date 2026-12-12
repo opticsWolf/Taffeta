@@ -17,12 +17,15 @@ crate's own error and the base of one subclass per engine
 message is the Rust one, unchanged.
 """
 
-from collections.abc import Sequence
+from collections import abc
 
 import numpy as np
 import numpy.typing as npt
 
 __version__: str
+
+MIN_UNIFORMITY_BATCHES: int
+"""Batches a uniformity error bar needs before it is calibrated (8)."""
 
 def version() -> str:
     """The package version."""
@@ -49,6 +52,56 @@ class FormatError(TaffetaError):
 
 class MaterialsError(TaffetaError):
     """A glass catalogue or a sample table could not be read."""
+
+# ------------------------------------------------------------------ sampling
+
+class Sequence:
+    """How a stochastic source or a sampled analysis draws its points.
+
+    ``Sobol`` is Owen-scrambled and stratified over runs of ``2^m`` points from
+    index zero, which is why a batch of a sampled loop is a power of two;
+    ``Pseudo`` is the engine's own stream. Both are stateless and index-based,
+    so a batch is bit-identical whatever the thread count.
+    """
+
+    @staticmethod
+    def pseudo() -> Sequence:
+        """Pseudo-random points from the engine's own stream."""
+
+    @staticmethod
+    def sobol() -> Sequence:
+        """Owen-scrambled Sobol points, stratified over runs of ``2^m``."""
+
+    def kind(self) -> str:
+        """``"pseudo"`` or ``"sobol"``."""
+
+class Spectrum:
+    """A tabulated optical spectrum: ``(nm, weight)`` knots, sampled by inverse CDF.
+
+    It stands in for a fixed wavelength or a uniform band wherever a source or a
+    sampled MTF takes a wavelength distribution, so a measured LED or phosphor
+    curve reaches the engine as the density it is.
+    """
+
+    def __init__(self, samples: abc.Sequence[tuple[float, float]]) -> None:
+        """Strictly increasing ``(nm, weight)`` knots, at least two."""
+
+    def bounds(self) -> tuple[float, float]:
+        """The wavelength support ``(min_nm, max_nm)``."""
+
+    def wavelengths(self) -> npt.NDArray[np.float64]:
+        """The knot wavelengths, in nm."""
+
+    def weights(self) -> npt.NDArray[np.float64]:
+        """The knot weights, one per wavelength."""
+
+    def pdf(self, wavelength_nm: float) -> float:
+        """The normalized density at ``wavelength_nm``, in ``nm⁻¹``."""
+
+    def sample(self, u: float) -> float:
+        """The inverse CDF at ``u``: one wavelength in nm."""
+
+    def __len__(self) -> int: ...
 
 # ----------------------------------------------------------------- materials
 
@@ -147,7 +200,7 @@ class Row:
 
     @staticmethod
     def even_asphere(
-        radius_mm: float, thickness_mm: float, coefficients: Sequence[float]
+        radius_mm: float, thickness_mm: float, coefficients: abc.Sequence[float]
     ) -> Row:
         """An even-asphere row whose coefficients are the r², r⁴, … terms."""
 
@@ -178,7 +231,7 @@ class Row:
     def conic(self, conic_constant: float) -> Row:
         """The conic constant."""
 
-    def asphere(self, coefficients: Sequence[float]) -> Row:
+    def asphere(self, coefficients: abc.Sequence[float]) -> Row:
         """The even-asphere coefficients, r² first."""
 
     def tilt_deg(self, x_deg: float, y_deg: float, z_deg: float) -> Row:
@@ -328,6 +381,10 @@ class PupilPattern:
     @staticmethod
     def cross(points: int) -> PupilPattern:
         """``points`` samples along both axes."""
+
+    @staticmethod
+    def sobol(points: int, seed: int) -> PupilPattern:
+        """``points`` Owen-scrambled Sobol samples over the pupil disc."""
 
     def __len__(self) -> int: ...
 
@@ -602,7 +659,7 @@ class Mtf:
     def geometric(
         launcher: Launcher,
         field: Field,
-        frequencies_cpmm: Sequence[float] | npt.NDArray[np.float64],
+        frequencies_cpmm: abc.Sequence[float] | npt.NDArray[np.float64],
         bins: int,
         pattern: PupilPattern,
     ) -> Mtf:
@@ -611,7 +668,7 @@ class Mtf:
     @staticmethod
     def geometric_from_spot(
         spot: SpotDiagram,
-        frequencies_cpmm: Sequence[float] | npt.NDArray[np.float64],
+        frequencies_cpmm: abc.Sequence[float] | npt.NDArray[np.float64],
         bins: int,
         cutoff_cpmm: tuple[float, float],
     ) -> Mtf:
@@ -628,6 +685,36 @@ class Mtf:
     @staticmethod
     def frequency_grid(cutoff_cpmm: float, points: int) -> npt.NDArray[np.float64]:
         """A frequency grid from zero to the cutoff in ``points`` samples."""
+
+    @staticmethod
+    def geometric_sampled(
+        launcher: Launcher,
+        field: Field,
+        frequencies_cpmm: abc.Sequence[float] | npt.NDArray[np.float64],
+        sampling: SampledMtf,
+    ) -> SampledMtfResult:
+        """The sampled geometric MTF with an error bar at every frequency."""
+
+    @staticmethod
+    def geometric_sampled_with(
+        launcher: Launcher,
+        field: Field,
+        frequencies_cpmm: abc.Sequence[float] | npt.NDArray[np.float64],
+        sampling: SampledMtf,
+        domain: MtfSampleDomain,
+    ) -> SampledMtfResult:
+        """The same over a wavelength distribution and a field patch."""
+
+    @staticmethod
+    def geometric_sampled_to_error(
+        launcher: Launcher,
+        field: Field,
+        frequencies_cpmm: abc.Sequence[float] | npt.NDArray[np.float64],
+        sampling: SampledMtf,
+        domain: MtfSampleDomain,
+        target: MtfErrorTarget,
+    ) -> SampledMtfResult:
+        """Doubling the points until every standard error is inside the target."""
 
     @property
     def kind(self) -> str:
@@ -653,6 +740,150 @@ class Mtf:
 
 def diffraction_limited_mtf(frequency_cpmm: float, cutoff_cpmm: float) -> float:
     """The diffraction-limited MTF of a clear circular pupil, ``2/π(φ − cosφ sinφ)``."""
+
+class SampledMtf:
+    """Work per replicate for a sampled geometric MTF.
+
+    The estimator integrates the complex transfer function over the pupil,
+    ``MTF(f) = |E[exp(i 2π f·x)]|``, rather than histogramming the spot into a
+    binned LSF, so its error comes from the spread over replicates.
+    """
+
+    def __init__(
+        self, points: int, scrambles: int = 8, sequence: Sequence | None = None
+    ) -> None:
+        """``points`` per scramble (powers of two for Sobol) and ``scrambles``."""
+
+    @property
+    def points(self) -> int:
+        """Points per scramble."""
+
+    @property
+    def scrambles(self) -> int:
+        """Independent scrambles, at least two."""
+
+    @property
+    def sequence(self) -> Sequence:
+        """The point-sequence family."""
+
+    @property
+    def rays(self) -> int:
+        """The rays one run draws: ``points * scrambles``."""
+
+class MtfErrorTarget:
+    """An absolute standard-error target for both directions at every frequency."""
+
+    def __init__(self, standard_error: float, max_points: int) -> None:
+        """The requested standard error and the cap on points per scramble."""
+
+    @property
+    def standard_error(self) -> float:
+        """The requested standard error, in modulation units."""
+
+    @property
+    def max_points(self) -> int:
+        """The cap on points per scramble."""
+
+class MtfWavelengths:
+    """The wavelength distribution of a sampled geometric MTF."""
+
+    @staticmethod
+    def mono() -> MtfWavelengths:
+        """The launcher's nominal wavelength."""
+
+    @staticmethod
+    def band(min_nm: float, max_nm: float) -> MtfWavelengths:
+        """A uniform band ``[min_nm, max_nm)``."""
+
+    @staticmethod
+    def spectrum(spectrum: Spectrum) -> MtfWavelengths:
+        """A tabulated :class:`Spectrum`."""
+
+    def kind(self) -> str:
+        """``"mono"``, ``"band"`` or ``"spectrum"``."""
+
+class MtfFieldPatch:
+    """A uniform rectangular field patch centred on the requested field.
+
+    The half-widths are degrees for an angular field and mm for a height.
+    """
+
+    def __init__(self, half_x: float, half_y: float) -> None: ...
+    @property
+    def half_x(self) -> float:
+        """The half-width along ``x``."""
+
+    @property
+    def half_y(self) -> float:
+        """The half-width along ``y``."""
+
+class MtfSampleDomain:
+    """The optional sampling dimensions of a sampled MTF, and its scramble seed.
+
+    The default is the launcher's wavelength, no field patch and seed zero: one
+    monochromatic MTF at one field. A fixed seed reproduces the samples.
+    """
+
+    def __init__(
+        self,
+        wavelengths: MtfWavelengths | None = None,
+        field_patch: MtfFieldPatch | None = None,
+        seed: int = 0,
+    ) -> None: ...
+    @property
+    def wavelengths(self) -> MtfWavelengths:
+        """The wavelength distribution."""
+
+    @property
+    def field_patch(self) -> MtfFieldPatch | None:
+        """The field patch, or ``None``."""
+
+    @property
+    def seed(self) -> int:
+        """The base seed of the scrambles."""
+
+class SampledMtfResult:
+    """The sampled curves, and one standard error per value."""
+
+    @property
+    def mtf(self) -> Mtf:
+        """The curves, as an :class:`Mtf` of kind ``"geometric"``."""
+
+    @property
+    def frequencies_cpmm(self) -> npt.NDArray[np.float64]:
+        """The frequencies the curves were sampled at."""
+
+    @property
+    def tangential(self) -> npt.NDArray[np.float64]:
+        """The meridional MTF values."""
+
+    @property
+    def sagittal(self) -> npt.NDArray[np.float64]:
+        """The orthogonal MTF values."""
+
+    @property
+    def tangential_standard_error(self) -> npt.NDArray[np.float64]:
+        """One standard error per tangential value, in modulation units."""
+
+    @property
+    def sagittal_standard_error(self) -> npt.NDArray[np.float64]:
+        """One standard error per sagittal value, in modulation units."""
+
+    @property
+    def points(self) -> int:
+        """Points drawn per scramble, vignetted ones included."""
+
+    @property
+    def scrambles(self) -> int:
+        """Independent scrambles."""
+
+    @property
+    def image_hits(self) -> int:
+        """Sampled pupil rays that reached the image, across every scramble."""
+
+    @property
+    def target_met(self) -> bool | None:
+        """Whether a requested target was met, or ``None`` for a fixed count."""
 
 class SeidelSums:
     """The third- and fifth-order aberration sums, per surface and in total."""
@@ -904,7 +1135,7 @@ class GratingSpec:
         footprint: Aperture,
         period_mm: float,
         azimuth_rad: float,
-        orders: Sequence[tuple[int, float]],
+        orders: abc.Sequence[tuple[int, float]],
     ) -> None:
         """A region of fixed efficiency per order."""
 
@@ -969,7 +1200,13 @@ class WallBehaviour:
         """``"absorbing"``, ``"polished"`` or ``"coated"``."""
 
 class Detector:
-    """A detector plane a plate's light can be binned on."""
+    """A detector plane a plate's light can be binned on.
+
+    It is a plane at ``z_mm`` in the plate's frame, windowed to the rectangle
+    asked for, absorbing and marked as a detector. The three tilt angles turn
+    the plane about its own centre in the engine's own convention, so a tilt
+    about ``y`` leans the plane's normal toward ``x``.
+    """
 
     def __init__(
         self,
@@ -978,7 +1215,13 @@ class Detector:
         half_width_mm: float,
         half_height_mm: float,
         center_x_mm: float = 0.0,
+        tilt_x_deg: float = 0.0,
+        tilt_y_deg: float = 0.0,
+        tilt_z_deg: float = 0.0,
     ) -> None: ...
+    @property
+    def tilt_deg(self) -> tuple[float, float, float]:
+        """The Euler tilts of the plane, ``(x_deg, y_deg, z_deg)``."""
 
 class Plate:
     """A built grating plate with the ids of its faces."""
@@ -1120,7 +1363,7 @@ class FacetRow:
         pitch_mm: float,
         normal: tuple[float, float, float],
         half_length_mm: float,
-        coatings: Sequence[Coating],
+        coatings: abc.Sequence[Coating],
     ) -> None:
         """One facet per coating, in row order; the count is the list's length."""
 
@@ -1274,7 +1517,7 @@ class FieldGrid:
         """``count`` fields spread over ``±half_angle_rad`` in x."""
 
     @staticmethod
-    def angles(thetas_x_rad: Sequence[float], thetas_y_rad: Sequence[float]) -> FieldGrid:
+    def angles(thetas_x_rad: abc.Sequence[float], thetas_y_rad: abc.Sequence[float]) -> FieldGrid:
         """Explicit ``(x, y)`` angles in radians."""
 
     def __len__(self) -> int: ...
@@ -1303,7 +1546,7 @@ class SourceGrid:
         self,
         origin: tuple[float, float, float],
         forward: tuple[float, float, float],
-        wavelengths_nm: Sequence[float],
+        wavelengths_nm: abc.Sequence[float],
     ) -> None: ...
     def with_fields(self, fields: FieldGrid) -> SourceGrid:
         """The field grid."""
@@ -1351,6 +1594,204 @@ class Rays:
 
     def __len__(self) -> int: ...
 
+class PupilDomain:
+    """Where a stochastic source's pupil points land: a disc or a rectangle.
+
+    Both maps are measure-preserving and rejection-free, so a Sobol point is
+    still a stratified point after the map.
+    """
+
+    @staticmethod
+    def disk(radius_mm: float) -> PupilDomain:
+        """A circular pupil of ``radius_mm``, uniform in area."""
+
+    @staticmethod
+    def rectangle(half_x_mm: float, half_y_mm: float) -> PupilDomain:
+        """The rectangle ``±half_x × ±half_y`` in mm."""
+
+    def kind(self) -> str:
+        """``"disk"`` or ``"rectangle"``."""
+
+class FieldDomain:
+    """Where a stochastic source's field points land: a cone or a rectangle."""
+
+    @staticmethod
+    def cone(half_angle_rad: float) -> FieldDomain:
+        """A cone of half-angle ``half_angle_rad``, uniform in solid angle."""
+
+    @staticmethod
+    def rectangle(half_x_rad: float, half_y_rad: float) -> FieldDomain:
+        """Angular offsets ``±half_x`` and ``±half_y`` in the source's frame."""
+
+    def kind(self) -> str:
+        """``"cone"`` or ``"rectangle"``."""
+
+class WavelengthDomain:
+    """The wavelength distribution of a stochastic source."""
+
+    @staticmethod
+    def fixed(wavelength_nm: float) -> WavelengthDomain:
+        """A single vacuum wavelength, nm."""
+
+    @staticmethod
+    def band(min_nm: float, max_nm: float) -> WavelengthDomain:
+        """A uniform band ``[min_nm, max_nm)``, nm."""
+
+    @staticmethod
+    def spectrum(spectrum: Spectrum) -> WavelengthDomain:
+        """A tabulated :class:`Spectrum`, sampled through its inverse CDF."""
+
+    def kind(self) -> str:
+        """``"fixed"``, ``"band"`` or ``"spectrum"``."""
+
+class StochasticSource:
+    """A continuous stochastic source over pupil, field and wavelength.
+
+    Each ray takes one five-dimensional point from the sequence: two numbers
+    for the pupil, two for the field angle and one for the wavelength. A batch
+    of ``2^m`` Sobol rays is therefore stratified in all five dimensions at
+    once, which is what makes "N rays from the source" an honest count. Every
+    ``with_*`` returns a new source.
+    """
+
+    def __init__(
+        self, origin: tuple[float, float, float], forward: tuple[float, float, float], wavelength_nm: float
+    ) -> None:
+        """A monochromatic axial source at ``origin`` looking along ``forward``."""
+
+    @staticmethod
+    def with_axes(
+        origin: tuple[float, float, float],
+        forward: tuple[float, float, float],
+        up: tuple[float, float, float],
+        wavelength_nm: float,
+    ) -> StochasticSource:
+        """The same with an explicit up axis."""
+
+    def with_pupil(self, pupil: PupilDomain) -> StochasticSource:
+        """The spatial pupil domain."""
+
+    def with_pupil_axes(
+        self, u_axis: tuple[float, float, float], v_axis: tuple[float, float, float]
+    ) -> StochasticSource:
+        """Explicit axes spanning the pupil plane, for an oblique coupling face."""
+
+    def with_backoff(self, backoff_mm: float) -> StochasticSource:
+        """A back-off distance along ``-direction`` from the pupil point, mm."""
+
+    def with_field(self, field: FieldDomain) -> StochasticSource:
+        """The angular field domain."""
+
+    def with_wavelength(self, wavelength: WavelengthDomain) -> StochasticSource:
+        """The wavelength distribution."""
+
+    def with_sequence(self, sequence: Sequence) -> StochasticSource:
+        """The point-sequence family."""
+
+    def with_total_flux(self, total_flux: float) -> StochasticSource:
+        """The total radiometric flux spread over the rays it draws."""
+
+    @property
+    def origin(self) -> tuple[float, float, float]:
+        """The centre of the pupil on the launch plane, mm."""
+
+    @property
+    def forward(self) -> tuple[float, float, float]:
+        """The nominal on-axis launch direction."""
+
+    @property
+    def pupil(self) -> PupilDomain:
+        """The spatial pupil domain."""
+
+    @property
+    def field(self) -> FieldDomain:
+        """The angular field domain."""
+
+    @property
+    def wavelength(self) -> WavelengthDomain:
+        """The wavelength distribution."""
+
+    @property
+    def sequence(self) -> Sequence:
+        """The point-sequence family."""
+
+    @property
+    def total_flux(self) -> float:
+        """The total radiometric flux the source launches."""
+
+    def sample_batch(self, count: int, scramble_seed: int) -> RayBatch:
+        """``count`` rays under ``scramble_seed``, each carrying ``total_flux/count``."""
+
+class CutoffPolicy:
+    """What happens to a branch whose energy falls below the cutoff.
+
+    ``roulette`` is the engine's default for a draw and removes the cutoff's
+    bias floor: a sub-cutoff branch survives with probability ``E / cutoff`` and
+    carries the cutoff, so the weak paths are sampled rather than dropped. A
+    deterministic trace always truncates.
+    """
+
+    @staticmethod
+    def truncate() -> CutoffPolicy:
+        """Drop every branch below the cutoff and book its energy as cutoff."""
+
+    @staticmethod
+    def roulette() -> CutoffPolicy:
+        """Play Russian roulette at the cutoff, keeping the estimate unbiased."""
+
+    def kind(self) -> str:
+        """``"truncate"`` or ``"roulette"``."""
+
+class RouletteSampling:
+    """The proposal a roulette trace draws its branches with.
+
+    ``eyebox_aware`` is the default and follows the branches that can deliver to
+    the eye exactly; ``guided`` keeps that look-ahead and consults a
+    :class:`RouletteGuide` for the rest; ``plain`` draws by power everywhere.
+    """
+
+    @staticmethod
+    def plain() -> RouletteSampling:
+        """Draw in proportion to branch power."""
+
+    @staticmethod
+    def eyebox_aware() -> RouletteSampling:
+        """Follow the deliveries the two-step look-ahead finds."""
+
+    @staticmethod
+    def guided() -> RouletteSampling:
+        """Keep the look-ahead and consult a pilot-trained table for the rest."""
+
+    def kind(self) -> str:
+        """``"plain"``, ``"eyebox_aware"`` or ``"guided"``."""
+
+class RouletteGuide:
+    """A frozen table of eyebox continuation scores for guided roulette.
+
+    A score only ever chooses a probability — the sample is re-weighted by the
+    probability used — so a table of wrong numbers still converges. Unknown
+    cells fall back to the ordinary draw.
+    """
+
+    def __init__(self, surfaces: int) -> None:
+        """An empty table for a scene with ``surfaces`` surface ids."""
+
+    def set_score(
+        self, surface: int, kind: str, front_face: bool, cosine: float, score: float
+    ) -> None:
+        """One cell: a non-diffracted branch kind, its side and its incidence."""
+
+    def set_order_score(
+        self,
+        surface: int,
+        order: int,
+        side: str,
+        front_face: bool,
+        cosine: float,
+        score: float,
+    ) -> None:
+        """The same for one diffraction order: ``side`` is ``"transmit"`` or ``"reflect"``."""
+
 class TraceConfig:
     """The limits and mode of a trace."""
 
@@ -1380,6 +1821,12 @@ class TraceConfig:
 
     def with_eyebox(self, detector: int) -> TraceConfig:
         """Declares the detector an eyebox sits on."""
+
+    def with_cutoff_policy(self, policy: CutoffPolicy) -> TraceConfig:
+        """The policy applied to a branch below the energy cutoff."""
+
+    def with_roulette_sampling(self, sampling: RouletteSampling) -> TraceConfig:
+        """The proposal a roulette trace draws with."""
 
     def with_seed(self, seed: int) -> TraceConfig:
         """The base seed of the per-ray streams."""
@@ -1414,6 +1861,204 @@ class TraceConfig:
     @property
     def look_ahead(self) -> str:
         """``"two_surface"`` with an eyebox declared, ``"none"`` otherwise."""
+
+    @property
+    def cutoff_policy(self) -> str:
+        """``"truncate"`` or ``"roulette"``: what happens below the cutoff."""
+
+    @property
+    def roulette_sampling(self) -> str:
+        """``"plain"``, ``"eyebox_aware"`` or ``"guided"``."""
+
+class UniformityMetric:
+    """Which uniformity figure a target or an error bar selects."""
+
+    @staticmethod
+    def min_over_max() -> UniformityMetric:
+        """``min / max`` over the occupied bins."""
+
+    @staticmethod
+    def nine_point() -> UniformityMetric:
+        """``min / max`` over the nine ISO/ANSI sample points."""
+
+    @staticmethod
+    def cv() -> UniformityMetric:
+        """The coefficient of variation over the occupied bins."""
+
+    def kind(self) -> str:
+        """``"min_over_max"``, ``"nine_point"`` or ``"cv"``."""
+
+class StopRule:
+    """The rule a target-error loop stops on."""
+
+    @staticmethod
+    def estimate() -> StopRule:
+        """Stop on the first crossing of the standard-error estimate."""
+
+    @staticmethod
+    def conservative() -> StopRule:
+        """Stop once an inflated upper bound clears the target."""
+
+    def kind(self) -> str:
+        """``"estimate"`` or ``"conservative"``."""
+
+class StopMetric:
+    """Which error a sampled target-error loop measures."""
+
+    @staticmethod
+    def map_rms() -> StopMetric:
+        """The relative RMS error of the eyebox map."""
+
+    @staticmethod
+    def uniformity_relative(metric: UniformityMetric) -> StopMetric:
+        """``SE(metric) / |metric|`` on the pooled map."""
+
+    @staticmethod
+    def uniformity_absolute(metric: UniformityMetric) -> StopMetric:
+        """``SE(metric)`` on the pooled map, in the metric's own units."""
+
+    def kind(self) -> str:
+        """``"map_rms"``, ``"uniformity_relative"`` or ``"uniformity_absolute"``."""
+
+    def metric(self) -> UniformityMetric | None:
+        """The uniformity figure it stops on, or ``None`` for ``map_rms``."""
+
+class TargetError:
+    """A target relative error on an eyebox map, and the limits of its loop.
+
+    ``TargetError.sampled`` is the sampled loop's form: 256-ray power-of-two
+    batches, four batches before the estimate is trusted, and a 100 000-ray cap.
+    Asking for a uniformity metric raises ``min_batches`` to
+    :data:`MIN_UNIFORMITY_BATCHES`.
+    """
+
+    def __init__(self, rms: float) -> None:
+        """A target of ``rms`` with the grid loop's defaults."""
+
+    @staticmethod
+    def sampled(rms: float) -> TargetError:
+        """A target configured for the sampled loop."""
+
+    def with_batch_rays(self, rays: int) -> TargetError:
+        """The rays of one batch."""
+
+    def with_min_batches(self, batches: int) -> TargetError:
+        """The batches to trace before the estimate is trusted."""
+
+    def with_max_rays(self, rays: int) -> TargetError:
+        """The ray cap."""
+
+    def with_max_time(self, seconds: float) -> TargetError:
+        """The wall-clock cap, in seconds."""
+
+    def with_stop_rule(self, rule: StopRule) -> TargetError:
+        """The stopping rule, ``StopRule.estimate()`` by default."""
+
+    def with_stop_metric(self, metric: StopMetric) -> TargetError:
+        """The metric the sampled loop tracks, ``StopMetric.map_rms()`` by default."""
+
+    def validate(self) -> None:
+        """Checks the loop can run at all, naming the argument that cannot."""
+
+    @property
+    def rms(self) -> float:
+        """The target relative RMS error, as a fraction."""
+
+    @property
+    def batch_rays(self) -> int:
+        """Rays in one batch."""
+
+    @property
+    def min_batches(self) -> int:
+        """Batches traced before the estimate is trusted."""
+
+    @property
+    def max_rays(self) -> int:
+        """The ray cap."""
+
+    @property
+    def max_time(self) -> float | None:
+        """The wall-clock cap in seconds, or ``None``."""
+
+    @property
+    def stop_rule(self) -> str:
+        """``"estimate"`` or ``"conservative"``."""
+
+    @property
+    def stop_metric(self) -> StopMetric:
+        """The metric the sampled loop tracks."""
+
+class Uniformity:
+    """A flatness figure of merit over an eyebox map."""
+
+    @staticmethod
+    def of(map: npt.NDArray[np.float64]) -> Uniformity:
+        """The figures of one ``(bins_y, bins_x)`` map."""
+
+    @property
+    def min(self) -> float:
+        """Smallest occupied bin."""
+
+    @property
+    def max(self) -> float:
+        """Largest bin."""
+
+    @property
+    def min_over_max(self) -> float:
+        """``min / max``: 1.0 for a perfectly flat map, 0 when empty."""
+
+    @property
+    def nine_point(self) -> float:
+        """``min / max`` over the nine ISO/ANSI sample points."""
+
+    @property
+    def cv(self) -> float:
+        """The coefficient of variation over the occupied bins."""
+
+    @property
+    def occupied(self) -> int:
+        """Bins holding any energy."""
+
+    @property
+    def bins(self) -> int:
+        """Total bins in the map."""
+
+class UniformityEstimate:
+    """The pooled-map uniformity with leave-one-batch-out jackknife error bars.
+
+    The figures come from the pooled mean map, not from an average of per-batch
+    values, and the standard errors come from deleting each batch in turn. They
+    need at least :data:`MIN_UNIFORMITY_BATCHES` batches to be worth quoting.
+    """
+
+    @property
+    def value(self) -> Uniformity:
+        """The pooled-map uniformity figures."""
+
+    @property
+    def min_over_max_se(self) -> float:
+        """The jackknife standard error of ``min_over_max``."""
+
+    @property
+    def nine_point_se(self) -> float:
+        """The jackknife standard error of ``nine_point``."""
+
+    @property
+    def cv_se(self) -> float:
+        """The jackknife standard error of ``cv``."""
+
+    @property
+    def batches(self) -> int:
+        """Independent batches folded into the estimate."""
+
+    def metric_value(self, metric: UniformityMetric) -> float:
+        """The pooled value of one metric."""
+
+    def absolute_se(self, metric: UniformityMetric) -> float:
+        """The jackknife standard error of one metric, or ``inf``."""
+
+    def relative_se(self, metric: UniformityMetric) -> float:
+        """``SE(metric) / |metric|``, or ``inf``."""
 
 class WaveguideBatch:
     """What each input ray of a waveguide trace became, as arrays."""
@@ -1605,6 +2250,12 @@ class RayBatch:
     def directions(self) -> npt.NDArray[np.float64]:
         """The ``(n, 3)`` unit directions."""
 
+    def wavelengths_nm(self) -> npt.NDArray[np.float64]:
+        """The vacuum wavelength of each ray, in nm."""
+
+    def energy(self) -> npt.NDArray[np.float64]:
+        """The energy each ray carries."""
+
     def __len__(self) -> int: ...
 
 class Tracer:
@@ -1705,6 +2356,49 @@ class Tracer:
         cell, rather than from scalar branch weights.
         """
 
+    def with_guide(self, guide: RouletteGuide) -> Tracer:
+        """Supplies a frozen guide for guided roulette, skipping the pilot pass."""
+
+    def trace_to_target_sampled(
+        self,
+        plate: Plate | Cascade | FacetArray,
+        source: StochasticSource,
+        eyebox: Eyebox,
+        target: TargetError,
+    ) -> SampledTrace:
+        """Fresh scrambled batches of a stochastic source until the target is met."""
+
+    def trace_to_target_sampled_polarized(
+        self,
+        plate: Plate | Cascade | FacetArray,
+        source: StochasticSource,
+        eyebox: Eyebox,
+        target: TargetError,
+        jones: tuple[float, float] = (1.0, 0.0),
+    ) -> SampledTrace:
+        """``trace_to_target_sampled`` on the field, stopping on ``S0``."""
+
+    def trace_sampled_positions(
+        self,
+        plate: Plate | Cascade | FacetArray,
+        source: StochasticSource,
+        eyeboxes: abc.Sequence[Eyebox],
+        batch_rays: int,
+        batches: int,
+    ) -> list[SampledPosition]:
+        """One sampled run evaluated at several eye-pupil positions, one ray set."""
+
+    def trace_sampled_positions_polarized(
+        self,
+        plate: Plate | Cascade | FacetArray,
+        source: StochasticSource,
+        eyeboxes: abc.Sequence[Eyebox],
+        batch_rays: int,
+        batches: int,
+        jones: tuple[float, float] = (1.0, 0.0),
+    ) -> list[SampledPosition]:
+        """Polarized ``trace_sampled_positions``."""
+
 class TargetedTrace:
     """What a trace to a target error produced: the mean map and its estimate."""
 
@@ -1733,6 +2427,10 @@ class TargetedTrace:
         """Rays traced, ``batches × batch_rays``."""
 
     @property
+    def pilot_rays(self) -> int:
+        """Guided pilot rays included in ``rays``, excluded from the estimate."""
+
+    @property
     def batches(self) -> int:
         """Batches traced."""
 
@@ -1747,6 +2445,106 @@ class TargetedTrace:
     @property
     def seconds(self) -> float:
         """Wall-clock seconds the loop took, accumulation included."""
+
+class SampledTrace:
+    """What a sampled trace to a target error produced.
+
+    The map is the mean over the independent scrambled batches, normalized to the
+    source's flux, so it is the delivered fraction cell by cell. ``error`` is the
+    standard error of that mean; ``uniformity`` is the pooled-map figure with its
+    jackknife bar, and ``per_batch_uniformity`` the history it came from.
+    """
+
+    @property
+    def map(self) -> npt.NDArray[np.float64]:
+        """The mean map over the batches, ``(bins_y, bins_x)``."""
+
+    @property
+    def error(self) -> npt.NDArray[np.float64]:
+        """The estimated standard error of the mean, per bin."""
+
+    @property
+    def relative(self) -> npt.NDArray[np.float64]:
+        """The same error relative to each bin's own mean."""
+
+    @property
+    def rms(self) -> float:
+        """The estimated relative RMS error over the reported bins."""
+
+    @property
+    def bins(self) -> int:
+        """How many bins the RMS was taken over."""
+
+    @property
+    def uniformity(self) -> UniformityEstimate:
+        """The pooled-map uniformity with its jackknife error bars."""
+
+    @property
+    def per_batch_uniformity(self) -> list[Uniformity]:
+        """The per-batch uniformity figures, in batch order."""
+
+    @property
+    def rays(self) -> int:
+        """Rays traced across every batch, pilot included."""
+
+    @property
+    def pilot_rays(self) -> int:
+        """Guided pilot rays included in ``rays``; zero unless guided ran."""
+
+    @property
+    def batches(self) -> int:
+        """Independent scrambled batches traced."""
+
+    @property
+    def outcome(self) -> str:
+        """Why the loop stopped: ``"met"``, ``"ray_cap"`` or ``"time_cap"``."""
+
+    @property
+    def met(self) -> bool:
+        """Whether the target was met rather than capped."""
+
+    @property
+    def seconds(self) -> float:
+        """Wall-clock seconds the loop took, the trace included."""
+
+class SampledPosition:
+    """One eye-pupil position's map and uniformity from ``trace_sampled_positions``.
+
+    Every position of one call is binned from the same traced rays, and the answer
+    agrees bit for bit with tracing that position on its own under the same seed.
+    """
+
+    @property
+    def map(self) -> npt.NDArray[np.float64]:
+        """The mean map at this position, ``(bins_y, bins_x)``."""
+
+    @property
+    def error(self) -> npt.NDArray[np.float64]:
+        """The estimated standard error of the mean, per bin."""
+
+    @property
+    def relative(self) -> npt.NDArray[np.float64]:
+        """The same error relative to each bin's own mean."""
+
+    @property
+    def rms(self) -> float:
+        """The estimated relative RMS error over the reported bins."""
+
+    @property
+    def bins(self) -> int:
+        """How many bins the RMS was taken over."""
+
+    @property
+    def uniformity(self) -> UniformityEstimate:
+        """The pooled-map uniformity with its jackknife error bars."""
+
+    @property
+    def efficiency(self) -> float:
+        """Mean efficiency at this position: delivered over the source's flux."""
+
+    @property
+    def batches(self) -> int:
+        """Independent batches accumulated."""
 
 class Eyebox:
     """A detector-plane accumulator: bins, efficiency and uniformity."""
@@ -1773,6 +2571,17 @@ class Eyebox:
         half_height_mm: float,
     ) -> Eyebox:
         """An accumulator for a detector and a rectangular eyebox."""
+
+    @staticmethod
+    def at_positions(
+        detector: int,
+        positions_mm: abc.Sequence[tuple[float, float]],
+        half_width_mm: float,
+        half_height_mm: float,
+        bins_x: int,
+        bins_y: int,
+    ) -> list[Eyebox]:
+        """One accumulator per eye-pupil position, for the multi-position loop."""
 
     def with_sub_bin_spreading(self) -> Eyebox:
         """Deposits each hit over the neighbouring cells instead of the nearest."""
@@ -1880,7 +2689,7 @@ class Layer:
 class LayerStack:
     """A stack of films, listed from the front side."""
 
-    def __init__(self, layers: Sequence[Layer]) -> None: ...
+    def __init__(self, layers: abc.Sequence[Layer]) -> None: ...
     @staticmethod
     def quarter_wave_ar(design_nm: float, material: Material) -> LayerStack:
         """A single quarter-wave anti-reflection film at ``design_nm``."""
@@ -2228,7 +3037,7 @@ def reflective_slab(media: SlabMedia, spec: ReflectiveSlabSpec) -> Cascade:
 class FieldGroup:
     """A set of field points."""
 
-    def __init__(self, fields: Sequence[Field]) -> None: ...
+    def __init__(self, fields: abc.Sequence[Field]) -> None: ...
     @staticmethod
     def on_axis() -> FieldGroup: ...
     @staticmethod

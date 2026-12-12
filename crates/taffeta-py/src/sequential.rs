@@ -486,6 +486,18 @@ impl Pattern {
         Self { inner: PupilPattern::cross(points) }
     }
 
+    /// `points` Owen-scrambled Sobol samples uniformly over the pupil disc.
+    ///
+    /// It is the pattern a sampled analysis wants: the same generator the
+    /// stochastic sources draw from, mapped through the concentric disc, so a
+    /// power-of-two count covers the pupil evenly and `SampledMtf` and a spot
+    /// diagram can share a draw. `seed` picks the scramble, and a fixed seed
+    /// reproduces the samples exactly.
+    #[staticmethod]
+    fn sobol(points: usize, seed: u64) -> Self {
+        Self { inner: PupilPattern::Sobol { points, seed } }
+    }
+
     /// How many rays the pattern asks for.
     fn __len__(&self) -> usize {
         self.inner.count()

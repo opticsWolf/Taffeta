@@ -13,7 +13,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use numpy::{IntoPyArray, PyArray2, PyReadonlyArray2};
+use numpy::{IntoPyArray, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use taffeta::core::coating::IdealCoating;
@@ -25,7 +25,11 @@ use taffeta::core::nalgebra::Complex;
 use taffeta::core::polarization::{JonesVector, Stokes};
 use taffeta::core::snell::Side;
 use taffeta::core::{Aperture as CoreAperture, Frame, Surface, Vec3};
-use taffeta::waveguide::eyebox::Eyebox as SeqEyebox;
+use taffeta::waveguide::eyebox::{
+    Eyebox as SeqEyebox, Uniformity as SeqUniformity, UniformityEstimate as SeqUniformityEstimate,
+    UniformityMetric as SeqUniformityMetric,
+};
+use taffeta::waveguide::guide::RouletteGuide as SeqRouletteGuide;
 use taffeta::waveguide::path::{PathRecord as SeqPathRecord, PathStep as SeqPathStep};
 use taffeta::waveguide::plate::{
     Cascade as SeqCascade, CascadeBuilder as SeqCascadeBuilder, Edge as SeqEdge, EdgeWalls,
@@ -33,11 +37,16 @@ use taffeta::waveguide::plate::{
     WallBehaviour as SeqWallBehaviour,
 };
 use taffeta::waveguide::scene::{Scene, SceneSurface};
-use taffeta::waveguide::source::{FieldGrid, PupilGrid, SourceGrid, SourceRay};
+use taffeta::waveguide::source::{
+    FieldDomain as SeqFieldDomain, FieldGrid, PupilDomain as SeqPupilDomain, PupilGrid, SourceGrid,
+    SourceRay, StochasticSource as SeqStochasticSource, WavelengthDomain as SeqWavelengthDomain,
+};
 use taffeta::waveguide::trace::{
-    PolarizedTraceResult, TargetError as SeqTargetError, TargetOutcome as SeqTargetOutcome,
-    TargetedTrace as SeqTargetedTrace, TraceConfig, TraceMode, TraceResult,
-    Tracer as SeqTracer,
+    CutoffPolicy as SeqCutoffPolicy, PolarizedTraceResult, RouletteSampling as SeqRouletteSampling,
+    SampledPosition as SeqSampledPosition, SampledTrace as SeqSampledTrace,
+    StopMetric as SeqStopMetric, StopRule as SeqStopRule, TargetError as SeqTargetError,
+    TargetOutcome as SeqTargetOutcome, TargetedTrace as SeqTargetedTrace, TraceConfig, TraceMode,
+    TraceResult, Tracer as SeqTracer,
 };
 use taffeta::waveguide::{GratingSpec as SeqGratingSpec, SubBin};
 
@@ -368,6 +377,13 @@ impl Walls {
 }
 
 /// A detector plane a plate's light can be binned on.
+///
+/// It is a plane at `z_mm` in the plate's own frame, windowed to the rectangle
+/// asked for, absorbing, and marked as a detector so an eyebox can bin it. The
+/// three tilt angles turn the plane about its own centre, which is what a real
+/// eye relief plane or a camera sensor mounted off-normal needs; their
+/// convention is the engine's (`Frame.from_tilts_deg`), so a tilt about `y`
+/// leans the plane's normal toward `x`.
 #[pyclass(module = "taffeta", name = "Detector", frozen)]
 #[derive(Clone)]
 pub struct Detector {
@@ -381,18 +397,24 @@ pub struct Detector {
     half_height_mm: f64,
     /// Window centre along `x`, mm.
     center_x_mm: f64,
+    /// Euler tilts of the plane about global x, y and z, in degrees.
+    tilt_deg: (f64, f64, f64),
 }
 
 #[pymethods]
 impl Detector {
     #[new]
-    #[pyo3(signature = (name, z_mm, half_width_mm, half_height_mm, center_x_mm = 0.0))]
+    #[pyo3(signature = (name, z_mm, half_width_mm, half_height_mm, center_x_mm = 0.0, tilt_x_deg = 0.0, tilt_y_deg = 0.0, tilt_z_deg = 0.0))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         name: &str,
         z_mm: f64,
         half_width_mm: f64,
         half_height_mm: f64,
         center_x_mm: f64,
+        tilt_x_deg: f64,
+        tilt_y_deg: f64,
+        tilt_z_deg: f64,
     ) -> Self {
         Self {
             name: name.to_string(),
@@ -400,16 +422,36 @@ impl Detector {
             half_width_mm,
             half_height_mm,
             center_x_mm,
+            tilt_deg: (tilt_x_deg, tilt_y_deg, tilt_z_deg),
         }
     }
 
+    /// The Euler tilts of the plane, `(x_deg, y_deg, z_deg)`.
+    #[getter]
+    fn tilt_deg(&self) -> (f64, f64, f64) {
+        self.tilt_deg
+    }
+
     fn __repr__(&self) -> String {
+        let (x, y, z) = self.tilt_deg;
+        if x == 0.0 && y == 0.0 && z == 0.0 {
+            return format!(
+                "<Detector {:?} at z={} mm, {}×{} mm>",
+                self.name,
+                self.z_mm,
+                2.0 * self.half_width_mm,
+                2.0 * self.half_height_mm
+            );
+        }
         format!(
-            "<Detector {:?} at z={} mm, {}×{} mm>",
+            "<Detector {:?} at z={} mm, {}×{} mm, tilted {} {} {}°>",
             self.name,
             self.z_mm,
             2.0 * self.half_width_mm,
-            2.0 * self.half_height_mm
+            2.0 * self.half_height_mm,
+            x,
+            y,
+            z
         )
     }
 }
@@ -418,7 +460,15 @@ impl Detector {
     /// The scene surface this detector is: a plane that absorbs, in air, marked
     /// as a detector and windowed to the rectangle asked for.
     pub(crate) fn surface(&self) -> PyResult<SceneSurface> {
-        let frame = Frame::translation(Vec3::new(0.0, 0.0, self.z_mm)).map_err(error::core)?;
+        let origin = Vec3::new(0.0, 0.0, self.z_mm);
+        let (tilt_x, tilt_y, tilt_z) = self.tilt_deg;
+        // A plain translation is the old surface bit for bit; the tilt only
+        // enters the frame when it is asked for.
+        let frame = if tilt_x == 0.0 && tilt_y == 0.0 && tilt_z == 0.0 {
+            Frame::translation(origin).map_err(error::core)?
+        } else {
+            Frame::from_tilts_deg(origin, tilt_x, tilt_y, tilt_z).map_err(error::core)?
+        };
         let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
             .with_frame(frame)
             .with_aperture(
@@ -1056,6 +1106,425 @@ impl Pupil {
     }
 }
 
+/// Where a stochastic source's pupil points land.
+///
+/// Both maps are measure-preserving and rejection-free, so a Sobol point is still
+/// a stratified point after the map: 64 rays cover the disc evenly instead of
+/// clumping at its centre, which is what lets a sampled loop reach a target in
+/// fewer rays than a grid.
+#[pyclass(module = "taffeta", name = "PupilDomain", frozen)]
+#[derive(Clone, Copy)]
+pub struct LaunchPupil {
+    /// The engine's domain.
+    inner: SeqPupilDomain,
+}
+
+#[pymethods]
+impl LaunchPupil {
+    /// A circular pupil of `radius_mm`, uniform in area (Shirley–Chiu).
+    #[staticmethod]
+    fn disk(radius_mm: f64) -> Self {
+        Self { inner: SeqPupilDomain::Disk { radius_mm } }
+    }
+
+    /// The rectangle `[-half_x, half_x] × [-half_y, half_y]` in mm.
+    #[staticmethod]
+    fn rectangle(half_x_mm: f64, half_y_mm: f64) -> Self {
+        Self { inner: SeqPupilDomain::Rectangle { half_x_mm, half_y_mm } }
+    }
+
+    /// `"disk"` or `"rectangle"`.
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            SeqPupilDomain::Disk { .. } => "disk",
+            SeqPupilDomain::Rectangle { .. } => "rectangle",
+        }
+    }
+
+    /// Whether two domains are the same one.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        match self.inner {
+            SeqPupilDomain::Disk { radius_mm } => {
+                format!("<PupilDomain disk radius {radius_mm} mm>")
+            }
+            SeqPupilDomain::Rectangle { half_x_mm, half_y_mm } => {
+                format!("<PupilDomain rectangle {half_x_mm}×{half_y_mm} mm>")
+            }
+        }
+    }
+}
+
+impl LaunchPupil {
+    /// The engine's domain.
+    fn engine(&self) -> SeqPupilDomain {
+        self.inner
+    }
+}
+
+/// Where a stochastic source's field points land.
+///
+/// A cone is uniform in projected solid angle, and a rectangle is uniform in the
+/// angular offsets it maps through `tan`: both are the measure a radiometric
+/// average wants, not the one a linear sweep of angles gives.
+#[pyclass(module = "taffeta", name = "FieldDomain", frozen)]
+#[derive(Clone, Copy)]
+pub struct LaunchField {
+    /// The engine's domain.
+    inner: SeqFieldDomain,
+}
+
+#[pymethods]
+impl LaunchField {
+    /// A cone of half-angle `half_angle_rad` about the source's forward axis.
+    #[staticmethod]
+    fn cone(half_angle_rad: f64) -> Self {
+        Self { inner: SeqFieldDomain::Cone { half_angle_rad } }
+    }
+
+    /// Angular offsets `±half_x_rad` and `±half_y_rad` in the source's own frame.
+    #[staticmethod]
+    fn rectangle(half_x_rad: f64, half_y_rad: f64) -> Self {
+        Self { inner: SeqFieldDomain::Rectangle { half_x_rad, half_y_rad } }
+    }
+
+    /// `"cone"` or `"rectangle"`.
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            SeqFieldDomain::Cone { .. } => "cone",
+            SeqFieldDomain::Rectangle { .. } => "rectangle",
+        }
+    }
+
+    /// Whether two domains are the same one.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        match self.inner {
+            SeqFieldDomain::Cone { half_angle_rad } => {
+                format!("<FieldDomain cone half-angle {half_angle_rad} rad>")
+            }
+            SeqFieldDomain::Rectangle { half_x_rad, half_y_rad } => {
+                format!("<FieldDomain rectangle {half_x_rad}×{half_y_rad} rad>")
+            }
+        }
+    }
+}
+
+impl LaunchField {
+    /// The engine's domain.
+    fn engine(&self) -> SeqFieldDomain {
+        self.inner
+    }
+}
+
+/// The wavelength distribution of a stochastic source.
+///
+/// `fixed` is one wavelength and `band` is uniform over an interval. `spectrum`
+/// inverts a tabulated density exactly, so a sampled band carries a phosphor's
+/// or an LED's measured shape rather than a rectangle of it.
+#[pyclass(module = "taffeta", name = "WavelengthDomain", frozen)]
+#[derive(Clone)]
+pub struct LaunchWavelength {
+    /// The engine's domain.
+    inner: SeqWavelengthDomain,
+}
+
+#[pymethods]
+impl LaunchWavelength {
+    /// A single vacuum wavelength, nm.
+    #[staticmethod]
+    fn fixed(wavelength_nm: f64) -> Self {
+        Self { inner: SeqWavelengthDomain::Fixed(wavelength_nm) }
+    }
+
+    /// A uniform band `[min_nm, max_nm)`, nm.
+    #[staticmethod]
+    fn band(min_nm: f64, max_nm: f64) -> Self {
+        Self { inner: SeqWavelengthDomain::Band { min_nm, max_nm } }
+    }
+
+    /// A tabulated :class:`Spectrum`, sampled through its inverse CDF.
+    #[staticmethod]
+    fn spectrum(spectrum: &crate::sampling::Spectrum) -> Self {
+        Self { inner: SeqWavelengthDomain::Spectrum(spectrum.inner().clone()) }
+    }
+
+    /// `"fixed"`, `"band"` or `"spectrum"`.
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            SeqWavelengthDomain::Fixed(_) => "fixed",
+            SeqWavelengthDomain::Band { .. } => "band",
+            SeqWavelengthDomain::Spectrum(_) => "spectrum",
+        }
+    }
+
+    /// Whether two domains are the same one.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        match &self.inner {
+            SeqWavelengthDomain::Fixed(nm) => {
+                format!("<WavelengthDomain fixed {nm} nm>")
+            }
+            SeqWavelengthDomain::Band { min_nm, max_nm } => {
+                format!("<WavelengthDomain band {min_nm} to {max_nm} nm>")
+            }
+            SeqWavelengthDomain::Spectrum(spectrum) => {
+                let (low, high) = spectrum.bounds();
+                format!("<WavelengthDomain spectrum {low} to {high} nm>")
+            }
+        }
+    }
+}
+
+impl LaunchWavelength {
+    /// The engine's domain.
+    fn engine(&self) -> SeqWavelengthDomain {
+        self.inner.clone()
+    }
+}
+
+/// A continuous stochastic source over pupil, field and wavelength.
+///
+/// Each ray takes one five-dimensional point from the sequence: two numbers for
+/// the pupil, two for the field angle and one for the wavelength. That is what
+/// makes it a Monte Carlo source rather than a grid: the first `2^m` points of a
+/// Sobol scramble are stratified in all five dimensions at once, so a batch of
+/// 256 covers the launch space far more evenly than a 5 × 5 × 3 grid of the same
+/// count, and it is what "N rays from the source" then honestly means.
+///
+/// The class is immutable: every `with_*` returns a new source, as the builders
+/// do. `Sequence.sobol()` is the default because a sampled source is new here —
+/// there is no recorded grid for it to keep agreeing with.
+///
+/// ```python
+/// source = (
+///     taffeta.StochasticSource((0.0, 0.0, -5.0), (0.0, 0.0, 1.0), 532.0)
+///     .with_pupil(taffeta.PupilDomain.disk(0.8))
+///     .with_field(taffeta.FieldDomain.cone(0.035))
+///     .with_wavelength(taffeta.WavelengthDomain.band(520.0, 544.0))
+/// )
+/// ```
+#[pyclass(module = "taffeta", name = "StochasticSource")]
+#[derive(Clone)]
+pub struct Stochastic {
+    /// The engine's source.
+    inner: SeqStochasticSource,
+}
+
+#[pymethods]
+impl Stochastic {
+    /// A monochromatic axial source at `origin` looking along `forward`.
+    ///
+    /// It starts as a point pupil and an axial field, so the first `with_pupil`
+    /// and `with_field` say how wide the launch is. `forward` is normalized and
+    /// an `up` axis is chosen for it, as the engine does.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a non-finite origin,
+    /// a degenerate axis, a vanishing direction or a wavelength that is not
+    /// positive.
+    #[new]
+    #[pyo3(signature = (origin, forward, wavelength_nm))]
+    fn new(origin: (f64, f64, f64), forward: (f64, f64, f64), wavelength_nm: f64) -> PyResult<Self> {
+        Ok(Self {
+            inner: SeqStochasticSource::new(
+                crate::convert::vec3(origin),
+                crate::convert::vec3(forward),
+                wavelength_nm,
+            )
+            .map_err(error::parameter)?,
+        })
+    }
+
+    /// The same, with an explicit `up` axis.
+    ///
+    /// # Errors
+    /// As [`Stochastic.new`], plus an `up` that is parallel to `forward`.
+    #[staticmethod]
+    #[pyo3(signature = (origin, forward, up, wavelength_nm))]
+    fn with_axes(
+        origin: (f64, f64, f64),
+        forward: (f64, f64, f64),
+        up: (f64, f64, f64),
+        wavelength_nm: f64,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            inner: SeqStochasticSource::with_axes(
+                crate::convert::vec3(origin),
+                crate::convert::vec3(forward),
+                crate::convert::vec3(up),
+                wavelength_nm,
+            )
+            .map_err(error::parameter)?,
+        })
+    }
+
+    /// The spatial pupil domain.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a negative radius or
+    /// half-extent.
+    fn with_pupil(&self, pupil: &LaunchPupil) -> PyResult<Self> {
+        Ok(Self {
+            inner: self.inner.clone().with_pupil(pupil.engine()).map_err(error::parameter)?,
+        })
+    }
+
+    /// Explicit orthonormal `(u_axis, v_axis)` spanning the pupil plane, for a
+    /// pupil that lies on an oblique coupling face.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a degenerate or a
+    /// parallel pair.
+    fn with_pupil_axes(
+        &self,
+        u_axis: (f64, f64, f64),
+        v_axis: (f64, f64, f64),
+    ) -> PyResult<Self> {
+        Ok(Self {
+            inner: self
+                .inner
+                .clone()
+                .with_pupil_axes(crate::convert::vec3(u_axis), crate::convert::vec3(v_axis))
+                .map_err(error::parameter)?,
+        })
+    }
+
+    /// A back-off distance along `-direction` from the sampled pupil point, mm:
+    /// rays launch inside an index-matched prism slightly before its face.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a negative or
+    /// non-finite distance.
+    fn with_backoff(&self, backoff_mm: f64) -> PyResult<Self> {
+        Ok(Self {
+            inner: self.inner.clone().with_backoff(backoff_mm).map_err(error::parameter)?,
+        })
+    }
+
+    /// The angular field domain.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a half-angle outside
+    /// `[0, π/2]`.
+    fn with_field(&self, field: &LaunchField) -> PyResult<Self> {
+        Ok(Self {
+            inner: self.inner.clone().with_field(field.engine()).map_err(error::parameter)?,
+        })
+    }
+
+    /// The wavelength distribution.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a wavelength that is
+    /// not positive or a band whose bounds are reversed.
+    fn with_wavelength(&self, wavelength: &LaunchWavelength) -> PyResult<Self> {
+        Ok(Self {
+            inner: self
+                .inner
+                .clone()
+                .with_wavelength(wavelength.engine())
+                .map_err(error::parameter)?,
+        })
+    }
+
+    /// The point-sequence family.
+    #[must_use]
+    fn with_sequence(&self, sequence: &crate::sampling::Sequence) -> Self {
+        Self { inner: self.inner.clone().with_sequence(sequence.inner()) }
+    }
+
+    /// The total radiometric flux of the source, spread over the rays it draws.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a negative or
+    /// non-finite flux.
+    fn with_total_flux(&self, total_flux: f64) -> PyResult<Self> {
+        Ok(Self {
+            inner: self.inner.clone().with_total_flux(total_flux).map_err(error::parameter)?,
+        })
+    }
+
+    /// The centre of the pupil on the launch plane, mm.
+    #[getter]
+    fn origin(&self) -> (f64, f64, f64) {
+        let origin = self.inner.origin;
+        (origin.x, origin.y, origin.z)
+    }
+
+    /// The nominal on-axis launch direction.
+    #[getter]
+    fn forward(&self) -> (f64, f64, f64) {
+        let forward = self.inner.forward;
+        (forward.x, forward.y, forward.z)
+    }
+
+    /// The spatial pupil domain.
+    #[getter]
+    fn pupil(&self) -> LaunchPupil {
+        LaunchPupil { inner: self.inner.pupil }
+    }
+
+    /// The angular field domain.
+    #[getter]
+    fn field(&self) -> LaunchField {
+        LaunchField { inner: self.inner.field }
+    }
+
+    /// The wavelength distribution.
+    #[getter]
+    fn wavelength(&self) -> LaunchWavelength {
+        LaunchWavelength { inner: self.inner.wavelength.clone() }
+    }
+
+    /// The point-sequence family.
+    #[getter]
+    fn sequence(&self) -> crate::sampling::Sequence {
+        crate::sampling::Sequence::from_engine(self.inner.sequence)
+    }
+
+    /// The total radiometric flux the source launches.
+    #[getter]
+    fn total_flux(&self) -> f64 {
+        self.inner.total_flux
+    }
+
+    /// Draws `count` rays under `scramble_seed`, each carrying `total_flux/count`
+    /// so the batch sums to the source's flux.
+    ///
+    /// Stateless and index-based: the same seed and count give the same rays on
+    /// any thread count, which is why the batches of a sampled loop are its
+    /// independent draws.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a count of zero.
+    fn sample_batch(&self, count: usize, scramble_seed: u64) -> PyResult<RayBatch> {
+        Ok(RayBatch {
+            inner: self.inner.sample_batch(count, scramble_seed).map_err(error::parameter)?,
+        })
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<StochasticSource {} pupil, {} field, {} wavelength, {} sequence, flux {}>",
+            self.pupil().kind(),
+            self.field().kind(),
+            self.wavelength().kind(),
+            self.sequence().label(),
+            self.inner.total_flux
+        )
+    }
+}
+
 /// The rays a source grid launches, as arrays.
 #[pyclass(module = "taffeta", name = "Rays")]
 pub struct Rays {
@@ -1174,9 +1643,262 @@ impl RayBatch {
         array2(py, &rows, 3)
     }
 
+    /// The vacuum wavelengths, in nm: one per ray, so a sampled batch that drew a
+    /// band says what it drew.
+    fn wavelengths_nm(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.inner.iter().map(|ray| ray.wavelength_nm).collect())
+    }
+
+    /// The energy each ray carries.
+    ///
+    /// A source grid divides its flux over the grid, and a stochastic source its
+    /// total over the batch, so this is what makes a batch's weight visible rather
+    /// than implied by its length.
+    fn energy(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.inner.iter().map(|ray| ray.energy).collect())
+    }
+
     fn __len__(&self) -> usize {
         self.inner.len()
     }
+}
+
+/// What happens to a branch whose energy falls below `TraceConfig.energy_cutoff`.
+///
+/// `roulette` is the engine's default for a draw, and it is what makes a roulette
+/// trace unbiased down to any error target: a branch below the cutoff survives
+/// with probability `E / cutoff` and carries the cutoff, so the weak paths are
+/// sampled instead of thrown away, and the per-ray energy ledger still closes
+/// exactly. `truncate` is the Phase H behaviour and stays available; a
+/// deterministic trace always truncates whatever this says.
+#[pyclass(module = "taffeta", name = "CutoffPolicy", frozen)]
+#[derive(Clone, Copy)]
+pub struct Cutoff {
+    /// The engine's policy.
+    inner: SeqCutoffPolicy,
+}
+
+#[pymethods]
+impl Cutoff {
+    /// Drop every branch below the cutoff and book its energy as cutoff.
+    #[staticmethod]
+    fn truncate() -> Self {
+        Self { inner: SeqCutoffPolicy::Truncate }
+    }
+
+    /// Play Russian roulette at the cutoff, keeping the estimate unbiased.
+    #[staticmethod]
+    fn roulette() -> Self {
+        Self { inner: SeqCutoffPolicy::Roulette }
+    }
+
+    /// `"truncate"` or `"roulette"`.
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            SeqCutoffPolicy::Truncate => "truncate",
+            SeqCutoffPolicy::Roulette => "roulette",
+        }
+    }
+
+    /// Whether two of these are the same setting.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<CutoffPolicy {}>", self.kind())
+
+    }
+}
+
+impl Cutoff {
+    /// The engine's policy.
+    fn engine(&self) -> SeqCutoffPolicy {
+        self.inner
+    }
+}
+
+/// The proposal a roulette trace draws its branches with.
+///
+/// `eyebox_aware` is the default: it follows the branches that can deliver to the
+/// eye exactly, which is what the deterministic trace does with them, and draws
+/// only the rest. `guided` keeps that look-ahead and consults a
+/// [`Guide`] for the rest, which J3 found paying on a fold and not on a
+/// facet array — so it is opt-in. `plain` draws by power everywhere.
+#[pyclass(module = "taffeta", name = "RouletteSampling", frozen)]
+#[derive(Clone, Copy)]
+pub struct Draw {
+    /// The engine's proposal.
+    inner: SeqRouletteSampling,
+}
+
+#[pymethods]
+impl Draw {
+    /// Draw in proportion to branch power.
+    #[staticmethod]
+    fn plain() -> Self {
+        Self { inner: SeqRouletteSampling::Plain }
+    }
+
+    /// Follow the deliveries a two-step look-ahead finds, then draw by power.
+    #[staticmethod]
+    fn eyebox_aware() -> Self {
+        Self { inner: SeqRouletteSampling::EyeboxAware }
+    }
+
+    /// Keep the look-ahead and consult a pilot-trained table for the rest.
+    ///
+    /// A target-error trace trains the table in a pilot pass that counts against
+    /// its ray budget; `Tracer.with_guide` supplies a frozen one instead, which
+    /// skips the training and reuses what a previous study learned.
+    #[staticmethod]
+    fn guided() -> Self {
+        Self { inner: SeqRouletteSampling::Guided }
+    }
+
+    /// `"plain"`, `"eyebox_aware"` or `"guided"`.
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            SeqRouletteSampling::Plain => "plain",
+            SeqRouletteSampling::EyeboxAware => "eyebox_aware",
+            SeqRouletteSampling::Guided => "guided",
+        }
+    }
+
+    /// Whether two of these are the same setting.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<RouletteSampling {}>", self.kind())
+
+    }
+}
+
+impl Draw {
+    /// The engine's proposal.
+    fn engine(&self) -> SeqRouletteSampling {
+        self.inner
+    }
+}
+
+/// A frozen table of eyebox continuation scores for guided roulette.
+///
+/// A score is the estimated root-mean-square return per unit branch power, one
+/// number per surface, side, branch kind and incidence bin. It only ever chooses
+/// a probability — the sample is re-weighted by the probability actually used —
+/// so a table of wrong numbers still converges, just less quickly. A table full
+/// of unknown cells is the ordinary draw.
+///
+/// `RouletteGuide(surfaces)` is empty; `set_score` fills a cell of it, and
+/// `set_order_score` fills a diffraction order's. Scores must be finite and
+/// nonnegative: anything else reads as unknown, which is the safe answer.
+///
+/// ```python
+/// guide = taffeta.RouletteGuide(len(plate))
+/// guide.set_order_score(plate.top, -1, "transmit", True, 0.95, 0.3)
+/// tracer = taffeta.Tracer(config.with_roulette_sampling(taffeta.RouletteSampling.guided()))
+/// tracer = tracer.with_guide(guide)
+/// ```
+#[pyclass(module = "taffeta", name = "RouletteGuide")]
+#[derive(Clone)]
+pub struct Guide {
+    /// The engine's table.
+    inner: SeqRouletteGuide,
+}
+
+#[pymethods]
+impl Guide {
+    /// An empty table for a scene with `surfaces` surface ids.
+    #[new]
+    fn new(surfaces: usize) -> Self {
+        Self { inner: SeqRouletteGuide::new(surfaces) }
+    }
+
+    /// Sets one cell: the score of `kind` leaving `surface` at the given side
+    /// and incidence cosine.
+    ///
+    /// `kind` is `"refracted"`, `"reflected"`, `"total_internal_reflection"` or
+    /// `"transmitted"`, the names `PathStep.kind` reports; a diffraction order is
+    /// [`Guide.set_order_score`]. `front_face` says which side of the surface the
+    /// branch leaves through, and `cosine` is the absolute incidence cosine,
+    /// binned into eighths.
+    ///
+    /// # Errors
+    /// [`CoreError`][crate::error::CoreError] for a kind that names no branch.
+    fn set_score(
+        &mut self,
+        surface: usize,
+        kind: &str,
+        front_face: bool,
+        cosine: f64,
+        score: f64,
+    ) -> PyResult<()> {
+        let kind = branch_kind(kind)?;
+        self.inner.set_score(surface, kind, front_face, cosine, narrow(score));
+        Ok(())
+    }
+
+    /// The same for one diffraction order: `side` is `"transmit"` or `"reflect"`.
+    ///
+    /// # Errors
+    /// [`CoreError`][crate::error::CoreError] for a side that is neither.
+    fn set_order_score(
+        &mut self,
+        surface: usize,
+        order: i32,
+        side: &str,
+        front_face: bool,
+        cosine: f64,
+        score: f64,
+    ) -> PyResult<()> {
+        let side = match side {
+            "transmit" => Side::Transmit,
+            "reflect" => Side::Reflect,
+            other => {
+                return Err(error::argument(format!(
+                    "a diffracted order goes to \"transmit\" or \"reflect\", not {other:?}"
+                )));
+            }
+        };
+        let kind = BranchKind::Diffracted { order, side };
+        self.inner.set_score(surface, kind, front_face, cosine, narrow(score));
+        Ok(())
+    }
+
+    fn __repr__(&self) -> String {
+        "<RouletteGuide>".to_string()
+    }
+}
+
+/// A branch kind from the name `PathStep.kind` uses.
+///
+/// # Errors
+/// [`CoreError`][crate::error::CoreError] for a name that is not one of them, or
+/// for a diffraction order, which carries which side it went to.
+fn branch_kind(kind: &str) -> PyResult<BranchKind> {
+    match kind {
+        "refracted" => Ok(BranchKind::Refracted),
+        "reflected" => Ok(BranchKind::Reflected),
+        "total_internal_reflection" => Ok(BranchKind::TotalInternalReflection),
+        "transmitted" => Ok(BranchKind::Transmitted),
+        other => Err(error::argument(format!(
+            "a guide scores a branch by kind: \"refracted\", \"reflected\", \
+             \"total_internal_reflection\" or \"transmitted\", not {other:?}; \
+             a diffraction order goes through set_order_score"
+        ))),
+    }
+}
+
+/// A score as the table stores it, `f32`.
+///
+/// The engine keeps a quarter of the bytes per cell this way and the score is
+/// only ever a probability weight, so the narrowing costs nothing that matters.
+fn narrow(score: f64) -> f32 {
+    #[allow(clippy::cast_possible_truncation)]
+    let narrowed = score as f32;
+    narrowed
 }
 
 /// The limits and mode of a trace.
@@ -1263,6 +1985,27 @@ impl Config {
         Self { inner: self.inner.clone().with_eyebox(detector) }
     }
 
+    /// The policy applied to a branch that falls below the energy cutoff.
+    ///
+    /// It is the one setting that moves a roulette estimate's bias floor: under
+    /// `CutoffPolicy.roulette` the sub-cutoff branches are sampled rather than
+    /// dropped, so a 0.1 % request can be met instead of stalling on the cutoff.
+    /// A deterministic trace ignores it and always truncates.
+    #[must_use]
+    fn with_cutoff_policy(&self, policy: &Cutoff) -> Self {
+        Self { inner: self.inner.clone().with_cutoff_policy(policy.engine()) }
+    }
+
+    /// The proposal a roulette trace draws with.
+    ///
+    /// This is the J3 opt-in: `RouletteSampling.guided()` consults a frozen
+    /// [`RouletteGuide`] (or trains one in a pilot pass), and `plain()` drops the
+    /// eyebox look-ahead the default has.
+    #[must_use]
+    fn with_roulette_sampling(&self, sampling: &Draw) -> Self {
+        Self { inner: self.inner.clone().with_roulette_sampling(sampling.engine()) }
+    }
+
     /// The base seed of the per-ray streams: each ray's stream is a function of
     /// this and the ray's index in the batch, so a seed and a batch are a
     /// reproducible draw.
@@ -1295,6 +2038,28 @@ impl Config {
     #[getter]
     fn energy_cutoff(&self) -> f64 {
         self.inner.energy_cutoff
+    }
+
+    /// `"truncate"` or `"roulette"`: what happens below the cutoff.
+    ///
+    /// It reads `"roulette"` under a deterministic trace too, where the mode
+    /// ignores it; `deterministic` truncates whatever the policy says.
+    #[getter]
+    fn cutoff_policy(&self) -> &'static str {
+        match self.inner.cutoff_policy {
+            SeqCutoffPolicy::Truncate => "truncate",
+            SeqCutoffPolicy::Roulette => "roulette",
+        }
+    }
+
+    /// `"plain"`, `"eyebox_aware"` or `"guided"`: how a draw picks its branches.
+    #[getter]
+    fn roulette_sampling(&self) -> &'static str {
+        match self.inner.roulette_sampling {
+            SeqRouletteSampling::Plain => "plain",
+            SeqRouletteSampling::EyeboxAware => "eyebox_aware",
+            SeqRouletteSampling::Guided => "guided",
+        }
     }
 
     /// The interaction limit of one branch.
@@ -1335,6 +2100,362 @@ impl Config {
             (TraceMode::RussianRoulette, Some(_)) => "two_surface",
             _ => "none",
         }
+    }
+}
+
+/// Which uniformity figure a target or an error bar selects.
+///
+/// `min_over_max` and `nine_point` are the extreme-value figures an eyebox study
+/// quotes, and `cv` is the coefficient of variation over the lit bins. All three
+/// are computed on the pooled mean map, never averaged from noisy per-batch
+/// values, which is what keeps the jackknife error bar honest.
+#[pyclass(module = "taffeta", name = "UniformityMetric", frozen)]
+#[derive(Clone, Copy)]
+pub struct Metric {
+    /// The engine's metric.
+    inner: SeqUniformityMetric,
+}
+
+#[pymethods]
+impl Metric {
+    /// `min / max` over the occupied bins.
+    #[staticmethod]
+    fn min_over_max() -> Self {
+        Self { inner: SeqUniformityMetric::MinOverMax }
+    }
+
+    /// `min / max` over the nine ISO/ANSI sample points.
+    #[staticmethod]
+    fn nine_point() -> Self {
+        Self { inner: SeqUniformityMetric::NinePoint }
+    }
+
+    /// The coefficient of variation, `std / mean`, over the occupied bins.
+    #[staticmethod]
+    fn cv() -> Self {
+        Self { inner: SeqUniformityMetric::Cv }
+    }
+
+    /// `"min_over_max"`, `"nine_point"` or `"cv"`.
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            SeqUniformityMetric::MinOverMax => "min_over_max",
+            SeqUniformityMetric::NinePoint => "nine_point",
+            SeqUniformityMetric::Cv => "cv",
+        }
+    }
+
+    /// Whether two of these are the same setting.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<UniformityMetric {}>", self.kind())
+
+    }
+}
+
+impl Metric {
+    /// The engine's metric.
+    fn engine(&self) -> SeqUniformityMetric {
+        self.inner
+    }
+}
+
+/// The rule a target-error loop stops on.
+///
+/// `estimate` stops on the first crossing of the standard-error estimate, which
+/// is median-calibrated and cheapest. `conservative` stops only once an inflated
+/// upper bound clears the target, which costs about 2.4 times the rays and holds
+/// at least 87.5 % of seeds inside 1.1 times the request. It is opt-in: J3 left
+/// it out of the default so a study's ray count does not change under it.
+#[pyclass(module = "taffeta", name = "StopRule", frozen)]
+#[derive(Clone, Copy)]
+pub struct Stopping {
+    /// The engine's rule.
+    inner: SeqStopRule,
+}
+
+#[pymethods]
+impl Stopping {
+    /// Stop on the first crossing of the uninflated estimate.
+    #[staticmethod]
+    fn estimate() -> Self {
+        Self { inner: SeqStopRule::Estimate }
+    }
+
+    /// Stop once an inflated upper bound clears the target.
+    #[staticmethod]
+    fn conservative() -> Self {
+        Self { inner: SeqStopRule::Conservative }
+    }
+
+    /// `"estimate"` or `"conservative"`.
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            SeqStopRule::Estimate => "estimate",
+            SeqStopRule::Conservative => "conservative",
+        }
+    }
+
+    /// Whether two of these are the same setting.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<StopRule {}>", self.kind())
+
+    }
+}
+
+impl Stopping {
+    /// The engine's rule.
+    fn engine(&self) -> SeqStopRule {
+        self.inner
+    }
+}
+
+/// Which error a sampled target-error loop measures.
+///
+/// `map_rms` is the energy-weighted relative RMS of the eyebox map, the Phase H
+/// definition. The two uniformity forms stop on a jackknife standard error
+/// instead — relative to the metric, or in its own units — which is what makes
+/// "the uniformity is right to ±0.02" a thing you can ask for.
+#[pyclass(module = "taffeta", name = "StopMetric", frozen)]
+#[derive(Clone, Copy)]
+pub struct SamplingMetric {
+    /// The engine's metric.
+    inner: SeqStopMetric,
+}
+
+#[pymethods]
+impl SamplingMetric {
+    /// The relative RMS error of the eyebox map.
+    #[staticmethod]
+    fn map_rms() -> Self {
+        Self { inner: SeqStopMetric::MapRms }
+    }
+
+    /// `SE(metric) / |metric|` on the pooled map.
+    #[staticmethod]
+    fn uniformity_relative(metric: &Metric) -> Self {
+        Self { inner: SeqStopMetric::UniformityRelative(metric.engine()) }
+    }
+
+    /// `SE(metric)` on the pooled map, in the metric's own units.
+    #[staticmethod]
+    fn uniformity_absolute(metric: &Metric) -> Self {
+        Self { inner: SeqStopMetric::UniformityAbsolute(metric.engine()) }
+    }
+
+    /// `"map_rms"`, `"uniformity_relative"` or `"uniformity_absolute"`.
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            SeqStopMetric::MapRms => "map_rms",
+            SeqStopMetric::UniformityRelative(_) => "uniformity_relative",
+            SeqStopMetric::UniformityAbsolute(_) => "uniformity_absolute",
+        }
+    }
+
+    /// The uniformity figure this stops on, or `None` for `map_rms`.
+    fn metric(&self) -> Option<Metric> {
+        match self.inner {
+            SeqStopMetric::MapRms => None,
+            SeqStopMetric::UniformityRelative(metric)
+            | SeqStopMetric::UniformityAbsolute(metric) => Some(Metric { inner: metric }),
+        }
+    }
+
+    /// Whether two metrics are the same one.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        match self.metric() {
+            Some(metric) => format!("<StopMetric {} of {}>", self.kind(), metric.kind()),
+            None => format!("<StopMetric {}>", self.kind()),
+        }
+    }
+}
+
+impl SamplingMetric {
+    /// The engine's metric.
+    fn engine(&self) -> SeqStopMetric {
+        self.inner
+    }
+
+    /// The wrapper around a metric the engine handed back.
+    fn from_engine(inner: SeqStopMetric) -> Self {
+        Self { inner }
+    }
+}
+
+/// A target relative error on an eyebox map, and the limits of the loop that
+/// reaches it.
+///
+/// The loop traces independent batches, averages their maps, and stops when the
+/// *estimated* error of that mean — taken from the spread between the batches and
+/// from nothing else — is at or below `rms`. That estimate is an internal
+/// consistency statement, not a bound on the bias: it says the draw has settled,
+/// not that it is right.
+///
+/// `TargetError.sampled` is the sampled loop's form: 256-ray power-of-two
+/// batches (which is what keeps Sobol's stratification inside a batch), four
+/// batches before the estimate is trusted, and a 100 000-ray cap. Asking for a
+/// uniformity metric raises `min_batches` to [`MIN_UNIFORMITY_BATCHES`](taffeta::waveguide::MIN_UNIFORMITY_BATCHES), because a
+/// jackknife over fewer batches understates its own error.
+///
+/// ```python
+/// target = taffeta.TargetError.sampled(0.01).with_batch_rays(256).with_max_rays(8192)
+/// traced = tracer.trace_to_target_sampled(plate, source, eyebox, target)
+/// ```
+#[pyclass(module = "taffeta", name = "TargetError")]
+#[derive(Clone, Copy)]
+pub struct Target {
+    /// The engine's target and limits.
+    inner: SeqTargetError,
+}
+
+#[pymethods]
+impl Target {
+    /// A target of `rms` with the grid loop's defaults: 25 rays a batch, 16
+    /// batches, 100 000 rays and no time cap.
+    #[new]
+    fn new(rms: f64) -> Self {
+        Self { inner: SeqTargetError::new(rms) }
+    }
+
+    /// A target configured for the sampled loop: 256 rays a batch, 4 batches,
+    /// 100 000 rays.
+    ///
+    /// At 256 rays and 4 batches the floor is 1 024 rays, and the floor is what a
+    /// small array or a loose target meets first. Pass a smaller power of two
+    /// through `with_batch_rays` to realise the Sobol ray reduction there.
+    #[staticmethod]
+    fn sampled(rms: f64) -> Self {
+        Self { inner: SeqTargetError::sampled(rms) }
+    }
+
+    /// The rays of one batch.
+    #[must_use]
+    fn with_batch_rays(&self, rays: usize) -> Self {
+        Self { inner: self.inner.with_batch_rays(rays) }
+    }
+
+    /// The batches to trace before the estimate is trusted.
+    #[must_use]
+    fn with_min_batches(&self, batches: usize) -> Self {
+        Self { inner: self.inner.with_min_batches(batches) }
+    }
+
+    /// The ray cap.
+    #[must_use]
+    fn with_max_rays(&self, rays: usize) -> Self {
+        Self { inner: self.inner.with_max_rays(rays) }
+    }
+
+    /// The wall-clock cap, in seconds.
+    ///
+    /// # Errors
+    /// ``ValueError`` for a time that is not a finite,
+    /// non-negative number of seconds.
+    fn with_max_time(&self, seconds: f64) -> PyResult<Self> {
+        let time = Duration::try_from_secs_f64(seconds).map_err(|_| {
+            PyValueError::new_err(format!(
+                "a time cap is a finite, non-negative number of seconds, got {seconds}"
+            ))
+        })?;
+        Ok(Self { inner: self.inner.with_max_time(time) })
+    }
+
+    /// The stopping rule, `StopRule.estimate()` by default.
+    #[must_use]
+    fn with_stop_rule(&self, rule: &Stopping) -> Self {
+        Self { inner: self.inner.with_stop_rule(rule.engine()) }
+    }
+
+    /// The metric the sampled loop tracks, `StopMetric.map_rms()` by default.
+    ///
+    /// Selecting a uniformity metric raises `min_batches` to
+    /// [`MIN_UNIFORMITY_BATCHES`](taffeta::waveguide::MIN_UNIFORMITY_BATCHES) so the jackknife standard error is calibrated,
+    /// and the loop enforces the same floor whatever is set here.
+    #[must_use]
+    fn with_stop_metric(&self, metric: &SamplingMetric) -> Self {
+        Self { inner: self.inner.with_stop_metric(metric.engine()) }
+    }
+
+    /// Checks the loop can run at all, so the error names the argument rather
+    /// than a field of it.
+    ///
+    /// # Errors
+    /// ``ValueError`` for an `rms` that is not positive
+    /// and finite, an empty batch, fewer than two batches, or a ray cap below one
+    /// batch.
+    fn validate(&self) -> PyResult<()> {
+        self.inner.validate().map_err(|error| match error {
+            taffeta::waveguide::Error::InvalidParameter(message) => PyValueError::new_err(message),
+            other => error::waveguide(other),
+        })
+    }
+
+    /// The target relative RMS error, as a fraction.
+    #[getter]
+    fn rms(&self) -> f64 {
+        self.inner.rms
+    }
+
+    /// Rays in one batch.
+    #[getter]
+    fn batch_rays(&self) -> usize {
+        self.inner.batch_rays
+    }
+
+    /// Batches traced before the estimate is trusted.
+    #[getter]
+    fn min_batches(&self) -> usize {
+        self.inner.min_batches
+    }
+
+    /// The ray cap.
+    #[getter]
+    fn max_rays(&self) -> usize {
+        self.inner.max_rays
+    }
+
+    /// The wall-clock cap in seconds, or `None` for no cap.
+    #[getter]
+    fn max_time(&self) -> Option<f64> {
+        self.inner.max_time.map(|time| time.as_secs_f64())
+    }
+
+    /// `"estimate"` or `"conservative"`.
+    #[getter]
+    fn stop_rule(&self) -> &'static str {
+        match self.inner.stop_rule {
+            SeqStopRule::Estimate => "estimate",
+            SeqStopRule::Conservative => "conservative",
+        }
+    }
+
+    /// `"map_rms"`, `"uniformity_relative"` or `"uniformity_absolute"`.
+    #[getter]
+    fn stop_metric(&self) -> SamplingMetric {
+        SamplingMetric::from_engine(self.inner.stop_metric)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<TargetError rms {}, {} rays a batch, {} batches, stop {} on {}, cap {} rays>",
+            self.inner.rms,
+            self.inner.batch_rays,
+            self.inner.min_batches,
+            self.stop_rule(),
+            self.stop_metric().kind(),
+            self.inner.max_rays
+        )
     }
 }
 
@@ -1823,6 +2944,194 @@ impl Polarized {
     }
 }
 
+/// A flatness figure of merit over an eyebox map.
+///
+/// `min` and `max` are taken over the *occupied* bins: a dark corner is not a
+/// brightness variation but a different failure, and `occupied` against `bins`
+/// reports it. `nine_point` does count a dark sample as zero, which is why a comb
+/// of lit teeth among dark gaps fails it.
+#[pyclass(module = "taffeta", name = "Uniformity", frozen)]
+#[derive(Clone, Copy)]
+pub struct Flatness {
+    /// The engine's figures.
+    inner: SeqUniformity,
+}
+
+#[pymethods]
+impl Flatness {
+    /// The figures of one map, `bins_y` rows of `bins_x` bins.
+    ///
+    /// # Errors
+    /// ``ValueError`` for an array that is not a two-dimensional C-contiguous
+    /// `float64` grid.
+    #[staticmethod]
+    fn of(map: numpy::PyReadonlyArray2<'_, f64>) -> PyResult<Self> {
+        let shape = map.shape();
+        if shape.len() != 2 {
+            return Err(PyValueError::new_err(format!(
+                "a map is a (bins_y, bins_x) float64 array, found shape {shape:?}"
+            )));
+        }
+        let (bins_y, bins_x) = (shape[0], shape[1]);
+        let values = crate::convert::rows2(&map, bins_x, "the map")?;
+        Ok(Self { inner: SeqUniformity::of(&values, bins_x, bins_y) })
+    }
+
+    /// Smallest occupied bin.
+    #[getter]
+    fn min(&self) -> f64 {
+        self.inner.min
+    }
+
+    /// Largest bin.
+    #[getter]
+    fn max(&self) -> f64 {
+        self.inner.max
+    }
+
+    /// `min / max`: 1.0 for a perfectly flat map, 0 when empty.
+    #[getter]
+    fn min_over_max(&self) -> f64 {
+        self.inner.min_over_max
+    }
+
+    /// `min / max` over the nine points at 10 %, 50 % and 90 % of each axis.
+    #[getter]
+    fn nine_point(&self) -> f64 {
+        self.inner.nine_point
+    }
+
+    /// The coefficient of variation, `std / mean`, over the occupied bins.
+    #[getter]
+    fn cv(&self) -> f64 {
+        self.inner.cv
+    }
+
+    /// Bins holding any energy.
+    #[getter]
+    fn occupied(&self) -> usize {
+        self.inner.occupied
+    }
+
+    /// Total bins in the map.
+    #[getter]
+    fn bins(&self) -> usize {
+        self.inner.bins
+    }
+
+    /// Whether two figures are the same numbers.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<Uniformity min {:.6} max {:.6}, min/max {:.4}, nine-point {:.4}, cv {:.4}, {} of {} bins>",
+            self.inner.min,
+            self.inner.max,
+            self.inner.min_over_max,
+            self.inner.nine_point,
+            self.inner.cv,
+            self.inner.occupied,
+            self.inner.bins
+        )
+    }
+}
+
+impl Flatness {
+    /// The engine's figures.
+    fn from_engine(inner: SeqUniformity) -> Self {
+        Self { inner }
+    }
+}
+
+/// The pooled-map uniformity with leave-one-batch-out jackknife error bars.
+///
+/// The figures in `value` come from the pooled mean map rather than from an
+/// average of noisy per-batch values, so they do not carry the Jensen bias that
+/// averaging `min / max` or `std / mean` does. The standard errors come from
+/// deleting each batch in turn: unlike the delta method, that needs no full
+/// bin covariance matrix, and it handles the order-statistic metrics as well as
+/// it handles `cv`. They need at least [`MIN_UNIFORMITY_BATCHES`](taffeta::waveguide::MIN_UNIFORMITY_BATCHES) batches to be
+/// worth quoting, which the sampled loop enforces when one of them is the target.
+#[pyclass(module = "taffeta", name = "UniformityEstimate", frozen)]
+#[derive(Clone, Copy)]
+pub struct Bars {
+    /// The engine's estimate.
+    inner: SeqUniformityEstimate,
+}
+
+#[pymethods]
+impl Bars {
+    /// The pooled-map uniformity figures.
+    #[getter]
+    fn value(&self) -> Flatness {
+        Flatness::from_engine(self.inner.value)
+    }
+
+    /// The jackknife standard error of `min_over_max`, zero until two batches.
+    #[getter]
+    fn min_over_max_se(&self) -> f64 {
+        self.inner.min_over_max_se
+    }
+
+    /// The jackknife standard error of `nine_point`.
+    #[getter]
+    fn nine_point_se(&self) -> f64 {
+        self.inner.nine_point_se
+    }
+
+    /// The jackknife standard error of `cv`.
+    #[getter]
+    fn cv_se(&self) -> f64 {
+        self.inner.cv_se
+    }
+
+    /// Independent batches folded into the estimate.
+    #[getter]
+    fn batches(&self) -> usize {
+        self.inner.batches
+    }
+
+    /// The pooled value of one metric.
+    fn metric_value(&self, metric: &Metric) -> f64 {
+        self.inner.metric_value(metric.engine())
+    }
+
+    /// The jackknife standard error of one metric, or `inf` under two batches.
+    fn absolute_se(&self, metric: &Metric) -> f64 {
+        self.inner.absolute_se(metric.engine())
+    }
+
+    /// `SE(metric) / |metric|`, or `inf` under two batches or at a zero metric.
+    fn relative_se(&self, metric: &Metric) -> f64 {
+        self.inner.relative_se(metric.engine())
+    }
+
+    /// Whether two estimates are the same figures and bars.
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<UniformityEstimate min/max {:.4} ± {:.4}, cv {:.4} ± {:.4} over {} batches>",
+            self.inner.value.min_over_max,
+            self.inner.min_over_max_se,
+            self.inner.value.cv,
+            self.inner.cv_se,
+            self.inner.batches
+        )
+    }
+}
+
+impl Bars {
+    /// The engine's estimate.
+    fn from_engine(inner: SeqUniformityEstimate) -> Self {
+        Self { inner }
+    }
+}
+
 /// What a trace to a target error produced.
 ///
 /// The map is the mean over the batches the loop traced. `error` is the
@@ -1885,6 +3194,13 @@ impl Targeted {
         self.inner.rays
     }
 
+    /// Guided pilot rays included in `rays`, and excluded from the error estimate;
+    /// zero unless guided roulette trained a table first.
+    #[getter]
+    fn pilot_rays(&self) -> usize {
+        self.inner.pilot_rays
+    }
+
     /// Batches traced.
     #[getter]
     fn batches(&self) -> usize {
@@ -1936,17 +3252,224 @@ impl Targeted {
     }
 }
 
+/// What a sampled trace to a target error produced: the map, its error bars, and
+/// the uniformity figures with jackknife bars.
+///
+/// The map is the mean over the independent scrambled batches, normalized to the
+/// source's flux, so it is the eyebox map the source delivers and the numbers are
+/// the delivered fraction. `error` is the standard error of that mean and
+/// `relative` the same per bin; `rms` is the estimated relative RMS error over the
+/// bins holding at least 1 % of the map.
+///
+/// `uniformity` is the figure a paper would quote, with its own error bar, and
+/// `per_batch_uniformity` is the history it came from: averaging those instead of
+/// pooling the maps carries a Jensen bias, which is why the estimator does not.
+#[pyclass(module = "taffeta", name = "SampledTrace")]
+pub struct Sampled {
+    /// The engine's answer.
+    inner: SeqSampledTrace,
+    /// The accumulator's `(bins_x, bins_y)`, so a flat map comes back shaped.
+    grid: (usize, usize),
+}
+
+#[pymethods]
+impl Sampled {
+    /// The mean map over the batches, `bins_y` rows of `bins_x` bins.
+    #[getter]
+    fn map(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(py, self.inner.map.clone(), self.grid.1, self.grid.0, "the mean map")
+    }
+
+    /// The estimated standard error of the mean, per bin.
+    #[getter]
+    fn error(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(py, self.inner.error.clone(), self.grid.1, self.grid.0, "the error map")
+    }
+
+    /// The same relative to each bin's mean, zero where it is not positive.
+    #[getter]
+    fn relative(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(py, self.inner.relative.clone(), self.grid.1, self.grid.0, "the relative error map")
+    }
+
+    /// The estimated relative RMS error over the reported bins; `inf` when it
+    /// cannot be estimated.
+    #[getter]
+    fn rms(&self) -> f64 {
+        self.inner.rms
+    }
+
+    /// How many bins the RMS was taken over: those holding at least 1 % of the map.
+    #[getter]
+    fn bins(&self) -> usize {
+        self.inner.bins
+    }
+
+    /// The pooled-map uniformity with its jackknife error bars.
+    #[getter]
+    fn uniformity(&self) -> Bars {
+        Bars::from_engine(self.inner.uniformity)
+    }
+
+    /// The per-batch uniformity figures, in batch order.
+    #[getter]
+    fn per_batch_uniformity(&self) -> Vec<Flatness> {
+        self.inner
+            .per_batch_uniformity
+            .iter()
+            .map(|value| Flatness::from_engine(*value))
+            .collect()
+    }
+
+    /// Rays traced across every batch, pilot included.
+    #[getter]
+    fn rays(&self) -> usize {
+        self.inner.rays
+    }
+
+    /// Guided pilot rays included in `rays`; zero unless guided roulette ran.
+    #[getter]
+    fn pilot_rays(&self) -> usize {
+        self.inner.pilot_rays
+    }
+
+    /// Independent scrambled batches traced.
+    #[getter]
+    fn batches(&self) -> usize {
+        self.inner.batches
+    }
+
+    /// Why the loop stopped: `"met"`, `"ray_cap"` or `"time_cap"`.
+    #[getter]
+    fn outcome(&self) -> &'static str {
+        match self.inner.outcome {
+            SeqTargetOutcome::Met => "met",
+            SeqTargetOutcome::RayCap => "ray_cap",
+            SeqTargetOutcome::TimeCap => "time_cap",
+        }
+    }
+
+    /// Whether the target was met rather than capped.
+    #[getter]
+    fn met(&self) -> bool {
+        self.inner.met()
+    }
+
+    /// Wall-clock seconds the loop took, the trace included.
+    #[getter]
+    fn seconds(&self) -> f64 {
+        self.inner.seconds
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<SampledTrace {} batches, {} rays, rms {:.4} over {} bins, min/max {:.4} ± {:.4}, {} after {:.3} s>",
+            self.inner.batches,
+            self.inner.rays,
+            self.inner.rms,
+            self.inner.bins,
+            self.inner.uniformity.value.min_over_max,
+            self.inner.uniformity.min_over_max_se,
+            self.outcome(),
+            self.inner.seconds
+        )
+    }
+}
+
+/// One eye-pupil position's map and uniformity from `Tracer.trace_sampled_positions`.
+///
+/// Every position of one call is binned from the *same* traced rays, so the three
+/// maps are not three independent runs: they are three windows on one draw. The
+/// error bars still come from the batch spread, and they agree bit for bit with
+/// tracing that position on its own under the same seed.
+#[pyclass(module = "taffeta", name = "SampledPosition")]
+pub struct Position {
+    /// The engine's answer.
+    inner: SeqSampledPosition,
+    /// The accumulator's `(bins_x, bins_y)`, so a flat map comes back shaped.
+    grid: (usize, usize),
+}
+
+#[pymethods]
+impl Position {
+    /// The mean map at this position, `bins_y` rows of `bins_x` bins.
+    #[getter]
+    fn map(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(py, self.inner.map.clone(), self.grid.1, self.grid.0, "the mean map")
+    }
+
+    /// The estimated standard error of the mean, per bin.
+    #[getter]
+    fn error(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(py, self.inner.error.clone(), self.grid.1, self.grid.0, "the error map")
+    }
+
+    /// The same relative to each bin's mean, zero where it is not positive.
+    #[getter]
+    fn relative(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(py, self.inner.relative.clone(), self.grid.1, self.grid.0, "the relative error map")
+    }
+
+    /// The estimated relative RMS error over the reported bins.
+    #[getter]
+    fn rms(&self) -> f64 {
+        self.inner.rms
+    }
+
+    /// How many bins the RMS was taken over.
+    #[getter]
+    fn bins(&self) -> usize {
+        self.inner.bins
+    }
+
+    /// The pooled-map uniformity with its jackknife error bars.
+    #[getter]
+    fn uniformity(&self) -> Bars {
+        Bars::from_engine(self.inner.uniformity)
+    }
+
+    /// Mean efficiency at this position: delivered inside the window over the
+    /// source's flux.
+    #[getter]
+    fn efficiency(&self) -> f64 {
+        self.inner.efficiency
+    }
+
+    /// Independent batches accumulated.
+    #[getter]
+    fn batches(&self) -> usize {
+        self.inner.batches
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<SampledPosition efficiency {:.6}, {} batches, rms {:.4}, min/max {:.4} ± {:.4}>",
+            self.inner.efficiency,
+            self.inner.batches,
+            self.inner.rms,
+            self.inner.uniformity.value.min_over_max,
+            self.inner.uniformity.min_over_max_se
+        )
+    }
+}
+
 /// A branching tracer over one configuration.
 #[pyclass(module = "taffeta", name = "Tracer")]
 pub struct Tracer {
     /// The configuration every call uses.
     config: TraceConfig,
+    /// The frozen guide a guided draw consults, when one was supplied.
+    guide: Option<SeqRouletteGuide>,
 }
 
 impl Tracer {
     /// The engine's tracer over a scene.
     fn engine<'a>(&'a self, scene: &'a Scene) -> SeqTracer<'a> {
-        SeqTracer::new(scene, &self.config)
+        let tracer = SeqTracer::new(scene, &self.config);
+        match &self.guide {
+            Some(guide) => tracer.with_guide(guide),
+            None => tracer,
+        }
     }
 }
 
@@ -1954,7 +3477,19 @@ impl Tracer {
 impl Tracer {
     #[new]
     fn new(config: &Config) -> Self {
-        Self { config: config.inner.clone() }
+        Self { config: config.inner.clone(), guide: None }
+    }
+
+    /// Supplies a frozen [`RouletteGuide`] for guided roulette.
+    ///
+    /// It is what a [`TraceConfig.with_roulette_sampling`] of
+    /// `RouletteSampling.guided()` consults: with a guide supplied the trace skips
+    /// the pilot pass that would train one, which is how a table learned on a
+    /// converged study is reused. The table is owned by the tracer, so this
+    /// returns a new one.
+    #[must_use]
+    fn with_guide(&self, guide: &Guide) -> Self {
+        Self { config: self.config.clone(), guide: Some(guide.inner.clone()) }
     }
 
     /// Traces a batch of rays through `plate` or `cascade`.
@@ -2248,6 +3783,189 @@ impl Tracer {
         })??;
         Ok(Targeted { inner: traced, bins: (eyebox.inner.bins_x, eyebox.inner.bins_y) })
     }
+
+    /// [`Tracer::trace_to_target_sampled`] on a continuous
+    /// [`StochasticSource`]: fresh scrambled batches until the map's estimated
+    /// error reaches the target.
+    ///
+    /// Each batch draws `target.batch_rays` new points from its own scramble, so
+    /// the batches are independent and the spread between them is the error. That
+    /// is the whole of the estimate: it says the draw has settled, not that it is
+    /// right.
+    ///
+    /// With `Sequence.sobol()` the batch must be a power of two, which
+    /// [`TargetError.sampled`] is; Sobol's stratification holds inside a batch and
+    /// `2^m` points are what it wants. The loop works in a deterministic trace too,
+    /// where the source is the only randomness — the owner's main use — and in a
+    /// draw, where the roulette stays on its own per-ray stream.
+    ///
+    /// # Errors
+    /// ``ValueError`` for a non-power-of-two Sobol batch or a setting the loop
+    /// refuses, if `eyebox` is not a single field and wavelength or has been
+    /// accumulated into; [`WaveguideError`][crate::error::WaveguideError] for a
+    /// scene the engine refuses.
+    #[pyo3(signature = (plate, source, eyebox, target))]
+    fn trace_to_target_sampled(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        source: &Stochastic,
+        eyebox: &Eye,
+        target: &Target,
+    ) -> PyResult<Sampled> {
+        single_slot(eyebox)?;
+        let traced = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene)
+                    .trace_to_target_sampled(&source.inner, &eyebox.inner, &target.inner)
+                    .map_err(error::parameter)
+            })
+        })??;
+        Ok(Sampled { inner: traced, grid: (eyebox.inner.bins_x, eyebox.inner.bins_y) })
+    }
+
+    /// [`Tracer::trace_to_target_sampled`] on the **field**, stopping on the map's
+    /// `S₀`, the energy it delivers cell by cell.
+    ///
+    /// `jones` is carried through every batch, so this reaches a target for one
+    /// input state; an unpolarized beam is the incoherent sum of two orthogonal
+    /// states, which is two loops and an addition.
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_to_target_sampled`], plus the polarized trace's own.
+    #[pyo3(signature = (plate, source, eyebox, target, jones = (1.0, 0.0)))]
+    fn trace_to_target_sampled_polarized(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        source: &Stochastic,
+        eyebox: &Eye,
+        target: &Target,
+        jones: (f64, f64),
+    ) -> PyResult<Sampled> {
+        let state = jones_vector(jones)?;
+        single_slot(eyebox)?;
+        let traced = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene)
+                    .trace_to_target_sampled_polarized(&source.inner, &eyebox.inner, &state, &target.inner)
+                    .map_err(error::parameter)
+            })
+        })??;
+        Ok(Sampled { inner: traced, grid: (eyebox.inner.bins_x, eyebox.inner.bins_y) })
+    }
+
+    /// One sampled run evaluated at several eye-pupil positions, each from the
+    /// **same** rays.
+    ///
+    /// This is the many-position study: `eyeboxes` comes from
+    /// [`Eyebox.at_positions`], each batch is traced once and binned into every
+    /// window, and the answer is one [`SampledPosition`] per window. It agrees bit
+    /// for bit with tracing each position on its own under the same seed, which is
+    /// what makes it a saving and not an approximation.
+    ///
+    /// # Errors
+    /// ``ValueError`` for an empty position list, a window that is not a single
+    /// field and wavelength or has been accumulated into, a zero `batch_rays` or
+    /// `batches`, or a non-power-of-two `batch_rays` for Sobol;
+    /// [`WaveguideError`][crate::error::WaveguideError] for a scene the engine
+    /// refuses.
+    fn trace_sampled_positions(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        source: &Stochastic,
+        eyeboxes: &Bound<'_, PyAny>,
+        batch_rays: usize,
+        batches: usize,
+    ) -> PyResult<Vec<Position>> {
+        let (windows, grids) = sampled_windows(eyeboxes)?;
+        let traced = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene)
+                    .trace_sampled_positions(&source.inner, &windows, batch_rays, batches)
+                    .map_err(error::parameter)
+            })
+        })??;
+        Ok(join_positions(traced, grids))
+    }
+
+    /// Polarized form of [`Tracer::trace_sampled_positions`].
+    ///
+    /// # Errors
+    /// As [`Tracer::trace_sampled_positions`], plus the polarized trace's own.
+    #[pyo3(signature = (plate, source, eyeboxes, batch_rays, batches, jones = (1.0, 0.0)))]
+    #[allow(clippy::too_many_arguments)]
+    fn trace_sampled_positions_polarized(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        source: &Stochastic,
+        eyeboxes: &Bound<'_, PyAny>,
+        batch_rays: usize,
+        batches: usize,
+        jones: (f64, f64),
+    ) -> PyResult<Vec<Position>> {
+        let state = jones_vector(jones)?;
+        let (windows, grids) = sampled_windows(eyeboxes)?;
+        let traced = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene)
+                    .trace_sampled_positions_polarized(
+                        &source.inner,
+                        &windows,
+                        &state,
+                        batch_rays,
+                        batches,
+                    )
+                    .map_err(error::parameter)
+            })
+        })??;
+        Ok(join_positions(traced, grids))
+    }
+}
+
+/// The windows of a multi-position run, and the grid each one bins on.
+type Windows = (Vec<SeqEyebox>, Vec<(usize, usize)>);
+
+/// The accumulators of a multi-position call, as the engine's own, with their grid
+/// sizes.
+///
+/// A `PyRef` cannot cross into a region that releases the GIL, so each window is
+/// copied out first: they are small definitions, not results. Every window is held
+/// to the same rules a single-position loop holds one to, so a mistyped
+/// accumulator is named with its own message rather than at the first batch.
+///
+/// # Errors
+/// ``ValueError`` for an item that is not an [`Eye`], an empty list, or a window
+/// that fails [`single_slot`].
+fn sampled_windows(eyeboxes: &Bound<'_, PyAny>) -> PyResult<Windows> {
+    let mut windows = Vec::new();
+    let mut grids = Vec::new();
+    for item in eyeboxes.try_iter()? {
+        let item = item?;
+        let eye = item.extract::<PyRef<'_, Eye>>().map_err(|_| {
+            error::argument("expected the Eyebox list Eyebox.at_positions returns")
+        })?;
+        single_slot(&eye)?;
+        grids.push((eye.inner.bins_x, eye.inner.bins_y));
+        windows.push(eye.inner.clone());
+    }
+    if windows.is_empty() {
+        return Err(PyValueError::new_err(
+            "a multi-position run needs at least one eyebox; take them from Eyebox.at_positions",
+        ));
+    }
+    Ok((windows, grids))
+}
+
+/// The engine's per-position answers, paired with the grid each one was binned on.
+fn join_positions(traced: Vec<SeqSampledPosition>, grids: Vec<(usize, usize)>) -> Vec<Position> {
+    traced
+        .into_iter()
+        .zip(grids)
+        .map(|(inner, grid)| Position { inner, grid })
+        .collect()
 }
 
 /// The target and its limits, as the engine's type.
@@ -2406,6 +4124,37 @@ impl Eye {
             )
             .map_err(error::waveguide)?,
         })
+    }
+
+    /// One accumulator per eye-pupil position, for `Tracer.trace_sampled_positions`.
+    ///
+    /// `positions_mm` are the centres of the windows on the detector, and each
+    /// window is the same rectangle there, so a study of an eyebox along a line or
+    /// over a grid is one call and one shared ray set.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for an empty position
+    /// list, a non-finite centre, or an extent or bin count the engine refuses.
+    #[staticmethod]
+    #[pyo3(signature = (detector, positions_mm, half_width_mm, half_height_mm, bins_x, bins_y))]
+    fn at_positions(
+        detector: usize,
+        positions_mm: Vec<(f64, f64)>,
+        half_width_mm: f64,
+        half_height_mm: f64,
+        bins_x: usize,
+        bins_y: usize,
+    ) -> PyResult<Vec<Self>> {
+        let windows = SeqEyebox::at_positions(
+            detector,
+            &positions_mm,
+            half_width_mm,
+            half_height_mm,
+            bins_x,
+            bins_y,
+        )
+        .map_err(error::parameter)?;
+        Ok(windows.into_iter().map(|inner| Self { inner }).collect())
     }
 
     /// An accumulator for a detector and a rectangular eyebox.
@@ -2725,14 +4474,31 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Fields>()?;
     m.add_class::<Pupil>()?;
     m.add_class::<Rays>()?;
+    m.add_class::<LaunchPupil>()?;
+    m.add_class::<LaunchField>()?;
+    m.add_class::<LaunchWavelength>()?;
+    m.add_class::<Stochastic>()?;
+    m.add_class::<RayBatch>()?;
+    m.add_class::<Cutoff>()?;
+    m.add_class::<Draw>()?;
+    m.add_class::<Guide>()?;
+    m.add_class::<Metric>()?;
+    m.add_class::<Stopping>()?;
+    m.add_class::<SamplingMetric>()?;
+    m.add_class::<Flatness>()?;
+    m.add_class::<Bars>()?;
     m.add_class::<Config>()?;
     m.add_class::<Batch>()?;
-    m.add_class::<RayBatch>()?;
     m.add_class::<Tracer>()?;
+    m.add_class::<Target>()?;
     m.add_class::<Targeted>()?;
+    m.add_class::<Sampled>()?;
+    m.add_class::<Position>()?;
     m.add_class::<Eye>()?;
     m.add_class::<Step>()?;
     m.add_class::<Record>()?;
     m.add_class::<Polarized>()?;
+    // The batch of batches a uniformity error bar needs before it is calibrated.
+    m.add("MIN_UNIFORMITY_BATCHES", taffeta::waveguide::MIN_UNIFORMITY_BATCHES)?;
     Ok(())
 }

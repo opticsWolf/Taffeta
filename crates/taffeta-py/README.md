@@ -93,7 +93,7 @@ print(imported.report)      # one line per approximation the import made
 
 ## Examples
 
-Four runnable scripts, no arguments, printing the numbers and plotting only if
+Six runnable scripts, no arguments, printing the numbers and plotting only if
 matplotlib is installed (`pip install matplotlib`; without it they say they are
 skipping the plot and carry on):
 
@@ -103,12 +103,14 @@ skipping the plot and carry on):
 | `examples/waveguide_eyebox.py` | a 1-D pupil expander: its energy ledger, the eyebox map and uniformity, and the two polarization states' Stokes maps |
 | `examples/coating_reflectance.py` | a quarter-wave MgF₂ anti-reflection film and a six-pair TiO₂/SiO₂ Bragg mirror, solved over angle and wavelength |
 | `examples/facet_waveguide.py` | a reflective facet array: 40 tilted partial mirrors, one graded SiO₂ film each, its ledger, the out-coupled uniformity, the eyebox-aware draw against the exact trace, and the Stokes sums |
+| `examples/sampled_eyebox.py` | a continuous Sobol source, one shared ray set binned into three eye windows, and every uniformity metric with its jackknife error bar |
+| `examples/sampled_mtf.py` | the Cooke triplet's sampled MTF on and off axis with a bar per frequency, its agreement with the binned curve, and a ±0.004 target run |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
 ```
 
-`tests/test_examples.py` runs all four as subprocesses, with the plotting
+`tests/test_examples.py` runs all six as subprocesses, with the plotting
 backend pinned, so they cannot rot.
 
 ## API reference
@@ -178,6 +180,27 @@ Two representation choices are worth stating:
   that *reach a detector*.
 - **Everything else is a NumPy array.** PSF grids, pupil samples (complex128),
   MTF curves, Stokes maps, energies: no per-element objects.
+
+The unreleased layer on top is Phase K's, and it keeps the same shape: a value
+object per setting, an array per curve.
+
+| Item | Names |
+|---|---|
+| The cutoff policy | `CutoffPolicy` (`truncate`, `roulette`), `TraceConfig.with_cutoff_policy`, `TraceConfig.cutoff_policy` |
+| A continuous source | `StochasticSource` and its `PupilDomain`, `FieldDomain`, `WavelengthDomain`, `Sequence` (`pseudo`, `sobol`), `Spectrum`, `StochasticSource.sample_batch`, `RayBatch.wavelengths_nm` and `.energy` |
+| The sampled target loop | `TargetError` (`sampled`, `with_batch_rays`, `with_min_batches`, `with_max_rays`, `with_max_time`, `with_stop_metric`, `with_stop_rule`, `validate`), `StopMetric`, `StopRule`, `UniformityMetric`, `Tracer.trace_to_target_sampled` and `trace_to_target_sampled_polarized` |
+| Uniformity with error bars | `SampledTrace`, `Uniformity` (`min`, `max`, `min_over_max`, `nine_point`, `cv`, `occupied`, `bins`), `UniformityEstimate` (`min_over_max_se`, `nine_point_se`, `cv_se`, `metric_value`, `absolute_se`, `relative_se`), `MIN_UNIFORMITY_BATCHES` |
+| Many eye positions | `Eyebox.at_positions`, `Tracer.trace_sampled_positions` and `trace_sampled_positions_polarized`, `SampledPosition` |
+| A sampled MTF | `Mtf.geometric_sampled`, `geometric_sampled_with`, `geometric_sampled_to_error`, `SampledMtf`, `MtfErrorTarget`, `MtfWavelengths`, `MtfFieldPatch`, `MtfSampleDomain`, `SampledMtfResult`, `PupilPattern.sobol` |
+| The J3 draw options | `RouletteSampling` (`plain`, `eyebox_aware`, `guided`), `RouletteGuide` (`set_score`, `set_order_score`), `Tracer.with_guide` |
+| The detector's tilt | `Detector(tilt_x_deg, tilt_y_deg, tilt_z_deg)`, `Detector.tilt_deg` |
+
+A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
+not a bound: the number is the mean over independent scrambles and the bar is
+their jackknife or standard error, so it says the draw has settled, not that it
+is right. `MIN_UNIFORMITY_BATCHES` (8) is the floor at which a jackknife
+uniformity bar is calibrated, and the sampled loop enforces it whenever a
+uniformity metric is what it stops on.
 
 `LayerStack.reflectance_at` takes the film registry and the two medium indices
 because a bare stack carries neither — the Rust `LayerStack::reflectance_at`
@@ -269,7 +292,7 @@ Parseval identity) against `tests/psf_mtf.rs`; `test_coatings.py` grew the
 behaviour, the TIR retardance, the coated-face polarized trace, the eyebox
 Stokes maps and the path records. `test_overhead.py` gained the diffraction-MTF
 measurement, against the same crate's ignored cost test. `test_examples.py` runs
-the four examples.
+the six examples.
 
 Plan Phase H added `test_facets.py`, which reproduces the facet-array fixture of
 `crates/taffeta-waveguide/tests/facet_array.rs`: the design's arithmetic, the
@@ -278,7 +301,20 @@ two draws' means held to four standard errors of the converged map, scalar and
 Stokes, and the trace-to-target loop — a 5 % request reports met with an
 estimated RMS under it, and the settings and accumulators it must refuse.
 
-77 tests today. They read the repository's fixtures, so they are run from a
+Plan Phase K added two more. `test_sampled_eyebox.py` reproduces
+`crates/taffeta-waveguide/tests/sampled_source.rs`: the five-dimensional source
+inside its disc, cone and band, a 512-ray run held to four standard errors of a
+4 096-ray reference bin by bin, the ledger closing to `1e-10` in both trace
+modes, a uniformity target that raises the batch floor to
+`MIN_UNIFORMITY_BATCHES` and then meets 5 %, the multi-position helper against
+three separate runs bit for bit, and the settings J4 folds in — the cutoff
+policy, the guided draw, and the detector's tilt. `test_sampled_mtf.py`
+reproduces `crates/taffeta-seq/tests/support/sampled_mtf.rs`: unit modulation
+and zero error at zero frequency, the sampled curve against the binned one of
+the same Sobol spot within `2π f δ + 3 SE`, a seed that fixes a band-and-patch
+draw, and a target that extends to its cap or meets its ask.
+
+94 tests today. They read the repository's fixtures, so they are run from a
 checkout even when the wheel under test was installed elsewhere.
 
 ## CI

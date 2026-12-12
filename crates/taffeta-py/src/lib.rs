@@ -32,6 +32,7 @@ pub mod error;
 pub mod facets;
 pub mod import;
 pub mod materials;
+pub mod sampling;
 pub mod sequential;
 pub mod studies;
 pub mod waveguide;
@@ -58,6 +59,7 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("MaterialsError", py.get_type::<error::MaterialsError>())?;
 
     materials::register(m)?;
+    sampling::register(m)?;
     sequential::register(m)?;
     analysis::register(m)?;
     import::register(m)?;

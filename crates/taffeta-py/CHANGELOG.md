@@ -105,6 +105,106 @@ the package's stubs. The facet tests reproduce the Rust fixture's numbers:
 on 8 of 8 bins; the 2-D array delivers 0.2128 of its input at 23 031
 interactions per ray at `1e-6`, as the report states.
 
+### Phase K (K5, with J4 folded in): sampled sources and a sampled MTF
+
+Plan Phase K, item K5, carrying J4 by the owner's decision. The sampled estimators
+of K1, K3 and K4 and the J3 draw options become Python names; nothing is
+re-derived, so every number here is the engine's own.
+
+#### Added
+
+- **The cutoff policy** (K1). `CutoffPolicy.truncate()` and
+  `CutoffPolicy.roulette()` on `TraceConfig.with_cutoff_policy`, with a
+  `cutoff_policy` reader. `roulette` is the engine's default for a draw and
+  removes the truncation's bias floor: a branch below the cutoff survives with
+  probability `E / cutoff` and carries the cutoff, so a coarse cutoff keeps
+  sampling what truncation would drop, and the per-ray ledger still closes. A
+  deterministic trace truncates whatever the setting says.
+- **The continuous source** (K3). `StochasticSource(origin, forward,
+  wavelength_nm)` with `with_pupil` (`PupilDomain.disk`, `.rectangle`),
+  `with_field` (`FieldDomain.cone`, `.rectangle`), `with_wavelength`
+  (`WavelengthDomain.fixed`, `.band`, `.spectrum`), `with_pupil_axes`,
+  `with_backoff`, `with_sequence`, `with_total_flux` and `sample_batch`, over
+  `Sequence.pseudo()` and `Sequence.sobol()`. Each ray takes one five-dimensional
+  point, so a power-of-two Sobol batch is stratified in all five dimensions at
+  once. `Spectrum` is the tabulated density both a source and a sampled MTF can
+  carry, sampled through the exact piecewise-linear inverse CDF. `RayBatch` grew
+  `wavelengths_nm()` and `energy()` so a sampled batch says what it drew.
+- **The sampled target loop and its error bars** (K3).
+  `Tracer.trace_to_target_sampled` and `trace_to_target_sampled_polarized`
+  against a `TargetError` (`sampled(rms)`, `with_batch_rays`, `with_min_batches`,
+  `with_max_rays`, `with_max_time`, `with_stop_metric`, `with_stop_rule`,
+  `validate`), returning a `SampledTrace`: `map`, `error` and `relative` as
+  `(bins_y, bins_x)` arrays, plus `rms`, `bins`, `uniformity`,
+  `per_batch_uniformity`, `rays`, `pilot_rays`, `batches`, `outcome`, `met` and
+  `seconds`. `Uniformity` is the pooled map's `min`/`max`, `min_over_max`,
+  `nine_point` and `cv` over its `occupied` of `bins`; `UniformityEstimate` adds
+  the leave-one-batch-out jackknife standard errors and
+  `metric_value`/`absolute_se`/`relative_se`; `MIN_UNIFORMITY_BATCHES` (8) is the
+  batch floor a uniformity error bar is calibrated at, enforced both by
+  `TargetError.with_stop_metric` and by the loop. `StopMetric.map_rms`,
+  `.uniformity_relative(metric)` and `.uniformity_absolute(metric)` select what
+  the loop measures, with `UniformityMetric.min_over_max`, `.nine_point` and
+  `.cv` for the uniformity forms.
+- **Many eye positions** (K3). `Eyebox.at_positions(detector, positions_mm, ...)`
+  and `Tracer.trace_sampled_positions` /
+  `trace_sampled_positions_polarized`: one shared ray set per batch, binned into
+  every window, one `SampledPosition` (`map`, `error`, `relative`, `rms`, `bins`,
+  `uniformity`, `efficiency`, `batches`) per position. It agrees bit for bit with
+  tracing each position on its own under the same seed.
+- **The sampled geometric MTF** (K4). `Mtf.geometric_sampled`,
+  `geometric_sampled_with` and `geometric_sampled_to_error`, over
+  `SampledMtf(points, scrambles, sequence)`, an `MtfErrorTarget` in modulation
+  units, and the optional dimensions of `MtfSampleDomain` (`MtfWavelengths.mono`,
+  `.band`, `.spectrum`, `MtfFieldPatch`, `seed`). The result,
+  `SampledMtfResult`, carries `mtf`, `frequencies_cpmm`, `tangential` and
+  `sagittal`, one `tangential_standard_error` and `sagittal_standard_error` per
+  value, `points`, `scrambles`, `image_hits` and `target_met`.
+  `PupilPattern.sobol(points, seed)` is the same sampling for a spot diagram, so
+  the two analyses can share a pupil draw.
+- **J3's draw options** (J4). `RouletteSampling.plain`, `.eyebox_aware` and
+  `.guided` on `TraceConfig.with_roulette_sampling`, with a `roulette_sampling`
+  reader; `RouletteGuide(surfaces)` with `set_score` and `set_order_score`, which
+  `Tracer.with_guide` freezes onto a tracer; and `StopRule.estimate` /
+  `.conservative` through `TargetError.with_stop_rule`. A guided target-error run
+  without a supplied table trains one in a pilot pass and reports it in
+  `pilot_rays`, on `TargetedTrace` as well as `SampledTrace`.
+- **The detector's tilt** (J4). `Detector` takes `tilt_x_deg`, `tilt_y_deg` and
+  `tilt_z_deg` about its own centre in the engine's `Frame.from_tilts_deg`
+  convention, with a `tilt_deg` reader. A plain translation is still the old
+  surface bit for bit.
+- **`examples/sampled_eyebox.py`** and **`examples/sampled_mtf.py`**: a
+  three-position eyebox study with jackknife error bars on every uniformity
+  metric, plus a uniformity-target loop; and the Cooke triplet's sampled MTF on
+  and off axis with a bar per frequency, its agreement with the binned curve
+  priced in binning shift plus three standard errors, a ±0.004 target run, and a
+  polychromatic, field-averaged curve.
+
+#### Tests
+
+94 pytest against the installed wheel, `mypy --strict` clean on `tests/` and on
+the package's stubs, `cargo clippy` and `cargo doc` clean. `tests/test_sampled_eyebox.py`
+(10 tests) and `tests/test_sampled_mtf.py` (5) reproduce the Rust suite's gates:
+
+- the five-dimensional source samples inside its disc, cone and band, the batch
+  sums to the source's flux, a rectangle with a tabulated spectrum and a 1 mm
+  back-off lands on the coupling plane, and the same seed is the same batch;
+- a 512-ray sampled run's map is within four estimated standard errors of a
+  4 096-ray reference bin by bin, and every ray's ledger closes to `1e-10` in both
+  trace modes;
+- a 5 % relative CV target raises the floor to 8 batches and is met;
+- the multi-position helper equals three separate runs exactly, scalar and
+  polarized, with the efficiency as the map's own total over the source's flux;
+- at a 0.2 cutoff the roulette policy delivers 0.65 where truncation delivers
+  0.25, and both ledgers close — which is K1's whole point;
+- a detector turned 90° about its normal catches nothing, one leaned 45° about
+  `y` catches the guided light inside the slab, and both ledgers close;
+- the sampled MTF is 1.0000 with zero error at zero frequency, agrees with
+  `Mtf.geometric` of the same Sobol spot within `2π f δ + 3 SE` at all eight
+  value pairs, reproduces the same draw from the same seed, and reports `met` or
+  `target_met: false` at the cap.
+
+
 ## 0.2.0 — 2026-12-11
 
 Plan Phase F, item F4: the six surfaces a 0.1.0 wheel could not reach, each
