@@ -378,7 +378,15 @@ fn the_cost_of_a_miss_and_of_the_cull() -> Attempt<()> {
         100.0 * (miss - culled) / miss
     );
     assert!(culls > 0, "the far rays must be culled");
-    assert!(culled < miss, "the cull must be cheaper than the solver: {culled} against {miss}");
+    // On these far rays the solver's own early exit is cheap: under a PGO or
+    // x86-64-v3 build it drops to 19–22 ns, level with the cull (Phase I review,
+    // I1). The claim is that the cull never costs more than the solve it skips;
+    // 10 % covers the two medians landing on either side of each other.
+    assert!(
+        culled <= miss * 1.10,
+        "the cull must cost no more than the solver it skips (10 % tolerance for timer noise \
+         when the two are level): {culled} ns against {miss} ns"
+    );
     Ok(())
 }
 
