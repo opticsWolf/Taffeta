@@ -93,7 +93,7 @@ print(imported.report)      # one line per approximation the import made
 
 ## Examples
 
-Six runnable scripts, no arguments, printing the numbers and plotting only if
+Seven runnable scripts, no arguments, printing the numbers and plotting only if
 matplotlib is installed (`pip install matplotlib`; without it they say they are
 skipping the plot and carry on):
 
@@ -105,12 +105,13 @@ skipping the plot and carry on):
 | `examples/facet_waveguide.py` | a reflective facet array: 40 tilted partial mirrors, one graded SiO₂ film each, its ledger, the out-coupled uniformity, the eyebox-aware draw against the exact trace, and the Stokes sums |
 | `examples/sampled_eyebox.py` | a continuous Sobol source, one shared ray set binned into three eye windows, and every uniformity metric with its jackknife error bar |
 | `examples/sampled_mtf.py` | the Cooke triplet's sampled MTF on and off axis with a bar per frequency, its agreement with the binned curve, and a ±0.004 target run |
+| `examples/prism_deviation.py` | the three classical prisms against their closed forms: the equilateral's minimum deviation, the right-angle prism's 90° turn by TIR, the Dove's parallel and inverted exit, and the ends' ledger |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
 ```
 
-`tests/test_examples.py` runs all six as subprocesses, with the plotting
+`tests/test_examples.py` runs all seven as subprocesses, with the plotting
 backend pinned, so they cannot rot.
 
 ## API reference
@@ -135,10 +136,10 @@ from the stub, which is the one drift nobody would notice.
 |---|---|
 | `Cargo.toml` | the `cdylib` crate: `taffeta`, `pyo3` (abi3-py310), `numpy` |
 | `pyproject.toml` | the maturin build: `python-source`, `module-name`, licence files |
-| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `coatings`, `studies` |
+| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies` |
 | `python/taffeta/` | the package: `__init__.py`, `_taffeta.pyi` and `py.typed` |
 | `tests/` | pytest, run against a built wheel |
-| `examples/` | the four scripts above |
+| `examples/` | the seven scripts above |
 | `docs/render_api_reference.py` | the API reference generator |
 | `CHANGELOG.md` | what 0.1.0 and 0.2.0 carry |
 
@@ -182,8 +183,8 @@ Two representation choices are worth stating:
 - **Everything else is a NumPy array.** PSF grids, pupil samples (complex128),
   MTF curves, Stokes maps, energies: no per-element objects.
 
-The unreleased layer on top is Phase K's, and it keeps the same shape: a value
-object per setting, an array per curve.
+The unreleased layer on top is Phase K's and the prism builder's, and it keeps
+the same shape: a value object per setting, an array per curve.
 
 | Item | Names |
 |---|---|
@@ -195,6 +196,7 @@ object per setting, an array per curve.
 | A sampled MTF | `Mtf.geometric_sampled`, `geometric_sampled_with`, `geometric_sampled_to_error`, `SampledMtf`, `MtfErrorTarget`, `MtfWavelengths`, `MtfFieldPatch`, `MtfSampleDomain`, `SampledMtfResult`, `PupilPattern.sobol` |
 | The J3 draw options | `RouletteSampling` (`plain`, `eyebox_aware`, `guided`), `RouletteGuide` (`set_score`, `set_order_score`), `Tracer.with_guide` |
 | The detector's tilt | `Detector(tilt_x_deg, tilt_y_deg, tilt_z_deg)`, `Detector.tilt_deg` |
+| The classical prisms | `PrismSection` (`equilateral`, `right_angle`, `dove`, `vertices`, `faces`, `area_mm2`, `perimeter_mm`), `PrismBuilder` (`length_mm`, `face`, `ends`, `named`, `build`), `Prism` (`faces`, `face`, `ends`, `section`, `half_length_mm`, `add_detector`), and `PathStep.direction` |
 
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is
@@ -315,7 +317,19 @@ and zero error at zero frequency, the sampled curve against the binned one of
 the same Sobol spot within `2π f δ + 3 SE`, a seed that fixes a band-and-patch
 draw, and a target that extends to its cap or meets its ask.
 
-94 tests today. They read the repository's fixtures, so they are run from a
+The prism builder added `test_prism.py`, which reproduces
+`crates/taffeta-waveguide/tests/prism.rs` through the binding, against closed
+forms rather than against the builder: the equilateral prism's minimum deviation
+`2·asin(n·sin(A/2)) − A` to 1e-9 with the internal ray at `A/2` from the base
+normal and the exit at the face's midpoint, the right-angle prism's 90° turn past
+the 41.81° critical angle with the hypotenuse's reflection the
+total-internal-reflection branch, the Dove's parallel exit and inverted image at
+two heights, the ends' edge bucket when absorbing and their transmission when
+polished, a ledger that closes per ray, the sections' rejection rules as
+`ValueError`, and a prism traced through a source grid and an eyebox exactly as a
+plate is.
+
+105 tests today. They read the repository's fixtures, so they are run from a
 checkout even when the wheel under test was installed elsewhere.
 
 ## CI

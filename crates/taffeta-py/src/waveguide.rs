@@ -2748,6 +2748,8 @@ pub struct Step {
     energy: f64,
     /// The global hit point in mm.
     point: [f64; 3],
+    /// The unit direction the branch left the surface in, world coordinates.
+    direction: [f64; 3],
     /// The field the branch carried after this step, `(x, y, z)` complex, or
     /// `None` in a scalar trace.
     field: Option<[Complex<f64>; 3]>,
@@ -2811,6 +2813,16 @@ impl Step {
         (self.point[0], self.point[1], self.point[2])
     }
 
+    /// The unit direction the branch left the surface in, `(x, y, z)`.
+    ///
+    /// The segment between two steps runs from the previous step's point along
+    /// this direction, so a path's geometry and its directions are both on the
+    /// record.
+    #[getter]
+    fn direction(&self) -> (f64, f64, f64) {
+        (self.direction[0], self.direction[1], self.direction[2])
+    }
+
     /// The field the branch carried after this step, `(x, y, z)` complex, or
     /// `None` in a scalar trace.
     #[getter]
@@ -2867,6 +2879,7 @@ impl Record {
             side,
             energy: step.energy,
             point: [step.point.x, step.point.y, step.point.z],
+            direction: [step.direction.x, step.direction.y, step.direction.z],
             field: step.field.map(|field| [field[0], field[1], field[2]]),
         }
     }
@@ -3682,7 +3695,7 @@ impl Tracer {
         }
     }
 
-    /// Traces a batch of rays through `plate` or `cascade`.
+    /// Traces a batch of rays through `plate`, `cascade`, `facet array` or `prism`.
     ///
     /// `origins` and `directions` are `(n, 3)` float64 arrays; the GIL is released
     /// for the whole batch, so rayon's threads run while Python waits.
@@ -3711,7 +3724,8 @@ impl Tracer {
         Ok(Batch { results, sources: None })
     }
 
-    /// Traces a batch that is already built, through `plate` or `cascade`.
+    /// Traces a batch that is already built, through `plate`, `cascade`, `facet array`
+    /// or `prism`.
     ///
     /// This is the engine's own call: no conversion, no normalisation. Its cost is
     /// `Tracer::trace` in Rust to the instruction, which makes it the honest
@@ -4269,8 +4283,11 @@ fn with_scene<T>(plate: &Bound<'_, PyAny>, body: impl FnOnce(&Scene) -> T) -> Py
     if let Ok(array) = plate.extract::<PyRef<'_, crate::facets::FacetArray>>() {
         return Ok(body(array.scene()));
     }
+    if let Ok(prism) = plate.extract::<PyRef<'_, crate::prism::Prism>>() {
+        return Ok(body(prism.scene()));
+    }
     Err(error::argument(
-        "expected a Plate, a Cascade or a FacetArray from a waveguide builder",
+        "expected a Plate, a Cascade, a FacetArray or a Prism from a waveguide builder",
     ))
 }
 

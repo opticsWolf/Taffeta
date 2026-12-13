@@ -209,6 +209,50 @@ the package's stubs, `cargo clippy` and `cargo doc` clean. `tests/test_sampled_e
   value pairs, reproduces the same draw from the same seed, and reports `met` or
   `target_met: false` at the cap.
 
+### The prism builder: classical prisms from Python
+
+`taffeta-waveguide`'s `PrismBuilder` — a 2-D section extruded into a closed solid
+of plane facets — now crosses the boundary. The faces are `Refractive`, so total
+internal reflection is the true one and a prism is a scene the tracer already
+walks; nothing is re-derived, so the angles below are the engine's.
+
+#### Added
+
+- **The sections.** `PrismSection(vertices)`, and the three classical ones by
+  name: `equilateral(side_mm)`, `right_angle(leg_mm)`, `dove(bottom_mm,
+  height_mm)`. `vertices`, `faces`, `area_mm2` and `perimeter_mm` read the 2-D
+  geometry back; the rules are the engine's, so a clockwise, self-crossing or
+  degenerate outline is a `ValueError` carrying its message.
+- **The builder.** `PrismBuilder(prism_material, ambient, section)` with
+  `length_mm`, `face(index, WallBehaviour)`, `ends(WallBehaviour)`, `named` and
+  `build`, the plate builders' shape. It takes the same `Material` and
+  `WallBehaviour` wrappers, and the faces default to polished (refraction with
+  its Fresnel ghost) with the ends absorbing, booked at an edge.
+- **The solid.** `Prism`: `faces`, `face(i)`, `ends`, `section`,
+  `half_length_mm`, `add_detector` and `__len__`. Its scene is a plate's — a
+  `Prism` is a scene owner like `Plate`, `Cascade` and `FacetArray`, so `Tracer`
+  and `Eyebox` take it by the same argument and `trace_source` launches into it.
+- **`PathStep.direction`**: a recorded step now carries the unit direction the
+  branch left in beside its point, which is what makes an exit angle a
+  measurement from the trace rather than from where a detector stood.
+- **`examples/prism_deviation.py`**: the three prisms against their closed forms
+  — minimum deviation, the 90° turn at the 45° hypotenuse, the Dove's parallel
+  and inverted exit — plus the ends' ledger, with a plot when matplotlib is
+  present.
+
+#### Tests
+
+`tests/test_prism.py`, 10 tests, reproducing
+`crates/taffeta-waveguide/tests/prism.rs` through the binding: the equilateral
+prism's minimum deviation `2·asin(n·sin(A/2)) − A` to 1e-9 with the internal ray
+at `A/2` from the base normal and the exit at the face's midpoint, the
+right-angle prism's 90° turn past the 41.81° critical angle with the reflection
+the hypotenuse's own, the Dove's parallel exit and inverted image at two heights,
+the ends' edge bucket when absorbing and their transmission when polished, a
+ledger that closes per ray to 1e-12, the presets' rejection rules, and a prism
+traced through a source grid and an eyebox like a plate. 105 pytest against the
+installed wheel; `mypy --strict` clean on `tests/` and on the stubs.
+
 
 ## 0.2.0 — 2026-12-11
 

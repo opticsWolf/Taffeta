@@ -32,6 +32,7 @@ pub mod error;
 pub mod facets;
 pub mod import;
 pub mod materials;
+pub mod prism;
 pub mod sampling;
 pub mod sequential;
 pub mod studies;
@@ -65,6 +66,7 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     import::register(m)?;
     waveguide::register(m)?;
     facets::register(m)?;
+    prism::register(m)?;
     coatings::register(m)?;
     studies::register(m)?;
 

@@ -1321,6 +1321,119 @@ class CascadeBuilder:
     def named(self, name: str) -> CascadeBuilder: ...
     def build(self) -> Cascade: ...
 
+class PrismSection:
+    """A closed prism section in the x–y plane, mm.
+
+    The vertices are counter-clockwise and not repeated at the end: the polygon
+    closes implicitly. The winding is not a style choice — a face's outward
+    normal is ``(dy, -dx)`` of its edge, which points out of the solid only for a
+    counter-clockwise section — so a clockwise one is a ``ValueError`` rather
+    than a prism with its media inverted. The three classical sections are built
+    by name; anything else with straight faces is the polygon itself.
+    """
+
+    def __init__(self, vertices: abc.Sequence[tuple[float, float]]) -> None:
+        """A section through ``vertices``, counter-clockwise and closed implicitly."""
+
+    @staticmethod
+    def equilateral(side_mm: float) -> PrismSection:
+        """The equilateral section: a base of ``side_mm`` under a 60° apex.
+
+        Face 0 is the base, face 1 the edge that rises to the right, face 2 the
+        edge that rises to the left.
+        """
+
+    @staticmethod
+    def right_angle(leg_mm: float) -> PrismSection:
+        """The 45–45–90 section: the right angle at the origin, hypotenuse between.
+
+        Face 0 is the ``x`` leg, face 1 the hypotenuse, face 2 the ``y`` leg: a
+        beam entering along ``+y`` leaves along ``-x``, the turn the 45°
+        hypotenuse makes by total internal reflection.
+        """
+
+    @staticmethod
+    def dove(bottom_mm: float, height_mm: float) -> PrismSection:
+        """The Dove section: a trapezoid with both ends cut at 45°.
+
+        The long face runs along ``y = 0``, the short one ``height_mm`` above it,
+        so face 0 is the long (reflecting) face, faces 1 and 3 the two 45° ends
+        and face 2 the short face.
+        """
+
+    @property
+    def vertices(self) -> list[tuple[float, float]]:
+        """The vertices in order, ``(x_mm, y_mm)``."""
+
+    @property
+    def faces(self) -> int:
+        """The number of side faces, one per edge."""
+
+    @property
+    def area_mm2(self) -> float:
+        """The area of the section in mm²."""
+
+    @property
+    def perimeter_mm(self) -> float:
+        """The perimeter of the section in mm: the working faces' total width."""
+
+class Prism:
+    """A built prism: a closed solid of plane facets, with the ids of its faces.
+
+    Its scene is a plate's. Add a detector here, and launch and trace it through
+    :class:`Tracer` exactly as a :class:`Plate` from :class:`SlabBuilder` is
+    traced: the faces refract with Fresnel's reflection as a real branch, so
+    total internal reflection is the true one, critical angle and all.
+    """
+
+    @property
+    def faces(self) -> list[int]:
+        """Surface ids of the side faces, in section vertex order."""
+
+    def face(self, index: int) -> int:
+        """The surface id of one side face, ``IndexError`` if there is none."""
+
+    @property
+    def ends(self) -> tuple[int, int]:
+        """Surface ids of the two ends: the ``-z`` end first, the ``+z`` second."""
+
+    @property
+    def section(self) -> PrismSection:
+        """The section the prism was built from."""
+
+    @property
+    def half_length_mm(self) -> float:
+        """Half the extrusion length in mm."""
+
+    def add_detector(self, detector: Detector) -> int:
+        """Adds a detector to the scene and returns its surface id."""
+
+    def __len__(self) -> int:
+        """The number of surfaces in the scene: the faces, the ends, detectors."""
+
+class PrismBuilder:
+    """A section extruded along z into a closed solid of plane facets."""
+
+    def __init__(
+        self, prism_material: Material, ambient: Material, section: PrismSection
+    ) -> None:
+        """A prism of ``section`` in ``ambient``, extruded 20 mm along z."""
+
+    def length_mm(self, length_mm: float) -> PrismBuilder:
+        """The extrusion length along z, in mm."""
+
+    def face(self, index: int, behaviour: WallBehaviour) -> PrismBuilder:
+        """One side face's behaviour, indexed by section vertex; polished by default."""
+
+    def ends(self, behaviour: WallBehaviour) -> PrismBuilder:
+        """The behaviour of both ends; absorbing by default."""
+
+    def named(self, name: str) -> PrismBuilder:
+        """The name prefix of the built surfaces."""
+
+    def build(self) -> Prism:
+        """Builds the prism."""
+
 class FacetSpec:
     """One plane facet embedded in a slab: a tilted partial mirror."""
 
@@ -2128,6 +2241,10 @@ class PathStep:
         """The global hit point in mm."""
 
     @property
+    def direction(self) -> tuple[float, float, float]:
+        """The unit direction the branch left the surface in."""
+
+    @property
     def field(self) -> tuple[complex, complex, complex] | None:
         """The field the branch carried after this step, or ``None``."""
 
@@ -2264,27 +2381,30 @@ class Tracer:
     def __init__(self, config: TraceConfig) -> None: ...
     def trace(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
         energy: float = 1.0,
     ) -> WaveguideBatch:
-        """Traces a batch of ``(n, 3)`` rays through a plate or a cascade."""
+        """Traces a batch of ``(n, 3)`` rays through a scene owner.
+
+        A ``Plate``, a ``Cascade``, a ``FacetArray`` or a ``Prism``.
+        """
 
     def trace_rays(
-        self, plate: Plate | Cascade | FacetArray, batch: RayBatch
+        self, plate: Plate | Cascade | FacetArray | Prism, batch: RayBatch
     ) -> WaveguideBatch:
         """Traces a batch that is already built: the engine's own call."""
 
     def trace_source(
-        self, plate: Plate | Cascade | FacetArray, source: SourceGrid
+        self, plate: Plate | Cascade | FacetArray | Prism, source: SourceGrid
     ) -> WaveguideBatch:
         """Traces every ray a source grid launches, keeping its indices."""
 
     def trace_polarized(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2295,7 +2415,7 @@ class Tracer:
 
     def trace_polarized_source(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         source: SourceGrid,
         jones: tuple[float, float] = (1.0, 0.0),
     ) -> PolarizedWaveguideBatch:
@@ -2303,7 +2423,7 @@ class Tracer:
 
     def trace_polarized_unpolarized(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2312,7 +2432,7 @@ class Tracer:
 
     def trace_to_target(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2336,7 +2456,7 @@ class Tracer:
 
     def trace_to_target_polarized(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2361,7 +2481,7 @@ class Tracer:
 
     def trace_to_target_sampled(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         source: StochasticSource,
         eyebox: Eyebox,
         target: TargetError,
@@ -2370,7 +2490,7 @@ class Tracer:
 
     def trace_to_target_sampled_polarized(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         source: StochasticSource,
         eyebox: Eyebox,
         target: TargetError,
@@ -2380,7 +2500,7 @@ class Tracer:
 
     def trace_sampled_positions(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         source: StochasticSource,
         eyeboxes: abc.Sequence[Eyebox],
         batch_rays: int,
@@ -2390,7 +2510,7 @@ class Tracer:
 
     def trace_sampled_positions_polarized(
         self,
-        plate: Plate | Cascade | FacetArray,
+        plate: Plate | Cascade | FacetArray | Prism,
         source: StochasticSource,
         eyeboxes: abc.Sequence[Eyebox],
         batch_rays: int,
@@ -2590,22 +2710,22 @@ class Eyebox:
         """Also accumulates the Stokes parameters of the delivered light."""
 
     def accumulate(
-        self, plate: Plate | Cascade | FacetArray, batch: WaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism, batch: WaveguideBatch
     ) -> None:
         """Bins a batch traced from a source grid."""
 
     def accumulate_rays(
-        self, plate: Plate | Cascade | FacetArray, batch: WaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism, batch: WaveguideBatch
     ) -> None:
         """Bins a batch traced from explicit rays, as field 0 and wavelength 0."""
 
     def accumulate_polarized(
-        self, plate: Plate | Cascade | FacetArray, batch: PolarizedWaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism, batch: PolarizedWaveguideBatch
     ) -> None:
         """Bins a batch traced polarized, so each cell also collects a Stokes vector."""
 
     def accumulate_polarized_rays(
-        self, plate: Plate | Cascade | FacetArray, batch: PolarizedWaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism, batch: PolarizedWaveguideBatch
     ) -> None:
         """The same for a polarized batch traced from explicit rays."""
 

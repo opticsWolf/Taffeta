@@ -91,12 +91,16 @@ colour,XyzMap uniform delta u'v',0,1e-12,taffeta-color/tests/color_tests.rs::xyz
 format1,zmx fixtures importing,18 of 18,-,taffeta-io/tests/tpt_zmx.rs,26ce57d
 format1,example documents against JSON Schema,8 of 8,-,taffeta-io/tests/round_trip.rs,82d0140
 format1,negative mutations rejected,37 of 37,-,T7a P2b tests,c30a9b2
+waveguide,equilateral prism minimum deviation (n=1.5 A=60 side=40 mm),37.180756 deg,1e-9 rad,taffeta-waveguide/tests/prism.rs::an_equilateral_prism_deviates_at_the_minimum_deviation_angle,e152c32
+waveguide,right-angle prism TIR turn (legs 30 mm),pi/2 and exit at (0 15) mm along -x,1e-9,taffeta-waveguide/tests/prism.rs::a_right_angle_prism_turns_the_beam_ninety_degrees_by_tir,e152c32
+waveguide,dove prism parallel exit (60x10 mm y0=5/8 mm),y=8.964325/5.964325 mm and inverted,1e-9,taffeta-waveguide/tests/prism.rs::a_dove_prism_returns_a_beam_parallel_and_inverted,e152c32
+waveguide,prism ends absorbing and polished,edge 1.0 / escaped above 0.96,1e-12,taffeta-waveguide/tests/prism.rs::the_ends_absorb_by_default_and_refract_when_polished,e152c32
 build,all pinned results under x86-64-v3,894 tests pass,exact,whole suite,64f41cc
 build,all pinned results under PGO+v3,894 tests pass,exact,whole suite,64f41cc
 build,cull cost assertion,cull no dearer than solver +10%,10%,cull_tests::the_cost_of_a_miss_and_of_the_cull,02954a7
 python,wheel ABI,cp310-abi3,-,maturin build,86e7533
-python,pytest count by phase,38/61/65/77/94,all pass,taffeta-py/tests,a5a018e
-python,names in the API reference,127,-,docs/render_api_reference.py,a5a018e
+python,pytest count by phase,38/61/65/77/94/105,all pass,taffeta-py/tests,a5a018e
+python,names in the API reference,127 then 130,-,taffeta-py/docs/render_api_reference.py,a5a018e
 python,published to PyPI,nothing,-,CI workflow,e63f13f
 l3,interior cells vs unmerged M1 on 3 planar benches,agree,1e-9 relative,taffeta-waveguide/tests/irradiance_tubes.rs::planar_benches_agree_with_m1_to_1e_9_in_interior_and_conserve_energy,0c3a228
 l3,edge clearance of the 3 planar benches,0.25/0.06/0.15 mm,-,same,0c3a228
@@ -135,3 +139,4 @@ m3,window defaults (size/max splits/min survival/target),50/8/0.1/0.5,-,taffeta-
 m3,rays to 1% vs J3 40-facet/2-D facets/2-D plate,3.97x/>18.7x/5.91x,-,weight_window.rs::m3_bench_speed_and_splits,1e3dcee
 m3,uniformity rays vs J3 (beam adjoint) 40-facet/2-D facets/2-D plate,4.13x/119.6x/5.75x,-,same,1e3dcee
 m3,M3+M2 map variance per ray vs M2 alone,39.7x lower,-,weight_window.rs::m3_bench_stacking_with_m2,1e3dcee
+python,prism traced from Python,closed forms to 1e-9 and ledger 1e-12,1e-9,taffeta-py/tests/test_prism.py,opticsWolf/prism-py

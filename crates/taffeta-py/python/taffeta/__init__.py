@@ -83,6 +83,9 @@ from ._taffeta import (
     Plate,
     PolarizedBatch,
     PolarizedWaveguideBatch,
+    Prism,
+    PrismBuilder,
+    PrismSection,
     ProjectorPlacement,
     ProjectorSource,
     PupilDomain,
@@ -218,6 +221,10 @@ __all__ = [
     "SlabBuilder",
     "MirrorSpec",
     "CascadeBuilder",
+    # The classical prisms: a section extruded into a closed solid of plane facets.
+    "PrismSection",
+    "Prism",
+    "PrismBuilder",
     # The facet array: the reflective family.
     "FacetSpec",
     "FacetRow",

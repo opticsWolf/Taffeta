@@ -193,6 +193,18 @@ Gaps recorded on day one, both later closed:
 | 69 | M3 ADRRS weight windows: roulette and splitting from an adjoint importance, taken exactly from an M1 forward + backprop or learned from a J3 pilot | rays to 1 % against J3 3.97× (40-facet, beam adjoint), >18.7× (2-D facets, efficiency) and 120× (uniformity), 5.91× (2-D plate); M3+M2 39× lower variance per ray than M2 alone; worst 256-seed bias 2.90 SE (2-D plate); splits per path 1.00 mean and 1 maximum on all three scenes | accepted, opt-in through `Tracer::with_weight_window`; `TraceConfig` unchanged and still `Copy` | `1e3dcee` | [`2026-12-13_m3-adrrs-weight-windows-roulette-splitting-from-adjoint-impo_b92694.md`](results-data/worker-reports/2026-12-13_m3-adrrs-weight-windows-roulette-splitting-from-adjoint-impo_b92694.md), [`2026-12-13_m3-send-the-acceptance-tables-regression-a-b-traceconfig-cop_3bf3c6.md`](results-data/worker-reports/2026-12-13_m3-send-the-acceptance-tables-regression-a-b-traceconfig-cop_3bf3c6.md) |
 | 70 | Plan review notes for M1b, L3, M2 and M3, and the "which method when" rule | no measurement of its own; it is the only record of the M2 RNG-order divergence and of the 20-batch confidence-interval lesson | recorded | `4b12e94` | plan §"Review notes (2026-12-13, later)" |
 
+### 2026-12-14 — the prism builder, and the `Frame` bug it found
+
+Branch `opticsWolf/prism-py`, on two engine commits made on 2026-12-13 that are
+not on `main` (`d268281` in `taffeta-core`, `e152c32` in `taffeta-waveguide`),
+plus the Python bindings and this revision of the document.
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 71 | `Frame::is_unrotated` reading nalgebra's quaternion slots | a half turn about x (`(1, 0, 0, 0)`) was "unrotated" and the identity `(0, 0, 0, 1)` never was, so every point and direction of such a frame skipped the rotation; fixing it exposed a masked sign error in `to_local_point`'s fast path, without which 16 waveguide tests fail | accepted; only exact-matrix frames were exposed (§3.7, §7) | `d268281` | — |
+| 72 | Classical prisms as closed solids of plane facets | minimum deviation 37.180756° (closed form 37.180756°, 1.1e-16 rad apart), the 90° TIR turn at the 45° hypotenuse, the Dove's parallel inverted exit at y = 8.964325 / 5.964325 mm for y₀ = 5 / 8 mm; face apertures tile the solid, every corner on exactly two faces; ledgers close | accepted; 10 Rust tests | `e152c32` | — |
+| 73 | Python bindings for the prism builder | `PrismSection`, `PrismBuilder` and `Prism` bound; a prism is a scene owner beside `Plate`, `Cascade` and `FacetArray`; 10 new pytest, 105 in the wheel, `mypy --strict` clean; the same closed forms to 1e-9 from Python | accepted; nothing published | head of `opticsWolf/prism-py` | — |
+
 ## 3. Impact graph
 
 Which change moved which metric, by how much, and what it enabled or blocked.
@@ -315,6 +327,21 @@ Every row is measured; the deltas are the ones the sources quote.
   acceptance tables say so: 14.0 / 1.6 / 2.4 ms deterministic against 15.7 /
   54.9 / 13.0 ms for the best stochastic row (40 facets / 2-D facets / 2-D
   plate). The plan's "which method when" rule follows from that.
+
+### 3.7 Correctness: the `Frame` bug
+
+A wrong answer had been in `taffeta-core` since `86e7533` (2026-12-11), and the
+prism builder's −z end was the first thing in the tree to take it.
+
+| Change | Metric | Before → after | Fed into |
+|---|---|---|---|
+| `is_unrotated` read slot 0 of a `(i, j, k, w)` quaternion (`d268281`) | placement of a frame built from an exact 180° about x | the rotation was skipped for every point and direction of such a frame → it is applied | the prism's −z end; `FacetSpec::frame` (`plate.rs`) was the only exposed caller on `main` |
+| The same fix, with `to_local_point`'s sign | waveguide suite | 16 tests fail against the half-turn fix alone → all pass once the fast path subtracts the origin | the whole waveguide suite, and every translation-only frame |
+| The same fix | the translation-only fast path | never taken for the identity → taken | every translation-only frame |
+
+The scope is narrow and §7 records it: `Frame::looking_along(p, −z)` was not
+affected, because `from_axis_angle(x, π)` stores `(1, 0, 0, 6.1e-17)` and the
+w slot is not exactly zero. The bug needed a frame built from an *exact* matrix.
 
 ## 4. Solution paths
 
@@ -540,6 +567,23 @@ importance is good enough that the guided chain stays inside the window — so t
 measured gain is entirely roulette, and the deterministic tree still wins at a
 loose target (14.0 / 1.6 / 2.4 ms against 15.7 / 54.9 / 13.0 ms).
 
+### 4.13 The prism: a closed solid in the scene vs a row stack
+
+| Alternative | Status | Evidence |
+|---|---|---|
+| A sequential row stack of tilted plates | **rejected** for a prism, deferred as a dispersing wedge | a row refracts through each surface in order; a prism's 45° face reflects by total internal reflection and the beam then leaves through a *third* face, so the folded path has no row order that does not cross itself, and the multiple bounces the faces really produce are branches |
+| A prism-specific tracer | **rejected** | a plane facet with `Refractive` already gives Snell and the true critical angle; a second tracer would be a second definition of the same physics, and the ledger would have to be taught it |
+| A closed solid of plane facets in the waveguide `Scene` | **adopted** | closed forms to 1e-9 in Rust and in Python — minimum deviation `2·asin(n·sin(A/2)) − A`, the 90° TIR turn, the Dove's parallel inverted exit — the ledger closing to 1e-12, and the face apertures tiling the solid corner for corner (every corner on exactly two faces) |
+| `PrismSection` as pure 2-D geometry, no scene | **adopted** | the section needs no material and no scene, so a sequential builder can later take the same vertices and derive its coordinate breaks from them instead of defining each prism twice |
+
+A slab is the section that happens to be a rectangle, and `SlabBuilder` already
+built one out of plane facets, so the construction is the plate's with a polygon
+instead of a rectangle: nothing in the tracer had to learn about prisms, and the
+only new code is the section's geometry and the extrusion. What the row stack
+keeps is the one thing the solid cannot give it — a sequential element's
+coordinates and aberrations for a wedge traversed once — which is why the plan
+defers the dispersing-wedge presets rather than claiming the solid replaces them.
+
 ## 5. Reference material, by subsystem
 
 Three tables per subsystem: reference values the suite pins, benchmarks, and
@@ -713,6 +757,12 @@ Optiland's surface 4; 0.5876 µm primary; fields 0°, 14°, 20°.
 | Sampled source, unbiasedness (fast tests) | 0.36 SE Sobol / 0.88 SE Pseudo; ledger ≤ 1e-10; 1-vs-4-thread bit-identical | — | `…/sampled_source.rs` | `4343b3c` |
 | Multi-position evaluation against separate runs | bit-identical | exact | `…/sampled_source.rs` | `4343b3c` |
 | Uniformity error bars, calibration (32 seeds, 262 144-ray reference) | min/max 0.830–1.224, CV 0.746–1.043 at B ≥ 8 | declared/measured within 0.8–1.25 | K3 review report | `4343b3c` |
+| Equilateral prism at minimum deviation, n = 1.5, A = 60°, side 40 mm | 37.180756°; the internal ray at A/2 = 30° from the base normal; the exit at the face midpoint (10, 17.320508) mm; deviation from the incoming direction | 1e-9 rad | `…/prism.rs::an_equilateral_prism_deviates_at_the_minimum_deviation_angle`; `taffeta-py/tests/test_prism.py` of the same name | `e152c32` |
+| Right-angle prism, 30 mm legs, n = 1.5 | the 45° hypotenuse reflects by total internal reflection (critical angle 41.810315°), the turn is π/2, the exit is at (0, 15) mm along −x | 1e-9 | `…/prism.rs::a_right_angle_prism_turns_the_beam_ninety_degrees_by_tir`; pytest of the same name | `e152c32` |
+| Dove prism, 60 × 10 mm, n = 1.5 | parallel exit (1, 0, 0) at y = 8.964325 mm for y₀ = 5 mm and 5.964325 mm for y₀ = 8 mm — inverted; the dip inside is 16.874494° | 1e-9 | `…/prism.rs::a_dove_prism_returns_a_beam_parallel_and_inverted`; pytest of the same name | `e152c32` |
+| Prism ends | absorbing books the light at the edge (1.0); polished refracts it out (edge 0, escaped > 0.96) | 1e-12 | `…/prism.rs::the_ends_absorb_by_default_and_refract_when_polished`; pytest of the same name | `e152c32` |
+| Prism face apertures | every corner of the solid on exactly two faces; each end is the section polygon | 1e-9 | `…/prism.rs::the_face_apertures_tile_the_solid` | `e152c32` |
+| Prism sections' rejection rules | clockwise, repeated vertex, repeated close, self-crossing, fewer than three, non-finite, and a Dove whose ends meet | a `ValueError` carrying the message | `…/prism.rs::a_section_that_is_not_a_counter_clockwise_outline_is_rejected`; `test_prism.py` | `e152c32` |
 
 #### Benchmarks
 
@@ -959,10 +1009,11 @@ Source for every row: plan §"Phase I review (I1: build settings)", measured
 | Quantity | Value | Tolerance | Test | Commit |
 |---|---|---|---|---|
 | Wheel ABI | `cp310-abi3` (one wheel per platform, not per version) | — | `maturin` build in CI (artifacts only) | `86e7533` |
-| pytest count, by phase | 38 (D) → 61 (F4) → 65 (G3) → 77 (H3) → 94 (K5) | all pass | `crates/taffeta-py/tests/` | `86e7533`, `d0c490d`, `e63f13f`, `d1f754b`, `a5a018e` |
+| pytest count, by phase | 38 (D) → 61 (F4) → 65 (G3) → 77 (H3) → 94 (K5) → 105 (the prism builder) | all pass | `crates/taffeta-py/tests/` | `86e7533`, `d0c490d`, `e63f13f`, `d1f754b`, `a5a018e`, head of `opticsWolf/prism-py` |
 | `mypy --strict` on the tests and the stub | clean | — | CI and review | same |
-| Names in the generated API reference | 127 | — | `docs/render_api_reference.py` | `a5a018e` |
+| Names in the generated API reference | 127 → 130 (the prism builder) | — | `docs/render_api_reference.py` | `a5a018e`, head of `opticsWolf/prism-py` |
 | Python numerical results against the Rust fixtures | equal (the packet kernel is called, not re-implemented) | — | `tests/test_sampled_eyebox.py`, `test_sampled_mtf.py` | `a5a018e` |
+| A prism traced from Python | the Rust fixture's closed forms to 1e-9: 37.180756° deviation, the π/2 turn, the Dove's inversion; the ledger closes per ray to 1e-12 | 1e-9 | `tests/test_prism.py` (10 tests) | head of `opticsWolf/prism-py` |
 | Platforms with a wheel | Linux x86_64, Linux aarch64, macOS universal2, Windows | — | artifacts-only CI | `e63f13f` |
 | Publishing | nothing published; no token, no `id-token`, no environment in the workflow | — | workflow file | `e63f13f` |
 
@@ -1351,6 +1402,17 @@ Two sources that disagree are both shown, with an explanation where one exists.
     actual RMS. Both are reported as their sources state them; this document
     does not divide one by the other.
 
+17. **The `Frame` bug's scope.** The worker report behind `d268281` says
+    "anything facing −z (`looking_along(p, -z)`) was affected". It was not.
+    `is_unrotated` mis-read only frames built from an *exact* matrix:
+    `Frame::looking_along(p, −z)` builds its half turn with
+    `from_axis_angle(x, π)`, which stores `(1, 0, 0, 6.1e-17)`, so the w slot is
+    not exactly zero and the check answered correctly. Verified against nalgebra
+    0.33.3. On `main` the only exposed caller was `FacetSpec::frame`
+    (`crates/taffeta-waveguide/src/plate.rs`), and only with a facet normal
+    exactly −z and an in-plane axis exactly +x; the prism's −z end is an exact
+    half turn by construction and is what took the wrong answer.
+
 ### What could not be read
 
 - **`.references/`** (Opossum, optics-lab, the beam-tracing paper's code,
@@ -1389,9 +1451,11 @@ Two sources that disagree are both shown, with an explanation where one exists.
 - The J2/J2b report sections 20 and 21 exist only on `experiment/j2-rqmc`, so
   they were copied read-only into [`results-data/raw/j2-rqmc-report-sections-20-21.md`](results-data/raw/j2-rqmc-report-sections-20-21.md)
   rather than linked.
-- The Python wheel was not rebuilt here; the pytest counts and the Python/Rust
-  overhead ratios are quoted from the reports and the plan, and are not
-  re-measured in this document.
+- The Python wheel was not rebuilt for the first version of this document; its
+  pytest counts and the Python/Rust overhead ratios were quoted from the reports
+  and the plan. The 2026-12-14 revision rebuilt it from the head of
+  `opticsWolf/prism-py` and §5.8 carries that count, which was measured; the
+  overhead ratios are still quoted.
 
 ## 8. Raw data
 
@@ -1427,6 +1491,7 @@ files in this table as `results-data/raw/…`.
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | The prism builder at the head of `opticsWolf/prism-py`: §2 gains rows 71–73, §3.7 the `Frame` bug's impact, §4.13 the solid-versus-row-stack path, §5.3 the prisms' reference values, §5.8 the wheel's new counts (105 pytest, 130 names), and §7 item 17 corrects the affected-population claim. The wheel was built in this revision, so those counts are measured rather than quoted. |
 | 2026-12-13 | First version. Written at `af2044c` on branch `opticsWolf/results-doc`. Sources: 73 commits on `main` with bodies, the `experiment/j2-rqmc` log and report §20–21, six other branches and their worktrees, `docs/plan-2026-12.md`, `docs/format-1.md` headings, the test assertions, 84 worker reports, and two ignored benches plus four test files re-run on 2026-12-13. |
 | 2026-12-13 | Amendment for `af2044c`, `0c3a228`, `971810e`, `03b6244`, `1e3dcee` and `4b12e94`, written on branch `opticsWolf/results-amend`. Added timeline rows 67–70, seven impact rows, solution paths 4.10–4.12, reference material 5.11–5.13, six open-target rows and disagreements 11–16; refreshed the commit log to 79 commits, added six worker reports and 37 rows to the reference index. Sources: the commits with bodies, the plan's "Review notes (2026-12-13, later)", six new worker reports, and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 
@@ -1441,3 +1506,6 @@ Things a later revision should pick up:
 - Any re-measurement of the M1/M1b ratios on an idle machine, which would settle
   the §7 rows 1 and 2, and of M2's 1.47× against a tabulated baseline, which
   would settle row 16.
+- The roof and pentaprism prisms with per-face coated mirrors, and the sequential
+  dispersing-wedge presets, which the plan records as deferred after the prism
+  builder; neither is started.
