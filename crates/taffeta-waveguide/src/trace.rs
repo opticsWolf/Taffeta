@@ -331,11 +331,11 @@ impl TraceConfig {
         self
     }
 
-    fn look_ahead(&self) -> bool {
+    pub(crate) fn look_ahead(&self) -> bool {
         self.eyebox.is_some() && self.roulette_sampling != RouletteSampling::Plain
     }
 
-    fn roulette_cutoff(&self) -> bool {
+    pub(crate) fn roulette_cutoff(&self) -> bool {
         self.mode == TraceMode::RussianRoulette && self.cutoff_policy == CutoffPolicy::Roulette
     }
 }
@@ -917,7 +917,7 @@ fn recorded_prt(nodes: &[PrtNode], link: PrtLink, walk: &mut Vec<usize>) -> Matr
 /// [`Surface::interact`](taffeta_core::Surface::interact) is not used by the hot
 /// loop (it allocates a branch list per call), so its guard is asked here, with
 /// its own message.
-fn check_indices(n1: Index, n2: Index) -> Result<()> {
+pub(crate) fn check_indices(n1: Index, n2: Index) -> Result<()> {
     for (name, index) in [("n1", n1), ("n2", n2)] {
         if !(index.re.is_finite() && index.im.is_finite()) {
             return Err(taffeta_core::Error::InvalidParameter(format!(
@@ -965,18 +965,18 @@ struct Pending {
 ///   [`Ray::origin_resolution`]: eight ulps of the hit point's own magnitude,
 ///   which is a distance the scene can resolve there and no more.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Forward {
+pub(crate) struct Forward {
     /// Nearest parameter the search may answer with, mm.
-    t_min: f64,
+    pub(crate) t_min: f64,
     /// Surface to leave out of the search.
-    skip: Option<usize>,
+    pub(crate) skip: Option<usize>,
 }
 
 impl Forward {
     /// The rule for a ray whose next hit is being searched.
     ///
     /// `from` is the surface the ray has just left, or `None` at the launch.
-    fn of(scene: &Scene, config: &TraceConfig, from: Option<usize>, ray: &Ray) -> Self {
+    pub(crate) fn of(scene: &Scene, config: &TraceConfig, from: Option<usize>, ray: &Ray) -> Self {
         if config.t_min > 0.0 {
             // The override: one fixed floor, every surface considered, as before
             // Phase I. `tests/self_intersection.rs` uses it as the A/B switch,
@@ -1008,9 +1008,9 @@ impl Forward {
 #[derive(Debug)]
 pub struct Tracer<'a> {
     /// Scene being traced.
-    scene: &'a Scene,
+    pub(crate) scene: &'a Scene,
     /// Limits and mode.
-    config: &'a TraceConfig,
+    pub(crate) config: &'a TraceConfig,
     guide: Option<&'a RouletteGuide>,
 }
 
@@ -1982,7 +1982,7 @@ impl<'a> Tracer<'a> {
 /// sampling uncertainty `1 + 1 / sqrt(2 (B - 1))` — makes the stopped map
 /// honour the requested error reliably while keeping [`TargetedTrace::rms`] as
 /// the uninflated standard error estimate.
-fn stopping_rms(rms: f64, batches: usize, sequential: bool) -> f64 {
+pub(crate) fn stopping_rms(rms: f64, batches: usize, sequential: bool) -> f64 {
     if !rms.is_finite() || batches < 2 {
         return f64::INFINITY;
     }
@@ -1999,7 +1999,7 @@ fn stopping_rms(rms: f64, batches: usize, sequential: bool) -> f64 {
 ///
 /// # Errors
 /// [`Error::InvalidParameter`] if the bundle is empty.
-fn batch_of(rays: &[Ray], target: &TargetError) -> Result<Vec<Ray>> {
+pub(crate) fn batch_of(rays: &[Ray], target: &TargetError) -> Result<Vec<Ray>> {
     if rays.is_empty() {
         return Err(Error::InvalidParameter(
             "a trace to a target needs at least one ray".into(),
@@ -2018,7 +2018,7 @@ fn batch_of(rays: &[Ray], target: &TargetError) -> Result<Vec<Ray>> {
 /// does with that branch — so dropping the draw there costs no bias and removes
 /// the variance it would have contributed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Worth {
+pub(crate) enum Worth {
     /// Followed exactly: the next surface is the eyebox detector, or the surface
     /// after it is, so following costs one or two interactions and delivers for
     /// certain.
@@ -2048,7 +2048,7 @@ enum Worth {
 ///
 /// The query is only a look-ahead: `Draw` is what an unrecognised answer becomes,
 /// so the draw stays exactly the weight-proportional one it was.
-fn plan_roulette(
+pub(crate) fn plan_roulette(
     scene: &Scene,
     config: &TraceConfig,
     ray: &Ray,
@@ -2239,21 +2239,21 @@ type ResolvedState = (ComplexField, PrtLink, Option<(Vec3, Vec3)>);
 
 /// One outgoing branch of an interaction, with the field it would carry.
 #[derive(Debug, Clone)]
-struct ChildState {
+pub(crate) struct ChildState {
     /// The field after the branch's operator.
-    field: ComplexField,
+    pub(crate) field: ComplexField,
     /// The operator itself.
     matrix: Matrix3<Index>,
     /// The readout pair the child carries: the parent's, transported by this
     /// hit's change of basis.
-    beam: BeamFrame,
+    pub(crate) beam: BeamFrame,
     /// The outgoing direction.
-    direction: Vec3,
+    pub(crate) direction: Vec3,
 }
 
 impl ChildState {
     /// The power the field carries, `|E|²`.
-    fn power(&self) -> f64 {
+    pub(crate) fn power(&self) -> f64 {
         self.field.iter().map(|z| z.norm_sqr()).sum()
     }
 }
@@ -2264,25 +2264,25 @@ impl ChildState {
 /// pair, the carried readout frame and the surface frame; only the branch's own
 /// amplitudes and direction differ. Bundling the shared half keeps the inner
 /// loop to one call per branch.
-struct Handed<'a> {
+pub(crate) struct Handed<'a> {
     /// The interaction's context.
-    ctx: &'a Context<'a>,
+    pub(crate) ctx: &'a Context<'a>,
     /// What kind of interaction it is.
-    kind: InteractionKind,
+    pub(crate) kind: InteractionKind,
     /// The hit's own `(ŝ, p̂_in)`, in world coordinates.
-    pair_in: &'a (Vec3, Vec3),
+    pub(crate) pair_in: &'a (Vec3, Vec3),
     /// The readout pair carried along the beam so far, or `None` at the first
     /// hit, where the hit's own pair becomes the carried one.
-    beam: Option<BeamFrame>,
+    pub(crate) beam: Option<BeamFrame>,
     /// The surface's frame, for the outgoing directions.
-    frame: &'a Frame,
+    pub(crate) frame: &'a Frame,
     /// The field arriving at the hit.
-    incident: &'a ComplexField,
+    pub(crate) incident: &'a ComplexField,
 }
 
 impl Handed<'_> {
     /// What `branch` makes of the incident field.
-    fn of(&self, branch: &Branch) -> ChildState {
+    pub(crate) fn of(&self, branch: &Branch) -> ChildState {
         let direction = self.frame.to_global_direction(branch.direction);
         let amplitudes = branch_amplitudes(self.ctx, branch, self.kind);
         // A diffraction order that leaves the hit's plane of incidence is written
@@ -2330,7 +2330,7 @@ pub fn launch_basis(direction: &Vec3) -> (Vec3, Vec3) {
 /// Without a look-ahead every plan is [`Worth::Draw`] and this is the draw the
 /// polarized roulette always made: the same arithmetic, over the same children,
 /// in the same order, so the plain trace is bit for bit what it was.
-fn roulette_pick_child(children: &[ChildState], plans: &[Worth], u: f64, total: f64) -> Option<usize> {
+pub(crate) fn roulette_pick_child(children: &[ChildState], plans: &[Worth], u: f64, total: f64) -> Option<usize> {
     let target = u * total;
     let mut acc = 0.0;
     let mut last = None;
@@ -2414,6 +2414,10 @@ impl Tracer<'_> {
         }
     }
 
+    // Drift guard: `cv::Tracer::trace_one_cv_loop` mirrors this loop to carry
+    // a scalar control weight on the same path, and
+    // `tests/control_variates.rs::cv_loop_matches_polarized_loop_bit_for_bit`
+    // pins both loops to bit-for-bit equality. Update both loops together.
     #[allow(clippy::too_many_arguments)]
     fn trace_polarized_loop<const ROULETTE_CUTOFF: bool>(
         &self,
@@ -2894,7 +2898,7 @@ impl Tracer<'_> {
 /// Cold survival draw for a below-cutoff branch under [`CutoffPolicy::Roulette`].
 #[cold]
 #[inline(never)]
-fn cutoff_survives(rng: &mut Rng, energy: f64, energy_cutoff: f64) -> bool {
+pub(crate) fn cutoff_survives(rng: &mut Rng, energy: f64, energy_cutoff: f64) -> bool {
     energy > 0.0 && rng.next_f64() < energy / energy_cutoff
 }
 

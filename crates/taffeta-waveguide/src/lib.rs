@@ -72,6 +72,7 @@
 
 pub mod beam;
 pub mod bvh;
+pub mod cv;
 pub mod error;
 pub mod eyebox;
 pub mod grating;
@@ -88,6 +89,7 @@ pub use beam::{
     MergePolicy, PathSignature,
 };
 pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
+pub use cv::{ControlMap, CvCoefficient, CvDetectorHit, CvRayResult, CvTrace, CvVarianceRatio};
 pub use error::{Error, Result};
 pub use eyebox::{
     Eyebox, MIN_UNIFORMITY_BATCHES, MapError, MapSpread, REPORT_THRESHOLD, SubBin, Uniformity, UniformityEstimate,
