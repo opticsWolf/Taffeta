@@ -14,10 +14,12 @@ starts with a header comment naming the source repository, commit and path
 | [ndarray](https://crates.io/crates/ndarray) | MIT OR Apache-2.0 | ndarray developers | crates.io 0.15 | Dependency (navette's grid type, taffeta-materials) |
 | [serde_yaml_ng](https://crates.io/crates/serde_yaml_ng) | MIT | acatton and contributors | crates.io 0.10 | Dependency (taffeta-materials YAML loader) |
 
-Code taken from MIT-licensed sources must keep its copyright and
-permission notice. The full licence texts are in `.references/OpticsLab/LICENSE-MIT`,
-`.references/OpticsLab/LICENSE-APACHE`, `.references/tpt-optics/LICENSE-MIT`,
-`.references/tpt-optics/LICENSE-APACHE` and `.references/Optiland/LICENSE`.
+Taffeta itself is licensed under the Mozilla Public License 2.0 (`LICENSE`).
+The code adapted from OpticsLab and tpt-optics is used under the MIT option of
+their dual licence, and the Optiland translations under its MIT licence. That
+code keeps its copyright and permission notice: the full texts ship in
+`licenses/` (`OpticsLab-MIT.txt`, `tpt-optics-MIT.txt`, `Optiland-MIT.txt`),
+and each adapted file names its source in a header comment.
 
 ## Porting rules
 

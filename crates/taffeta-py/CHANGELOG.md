@@ -11,6 +11,11 @@ owner to take.
 
 ## Unreleased
 
+### Changed (2026-12-13)
+
+- The licence is now **MPL-2.0** (was MIT OR Apache-2.0). The wheel ships
+  `LICENSE`, `NOTICE.md` and the upstream MIT notices under `licenses/`.
+
 Plan Phase G, item G3: release readiness, still without publishing anything.
 
 ### Added

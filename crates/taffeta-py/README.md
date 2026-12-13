@@ -142,12 +142,13 @@ from the stub, which is the one drift nobody would notice.
 | `docs/render_api_reference.py` | the API reference generator |
 | `CHANGELOG.md` | what 0.1.0 and 0.2.0 carry |
 
-`LICENSE-MIT`, `LICENSE-APACHE` and `NOTICE.md` are byte-identical copies of the
+`LICENSE` (MPL-2.0), `NOTICE.md` and `licenses/` are byte-identical copies of the
 workspace's own, kept here because maturin refuses a `..` in a licence path and
 the wheel has to carry them. They are refreshed with
 
 ```sh
-cp ../../LICENSE-MIT ../../LICENSE-APACHE ../../NOTICE.md .
+cp ../../LICENSE ../../NOTICE.md .
+cp ../../licenses/* licenses/
 ```
 
 from this directory; the workspace's copies are the source of truth.

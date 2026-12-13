@@ -7,14 +7,16 @@ name = "taffeta"
 description = "Optical design and ray tracing: the Taffeta Rust engines, in Python"
 readme = "README.md"
 requires-python = ">=3.10"
-license = "MIT OR Apache-2.0"
-# The workspace's own dual licence and its third-party NOTICE, copied into this
-# directory because maturin refuses a `..` in a licence path. They ship inside
-# the wheel as `<dist-info>/licenses/`.
+license = "MPL-2.0"
+# The workspace's licence, its third-party NOTICE and the upstream MIT notices,
+# copied into this directory because maturin refuses a `..` in a licence path.
+# They ship inside the wheel as `<dist-info>/licenses/`.
 license-files = [
-    "LICENSE-MIT",
-    "LICENSE-APACHE",
+    "LICENSE",
     "NOTICE.md",
+    "licenses/OpticsLab-MIT.txt",
+    "licenses/tpt-optics-MIT.txt",
+    "licenses/Optiland-MIT.txt",
 ]
 dependencies = ["numpy>=1.21"]
 keywords = ["optics", "ray-tracing", "lens-design", "waveguide", "coatings"]

@@ -68,16 +68,14 @@ terms for that library apply to it.
 
 ## License
 
-Licensed under either of
+Taffeta is licensed under the [Mozilla Public License 2.0](LICENSE) (MPL-2.0). It is a file-level
+copyleft: changes to Taffeta's own files stay under the MPL and must be shared when distributed, while code
+that only uses Taffeta, including statically linked programs, may be under any licence.
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
-  <http://www.apache.org/licenses/LICENSE-2.0>)
-- MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
-
-at your option.
+The code adapted from OpticsLab, tpt-optics and Optiland remains under its MIT licence; the notices are in
+[licenses/](licenses/) and [NOTICE.md](NOTICE.md).
 
 ### Contribution
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work
-by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms
-or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Taffeta is
+licensed under the MPL-2.0, without any additional terms or conditions.
