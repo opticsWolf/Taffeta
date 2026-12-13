@@ -133,10 +133,9 @@ impl Hash for EventKey {
 }
 
 /// Policy for merging coplanar, co-directional beams into polygon arrangements.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergePolicy {
     /// Trace every beam independently without merging (M1 behaviour, bit-identical).
-    #[default]
     None,
     /// Merge beams that share the same surface, outgoing side, discrete
     /// direction class, and [`PathSignature`] exponent vector via full polygon
@@ -165,6 +164,17 @@ pub enum MergePolicy {
         /// merge key (`true`) or merge by geometry/direction only (`false`).
         preserve_signature: bool,
     },
+}
+
+impl Default for MergePolicy {
+    /// [`MergePolicy::Auto`] keyed by geometry and direction
+    /// ([`MergePolicy::auto_geometry`]): never slower than [`MergePolicy::None`]
+    /// on the M1b benches, but not re-weightable. Use
+    /// `Auto { preserve_signature: true }` or [`MergePolicy::None`] when
+    /// [`PathSignature::evaluate_power`] is needed.
+    fn default() -> Self {
+        Self::auto_geometry()
+    }
 }
 
 impl MergePolicy {
@@ -418,14 +428,14 @@ pub struct BeamConfig {
     /// parallel-face grating slabs with no internal tilted facets. Defaults to
     /// `true`; set to `false` to force the general 3-D visibility engine.
     pub use_slab_fast_path: bool,
-    /// Beam-merging policy. Defaults to [`MergePolicy::None`].
+    /// Beam-merging policy. Defaults to [`MergePolicy::auto_geometry`].
     pub merge: MergePolicy,
     /// Whether to union adjacent pieces with equal densities (`1e-12` relative)
     /// when popping a merged arrangement. Defaults to `true`.
     pub union_equal_density: bool,
     /// When `true`, applies `energy_cutoff` per individual piece (matching
     /// [`MergePolicy::None`]'s per-beam cutoff) instead of only to whole popped
-    /// arrangements. Defaults to `false`.
+    /// arrangements. Defaults to `true`.
     pub piece_cutoff: bool,
 }
 
@@ -438,9 +448,9 @@ impl Default for BeamConfig {
             eyebox: None,
             polarized: false,
             use_slab_fast_path: true,
-            merge: MergePolicy::None,
+            merge: MergePolicy::default(),
             union_equal_density: true,
-            piece_cutoff: false,
+            piece_cutoff: true,
         }
     }
 }

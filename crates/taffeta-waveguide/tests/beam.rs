@@ -39,6 +39,16 @@ use taffeta_waveguide::{
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
+/// The unmerged M1 configuration ([`MergePolicy::None`], per-arrangement
+/// cutoff). Tests that compare against unmerged beams or re-weight path
+/// signatures start from this, not from [`BeamConfig::default`], whose merge
+/// policy is [`MergePolicy::auto_geometry`].
+fn m1_config() -> BeamConfig {
+    BeamConfig::default()
+        .with_merge(MergePolicy::None)
+        .with_piece_cutoff(false)
+}
+
 /// Helper: sums a batch of deterministic `TraceResult`s into
 /// `(input, delivered, absorbed, edge, cutoff, escaped)`.
 fn sum_ledger(results: &[taffeta_waveguide::TraceResult]) -> [f64; 6] {
@@ -260,7 +270,7 @@ fn partial_mirror_beam_agrees_with_deterministic_ray_grid() -> TestResult {
     // Launch spanning [-1.6, 1.6] x [-4, 4] partially clips mirror edges
     // (mirrors have half_width 2 at 45 deg -> projected x half-width = sqrt(2) ≈ 1.414),
     // exercising exact geometric splitting and ray-grid convergence.
-    let beam_cfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+    let beam_cfg = m1_config().with_eyebox(det).with_energy_cutoff(1e-12);
     let beam_tracer = BeamTracer::new(&scene, &beam_cfg)?;
 
     let ray_cfg = TraceConfig::deterministic().with_energy_cutoff(1e-12);
@@ -329,7 +339,7 @@ fn partial_mirror_beam_agrees_with_deterministic_ray_grid() -> TestResult {
 #[test]
 fn cascade_40_beam_agrees_with_deterministic_ray_grid() -> TestResult {
     let (scene, det) = cascade_40_scene()?;
-    let beam_cfg = BeamConfig::default()
+    let beam_cfg = m1_config()
         .with_eyebox(det)
         .with_energy_cutoff(1e-12)
         .with_max_depth(128);
@@ -365,7 +375,7 @@ fn cascade_40_beam_agrees_with_deterministic_ray_grid() -> TestResult {
 #[test]
 fn facet_array_beam_agrees_with_deterministic_ray_grid() -> TestResult {
     let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
-    let beam_cfg = BeamConfig::default()
+    let beam_cfg = m1_config()
         .with_eyebox(fix.eye)
         .with_energy_cutoff(1e-6)
         .with_max_depth(256)
@@ -416,11 +426,11 @@ fn expansion_plate_beam_agrees_with_rays_and_slab_fast_path_and_reweighting() ->
             .with_pupil(PupilGrid::square(0.6, 1.0, 16, 8)?)?;
         let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
 
-        let fast_cfg = BeamConfig::default()
+        let fast_cfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-12)
             .with_slab_fast_path(true);
-        let gen_cfg = BeamConfig::default()
+        let gen_cfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-12)
             .with_slab_fast_path(false);
@@ -511,7 +521,7 @@ fn polarized_beam_matches_polarized_ray_tracer_stokes_to_1e_9() -> TestResult {
 
     let ray_cfg = TraceConfig::deterministic();
     let ray_tracer = Tracer::new(&scene, &ray_cfg);
-    let beam_cfg = BeamConfig::default().with_eyebox(det).with_polarized(true);
+    let beam_cfg = m1_config().with_eyebox(det).with_polarized(true);
     let beam_tracer = BeamTracer::new(&scene, &beam_cfg)?;
 
     for state in &JonesVector::orthogonal_pair() {
@@ -539,7 +549,7 @@ fn polarized_beam_matches_polarized_ray_tracer_stokes_to_1e_9() -> TestResult {
         .with_pupil(PupilGrid::square(0.1, 0.1, 4, 4)?)?;
     let plate_rays: Vec<Ray> = plate_source.rays()?.iter().map(|r| r.ray).collect();
     let plate_ray_tracer = Tracer::new(&plate.scene, &ray_cfg);
-    let plate_beam_cfg = BeamConfig::default().with_eyebox(eye_id).with_polarized(true);
+    let plate_beam_cfg = m1_config().with_eyebox(eye_id).with_polarized(true);
     let plate_beam_tracer = BeamTracer::new(&plate.scene, &plate_beam_cfg)?;
 
     for state in &JonesVector::orthogonal_pair() {
@@ -586,7 +596,7 @@ fn polarized_beam_matches_polarized_ray_tracer_stokes_to_1e_9() -> TestResult {
 #[test]
 fn facet_array_roulette_agrees_within_95_percent_ci() -> TestResult {
     let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
-    let beam_cfg = BeamConfig::default()
+    let beam_cfg = m1_config()
         .with_eyebox(fix.eye)
         .with_energy_cutoff(1e-9)
         .with_max_depth(256)
@@ -684,7 +694,7 @@ fn m1_validation_and_speed_tables() -> TestResult {
     // Case A: Partial-mirror cascade
     {
         let (scene, det) = partial_mirror_scene()?;
-        let bcfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        let bcfg = m1_config().with_eyebox(det).with_energy_cutoff(1e-12);
         let btracer = BeamTracer::new(&scene, &bcfg)?;
         let rcfg = TraceConfig::deterministic().with_energy_cutoff(1e-12);
         let rtracer = Tracer::new(&scene, &rcfg);
@@ -725,7 +735,7 @@ fn m1_validation_and_speed_tables() -> TestResult {
     // Case B: 40-mirror cascade
     {
         let (scene, det) = cascade_40_scene()?;
-        let bcfg = BeamConfig::default()
+        let bcfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-12)
             .with_max_depth(128);
@@ -770,7 +780,7 @@ fn m1_validation_and_speed_tables() -> TestResult {
     // Case C: 8-facet reflective array
     {
         let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
-        let bcfg = BeamConfig::default()
+        let bcfg = m1_config()
             .with_eyebox(fix.eye)
             .with_energy_cutoff(1e-7)
             .with_max_depth(256)
@@ -817,7 +827,7 @@ fn m1_validation_and_speed_tables() -> TestResult {
     // Case D: 1-D pupil-expansion grating plate
     {
         let (plate, det) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
-        let bcfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        let bcfg = m1_config().with_eyebox(det).with_energy_cutoff(1e-12);
         let btracer = BeamTracer::new(&plate.scene, &bcfg)?;
         let rcfg = TraceConfig::deterministic().with_energy_cutoff(1e-12);
         let rtracer = Tracer::new(&plate.scene, &rcfg);
@@ -858,7 +868,7 @@ fn m1_validation_and_speed_tables() -> TestResult {
     println!("\n=== 2. 10^6-RAY ROULETTE CI ON 8-FACET ARRAY ===");
     {
         let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
-        let bcfg = BeamConfig::default()
+        let bcfg = m1_config()
             .with_eyebox(fix.eye)
             .with_energy_cutoff(1e-9)
             .with_max_depth(256)
@@ -905,7 +915,7 @@ fn m1_validation_and_speed_tables() -> TestResult {
     // Speed 1: 8-facet array
     {
         let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
-        let bcfg = BeamConfig::default()
+        let bcfg = m1_config()
             .with_eyebox(fix.eye)
             .with_energy_cutoff(1e-6)
             .with_max_depth(256)
@@ -957,7 +967,7 @@ fn m1_validation_and_speed_tables() -> TestResult {
     // Speed 2: 40-facet array (cutoff 1e-4, matching facet_array.rs design cutoff)
     {
         let fix = facet_array_fixture(40, 32.0, -24.0, 20.0, 50.0)?;
-        let bcfg = BeamConfig::default()
+        let bcfg = m1_config()
             .with_eyebox(fix.eye)
             .with_energy_cutoff(1e-4)
             .with_max_depth(256)
@@ -1014,11 +1024,11 @@ fn m1_validation_and_speed_tables() -> TestResult {
             .with_pupil(PupilGrid::square(0.6, 1.0, 4, 4)?)?;
         let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
 
-        let fast_cfg = BeamConfig::default()
+        let fast_cfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-12)
             .with_slab_fast_path(true);
-        let gen_cfg = BeamConfig::default()
+        let gen_cfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-12)
             .with_slab_fast_path(false);
@@ -1060,12 +1070,12 @@ fn m1_validation_and_speed_tables() -> TestResult {
             .with_pupil(PupilGrid::square(0.8, 0.8, 4, 4)?)?;
         let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
 
-        let fast_cfg = BeamConfig::default()
+        let fast_cfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-6)
             .with_max_depth(128)
             .with_slab_fast_path(true);
-        let gen_cfg = BeamConfig::default()
+        let gen_cfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-6)
             .with_max_depth(128)
@@ -1125,7 +1135,7 @@ fn m1_validation_and_speed_tables() -> TestResult {
     // Speed 5: 40-mirror cascade
     {
         let (scene, det) = cascade_40_scene()?;
-        let bcfg = BeamConfig::default()
+        let bcfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-12)
             .with_max_depth(128);
@@ -1282,7 +1292,7 @@ fn merge_policies_agree_with_unmerged_to_1e_10_on_all_scenes() -> TestResult {
             .with_pupil(PupilGrid::square(0.6, 1.0, 4, 4)?)?;
         let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
 
-        let ucfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        let ucfg = m1_config().with_eyebox(det).with_energy_cutoff(1e-12);
         let unmerged = BeamTracer::new(&plate.scene, &ucfg)?.trace_field(&launch)?;
 
         for &(policy, piece_cut) in cases {
@@ -1323,7 +1333,7 @@ fn merge_policies_agree_with_unmerged_to_1e_10_on_all_scenes() -> TestResult {
             .with_pupil(PupilGrid::square(1.6, 4.0, 4, 4)?)?;
         let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
 
-        let ucfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        let ucfg = m1_config().with_eyebox(det).with_energy_cutoff(1e-12);
         let unmerged = BeamTracer::new(&scene, &ucfg)?.trace_field(&launch)?;
 
         for &(policy, piece_cut) in cases {
@@ -1364,7 +1374,7 @@ fn merge_policies_agree_with_unmerged_to_1e_10_on_all_scenes() -> TestResult {
             .with_pupil(PupilGrid::square(1.8, 3.5, 4, 4)?)?;
         let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
 
-        let ucfg = BeamConfig::default()
+        let ucfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-12)
             .with_max_depth(128);
@@ -1408,7 +1418,7 @@ fn merge_policies_agree_with_unmerged_to_1e_10_on_all_scenes() -> TestResult {
             .with_pupil(PupilGrid::square(0.8, 0.8, 4, 4)?)?;
         let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
 
-        let ucfg = BeamConfig::default()
+        let ucfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-12)
             .with_max_depth(128);
@@ -1438,7 +1448,7 @@ fn merge_policies_agree_with_unmerged_to_1e_10_on_all_scenes() -> TestResult {
     {
         let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
         let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
-        let ucfg = BeamConfig::default()
+        let ucfg = m1_config()
             .with_eyebox(fix.eye)
             .with_energy_cutoff(1e-11)
             .with_max_depth(256)
@@ -1486,7 +1496,7 @@ fn merged_polarized_stokes_agrees_with_unmerged_to_1e_9() -> TestResult {
         .with_pupil(PupilGrid::square(0.1, 0.1, 4, 4)?)?;
     for state in &JonesVector::orthogonal_pair() {
         let launch = BeamLaunch::from_source_grid(&plate_source, 0, 0)?.with_jones(*state);
-        let ucfg = BeamConfig::default().with_eyebox(eye_id).with_polarized(true);
+        let ucfg = m1_config().with_eyebox(eye_id).with_polarized(true);
         let unmerged = BeamTracer::new(&plate.scene, &ucfg)?.trace_field(&launch)?;
         let u_stokes = unmerged.stokes_total().ok_or("unmerged plate stokes")?;
 
@@ -1518,7 +1528,7 @@ fn merged_polarized_stokes_agrees_with_unmerged_to_1e_9() -> TestResult {
     let (base_launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
     for state in [JonesVector::linear_45(), JonesVector::circular_right()] {
         let launch = base_launch.clone().with_jones(state);
-        let ucfg = BeamConfig::default()
+        let ucfg = m1_config()
             .with_eyebox(fix.eye)
             .with_polarized(true)
             .with_energy_cutoff(1e-13)
@@ -1696,7 +1706,7 @@ fn m1b_merge_bench_and_profile() -> TestResult {
         let s = SourceGrid::new(Vec3::new(-8.0, -8.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
             .with_pupil(PupilGrid::square(0.8, 0.8, 4, 4)?)?;
         let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
-        let cfg = BeamConfig::default()
+        let cfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-6)
             .with_max_depth(128);
@@ -1730,7 +1740,7 @@ fn m1b_merge_bench_and_profile() -> TestResult {
         let s = SourceGrid::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
             .with_pupil(PupilGrid::square(1.6, 4.0, 4, 4)?)?;
         let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
-        let cfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        let cfg = m1_config().with_eyebox(det).with_energy_cutoff(1e-12);
         bench_scene("Partial-mirror cascade", &scene, &launch, &cfg, 0.0, 200, false)?;
     }
 
@@ -1740,7 +1750,7 @@ fn m1b_merge_bench_and_profile() -> TestResult {
         let s = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
             .with_pupil(PupilGrid::square(1.8, 3.5, 4, 4)?)?;
         let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
-        let cfg = BeamConfig::default()
+        let cfg = m1_config()
             .with_eyebox(det)
             .with_energy_cutoff(1e-12)
             .with_max_depth(128);
@@ -1772,7 +1782,7 @@ fn m1b_merge_bench_and_profile() -> TestResult {
     {
         let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
         let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
-        let cfg = BeamConfig::default()
+        let cfg = m1_config()
             .with_eyebox(fix.eye)
             .with_energy_cutoff(1e-6)
             .with_max_depth(256)
@@ -1807,7 +1817,7 @@ fn m1b_merge_bench_and_profile() -> TestResult {
     {
         let fix = facet_array_fixture(40, 32.0, -24.0, 20.0, 50.0)?;
         let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
-        let cfg = BeamConfig::default()
+        let cfg = m1_config()
             .with_eyebox(fix.eye)
             .with_energy_cutoff(1e-4)
             .with_max_depth(256)
@@ -1838,5 +1848,36 @@ fn m1b_merge_bench_and_profile() -> TestResult {
         bench_scene("40-facet array (1e-4)", &fix.scene, &launch, &cfg, r_ms, 1, true)?;
     }
 
+    Ok(())
+}
+
+#[test]
+fn default_config_is_auto_geometry_with_piece_cutoff_and_agrees_with_m1() -> TestResult {
+    let d = BeamConfig::default();
+    assert_eq!(d.merge, MergePolicy::auto_geometry());
+    assert!(d.piece_cutoff);
+    let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
+    let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
+    let base = m1_config()
+        .with_eyebox(fix.eye)
+        .with_energy_cutoff(1e-11)
+        .with_max_depth(256)
+        .with_max_interactions(500_000);
+    let dflt = BeamConfig::default()
+        .with_eyebox(fix.eye)
+        .with_energy_cutoff(1e-11)
+        .with_max_depth(256)
+        .with_max_interactions(500_000);
+    let unmerged = BeamTracer::new(&fix.scene, &base)?.trace_field(&launch)?;
+    let merged = BeamTracer::new(&fix.scene, &dflt)?.trace_field(&launch)?;
+    assert!(merged.closes(1e-12), "default ledger: {}", merged.imbalance());
+    let tol = 1e-10_f64.max(10.0 * unmerged.cutoff);
+    assert!(
+        (merged.delivered - unmerged.delivered).abs() <= tol,
+        "default delivered {} vs M1 {}",
+        merged.delivered,
+        unmerged.delivered
+    );
+    assert!(merged.merged_pieces_popped <= unmerged.beams_traced);
     Ok(())
 }
