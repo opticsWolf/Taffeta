@@ -26,7 +26,7 @@
 //! times smaller. The two are recorded side by side below.
 //!
 //! Everything here is taken from Optiland's own sources, vendored read-only in
-//! `Optiland/`:
+//! `.references/Optiland/`:
 //!
 //! - the prescription is the variable table of
 //!   `docs/examples/Tutorial_3d_Optimization_Case_Study_Cooke_Triplet.ipynb`

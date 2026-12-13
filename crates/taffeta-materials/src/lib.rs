@@ -55,7 +55,7 @@
 //! linear `dn/dT`; [`agf`] carries all twelve formula codes, the full
 //! six-coefficient Schott thermal model and `IT` samples. Data is not shipped
 //! in this crate: the refractiveindex.info database is CC0 1.0 and lives in
-//! the upstream `Optiland/optiland/database` tree; the loaders read it from
+//! the upstream `.references/Optiland/optiland/database` tree; the loaders read it from
 //! wherever the caller points them.
 
 use std::path::PathBuf;

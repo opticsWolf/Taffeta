@@ -1,7 +1,7 @@
 //! The real refractiveindex.info tree, when it is on this machine.
 //!
 //! The database is CC0 1.0 and is not shipped in this crate; these tests read
-//! it from the vendored `Optiland/optiland/database` checkout by relative path
+//! it from the vendored `.references/Optiland/optiland/database` checkout by relative path
 //! and skip cleanly when it is absent, so they pass on a machine without the
 //! upstream sources.
 
@@ -16,7 +16,7 @@ use taffeta_materials::{NavetteMaterial, load_refindex, load_refindex_dir};
 /// The CC0 data tree, or `None` when the Optiland sources are not checked out
 /// beside this crate.
 fn database() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Optiland/optiland/database/data-nk");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.references/Optiland/optiland/database/data-nk");
     if root.is_dir() { Some(root) } else { None }
 }
 
@@ -26,7 +26,7 @@ macro_rules! database {
         match database() {
             Some(root) => root,
             None => {
-                eprintln!("skipping: Optiland/optiland/database is not on this machine");
+                eprintln!("skipping: .references/Optiland/optiland/database is not on this machine");
                 return;
             }
         }

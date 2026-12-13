@@ -6,7 +6,7 @@ Run with Optiland installed in a throwaway environment, from anywhere:
     /tmp/opti/bin/python crates/taffeta-seq/docs/optiland_cooke_oracle.py
 
 The system is Optiland's own "Tutorial 3d" Cooke triplet
-(`Optiland/docs/examples/Tutorial_3d_Optimization_Case_Study_Cooke_Triplet.ipynb`)
+(`.references/Optiland/docs/examples/Tutorial_3d_Optimization_Case_Study_Cooke_Triplet.ipynb`)
 rebuilt the way the notebook's `Triplet` class builds it, then pointed at the
 variable table the notebook prints after its last optimisation. With Optiland
 0.6.3 this prints the tutorial's published RMS table to four decimals, which is

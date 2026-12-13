@@ -18,8 +18,6 @@ __pycache__/
 # Vendored upstream sources: local reference material only, never committed.
 # collect/ holds staged verbatim copies and planning manifests; also local only.
 # Adapted code lives in crates/ with origin headers, see NOTICE.md.
-/OpticsLab/
-/Optiland/
-/tpt-optics/
+/.references/
 /collect/
 literature/

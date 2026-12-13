@@ -42,7 +42,7 @@ cargo clippy --workspace --all-targets
 
 The minimum supported Rust version is 1.88, the same as navette's, and the crates use edition 2024. Some
 `taffeta-materials` tests read the refractiveindex.info database from a local Optiland checkout in
-`Optiland/`.
+`.references/Optiland/`.
 
 ## Formatting
 
