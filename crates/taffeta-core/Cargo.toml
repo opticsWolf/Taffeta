@@ -8,7 +8,9 @@ license.workspace      = true
 
 [dependencies]
 nalgebra  = { workspace = true }
+rayon     = { workspace = true }
 serde     = { workspace = true }
+spade     = { workspace = true }
 thiserror = { workspace = true }
 
 [lints]

@@ -279,42 +279,143 @@ fn intermediate_surface_auto_grid_and_pattern_errors() -> Result<()> {
     assert_eq!(auto.surface, 1);
     assert!(auto.map.energy() > 0.8);
 
-    // Cross and Sobol return clear errors for RayTubes, and succeed with Binning.
+    // Cross has no 2-D topology: RayTubes rejects it with a clear error, while
+    // Binning succeeds.
     let grid = MapGrid::new((-0.35, 0.35), (-0.35, 0.35), 10, 10)?;
-    for pattern in [PupilPattern::cross(8), PupilPattern::Sobol { points: 64, seed: 42 }] {
-        let res = IrradianceAnalysis::compute_with(
-            &launcher,
-            Field::on_axis(),
-            pattern,
-            IrradianceSurface::Image,
-            &grid,
-            &RayTubes::new(),
-        );
-        let err = match res {
-            Err(e) => e,
-            Ok(_) => panic!("expected RayTubes to reject {pattern:?}"),
-        };
-        let msg = err.to_string();
-        assert!(
-            msg.contains("Binning") || msg.contains("mesh"),
-            "unexpected error message for {pattern:?}: {msg}"
-        );
+    let cross = PupilPattern::cross(8);
+    let res = IrradianceAnalysis::compute_with(
+        &launcher,
+        Field::on_axis(),
+        cross,
+        IrradianceSurface::Image,
+        &grid,
+        &RayTubes::new(),
+    );
+    let err = match res {
+        Err(e) => e,
+        Ok(_) => panic!("expected RayTubes to reject {cross:?}"),
+    };
+    let msg = err.to_string();
+    assert!(
+        msg.contains("Binning") || msg.contains("mesh"),
+        "unexpected error message for {cross:?}: {msg}"
+    );
 
-        let bin = IrradianceAnalysis::compute_with(
-            &launcher,
-            Field::on_axis(),
-            pattern,
-            IrradianceSurface::Image,
-            &grid,
-            &Binning::new(SubBin::Nearest) as &dyn Estimator,
-        )?;
-        assert!(bin.map.energy() > 0.8);
-    }
+    let bin = IrradianceAnalysis::compute_with(
+        &launcher,
+        Field::on_axis(),
+        cross,
+        IrradianceSurface::Image,
+        &grid,
+        &Binning::new(SubBin::Nearest) as &dyn Estimator,
+    )?;
+    assert!(bin.map.energy() > 0.8);
+
+    // Sobol now builds a Delaunay tube mesh and works with both RayTubes and Binning.
+    let sobol = PupilPattern::Sobol { points: 64, seed: 42 };
+    let sobol_tubes = IrradianceAnalysis::compute_with(
+        &launcher,
+        Field::on_axis(),
+        sobol,
+        IrradianceSurface::Image,
+        &grid,
+        &RayTubes::new(),
+    )?;
+    assert!(sobol_tubes.map.energy() > 0.8);
+    let sobol_bin = IrradianceAnalysis::compute_with(
+        &launcher,
+        Field::on_axis(),
+        sobol,
+        IrradianceSurface::Image,
+        &grid,
+        &Binning::new(SubBin::Nearest) as &dyn Estimator,
+    )?;
+    assert!(sobol_bin.map.energy() > 0.8);
     Ok(())
 }
 
 #[test]
-#[ignore = "release cost measurement for L1 (~10^4 rays)"]
+fn sobol_defocused_disc_agrees_with_hexapolar_within_one_percent() -> Result<()> {
+    let defocus_mm = 20.0;
+    let (system, efl, r_pupil) = slow_singlet(defocus_mm)?;
+    let launcher = Launcher::new(&system, lines::D)?.with_mode(AimingMode::Paraxial);
+
+    let r_disc = r_pupil * (defocus_mm / efl);
+    let grid = MapGrid::new((-0.35, 0.35), (-0.35, 0.35), 40, 40)?;
+
+    let hex_res = IrradianceAnalysis::compute_with(
+        &launcher,
+        Field::on_axis(),
+        PupilPattern::hexapolar(11),
+        IrradianceSurface::Image,
+        &grid,
+        &RayTubes::new(),
+    )?;
+
+    let sobol_res = IrradianceAnalysis::compute_with(
+        &launcher,
+        Field::on_axis(),
+        PupilPattern::Sobol { points: 512, seed: 42 },
+        IrradianceSurface::Image,
+        &grid,
+        &RayTubes::new(),
+    )?;
+
+    let mut hex_sum = 0.0_f64;
+    let mut sobol_sum = 0.0_f64;
+    let mut diff_sq = 0.0_f64;
+    let mut ref_sq = 0.0_f64;
+    let mut count = 0_usize;
+    for iy in 0..grid.ny {
+        for ix in 0..grid.nx {
+            let c = grid.cell_center(ix, iy);
+            if c.norm() < 0.75 * r_disc {
+                let hv = hex_res.map.get(ix, iy).unwrap_or(f64::NAN);
+                let sv = sobol_res.map.get(ix, iy).unwrap_or(f64::NAN);
+                hex_sum += hv;
+                sobol_sum += sv;
+                diff_sq += (sv - hv).powi(2);
+                ref_sq += hv * hv;
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 100);
+    let hex_mean = hex_sum / count as f64;
+    let sobol_mean = sobol_sum / count as f64;
+    let mean_rel_diff = (sobol_mean - hex_mean).abs() / hex_mean;
+    let rms_rel_diff = (diff_sq / ref_sq).sqrt();
+    let energy_rel_err = (sobol_res.map.energy() - sobol_res.map.energy_report.hit_energy).abs()
+        / sobol_res.map.energy_report.hit_energy;
+
+    println!(
+        "SOBOL_VS_HEX points=512 hex_mean={hex_mean:.6} sobol_mean={sobol_mean:.6} mean_diff={:.4}% rms_diff={:.4}% energy_err={:.4}%",
+        100.0 * mean_rel_diff,
+        100.0 * rms_rel_diff,
+        100.0 * energy_rel_err,
+    );
+
+    assert!(
+        mean_rel_diff < 0.01,
+        "512-point Sobol interior mean differed from hexapolar by {:.3}% (limit 1%)",
+        100.0 * mean_rel_diff
+    );
+    assert!(
+        rms_rel_diff < 0.01,
+        "512-point Sobol interior RMS differed from hexapolar by {:.3}% (limit 1%)",
+        100.0 * rms_rel_diff
+    );
+    assert!(
+        energy_rel_err < 0.01,
+        "Sobol energy closure error {:.3}% exceeds 1%",
+        100.0 * energy_rel_err
+    );
+    assert!(!sobol_res.map.folds.warn);
+    Ok(())
+}
+
+#[test]
+#[ignore = "release cost measurement for L2 (~10^4 rays, 1 vs N threads, with/without uncertainty)"]
 fn cost_ray_tubes_vs_trace_10k_rays() -> Result<()> {
     let (system, _efl, _r_pupil) = slow_singlet(20.0)?;
     let launcher = Launcher::new(&system, lines::D)?.with_mode(AimingMode::Paraxial);
@@ -322,45 +423,85 @@ fn cost_ray_tubes_vs_trace_10k_rays() -> Result<()> {
     // 58 hexapolar rings = 1 + 3 * 58 * 59 = 10,267 rays.
     let pattern = PupilPattern::hexapolar(58);
     let grid = MapGrid::new((-0.35, 0.35), (-0.35, 0.35), 64, 64)?;
-    let tubes = RayTubes::new();
+    let tubes_plain = RayTubes::new();
+    let tubes_unc = RayTubes::new().with_uncertainty(true);
+
+    let pool_1 = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .map_err(|e| taffeta_seq::SeqError::Analysis(format!("pool build failed: {e}")))?;
+    let n_threads = rayon::current_num_threads();
 
     // Warm-up.
     let warm = IrradianceSamples::trace(&launcher, Field::on_axis(), pattern, IrradianceSurface::Image)?;
-    let _ = warm.estimate(&grid, &tubes)?;
+    let _ = warm.estimate(&grid, &tubes_plain)?;
+    let _ = warm.estimate(&grid, &tubes_unc)?;
 
     let runs = 5;
     let mut trace_ms = Vec::with_capacity(runs);
-    let mut est_ms = Vec::with_capacity(runs);
+    let mut est_1t_plain = Vec::with_capacity(runs);
+    let mut est_nt_plain = Vec::with_capacity(runs);
+    let mut est_1t_unc = Vec::with_capacity(runs);
+    let mut est_nt_unc = Vec::with_capacity(runs);
+
     for _ in 0..runs {
         let t0 = Instant::now();
         let traced = IrradianceSamples::trace(&launcher, Field::on_axis(), pattern, IrradianceSurface::Image)?;
-        let dt_trace = t0.elapsed().as_secs_f64() * 1e3;
+        trace_ms.push(t0.elapsed().as_secs_f64() * 1e3);
 
         let t1 = Instant::now();
-        let map = traced.estimate(&grid, &tubes)?;
-        let dt_est = t1.elapsed().as_secs_f64() * 1e3;
-        assert!(map.energy() > 0.8);
+        let m1 = pool_1.install(|| traced.estimate(&grid, &tubes_plain))?;
+        est_1t_plain.push(t1.elapsed().as_secs_f64() * 1e3);
+        assert!(m1.energy() > 0.8);
 
-        trace_ms.push(dt_trace);
-        est_ms.push(dt_est);
+        let t2 = Instant::now();
+        let m2 = traced.estimate(&grid, &tubes_plain)?;
+        est_nt_plain.push(t2.elapsed().as_secs_f64() * 1e3);
+        assert!(m2.energy() > 0.8);
+
+        let t3 = Instant::now();
+        let m3 = pool_1.install(|| traced.estimate(&grid, &tubes_unc))?;
+        est_1t_unc.push(t3.elapsed().as_secs_f64() * 1e3);
+        assert!(m3.uncertainty.is_some());
+
+        let t4 = Instant::now();
+        let m4 = traced.estimate(&grid, &tubes_unc)?;
+        est_nt_unc.push(t4.elapsed().as_secs_f64() * 1e3);
+        assert!(m4.uncertainty.is_some());
     }
-    trace_ms.sort_by(f64::total_cmp);
-    est_ms.sort_by(f64::total_cmp);
-    let med_trace = trace_ms[runs / 2];
-    let med_est = est_ms[runs / 2];
-    let pct = 100.0 * med_est / med_trace;
+
+    let stats = |v: &mut Vec<f64>| -> (f64, f64, f64) {
+        v.sort_by(f64::total_cmp);
+        (v[v.len() / 2], v[0], v[v.len() - 1])
+    };
+    let (med_tr, lo_tr, hi_tr) = stats(&mut trace_ms);
+    let (med_1p, lo_1p, hi_1p) = stats(&mut est_1t_plain);
+    let (med_np, lo_np, hi_np) = stats(&mut est_nt_plain);
+    let (med_1u, lo_1u, hi_1u) = stats(&mut est_1t_unc);
+    let (med_nu, lo_nu, hi_nu) = stats(&mut est_nt_unc);
+
     println!(
-        "L1_COST rays={} grid={}x{} trace_ms={:.3} ({:.3}..{:.3}) estimate_ms={:.3} ({:.3}..{:.3}) ratio={:.1}%",
+        "L2_COST rays={} grid={}x{} threads={} trace_ms={med_tr:.3} ({lo_tr:.3}..{hi_tr:.3})",
         pattern.count(),
         grid.nx,
         grid.ny,
-        med_trace,
-        trace_ms[0],
-        trace_ms[runs - 1],
-        med_est,
-        est_ms[0],
-        est_ms[runs - 1],
-        pct
+        n_threads
+    );
+    println!(
+        "L2_COST_ROW mode=plain       threads=1   est_ms={med_1p:.3} ({lo_1p:.3}..{hi_1p:.3}) ratio={:.1}%",
+        100.0 * med_1p / med_tr
+    );
+    println!(
+        "L2_COST_ROW mode=plain       threads={n_threads:<3} est_ms={med_np:.3} ({lo_np:.3}..{hi_np:.3}) ratio={:.1}%",
+        100.0 * med_np / med_tr
+    );
+    println!(
+        "L2_COST_ROW mode=uncertainty threads=1   est_ms={med_1u:.3} ({lo_1u:.3}..{hi_1u:.3}) ratio={:.1}%",
+        100.0 * med_1u / med_tr
+    );
+    println!(
+        "L2_COST_ROW mode=uncertainty threads={n_threads:<3} est_ms={med_nu:.3} ({lo_nu:.3}..{hi_nu:.3}) ratio={:.1}%",
+        100.0 * med_nu / med_tr
     );
     Ok(())
 }

@@ -203,6 +203,8 @@ impl Estimator for Binning {
         Ok(IrradianceMap {
             grid: *grid,
             values: bins,
+            uncertainty: None,
+            peak_uncertainty: None,
             energy_report: EnergyReport {
                 hit_energy,
                 tube_energy: 0.0,

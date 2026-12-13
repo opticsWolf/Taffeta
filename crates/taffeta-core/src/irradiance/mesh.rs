@@ -28,6 +28,9 @@
 
 use std::f64::consts::{PI, TAU};
 
+use rayon::prelude::*;
+use spade::{DelaunayTriangulation, HasPosition, Point2, Triangulation};
+
 use crate::error::{Error, Result};
 use crate::types::Vec2;
 
@@ -77,6 +80,22 @@ impl MarginStrip {
     }
 }
 
+/// Point with its original sample index for `spade` Delaunay triangulation.
+#[derive(Debug, Clone, Copy)]
+struct IndexedPoint {
+    pos: Point2<f64>,
+    index: u32,
+}
+
+impl HasPosition for IndexedPoint {
+    type Scalar = f64;
+
+    #[inline]
+    fn position(&self) -> Point2<f64> {
+        self.pos
+    }
+}
+
 /// Ray-tube triangulation built from source-plane topology.
 ///
 /// Each entry `[a, b, c]` in [`Self::triangles`] indexes into the matching
@@ -85,6 +104,9 @@ impl MarginStrip {
 pub struct TubeMesh {
     n_vertices: usize,
     triangles: Vec<[u32; 3]>,
+    /// Precomputed undirected boundary edges `(u, v, opposite_w)` with `u < v`,
+    /// sorted by `(u, v)`.
+    boundary_edges: Vec<(u32, u32, u32)>,
 }
 
 impl TubeMesh {
@@ -101,9 +123,11 @@ impl TubeMesh {
             return Self {
                 n_vertices,
                 triangles: Vec::new(),
+                boundary_edges: Vec::new(),
             };
         }
         let mut triangles = Vec::with_capacity(2 * (nx - 1) * (ny - 1));
+        let mut boundary_edges = Vec::with_capacity(2 * (nx - 1) + 2 * (ny - 1));
         for j in 0..(ny - 1) {
             for i in 0..(nx - 1) {
                 #[allow(clippy::cast_possible_truncation)]
@@ -116,9 +140,26 @@ impl TubeMesh {
                 let v01 = ((j + 1) * nx + i) as u32;
                 triangles.push([v00, v10, v11]);
                 triangles.push([v00, v11, v01]);
+                if j == 0 {
+                    boundary_edges.push((v00, v10, v11));
+                }
+                if j + 2 == ny {
+                    boundary_edges.push((v01, v11, v00));
+                }
+                if i == 0 {
+                    boundary_edges.push((v00, v01, v11));
+                }
+                if i + 2 == nx {
+                    boundary_edges.push((v10, v11, v00));
+                }
             }
         }
-        Self { n_vertices, triangles }
+        boundary_edges.sort_unstable_by_key(|&(u, v, _)| (u, v));
+        Self {
+            n_vertices,
+            triangles,
+            boundary_edges,
+        }
     }
 
     /// Triangulates a hexapolar grid with `rings` concentric rings around the
@@ -136,19 +177,28 @@ impl TubeMesh {
             return Self {
                 n_vertices,
                 triangles: Vec::new(),
+                boundary_edges: Vec::new(),
             };
         }
         // Centre fan: 6 triangles; ring r -> r+1: 6r + 6(r+1) = 12r + 6 triangles.
         // Total = 6 * rings^2.
         let mut triangles = Vec::with_capacity(6 * rings * rings);
+        let mut boundary_edges = Vec::with_capacity(6 * rings);
 
         // Centre (vertex 0) to ring 1 (vertices 1..=6).
         for k in 0..6_u32 {
-            triangles.push([0, 1 + k, 1 + (k + 1) % 6]);
+            let v1 = 1 + k;
+            let v2 = 1 + (k + 1) % 6;
+            triangles.push([0, v1, v2]);
+            if rings == 1 {
+                let (u, v) = if v1 < v2 { (v1, v2) } else { (v2, v1) };
+                boundary_edges.push((u, v, 0));
+            }
         }
 
         // Annulus r -> r + 1.
         for r in 1..rings {
+            let is_outermost = r + 1 == rings;
             let n_in = 6 * r;
             let n_out = 6 * (r + 1);
             let start_in = 1 + 3 * (r - 1) * r;
@@ -191,6 +241,10 @@ impl TubeMesh {
                     #[allow(clippy::cast_possible_truncation)]
                     let vj_next = (start_out + (j + 1) % n_out) as u32;
                     triangles.push([vi, vj, vj_next]);
+                    if is_outermost {
+                        let (u, v) = if vj < vj_next { (vj, vj_next) } else { (vj_next, vj) };
+                        boundary_edges.push((u, v, vi));
+                    }
                     j += 1;
                 } else {
                     #[allow(clippy::cast_possible_truncation)]
@@ -201,7 +255,12 @@ impl TubeMesh {
             }
         }
 
-        Self { n_vertices, triangles }
+        boundary_edges.sort_unstable_by_key(|&(u, v, _)| (u, v));
+        Self {
+            n_vertices,
+            triangles,
+            boundary_edges,
+        }
     }
 
     /// Builds a tube mesh from an explicit triangle list, validating that every
@@ -218,7 +277,120 @@ impl TubeMesh {
                 )));
             }
         }
-        Ok(Self { n_vertices, triangles })
+        let mut boundary_edges = find_boundary_edges(&triangles, n_vertices);
+        boundary_edges.sort_unstable_by_key(|&(u, v, _)| (u, v));
+        Ok(Self {
+            n_vertices,
+            triangles,
+            boundary_edges,
+        })
+    }
+
+    /// Builds a Delaunay triangulation of arbitrary 2-D source points (such as
+    /// Sobol or quasi-random pupil samples).
+    ///
+    /// If fewer than 3 points are supplied, returns an empty mesh with
+    /// `n_vertices == points.len()`.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if any point has a non-finite coordinate or
+    /// if `points.len()` exceeds `u32::MAX`.
+    pub fn delaunay(points: &[Vec2]) -> Result<Self> {
+        Self::delaunay_filtered(points, None)
+    }
+
+    /// Builds a Delaunay triangulation of 2-D source points clipped to a disc
+    /// of `radius` centred at `center`, dropping any triangle whose
+    /// circumcentre lies outside the disc.
+    ///
+    /// Dropping triangles whose circumcentre falls outside the pupil disc
+    /// prevents thin, long sliver triangles from bridging across concave rim
+    /// gaps on quasi-random (e.g. Sobol) pupil patterns.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `center` or any point is non-finite,
+    /// `radius` is not finite and positive, or `points.len()` exceeds
+    /// `u32::MAX`.
+    pub fn delaunay_in_disc(points: &[Vec2], center: Vec2, radius: f64) -> Result<Self> {
+        if !(center.x.is_finite() && center.y.is_finite()) {
+            return Err(Error::InvalidParameter("disc centre must be finite".into()));
+        }
+        if !(radius.is_finite() && radius > 0.0) {
+            return Err(Error::InvalidParameter(format!(
+                "disc radius must be finite and positive, got {radius}"
+            )));
+        }
+        Self::delaunay_filtered(points, Some((center, radius)))
+    }
+
+    /// Shared Delaunay triangulation helper with optional circumcentre disc
+    /// filter.
+    fn delaunay_filtered(points: &[Vec2], disc: Option<(Vec2, f64)>) -> Result<Self> {
+        let n_vertices = points.len();
+        if u32::try_from(n_vertices).is_err() {
+            return Err(Error::InvalidParameter(format!(
+                "vertex count {n_vertices} exceeds u32::MAX"
+            )));
+        }
+        for (i, p) in points.iter().enumerate() {
+            if !(p.x.is_finite() && p.y.is_finite()) {
+                return Err(Error::InvalidParameter(format!(
+                    "source point {i} has non-finite coordinates ({}, {})",
+                    p.x, p.y
+                )));
+            }
+        }
+        if n_vertices < 3 {
+            return Ok(Self {
+                n_vertices,
+                triangles: Vec::new(),
+                boundary_edges: Vec::new(),
+            });
+        }
+
+        let indexed: Vec<IndexedPoint> = points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                #[allow(clippy::cast_possible_truncation)]
+                IndexedPoint {
+                    pos: Point2::new(p.x, p.y),
+                    index: i as u32,
+                }
+            })
+            .collect();
+
+        let tri = DelaunayTriangulation::<IndexedPoint>::bulk_load(indexed)
+            .map_err(|e| Error::InvalidParameter(format!("Delaunay triangulation failed: {e}")))?;
+
+        let mut triangles = Vec::with_capacity(tri.num_inner_faces());
+        for face in tri.inner_faces() {
+            if let Some((center, radius)) = disc {
+                let cc = face.circumcenter();
+                let dx = cc.x - center.x;
+                let dy = cc.y - center.y;
+                if dx * dx + dy * dy > radius * radius {
+                    continue;
+                }
+            }
+            let [v0, v1, v2] = face.vertices();
+            let a = v0.data().index;
+            let b = v1.data().index;
+            let c = v2.data().index;
+            if signed_area(points[a as usize], points[b as usize], points[c as usize]) < 0.0 {
+                triangles.push([a, c, b]);
+            } else {
+                triangles.push([a, b, c]);
+            }
+        }
+
+        let mut boundary_edges = find_boundary_edges(&triangles, n_vertices);
+        boundary_edges.sort_unstable_by_key(|&(u, v, _)| (u, v));
+        Ok(Self {
+            n_vertices,
+            triangles,
+            boundary_edges,
+        })
     }
 
     /// Number of vertices the mesh indexes into.
@@ -235,6 +407,13 @@ impl TubeMesh {
         &self.triangles
     }
 
+    /// Precomputed undirected boundary edges `(u, v, opposite_w)` with `u < v`.
+    #[must_use]
+    #[inline]
+    pub(crate) fn boundary_edges(&self) -> &[(u32, u32, u32)] {
+        &self.boundary_edges
+    }
+
     /// Drops every triangle that touches an excluded vertex (`mask[v] == false`
     /// or `v >= mask.len()`).
     ///
@@ -247,6 +426,8 @@ impl TubeMesh {
                 && mask.get(b as usize).copied().unwrap_or(false)
                 && mask.get(c as usize).copied().unwrap_or(false)
         });
+        self.boundary_edges = find_boundary_edges(&self.triangles, self.n_vertices);
+        self.boundary_edges.sort_unstable_by_key(|&(u, v, _)| (u, v));
     }
 
     /// Consuming form of [`Self::retain`].
@@ -266,6 +447,16 @@ impl TubeMesh {
     /// # Panics
     /// Does not panic: if `source_points.len() < self.n_vertices()`, triangles
     /// referencing out-of-range vertices are ignored.
+    /// Computes each vertex's source cell area `A_src` in mm².
+    ///
+    /// Each triangle contributes `1/3` of its source area to each of its three
+    /// corners, and each boundary edge's mitred half-tube margin strip
+    /// contributes `1/2` of its source area to each of its two endpoints.
+    /// Vertices with no incident triangles receive `0.0`.
+    ///
+    /// # Panics
+    /// Does not panic: if `source_points.len() < self.n_vertices()`, triangles
+    /// referencing out-of-range vertices are ignored.
     #[must_use]
     pub fn source_areas(&self, source_points: &[Vec2]) -> Vec<f64> {
         let mut areas = vec![0.0_f64; self.n_vertices];
@@ -273,7 +464,7 @@ impl TubeMesh {
             return areas;
         }
 
-        let mut valid_tris = Vec::with_capacity(self.triangles.len());
+        let mut all_valid = true;
         for &[a, b, c] in &self.triangles {
             let area = signed_area(
                 source_points[a as usize],
@@ -282,16 +473,34 @@ impl TubeMesh {
             )
             .abs();
             if area <= 0.0 {
+                all_valid = false;
                 continue;
             }
             let third = area / 3.0;
             areas[a as usize] += third;
             areas[b as usize] += third;
             areas[c as usize] += third;
-            valid_tris.push([a, b, c]);
         }
 
-        let strips = boundary_margin_strips(&valid_tris, source_points);
+        let strips = if all_valid {
+            margin_strips_from_edges(&self.boundary_edges, source_points)
+        } else {
+            let valid_tris: Vec<[u32; 3]> = self
+                .triangles
+                .iter()
+                .copied()
+                .filter(|&[a, b, c]| {
+                    signed_area(
+                        source_points[a as usize],
+                        source_points[b as usize],
+                        source_points[c as usize],
+                    )
+                    .abs()
+                        > 0.0
+                })
+                .collect();
+            boundary_margin_strips(&valid_tris, source_points)
+        };
         for strip in &strips {
             let half = 0.5 * strip.area();
             areas[strip.u as usize] += half;
@@ -312,58 +521,118 @@ struct BoundaryEdge {
     n_out: Vec2,
 }
 
-/// Extracts every boundary edge (an undirected edge belonging to exactly one
-/// triangle in `triangles`) and constructs its mitred half-tube margin strip.
+/// Finds every undirected boundary edge `(u, v, opposite_w)` belonging to
+/// exactly one triangle in `triangles`, using an O(V + T) vertex-bucketed pass.
+pub(crate) fn find_boundary_edges(triangles: &[[u32; 3]], n_verts: usize) -> Vec<(u32, u32, u32)> {
+    find_boundary_edges_iter(triangles.len(), triangles.iter().copied(), n_verts)
+}
+
+/// Finds every undirected boundary edge `(u, v, opposite_w)` from an exact-size
+/// cloneable iterator of triangles `[a, b, c]`, using compact `u32` offsets.
 ///
-/// Uses an O(V + T) vertex-bucketed pass over `u = min(a, b)` instead of an
-/// O(T log T) sort, since each vertex has small degree (~6 on a planar mesh).
-/// Both [`TubeMesh::source_areas`] and the ray-tube estimator call this helper
-/// so source-plane and detector-plane margins obey the exact same geometry.
-pub(crate) fn boundary_margin_strips(triangles: &[[u32; 3]], points: &[Vec2]) -> Vec<MarginStrip> {
-    if triangles.is_empty() {
+/// For large meshes (`n_tris >= 4096`), partitions the vertex range `0..n_verts`
+/// into 4 fixed bands and processes them in parallel so each band's scatter
+/// table fits in L2 cache and the output order is bit-identical regardless of
+/// thread count.
+pub(crate) fn find_boundary_edges_iter<I>(n_tris: usize, triangles: I, n_verts: usize) -> Vec<(u32, u32, u32)>
+where
+    I: Iterator<Item = [u32; 3]> + Clone + Sync,
+{
+    if n_tris == 0 || n_verts == 0 {
         return Vec::new();
     }
 
-    let n_verts = points.len();
-    // Pass 1: count half-edges bucketed by `u = min(a, b)`.
-    let mut counts = vec![0_u32; n_verts];
-    for &[a, b, c] in triangles {
-        counts[a.min(b) as usize] += 1;
-        counts[b.min(c) as usize] += 1;
-        counts[c.min(a) as usize] += 1;
+    const PARALLEL_BANDS: usize = 8;
+    if n_tris >= 4096 && n_verts >= PARALLEL_BANDS * 16 {
+        let band_size = n_verts.div_ceil(PARALLEL_BANDS);
+        let band_results: Vec<Vec<(u32, u32, u32)>> = (0..PARALLEL_BANDS)
+            .into_par_iter()
+            .map(|band| {
+                let u_lo = band * band_size;
+                let u_hi = (u_lo + band_size).min(n_verts);
+                if u_lo >= u_hi {
+                    return Vec::new();
+                }
+                find_boundary_edges_band(triangles.clone(), u_lo, u_hi)
+            })
+            .collect();
+        let total_edges: usize = band_results.iter().map(Vec::len).sum();
+        let mut edges = Vec::with_capacity(total_edges);
+        for part in band_results {
+            edges.extend(part);
+        }
+        return edges;
     }
 
-    // Exclusive prefix sum into offsets.
-    let mut offsets = vec![0_usize; n_verts + 1];
-    let mut total = 0_usize;
-    for i in 0..n_verts {
-        offsets[i] = total;
-        total += counts[i] as usize;
+    find_boundary_edges_band(triangles, 0, n_verts)
+}
+
+/// Extracts boundary edges whose smaller endpoint `u = min(a, b)` lies in
+/// `[u_lo, u_hi)`.
+fn find_boundary_edges_band<I>(triangles: I, u_lo: usize, u_hi: usize) -> Vec<(u32, u32, u32)>
+where
+    I: Iterator<Item = [u32; 3]> + Clone,
+{
+    let band_len = u_hi - u_lo;
+    #[allow(clippy::cast_possible_truncation)]
+    let lo_u32 = u_lo as u32;
+    #[allow(clippy::cast_possible_truncation)]
+    let hi_u32 = u_hi as u32;
+
+    // Pass 1: count half-edges bucketed by `u = min(a, b)` in `[u_lo, u_hi)`.
+    let mut offsets = vec![0_u32; band_len + 1];
+    for [a, b, c] in triangles.clone() {
+        let u0 = a.min(b);
+        if u0 >= lo_u32 && u0 < hi_u32 {
+            offsets[(u0 - lo_u32) as usize + 1] += 1;
+        }
+        let u1 = b.min(c);
+        if u1 >= lo_u32 && u1 < hi_u32 {
+            offsets[(u1 - lo_u32) as usize + 1] += 1;
+        }
+        let u2 = c.min(a);
+        if u2 >= lo_u32 && u2 < hi_u32 {
+            offsets[(u2 - lo_u32) as usize + 1] += 1;
+        }
     }
-    offsets[n_verts] = total;
+
+    // In-place exclusive prefix sum into `offsets`.
+    let mut running = 0_u32;
+    for slot in &mut offsets[1..] {
+        running += *slot;
+        *slot = running;
+    }
+    let total = running as usize;
+    if total == 0 {
+        return Vec::new();
+    }
 
     // Pass 2: scatter `(v = max(a, b), opposite_w)` into per-vertex buckets.
-    let mut cursor = offsets[..n_verts].to_vec();
+    let mut cursor = offsets[..band_len].to_vec();
     let mut entries = vec![(0_u32, 0_u32); total];
     let mut push_edge = |a: u32, b: u32, w: u32| {
         let (u, v) = if a < b { (a, b) } else { (b, a) };
-        let slot = &mut cursor[u as usize];
-        entries[*slot] = (v, w);
-        *slot += 1;
+        if u >= lo_u32 && u < hi_u32 {
+            let slot = &mut cursor[(u - lo_u32) as usize];
+            entries[*slot as usize] = (v, w);
+            *slot += 1;
+        }
     };
-    for &[a, b, c] in triangles {
+    for [a, b, c] in triangles {
         push_edge(a, b, c);
         push_edge(b, c, a);
         push_edge(c, a, b);
     }
 
     // Pass 3: within each tiny bucket (~3 entries), find `v` appearing once.
-    let mut boundary_edges = Vec::new();
-    for u in 0..n_verts {
-        let bucket = &entries[offsets[u]..offsets[u + 1]];
-        if bucket.is_empty() {
+    let mut edges = Vec::new();
+    for local_u in 0..band_len {
+        let start = offsets[local_u] as usize;
+        let end = offsets[local_u + 1] as usize;
+        if start == end {
             continue;
         }
+        let bucket = &entries[start..end];
         for (i, &(v, w)) in bucket.iter().enumerate() {
             let mut dup = false;
             for (j, &(v2, _)) in bucket.iter().enumerate() {
@@ -372,30 +641,38 @@ pub(crate) fn boundary_margin_strips(triangles: &[[u32; 3]], points: &[Vec2]) ->
                     break;
                 }
             }
-            if dup {
-                continue;
+            if !dup {
+                #[allow(clippy::cast_possible_truncation)]
+                edges.push(((u_lo + local_u) as u32, v, w));
             }
-            let p_u = points[u];
-            let p_v = points[v as usize];
-            let p_w = points[w as usize];
-            let e = p_v - p_u;
-            let len = e.norm();
-            if len > EDGE_LEN_EPS {
-                let area = signed_area(p_u, p_v, p_w).abs();
-                let d = area / len; // = 0.5 * height
-                if d > 0.0 {
-                    let mut n_out = Vec2::new(e.y, -e.x) / len;
-                    if (p_w - p_u).dot(&n_out) > 0.0 {
-                        n_out = -n_out;
-                    }
-                    #[allow(clippy::cast_possible_truncation)]
-                    boundary_edges.push(BoundaryEdge {
-                        u: u as u32,
-                        v,
-                        d,
-                        n_out,
-                    });
+        }
+    }
+    edges
+}
+
+/// Constructs mitred half-tube margin strips from pre-extracted boundary edges
+/// `(u, v, opposite_w)` evaluated at `points`.
+pub(crate) fn margin_strips_from_edges(edges: &[(u32, u32, u32)], points: &[Vec2]) -> Vec<MarginStrip> {
+    if edges.is_empty() {
+        return Vec::new();
+    }
+
+    let mut boundary_edges = Vec::with_capacity(edges.len());
+    for &(u, v, w) in edges {
+        let p_u = points[u as usize];
+        let p_v = points[v as usize];
+        let p_w = points[w as usize];
+        let e = p_v - p_u;
+        let len = e.norm();
+        if len > EDGE_LEN_EPS {
+            let area = signed_area(p_u, p_v, p_w).abs();
+            let d = area / len; // = 0.5 * height
+            if d > 0.0 {
+                let mut n_out = Vec2::new(e.y, -e.x) / len;
+                if (p_w - p_u).dot(&n_out) > 0.0 {
+                    n_out = -n_out;
                 }
+                boundary_edges.push(BoundaryEdge { u, v, d, n_out });
             }
         }
     }
@@ -482,6 +759,16 @@ pub(crate) fn boundary_margin_strips(triangles: &[[u32; 3]], points: &[Vec2]) ->
     }
 
     strips
+}
+
+/// Extracts every boundary edge (an undirected edge belonging to exactly one
+/// triangle in `triangles`) and constructs its mitred half-tube margin strip.
+///
+/// Both [`TubeMesh::source_areas`] and the ray-tube estimator call this helper
+/// so source-plane and detector-plane margins obey the exact same geometry.
+pub(crate) fn boundary_margin_strips(triangles: &[[u32; 3]], points: &[Vec2]) -> Vec<MarginStrip> {
+    let edges = find_boundary_edges(triangles, points.len());
+    margin_strips_from_edges(&edges, points)
 }
 
 /// Solves `Δ · n1 = d1`, `Δ · n2 = d2` for the mitre corner offset `Δ`.

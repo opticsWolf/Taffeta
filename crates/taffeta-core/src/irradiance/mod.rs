@@ -102,6 +102,29 @@ pub struct IrradianceMap {
     /// Irradiance in energy per mm², row-major (`iy * nx + ix`), evaluated at
     /// each cell centre.
     pub values: Vec<f64>,
+    /// Optional per-cell signed linear-interpolation error estimate at the
+    /// same cell centres as [`Self::values`], in energy per mm².
+    ///
+    /// Populated when [`RayTubes::with_uncertainty`] is enabled; `None`
+    /// otherwise. Within each non-fold live ray tube whose three corners admit
+    /// a well-conditioned quadratic fit, each cell stores the signed curvature
+    /// error estimate
+    /// `e(x) ≈ L(x) − f(x) = +½ Σ_{i<j} λᵢ λⱼ eᵢⱼᵀ H(λ) eᵢⱼ`,
+    /// where `eᵢⱼ` are the tube's detector edge vectors and `H(λ)` is the
+    /// barycentric blend of the three corner Hessians. At a concave-down peak
+    /// (`H ≺ 0`), `e(x) ≤ 0` because linear interpolation underestimates the
+    /// true peak. Cells covered only by boundary margin strips, fold tubes, or
+    /// tubes with an unfit corner receive `0.0`.
+    ///
+    /// This is a curvature-based **estimate**, not a guaranteed bound.
+    pub uncertainty: Option<Vec<f64>>,
+    /// Signed curvature error estimate at the peak cell of [`Self::values`],
+    /// in energy per mm², or `None` when uncertainty estimation is disabled.
+    ///
+    /// Follows the same sign convention as [`Self::uncertainty`]: subtracting
+    /// `peak_uncertainty` from [`Self::peak`] yields the curvature-corrected
+    /// irradiance at the peak cell. This is an estimate, not a bound.
+    pub peak_uncertainty: Option<f64>,
     /// Energy breakdown (hits, tubes, margins, unmeshed rays, off-grid).
     pub energy_report: EnergyReport,
     /// Caustic/fold detection summary.
@@ -138,6 +161,21 @@ impl IrradianceMap {
     #[must_use]
     pub fn peak(&self) -> f64 {
         self.values.iter().copied().fold(0.0_f64, f64::max)
+    }
+
+    /// Curvature-corrected cell-centre irradiance values (`values − uncertainty`),
+    /// or `None` when uncertainty estimation was not enabled.
+    ///
+    /// Exact for quadratic irradiance profiles (on non-fold tubes whose corners
+    /// are well-conditioned). Because higher-order derivatives are neglected,
+    /// this is a second-order **estimate**, not a guaranteed bound. Cells in
+    /// boundary margins or fold tubes have zero uncertainty and are returned
+    /// unchanged.
+    #[must_use]
+    pub fn corrected_values(&self) -> Option<Vec<f64>> {
+        self.uncertainty
+            .as_ref()
+            .map(|u| self.values.iter().zip(u).map(|(&v, &e)| v - e).collect())
     }
 }
 

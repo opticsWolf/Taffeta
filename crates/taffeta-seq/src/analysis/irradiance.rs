@@ -3,21 +3,23 @@
 //!
 //! Each ray starts on the entrance pupil (scaled by
 //! [`Launcher::pupil_radius`]) with uniform source irradiance `1 / (π R²)`, so
-//! the launched power over the pupil disc totals `1`. For grid patterns with
-//! 2-D source topology ([`PupilPattern::Hexapolar`] and
-//! [`PupilPattern::Rectangular`]), each ray's energy is
+//! the launched power over the pupil disc totals `1`. For patterns with 2-D
+//! source topology ([`PupilPattern::Hexapolar`], [`PupilPattern::Rectangular`],
+//! and [`PupilPattern::Sobol`]), each ray's energy is
 //! `(1 / A_pupil) · A_src · throughput`, where `A_src` is its source cell from
 //! [`TubeMesh::source_areas`] and `throughput` is the sequential trace's
-//! [`TraceResult::throughput`](crate::trace::TraceResult::throughput). The same
-//! [`RaySample`] slice is passed to whichever [`Estimator`] the caller chooses
+//! [`TraceResult::throughput`](crate::trace::TraceResult::throughput). Sobol
+//! pupil points are triangulated once at the source with
+//! [`TubeMesh::delaunay_in_disc`], dropping triangles whose circumcentre lies
+//! outside the pupil disc so the rim is not bridged. The same [`RaySample`]
+//! slice is passed to whichever [`Estimator`] the caller chooses
 //! ([`RayTubes`](taffeta_core::irradiance::RayTubes),
 //! [`Binning`](taffeta_core::irradiance::Binning), etc.), so estimators compare
 //! on equal terms.
 //!
-//! [`PupilPattern::Cross`] has no 2-D topology and [`PupilPattern::Sobol`] does
-//! not yet have a source triangulation; both work with
+//! [`PupilPattern::Cross`] has no 2-D topology; it works with
 //! [`Binning`](taffeta_core::irradiance::Binning) (equal share `1 / N` per
-//! ray) and return a clear [`SeqError::Analysis`] error when given to
+//! ray) and returns a clear [`SeqError::Analysis`] error when given to
 //! [`RayTubes`](taffeta_core::irradiance::RayTubes).
 
 use std::f64::consts::PI;
@@ -99,8 +101,8 @@ pub struct IrradianceSamples {
     pub pattern: PupilPattern,
     /// Traced ray samples in pattern order.
     pub samples: Vec<RaySample>,
-    /// Source-plane tube mesh (`Some` for `Hexapolar` and `Rectangular`,
-    /// `None` for `Cross` and `Sobol`).
+    /// Source-plane tube mesh (`Some` for `Hexapolar`, `Rectangular`, and
+    /// `Sobol`; `None` for `Cross`).
     pub mesh: Option<TubeMesh>,
 }
 
@@ -145,7 +147,11 @@ impl IrradianceSamples {
                 m.retain(&mask);
                 (Some(m), mask)
             }
-            PupilPattern::Cross { .. } | PupilPattern::Sobol { .. } => (None, vec![true; n_points]),
+            PupilPattern::Sobol { .. } => {
+                let m = TubeMesh::delaunay_in_disc(&source_points, Vec2::zeros(), pupil_radius_mm)?;
+                (Some(m), vec![true; n_points])
+            }
+            PupilPattern::Cross { .. } => (None, vec![true; n_points]),
         };
 
         // Per-ray source cell area A_src.
@@ -256,18 +262,17 @@ impl IrradianceSamples {
     ///
     /// # Errors
     /// [`SeqError::Analysis`] if `estimator` requires a [`TubeMesh`] and this
-    /// pattern has none (`Cross` or `Sobol`), or [`SeqError::Core`] for invalid
-    /// grid inputs.
+    /// pattern has none (`Cross`), or [`SeqError::Core`] for invalid grid
+    /// inputs.
     pub fn estimate(&self, grid: &MapGrid, estimator: &dyn Estimator) -> Result<IrradianceMap> {
         estimator.estimate(grid, &self.samples, self.mesh.as_ref()).map_err(|err| {
             if self.mesh.is_none() {
                 let kind = match self.pattern {
                     PupilPattern::Cross { .. } => "Cross",
-                    PupilPattern::Sobol { .. } => "Sobol",
                     _ => "this",
                 };
                 SeqError::Analysis(format!(
-                    "{kind} pupil pattern has no ray-tube mesh ({err}); use Binning or a Hexapolar/Rectangular pattern"
+                    "{kind} pupil pattern has no ray-tube mesh ({err}); use Binning or a Hexapolar/Rectangular/Sobol pattern"
                 ))
             } else {
                 SeqError::Core(err)

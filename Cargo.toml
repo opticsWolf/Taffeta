@@ -44,6 +44,7 @@ thiserror = "2"
 rayon     = "1"
 navette   = "0.12.0"
 ndarray   = "0.16"
+spade     = "2.15"
 
 taffeta-core      = { path = "crates/taffeta-core" }
 taffeta-seq       = { path = "crates/taffeta-seq" }
