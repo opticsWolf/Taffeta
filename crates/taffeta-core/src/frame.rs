@@ -154,19 +154,25 @@ impl Frame {
     /// A sequential stack is a chain of translations nine times in ten (every
     /// row of a Cooke triplet, every row of any untilted prescription), and a
     /// quaternion rotation is twenty multiplies a caller does not need. The test
-    /// is on the stored quaternion, not on the matrix: `(±1, 0, 0, 0)` is the
-    /// only form that rotates **exactly** nothing, and it is the form
-    /// [`Frame::translation`] produces, because `sin(0°)` is `0` and the product
-    /// of three of them is `(1, 0, 0, 0)` to the bit.
+    /// is on the stored quaternion, not on the matrix: a unit scalar part and a
+    /// zero vector part, `(w, i, j, k) = (±1, 0, 0, 0)`, is the only form that
+    /// rotates **exactly** nothing, and it is the form [`Frame::translation`]
+    /// produces, because `sin(0°)` is `0` and the product of three of them is
+    /// `(1, 0, 0, 0)` to the bit.
     ///
     /// The negation `(−1, 0, 0, 0)` is the same rotation and is exact too: the
     /// quaternion sandwich is `t·w + q×t + v` with `t = 0`, which is `v` either
     /// way.
+    ///
+    /// nalgebra stores the coordinates vector-first, `(i, j, k, w)`, so the
+    /// scalar part is the **last** slot. Reading the first one instead asks
+    /// "is this an exact half turn about local x?", which is the answer for a
+    /// 180° [`Rotation3`] and the wrong fast path for it.
     #[must_use]
     #[inline]
     fn is_unrotated(&self) -> bool {
         let q = self.local_to_global.rotation.as_vector();
-        q[0].abs() == 1.0 && q[1] == 0.0 && q[2] == 0.0 && q[3] == 0.0
+        q[3].abs() == 1.0 && q[0] == 0.0 && q[1] == 0.0 && q[2] == 0.0
     }
 
     /// Global point → local point.
@@ -174,8 +180,9 @@ impl Frame {
     #[inline]
     pub fn to_local_point(&self, point: Vec3) -> Vec3 {
         if self.is_unrotated() {
-            // `R⁻¹ = I` exactly, and the cached inverse's translation is `−t`.
-            return point - self.global_to_local.translation.vector;
+            // `R⁻¹ = I` exactly, and the cached inverse's translation is `−t`,
+            // so this is `point + (−t)`.
+            return point + self.global_to_local.translation.vector;
         }
         self.global_to_local.transform_point(&Point3::from(point)).coords
     }
@@ -531,6 +538,48 @@ mod tests {
             f.to_global_point(v(0.5, 0.5, 0.5)),
             v(1.5, 2.5, 3.5),
             "translation only",
+        );
+        Ok(())
+    }
+
+    // A half turn about x is not the identity: nalgebra stores a quaternion
+    // vector-first, so an exact 180° rotation is `(1, 0, 0, 0)` — the form a
+    // scalar-first test reads as "unrotated" and then skips the rotation on,
+    // placing every point and direction as if the frame were a translation.
+    #[test]
+    fn a_half_turn_about_x_rotates() -> TestResult {
+        let rotation = Rotation3::from_matrix_unchecked(Matrix3::from_columns(&[Vec3::x(), -Vec3::y(), -Vec3::z()]));
+        let f = Frame::from_rotation(v(0.0, 0.0, -10.0), &rotation)?;
+        assert_close(f.to_global_direction(Vec3::y()), -Vec3::y(), "Rx(180°) y→−y");
+        assert_close(f.to_global_direction(Vec3::z()), -Vec3::z(), "Rx(180°) z→−z");
+        assert_close(
+            f.to_global_point(v(1.0, 2.0, 0.0)),
+            v(1.0, -2.0, -10.0),
+            "Rx(180°) keeps local x and turns y and z",
+        );
+        // The unrotated fast path has to answer in both directions: a
+        // translation is the frame whose rotation is exactly nothing, and the
+        // cached inverse's translation is `−origin`, so global → local **adds**
+        // it. (Getting this wrong is invisible while the identity is never
+        // recognised as such.)
+        let t = Frame::translation(v(1.0, 2.0, -3.0))?;
+        assert_close(
+            t.to_local_point(v(1.5, 2.5, -2.5)),
+            v(0.5, 0.5, 0.5),
+            "a translation back",
+        );
+        assert_close(
+            t.to_global_point(v(0.5, 0.5, 0.5)),
+            v(1.5, 2.5, -2.5),
+            "a translation out",
+        );
+        // Any other rotation about x has a non-zero vector part in either
+        // order, and the same rule has to answer for it too.
+        let third = Frame::from_tilts_rad(Vec3::zeros(), 2.0, 0.0, 0.0)?;
+        assert_close(
+            third.to_global_direction(Vec3::y()),
+            v(0.0, -0.4161468365471424, 0.9092974268256817),
+            "Rx(2 rad)",
         );
         Ok(())
     }
