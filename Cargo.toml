@@ -7,6 +7,7 @@ members = [
     "crates/taffeta-materials",
     "crates/taffeta-waveguide",
     "crates/taffeta-io",
+    "crates/taffeta-color",
     "crates/taffeta",
     # The Python bindings: a cdylib that PyO3 links, built with maturin. It is a
     # member so `cargo build`/`cargo check --workspace` covers it, and out of
@@ -22,6 +23,7 @@ default-members = [
     "crates/taffeta-materials",
     "crates/taffeta-waveguide",
     "crates/taffeta-io",
+    "crates/taffeta-color",
     "crates/taffeta",
 ]
 # Vendored upstream sources: read-only material to copy code from, not built.

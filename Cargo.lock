@@ -785,6 +785,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "taffeta-color"
+version = "0.1.0"
+dependencies = [
+ "navette",
+ "thiserror",
+]
+
+[[package]]
 name = "taffeta-core"
 version = "0.1.0"
 dependencies = [

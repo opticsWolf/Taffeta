@@ -266,13 +266,6 @@ fn energy_color(energy: f64) -> [f32; 3] {
 }
 
 fn wavelength_color(wavelength: f64) -> [f32; 3] {
-    let nm = wavelength.clamp(380.0, 780.0) as f32;
-    match nm {
-        ..440.0 => [(440.0 - nm) / 60.0, 0.18, 1.0],
-        ..490.0 => [0.0, (nm - 440.0) / 50.0, 1.0],
-        ..510.0 => [0.0, 1.0, (510.0 - nm) / 20.0],
-        ..580.0 => [(nm - 510.0) / 70.0, 1.0, 0.0],
-        ..645.0 => [1.0, (645.0 - nm) / 65.0, 0.0],
-        _ => [1.0, 0.09, 0.04],
-    }
+    let rgb = taffeta_color::wavelength_display_rgb(wavelength);
+    [rgb[0] as f32, rgb[1] as f32, rgb[2] as f32]
 }

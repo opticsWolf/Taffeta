@@ -1,0 +1,96 @@
+//! Emissive spectrum-to-XYZ integration and chromaticity helpers.
+
+use navette::color::common::xyz_to_uv_prime;
+
+use crate::ColorError;
+use crate::cie::{Observer, cmf};
+
+pub(crate) fn validate_wavelength_grid(
+    wavelengths_nm: &[f64],
+    values: &[f64],
+    context: &'static str,
+) -> Result<(), ColorError> {
+    if wavelengths_nm.len() != values.len() {
+        return Err(ColorError::LengthMismatch {
+            context,
+            expected: wavelengths_nm.len(),
+            actual: values.len(),
+        });
+    }
+    if wavelengths_nm.len() < 2 {
+        return Err(ColorError::TooFewSamples {
+            count: wavelengths_nm.len(),
+        });
+    }
+    if !wavelengths_nm[0].is_finite() {
+        return Err(ColorError::NonIncreasingWavelengths { index: 0 });
+    }
+    for i in 1..wavelengths_nm.len() {
+        if !wavelengths_nm[i].is_finite() || wavelengths_nm[i] <= wavelengths_nm[i - 1] {
+            return Err(ColorError::NonIncreasingWavelengths { index: i });
+        }
+    }
+    Ok(())
+}
+
+/// Integrate an emissive spectral power distribution against a CIE observer's
+/// colour-matching functions using the trapezoidal rule on `wavelengths_nm`.
+///
+/// Arbitrary, non-uniform strictly increasing wavelength grids are supported.
+pub fn spectrum_to_xyz(wavelengths_nm: &[f64], power: &[f64], observer: Observer) -> Result<[f64; 3], ColorError> {
+    validate_wavelength_grid(wavelengths_nm, power, "spectrum_to_xyz")?;
+
+    let mut xyz = [0.0; 3];
+    let first = cmf(observer, wavelengths_nm[0]);
+    let mut prev_f = [power[0] * first[0], power[0] * first[1], power[0] * first[2]];
+    for i in 1..wavelengths_nm.len() {
+        let d_lambda = wavelengths_nm[i] - wavelengths_nm[i - 1];
+        let c = cmf(observer, wavelengths_nm[i]);
+        let f = [power[i] * c[0], power[i] * c[1], power[i] * c[2]];
+        xyz[0] += 0.5 * (prev_f[0] + f[0]) * d_lambda;
+        xyz[1] += 0.5 * (prev_f[1] + f[1]) * d_lambda;
+        xyz[2] += 0.5 * (prev_f[2] + f[2]) * d_lambda;
+        prev_f = f;
+    }
+    Ok(xyz)
+}
+
+/// Sum discrete spectral lines `(wavelength_nm, weight)` into CIE XYZ without
+/// wavelength-grid integration.
+pub fn lines_to_xyz(lines: &[(f64, f64)], observer: Observer) -> [f64; 3] {
+    let mut xyz = [0.0; 3];
+    for &(wavelength_nm, weight) in lines {
+        let c = cmf(observer, wavelength_nm);
+        xyz[0] += weight * c[0];
+        xyz[1] += weight * c[1];
+        xyz[2] += weight * c[2];
+    }
+    xyz
+}
+
+/// Compute CIE 1931 `(x, y)` chromaticity coordinates from `xyz`.
+///
+/// Returns `[0.0, 0.0]` if `X + Y + Z <= 1e-12`.
+pub fn xy(xyz: [f64; 3]) -> [f64; 2] {
+    let sum = xyz[0] + xyz[1] + xyz[2];
+    if sum > 1e-12 {
+        [xyz[0] / sum, xyz[1] / sum]
+    } else {
+        [0.0, 0.0]
+    }
+}
+
+/// Compute CIE 1976 `(u′, v′)` chromaticity coordinates from `xyz` via navette.
+pub fn uv_prime(xyz: [f64; 3]) -> (f64, f64) {
+    xyz_to_uv_prime(&xyz)
+}
+
+/// Estimate correlated colour temperature (CCT, in Kelvin) using McCamy's
+/// cubic approximation.
+///
+/// This formula is approximate and intended for chromaticities near the
+/// Planckian locus (roughly 2000 K to 12 500 K).
+pub fn cct_mccamy(xy: [f64; 2]) -> f64 {
+    let n = (xy[0] - 0.3320) / (0.1858 - xy[1]);
+    449.0 * n.powi(3) + 3525.0 * n.powi(2) + 6823.3 * n + 5520.33
+}

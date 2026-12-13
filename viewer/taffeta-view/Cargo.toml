@@ -7,6 +7,7 @@ license.workspace = true
 description = "UI-free geometry and camera for the Taffeta viewer"
 
 [dependencies]
+taffeta-color.workspace = true
 taffeta-core.workspace = true
 taffeta-seq.workspace = true
 taffeta-waveguide.workspace = true

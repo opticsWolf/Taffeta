@@ -17,6 +17,7 @@ license      = "MPL-2.0"
 
 [workspace.dependencies]
 taffeta           = { path = "../crates/taffeta" }
+taffeta-color     = { path = "../crates/taffeta-color" }
 taffeta-core      = { path = "../crates/taffeta-core" }
 taffeta-seq       = { path = "../crates/taffeta-seq" }
 taffeta-waveguide = { path = "../crates/taffeta-waveguide" }
