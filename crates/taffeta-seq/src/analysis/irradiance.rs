@@ -1,0 +1,368 @@
+//! Detector irradiance (light-level) maps at the image or any surface of a
+//! sequential system.
+//!
+//! Each ray starts on the entrance pupil (scaled by
+//! [`Launcher::pupil_radius`]) with uniform source irradiance `1 / (π R²)`, so
+//! the launched power over the pupil disc totals `1`. For grid patterns with
+//! 2-D source topology ([`PupilPattern::Hexapolar`] and
+//! [`PupilPattern::Rectangular`]), each ray's energy is
+//! `(1 / A_pupil) · A_src · throughput`, where `A_src` is its source cell from
+//! [`TubeMesh::source_areas`] and `throughput` is the sequential trace's
+//! [`TraceResult::throughput`](crate::trace::TraceResult::throughput). The same
+//! [`RaySample`] slice is passed to whichever [`Estimator`] the caller chooses
+//! ([`RayTubes`](taffeta_core::irradiance::RayTubes),
+//! [`Binning`](taffeta_core::irradiance::Binning), etc.), so estimators compare
+//! on equal terms.
+//!
+//! [`PupilPattern::Cross`] has no 2-D topology and [`PupilPattern::Sobol`] does
+//! not yet have a source triangulation; both work with
+//! [`Binning`](taffeta_core::irradiance::Binning) (equal share `1 / N` per
+//! ray) and return a clear [`SeqError::Analysis`] error when given to
+//! [`RayTubes`](taffeta_core::irradiance::RayTubes).
+
+use std::f64::consts::PI;
+
+use rayon::prelude::*;
+use taffeta_core::irradiance::{Estimator, IrradianceMap, MapGrid, RaySample, TubeMesh};
+use taffeta_core::types::Vec2;
+
+use crate::aiming::{AimingMode, Launcher};
+use crate::error::{Result, SeqError};
+use crate::field::Field;
+use crate::system::ResolvedSystem;
+use crate::trace::{self, Indices};
+
+use super::sampling::PupilPattern;
+
+/// Default fractional padding added around the hit bounding box by
+/// [`IrradianceAnalysis::compute_auto_with`] (5 % per side, i.e. 10 % wider
+/// than the hit span), so beam edges and half-tube margins sit inside the map.
+pub const DEFAULT_AUTO_GRID_PADDING: f64 = 0.05;
+
+/// Minimum fallback side length (mm) for an auto-sized grid when every ray
+/// hits the exact same point (an ideal paraxial focus).
+const MIN_AUTO_GRID_SPAN_MM: f64 = 1e-3;
+
+/// Ray-count threshold above which [`IrradianceSamples::trace`] traces rays in
+/// parallel with rayon.
+const PARALLEL_TRACE_THRESHOLD: usize = 256;
+
+/// Which surface of a sequential system an irradiance map is evaluated on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IrradianceSurface {
+    /// The system's image surface (`ResolvedSystem::image_index`).
+    #[default]
+    Image,
+    /// A specific surface index in the resolved system.
+    Index(usize),
+}
+
+impl IrradianceSurface {
+    /// Resolves this selector to a concrete surface index in `system`.
+    ///
+    /// # Errors
+    /// [`SeqError::NoSurfaces`] if the system has no image surface, or
+    /// [`SeqError::IndexOutOfRange`] if an explicit index is out of bounds.
+    pub fn resolve(self, system: &ResolvedSystem) -> Result<usize> {
+        let count = system.surfaces().len();
+        match self {
+            Self::Image => system.image_index().ok_or(SeqError::NoSurfaces),
+            Self::Index(index) => {
+                if index < count {
+                    Ok(index)
+                } else {
+                    Err(SeqError::IndexOutOfRange { index, count })
+                }
+            }
+        }
+    }
+}
+
+/// Traced pupil samples and optional source-plane [`TubeMesh`] ready to be
+/// passed to one or more [`Estimator`]s.
+///
+/// Building this once lets callers evaluate several estimators (for example
+/// [`RayTubes`](taffeta_core::irradiance::RayTubes) and
+/// [`Binning`](taffeta_core::irradiance::Binning)) on the exact same traced
+/// rays without re-tracing.
+#[derive(Debug, Clone)]
+pub struct IrradianceSamples {
+    /// Field that was traced.
+    pub field: Field,
+    /// Vacuum wavelength in nm.
+    pub wavelength_nm: f64,
+    /// Resolved surface index where detector hits were recorded.
+    pub surface: usize,
+    /// Entrance-pupil radius used to scale normalized pupil coordinates, in mm.
+    pub pupil_radius_mm: f64,
+    /// Pattern that generated these samples.
+    pub pattern: PupilPattern,
+    /// Traced ray samples in pattern order.
+    pub samples: Vec<RaySample>,
+    /// Source-plane tube mesh (`Some` for `Hexapolar` and `Rectangular`,
+    /// `None` for `Cross` and `Sobol`).
+    pub mesh: Option<TubeMesh>,
+}
+
+impl IrradianceSamples {
+    /// Launches and traces `pattern` for `field` using `launcher`, collecting
+    /// detector hits at `surface`.
+    ///
+    /// Rays that are blocked or vignetted at any surface up to and including
+    /// `surface` receive `hit: None`. For [`PupilPattern::Rectangular`], grid
+    /// corners outside the unit pupil disc are excluded from the mesh via
+    /// [`TubeMesh::retain`] and are not traced.
+    ///
+    /// # Errors
+    /// [`SeqError::NoSurfaces`], [`SeqError::IndexOutOfRange`],
+    /// [`SeqError::NoStop`], or any launch/trace error.
+    pub fn trace(
+        launcher: &Launcher<'_>,
+        field: Field,
+        pattern: PupilPattern,
+        surface: IrradianceSurface,
+    ) -> Result<Self> {
+        let system = launcher.system();
+        let target_index = surface.resolve(system)?;
+        let pupil_radius_mm = launcher.pupil_radius()?;
+        let pupil_area = PI * pupil_radius_mm * pupil_radius_mm;
+
+        let pupils = pattern.points();
+        let n_points = pupils.len();
+        let source_points: Vec<Vec2> = pupils
+            .iter()
+            .map(|p| Vec2::new(p.px * pupil_radius_mm, p.py * pupil_radius_mm))
+            .collect();
+
+        // Build source topology and active-ray mask.
+        let (mesh, active_mask): (Option<TubeMesh>, Vec<bool>) = match pattern {
+            PupilPattern::Hexapolar { rings } => (Some(TubeMesh::hexapolar(rings)), vec![true; n_points]),
+            PupilPattern::Rectangular { x, y } => {
+                let nx = x.max(1);
+                let ny = y.max(1);
+                let mask: Vec<bool> = pupils.iter().map(crate::field::Pupil::is_inside).collect();
+                let mut m = TubeMesh::rectangular(nx, ny);
+                m.retain(&mask);
+                (Some(m), mask)
+            }
+            PupilPattern::Cross { .. } | PupilPattern::Sobol { .. } => (None, vec![true; n_points]),
+        };
+
+        // Per-ray source cell area A_src.
+        let source_areas: Vec<f64> = match &mesh {
+            Some(m) => m.source_areas(&source_points),
+            None => {
+                let active_count = active_mask.iter().filter(|&&a| a).count();
+                #[allow(clippy::cast_precision_loss)]
+                let each = if active_count > 0 {
+                    pupil_area / active_count as f64
+                } else {
+                    0.0
+                };
+                active_mask
+                    .iter()
+                    .map(|&active| if active { each } else { 0.0 })
+                    .collect()
+            }
+        };
+
+        // Launch active rays.
+        let launches = launcher.for_field(field)?;
+        let mut active_indices = Vec::with_capacity(n_points);
+        let mut active_rays = Vec::with_capacity(n_points);
+        for (idx, (&pupil, &active)) in pupils.iter().zip(&active_mask).enumerate() {
+            if !active {
+                continue;
+            }
+            active_indices.push(idx);
+            active_rays.push(launches.launch(pupil)?);
+        }
+
+        // Trace active rays consuming TraceResult directly (no hot-path changes).
+        let indices = Indices::new(system, launcher.wavelength_nm());
+        let trace_results = if active_rays.len() >= PARALLEL_TRACE_THRESHOLD {
+            active_rays
+                .par_iter()
+                .map(|ray| trace::trace_with(system, ray, &indices))
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            active_rays
+                .iter()
+                .map(|ray| trace::trace_with(system, ray, &indices))
+                .collect::<Result<Vec<_>>>()?
+        };
+
+        let mut samples: Vec<RaySample> = source_points
+            .iter()
+            .map(|&source| RaySample {
+                source,
+                hit: None,
+                energy: 0.0,
+                sheet: 0,
+            })
+            .collect();
+
+        let inv_pupil_area = 1.0 / pupil_area;
+        for (orig_idx, result) in active_indices.into_iter().zip(trace_results) {
+            let blocked_at_or_before = result.blocked.is_some_and(|b| b.surface() <= target_index);
+            let hit = if blocked_at_or_before {
+                None
+            } else {
+                result
+                    .record(target_index)
+                    .filter(|r| !r.vignetted)
+                    .map(|r| Vec2::new(r.local.x, r.local.y))
+            };
+            let energy = inv_pupil_area * source_areas[orig_idx] * result.throughput;
+            samples[orig_idx].hit = hit;
+            samples[orig_idx].energy = energy;
+        }
+
+        Ok(Self {
+            field,
+            wavelength_nm: launcher.wavelength_nm(),
+            surface: target_index,
+            pupil_radius_mm,
+            pattern,
+            samples,
+            mesh,
+        })
+    }
+
+    /// Builds a square [`MapGrid`] centred on the traced hits, expanded by
+    /// `padding_fraction` of the hit span on each side.
+    ///
+    /// # Errors
+    /// [`SeqError::Analysis`] if no rays hit the target surface, or
+    /// [`SeqError::Core`] if the grid parameters are invalid.
+    pub fn auto_grid(&self, nx: usize, ny: usize, padding_fraction: f64) -> Result<MapGrid> {
+        let hits: Vec<Vec2> = self.samples.iter().filter_map(|s| s.hit).collect();
+        if hits.is_empty() {
+            return Err(SeqError::Analysis(format!(
+                "no rays reached surface {} to size an irradiance grid",
+                self.surface
+            )));
+        }
+        Ok(MapGrid::around_points(
+            &hits,
+            nx,
+            ny,
+            padding_fraction,
+            MIN_AUTO_GRID_SPAN_MM,
+        )?)
+    }
+
+    /// Runs `estimator` on these traced samples over `grid`.
+    ///
+    /// # Errors
+    /// [`SeqError::Analysis`] if `estimator` requires a [`TubeMesh`] and this
+    /// pattern has none (`Cross` or `Sobol`), or [`SeqError::Core`] for invalid
+    /// grid inputs.
+    pub fn estimate(&self, grid: &MapGrid, estimator: &dyn Estimator) -> Result<IrradianceMap> {
+        estimator.estimate(grid, &self.samples, self.mesh.as_ref()).map_err(|err| {
+            if self.mesh.is_none() {
+                let kind = match self.pattern {
+                    PupilPattern::Cross { .. } => "Cross",
+                    PupilPattern::Sobol { .. } => "Sobol",
+                    _ => "this",
+                };
+                SeqError::Analysis(format!(
+                    "{kind} pupil pattern has no ray-tube mesh ({err}); use Binning or a Hexapolar/Rectangular pattern"
+                ))
+            } else {
+                SeqError::Core(err)
+            }
+        })
+    }
+}
+
+/// Irradiance map analysis on a surface of a sequential system.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IrradianceAnalysis {
+    /// Field that was traced.
+    pub field: Field,
+    /// Vacuum wavelength in nm.
+    pub wavelength_nm: f64,
+    /// Resolved surface index where the map was evaluated.
+    pub surface: usize,
+    /// Entrance-pupil radius in mm.
+    pub pupil_radius_mm: f64,
+    /// Reconstructed irradiance map.
+    pub map: IrradianceMap,
+}
+
+impl IrradianceAnalysis {
+    /// Traces `pattern` through `system` and estimates irradiance on `grid` at
+    /// `surface`.
+    ///
+    /// # Errors
+    /// See [`Self::compute_with`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute(
+        system: &ResolvedSystem,
+        field: Field,
+        wavelength_nm: f64,
+        pattern: PupilPattern,
+        mode: AimingMode,
+        surface: IrradianceSurface,
+        grid: &MapGrid,
+        estimator: &dyn Estimator,
+    ) -> Result<Self> {
+        let launcher = Launcher::new(system, wavelength_nm)?.with_mode(mode);
+        Self::compute_with(&launcher, field, pattern, surface, grid, estimator)
+    }
+
+    /// Traces `pattern` with a prepared `launcher` and estimates irradiance on
+    /// `grid` at `surface`.
+    ///
+    /// # Errors
+    /// Launch, trace, surface-resolution, or estimator errors.
+    pub fn compute_with(
+        launcher: &Launcher<'_>,
+        field: Field,
+        pattern: PupilPattern,
+        surface: IrradianceSurface,
+        grid: &MapGrid,
+        estimator: &dyn Estimator,
+    ) -> Result<Self> {
+        let traced = IrradianceSamples::trace(launcher, field, pattern, surface)?;
+        let map = traced.estimate(grid, estimator)?;
+        Ok(Self {
+            field: traced.field,
+            wavelength_nm: traced.wavelength_nm,
+            surface: traced.surface,
+            pupil_radius_mm: traced.pupil_radius_mm,
+            map,
+        })
+    }
+
+    /// Convenience wrapper that traces `pattern` with `launcher`, auto-sizes a
+    /// square `nx × ny` grid around the detector hits (with `padding_fraction`
+    /// on each side; see [`DEFAULT_AUTO_GRID_PADDING`]), and estimates the
+    /// irradiance map.
+    ///
+    /// # Errors
+    /// Launch, trace, surface-resolution, empty-hit, or estimator errors.
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_auto_with(
+        launcher: &Launcher<'_>,
+        field: Field,
+        pattern: PupilPattern,
+        surface: IrradianceSurface,
+        nx: usize,
+        ny: usize,
+        padding_fraction: f64,
+        estimator: &dyn Estimator,
+    ) -> Result<Self> {
+        let traced = IrradianceSamples::trace(launcher, field, pattern, surface)?;
+        let grid = traced.auto_grid(nx, ny, padding_fraction)?;
+        let map = traced.estimate(&grid, estimator)?;
+        Ok(Self {
+            field: traced.field,
+            wavelength_nm: traced.wavelength_nm,
+            surface: traced.surface,
+            pupil_radius_mm: traced.pupil_radius_mm,
+            map,
+        })
+    }
+}

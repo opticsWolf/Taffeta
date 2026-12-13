@@ -46,6 +46,7 @@ pub mod frame;
 pub mod fresnel;
 pub mod geometry;
 pub mod interaction;
+pub mod irradiance;
 pub mod material;
 pub mod phase;
 pub mod polarization;

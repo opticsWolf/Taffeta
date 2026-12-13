@@ -34,8 +34,10 @@
 //! deposited quantity exactly and damps the grid noise of a sparse set of
 //! hits.
 
-use taffeta_core::Vec3;
+pub use taffeta_core::irradiance::SubBin;
+use taffeta_core::irradiance::{MapGrid, deposit_with};
 use taffeta_core::polarization::Stokes;
+use taffeta_core::{Vec2, Vec3};
 
 use crate::error::{Error, Result, positive};
 use crate::scene::Scene;
@@ -258,21 +260,6 @@ impl MapSpread {
         let count = self.batches as f64;
         (self.m2.get(index).copied().unwrap_or(0.0) / (count * (count - 1.0))).sqrt()
     }
-}
-
-/// How a detector hit is deposited into the eyebox map.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SubBin {
-    /// The hit lands in the one cell that contains it. Exact for a dense map,
-    /// and the default, so existing maps do not move.
-    #[default]
-    Nearest,
-    /// The hit is spread over the cells whose corners surround it, with
-    /// bilinear weights by its position within its cell (cloud-in-cell). A hit
-    /// at a cell centre lands in one cell; a hit on a cell corner splits four
-    /// ways. The total weight is conserved, and a sparse uniform source comes
-    /// out flatter.
-    CloudInCell,
 }
 
 /// A flatness figure of merit over an eyebox map.
@@ -822,70 +809,52 @@ impl Eyebox {
                 self.outside += hit.energy;
                 continue;
             };
-            match self.sub_bin {
-                SubBin::Nearest => match self.bin(&local) {
-                    Some((ix, iy)) => {
-                        let offset = self.offset(slot);
-                        let index = offset + iy * self.bins_x + ix;
-                        self.bins[index] += hit.energy;
-                        if let (Some(map), Some(stokes)) = (self.stokes.as_mut(), hit.stokes)
-                            && let Some(cell) = map.get_mut(index)
-                        {
-                            cell.add(&stokes);
-                        }
-                    }
-                    None => self.outside += hit.energy,
-                },
-                SubBin::CloudInCell => self.deposit(slot, &local, hit.energy, hit.stokes),
-            }
+            self.deposit(slot, &local, hit.energy, hit.stokes);
         }
         Ok(())
     }
 
-    /// Deposits `energy` — and the Stokes vector that came with it — at `local`
-    /// cloud-in-cell style, or books it outside when the point is off the eyebox.
-    ///
-    /// A neighbour that falls off the grid is folded back onto the edge cell it
-    /// fell off, so a hit anywhere inside the extent deposits exactly `energy`
-    /// (and exactly `stokes`): the assignment conserves weight, it only smooths
-    /// it.
-    fn deposit(&mut self, slot: usize, local: &Vec3, energy: f64, stokes: Option<Stokes>) {
-        let (Some(ux), Some(uy)) = (
-            self.fraction_along(local.x, self.extent_x_mm),
-            self.fraction_along(local.y, self.extent_y_mm),
-        ) else {
-            self.outside += energy;
-            return;
-        };
-        let x = axis_weights(ux, self.bins_x);
-        let y = axis_weights(uy, self.bins_y);
-        let offset = self.offset(slot);
-        for (ix, wx) in x {
-            for (iy, wy) in y {
-                let index = offset + iy * self.bins_x + ix;
-                let weight = wx * wy;
-                self.bins[index] += energy * weight;
-                if let (Some(map), Some(stokes)) = (self.stokes.as_mut(), stokes)
-                    && let Some(cell) = map.get_mut(index)
-                {
-                    let mut part = stokes;
-                    part.s0 *= weight;
-                    part.s1 *= weight;
-                    part.s2 *= weight;
-                    part.s3 *= weight;
-                    cell.add(&part);
-                }
-            }
+    /// The detector grid descriptor shared with `taffeta_core::irradiance`.
+    #[inline]
+    fn map_grid(&self) -> MapGrid {
+        MapGrid {
+            x_mm: self.extent_x_mm,
+            y_mm: self.extent_y_mm,
+            nx: self.bins_x,
+            ny: self.bins_y,
         }
     }
 
-    /// Where a coordinate sits across its extent, `0.0` at the low edge and
-    /// `1.0` at the high one, or `None` outside.
-    fn fraction_along(&self, value: f64, (low, high): (f64, f64)) -> Option<f64> {
-        if value < low || value > high {
-            return None;
+    /// Deposits `energy` — and the Stokes vector that came with it — at `local`
+    /// using [`Self::sub_bin`], or books it outside when the point is off the
+    /// eyebox.
+    ///
+    /// Delegates to [`taffeta_core::irradiance::deposit_with`] so the eyebox
+    /// and core [`Binning`](taffeta_core::irradiance::Binning) share one
+    /// deposition kernel.
+    fn deposit(&mut self, slot: usize, local: &Vec3, energy: f64, stokes: Option<Stokes>) {
+        let grid = self.map_grid();
+        let offset = self.offset(slot);
+        let point = Vec2::new(local.x, local.y);
+        let bins = &mut self.bins;
+        let stokes_map = &mut self.stokes;
+        let inside = deposit_with(&grid, self.sub_bin, point, |cell, weight| {
+            let index = offset + cell;
+            bins[index] += energy * weight;
+            if let (Some(map), Some(stokes)) = (stokes_map.as_mut(), stokes)
+                && let Some(slot_cell) = map.get_mut(index)
+            {
+                let mut part = stokes;
+                part.s0 *= weight;
+                part.s1 *= weight;
+                part.s2 *= weight;
+                part.s3 *= weight;
+                slot_cell.add(&part);
+            }
+        });
+        if !inside {
+            self.outside += energy;
         }
-        Some((value - low) / (high - low))
     }
 
     /// Bins a whole batch of traces against a source's rays.
@@ -914,32 +883,7 @@ impl Eyebox {
 
     /// Whether a local detector hit can contribute energy to this map.
     pub(crate) fn contains(&self, local: &Vec3) -> bool {
-        let (x0, x1) = self.extent_x_mm;
-        let (y0, y1) = self.extent_y_mm;
-        (x0..=x1).contains(&local.x) && (y0..=y1).contains(&local.y)
-    }
-
-    /// The (ix, iy) cell of a point in the detector's local frame, or `None`
-    /// outside the extent.
-    fn bin(&self, local: &Vec3) -> Option<(usize, usize)> {
-        let (x0, x1) = self.extent_x_mm;
-        let (y0, y1) = self.extent_y_mm;
-        if !self.contains(local) {
-            return None;
-        }
-        #[allow(
-            clippy::cast_precision_loss,
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss
-        )]
-        let ix = (((local.x - x0) / (x1 - x0) * self.bins_x as f64) as usize).min(self.bins_x - 1);
-        #[allow(
-            clippy::cast_precision_loss,
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss
-        )]
-        let iy = (((local.y - y0) / (y1 - y0) * self.bins_y as f64) as usize).min(self.bins_y - 1);
-        Some((ix, iy))
+        self.map_grid().contains(Vec2::new(local.x, local.y))
     }
 
     /// The map of one field and wavelength, row-major with [`Eyebox::bins_y`]
@@ -1136,28 +1080,6 @@ impl Eyebox {
     pub fn closes(&self, tolerance: f64, reference: f64) -> bool {
         (self.delivered.iter().sum::<f64>() + self.outside - reference).abs() <= tolerance
     }
-}
-
-/// The two cells one axis coordinate touches, and their weights.
-///
-/// `u` is the position across the extent on `[0, 1]` and the bins are
-/// cell-centred, so `u = 0.5 / bins` is the centre of cell 0 and `u = 0` is its
-/// low corner. The pair sums to exactly one weight; a cell index that falls off
-/// the grid — which happens only in the half-cell border where a corner lies
-/// inside the first or last cell — is folded back onto the edge cell, so the
-/// hit's weight is never lost.
-fn axis_weights(u: f64, bins: usize) -> [(usize, f64); 2] {
-    let last = bins.saturating_sub(1);
-    #[allow(clippy::cast_precision_loss)]
-    let continuous = u * bins as f64 - 0.5;
-    let base = continuous.floor();
-    let fraction = continuous - base;
-    #[allow(clippy::cast_possible_truncation)]
-    let low = base as i64;
-    // The indices are only ever `-1 ..= bins`, so clamping is the whole fold.
-    #[allow(clippy::cast_sign_loss)]
-    let fold = |index: i64| -> usize { index.clamp(0, last as i64) as usize };
-    [(fold(low), 1.0 - fraction), (fold(low + 1), fraction)]
 }
 
 #[cfg(test)]
@@ -1375,6 +1297,55 @@ mod tests {
         let total: f64 = map.iter().sum();
         assert!((total - 1.0).abs() < 1e-15, "{map:?}");
         assert!(eyebox.outside().abs() < 1e-15, "inside the extent is not outside");
+        Ok(())
+    }
+
+    #[test]
+    fn core_binning_matches_eyebox_per_cell_energies_in_both_modes() -> Result<()> {
+        use taffeta_core::irradiance::{Binning, Estimator, MapGrid, RaySample};
+
+        let (scene, detector) = scene_with_detector()?;
+        let hits = [
+            (1.25, -1.25, 1.0), // exact bin centre
+            (0.0, 0.0, 0.8),    // exact bin corner
+            (0.6, 0.3, 1.3),    // interior off-centre
+            (-5.0, -5.0, 0.5),  // low border corner (folded)
+            (4.9, 4.9, 0.7),    // high border half-cell (folded)
+            (8.0, 0.0, 0.4),    // outside extent
+        ];
+
+        let grid = MapGrid::new((-5.0, 5.0), (-5.0, 5.0), 4, 4)?;
+        let cell_area = grid.cell_area();
+
+        for mode in [SubBin::Nearest, SubBin::CloudInCell] {
+            let mut eyebox = four_by_four(detector, mode)?;
+            let mut samples = Vec::with_capacity(hits.len());
+            for &(x, y, e) in &hits {
+                let ray = Ray::new(Vec3::new(x, y, 0.0), Vec3::z(), 532.0, e)?;
+                let traced = Tracer::new(&scene, &TraceConfig::deterministic()).trace_one(&ray, 1)?;
+                eyebox.accumulate(&scene, &traced, 0, 0)?;
+                samples.push(RaySample {
+                    source: Vec2::new(x, y),
+                    hit: Some(Vec2::new(x, y)),
+                    energy: e,
+                    sheet: 0,
+                });
+            }
+
+            let map = Binning::new(mode).estimate(&grid, &samples, None)?;
+            let eye_cells = eyebox.map(0, 0)?;
+            for (i, (&val, &expected_e)) in map.values.iter().zip(eye_cells).enumerate() {
+                let bin_e = val * cell_area;
+                assert!(
+                    (bin_e - expected_e).abs() < 1e-14,
+                    "mode={mode:?} cell {i}: core={bin_e}, eyebox={expected_e}"
+                );
+            }
+            assert!(
+                (map.energy_report.outside_energy - eyebox.outside()).abs() < 1e-15,
+                "mode={mode:?} outside mismatch"
+            );
+        }
         Ok(())
     }
 }
