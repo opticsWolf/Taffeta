@@ -60,7 +60,10 @@ impl Regional {
     /// A regional interaction with a default for everywhere outside.
     #[must_use]
     pub fn new(default: Arc<dyn Interaction>) -> Self {
-        Self { default, regions: Vec::new() }
+        Self {
+            default,
+            regions: Vec::new(),
+        }
     }
 
     /// Adds a footprint and the interaction inside it.
@@ -163,11 +166,7 @@ impl GuidedGrating {
     /// A transmission grating emitting `orders` with the given efficiency; the
     /// difference goes back into the guided order 0.
     #[must_use]
-    pub fn new(
-        phase: Arc<dyn PhaseProfile>,
-        orders: Vec<i32>,
-        efficiency: Arc<dyn OrderEfficiency>,
-    ) -> Self {
+    pub fn new(phase: Arc<dyn PhaseProfile>, orders: Vec<i32>, efficiency: Arc<dyn OrderEfficiency>) -> Self {
         Self(Diffractive {
             phase,
             side: Side::Transmit,
@@ -309,7 +308,9 @@ impl Table1D {
             return Err(Error::InvalidParameter("profile samples must be finite".into()));
         }
         if x_mm.windows(2).any(|w| w[1] <= w[0]) {
-            return Err(Error::InvalidParameter("profile positions must be strictly ascending".into()));
+            return Err(Error::InvalidParameter(
+                "profile positions must be strictly ascending".into(),
+            ));
         }
         Ok(Self { x_mm, efficiency })
     }
@@ -406,7 +407,9 @@ impl Table2D {
     /// two.
     pub fn uniform(x0: f64, x1: f64, y0: f64, y1: f64, nx: usize, ny: usize, value: f64) -> Result<Self> {
         if nx < 2 || ny < 2 {
-            return Err(Error::ShapeMismatch("a grid needs at least two samples per axis".into()));
+            return Err(Error::ShapeMismatch(
+                "a grid needs at least two samples per axis".into(),
+            ));
         }
         let xs = sample_line(x0, x1, nx, "x")?;
         let ys = sample_line(y0, y1, ny, "y")?;
@@ -540,13 +543,23 @@ impl GradedEfficiency {
     /// A model that replaces `order`'s efficiency with `profile`.
     #[must_use]
     pub fn replacing(profile: Arc<dyn GradedProfile>, order: i32) -> Self {
-        Self { profile, order, mode: GradeMode::Replace, base: None }
+        Self {
+            profile,
+            order,
+            mode: GradeMode::Replace,
+            base: None,
+        }
     }
 
     /// A model that scales `order`'s efficiency by `profile`.
     #[must_use]
     pub fn scaling(profile: Arc<dyn GradedProfile>, order: i32, base: Arc<dyn OrderEfficiency>) -> Self {
-        Self { profile, order, mode: GradeMode::Scale, base: Some(base) }
+        Self {
+            profile,
+            order,
+            mode: GradeMode::Scale,
+            base: Some(base),
+        }
     }
 }
 
@@ -575,16 +588,21 @@ mod tests {
     use taffeta_core::fresnel::Index;
     use taffeta_core::geometry::Conic;
     use taffeta_core::interaction::{Coated, Refractive, TableEfficiency};
+    use taffeta_core::nalgebra::Complex;
     use taffeta_core::phase::LinearGrating;
     use taffeta_core::{BranchKind, Hit, Ray, Surface, Vec3};
-    use taffeta_core::nalgebra::Complex;
 
     fn re(n: f64) -> Index {
         Complex::new(n, 0.0)
     }
 
     fn graded_value(model: &GradedEfficiency, x: f64, order: i32) -> f64 {
-        let hit = Hit { t: 0.0, point: Vec3::new(x, 0.0, 0.0), normal: Vec3::z(), front_face: true };
+        let hit = Hit {
+            t: 0.0,
+            point: Vec3::new(x, 0.0, 0.0),
+            normal: Vec3::z(),
+            front_face: true,
+        };
         let ctx = Context {
             direction: Vec3::new(0.0, 0.0, 1.0),
             hit: &hit,
@@ -598,7 +616,9 @@ mod tests {
     }
 
     fn outgoing(branches: &[Branch], order: i32) -> Option<&Branch> {
-        branches.iter().find(|b| matches!(b.kind, BranchKind::Diffracted { order: o, .. } if o == order))
+        branches
+            .iter()
+            .find(|b| matches!(b.kind, BranchKind::Diffracted { order: o, .. } if o == order))
     }
 
     #[test]
@@ -623,8 +643,15 @@ mod tests {
         let sin_t = lambda_mm / period_mm / 1.8;
         let cos_t = (1.0 - sin_t * sin_t).sqrt();
         let d = Vec3::new(sin_t, 0.0, cos_t);
-        let hit = Hit { t: 0.0, point: Vec3::zeros(), normal: Vec3::new(0.0, 0.0, -1.0), front_face: true };
-        let eff = Arc::new(TableEfficiency { orders: vec![(-1, 0.4)] });
+        let hit = Hit {
+            t: 0.0,
+            point: Vec3::zeros(),
+            normal: Vec3::new(0.0, 0.0, -1.0),
+            front_face: true,
+        };
+        let eff = Arc::new(TableEfficiency {
+            orders: vec![(-1, 0.4)],
+        });
         let grating = GuidedGrating::new(Arc::new(LinearGrating::along_x(period_mm)), vec![-1], eff);
         let ctx = Context {
             direction: d,
@@ -650,11 +677,13 @@ mod tests {
         // Period far too short for the index: the order has no direction.
         // n sin θ = 1.08 > 1, so the guided term is a TIR.
         let d = Vec3::new(0.6, 0.0, 0.8);
-        let hit = Hit { t: 0.0, point: Vec3::zeros(), normal: Vec3::new(0.0, 0.0, -1.0), front_face: true };
-        let grating = GuidedGrating::with_table(
-            Arc::new(LinearGrating::along_x(50e-6)),
-            vec![(-1, 0.4)],
-        );
+        let hit = Hit {
+            t: 0.0,
+            point: Vec3::zeros(),
+            normal: Vec3::new(0.0, 0.0, -1.0),
+            front_face: true,
+        };
+        let grating = GuidedGrating::with_table(Arc::new(LinearGrating::along_x(50e-6)), vec![(-1, 0.4)]);
         let ctx = Context {
             direction: d,
             hit: &hit,
@@ -850,7 +879,10 @@ mod tests {
         assert!((coupled[0].ray.energy - 0.6).abs() < 1e-12);
         assert_eq!(
             coupled[1].kind,
-            BranchKind::Diffracted { order: -1, side: Side::Transmit }
+            BranchKind::Diffracted {
+                order: -1,
+                side: Side::Transmit
+            }
         );
         assert!((coupled[1].ray.energy - 0.4).abs() < 1e-12);
 
@@ -859,7 +891,13 @@ mod tests {
         let bare: Arc<dyn Interaction> = Arc::new(Refractive { branching: true });
         let uncoated = Surface::new(
             Arc::new(Conic::plane()),
-            Arc::new(Regional::new(bare).region(Aperture::rectangular(2.0, 2.0), Arc::new(GuidedGrating::with_table(Arc::new(LinearGrating::along_x(380e-6)), vec![(-1, 0.4)])))),
+            Arc::new(Regional::new(bare).region(
+                Aperture::rectangular(2.0, 2.0),
+                Arc::new(GuidedGrating::with_table(
+                    Arc::new(LinearGrating::along_x(380e-6)),
+                    vec![(-1, 0.4)],
+                )),
+            )),
         );
         let mut out = Vec::new();
         uncoated.trace(&ray(5.0)?, 1e-9, re(1.0), re(1.5), &mut out)?;

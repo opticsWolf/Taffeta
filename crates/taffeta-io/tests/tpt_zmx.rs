@@ -13,7 +13,7 @@
 mod common;
 
 use taffeta_io::model::{FormatGlass, FormatSurface, SurfaceType};
-use taffeta_io::{zmx, FormatParseError};
+use taffeta_io::{FormatParseError, zmx};
 
 /// The sample document of tpt's `parses_sample` test, unchanged.
 const SAMPLE: &str = "\
@@ -73,11 +73,14 @@ fn round_trip_preserves() {
 #[test]
 fn rejects_garbage_numbers() {
     let error = common::parse_error(b"MODE SEQ\nSURF\nCURV abc\n");
-    assert_eq!(error, FormatParseError::InvalidFloat {
-        line: 3,
-        operand: "CURV",
-        token: "abc".to_string()
-    });
+    assert_eq!(
+        error,
+        FormatParseError::InvalidFloat {
+            line: 3,
+            operand: "CURV",
+            token: "abc".to_string()
+        }
+    );
 }
 
 #[test]
@@ -134,7 +137,8 @@ fn surface_name_inside_surf_block() {
 fn mirror_marks_the_surface() {
     // tpt checked that a mirror keeps the ray in its medium; without a tracer,
     // what is left to check is that the surface is recorded as a mirror.
-    let text = "MODE SEQ\nSURF\nDISZ INFINITY\nSURF\nGLAS N-BK7 0 0 0 0\nDISZ 5\nSURF\nGLAS MIRROR\nDISZ 5\nSURF\nDISZ 0\n";
+    let text =
+        "MODE SEQ\nSURF\nDISZ INFINITY\nSURF\nGLAS N-BK7 0 0 0 0\nDISZ 5\nSURF\nGLAS MIRROR\nDISZ 5\nSURF\nDISZ 0\n";
     let system = common::parse(text.as_bytes());
     assert!(!system.surfaces[1].is_mirror());
     assert!(system.surfaces[2].is_mirror());
@@ -176,10 +180,7 @@ fn curv_solve_fields_are_not_asphere_terms() {
     assert_eq!(system.surfaces[0].even_asphere_coefficients(), [0.0; 8]);
     assert_eq!(system.surfaces[0].solves.curvature, ["0", "0", "1", "0", "0"]);
     assert_eq!(system.warnings.len(), 1, "{:?}", system.warnings);
-    assert_eq!(
-        system.warnings[0].kind,
-        taffeta_io::WarningKind::SolveNotInterpreted
-    );
+    assert_eq!(system.warnings[0].kind, taffeta_io::WarningKind::SolveNotInterpreted);
 }
 
 #[test]

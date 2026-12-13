@@ -251,12 +251,7 @@ impl GeometricPsf {
     ///
     /// # Errors
     /// The errors of [`SpotDiagram::compute_with`].
-    pub fn compute_with(
-        launcher: &Launcher<'_>,
-        field: Field,
-        cells: usize,
-        pattern: PupilPattern,
-    ) -> Result<Self> {
+    pub fn compute_with(launcher: &Launcher<'_>, field: Field, cells: usize, pattern: PupilPattern) -> Result<Self> {
         let spot = SpotDiagram::compute_with(launcher, field, pattern)?;
         Ok(Self::from_spot(&spot, cells))
     }
@@ -287,7 +282,11 @@ impl GeometricPsf {
             // one cell wide, which needs a finite cell size to report.
             side = 1.0e-6;
         }
-        let origin = if points.is_empty() { Vec2::zeros() } else { (low + high) * 0.5 };
+        let origin = if points.is_empty() {
+            Vec2::zeros()
+        } else {
+            (low + high) * 0.5
+        };
         let spacing_mm = side / cells as f64;
         let mut binned = 0;
         for point in &points {
@@ -302,7 +301,15 @@ impl GeometricPsf {
                 *value *= scale;
             }
         }
-        Self { field: spot.field, wavelength_nm: spot.wavelength_nm, cells, samples, spacing_mm, origin, rays: binned }
+        Self {
+            field: spot.field,
+            wavelength_nm: spot.wavelength_nm,
+            cells,
+            samples,
+            spacing_mm,
+            origin,
+            rays: binned,
+        }
     }
 
     /// The value of a cell, or zero outside the grid.
@@ -360,12 +367,7 @@ impl DiffractionPsf {
     /// As [`PupilFunction::compute`], plus [`SeqError::Analysis`] from
     /// [`DiffractionPsf::from_pupil`] for a grid that is not a power of two or
     /// is smaller than the pupil.
-    pub fn compute(
-        launcher: &Launcher<'_>,
-        field: Field,
-        pupil_size: usize,
-        grid_size: usize,
-    ) -> Result<Self> {
+    pub fn compute(launcher: &Launcher<'_>, field: Field, pupil_size: usize, grid_size: usize) -> Result<Self> {
         let pupil = PupilFunction::compute(launcher, field, pupil_size)?;
         Self::from_pupil(&pupil, grid_size)
     }
@@ -396,8 +398,7 @@ impl DiffractionPsf {
         for row in 0..pupil.size {
             let target = (row + offset) * grid_size + offset;
             let source = row * pupil.size;
-            buffer[target..target + pupil.size]
-                .copy_from_slice(&pupil.samples[source..source + pupil.size]);
+            buffer[target..target + pupil.size].copy_from_slice(&pupil.samples[source..source + pupil.size]);
         }
         fft_2d(&mut buffer, grid_size);
         // |u|², shifted so that the zero frequency sits at grid_size / 2, and
@@ -470,7 +471,11 @@ impl DiffractionPsf {
 /// along both axes, which is Optiland's grid.
 fn grid_pupil(column: usize, row: usize, size: usize) -> Pupil {
     let step = |index: usize| {
-        if size <= 1 { 0.0 } else { -1.0 + 2.0 * index as f64 / (size - 1) as f64 }
+        if size <= 1 {
+            0.0
+        } else {
+            -1.0 + 2.0 * index as f64 / (size - 1) as f64
+        }
     };
     Pupil::new(step(column), step(row))
 }
@@ -526,7 +531,12 @@ pub(super) fn image_bandwidth(launcher: &Launcher<'_>, field: Field) -> Result<V
         .unwrap_or_else(Vec3::z);
     let normal = normal / normal.norm();
     let mut bandwidth = Vec2::zeros();
-    let pupils = [Pupil::new(-1.0, 0.0), Pupil::new(1.0, 0.0), Pupil::new(0.0, -1.0), Pupil::new(0.0, 1.0)];
+    let pupils = [
+        Pupil::new(-1.0, 0.0),
+        Pupil::new(1.0, 0.0),
+        Pupil::new(0.0, -1.0),
+        Pupil::new(0.0, 1.0),
+    ];
     let traces = launcher.trace_pupils(field, &pupils)?;
     for (axis, pair) in traces.as_chunks::<2>().0.iter().enumerate() {
         let value = match (pair[0].image.map(|r| r.direction), pair[1].image.map(|r| r.direction)) {
@@ -688,7 +698,10 @@ mod tests {
         // `-1 + 2·4/7`: an even grid puts no sample on the axis, so the PSF of an
         // even-sized pupil peaked between pixels and zero padding is what shows it.
         assert!((middle.px - 1.0 / 7.0).abs() < 1e-15, "{}", middle.px);
-        assert!((pupil.at(8, 0) - Complex::new(0.0, 0.0)).norm() < 1e-15, "past the edge");
+        assert!(
+            (pupil.at(8, 0) - Complex::new(0.0, 0.0)).norm() < 1e-15,
+            "past the edge"
+        );
         assert!((pupil.at(0, 8) - Complex::new(0.0, 0.0)).norm() < 1e-15);
     }
 

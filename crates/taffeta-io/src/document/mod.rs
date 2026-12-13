@@ -34,26 +34,22 @@ pub mod tolerances;
 pub mod validate;
 
 pub use assembly::{
-    AssemblyDocument, AssemblyFormat, CoatingPolicy, ComponentRef, FrameSpec, InstanceSpec,
-    InstanceTolerances, InterfaceCoatings, InterfaceKind, InterfaceSpec, InterfaceTolerances,
-    RelationKind, RelationSpec, SurfaceAddress, SurfaceSelector,
+    AssemblyDocument, AssemblyFormat, CoatingPolicy, ComponentRef, FrameSpec, InstanceSpec, InstanceTolerances,
+    InterfaceCoatings, InterfaceKind, InterfaceSpec, InterfaceTolerances, RelationKind, RelationSpec, SurfaceAddress,
+    SurfaceSelector,
 };
 pub use common::{
-    AngleUnits, Bubbles, BulkTolerances, Chamfer, CoatingFallback, CoatingLayer, CoatingRef,
-    Conventions, Datum, Datums, EdgeProfile, Fabrication, GeneralTolerance,
-    HENE_TEST_WAVELENGTH_NM, ISO_TEST_WAVELENGTH_NM, InlineMedium, MediumRef, Meta, PlusMinus,
-    RefractiveFallback,
+    AngleUnits, Bubbles, BulkTolerances, Chamfer, CoatingFallback, CoatingLayer, CoatingRef, Conventions, Datum,
+    Datums, EdgeProfile, Fabrication, GeneralTolerance, HENE_TEST_WAVELENGTH_NM, ISO_TEST_WAVELENGTH_NM, InlineMedium,
+    MediumRef, Meta, PlusMinus, RefractiveFallback,
 };
 pub use component::{
-    ApertureSpec, ComponentDocument, ComponentFormat, ComponentKind, GeometrySpec, GratingSide,
-    GratingSpec, InteractionSpec, OrderEfficiency, ShapeSpec, SurfaceSpec, XyTermSpec,
-    ZernikeCoefficient,
+    ApertureSpec, ComponentDocument, ComponentFormat, ComponentKind, GeometrySpec, GratingSide, GratingSpec,
+    InteractionSpec, OrderEfficiency, ShapeSpec, SurfaceSpec, XyTermSpec, ZernikeCoefficient,
 };
 pub use placement::{Resolved, resolve_placements};
 pub use tolerances::{
-    Centering, ComponentTolerances, FormTolerances, Imperfections, Lidt, LidtMode, LidtUnit,
-    SurfaceTolerances, Texture, TextureGrade, TolerancingStandard,
+    Centering, ComponentTolerances, FormTolerances, Imperfections, Lidt, LidtMode, LidtUnit, SurfaceTolerances,
+    Texture, TextureGrade, TolerancingStandard,
 };
-pub use validate::{
-    Diagnostic, Severity, validate_assembly, validate_assembly_with, validate_component,
-};
+pub use validate::{Diagnostic, Severity, validate_assembly, validate_assembly_with, validate_component};

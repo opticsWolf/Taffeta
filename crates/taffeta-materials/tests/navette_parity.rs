@@ -10,9 +10,9 @@ use std::time::Instant;
 use navette::materials::{Dispersion, Model};
 use ndarray::Array1;
 use taffeta_core::material::Material;
+use taffeta_materials::NavetteMaterial;
 use taffeta_materials::dispersion::SellmeierN;
 use taffeta_materials::table::{Interpolation, OutOfRange, Table};
-use taffeta_materials::NavetteMaterial;
 
 /// The same complex index, treating the undefined value as equal to itself.
 fn same(a: taffeta_core::fresnel::Index, b: taffeta_core::fresnel::Index) -> bool {
@@ -84,7 +84,13 @@ fn nk_on_over_a_thousand_points_equals_a_thousand_nk_calls() {
 fn a_cubic_table_and_air_agree_between_the_two_paths() {
     let grid = thousand_points();
     let Ok(table) = Table::from_n(
-        &[(400.0, 1.51), (500.0, 1.505), (600.0, 1.5), (700.0, 1.497), (800.0, 1.495)],
+        &[
+            (400.0, 1.51),
+            (500.0, 1.505),
+            (600.0, 1.5),
+            (700.0, 1.497),
+            (800.0, 1.495),
+        ],
         Interpolation::Cubic,
         OutOfRange::Clamp,
     ) else {

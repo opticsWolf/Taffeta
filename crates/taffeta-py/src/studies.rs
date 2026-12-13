@@ -5,17 +5,15 @@
 //! specification. Nothing is re-derived here; the binding converts and calls.
 
 use pyo3::prelude::*;
-use taffeta::lenses::{AchromatSpec, SingletSpec};
-use taffeta::waveguides::{
-    CouplerRegion, DiffractiveSlabSpec, MirrorPlane, ReflectiveSlabSpec, SlabMedia,
-};
 use taffeta::core::Vec3;
+use taffeta::lenses::{AchromatSpec, SingletSpec};
 use taffeta::seq::FieldGroup;
+use taffeta::waveguides::{CouplerRegion, DiffractiveSlabSpec, MirrorPlane, ReflectiveSlabSpec, SlabMedia};
 
 use crate::error;
 use crate::materials::Library;
 use crate::sequential::{Field, Row, System};
-use crate::waveguide::{Face, Plate, Cascade, Walls};
+use crate::waveguide::{Cascade, Face, Plate, Walls};
 
 /// A singlet lens specification: focal length, glass, bending and thickness.
 #[pyclass(module = "taffeta", name = "SingletSpec")]
@@ -34,32 +32,42 @@ impl SingletDesign {
     /// length.
     #[new]
     fn new(focal_length_mm: f64, glass: &str) -> PyResult<Self> {
-        Ok(Self { inner: SingletSpec::new(focal_length_mm, glass).map_err(error::taffeta)? })
+        Ok(Self {
+            inner: SingletSpec::new(focal_length_mm, glass).map_err(error::taffeta)?,
+        })
     }
 
     /// The bending factor: `0.0` is equiconvex, `1.0` plano-convex.
     #[must_use]
     fn bending(&self, bending: f64) -> Self {
-        Self { inner: self.inner.clone().bending(bending) }
+        Self {
+            inner: self.inner.clone().bending(bending),
+        }
     }
 
     /// The centre thickness in mm.
     #[must_use]
     fn thickness_mm(&self, center_thickness_mm: f64) -> Self {
-        Self { inner: self.inner.clone().thickness_mm(center_thickness_mm) }
+        Self {
+            inner: self.inner.clone().thickness_mm(center_thickness_mm),
+        }
     }
 
     /// The clear semi-diameter in mm.
     #[must_use]
     fn semi_diameter_mm(&self, semi_diameter_mm: f64) -> Self {
-        Self { inner: self.inner.clone().semi_diameter_mm(semi_diameter_mm) }
+        Self {
+            inner: self.inner.clone().semi_diameter_mm(semi_diameter_mm),
+        }
     }
 
     /// Leaves the image plane out, so nothing vignettes a field before the exit
     /// pupil a projector reads.
     #[must_use]
     fn without_image_plane(&self) -> Self {
-        Self { inner: self.inner.clone().without_image_plane() }
+        Self {
+            inner: self.inner.clone().without_image_plane(),
+        }
     }
 }
 
@@ -88,8 +96,7 @@ impl SingletLens {
     #[staticmethod]
     fn design(spec: &SingletDesign, catalogue: &Library) -> PyResult<Self> {
         Ok(Self {
-            inner: taffeta::lenses::Singlet::design(&spec.inner, catalogue.inner())
-                .map_err(error::taffeta)?,
+            inner: taffeta::lenses::Singlet::design(&spec.inner, catalogue.inner()).map_err(error::taffeta)?,
         })
     }
 
@@ -98,7 +105,9 @@ impl SingletLens {
     /// # Errors
     /// See [`SingletLens::design`].
     fn build(&self, catalogue: &Library) -> PyResult<System> {
-        Ok(System::wrap(self.inner.build(catalogue.inner()).map_err(error::taffeta)?))
+        Ok(System::wrap(
+            self.inner.build(catalogue.inner()).map_err(error::taffeta)?,
+        ))
     }
 
     /// The front radius in mm.
@@ -163,14 +172,18 @@ impl AchromatDesign {
     /// The clear semi-diameter in mm.
     #[must_use]
     fn semi_diameter_mm(&self, semi_diameter_mm: f64) -> Self {
-        Self { inner: self.inner.clone().semi_diameter_mm(semi_diameter_mm) }
+        Self {
+            inner: self.inner.clone().semi_diameter_mm(semi_diameter_mm),
+        }
     }
 
     /// Leaves the image plane out, so nothing vignettes a field before the exit
     /// pupil a projector reads.
     #[must_use]
     fn without_image_plane(&self) -> Self {
-        Self { inner: self.inner.clone().without_image_plane() }
+        Self {
+            inner: self.inner.clone().without_image_plane(),
+        }
     }
 }
 
@@ -192,8 +205,7 @@ impl AchromatLens {
     #[staticmethod]
     fn design(spec: &AchromatDesign, catalogue: &Library) -> PyResult<Self> {
         Ok(Self {
-            inner: taffeta::lenses::Achromat::design(&spec.inner, catalogue.inner())
-                .map_err(error::taffeta)?,
+            inner: taffeta::lenses::Achromat::design(&spec.inner, catalogue.inner()).map_err(error::taffeta)?,
         })
     }
 
@@ -202,7 +214,9 @@ impl AchromatLens {
     /// # Errors
     /// See [`AchromatLens::design`].
     fn build(&self, catalogue: &Library) -> PyResult<System> {
-        Ok(System::wrap(self.inner.build(catalogue.inner()).map_err(error::taffeta)?))
+        Ok(System::wrap(
+            self.inner.build(catalogue.inner()).map_err(error::taffeta)?,
+        ))
     }
 
     /// The three radii in mm.
@@ -220,10 +234,7 @@ impl AchromatLens {
     fn __repr__(&self) -> String {
         format!(
             "<Achromat radii=({:.6}, {:.6}, {:.6}) bfd={:.6}>",
-            self.inner.radii_mm[0],
-            self.inner.radii_mm[1],
-            self.inner.radii_mm[2],
-            self.inner.back_focal_distance_mm
+            self.inner.radii_mm[0], self.inner.radii_mm[1], self.inner.radii_mm[2], self.inner.back_focal_distance_mm
         )
     }
 }
@@ -253,7 +264,9 @@ impl Media {
     /// A plate of index `n` in air.
     #[staticmethod]
     fn of_index(index: f64) -> Self {
-        Self { inner: SlabMedia::of_index(index) }
+        Self {
+            inner: SlabMedia::of_index(index),
+        }
     }
 
     /// A plate of a catalogue glass in air.
@@ -297,7 +310,9 @@ impl Coupler {
     /// # Errors
     /// [`TaffetaError`][crate::error::TaffetaError] for a non-finite angle.
     fn azimuth_rad(&self, azimuth_rad: f64) -> PyResult<Self> {
-        Ok(Self { inner: self.inner.clone().azimuth_rad(azimuth_rad).map_err(error::taffeta)? })
+        Ok(Self {
+            inner: self.inner.clone().azimuth_rad(azimuth_rad).map_err(error::taffeta)?,
+        })
     }
 
     /// The diffracted order and its efficiency.
@@ -351,25 +366,33 @@ impl DiffractiveSpec {
     /// The in-coupler region and the face it sits on.
     #[must_use]
     fn in_coupler(&self, region: &Coupler, face: &Face) -> Self {
-        Self { inner: self.inner.clone().in_coupler(region.inner.clone(), face.inner()) }
+        Self {
+            inner: self.inner.clone().in_coupler(region.inner.clone(), face.inner()),
+        }
     }
 
     /// The out-coupler region and the face it sits on.
     #[must_use]
     fn out_coupler(&self, region: &Coupler, face: &Face) -> Self {
-        Self { inner: self.inner.clone().out_coupler(region.inner.clone(), face.inner()) }
+        Self {
+            inner: self.inner.clone().out_coupler(region.inner.clone(), face.inner()),
+        }
     }
 
     /// The rim treatment.
     #[must_use]
     fn walls(&self, walls: &Walls) -> Self {
-        Self { inner: self.inner.clone().walls(walls.inner()) }
+        Self {
+            inner: self.inner.clone().walls(walls.inner()),
+        }
     }
 
     /// The name prefix of the built surfaces.
     #[must_use]
     fn named(&self, name: &str) -> Self {
-        Self { inner: self.inner.clone().named(name) }
+        Self {
+            inner: self.inner.clone().named(name),
+        }
     }
 }
 
@@ -380,7 +403,9 @@ impl DiffractiveSpec {
 /// scene the engine refuses.
 #[pyfunction]
 fn diffractive_slab(media: &Media, spec: &DiffractiveSpec) -> PyResult<Plate> {
-    Ok(Plate::wrap(taffeta::waveguides::diffractive_slab(&media.inner, &spec.inner).map_err(error::taffeta)?))
+    Ok(Plate::wrap(
+        taffeta::waveguides::diffractive_slab(&media.inner, &spec.inner).map_err(error::taffeta)?,
+    ))
 }
 
 /// One partial mirror plane of a reflective slab.
@@ -412,7 +437,9 @@ impl MirrorPlaneSpec {
     /// A tilt of the plane's frame, in degrees.
     #[must_use]
     fn tilted(&self, x_deg: f64, y_deg: f64, z_deg: f64) -> Self {
-        Self { inner: self.inner.clone().tilted((x_deg, y_deg, z_deg)) }
+        Self {
+            inner: self.inner.clone().tilted((x_deg, y_deg, z_deg)),
+        }
     }
 
     /// A fixed reflectance.
@@ -444,7 +471,9 @@ impl ReflectiveSpec {
     /// positive and finite.
     #[new]
     fn new(thickness_mm: f64) -> PyResult<Self> {
-        Ok(Self { inner: ReflectiveSlabSpec::new(thickness_mm).map_err(error::taffeta)? })
+        Ok(Self {
+            inner: ReflectiveSlabSpec::new(thickness_mm).map_err(error::taffeta)?,
+        })
     }
 
     /// The face half-width and half-height in mm.
@@ -464,7 +493,9 @@ impl ReflectiveSpec {
     /// Appends a mirror plane.
     #[must_use]
     fn mirror(&self, mirror: &MirrorPlaneSpec) -> Self {
-        Self { inner: self.inner.clone().mirror(mirror.inner.clone()) }
+        Self {
+            inner: self.inner.clone().mirror(mirror.inner.clone()),
+        }
     }
 
     /// `count` parallel 45° splitters on a pitch, with the reflectances that make
@@ -493,7 +524,9 @@ impl ReflectiveSpec {
     /// The name prefix of the built surfaces.
     #[must_use]
     fn named(&self, name: &str) -> Self {
-        Self { inner: self.inner.clone().named(name) }
+        Self {
+            inner: self.inner.clone().named(name),
+        }
     }
 }
 
@@ -504,7 +537,9 @@ impl ReflectiveSpec {
 /// a slab with no mirror at all.
 #[pyfunction]
 fn reflective_slab(media: &Media, spec: &ReflectiveSpec) -> PyResult<Cascade> {
-    Ok(Cascade::wrap(taffeta::waveguides::reflective_slab(&media.inner, &spec.inner).map_err(error::taffeta)?))
+    Ok(Cascade::wrap(
+        taffeta::waveguides::reflective_slab(&media.inner, &spec.inner).map_err(error::taffeta)?,
+    ))
 }
 
 /// A set of field points.
@@ -519,19 +554,25 @@ pub struct Fields {
 impl Fields {
     #[new]
     fn new(fields: Vec<PyRef<'_, Field>>) -> Self {
-        Self { inner: FieldGroup::new(fields.iter().map(|field| field.inner()).collect()) }
+        Self {
+            inner: FieldGroup::new(fields.iter().map(|field| field.inner()).collect()),
+        }
     }
 
     /// The axial field alone.
     #[staticmethod]
     fn on_axis() -> Self {
-        Self { inner: FieldGroup::on_axis() }
+        Self {
+            inner: FieldGroup::on_axis(),
+        }
     }
 
     /// `count` fields spread over `±half_field_deg`.
     #[staticmethod]
     fn fan(half_field_deg: f64, count: usize) -> Self {
-        Self { inner: FieldGroup::fan(half_field_deg, count) }
+        Self {
+            inner: FieldGroup::fan(half_field_deg, count),
+        }
     }
 
     /// The fields as `(kind, x, y)` rows: kind 0 is an angle in degrees, 1 a
@@ -588,13 +629,17 @@ impl Placement {
     /// The lens's up axis in the waveguide's frame.
     #[must_use]
     fn up(&self, up: (f64, f64, f64)) -> Self {
-        Self { inner: self.inner.up(Vec3::new(up.0, up.1, up.2)) }
+        Self {
+            inner: self.inner.up(Vec3::new(up.0, up.1, up.2)),
+        }
     }
 
     /// The distance from the launch plane back to the in-coupler, in mm.
     #[must_use]
     fn exit_pupil_gap_mm(&self, gap_mm: f64) -> Self {
-        Self { inner: self.inner.exit_pupil_gap_mm(gap_mm) }
+        Self {
+            inner: self.inner.exit_pupil_gap_mm(gap_mm),
+        }
     }
 }
 

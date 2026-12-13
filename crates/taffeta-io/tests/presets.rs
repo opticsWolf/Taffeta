@@ -31,24 +31,15 @@ fn cooke_triplet_reads() {
     assert_eq!(system.surfaces.len(), 8, "SURF 0 to SURF 7");
     assert_eq!(system.surfaces[0].index, Some(0));
     assert!(system.surfaces[0].thickness_mm.is_infinite());
-    assert_eq!(
-        system.surfaces[1].glass.as_ref().map(|g| g.name.as_str()),
-        Some("SK16")
-    );
+    assert_eq!(system.surfaces[1].glass.as_ref().map(|g| g.name.as_str()), Some("SK16"));
     common::assert_near(system.surfaces[1].radius_mm(), 22.01359, 1e-4);
     common::assert_near(system.surfaces[1].thickness_mm, 3.25896, 1e-9);
-    assert_eq!(
-        system.surfaces[3].glass.as_ref().map(|g| g.name.as_str()),
-        Some("F2")
-    );
+    assert_eq!(system.surfaces[3].glass.as_ref().map(|g| g.name.as_str()), Some("F2"));
     common::assert_near(system.surfaces[3].radius_mm(), -22.21328, 1e-4);
     assert!(system.surfaces[4].is_stop);
     assert!(system.surfaces[4].glass.is_none());
     assert_eq!(system.stop().map(|s| s.index), Some(Some(4)));
-    assert_eq!(
-        system.surfaces[5].glass.as_ref().map(|g| g.name.as_str()),
-        Some("SK16")
-    );
+    assert_eq!(system.surfaces[5].glass.as_ref().map(|g| g.name.as_str()), Some("SK16"));
     common::assert_near(system.surfaces[5].radius_mm(), 79.68360, 1e-4);
     common::assert_near(system.surfaces[6].thickness_mm, 42.20778, 1e-9);
     assert_eq!(system.surfaces[7].index, Some(7));

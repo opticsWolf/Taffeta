@@ -44,22 +44,22 @@
 //! `cargo test --release -p taffeta-waveguide --test roulette_loop --
 //! --ignored --nocapture` prints the tables.
 
-mod support;
 #[path = "support/guided.rs"]
 mod guided;
+mod support;
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use support::{air, n_glass, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass};
 
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, OrderEfficiency, TableEfficiency};
 use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    EdgeWalls, Eyebox, Face, GradedEfficiency, GratingSpec, LinearRamp, Scene, SceneSurface,
-    SlabBuilder, TraceConfig, TraceMode, Tracer, Uniformity,
+    EdgeWalls, Eyebox, Face, GradedEfficiency, GratingSpec, LinearRamp, Scene, SceneSurface, SlabBuilder, TraceConfig,
+    TraceMode, Tracer, Uniformity,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -204,18 +204,17 @@ fn fixture(half_width: f64, pupil: (usize, usize)) -> core::result::Result<Fixtu
     let (fold_from, fold_to) = fold_span(half_width);
     let (out_from, out_to) = out_span(half_width);
     let fold = GratingSpec::with_table(
-        Aperture::rectangular((fold_to - fold_from) / 2.0, half_height)
-            .decentered((fold_to + fold_from) / 2.0, 0.0),
+        Aperture::rectangular((fold_to - fold_from) / 2.0, half_height).decentered((fold_to + fold_from) / 2.0, 0.0),
         PERIOD_FOLD_MM,
         core::f64::consts::FRAC_PI_2,
         vec![(1, FOLD_ETA), (-1, FOLD_ETA)],
     )?;
-    let base: Arc<dyn OrderEfficiency> =
-        Arc::new(TableEfficiency { orders: vec![(-1, 1.0), (-2, GHOST)] });
+    let base: Arc<dyn OrderEfficiency> = Arc::new(TableEfficiency {
+        orders: vec![(-1, 1.0), (-2, GHOST)],
+    });
     let grade = Arc::new(LinearRamp::new((out_from, ETA_NEAR), (out_to, ETA_FAR))?);
     let out_coupler = GratingSpec::new(
-        Aperture::rectangular((out_to - out_from) / 2.0, half_height)
-            .decentered((out_to + out_from) / 2.0, 0.0),
+        Aperture::rectangular((out_to - out_from) / 2.0, half_height).decentered((out_to + out_from) / 2.0, 0.0),
         PERIOD_MM,
         0.0,
         vec![-1, -2],
@@ -286,10 +285,14 @@ fn limits(cutoff: f64) -> TraceConfig {
 
 /// The same limits with another energy cutoff.
 fn with_cutoff(config: &TraceConfig, cutoff: f64) -> TraceConfig {
-    TraceConfig { energy_cutoff: cutoff, ..config.clone() }
+    TraceConfig {
+        energy_cutoff: cutoff,
+        ..config.clone()
+    }
 }
 
 /// The three schemes, on the same limits.
+#[rustfmt::skip]
 fn configs(fixture: &Fixture) -> [(&'static str, TraceConfig); 3] {
     let deep = limits(CUTOFF);
     let draw = TraceConfig { mode: TraceMode::RussianRoulette, ..deep };
@@ -302,7 +305,15 @@ fn configs(fixture: &Fixture) -> [(&'static str, TraceConfig); 3] {
 
 /// A fresh eyebox accumulator on the fixture's detector.
 fn eyebox(fixture: &Fixture) -> core::result::Result<Eyebox, Boxed> {
-    Ok(Eyebox::new(fixture.eye, BINS.0, BINS.1, fixture.extent_x, fixture.extent_y, 1, 1)?)
+    Ok(Eyebox::new(
+        fixture.eye,
+        BINS.0,
+        BINS.1,
+        fixture.extent_x,
+        fixture.extent_y,
+        1,
+        1,
+    )?)
 }
 
 /// The eyebox map one scalar run of `config` makes, and its ledger, flat.
@@ -351,7 +362,10 @@ fn polarized_map_of(
 /// Interactions per ray of one run.
 fn hits_per_ray(fixture: &Fixture, config: &TraceConfig, rays: &[Ray]) -> core::result::Result<f64, Boxed> {
     let results = Tracer::new(&fixture.scene, config).trace(rays)?;
-    let total: f64 = results.iter().map(|r| f64::from(r.max_depth.max(1)) * 0.0 + f64::from(r.interactions)).sum();
+    let total: f64 = results
+        .iter()
+        .map(|r| f64::from(r.max_depth.max(1)) * 0.0 + f64::from(r.interactions))
+        .sum();
     #[allow(clippy::cast_precision_loss)]
     let count = rays.len() as f64;
     Ok(total / count)
@@ -630,7 +644,10 @@ fn the_plate_is_a_returning_fold() -> TestResult {
     assert!(finest > 1e5, "1e-8 still carries a tree, not a path: {finest:.0}");
     let drawn = hits_per_ray(&plate, &configs(&plate)[2].1, &plate.rays[..1])?;
     println!("  eyebox-aware draw: {drawn:.0} interactions per ray");
-    assert!(finest > 100.0 * drawn, "1e-8 tree {finest:.0} against the draw's {drawn:.0}");
+    assert!(
+        finest > 100.0 * drawn,
+        "1e-8 tree {finest:.0} against the draw's {drawn:.0}"
+    );
     let coarse = hits_per_ray(&plate, &limits(CUTOFF), &plate.rays[..1])?;
     assert!(
         finest > 30.0 * coarse,
@@ -753,7 +770,11 @@ fn the_polarized_roulette_mean_is_the_converged_map_in_the_stokes_parameters() -
                  against {:.6} ({:.2} standard errors)",
                 plate.rays.len(),
                 reference[index],
-                if standard_error > 0.0 { deviation / standard_error } else { 0.0 },
+                if standard_error > 0.0 {
+                    deviation / standard_error
+                } else {
+                    0.0
+                },
             );
             assert!(
                 deviation <= 4.0 * standard_error + 1e-15,
@@ -861,7 +882,11 @@ fn error_against_time_on_the_returning_fold() -> TestResult {
     // into a single bin — so it is traced at three counts and left there; the
     // eyebox-aware draw is the one carried to the 1 % row.
     for (label, config) in &schemes[1..] {
-        let counts: &[usize] = if *label == "plain draw" { &[1, 16, 64] } else { &[1, 16, 64, 256] };
+        let counts: &[usize] = if *label == "plain draw" {
+            &[1, 16, 64]
+        } else {
+            &[1, 16, 64, 256]
+        };
         for &batches in counts {
             let row = run(&plate, config, &reference, batches, 4)?;
             print_row(label, &plate, &row);
@@ -872,8 +897,10 @@ fn error_against_time_on_the_returning_fold() -> TestResult {
     // own cutoff. The cap is raised for these rows only, so a row that reports
     // it is a row the cap did not bound.
     const CAP: usize = 300_000_000;
-    println!("
-| cutoff | interactions (1 ray) | time (ms) | deepest branch | bound by the cap |");
+    println!(
+        "
+| cutoff | interactions (1 ray) | time (ms) | deepest branch | bound by the cap |"
+    );
     println!("|---|---|---|---|---|");
     for cutoff in [1e-4, 1e-6, 1e-8, 1e-9, 1e-10] {
         let config = TraceConfig {
@@ -887,7 +914,10 @@ fn error_against_time_on_the_returning_fold() -> TestResult {
         let capped = result.interactions as usize >= CAP;
         println!(
             "| {cutoff:.0e} | {} | {:.1} | {} | {} |",
-            result.interactions, elapsed * 1e3, result.max_depth, capped
+            result.interactions,
+            elapsed * 1e3,
+            result.max_depth,
+            capped
         );
     }
 
@@ -963,8 +993,7 @@ fn the_target_table() -> TestResult {
             &map_of(&plate, &with_cutoff(&schemes[0].1, cutoff), &plate.rays)?.0,
             &reference
         )
-        .rms
-            * 100.0,
+        .rms * 100.0,
         seconds * 1e3,
     );
     for (label, row) in [("plain draw", &plain), ("eyebox-aware", &aware)] {

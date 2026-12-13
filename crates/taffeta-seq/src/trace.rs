@@ -253,7 +253,11 @@ impl Indices {
     pub fn new(system: &ResolvedSystem, wavelength_nm: f64) -> Self {
         Self {
             object: system.object().nk(wavelength_nm),
-            after: system.surfaces().iter().map(|s| s.medium_after.nk(wavelength_nm)).collect(),
+            after: system
+                .surfaces()
+                .iter()
+                .map(|s| s.medium_after.nk(wavelength_nm))
+                .collect(),
         }
     }
 
@@ -350,14 +354,17 @@ impl TraceBuffers {
     ///
     /// # Errors
     /// As [`trace`].
-    pub fn trace_all(
-        &mut self,
-        system: &ResolvedSystem,
-        ray: &Ray,
-        indices: &Indices,
-    ) -> Result<TraceSummary> {
+    pub fn trace_all(&mut self, system: &ResolvedSystem, ray: &Ray, indices: &Indices) -> Result<TraceSummary> {
         self.records.clear();
-        trace_into(system, ray, indices, &mut self.outgoing, &mut self.records, Keep::All, None)
+        trace_into(
+            system,
+            ray,
+            indices,
+            &mut self.outgoing,
+            &mut self.records,
+            Keep::All,
+            None,
+        )
     }
 
     /// Traces one ray, keeping the image surface's record alone.
@@ -368,12 +375,7 @@ impl TraceBuffers {
     ///
     /// # Errors
     /// As [`trace`].
-    pub fn trace_to_image(
-        &mut self,
-        system: &ResolvedSystem,
-        ray: &Ray,
-        indices: &Indices,
-    ) -> Result<TraceSummary> {
+    pub fn trace_to_image(&mut self, system: &ResolvedSystem, ray: &Ray, indices: &Indices) -> Result<TraceSummary> {
         self.records.clear();
         let keep = match system.image_index() {
             Some(index) => Keep::Only(index),
@@ -553,7 +555,15 @@ impl TraceBuffers {
     ) -> Result<TraceSummary> {
         self.records.clear();
         let keep = system.image_index().map_or(Keep::None, Keep::Only);
-        trace_from(system, (start, state), indices, &mut self.outgoing, &mut self.records, keep, reference)
+        trace_from(
+            system,
+            (start, state),
+            indices,
+            &mut self.outgoing,
+            &mut self.records,
+            keep,
+            reference,
+        )
     }
 }
 
@@ -574,7 +584,13 @@ fn trace_into(
     reference: Option<&[f64]>,
 ) -> Result<TraceSummary> {
     trace_from(
-        system, (0, TraceState::new(*ray, indices.object)), indices, outgoing, records, keep, reference,
+        system,
+        (0, TraceState::new(*ray, indices.object)),
+        indices,
+        outgoing,
+        records,
+        keep,
+        reference,
     )
 }
 
@@ -588,7 +604,15 @@ fn trace_from(
     keep: Keep,
     reference: Option<&[f64]>,
 ) -> Result<TraceSummary> {
-    let TraceState { mut current, mut n_current, mut opl, mut path, mut throughput, mut tir, mut reached } = state;
+    let TraceState {
+        mut current,
+        mut n_current,
+        mut opl,
+        mut path,
+        mut throughput,
+        mut tir,
+        mut reached,
+    } = state;
     let wavelength_nm = current.wavelength_nm;
     let mut blocked: Option<BlockReason> = None;
 
@@ -606,14 +630,7 @@ fn trace_from(
             .copied()
             .unwrap_or_else(|| s.medium_after.nk(wavelength_nm));
         outgoing.clear();
-        let Some(hit) = s.surface.trace(
-            &current,
-            t_min(),
-            n_current,
-            n_next,
-            outgoing,
-        )?
-        else {
+        let Some(hit) = s.surface.trace(&current, t_min(), n_current, n_next, outgoing)? else {
             if s.role == SurfaceRole::Dummy {
                 // A reference plane does nothing to the ray, so a ray that runs
                 // past it is not blocked by it: it leaves no record and the
@@ -698,7 +715,16 @@ fn trace_from(
         }
     }
 
-    Ok(TraceState { current, n_current, opl, path, throughput, tir, reached }.finish(blocked))
+    Ok(TraceState {
+        current,
+        n_current,
+        opl,
+        path,
+        throughput,
+        tir,
+        reached,
+    }
+    .finish(blocked))
 }
 
 /// The lower bound on the ray parameter when intersecting a surface.
@@ -758,10 +784,10 @@ mod tests {
 
     use std::sync::Arc;
 
-    use taffeta_core::interaction::{PassThrough, Reflective, Refractive, ThinLens};
-    use taffeta_core::material::{Constant, Material, Vacuum};
     use taffeta_core::Conic;
     use taffeta_core::Surface;
+    use taffeta_core::interaction::{PassThrough, Reflective, Refractive, ThinLens};
+    use taffeta_core::material::{Constant, Material, Vacuum};
 
     use crate::system::{SeqSurface, SequentialSystem};
 
@@ -778,11 +804,7 @@ mod tests {
 
     /// A flat row of the given interaction, medium and gap.
     fn flat(interaction: Arc<dyn taffeta_core::Interaction>, medium: Arc<dyn Material>, gap: f64) -> SeqSurface {
-        SeqSurface::new(
-            Surface::new(Arc::new(Conic::plane()), interaction),
-            medium,
-            gap,
-        )
+        SeqSurface::new(Surface::new(Arc::new(Conic::plane()), interaction), medium, gap)
     }
 
     #[track_caller]
@@ -799,24 +821,23 @@ mod tests {
         // where the real rays must meet: the focus lands at the mirror image of
         // where it was going.
         let mut system = SequentialSystem::vacuum();
-        system.push(flat(
-            Arc::new(ThinLens { focal_length_mm: 50.0 }),
-            air(),
-            30.0,
-        ));
+        system.push(flat(Arc::new(ThinLens { focal_length_mm: 50.0 }), air(), 30.0));
         system.push(
-            flat(Arc::new(Reflective::default()), air(), 0.0)
-                .with_break(taffeta_core::CoordinateBreak::new(
-                    Vec3::zeros(),
-                    Vec3::new(45.0, 0.0, 0.0),
-                )),
+            flat(Arc::new(Reflective::default()), air(), 0.0).with_break(taffeta_core::CoordinateBreak::new(
+                Vec3::zeros(),
+                Vec3::new(45.0, 0.0, 0.0),
+            )),
         );
         let system = system.resolve()?;
         let focus = Vec3::new(0.0, 20.0, 30.0);
         for height in [0.25, 0.5, 1.0] {
             let ray = Ray::new(Vec3::new(0.0, height, -10.0), Vec3::z(), 587.5618, 1.0)?;
             let result = trace(&system, &ray)?;
-            assert!(result.blocked.is_none(), "the ray reaches the mirror: {:?}", result.blocked);
+            assert!(
+                result.blocked.is_none(),
+                "the ray reaches the mirror: {:?}",
+                result.blocked
+            );
             // Each ray, continued past the mirror, passes through the focus.
             let exit = result.exit;
             let along = (focus - exit.origin).dot(&exit.direction) / exit.direction.norm_squared();
@@ -829,7 +850,10 @@ mod tests {
     /// A refracting spherical face of the given radius, medium after it and gap.
     fn sphere(radius_mm: f64, medium: Arc<dyn Material>, gap: f64) -> Result<SeqSurface> {
         Ok(SeqSurface::new(
-            Surface::new(Arc::new(Conic::from_radius(radius_mm, 0.0)?), Arc::new(Refractive::default())),
+            Surface::new(
+                Arc::new(Conic::from_radius(radius_mm, 0.0)?),
+                Arc::new(Refractive::default()),
+            ),
             medium,
             gap,
         ))

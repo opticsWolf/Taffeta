@@ -153,7 +153,12 @@ impl Spectrum {
             *last = 1.0;
         }
 
-        Ok(Self { wavelengths, weights, cdf, total_area: accum })
+        Ok(Self {
+            wavelengths,
+            weights,
+            cdf,
+            total_area: accum,
+        })
     }
 
     /// Wavelength support `(min_nm, max_nm)` of the spectrum.
@@ -186,10 +191,12 @@ impl Spectrum {
         if wavelength_nm == self.wavelengths[last] {
             return self.weights[last] / self.total_area;
         }
-        let seg = self.wavelengths.partition_point(|&wl| wl <= wavelength_nm).saturating_sub(1);
+        let seg = self
+            .wavelengths
+            .partition_point(|&wl| wl <= wavelength_nm)
+            .saturating_sub(1);
         let seg = seg.min(last - 1);
-        let t = (wavelength_nm - self.wavelengths[seg])
-            / (self.wavelengths[seg + 1] - self.wavelengths[seg]);
+        let t = (wavelength_nm - self.wavelengths[seg]) / (self.wavelengths[seg + 1] - self.wavelengths[seg]);
         let w = self.weights[seg] + t * (self.weights[seg + 1] - self.weights[seg]);
         w / self.total_area
     }
@@ -259,8 +266,7 @@ mod tests {
                     angle += core::f64::consts::TAU;
                 }
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let ab = ((angle / core::f64::consts::TAU * A_BINS as f64).floor() as usize)
-                    .min(A_BINS - 1);
+                let ab = ((angle / core::f64::consts::TAU * A_BINS as f64).floor() as usize).min(A_BINS - 1);
                 a_counts[ab] += 1;
             }
         }
@@ -268,11 +274,17 @@ mod tests {
         let expected = f64::from(N) / R_BINS as f64;
         for (b, &c) in r_counts.iter().enumerate() {
             let rel = (c as f64 - expected).abs() / expected;
-            assert!(rel < 0.02, "disk radial bin {b} count {c} vs expected {expected:.1} ({rel:.3})");
+            assert!(
+                rel < 0.02,
+                "disk radial bin {b} count {c} vs expected {expected:.1} ({rel:.3})"
+            );
         }
         for (b, &c) in a_counts.iter().enumerate() {
             let rel = (c as f64 - expected).abs() / expected;
-            assert!(rel < 0.02, "disk angular bin {b} count {c} vs expected {expected:.1} ({rel:.3})");
+            assert!(
+                rel < 0.02,
+                "disk angular bin {b} count {c} vs expected {expected:.1} ({rel:.3})"
+            );
         }
     }
 
@@ -315,7 +327,10 @@ mod tests {
             assert!((d.norm() - 1.0).abs() < 1e-14, "non-unit cone dir: {}", d.norm());
             assert!(d.z >= 0.0);
             let rho2 = d.x * d.x + d.y * d.y;
-            assert!(rho2 <= sin2_max + 1e-14, "rho^2={rho2} exceeds sin^2(half_angle)={sin2_max}");
+            assert!(
+                rho2 <= sin2_max + 1e-14,
+                "rho^2={rho2} exceeds sin^2(half_angle)={sin2_max}"
+            );
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let b = ((rho2 / sin2_max) * BINS as f64).floor() as usize;
             counts[b.min(BINS - 1)] += 1;

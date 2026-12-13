@@ -55,7 +55,10 @@ impl CompensatedSum {
     /// An empty sum: zero, with no compensation.
     #[must_use]
     pub const fn new() -> Self {
-        Self { sum: 0.0, compensation: 0.0 }
+        Self {
+            sum: 0.0,
+            compensation: 0.0,
+        }
     }
 
     /// Adds one term.
@@ -233,8 +236,14 @@ mod tests {
         let compensated = (sum.value() - exact).abs();
         let plain = (sum.plain() - exact).abs();
         let ulp = exact.abs() * f64::EPSILON;
-        assert!(compensated <= ulp, "compensated {compensated:e} against {ulp:e} of an ulp");
-        assert!(plain > 10.0 * ulp, "the plain total {plain:e} was not visibly worse than an ulp");
+        assert!(
+            compensated <= ulp,
+            "compensated {compensated:e} against {ulp:e} of an ulp"
+        );
+        assert!(
+            plain > 10.0 * ulp,
+            "the plain total {plain:e} was not visibly worse than an ulp"
+        );
     }
 
     #[test]

@@ -32,7 +32,9 @@ struct CoreRng {
 impl CoreRng {
     #[inline]
     const fn new(seed: u64) -> Self {
-        Self { s: [mix(seed), mix(seed ^ 1), mix(seed ^ 2), mix(seed ^ 3)] }
+        Self {
+            s: [mix(seed), mix(seed ^ 1), mix(seed ^ 2), mix(seed ^ 3)],
+        }
     }
 
     #[inline]

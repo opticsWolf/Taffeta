@@ -135,7 +135,10 @@ fn lossless_stack_conserves_power() -> TestResult {
 #[test]
 fn absorbing_layer_loses_power() -> TestResult {
     let mut registry = two_oxide_registry();
-    registry.insert(Arc::new(Constant { name: "absorber".to_string(), index: cplx(2.0, 0.5) }));
+    registry.insert(Arc::new(Constant {
+        name: "absorber".to_string(),
+        index: cplx(2.0, 0.5),
+    }));
     let stack = LayerStack::new(vec![LayerSpec::new("TiO2", 60.0), LayerSpec::new("absorber", 100.0)]);
     let coating = NavetteCoating::new(stack, registry);
     for deg in [0.0, 30.0, 60.0] {
@@ -150,7 +153,10 @@ fn absorbing_layer_loses_power() -> TestResult {
 #[test]
 fn reversing_a_lossless_stack_keeps_r_but_an_absorbing_one_changes() -> TestResult {
     let mut registry = two_oxide_registry();
-    registry.insert(Arc::new(Constant { name: "absorber".to_string(), index: cplx(2.0, 0.3) }));
+    registry.insert(Arc::new(Constant {
+        name: "absorber".to_string(),
+        index: cplx(2.0, 0.3),
+    }));
 
     // Asymmetric but lossless: reciprocity says the two sides agree.
     let lossless = NavetteCoating::new(
@@ -213,7 +219,10 @@ fn navette_matches_the_reference_tmm_at_three_angles() -> TestResult {
             ("Ts", mine.ts, want.t_s),
             ("Tp", mine.tp, want.t_p),
         ] {
-            assert!((got - want).abs() < 1e-8, "{label} at {deg} deg: navette {got}, TMM {want}");
+            assert!(
+                (got - want).abs() < 1e-8,
+                "{label} at {deg} deg: navette {got}, TMM {want}"
+            );
         }
     }
     Ok(())
@@ -242,8 +251,14 @@ fn amplitudes_are_the_field_coefficients() -> TestResult {
             re(1.52),
             taffeta_core::snell::Side::Transmit,
         );
-        assert!((jones.a.norm_sqr() * flux - p.ts).abs() < 1e-12, "|ts|²·f vs Ts at {deg}");
-        assert!((jones.d.norm_sqr() * flux - p.tp).abs() < 1e-12, "|tp|²·f vs Tp at {deg}");
+        assert!(
+            (jones.a.norm_sqr() * flux - p.ts).abs() < 1e-12,
+            "|ts|²·f vs Ts at {deg}"
+        );
+        assert!(
+            (jones.d.norm_sqr() * flux - p.tp).abs() < 1e-12,
+            "|tp|²·f vs Tp at {deg}"
+        );
         // The bare-interface amplitudes of the same two media, when the stack
         // is empty, are taffeta_core's Fresnel ones — with t_p in the
         // tangential meaning the rest of this crate uses.
@@ -257,7 +272,10 @@ fn amplitudes_are_the_field_coefficients() -> TestResult {
             ("ts", bts, want.ts),
             ("tp", btp, want_tp),
         ] {
-            assert!((got - want).norm() < 1e-12, "bare {label} at {deg} deg: {got} vs {want}");
+            assert!(
+                (got - want).norm() < 1e-12,
+                "bare {label} at {deg} deg: {got} vs {want}"
+            );
         }
     }
     Ok(())
@@ -284,8 +302,14 @@ fn the_bare_interface_fallback_agrees_with_a_solve_at_grazing_and_at_the_critica
                 ("ts", got.2, want.2),
                 ("tp", got.3, want.3),
             ] {
-                assert!(got.re.is_finite() && got.im.is_finite(), "bare {label} at cos = {cos_i}: {got:?}");
-                assert!((got - want).norm() < 1e-10, "bare {label} at cos = {cos_i}: {got:?} vs {want:?}");
+                assert!(
+                    got.re.is_finite() && got.im.is_finite(),
+                    "bare {label} at cos = {cos_i}: {got:?}"
+                );
+                assert!(
+                    (got - want).norm() < 1e-10,
+                    "bare {label} at cos = {cos_i}: {got:?} vs {want:?}"
+                );
             }
         }
     }
@@ -294,7 +318,10 @@ fn the_bare_interface_fallback_agrees_with_a_solve_at_grazing_and_at_the_critica
 #[test]
 fn absorbing_incident_medium_falls_back_to_fresnel() {
     let registry = two_oxide_registry();
-    let coating = NavetteCoating::new(LayerStack::bragg_mirror(550.0, tio2().as_ref(), sio2().as_ref(), 3), registry);
+    let coating = NavetteCoating::new(
+        LayerStack::bragg_mirror(550.0, tio2().as_ref(), sio2().as_ref(), 3),
+        registry,
+    );
     let (n1, n2) = (cplx(1.5, 0.01), re(1.5));
     let err = coating.sample(1.0, 550.0, n1, n2, true).err();
     assert_eq!(err, Some(CoatingError::AbsorbingIncidentMedium { k: 0.01 }));
@@ -303,7 +330,10 @@ fn absorbing_incident_medium_falls_back_to_fresnel() {
     let want = fresnel_of(1.0, n1, n2);
     assert!((got.rs - want.rs).abs() < 1e-12 && (got.ts - want.ts).abs() < 1e-12);
     assert_eq!(coating.errors(), 1);
-    assert_eq!(coating.last_error(), Some(CoatingError::AbsorbingIncidentMedium { k: 0.01 }));
+    assert_eq!(
+        coating.last_error(),
+        Some(CoatingError::AbsorbingIncidentMedium { k: 0.01 })
+    );
 }
 
 #[test]
@@ -324,10 +354,15 @@ fn gain_medium_is_refused_on_either_side() {
 
 #[test]
 fn unregistered_material_falls_back() {
-    let coating = NavetteCoating::new(LayerStack::new(vec![LayerSpec::new("unobtainium", 80.0)]), two_oxide_registry());
+    let coating = NavetteCoating::new(
+        LayerStack::new(vec![LayerSpec::new("unobtainium", 80.0)]),
+        two_oxide_registry(),
+    );
     assert_eq!(
         coating.sample(1.0, 550.0, re(1.0), re(1.5), true).err(),
-        Some(CoatingError::UnknownMaterial { name: "unobtainium".to_string() })
+        Some(CoatingError::UnknownMaterial {
+            name: "unobtainium".to_string()
+        })
     );
     let got = coating.response(1.0, 550.0, re(1.0), re(1.5), true);
     assert!((got.rs - 0.04).abs() < 1e-12);
@@ -342,7 +377,9 @@ fn non_finite_wavelength_is_refused() {
     let coating = NavetteCoating::new(LayerStack::empty(), MaterialRegistry::new());
     assert_eq!(
         coating.sample(1.0, f64::NAN, re(1.0), re(1.5), true).err(),
-        Some(CoatingError::NonFinite { what: "wavelength, angle or index" })
+        Some(CoatingError::NonFinite {
+            what: "wavelength, angle or index"
+        })
     );
 }
 
@@ -377,7 +414,11 @@ fn quantized_angle_shares_samples_between_neighbouring_rays() -> TestResult {
         let b = coarse.sample(cos_i, 550.0, re(1.0), re(1.52), true)?;
         worst = worst.max((a.rs - b.rs).abs());
     }
-    assert_eq!(coarse.cache_len(), 1, "the quantum should collapse the cone to one entry");
+    assert_eq!(
+        coarse.cache_len(),
+        1,
+        "the quantum should collapse the cone to one entry"
+    );
     assert!(worst < 1e-8, "worst error from a 1e-6 angle quantum: {worst}");
     Ok(())
 }
@@ -437,8 +478,16 @@ fn partial_mirror_hits_its_target_and_splits_a_ray() -> TestResult {
     assert_eq!(out.len(), 2);
     assert_eq!(out[0].kind, BranchKind::Reflected);
     assert_eq!(out[1].kind, BranchKind::Refracted);
-    assert!((out[0].ray.energy - 0.5).abs() < 1e-2, "reflected {}", out[0].ray.energy);
-    assert!((out[1].ray.energy - 0.5).abs() < 1e-2, "transmitted {}", out[1].ray.energy);
+    assert!(
+        (out[0].ray.energy - 0.5).abs() < 1e-2,
+        "reflected {}",
+        out[0].ray.energy
+    );
+    assert!(
+        (out[1].ray.energy - 0.5).abs() < 1e-2,
+        "transmitted {}",
+        out[1].ray.energy
+    );
     assert!((out[0].ray.energy + out[1].ray.energy - 1.0).abs() < 1e-3);
     Ok(())
 }
@@ -458,8 +507,13 @@ fn partial_mirror_tracks_other_targets_and_media() -> TestResult {
     ] {
         let stack = LayerStack::partial_mirror(design_nm, target, n_in, n_out, deg, tio2().as_ref(), sio2().as_ref());
         assert!(!stack.is_empty(), "target {target} produced no films");
-        let achieved = stack.reflectance_at(design_nm, deg, n_in, n_out, &registry).unwrap_or(f64::NAN);
-        assert!((achieved - target).abs() < 1e-3, "target {target} at {deg} deg gave {achieved}");
+        let achieved = stack
+            .reflectance_at(design_nm, deg, n_in, n_out, &registry)
+            .unwrap_or(f64::NAN);
+        assert!(
+            (achieved - target).abs() < 1e-3,
+            "target {target} at {deg} deg gave {achieved}"
+        );
     }
     Ok(())
 }
@@ -467,9 +521,11 @@ fn partial_mirror_tracks_other_targets_and_media() -> TestResult {
 #[test]
 fn registry_serves_the_solver() -> TestResult {
     let registry = two_oxide_registry();
-    assert_eq!(MaterialProvider::names(&registry), vec!["SiO2".to_string(), "TiO2".to_string()]);
+    assert_eq!(
+        MaterialProvider::names(&registry),
+        vec!["SiO2".to_string(), "TiO2".to_string()]
+    );
     let nk = MaterialProvider::nk(&registry, "TiO2", &[550.0])?;
     assert!((nk[0].re - 2.35).abs() < 1e-15);
     Ok(())
 }
-

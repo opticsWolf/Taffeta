@@ -16,8 +16,8 @@ use std::sync::Arc;
 use crate::aperture::Aperture;
 use crate::coating::Coating;
 use crate::error::{Error, Result};
-use crate::fresnel::Index;
 use crate::frame::Frame;
+use crate::fresnel::Index;
 use crate::geometry::Geometry;
 use crate::interaction::{Branch, BranchKind, Context, Interaction};
 use crate::types::{Hit, Ray};
@@ -89,7 +89,13 @@ impl Surface {
     /// A surface at the global origin with no coating or aperture.
     #[must_use]
     pub fn new(geometry: Arc<dyn Geometry>, interaction: Arc<dyn Interaction>) -> Self {
-        Self { geometry, interaction, coating: None, aperture: None, frame: Frame::identity() }
+        Self {
+            geometry,
+            interaction,
+            coating: None,
+            aperture: None,
+            frame: Frame::identity(),
+        }
     }
 
     /// Sets the coating.
@@ -140,7 +146,9 @@ impl Surface {
     #[inline]
     pub fn intersect_in_aperture(&self, ray: &Ray, t_min: f64) -> Result<Option<SurfaceHit>> {
         let local_ray = self.frame.to_local_ray(ray)?;
-        let local = self.geometry.intersect_in_aperture(&local_ray, t_min, self.aperture.as_ref());
+        let local = self
+            .geometry
+            .intersect_in_aperture(&local_ray, t_min, self.aperture.as_ref());
         Ok(self.finish_hit(local_ray, local))
     }
 
@@ -148,8 +156,16 @@ impl Surface {
     #[inline]
     fn finish_hit(&self, local_ray: Ray, local: Option<Hit>) -> Option<SurfaceHit> {
         let local = local?;
-        let vignetted = self.aperture.as_ref().is_some_and(|a| !a.contains(local.point.x, local.point.y));
-        Some(SurfaceHit { global: self.frame.to_global_hit(&local), local, local_ray, vignetted })
+        let vignetted = self
+            .aperture
+            .as_ref()
+            .is_some_and(|a| !a.contains(local.point.x, local.point.y));
+        Some(SurfaceHit {
+            global: self.frame.to_global_hit(&local),
+            local,
+            local_ray,
+            vignetted,
+        })
     }
 
     /// Applies the interaction at `hit` and appends the outgoing rays,
@@ -214,7 +230,14 @@ impl Surface {
     /// reach a fresnel or Snell evaluation as NaN; also
     /// [`Surface::intersect`] and [`Surface::interact`].
     #[inline]
-    pub fn trace(&self, ray: &Ray, t_min: f64, n1: Index, n2: Index, out: &mut Vec<Outgoing>) -> Result<Option<SurfaceHit>> {
+    pub fn trace(
+        &self,
+        ray: &Ray,
+        t_min: f64,
+        n1: Index,
+        n2: Index,
+        out: &mut Vec<Outgoing>,
+    ) -> Result<Option<SurfaceHit>> {
         check_indices(n1, n2)?;
         let Some(hit) = self.intersect(ray, t_min)? else {
             return Ok(None);
@@ -226,7 +249,8 @@ impl Surface {
     /// Paraxial power in 1/mm for the given indices.
     #[must_use]
     pub fn paraxial_power(&self, n1: f64, n2: f64, wavelength_nm: f64) -> f64 {
-        self.interaction.paraxial_power(self.geometry.paraxial_curvature(), n1, n2, wavelength_nm)
+        self.interaction
+            .paraxial_power(self.geometry.paraxial_curvature(), n1, n2, wavelength_nm)
     }
 }
 
@@ -251,7 +275,12 @@ mod tests {
         Ray::new(Vec3::new(x, y, z), Vec3::z(), 550.0, 1.0)
     }
 
-    fn trace_one(s: &Surface, ray: &Ray, n1: f64, n2: f64) -> core::result::Result<(SurfaceHit, Vec<Outgoing>), Box<dyn std::error::Error>> {
+    fn trace_one(
+        s: &Surface,
+        ray: &Ray,
+        n1: f64,
+        n2: f64,
+    ) -> core::result::Result<(SurfaceHit, Vec<Outgoing>), Box<dyn std::error::Error>> {
         let mut out = Vec::new();
         let hit = s.trace(ray, 1e-9, re(n1), re(n2), &mut out)?.ok_or("miss")?;
         Ok((hit, out))
@@ -335,7 +364,9 @@ mod tests {
             side: Side::Transmit,
             design_order: 1,
             orders: vec![-1, 0, 1, 2],
-            efficiency: Some(Arc::new(TableEfficiency { orders: vec![(0, 0.5), (1, 0.3), (-1, 0.1), (2, 0.1)] })),
+            efficiency: Some(Arc::new(TableEfficiency {
+                orders: vec![(0, 0.5), (1, 0.3), (-1, 0.1), (2, 0.1)],
+            })),
             guided_order0: false,
         };
         let s = Surface::new(Arc::new(Conic::plane()), Arc::new(g));
@@ -344,7 +375,13 @@ mod tests {
         s.trace(&ray, 1e-9, re(1.0), re(1.8), &mut out)?.ok_or("miss")?;
         // Order 2 is evanescent (2·532/380 = 2.8 > 1.8) and is dropped.
         let orders: Vec<_> = out.iter().map(|o| o.kind).collect();
-        assert_eq!(orders[0], BranchKind::Diffracted { order: 1, side: Side::Transmit });
+        assert_eq!(
+            orders[0],
+            BranchKind::Diffracted {
+                order: 1,
+                side: Side::Transmit
+            }
+        );
         assert_eq!(out.len(), 3);
         assert!((1.8 * out[0].ray.direction.x - 532.0 / 380.0).abs() < 1e-12);
         assert!((out[0].ray.energy - 0.3).abs() < 1e-12);
@@ -370,7 +407,14 @@ mod tests {
     #[test]
     fn diffractive_lens_focuses_paraxially() -> TestResult {
         let f = 100.0;
-        let s = Surface::new(Arc::new(Conic::plane()), Arc::new(Diffractive::ideal(Arc::new(RadialPhase::lens(f, 550.0)), Side::Transmit, 1)));
+        let s = Surface::new(
+            Arc::new(Conic::plane()),
+            Arc::new(Diffractive::ideal(
+                Arc::new(RadialPhase::lens(f, 550.0)),
+                Side::Transmit,
+                1,
+            )),
+        );
         let (_, out) = trace_one(&s, &z_ray(0.0, 0.5, -1.0)?, 1.0, 1.0)?;
         let r = out[0].ray;
         let t = (f - r.origin.z) / r.direction.z;
@@ -394,7 +438,10 @@ mod tests {
         let branching: Arc<dyn Interaction> = Arc::new(Reflective { branching: true });
         let s = Surface::new(
             Arc::new(Conic::plane()),
-            Arc::new(Coated::new(Arc::clone(&branching), Arc::new(IdealCoating::splitter(0.05)))),
+            Arc::new(Coated::new(
+                Arc::clone(&branching),
+                Arc::new(IdealCoating::splitter(0.05)),
+            )),
         )
         .with_coating(Arc::new(IdealCoating::splitter(0.2)));
         let (_, out) = trace_one(&s, &z_ray(0.0, 0.0, -1.0)?, 1.5, 1.5)?;
@@ -402,8 +449,8 @@ mod tests {
         assert!((out[0].ray.energy - 0.05).abs() < 1e-15);
         assert!((out[1].ray.energy - 0.95).abs() < 1e-15);
         // Without a coating of its own the interaction uses the face's.
-        let bare = Surface::new(Arc::new(Conic::plane()), branching)
-            .with_coating(Arc::new(IdealCoating::splitter(0.2)));
+        let bare =
+            Surface::new(Arc::new(Conic::plane()), branching).with_coating(Arc::new(IdealCoating::splitter(0.2)));
         let (_, out) = trace_one(&bare, &z_ray(0.0, 0.0, -1.0)?, 1.5, 1.5)?;
         assert!((out[0].ray.energy - 0.2).abs() < 1e-15);
         assert!((out[1].ray.energy - 0.8).abs() < 1e-15);

@@ -71,14 +71,7 @@ impl RouletteGuide {
 
     /// Sets a continuation score for the given incidence cosine. Scores must
     /// be finite and nonnegative. Invalid scores are treated as unknown.
-    pub fn set_score(
-        &mut self,
-        surface: usize,
-        kind: BranchKind,
-        front_face: bool,
-        cosine: f64,
-        score: f32,
-    ) {
+    pub fn set_score(&mut self, surface: usize, kind: BranchKind, front_face: bool, cosine: f64, score: f32) {
         if surface < self.dense.len() / STRIDE {
             self.insert(HitKey::new(surface, front_face, cosine), kind, score);
         }
@@ -135,11 +128,7 @@ impl RouletteGuide {
         }
         let average = known_score / known_power;
         let has_learned = average > 0.0 && average.is_finite();
-        let floor = if has_learned {
-            FLOOR_MIX / f64::from(count)
-        } else {
-            0.0
-        };
+        let floor = if has_learned { FLOOR_MIX / f64::from(count) } else { 0.0 };
         let mut lower = 0.0;
         for (index, kind, power) in choices {
             let baseline = power / total;
@@ -149,11 +138,7 @@ impl RouletteGuide {
             } else {
                 baseline
             };
-            let upper = if index == last {
-                1.0
-            } else {
-                lower + probability
-            };
+            let upper = if index == last { 1.0 } else { lower + probability };
             if u < upper {
                 return Some((index, upper - lower));
             }
@@ -239,9 +224,7 @@ impl Pilot {
             let moment = if let Some(index) = node.hit.dense_index(node.kind) {
                 &mut self.dense[index]
             } else if let BranchKind::Diffracted { order, .. } = node.kind {
-                self.orders
-                    .entry((node.hit, node.kind.crosses(), order))
-                    .or_default()
+                self.orders.entry((node.hit, node.kind.crosses(), order)).or_default()
             } else {
                 continue;
             };
@@ -275,13 +258,7 @@ impl Sampling<'_> {
 
     /// Records a sampled decision during pilot training; the branch already
     /// carries its reweighted (transported) power.
-    pub(crate) fn choose(
-        &mut self,
-        sample: Sample,
-        hit: HitKey,
-        kind: BranchKind,
-        power: f64,
-    ) -> Sample {
+    pub(crate) fn choose(&mut self, sample: Sample, hit: HitKey, kind: BranchKind, power: f64) -> Sample {
         let link = if let Self::Training(pilot) = self {
             pilot.choose(hit, kind, sample, power)
         } else {

@@ -85,29 +85,27 @@ pub mod trace;
 pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
 pub use error::{Error, Result};
 pub use eyebox::{
-    Eyebox, MIN_UNIFORMITY_BATCHES, MapError, MapSpread, REPORT_THRESHOLD, SubBin, Uniformity,
-    UniformityEstimate, UniformityMetric, UniformitySpread,
+    Eyebox, MIN_UNIFORMITY_BATCHES, MapError, MapSpread, REPORT_THRESHOLD, SubBin, Uniformity, UniformityEstimate,
+    UniformityMetric, UniformitySpread,
 };
 pub use grating::{
-    GradeMode, GradedEfficiency, GradedProfile, GuidedGrating, LinearRamp, Regional,
-    SeparableProfile, Table1D, Table2D, UniformProfile,
+    GradeMode, GradedEfficiency, GradedProfile, GuidedGrating, LinearRamp, Regional, SeparableProfile, Table1D,
+    Table2D, UniformProfile,
 };
 pub use guide::RouletteGuide;
 pub use path::{PathRecord, PathStep};
 pub use plate::{
-    Cascade, CascadeBuilder, CouplingFace, Edge, EdgeWalls, FACET_EDGE_MARGIN_MM, Face, FacetArray,
-    FacetArrayBuilder, FacetRow, FacetSpec, GratingSpec, MirrorSpec, OutCouplingFacet, Plate,
-    SlabBuilder, WallBehaviour, equal_output_reflectances, out_coupling_facet, turning_normal,
+    Cascade, CascadeBuilder, CouplingFace, Edge, EdgeWalls, FACET_EDGE_MARGIN_MM, Face, FacetArray, FacetArrayBuilder,
+    FacetRow, FacetSpec, GratingSpec, MirrorSpec, OutCouplingFacet, Plate, SlabBuilder, WallBehaviour,
+    equal_output_reflectances, out_coupling_facet, turning_normal,
 };
 pub use rng::Rng;
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
 pub use source::{
-    FieldDomain, FieldGrid, PupilDomain, PupilGrid, SourceGrid, SourceRay, StochasticSource,
-    WavelengthDomain,
+    FieldDomain, FieldGrid, PupilDomain, PupilGrid, SourceGrid, SourceRay, StochasticSource, WavelengthDomain,
 };
 pub use taffeta_core::sampling::{Sequence, Spectrum};
 pub use trace::{
-    CutoffPolicy, DetectorHit, PolarizedTraceResult, RouletteSampling, SampledPosition,
-    SampledTrace, StopMetric, StopRule, TargetError, TargetOutcome, TargetedTrace, TraceConfig,
-    TraceMode, TraceResult, Tracer, launch_basis,
+    CutoffPolicy, DetectorHit, PolarizedTraceResult, RouletteSampling, SampledPosition, SampledTrace, StopMetric,
+    StopRule, TargetError, TargetOutcome, TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
 };

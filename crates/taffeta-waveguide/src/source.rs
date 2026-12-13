@@ -12,12 +12,10 @@
 //! efficiency is a ratio of fluxes, so the choice of total only sets the
 //! scale.
 
-use taffeta_core::sampling::{
-    Sequence, Spectrum, concentric_disk, field_cone, rectangle, wavelength_band,
-};
+use taffeta_core::sampling::{Sequence, Spectrum, concentric_disk, field_cone, rectangle, wavelength_band};
 use taffeta_core::{Ray, Vec2, Vec3};
 
-use crate::error::{non_negative, positive, Error, Result};
+use crate::error::{Error, Result, non_negative, positive};
 
 /// The field angles a source launches.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,7 +30,10 @@ impl FieldGrid {
     /// The single on-axis field.
     #[must_use]
     pub fn axial() -> Self {
-        Self { thetas_x_rad: vec![0.0], thetas_y_rad: vec![0.0] }
+        Self {
+            thetas_x_rad: vec![0.0],
+            thetas_y_rad: vec![0.0],
+        }
     }
 
     /// A rectangular field grid.
@@ -47,7 +48,10 @@ impl FieldGrid {
         if !thetas_x_rad.iter().chain(thetas_y_rad.iter()).all(|v| v.is_finite()) {
             return Err(Error::InvalidParameter("field angles must be finite".into()));
         }
-        Ok(Self { thetas_x_rad, thetas_y_rad })
+        Ok(Self {
+            thetas_x_rad,
+            thetas_y_rad,
+        })
     }
 
     /// `count` fields spread symmetrically over `±half_angle_rad` in x, on
@@ -70,7 +74,10 @@ impl FieldGrid {
                 -half_angle_rad + 2.0 * half_angle_rad * t
             })
             .collect();
-        Ok(Self { thetas_x_rad: thetas, thetas_y_rad: vec![0.0] })
+        Ok(Self {
+            thetas_x_rad: thetas,
+            thetas_y_rad: vec![0.0],
+        })
     }
 
     /// Number of field samples, the product of the two axes.
@@ -109,7 +116,9 @@ impl PupilGrid {
     /// A single on-axis pupil point.
     #[must_use]
     pub fn point() -> Self {
-        Self { points: vec![Vec2::zeros()] }
+        Self {
+            points: vec![Vec2::zeros()],
+        }
     }
 
     /// A rectangular grid of cell centres over `±half_width × ±half_height`.
@@ -238,7 +247,9 @@ impl SourceGrid {
         let up = unit(up, "source up")?;
         let orthogonal = up - forward * up.dot(&forward);
         let up = if orthogonal.norm() < 1e-9 {
-            return Err(Error::InvalidParameter("source up is parallel to its forward axis".into()));
+            return Err(Error::InvalidParameter(
+                "source up is parallel to its forward axis".into(),
+            ));
         } else {
             orthogonal / orthogonal.norm()
         };
@@ -246,7 +257,9 @@ impl SourceGrid {
             return Err(Error::ShapeMismatch("empty wavelength list".into()));
         }
         if !wavelengths_nm.iter().all(|w| w.is_finite() && *w > 0.0) {
-            return Err(Error::InvalidParameter("wavelengths must be positive and finite".into()));
+            return Err(Error::InvalidParameter(
+                "wavelengths must be positive and finite".into(),
+            ));
         }
         Ok(Self {
             origin,
@@ -356,7 +369,7 @@ impl SourceGrid {
                 let direction = (self.forward * ((theta_x.cos()) * theta_y.cos())
                     + right * theta_x.sin()
                     + self.up * (theta_y.sin() * theta_x.cos()))
-                    .normalize();
+                .normalize();
                 for point in &self.pupil.points {
                     let origin = self.origin + right * point.x + self.up * point.y;
                     let ray = Ray::new(origin, direction, wavelength_nm, weight)?;
@@ -372,7 +385,9 @@ impl SourceGrid {
 fn unit(v: Vec3, what: &str) -> Result<Vec3> {
     let norm = v.norm();
     if !(norm.is_finite() && norm > 1e-15) {
-        return Err(Error::InvalidParameter(format!("{what} must be a non-zero finite vector")));
+        return Err(Error::InvalidParameter(format!(
+            "{what} must be a non-zero finite vector"
+        )));
     }
     Ok(v / norm)
 }
@@ -454,17 +469,13 @@ impl FieldDomain {
             Self::Cone { half_angle_rad } => {
                 non_negative(half_angle_rad, "field cone half-angle")?;
                 if half_angle_rad > core::f64::consts::FRAC_PI_2 {
-                    return Err(Error::InvalidParameter(
-                        "field cone half-angle must be <= pi/2".into(),
-                    ));
+                    return Err(Error::InvalidParameter("field cone half-angle must be <= pi/2".into()));
                 }
             }
             Self::Rectangle { half_x_rad, half_y_rad } => {
                 non_negative(half_x_rad, "field half_x")?;
                 non_negative(half_y_rad, "field half_y")?;
-                if half_x_rad >= core::f64::consts::FRAC_PI_2
-                    || half_y_rad >= core::f64::consts::FRAC_PI_2
-                {
+                if half_x_rad >= core::f64::consts::FRAC_PI_2 || half_y_rad >= core::f64::consts::FRAC_PI_2 {
                     return Err(Error::InvalidParameter(
                         "rectangular field half-angles must be < pi/2".into(),
                     ));
@@ -517,9 +528,7 @@ impl WavelengthDomain {
                 positive(*min_nm, "wavelength band min")?;
                 positive(*max_nm, "wavelength band max")?;
                 if max_nm <= min_nm {
-                    return Err(Error::InvalidParameter(
-                        "wavelength band max must exceed min".into(),
-                    ));
+                    return Err(Error::InvalidParameter("wavelength band max must exceed min".into()));
                 }
             }
             Self::Spectrum(spec) => {
@@ -599,12 +608,7 @@ impl StochasticSource {
     ///
     /// # Errors
     /// See [`StochasticSource::new`]; also fails if `up` is parallel to `forward`.
-    pub fn with_axes(
-        origin: Vec3,
-        forward: Vec3,
-        up: Vec3,
-        wavelength_nm: f64,
-    ) -> Result<Self> {
+    pub fn with_axes(origin: Vec3, forward: Vec3, up: Vec3, wavelength_nm: f64) -> Result<Self> {
         if !origin.iter().all(|v| v.is_finite()) {
             return Err(Error::InvalidParameter("source origin must be finite".into()));
         }
@@ -612,7 +616,9 @@ impl StochasticSource {
         let up = unit(up, "source up")?;
         let orthogonal = up - forward * up.dot(&forward);
         let up = if orthogonal.norm() < 1e-9 {
-            return Err(Error::InvalidParameter("source up is parallel to its forward axis".into()));
+            return Err(Error::InvalidParameter(
+                "source up is parallel to its forward axis".into(),
+            ));
         } else {
             orthogonal / orthogonal.norm()
         };
@@ -753,12 +759,7 @@ impl StochasticSource {
     /// `energy = self.total_flux` (followed by dividing the batch map by
     /// `count`) so `TraceConfig::energy_cutoff` stays scale-invariant across
     /// batch sizes.
-    pub(crate) fn sample_batch_with_energy(
-        &self,
-        count: usize,
-        scramble_seed: u64,
-        energy: f64,
-    ) -> Result<Vec<Ray>> {
+    pub(crate) fn sample_batch_with_energy(&self, count: usize, scramble_seed: u64, energy: f64) -> Result<Vec<Ray>> {
         if count == 0 {
             return Err(Error::InvalidParameter("sampled batch needs at least one ray".into()));
         }

@@ -13,10 +13,10 @@ use std::sync::Arc;
 
 use taffeta_core::material::Vacuum;
 use taffeta_core::types::{Ray, Vec3};
-use taffeta_core::{Aperture, Conic, interaction, Surface};
+use taffeta_core::{Aperture, Conic, Surface, interaction};
 use taffeta_seq::aiming::{AimingMode, Launcher};
-use taffeta_seq::analysis::sampling::PupilPattern;
 use taffeta_seq::analysis::Wavefront;
+use taffeta_seq::analysis::sampling::PupilPattern;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::Field;
 use taffeta_seq::system::{SeqSurface, SequentialSystem};
@@ -86,7 +86,11 @@ fn a_perfect_paraboloid_has_a_flat_on_axis_wavefront() {
         .with_mode(AimingMode::Paraxial);
     let wavefront = Wavefront::compute_with(&launcher, Field::on_axis(), PupilPattern::hexapolar(4))
         .expect("the wavefront computes");
-    assert_eq!(wavefront.used(), wavefront.samples.len(), "every ray must reach the image");
+    assert_eq!(
+        wavefront.used(),
+        wavefront.samples.len(),
+        "every ray must reach the image"
+    );
     common::assert_close(wavefront.reference_radius_mm, 50.0, 1e-9, "the reference radius");
     let rms = wavefront.rms_waves.unwrap_or(f64::NAN);
     let pv = wavefront.peak_to_valley_waves.unwrap_or(f64::NAN);

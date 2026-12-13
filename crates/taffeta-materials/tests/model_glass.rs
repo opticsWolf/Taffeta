@@ -2,10 +2,10 @@
 //!
 //! Moved here from `taffeta-core/src/material/model_glass.rs`.
 
-use taffeta_core::material::lines;
 use taffeta_core::material::Material;
-use taffeta_materials::model_glass::ModelGlass;
+use taffeta_core::material::lines;
 use taffeta_materials::NavetteMaterial;
+use taffeta_materials::model_glass::ModelGlass;
 
 fn model_glass(nd: f64, vd: f64) -> ModelGlass {
     match ModelGlass::new(nd, vd) {
@@ -23,7 +23,11 @@ fn material(model: ModelGlass) -> NavetteMaterial<ModelGlass> {
 fn model_glass_reproduces_the_numbers_it_was_given() {
     let model = model_glass(1.5168, 64.17);
     let fitted = material(model);
-    assert!((fitted.n(lines::D) - 1.5168).abs() < 1e-9, "n_d = {}", fitted.n(lines::D));
+    assert!(
+        (fitted.n(lines::D) - 1.5168).abs() < 1e-9,
+        "n_d = {}",
+        fitted.n(lines::D)
+    );
     let vd = taffeta_core::material::lines::abbe_number(&fitted);
     assert!((vd - 64.17).abs() < 0.05, "V_d = {vd}");
     assert_eq!(model.nd(), 1.5168);

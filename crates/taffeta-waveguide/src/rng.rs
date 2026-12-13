@@ -32,7 +32,9 @@ impl Rng {
     pub const fn new(seed: u64) -> Self {
         // SplitMix64 at four consecutive offsets; `mix` is const, so this is
         // an ordinary array literal.
-        Self { s: [mix(seed), mix(seed ^ 1), mix(seed ^ 2), mix(seed ^ 3)] }
+        Self {
+            s: [mix(seed), mix(seed ^ 1), mix(seed ^ 2), mix(seed ^ 3)],
+        }
     }
 
     /// A seed for the stream of input ray `index` in a batch seeded with

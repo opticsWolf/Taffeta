@@ -12,6 +12,7 @@ use taffeta_io::model::FormatOpticalSystem;
 use taffeta_io::zmx;
 
 /// Every fixture, by name, with its bytes.
+#[rustfmt::skip]
 const FIXTURES: &[(&str, &[u8])] = &[
     ("cooke_triplet_f4_5", include_bytes!("fixtures/cooke_triplet_f4_5.zmx")),
     ("double_gauss_f2_0", include_bytes!("fixtures/double_gauss_f2_0.zmx")),
@@ -94,14 +95,17 @@ SURF 2
   DISZ 0
 ";
     let system = common::parse(text.as_bytes());
-    assert_eq!(system.field_type.as_ref().map(|f| f.arguments.clone()), Some(vec![
-        "0".to_string(),
-        "2".to_string(),
-        "1".to_string(),
-        "0".to_string(),
-        "0".to_string(),
-        "0".to_string()
-    ]));
+    assert_eq!(
+        system.field_type.as_ref().map(|f| f.arguments.clone()),
+        Some(vec![
+            "0".to_string(),
+            "2".to_string(),
+            "1".to_string(),
+            "0".to_string(),
+            "0".to_string(),
+            "0".to_string()
+        ])
+    );
     assert_eq!(system.glass_catalogs, ["SCHOTT", "HOYA", "OHARA"]);
     assert_eq!(system.extra_lines, ["VERS 240823", "CUSTOM_SYS_TAG 42"]);
     assert_eq!(system.surfaces[0].comment.as_deref(), Some("Object Plane"));
@@ -119,8 +123,7 @@ SURF 2
 #[test]
 fn a_model_built_by_hand_writes_text_that_reads_back() {
     use taffeta_io::model::{
-        FormatCoordinateBreak, FormatField, FormatFieldType, FormatGlass, FormatSurface,
-        FormatWavelength, SurfaceType,
+        FormatCoordinateBreak, FormatField, FormatFieldType, FormatGlass, FormatSurface, FormatWavelength, SurfaceType,
     };
 
     let mut system = FormatOpticalSystem {
@@ -132,7 +135,10 @@ fn a_model_built_by_hand_writes_text_that_reads_back() {
             arguments: Vec::new(),
         }),
         fields: vec![FormatField { x: 0.0, y: 0.0 }, FormatField { x: 0.0, y: 5.0 }],
-        wavelengths: vec![FormatWavelength { nanometres: 587.5618, weight: 1.0 }],
+        wavelengths: vec![FormatWavelength {
+            nanometres: 587.5618,
+            weight: 1.0,
+        }],
         primary_wavelength: Some(0),
         glass_catalogs: vec!["SCHOTT".to_string()],
         ..FormatOpticalSystem::default()

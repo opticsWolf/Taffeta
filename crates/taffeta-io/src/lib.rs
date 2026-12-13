@@ -28,8 +28,8 @@ pub mod zmx;
 
 pub use error::FormatParseError;
 pub use model::{
-    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatDiffractionGrating, FormatField,
-    FormatFieldType, FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit,
-    SurfaceSolves, SurfaceType, Warning, WarningKind,
+    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatDiffractionGrating, FormatField, FormatFieldType,
+    FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit, SurfaceSolves, SurfaceType, Warning,
+    WarningKind,
 };
 pub use text::DecodeError;

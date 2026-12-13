@@ -10,7 +10,7 @@
 mod common;
 
 use taffeta_io::text::{self, DecodeError};
-use taffeta_io::{zmx, FormatParseError};
+use taffeta_io::{FormatParseError, zmx};
 
 #[test]
 fn an_invalid_number_names_the_line_and_the_operand() {
@@ -49,7 +49,10 @@ fn a_missing_value_names_the_operand() {
     let error = common::parse_error(b"SURF 0\nCURV\n");
     assert_eq!(
         error,
-        FormatParseError::MissingOperandValue { line: 2, operand: "CURV" },
+        FormatParseError::MissingOperandValue {
+            line: 2,
+            operand: "CURV"
+        },
         "{error}"
     );
 }
@@ -60,7 +63,14 @@ fn a_non_finite_number_is_refused() {
         let text = format!("MODE SEQ\nSURF\nCURV {bad}\n");
         let error = common::parse_error(text.as_bytes());
         assert!(
-            matches!(error, FormatParseError::NonFiniteNumber { line: 3, operand: "CURV", .. }),
+            matches!(
+                error,
+                FormatParseError::NonFiniteNumber {
+                    line: 3,
+                    operand: "CURV",
+                    ..
+                }
+            ),
             "accepted CURV {bad}: {error}"
         );
     }
@@ -84,9 +94,8 @@ fn a_grating_parameter_the_reader_cannot_place_is_an_error() {
     // `PARM 1` and `PARM 2` of a `DGRATING` surface are its line density and
     // its order. A third parameter would change the traced geometry, so it is
     // refused rather than dropped.
-    let error = common::parse_error(
-        b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0.2\nPARM 2 -1\nPARM 3 5\nCURV 0\n",
-    );
+    let error =
+        common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0.2\nPARM 2 -1\nPARM 3 5\nCURV 0\n");
     assert!(
         matches!(error, FormatParseError::UnsupportedParameter { line: 7, .. }),
         "{error}"
@@ -107,12 +116,13 @@ fn a_grating_without_a_density_or_an_order_is_an_error() {
     let no_density = common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 2 -1\n");
     assert!(no_density.to_string().contains("PARM 1"), "{no_density}");
     // A density of zero is no grating, and a fractional order is not an order.
-    let zero_density =
-        common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0\nPARM 2 -1\n");
+    let zero_density = common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0\nPARM 2 -1\n");
     assert!(zero_density.to_string().contains("positive"), "{zero_density}");
-    let fractional_order =
-        common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0.2\nPARM 2 -0.5\n");
-    assert!(fractional_order.to_string().contains("whole number"), "{fractional_order}");
+    let fractional_order = common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 1\nTYPE DGRATING\nPARM 1 0.2\nPARM 2 -0.5\n");
+    assert!(
+        fractional_order.to_string().contains("whole number"),
+        "{fractional_order}"
+    );
 }
 
 #[test]
@@ -171,7 +181,10 @@ fn a_spider_aperture_is_unsupported() {
     let error = common::parse_error(b"MODE SEQ\nSURF 0\nSPID 0.1 4 0\n");
     assert_eq!(
         error,
-        FormatParseError::UnsupportedAperture { line: 3, operand: "SPID" },
+        FormatParseError::UnsupportedAperture {
+            line: 3,
+            operand: "SPID"
+        },
         "{error}"
     );
 }

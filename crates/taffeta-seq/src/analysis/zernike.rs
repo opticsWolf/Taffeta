@@ -115,9 +115,7 @@ impl ZernikeOrdering {
                 // short enough that a scan costs nothing and cannot disagree with
                 // the surface geometry's convention.
                 let last = (n + 1) * (n + 2) / 2;
-                (1..=last as usize).find(|j| {
-                    taffeta_core::geometry::noll_to_nm(*j) == Some((n, m))
-                })
+                (1..=last as usize).find(|j| taffeta_core::geometry::noll_to_nm(*j) == Some((n, m)))
             }
         }
     }
@@ -227,12 +225,7 @@ struct Prepared {
 
 impl Prepared {
     /// `Z(ρ, θ)` from the precomputed tables of one sample.
-    fn value(
-        &self,
-        rho_powers: &[f64; MAX_POWERS],
-        cos: &[f64; MAX_POWERS],
-        sin: &[f64; MAX_POWERS],
-    ) -> f64 {
+    fn value(&self, rho_powers: &[f64; MAX_POWERS], cos: &[f64; MAX_POWERS], sin: &[f64; MAX_POWERS]) -> f64 {
         let mut radial = 0.0;
         for &(coefficient, power) in &self.radial[..self.len] {
             radial += coefficient * rho_powers[power as usize];
@@ -262,7 +255,11 @@ impl ZernikeBasis {
     pub fn new(ordering: ZernikeOrdering, count: usize) -> Result<Self> {
         let terms = ordering.terms(count)?;
         let prepared = terms.iter().map(|term| prepare(*term, ordering)).collect();
-        Ok(Self { ordering, terms, prepared })
+        Ok(Self {
+            ordering,
+            terms,
+            prepared,
+        })
     }
 
     /// Which list the term numbers follow.
@@ -336,11 +333,7 @@ impl ZernikeFit {
     /// [`SeqError::Analysis`] when there are fewer usable samples than terms, or
     /// when the pupil samples do not span the disc — a fan or a cross cannot
     /// separate a full basis.
-    pub fn compute(
-        wavefront: &Wavefront,
-        ordering: ZernikeOrdering,
-        terms: usize,
-    ) -> Result<Self> {
+    pub fn compute(wavefront: &Wavefront, ordering: ZernikeOrdering, terms: usize) -> Result<Self> {
         let samples: Vec<(f64, f64, f64)> = wavefront
             .samples
             .iter()
@@ -354,11 +347,7 @@ impl ZernikeFit {
     ///
     /// # Errors
     /// See [`ZernikeFit::compute`].
-    pub fn fit_samples(
-        samples: &[(f64, f64, f64)],
-        ordering: ZernikeOrdering,
-        terms: usize,
-    ) -> Result<Self> {
+    pub fn fit_samples(samples: &[(f64, f64, f64)], ordering: ZernikeOrdering, terms: usize) -> Result<Self> {
         let basis = ZernikeBasis::new(ordering, terms)?;
         let rows = samples.len();
         if rows < terms {
@@ -461,7 +450,11 @@ impl ZernikeFit {
     pub fn coefficient_of(&self, n: u32, m: i32) -> Option<f64> {
         let ordering = self.basis.ordering();
         let index = ordering.index_of(n, m)?;
-        self.basis.terms().iter().position(|t| t.index == index).map(|i| self.coefficients[i])
+        self.basis
+            .terms()
+            .iter()
+            .position(|t| t.index == index)
+            .map(|i| self.coefficients[i])
     }
 
     /// One line naming the ordering, the number of terms and the two RMS values,
@@ -539,7 +532,10 @@ const CACHE_ENTRIES: usize = 4;
 impl GridCache {
     /// The entry for this grid, moved to the most-recently-used end.
     fn find(&mut self, ordering: ZernikeOrdering, terms: usize, samples: &[(f64, f64, f64)]) -> Option<usize> {
-        let index = self.entries.iter().position(|grid| grid.matches(ordering, terms, samples))?;
+        let index = self
+            .entries
+            .iter()
+            .position(|grid| grid.matches(ordering, terms, samples))?;
         let entry = self.entries.remove(index);
         self.entries.push(entry);
         Some(self.entries.len() - 1)
@@ -645,7 +641,13 @@ fn prepare(term: ZernikeTerm, ordering: ZernikeOrdering) -> Prepared {
         radial[len] = (coefficient, term.n - 2 * k);
         len += 1;
     }
-    Prepared { norm: term.normalisation(ordering), m_abs, sine: term.m < 0, radial, len }
+    Prepared {
+        norm: term.normalisation(ordering),
+        m_abs,
+        sine: term.m < 0,
+        radial,
+        len,
+    }
 }
 
 /// The dot product of two contiguous slices.
@@ -777,8 +779,7 @@ mod tests {
         // Fringe: piston, two tilts, defocus, two astigmatisms, two comas,
         // primary spherical as term 9.
         let fringe = ZernikeBasis::new(ZernikeOrdering::Fringe, 9)?;
-        let orders: Vec<(usize, u32, i32)> =
-            fringe.terms().iter().map(|t| (t.index, t.n, t.m)).collect();
+        let orders: Vec<(usize, u32, i32)> = fringe.terms().iter().map(|t| (t.index, t.n, t.m)).collect();
         assert_eq!(
             orders,
             vec![
@@ -797,8 +798,7 @@ mod tests {
         // astigmatism, coma y, coma x, trefoil … (Noll 1976, the list Zemax calls
         // "Zernike Standard").
         let noll = ZernikeBasis::new(ZernikeOrdering::Noll, 11)?;
-        let orders: Vec<(usize, u32, i32)> =
-            noll.terms().iter().map(|t| (t.index, t.n, t.m)).collect();
+        let orders: Vec<(usize, u32, i32)> = noll.terms().iter().map(|t| (t.index, t.n, t.m)).collect();
         assert_eq!(
             orders,
             vec![
@@ -923,7 +923,11 @@ mod tests {
         let n = values.len() as f64;
         let mean = values.iter().sum::<f64>() / n;
         let rms = (values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / n).sqrt();
-        assert!((fit.total_rms_waves() - rms).abs() < 1e-12, "{} vs {rms}", fit.total_rms_waves());
+        assert!(
+            (fit.total_rms_waves() - rms).abs() < 1e-12,
+            "{} vs {rms}",
+            fit.total_rms_waves()
+        );
         assert!(fit.residual_rms_waves > 1e-3, "the cut terms must show up as residual");
         Ok(())
     }
@@ -932,8 +936,9 @@ mod tests {
     fn a_fan_of_samples_cannot_separate_a_full_basis() {
         // Every sample on the y axis: the cos(2θ) term is indistinguishable from
         // a constant, so the fit must refuse rather than invent a coefficient.
-        let samples: Vec<(f64, f64, f64)> =
-            (0..40).map(|i| (0.0, -1.0 + 2.0 * i as f64 / 39.0, 1e-3 * i as f64)).collect();
+        let samples: Vec<(f64, f64, f64)> = (0..40)
+            .map(|i| (0.0, -1.0 + 2.0 * i as f64 / 39.0, 1e-3 * i as f64))
+            .collect();
         let fit = ZernikeFit::fit_samples(&samples, ZernikeOrdering::Fringe, 9);
         assert!(fit.is_err(), "a line of samples must not fit 9 terms");
     }

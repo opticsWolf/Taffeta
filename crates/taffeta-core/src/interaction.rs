@@ -95,7 +95,15 @@ impl<'a> Context<'a> {
         wavelength_nm: f64,
         coating: Option<&'a dyn Coating>,
     ) -> Self {
-        Self { direction, hit, n1, n2, wavelength_nm, coating, answer: Answer::Powers }
+        Self {
+            direction,
+            hit,
+            n1,
+            n2,
+            wavelength_nm,
+            coating,
+            answer: Answer::Powers,
+        }
     }
 
     /// The same context, asking for the amplitudes too
@@ -103,7 +111,10 @@ impl<'a> Context<'a> {
     #[must_use]
     #[inline]
     pub fn with_amplitudes(self) -> Self {
-        Self { answer: Answer::PowersAndAmplitudes, ..self }
+        Self {
+            answer: Answer::PowersAndAmplitudes,
+            ..self
+        }
     }
 
     /// Whether the trace reads the amplitudes, so that a coated hit asks
@@ -254,11 +265,7 @@ impl InterfaceAnswer {
     /// the amplitudes it was given with them, if any.
     #[must_use]
     #[inline]
-    pub fn from_interface(
-        power: fresnel::Power,
-        amplitudes: Option<&fresnel::Amplitudes>,
-        side: Side,
-    ) -> Self {
+    pub fn from_interface(power: fresnel::Power, amplitudes: Option<&fresnel::Amplitudes>, side: Side) -> Self {
         Self {
             amplitudes: amplitudes.map(|amplitudes| InterfaceAnswer::pair(amplitudes, side)),
             power,
@@ -270,7 +277,10 @@ impl InterfaceAnswer {
     #[must_use]
     #[inline]
     pub fn coating(power: fresnel::Power) -> Self {
-        Self { amplitudes: None, power }
+        Self {
+            amplitudes: None,
+            power,
+        }
     }
 
     /// The `(s, p)` pair of `amplitudes` on `side`.
@@ -312,7 +322,12 @@ impl Branch {
     /// ideal mirror, a diffraction order.
     #[must_use]
     pub fn new(direction: Vec3, weight: f64, kind: BranchKind) -> Self {
-        Self { direction, weight, kind, interface: None }
+        Self {
+            direction,
+            weight,
+            kind,
+            interface: None,
+        }
     }
 }
 
@@ -472,7 +487,10 @@ impl Interaction for Coated {
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         // Self-contained: the coating is installed whether or not a Surface put
         // it there, so the wrapper behaves the same when called directly.
-        let ctx = Context { coating: Some(&*self.coating), ..*ctx };
+        let ctx = Context {
+            coating: Some(&*self.coating),
+            ..*ctx
+        };
         self.interaction.interact(&ctx, out);
     }
 
@@ -541,9 +559,7 @@ impl Interaction for Refractive {
                     ctx.interface_power()
                 };
                 let (r, t) = (power.r(), power.t());
-                let answer = |side: Side| {
-                    InterfaceAnswer::from_interface(power, amplitudes.as_ref(), side)
-                };
+                let answer = |side: Side| InterfaceAnswer::from_interface(power, amplitudes.as_ref(), side);
                 out.push(Branch {
                     direction: t_dir,
                     weight: t,
@@ -601,9 +617,7 @@ impl Interaction for Reflective {
         };
         let split = power.map(|p| (p.r(), p.t()));
         let r = split.map_or(1.0, |(r, _)| r);
-        let answer = |side: Side| {
-            power.map(|power| InterfaceAnswer::from_interface(power, amplitudes.as_ref(), side))
-        };
+        let answer = |side: Side| power.map(|power| InterfaceAnswer::from_interface(power, amplitudes.as_ref(), side));
         out.push(Branch {
             direction: snell::reflect(&d, &n),
             weight: r,
@@ -698,7 +712,14 @@ impl Diffractive {
     /// An ideal grating or element sending everything into `design_order`.
     #[must_use]
     pub fn ideal(phase: Arc<dyn PhaseProfile>, side: Side, design_order: i32) -> Self {
-        Self { phase, side, design_order, orders: Vec::new(), efficiency: None, guided_order0: false }
+        Self {
+            phase,
+            side,
+            design_order,
+            orders: Vec::new(),
+            efficiency: None,
+            guided_order0: false,
+        }
     }
 
     /// The branch for `order` leaving on `side`, or `None` when it does not
@@ -714,7 +735,15 @@ impl Diffractive {
             Side::Reflect => ctx.n1.re,
         };
         let towards = |n_out: f64, side: Side| {
-            snell::diffract(&ctx.direction, &ctx.hit.normal, ctx.n1.re, n_out, ctx.wavelength_nm, &grad, side)
+            snell::diffract(
+                &ctx.direction,
+                &ctx.hit.normal,
+                ctx.n1.re,
+                n_out,
+                ctx.wavelength_nm,
+                &grad,
+                side,
+            )
         };
         if let Some(direction) = towards(n_out, side) {
             return Some(Branch::new(direction, weight, BranchKind::Diffracted { order, side }));
@@ -734,9 +763,7 @@ impl Diffractive {
     fn guided_branch(&self, ctx: &Context<'_>, weight: f64) -> Branch {
         match snell::refract_or_reflect(&ctx.direction, &ctx.hit.normal, ctx.n1.re, ctx.n2.re) {
             Bend::Refracted(direction) => Branch::new(direction, weight, BranchKind::Refracted),
-            Bend::Reflected(direction) => {
-                Branch::new(direction, weight, BranchKind::TotalInternalReflection)
-            }
+            Bend::Reflected(direction) => Branch::new(direction, weight, BranchKind::TotalInternalReflection),
         }
     }
 
@@ -831,7 +858,11 @@ impl Interaction for ThinLens {
         let p = ctx.hit.point;
         let ux = d.x / d.z.abs() - p.x / self.focal_length_mm;
         let uy = d.y / d.z.abs() - p.y / self.focal_length_mm;
-        out.push(Branch::new(Vec3::new(ux, uy, s).normalize(), 1.0, BranchKind::Transmitted));
+        out.push(Branch::new(
+            Vec3::new(ux, uy, s).normalize(),
+            1.0,
+            BranchKind::Transmitted,
+        ));
     }
 
     fn paraxial_power(&self, _curvature: f64, _n1: f64, _n2: f64, _wavelength_nm: f64) -> f64 {
@@ -899,7 +930,12 @@ mod tests {
 
     /// A hit at the origin on a face whose normal faces the incoming ray.
     fn hit() -> Hit {
-        Hit { t: 0.0, point: Vec3::zeros(), normal: Vec3::new(0.0, 0.0, -1.0), front_face: true }
+        Hit {
+            t: 0.0,
+            point: Vec3::zeros(),
+            normal: Vec3::new(0.0, 0.0, -1.0),
+            front_face: true,
+        }
     }
 
     fn grating(period_mm: f64) -> Arc<dyn PhaseProfile> {
@@ -943,8 +979,14 @@ mod tests {
         let phase = grating(1.0e-3);
         assert_eq!(Refractive::default().kind(), InteractionKind::Refract);
         assert_eq!(Reflective::default().kind(), InteractionKind::Reflect);
-        assert_eq!(Diffractive::ideal(Arc::clone(&phase), Side::Transmit, 1).kind(), InteractionKind::Diffract);
-        assert_eq!(Diffractive::ideal(Arc::clone(&phase), Side::Reflect, 1).kind(), InteractionKind::Diffract);
+        assert_eq!(
+            Diffractive::ideal(Arc::clone(&phase), Side::Transmit, 1).kind(),
+            InteractionKind::Diffract
+        );
+        assert_eq!(
+            Diffractive::ideal(Arc::clone(&phase), Side::Reflect, 1).kind(),
+            InteractionKind::Diffract
+        );
         assert_eq!(ThinLens { focal_length_mm: 50.0 }.kind(), InteractionKind::ThinLens);
         assert_eq!(PassThrough.kind(), InteractionKind::PassThrough);
         assert_eq!(Absorbing.kind(), InteractionKind::Absorb);
@@ -1013,7 +1055,9 @@ mod tests {
             side: Side::Transmit,
             design_order: 0,
             orders: vec![-1],
-            efficiency: Some(Arc::new(TableEfficiency { orders: vec![(-1, 0.4)] })),
+            efficiency: Some(Arc::new(TableEfficiency {
+                orders: vec![(-1, 0.4)],
+            })),
             guided_order0: true,
         };
         let mut out = Vec::new();
@@ -1025,7 +1069,13 @@ mod tests {
         assert!(!out[0].kind.crosses());
         assert!((out[0].direction - Vec3::new(direction.x, 0.0, -direction.z)).norm() < 1e-12);
         // Order −1 leaves the plate normal to the face.
-        assert_eq!(out[1].kind, BranchKind::Diffracted { order: -1, side: Side::Transmit });
+        assert_eq!(
+            out[1].kind,
+            BranchKind::Diffracted {
+                order: -1,
+                side: Side::Transmit
+            }
+        );
         assert!((out[1].weight - 0.4).abs() < 1e-12);
         assert!(out[1].direction.x.abs() < 1e-9 && (out[1].direction.z - 1.0).abs() < 1e-9);
     }
@@ -1050,16 +1100,25 @@ mod tests {
             side: Side::Transmit,
             design_order: 3,
             orders: vec![0, 1],
-            efficiency: Some(Arc::new(TableEfficiency { orders: vec![(0, 0.3), (1, 0.6)] })),
+            efficiency: Some(Arc::new(TableEfficiency {
+                orders: vec![(0, 0.3), (1, 0.6)],
+            })),
             guided_order0: false,
         };
         let mut out = Vec::new();
         diffractive.interact(&ctx, &mut out);
-        assert_eq!(orders_of(&out), vec![0, 1], "the design order is dropped, the others are not");
+        assert_eq!(
+            orders_of(&out),
+            vec![0, 1],
+            "the design order is dropped, the others are not"
+        );
         assert!((out[0].weight - 0.3).abs() < 1e-15);
         assert!((out[1].weight - 0.6).abs() < 1e-15);
         let carried: f64 = out.iter().map(|b| b.weight).sum();
-        assert!((carried - 0.9).abs() < 1e-15, "the dropped order's power is lost, not shared out");
+        assert!(
+            (carried - 0.9).abs() < 1e-15,
+            "the dropped order's power is lost, not shared out"
+        );
     }
 
     #[test]

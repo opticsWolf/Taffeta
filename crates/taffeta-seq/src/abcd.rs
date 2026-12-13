@@ -88,8 +88,7 @@ mod tests {
         // The matrix must reproduce `n' u' = n u − y·φ` with core's mirror power.
         use taffeta_core::Interaction;
         for c in [-0.02_f64, -0.005, 0.004] {
-            let power =
-                taffeta_core::interaction::Reflective::default().paraxial_power(c, 1.0, 1.0, 550.0);
+            let power = taffeta_core::interaction::Reflective::default().paraxial_power(c, 1.0, 1.0, 550.0);
             let out = mirror(c) * taffeta_core::nalgebra::Vector2::new(0.3, 0.01);
             assert!((out[1] - (0.01 - 0.3 * power)).abs() < 1e-15, "{c}");
         }

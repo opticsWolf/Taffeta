@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use taffeta_coatings::{CoatingLut, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::{Amplitudes, Index, Power};
 use taffeta_core::geometry::Conic;
@@ -27,7 +28,6 @@ use taffeta_core::material::{Constant, Material, Vacuum};
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::types::Ray;
 use taffeta_core::{Aperture, Surface, Vec3};
-use taffeta_coatings::{CoatingLut, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_seq::analysis::PupilPattern;
 use taffeta_seq::system::{ResolvedSystem, SeqSurface, SequentialSystem};
 use taffeta_seq::{trace, trace_polarized};
@@ -56,8 +56,7 @@ fn push_plate(system: &mut SequentialSystem, glass: &Arc<dyn Material>) {
         4.0,
     ));
     system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
-            .with_aperture(Aperture::circular(15.0)),
+        Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default())).with_aperture(Aperture::circular(15.0)),
         Arc::new(Vacuum),
         0.0,
     ));
@@ -152,7 +151,12 @@ impl CountingCoating {
     fn answer_now(&self) -> (Power, Amplitudes) {
         self.evaluations.fetch_add(1, Ordering::Relaxed);
         (
-            Power { rs: 0.04, rp: 0.02, ts: 0.96, tp: 0.98 },
+            Power {
+                rs: 0.04,
+                rp: 0.02,
+                ts: 0.96,
+                tp: 0.98,
+            },
             Amplitudes {
                 rs: re(0.2),
                 rp: re(0.141_421_356_237_309_5),
@@ -169,14 +173,7 @@ impl Coating for CountingCoating {
         self.answer_now().0
     }
 
-    fn amplitudes(
-        &self,
-        _cos_i: f64,
-        _wavelength_nm: f64,
-        _n1: Index,
-        _n2: Index,
-        _front: bool,
-    ) -> Option<Amplitudes> {
+    fn amplitudes(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Option<Amplitudes> {
         self.amplitudes_asked.fetch_add(1, Ordering::Relaxed);
         Some(self.answer_now().1)
     }
@@ -220,7 +217,11 @@ fn a_coated_hit_asks_the_coating_once() -> TestResult {
         assert!(polarized.power() > 0.0);
     }
     assert_eq!(counting.evaluations(), hits, "polarized: one evaluation per hit");
-    assert_eq!(counting.amplitudes_asked(), hits, "polarized: every hit carries a field");
+    assert_eq!(
+        counting.amplitudes_asked(),
+        hits,
+        "polarized: every hit carries a field"
+    );
     Ok(())
 }
 
@@ -241,9 +242,18 @@ fn ar_coatings() -> core::result::Result<Coatings, Box<dyn std::error::Error>> {
     let registry = MaterialRegistry::new().with(Arc::clone(&mgf2));
     let solved = NavetteCoating::new(stack.clone(), registry.clone()).with_cache_capacity(0);
     let cached = NavetteCoating::new(stack.clone(), registry);
-    let lut = CoatingLut::builder(stack, MaterialRegistry::new().with(Arc::clone(&mgf2)), air.as_ref(), glass.as_ref())
-        .build()?;
-    Ok(Coatings { solved: Arc::new(solved), cached: Arc::new(cached), lut: Arc::new(lut) })
+    let lut = CoatingLut::builder(
+        stack,
+        MaterialRegistry::new().with(Arc::clone(&mgf2)),
+        air.as_ref(),
+        glass.as_ref(),
+    )
+    .build()?;
+    Ok(Coatings {
+        solved: Arc::new(solved),
+        cached: Arc::new(cached),
+        lut: Arc::new(lut),
+    })
 }
 
 /// Nanoseconds per coated hit over `rounds` passes of the whole fan.
@@ -271,7 +281,9 @@ fn time_polarized(system: &ResolvedSystem, rays: &[Ray], rounds: u32, state: &Jo
     let mut sum = 0.0;
     for _ in 0..rounds {
         for ray in rays {
-            sum += trace_polarized(system, ray, state).expect("the polarized trace runs").power();
+            sum += trace_polarized(system, ray, state)
+                .expect("the polarized trace runs")
+                .power();
         }
     }
     (start.elapsed(), sum)
@@ -295,10 +307,26 @@ fn the_cost_of_a_coated_hit() -> TestResult {
     let state = JonesVector::linear_45();
     let ar = ar_coatings()?;
     let lines = [
-        Line { name: "fresnel", coating: Arc::new(taffeta_core::coating::FresnelCoating), rounds: 40 },
-        Line { name: "navette, no cache", coating: Arc::clone(&ar.solved) as Arc<dyn Coating>, rounds: 2 },
-        Line { name: "navette, cache", coating: Arc::clone(&ar.cached) as Arc<dyn Coating>, rounds: 8 },
-        Line { name: "LUT", coating: Arc::clone(&ar.lut) as Arc<dyn Coating>, rounds: 40 },
+        Line {
+            name: "fresnel",
+            coating: Arc::new(taffeta_core::coating::FresnelCoating),
+            rounds: 40,
+        },
+        Line {
+            name: "navette, no cache",
+            coating: Arc::clone(&ar.solved) as Arc<dyn Coating>,
+            rounds: 2,
+        },
+        Line {
+            name: "navette, cache",
+            coating: Arc::clone(&ar.cached) as Arc<dyn Coating>,
+            rounds: 8,
+        },
+        Line {
+            name: "LUT",
+            coating: Arc::clone(&ar.lut) as Arc<dyn Coating>,
+            rounds: 40,
+        },
     ];
 
     println!("coated plates, {} rays, 2 coated hits each", rays.len());
@@ -326,7 +354,10 @@ fn the_cost_of_a_coated_hit() -> TestResult {
     // costs, which is what the trace's per-hit figure is made of.
     println!("doors, 2000 calls each over cos θ 1.0 → 0.5:");
     for (name, coating) in [
-        ("fresnel", Arc::new(taffeta_core::coating::FresnelCoating) as Arc<dyn Coating>),
+        (
+            "fresnel",
+            Arc::new(taffeta_core::coating::FresnelCoating) as Arc<dyn Coating>,
+        ),
         ("navette, no cache", Arc::clone(&ar.solved) as Arc<dyn Coating>),
         ("navette, cache", Arc::clone(&ar.cached) as Arc<dyn Coating>),
         ("LUT", Arc::clone(&ar.lut) as Arc<dyn Coating>),
@@ -364,30 +395,42 @@ fn time_doors(coating: &dyn Coating, name: &str, calls: usize) {
         let ns = start.elapsed().as_secs_f64() * 1e9 / calls as f64;
         println!("  {name:<20} {label:<12} {ns:>8.1} ns/call  ({sink})");
     };
-    measure("response", Box::new(|cos_i| {
-        let p = coating.response(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true);
-        p.rs.to_bits() as usize
-    }));
-    measure("amplitudes", Box::new(|cos_i| {
-        coating
-            .amplitudes(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true)
-            .map_or(0, |a| a.rs.re.to_bits() as usize)
-    }));
+    measure(
+        "response",
+        Box::new(|cos_i| {
+            let p = coating.response(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true);
+            p.rs.to_bits() as usize
+        }),
+    );
+    measure(
+        "amplitudes",
+        Box::new(|cos_i| {
+            coating
+                .amplitudes(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true)
+                .map_or(0, |a| a.rs.re.to_bits() as usize)
+        }),
+    );
     // The door a hit asks now, and the pair it used to ask: one fused evaluation
     // against `response` followed by `amplitudes`.
-    measure("answer", Box::new(|cos_i| {
-        let mut given = None;
-        let power = coating.answer(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true, &mut given);
-        let amplitude = given.map_or(0, |a| a.rs.re.to_bits() as usize);
-        amplitude ^ power.rs.to_bits() as usize
-    }));
-    measure("response+amplitudes", Box::new(|cos_i| {
-        let power = coating.response(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true);
-        let amplitude = coating
-            .amplitudes(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true)
-            .map_or(0, |a| a.rs.re.to_bits() as usize);
-        amplitude ^ power.rs.to_bits() as usize
-    }));
+    measure(
+        "answer",
+        Box::new(|cos_i| {
+            let mut given = None;
+            let power = coating.answer(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true, &mut given);
+            let amplitude = given.map_or(0, |a| a.rs.re.to_bits() as usize);
+            amplitude ^ power.rs.to_bits() as usize
+        }),
+    );
+    measure(
+        "response+amplitudes",
+        Box::new(|cos_i| {
+            let power = coating.response(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true);
+            let amplitude = coating
+                .amplitudes(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true)
+                .map_or(0, |a| a.rs.re.to_bits() as usize);
+            amplitude ^ power.rs.to_bits() as usize
+        }),
+    );
 }
 
 #[test]
@@ -423,7 +466,9 @@ fn the_shape_of_a_coating_door() -> TestResult {
         coating.response(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true).rs
     });
     time("amplitudes", &mut |cos_i| {
-        coating.amplitudes(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true).map_or(0.0, |a| a.rs.re)
+        coating
+            .amplitudes(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true)
+            .map_or(0.0, |a| a.rs.re)
     });
     time("response then amplitudes", &mut |cos_i| {
         let power = coating.response(cos_i, LAMBDA_NM, re(1.0), re(N_GLASS), true);

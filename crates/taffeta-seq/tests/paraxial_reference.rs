@@ -19,7 +19,10 @@ fn the_cooke_triplet_has_the_published_focal_length() {
     let efl = paraxial.efl().expect("the triplet focuses");
     println!("Cooke triplet EFL = {efl:.6} mm (published 50.002)");
     println!("Cooke triplet BFL = {:.6} mm", paraxial.bfl().unwrap_or(f64::NAN));
-    println!("Cooke triplet F/# = {:?}", paraxial.f_number().map(|f| (f * 1e4).round() / 1e4));
+    println!(
+        "Cooke triplet F/# = {:?}",
+        paraxial.f_number().map(|f| (f * 1e4).round() / 1e4)
+    );
     println!("Cooke triplet entrance pupil = {:?}", paraxial.entrance_pupil());
     println!("Cooke triplet exit pupil = {:?}", paraxial.exit_pupil());
     // The Optiland "Tutorial 3d" case study reports a final focal length of

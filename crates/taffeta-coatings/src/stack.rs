@@ -11,8 +11,8 @@
 use std::collections::HashMap;
 
 use navette::structure::{Layer, LayerType, RoughnessType, Structure};
-use taffeta_core::fresnel::Index;
 use taffeta_core::Material;
+use taffeta_core::fresnel::Index;
 
 /// Longest `(H L)^p` ladder [`LayerStack::partial_mirror`] will consider.
 const MAX_PARTIAL_MIRROR_PAIRS: usize = 12;
@@ -38,7 +38,12 @@ impl LayerSpec {
     /// A coherent film of ideal interfaces.
     #[must_use]
     pub fn new(material: impl Into<String>, thickness_nm: f64) -> Self {
-        Self { material: material.into(), thickness_nm, coherent: true, roughness_nm: None }
+        Self {
+            material: material.into(),
+            thickness_nm,
+            coherent: true,
+            roughness_nm: None,
+        }
     }
 
     /// The same film, marked incoherent.
@@ -130,7 +135,9 @@ impl LayerStack {
     /// The same films in the opposite order.
     #[must_use]
     pub fn reversed(&self) -> Self {
-        Self { layers: self.layers.iter().rev().cloned().collect() }
+        Self {
+            layers: self.layers.iter().rev().cloned().collect(),
+        }
     }
 
     /// A single quarter-wave layer at `design_nm`: the textbook single-layer
@@ -146,7 +153,10 @@ impl LayerStack {
     /// A quarter-wave Bragg mirror `(H L)^pairs`, front film high-index.
     #[must_use]
     pub fn bragg_mirror(design_nm: f64, high: &dyn Material, low: &dyn Material, pairs: usize) -> Self {
-        let (h, l) = (quarter_wave_nm(design_nm, high.nk(design_nm).re), quarter_wave_nm(design_nm, low.nk(design_nm).re));
+        let (h, l) = (
+            quarter_wave_nm(design_nm, high.nk(design_nm).re),
+            quarter_wave_nm(design_nm, low.nk(design_nm).re),
+        );
         let mut layers = Vec::with_capacity(2 * pairs);
         for _ in 0..pairs {
             layers.push(LayerSpec::new(high.name(), h));
@@ -187,7 +197,8 @@ impl LayerStack {
                 index,
             }));
         }
-        let reflectance = |stack: &LayerStack| stack.reflectance_at(design_nm, angle_deg, n_incident, n_substrate, &registry);
+        let reflectance =
+            |stack: &LayerStack| stack.reflectance_at(design_nm, angle_deg, n_incident, n_substrate, &registry);
 
         // The ladder: `(HL)^p` gets brighter as `p` grows, so the first `p`
         // that reaches the target is the shortest stack whose front film can
@@ -287,7 +298,13 @@ impl LayerStack {
     ) -> Option<f64> {
         let coating = crate::coating::NavetteCoating::new(self.clone(), registry.clone()).with_cache_capacity(0);
         let sample = coating
-            .sample(angle_deg.to_radians().cos(), wavelength_nm, Index::new(n_incident, 0.0), Index::new(n_substrate, 0.0), true)
+            .sample(
+                angle_deg.to_radians().cos(),
+                wavelength_nm,
+                Index::new(n_incident, 0.0),
+                Index::new(n_substrate, 0.0),
+                true,
+            )
             .ok()?;
         Some(0.5 * (sample.rs + sample.rp))
     }

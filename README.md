@@ -44,6 +44,16 @@ The minimum supported Rust version is 1.88, the same as navette's, and the crate
 `taffeta-materials` tests read the refractiveindex.info database from a local Optiland checkout in
 `Optiland/`.
 
+## Formatting
+
+The code is formatted with `cargo fmt --all` (plain `cargo fmt` covers the default members), from the
+`rustfmt.toml` at the repository root: edition 2024, 120 columns, stable options only. Run
+`cargo fmt --all -- --check` before committing; it must be clean.
+
+`#[rustfmt::skip]` is reserved for hand-aligned data tables — coefficient lists, fixture rows, Sobol
+direction numbers — where the grouping of numbers across a line is what makes them readable. It is not a
+way to keep a layout the formatter would not choose.
+
 ## Third-party code
 
 Taffeta adapts code from [OpticsLab](https://github.com/AlexCri5an/optics-lab) and

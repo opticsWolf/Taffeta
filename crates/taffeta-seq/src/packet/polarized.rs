@@ -128,13 +128,7 @@ pub fn trace_polarized_bundle(
     force_scalar: bool,
     out: &mut Vec<PolarizedBundleRay>,
 ) -> Result<()> {
-    trace_bundle(
-        system,
-        rays,
-        input,
-        force_scalar,
-        PolarizedOutput::Operator(out),
-    )
+    trace_bundle(system, rays, input, force_scalar, PolarizedOutput::Operator(out))
 }
 
 /// Replaces the output with polarized exit fields and geometric summaries.
@@ -151,13 +145,7 @@ pub fn trace_polarized_field_bundle(
     force_scalar: bool,
     out: &mut Vec<PolarizedFieldRay>,
 ) -> Result<()> {
-    trace_bundle(
-        system,
-        rays,
-        input,
-        force_scalar,
-        PolarizedOutput::Field(out),
-    )
+    trace_bundle(system, rays, input, force_scalar, PolarizedOutput::Field(out))
 }
 
 fn trace_bundle(
@@ -179,10 +167,7 @@ fn trace_bundle(
     }
     while let Some(first) = rays.first() {
         let wavelength = first.wavelength_nm;
-        let len = 1 + rays[1..]
-            .iter()
-            .take_while(|r| r.wavelength_nm == wavelength)
-            .count();
+        let len = 1 + rays[1..].iter().take_while(|r| r.wavelength_nm == wavelength).count();
         let (group, rest) = rays.split_at(len);
         if !force_scalar
             && len > 1
@@ -191,27 +176,18 @@ fn trace_bundle(
             match &mut out {
                 PolarizedOutput::Field(out) => {
                     for chunk in group.chunks(4) {
-                        program.trace_packet_polarized(
-                            chunk,
-                            *input,
-                            PolarizedOutput::Field(out),
-                        )?;
+                        program.trace_packet_polarized(chunk, *input, PolarizedOutput::Field(out))?;
                     }
                 }
                 PolarizedOutput::Operator(out) => {
                     for chunk in group.chunks(4) {
-                        program.trace_packet_polarized(
-                            chunk,
-                            *input,
-                            PolarizedOutput::Operator(out),
-                        )?;
+                        program.trace_packet_polarized(chunk, *input, PolarizedOutput::Operator(out))?;
                     }
                 }
             }
         } else {
             for &ray in group {
-                let state =
-                    PolarizedState::new(ray, system.object().nk(wavelength), None, Some(*input));
+                let state = PolarizedState::new(ray, system.object().nk(wavelength), None, Some(*input));
                 out.finish_scalar(system, 0, state)?;
             }
         }
@@ -221,12 +197,7 @@ fn trace_bundle(
 }
 
 impl PolarizedOutput<'_> {
-    pub fn finish_scalar(
-        &mut self,
-        system: &ResolvedSystem,
-        start: usize,
-        mut state: PolarizedState,
-    ) -> Result<()> {
+    pub fn finish_scalar(&mut self, system: &ResolvedSystem, start: usize, mut state: PolarizedState) -> Result<()> {
         match self {
             Self::Field(out) => {
                 resume_polarized::<false>(system, start, &mut state)?;
@@ -251,16 +222,8 @@ impl PacketProgram<'_> {
     ///
     /// # Errors
     /// As the single-ray polarized tracer.
-    pub fn trace_polarized(
-        &self,
-        rays: &[Ray],
-        input: &JonesVector,
-        out: &mut Vec<PolarizedBundleRay>,
-    ) -> Result<()> {
-        if rays
-            .iter()
-            .any(|ray| ray.wavelength_nm != self.wavelength_nm)
-        {
+    pub fn trace_polarized(&self, rays: &[Ray], input: &JonesVector, out: &mut Vec<PolarizedBundleRay>) -> Result<()> {
+        if rays.iter().any(|ray| ray.wavelength_nm != self.wavelength_nm) {
             return trace_polarized_bundle(self.system, rays, input, false, out);
         }
         out.clear();
@@ -445,10 +408,7 @@ impl LightPacket {
             let x = C::broadcast(self.input.ex);
             let y = C::broadcast(self.input.ey);
             let field = FieldPacket::from_pair(s, p, x, y);
-            self.field = [
-                C::select(launch, x, self.field[0]),
-                C::select(launch, y, self.field[1]),
-            ];
+            self.field = [C::select(launch, x, self.field[0]), C::select(launch, y, self.field[1])];
             self.field_axis = V::blend(launch, s, self.field_axis);
             self.input_power = launch.blend(field.power(), self.input_power);
             self.launched |= launch;
@@ -552,12 +512,7 @@ impl LightPacket {
     }
 
     #[inline]
-    pub fn complete(
-        &self,
-        i: usize,
-        summary: TraceSummary,
-        field: ComplexField,
-    ) -> PolarizedBundleRay {
+    pub fn complete(&self, i: usize, summary: TraceSummary, field: ComplexField) -> PolarizedBundleRay {
         let launched = self.launched.move_mask() & (1 << i) != 0;
         let transported = self.transported.move_mask() & (1 << i) != 0;
         let pair = |(s, p): (V, V)| (s.into_lanes()[i], p.into_lanes()[i]);
@@ -573,12 +528,7 @@ impl LightPacket {
     }
 
     #[inline]
-    pub fn complete_field(
-        &self,
-        i: usize,
-        summary: TraceSummary,
-        field: ComplexField,
-    ) -> PolarizedFieldRay {
+    pub fn complete_field(&self, i: usize, summary: TraceSummary, field: ComplexField) -> PolarizedFieldRay {
         PolarizedFieldRay {
             summary,
             field,
@@ -608,11 +558,7 @@ impl LightPacket {
     pub fn world_fields(&self, direction: V) -> [ComplexField; 4] {
         let s = self.field_axis;
         let (p, norm) = s.cross(direction).normalized();
-        let p = V::blend(
-            norm.cmp_gt(F::splat(f64::MIN_POSITIVE)) & norm.is_finite(),
-            p,
-            V::ZERO,
-        );
+        let p = V::blend(norm.cmp_gt(F::splat(f64::MIN_POSITIVE)) & norm.is_finite(), p, V::ZERO);
         FieldPacket::from_pair(s, p, self.field[0], self.field[1]).lanes()
     }
 }

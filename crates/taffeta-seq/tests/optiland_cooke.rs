@@ -55,13 +55,13 @@
 mod common;
 
 use taffeta_core::material::MaterialLibrary;
+use taffeta_materials::dispersion::SellmeierN;
 use taffeta_seq::aiming::{AimingMode, Launcher};
 use taffeta_seq::analysis::{PupilPattern, SpotDiagram};
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::{Field, Pupil};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::presets;
-use taffeta_materials::dispersion::SellmeierN;
 use taffeta_seq::system::{ResolvedSystem, SequentialSystem};
 
 /// The tutorial's final prescription, `(radius_mm, thickness_mm, glass)`; the
@@ -85,8 +85,7 @@ const TUTORIAL_PRIMARY_NM: f64 = 587.6;
 const STOP: usize = 3;
 
 /// The published on-axis RMS spot radii, `(wavelength_nm, rms_mm)`.
-const PUBLISHED_ON_AXIS: [(f64, f64); 3] =
-    [(486.1, 0.03072), (TUTORIAL_PRIMARY_NM, 0.03120), (656.3, 0.03341)];
+const PUBLISHED_ON_AXIS: [(f64, f64); 3] = [(486.1, 0.03072), (TUTORIAL_PRIMARY_NM, 0.03120), (656.3, 0.03341)];
 
 /// The published RMS spot radii of the 0.7 and 1.0 relative fields at the
 /// primary wavelength: `(field_deg, rms_mm)`.
@@ -96,11 +95,7 @@ const PUBLISHED_OFF_AXIS: [(f64, f64); 2] = [(14.0, 0.02225), (20.0, 0.04768)];
 /// `stop_semi_diameter_mm` and every other row's left to `solve_glass`
 /// (`true` marks them solved, `false` leaves them unbounded, which is what
 /// Optiland's model amounts to).
-fn tutorial(
-    catalogue: &MaterialLibrary,
-    stop_semi_diameter_mm: Option<f64>,
-    solve_glass: bool,
-) -> SequentialSystem {
+fn tutorial(catalogue: &MaterialLibrary, stop_semi_diameter_mm: Option<f64>, solve_glass: bool) -> SequentialSystem {
     let mut builder = SystemBuilder::new();
     for (index, (radius, thickness, glass)) in TUTORIAL.into_iter().enumerate() {
         let mut row = Row::new(radius, thickness);
@@ -120,8 +115,7 @@ fn tutorial(
         .with_image_plane(TUTORIAL_IMAGE_MM, Some(40.0))
         .expect("the image plane is added");
     if let Some(semi_diameter_mm) = stop_semi_diameter_mm {
-        system.surfaces[STOP].surface.aperture =
-            Some(taffeta_core::Aperture::circular(semi_diameter_mm));
+        system.surfaces[STOP].surface.aperture = Some(taffeta_core::Aperture::circular(semi_diameter_mm));
     }
     if !solve_glass {
         for surface in &mut system.surfaces {
@@ -136,11 +130,7 @@ fn tutorial(
 ///
 /// The magnification does not depend on the stop's size, so a 1 mm stop measures
 /// it and the design's stop follows.
-fn stop_semi_diameter_for_epd(
-    catalogue: &MaterialLibrary,
-    epd_mm: f64,
-    wavelength_nm: f64,
-) -> (f64, f64) {
+fn stop_semi_diameter_for_epd(catalogue: &MaterialLibrary, epd_mm: f64, wavelength_nm: f64) -> (f64, f64) {
     let probe = tutorial(catalogue, Some(1.0), true);
     let resolved = probe.resolve().expect("the probe resolves");
     let magnification = ParaxialSystem::new(&resolved, wavelength_nm)
@@ -157,8 +147,8 @@ fn rms_about_chief(resolved: &ResolvedSystem, field: Field, wavelength_nm: f64) 
     let launcher = Launcher::new(resolved, wavelength_nm)
         .expect("the launcher builds")
         .with_pupil_radius(5.0);
-    let spot = SpotDiagram::compute_with(&launcher, field, PupilPattern::hexapolar(6))
-        .expect("the spot diagram computes");
+    let spot =
+        SpotDiagram::compute_with(&launcher, field, PupilPattern::hexapolar(6)).expect("the spot diagram computes");
     let used = spot.used();
     let chief = spot.chief.unwrap_or_default();
     let rms = (spot
@@ -180,9 +170,7 @@ fn the_tutorial_rms_spot_table_is_reproduced_on_axis() {
         .expect("the tutorial's prescription resolves");
 
     let (rms, used, total) = rms_about_chief(&resolved, Field::on_axis(), TUTORIAL_PRIMARY_NM);
-    println!(
-        "tutorial Cooke triplet, EPD 10 mm, on axis at 587.6 nm: rms {rms:.12} mm, {used}/{total} rays"
-    );
+    println!("tutorial Cooke triplet, EPD 10 mm, on axis at 587.6 nm: rms {rms:.12} mm, {used}/{total} rays");
     assert_eq!(used, total, "Optiland clips nothing, so nothing may be lost");
     assert_eq!(total, 127, "num_rings = 6 is 1 + 3·6·7 rays");
     // The gate: the published 0.03120 mm at the primary wavelength.
@@ -285,11 +273,8 @@ fn the_tutorial_off_axis_spots_are_reproduced() {
 
     // The two published off-axis entries, at the primary wavelength.
     for (field_deg, published) in PUBLISHED_OFF_AXIS {
-        let (rms, used, total) =
-            rms_about_chief(&resolved, Field::angle_y(field_deg), TUTORIAL_PRIMARY_NM);
-        println!(
-            "  field {field_deg}° at 587.6 nm: rms {rms:.9} mm (published {published}), {used}/{total} rays"
-        );
+        let (rms, used, total) = rms_about_chief(&resolved, Field::angle_y(field_deg), TUTORIAL_PRIMARY_NM);
+        println!("  field {field_deg}° at 587.6 nm: rms {rms:.9} mm (published {published}), {used}/{total} rays");
         assert_eq!(used, total, "Optiland clips nothing, so nothing may be lost");
         assert_eq!(total, 127, "num_rings = 6 is 1 + 3·6·7 rays");
         // 1% is the tolerance the on-axis entries of the same table use. The
@@ -329,7 +314,10 @@ fn the_tutorial_off_axis_spots_are_reproduced() {
     let bounded = Launcher::new(&with_aperture, TUTORIAL_PRIMARY_NM)
         .expect("the launcher builds")
         .with_pupil_radius(5.0);
-    assert!(bounded.entrance_pupil().is_some(), "this stop does have a clear aperture");
+    assert!(
+        bounded.entrance_pupil().is_some(),
+        "this stop does have a clear aperture"
+    );
     let open_chief = launcher
         .launch(Field::angle_y(20.0), Pupil::on_axis())
         .expect("the open chief ray launches");
@@ -343,13 +331,9 @@ fn the_tutorial_off_axis_spots_are_reproduced() {
         "the launch height of the 20° chief ray",
     );
     for (field_deg, published) in PUBLISHED_OFF_AXIS {
-        let (open_rms, _, _) =
-            rms_about_chief(&resolved, Field::angle_y(field_deg), TUTORIAL_PRIMARY_NM);
-        let (bounded_rms, used, total) = rms_about_chief(
-            &with_aperture,
-            Field::angle_y(field_deg),
-            TUTORIAL_PRIMARY_NM,
-        );
+        let (open_rms, _, _) = rms_about_chief(&resolved, Field::angle_y(field_deg), TUTORIAL_PRIMARY_NM);
+        let (bounded_rms, used, total) =
+            rms_about_chief(&with_aperture, Field::angle_y(field_deg), TUTORIAL_PRIMARY_NM);
         assert_eq!(used, total, "the 1.05× stop must not vignette either");
         println!(
             "  field {field_deg}°: rms {open_rms:.12} mm with a bare stop, {bounded_rms:.12} mm with the stop's aperture"
@@ -366,11 +350,8 @@ fn the_tutorial_off_axis_spots_are_reproduced() {
 #[test]
 fn the_footprint_solve_keeps_the_tutorial_bundle_open() {
     let catalogue = common::dispersive_catalogue();
-    let (stop_semi, magnification) =
-        stop_semi_diameter_for_epd(&catalogue, 10.0, TUTORIAL_PRIMARY_NM);
-    println!(
-        "stop semi-diameter for a 10 mm entrance pupil: {stop_semi:.9} mm (magnification {magnification:.9})"
-    );
+    let (stop_semi, magnification) = stop_semi_diameter_for_epd(&catalogue, 10.0, TUTORIAL_PRIMARY_NM);
+    println!("stop semi-diameter for a 10 mm entrance pupil: {stop_semi:.9} mm (magnification {magnification:.9})");
 
     // The stop defines the pupil for the solve but is not an aperture on the
     // beam: it is opened beyond the EPD so that the paraxial aimer's pupil
@@ -401,12 +382,7 @@ fn the_footprint_solve_keeps_the_tutorial_bundle_open() {
     let (rms, used, total) = rms_about_chief(&resolved, Field::on_axis(), TUTORIAL_PRIMARY_NM);
     println!("with solved clear apertures: rms {rms:.12} mm, {used}/{total} rays");
     assert_eq!(used, total, "solved clear apertures must not vignette the pupil");
-    common::assert_close(
-        rms,
-        0.03120,
-        0.01 * 0.03120,
-        "the published RMS with solved apertures",
-    );
+    common::assert_close(rms, 0.03120, 0.01 * 0.03120, "the published RMS with solved apertures");
 }
 
 #[test]

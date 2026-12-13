@@ -9,10 +9,7 @@
 //! it.
 
 use numpy::ndarray::Array2;
-use numpy::{
-    IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2,
-    PyUntypedArrayMethods,
-};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use taffeta::core::Ray;
@@ -71,8 +68,8 @@ pub fn array2_flat(
             values.len()
         )));
     }
-    let array = Array2::from_shape_vec((rows, columns), values)
-        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let array =
+        Array2::from_shape_vec((rows, columns), values).map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok(array.into_pyarray(py).unbind())
 }
 
@@ -92,8 +89,8 @@ pub fn complex2(
             values.len()
         )));
     }
-    let array = Array2::from_shape_vec((side, side), values)
-        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let array =
+        Array2::from_shape_vec((side, side), values).map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok(array.into_pyarray(py).unbind())
 }
 
@@ -168,11 +165,7 @@ pub fn broadcast(
 /// # Errors
 /// [`PyValueError`] for a shape other than `(n, columns)` or an array that is not
 /// C-contiguous.
-pub fn borrowed_rows<'py>(
-    array: &'py PyReadonlyArray2<'_, f64>,
-    columns: usize,
-    what: &str,
-) -> PyResult<&'py [f64]> {
+pub fn borrowed_rows<'py>(array: &'py PyReadonlyArray2<'_, f64>, columns: usize, what: &str) -> PyResult<&'py [f64]> {
     let shape = array.shape();
     if shape.len() != 2 || shape[1] != columns {
         return Err(PyValueError::new_err(format!(
@@ -215,12 +208,7 @@ pub fn vec3(value: (f64, f64, f64)) -> Vec3 {
 /// # Errors
 /// [`PyValueError`] for mismatched shapes; the engine's own refusal of a
 /// zero-length direction is [`crate::error::core`]'s.
-pub fn rays(
-    origins: &[f64],
-    directions: &[f64],
-    wavelength_nm: f64,
-    energy: f64,
-) -> PyResult<Vec<Ray>> {
+pub fn rays(origins: &[f64], directions: &[f64], wavelength_nm: f64, energy: f64) -> PyResult<Vec<Ray>> {
     if origins.len() != directions.len() {
         return Err(PyValueError::new_err(format!(
             "origins has {} points against {} directions",

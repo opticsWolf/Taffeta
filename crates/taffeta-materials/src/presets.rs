@@ -57,6 +57,9 @@ pub fn presets() -> MaterialLibrary {
     library.insert_as_in("presets", "SiO2", silica);
 
     // Peter 1923, quoted for the visible; the source states no range.
-    library.insert_in("presets", Arc::new(NavetteMaterial::new("diamond", SellmeierN::diamond())));
+    library.insert_in(
+        "presets",
+        Arc::new(NavetteMaterial::new("diamond", SellmeierN::diamond())),
+    );
     library
 }

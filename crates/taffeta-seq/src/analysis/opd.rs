@@ -168,11 +168,7 @@ impl Wavefront {
     ///
     /// # Errors
     /// See [`Wavefront::compute`].
-    pub fn compute_with(
-        launcher: &Launcher<'_>,
-        field: Field,
-        pattern: PupilPattern,
-    ) -> Result<Self> {
+    pub fn compute_with(launcher: &Launcher<'_>, field: Field, pattern: PupilPattern) -> Result<Self> {
         let reference = Reference::build(launcher, field)?;
         let samples = reference.samples(launcher, field, &pattern.points())?;
         let values: Vec<f64> = samples.iter().filter_map(|s| s.opd_waves).collect();
@@ -225,12 +221,7 @@ impl OpdFan {
     ///
     /// # Errors
     /// See [`Wavefront::compute`].
-    pub fn compute(
-        launcher: &Launcher<'_>,
-        field: Field,
-        axis: FanAxis,
-        samples: usize,
-    ) -> Result<Self> {
+    pub fn compute(launcher: &Launcher<'_>, field: Field, axis: FanAxis, samples: usize) -> Result<Self> {
         let reference = Reference::build(launcher, field)?;
         let mut points = Vec::with_capacity(samples);
         for sample in reference.samples(launcher, field, &PupilPattern::fan_points(axis, samples))? {
@@ -242,7 +233,12 @@ impl OpdFan {
                 points.push((abscissa, waves));
             }
         }
-        Ok(Self { field, wavelength_nm: launcher.wavelength_nm(), axis, points })
+        Ok(Self {
+            field,
+            wavelength_nm: launcher.wavelength_nm(),
+            axis,
+            points,
+        })
     }
 }
 
@@ -358,26 +354,23 @@ impl Reference {
 
     /// The samples of a whole pattern: across the thread pool for a large
     /// bundle, on this thread for a small one, in pattern order either way.
-    fn samples(
-        &self,
-        launcher: &Launcher<'_>,
-        field: Field,
-        points: &[Pupil],
-    ) -> Result<Vec<PupilSample>> {
+    fn samples(&self, launcher: &Launcher<'_>, field: Field, points: &[Pupil]) -> Result<Vec<PupilSample>> {
         let launches = launcher.for_field(field)?;
         if !launcher.scalar_bundles()
-            && let Some(program) = PacketProgram::compile_with(
-                launcher.system(), launcher.wavelength_nm(), &self.indices,
-            )
+            && let Some(program) =
+                PacketProgram::compile_with(launcher.system(), launcher.wavelength_nm(), &self.indices)
         {
-            let mut samples = vec![PupilSample {
-                pupil: Pupil::on_axis(),
-                image_point: None,
-                opl_mm: 0.0,
-                opd_mm: None,
-                opd_waves: None,
-                blocked: None,
-            }; points.len()];
+            let mut samples = vec![
+                PupilSample {
+                    pupil: Pupil::on_axis(),
+                    image_point: None,
+                    opl_mm: 0.0,
+                    opd_mm: None,
+                    opd_waves: None,
+                    blocked: None,
+                };
+                points.len()
+            ];
             if would_trace_in_parallel(points.len()) {
                 use rayon::prelude::*;
                 const RAYS_PER_JOB: usize = 32;
@@ -401,7 +394,10 @@ impl Reference {
                 .collect()
         } else {
             let mut buffers = TraceBuffers::with_capacity(self.acting);
-            points.iter().map(|pupil| self.sample(&launches, &mut buffers, *pupil)).collect()
+            points
+                .iter()
+                .map(|pupil| self.sample(&launches, &mut buffers, *pupil))
+                .collect()
         }
     }
 
@@ -422,10 +418,12 @@ impl Reference {
             }
             results.clear();
             program.trace_packet(
-                &rays[..chunk.len()], Some(&self.segments_mm), &mut buffers, &mut results,
+                &rays[..chunk.len()],
+                Some(&self.segments_mm),
+                &mut buffers,
+                &mut results,
             )?;
-            for (((pupil, ray), BundleRay { summary, image }), sample) in
-                chunk.iter().zip(rays).zip(&results).zip(out)
+            for (((pupil, ray), BundleRay { summary, image }), sample) in chunk.iter().zip(rays).zip(&results).zip(out)
             {
                 *sample = self.sample_from_trace(*pupil, ray.origin, *summary, image.as_ref());
             }
@@ -445,8 +443,7 @@ impl Reference {
         // landed and how much optical path it took, and nothing about the six
         // surfaces in between. The path is accumulated against the chief's own
         // segments, which is where the OPD's digits come from.
-        let result =
-            buffers.trace_to_image_relative(system, &aim.ray, &self.indices, &self.segments_mm)?;
+        let result = buffers.trace_to_image_relative(system, &aim.ray, &self.indices, &self.segments_mm)?;
         Ok(self.sample_from_trace(pupil, aim.ray.origin, result, self.image_record(buffers)))
     }
 

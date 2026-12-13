@@ -157,7 +157,10 @@ impl JonesVector {
     /// two the scalar answer, not an average of amplitudes.
     #[must_use]
     pub fn orthogonal_pair() -> [Self; 2] {
-        [Self::from_sp(Index::new(1.0, 0.0), Index::new(0.0, 0.0)), Self::from_sp(Index::new(0.0, 0.0), Index::new(1.0, 0.0))]
+        [
+            Self::from_sp(Index::new(1.0, 0.0), Index::new(0.0, 0.0)),
+            Self::from_sp(Index::new(0.0, 0.0), Index::new(1.0, 0.0)),
+        ]
     }
 }
 
@@ -263,7 +266,12 @@ impl JonesMatrix {
     /// The identity.
     #[must_use]
     pub fn identity() -> Self {
-        Self::new(Index::new(1.0, 0.0), Index::new(0.0, 0.0), Index::new(0.0, 0.0), Index::new(1.0, 0.0))
+        Self::new(
+            Index::new(1.0, 0.0),
+            Index::new(0.0, 0.0),
+            Index::new(0.0, 0.0),
+            Index::new(1.0, 0.0),
+        )
     }
 
     /// The diagonal operator of an isotropic interface or coating:
@@ -392,7 +400,11 @@ impl JonesMatrix {
     pub fn diattenuation(&self) -> f64 {
         let (big, small) = self.transmittances();
         let sum = big + small;
-        if sum <= f64::MIN_POSITIVE { 0.0 } else { (big - small) / sum }
+        if sum <= f64::MIN_POSITIVE {
+            0.0
+        } else {
+            (big - small) / sum
+        }
     }
 
     /// Chipman's **retardance** in radians, in `[0, π]`: the phase split between
@@ -460,7 +472,11 @@ impl JonesMatrix {
         };
         let delta = phase(&across) - phase(&along);
         let wrapped = delta.rem_euclid(core::f64::consts::TAU);
-        Some(if wrapped > core::f64::consts::PI { wrapped - core::f64::consts::TAU } else { wrapped })
+        Some(if wrapped > core::f64::consts::PI {
+            wrapped - core::f64::consts::TAU
+        } else {
+            wrapped
+        })
     }
 
     /// `J_R = (J·J†)^{-1/2}·J`, the unitary part of the polar decomposition, or
@@ -652,13 +668,7 @@ impl JonesMatrix {
     /// The results agree to round-off (1e-16 relative), which is what a tracer
     /// that is not pinning bits wants.
     #[must_use]
-    pub fn apply_prt_with(
-        &self,
-        s_hat: &Vec3,
-        p_in: &Vec3,
-        p_out: &Vec3,
-        e: &ComplexField,
-    ) -> ComplexField {
+    pub fn apply_prt_with(&self, s_hat: &Vec3, p_in: &Vec3, p_out: &Vec3, e: &ComplexField) -> ComplexField {
         let x = project_axis(s_hat, e);
         let y = project_axis(p_in, e);
         // Every branch's operator is diagonal ([`Self::from_amplitudes`]), and
@@ -792,7 +802,12 @@ mod tests {
     fn quarter_wave_turns_linear_45_into_circular() {
         let qwp = JonesMatrix::quarter_wave(0.0);
         let out = JonesVector::linear_45().apply(&qwp);
-        assert!((out.ex.norm() - out.ey.norm()).abs() < TOL, "|ex|={} |ey|={}", out.ex.norm(), out.ey.norm());
+        assert!(
+            (out.ex.norm() - out.ey.norm()).abs() < TOL,
+            "|ex|={} |ey|={}",
+            out.ex.norm(),
+            out.ey.norm()
+        );
         let phase = (out.ey * out.ex.conj()).arg();
         assert!((phase.abs() - core::f64::consts::FRAC_PI_2).abs() < TOL);
         assert!((out.intensity() - 1.0).abs() < TOL);
@@ -853,7 +868,12 @@ mod tests {
         let a = fresnel::amplitudes(re(1.0), re(1.52), 1.0);
         assert!(a.rs.im.abs() < TOL && a.rp.im.abs() < TOL);
         assert!(a.rs.re < 0.0, "air to glass must reflect with r_s < 0: {}", a.rs.re);
-        assert!((a.rp.re - a.rs.re).abs() < TOL, "r_p = {} must be +r_s = {}", a.rp.re, a.rs.re);
+        assert!(
+            (a.rp.re - a.rs.re).abs() < TOL,
+            "r_p = {} must be +r_s = {}",
+            a.rp.re,
+            a.rs.re
+        );
         // And the Jones matrix built from that pair carries the reflectance on
         // both diagonal entries: R = |r|².
         let j = JonesMatrix::from_amplitudes(a.rs, a.rp);
@@ -885,9 +905,17 @@ mod tests {
             let amplitudes = (field.rs, field.rp, field.ts, tangential_tp);
             let reflect = JonesMatrix::from_coating_amplitudes(amplitudes, cos_i, n1, n2, Side::Reflect);
             let transmit = JonesMatrix::from_coating_amplitudes(amplitudes, cos_i, n1, n2, Side::Transmit);
-            assert!(approx(reflect.a, field.rs, TOL) && approx(reflect.d, field.rp, TOL), "reflection at {deg}");
+            assert!(
+                approx(reflect.a, field.rs, TOL) && approx(reflect.d, field.rp, TOL),
+                "reflection at {deg}"
+            );
             assert!(approx(transmit.a, field.ts, TOL), "t_s at {deg}");
-            assert!(approx(transmit.d, field.tp, TOL), "t_p at {deg}: {:?} vs {:?}", transmit.d, field.tp);
+            assert!(
+                approx(transmit.d, field.tp, TOL),
+                "t_p at {deg}: {:?} vs {:?}",
+                transmit.d,
+                field.tp
+            );
         }
     }
 
@@ -903,7 +931,11 @@ mod tests {
         let cos_t = (1.0 - (n1.re * (1.0 - cos_i * cos_i).sqrt() / n2.re).powi(2)).sqrt();
         let want = amplitudes.3 * Index::new(cos_i / cos_t, 0.0);
         assert!(approx(transmit.d, want, TOL), "{:?} vs {want:?}", transmit.d);
-        assert!(!approx(transmit.d, amplitudes.3, 1e-6), "{:?} must not be the raw t_p", transmit.d);
+        assert!(
+            !approx(transmit.d, amplitudes.3, 1e-6),
+            "{:?} must not be the raw t_p",
+            transmit.d
+        );
         // The reflection side is the raw pair, with no cosine anywhere.
         let reflect = JonesMatrix::from_coating_amplitudes(amplitudes, cos_i, n1, n2, Side::Reflect);
         assert!(approx(reflect.a, amplitudes.0, TOL) && approx(reflect.d, amplitudes.1, TOL));
@@ -931,13 +963,21 @@ mod tests {
         // broken, which is why the limit has to be taken at the angle itself.
         for cos_i in [critical + 1e-6, critical + 1e-3, 0.9] {
             let transmit = JonesMatrix::from_coating_amplitudes(amplitudes, cos_i, n1, n2, Side::Transmit);
-            assert!(transmit.a.norm().is_finite() && transmit.d.norm().is_finite(), "cos = {cos_i}");
+            assert!(
+                transmit.a.norm().is_finite() && transmit.d.norm().is_finite(),
+                "cos = {cos_i}"
+            );
         }
         // An absorbing exit medium has no critical angle to take a limit at:
         // the wave does enter the metal, so the cosine conversion stays in
         // force even where an evanescent exit would have stopped it.
-        let transmit = JonesMatrix::from_coating_amplitudes(amplitudes, 0.6, re(1.0), Index::new(0.96, 6.69), Side::Transmit);
-        assert!(transmit.d.norm() > 0.0 && transmit.d.norm().is_finite(), "{:?}", transmit.d);
+        let transmit =
+            JonesMatrix::from_coating_amplitudes(amplitudes, 0.6, re(1.0), Index::new(0.96, 6.69), Side::Transmit);
+        assert!(
+            transmit.d.norm() > 0.0 && transmit.d.norm().is_finite(),
+            "{:?}",
+            transmit.d
+        );
     }
 
     /// A real direction as a complex 3-vector.
@@ -990,7 +1030,10 @@ mod tests {
         let Some(transmitted) = transmitted else {
             panic!("1.0 to 1.5 must refract");
         };
-        for (k_out, side) in [(crate::snell::reflect(&k_in, &normal), Side::Reflect), (transmitted, Side::Transmit)] {
+        for (k_out, side) in [
+            (crate::snell::reflect(&k_in, &normal), Side::Reflect),
+            (transmitted, Side::Transmit),
+        ] {
             let p = j.prt_matrix(&k_in, &normal, &k_out, side);
             let p_ok = crate::polarization::p_out(&s, &k_out, side);
             let out_s = p * cvec(&s);
@@ -1041,7 +1084,12 @@ mod tests {
             let got = j.retardance().unwrap_or_else(|| panic!("δ = {delta}: no retardance"));
             assert!((got - delta).abs() < 1e-12, "δ = {delta}: got {got}");
         }
-        let j = JonesMatrix::new(re(1.0), Index::new(0.0, 0.0), Index::new(0.0, 0.0), Index::new(0.5, 0.0) * Index::new(0.0, 0.4).exp());
+        let j = JonesMatrix::new(
+            re(1.0),
+            Index::new(0.0, 0.0),
+            Index::new(0.0, 0.0),
+            Index::new(0.5, 0.0) * Index::new(0.0, 0.4).exp(),
+        );
         assert!((j.diattenuation() - 0.6).abs() < 1e-12);
         assert!((j.retardance().unwrap_or_default() - 0.4).abs() < 1e-12);
         // A mode-preserving operator has no phase split at all.
@@ -1059,7 +1107,9 @@ mod tests {
         for delta in [0.3_f64, 1.1, pi / 2.0, 2.5] {
             for theta in [0.0_f64, 0.4, -1.2, pi / 4.0] {
                 let j = JonesMatrix::waveplate(delta, theta);
-                let fast = j.signed_retardance(theta).unwrap_or_else(|| panic!("δ = {delta}: none"));
+                let fast = j
+                    .signed_retardance(theta)
+                    .unwrap_or_else(|| panic!("δ = {delta}: none"));
                 let slow = j.signed_retardance(theta + pi / 2.0).unwrap_or_default();
                 assert!((fast - delta).abs() < 1e-12, "θ = {theta}: {fast} vs {delta}");
                 assert!((slow + delta).abs() < 1e-12, "θ = {theta}: {slow} vs −{delta}");
@@ -1141,7 +1191,10 @@ mod tests {
         let (s_hat, p_in) = crate::polarization::sp_basis(&k_in, &normal);
         for (k_out, side) in [
             (crate::snell::reflect(&k_in, &normal), Side::Reflect),
-            (crate::snell::refract(&k_in, &normal, 1.0, 1.5).unwrap_or_else(|| panic!("refracts")), Side::Transmit),
+            (
+                crate::snell::refract(&k_in, &normal, 1.0, 1.5).unwrap_or_else(|| panic!("refracts")),
+                Side::Transmit,
+            ),
         ] {
             let prt = j.prt_matrix(&k_in, &normal, &k_out, side);
             let p_out = crate::polarization::p_out(&s_hat, &k_out, side);

@@ -85,9 +85,8 @@ fn the_spot_radius_grows_with_the_pupil_and_the_field() {
         .with_pupil_radius(5.0);
     let mut previous = 0.0;
     for rings in [2, 4, 6] {
-        let spot =
-            SpotDiagram::compute_with(&launcher, Field::on_axis(), PupilPattern::hexapolar(rings))
-                .expect("the spot diagram computes");
+        let spot = SpotDiagram::compute_with(&launcher, Field::on_axis(), PupilPattern::hexapolar(rings))
+            .expect("the spot diagram computes");
         assert!(spot.rms_radius_mm > previous, "more rings must see more aberration");
         previous = spot.rms_radius_mm;
     }
@@ -96,9 +95,8 @@ fn the_spot_radius_grows_with_the_pupil_and_the_field() {
     // height.
     let paraxial = ParaxialSystem::new(&resolved, common::D_LINE).expect("the paraxial model");
     let field_angle = 10.0;
-    let spot =
-        SpotDiagram::compute_with(&launcher, Field::angle_y(field_angle), PupilPattern::hexapolar(4))
-            .expect("the spot diagram computes");
+    let spot = SpotDiagram::compute_with(&launcher, Field::angle_y(field_angle), PupilPattern::hexapolar(4))
+        .expect("the spot diagram computes");
     let image_height = paraxial.paraxial_image_height(field_angle).expect("the chief ray");
     println!(
         "field {field_angle}°: centroid y {:.6} mm, paraxial image height {image_height:.6} mm, rms {:.6} mm",
@@ -121,8 +119,7 @@ fn the_ray_fan_spans_the_pupil_and_shows_the_chief_ray_on_axis() {
     let launcher = Launcher::new(&resolved, common::D_LINE)
         .expect("the launcher builds")
         .with_pupil_radius(5.0);
-    let fan = RayFan::compute_with(&launcher, Field::on_axis(), FanAxis::Tangential, 11)
-        .expect("the fan computes");
+    let fan = RayFan::compute_with(&launcher, Field::on_axis(), FanAxis::Tangential, 11).expect("the fan computes");
     assert_eq!(fan.points.len(), 11);
     let abscissae = fan.abscissae();
     common::assert_close(*abscissae.first().unwrap_or(&0.0), -1.0, 1e-12, "the fan start");
@@ -130,16 +127,20 @@ fn the_ray_fan_spans_the_pupil_and_shows_the_chief_ray_on_axis() {
     assert!(fan.peak_to_valley_mm() > 0.0, "an uncorrected system has a fan spread");
 
     // The chief ray of the axial field lands on the axis.
-    let chief = launcher.launch(Field::on_axis(), Pupil::on_axis()).expect("the chief ray");
+    let chief = launcher
+        .launch(Field::on_axis(), Pupil::on_axis())
+        .expect("the chief ray");
     let result = taffeta_seq::trace::trace(&resolved, &chief).expect("the chief trace");
     let image = result.image_record().expect("the image hit");
     common::assert_close(image.local.y, 0.0, 1e-12, "the axial chief ray");
 
     // A sagittal fan is odd-symmetric about its centre for the axial field.
-    let sagittal = RayFan::compute_with(&launcher, Field::on_axis(), FanAxis::Sagittal, 5)
-        .expect("the fan computes");
+    let sagittal = RayFan::compute_with(&launcher, Field::on_axis(), FanAxis::Sagittal, 5).expect("the fan computes");
     let values = sagittal.values();
-    let (first, last) = (values.first().copied().unwrap_or(0.0), values.last().copied().unwrap_or(0.0));
+    let (first, last) = (
+        values.first().copied().unwrap_or(0.0),
+        values.last().copied().unwrap_or(0.0),
+    );
     common::assert_close(first + last, 0.0, 1e-12, "the axial fan is symmetric");
 }
 

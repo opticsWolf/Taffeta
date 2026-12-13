@@ -102,7 +102,7 @@ use nalgebra::Matrix3;
 
 use crate::frame::Frame;
 use crate::fresnel::{self, Index};
-use crate::interaction::{Branch, BranchKind, Context, InterfaceAnswer, InteractionKind};
+use crate::interaction::{Branch, BranchKind, Context, InteractionKind, InterfaceAnswer};
 use crate::snell::Side;
 use crate::types::Vec3;
 
@@ -243,7 +243,11 @@ fn finite_weight(weight: f64) -> f64 {
 /// complex amplitude, where the `hypot` is the number wanted and is kept.
 #[inline]
 fn modulus(amplitude: Index) -> f64 {
-    if amplitude.im == 0.0 { amplitude.re.abs() } else { amplitude.norm() }
+    if amplitude.im == 0.0 {
+        amplitude.re.abs()
+    } else {
+        amplitude.norm()
+    }
 }
 
 /// `amplitude` with the phase it carries and the modulus `power` asks for.
@@ -307,7 +311,13 @@ pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: Intera
     // branch of a real interface returns the other thing.
     let scalar = || {
         let root = normalize(Index::new(1.0, 0.0), weight);
-        BranchAmplitudes { s: root, p: root, source: AmplitudeSource::Scalar, side, weight }
+        BranchAmplitudes {
+            s: root,
+            p: root,
+            source: AmplitudeSource::Scalar,
+            side,
+            weight,
+        }
     };
     if !is_interface_branch(branch, interaction) {
         return scalar();
@@ -362,7 +372,10 @@ pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: Intera
             // The carrier is read rather than copied: it is the biggest thing on
             // a branch, and both halves are taken by reference.
             let (raw, power) = match &branch.interface {
-                Some(InterfaceAnswer { amplitudes: Some(raw), power }) => (*raw, *power),
+                Some(InterfaceAnswer {
+                    amplitudes: Some(raw),
+                    power,
+                }) => (*raw, *power),
                 _ => bare_channels(ctx, cos_i, side),
             };
             let (p_s, p_p) = match side {
@@ -379,7 +392,13 @@ pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: Intera
     if weight > 0.0 && p_s.max(p_p) <= weight * 1e-12 {
         return scalar();
     }
-    BranchAmplitudes { s: normalize(raw.0, p_s), p: normalize(raw.1, p_p), source, side, weight }
+    BranchAmplitudes {
+        s: normalize(raw.0, p_s),
+        p: normalize(raw.1, p_p),
+        source,
+        side,
+        weight,
+    }
 }
 
 /// The 3×3 operator of one branch, in the frame of `ctx` — the surface's local
@@ -457,7 +476,11 @@ mod tests {
 
     /// Air onto glass at 50°: the Fresnel powers of the two channels.
     fn fresnel_at_50() -> (f64, f64, crate::fresnel::Power) {
-        (50.0_f64.to_radians(), 1.5, fresnel::power(1.0, re(1.5), 50.0_f64.to_radians().cos()))
+        (
+            50.0_f64.to_radians(),
+            1.5,
+            fresnel::power(1.0, re(1.5), 50.0_f64.to_radians().cos()),
+        )
     }
 
     /// A coating that counts the questions put to it, so a test can say how many
@@ -471,7 +494,12 @@ mod tests {
     impl Coating for CountingCoating {
         fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> fresnel::Power {
             self.response_calls.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            fresnel::Power { rs: 0.04, rp: 0.02, ts: 0.96, tp: 0.98 }
+            fresnel::Power {
+                rs: 0.04,
+                rp: 0.02,
+                ts: 0.96,
+                tp: 0.98,
+            }
         }
 
         fn amplitudes(
@@ -482,7 +510,8 @@ mod tests {
             _n2: Index,
             _front: bool,
         ) -> Option<fresnel::Amplitudes> {
-            self.amplitudes_calls.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            self.amplitudes_calls
+                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             Some(fresnel::Amplitudes {
                 rs: Index::new(0.2, 0.0),
                 rp: phased(0.141_421_356_237_309_5, 0.4),
@@ -523,8 +552,16 @@ mod tests {
                 Side::Reflect => (0.04, 0.02),
                 Side::Transmit => (0.96, 0.98),
             };
-            assert!((a.s.norm_sqr() - want_s).abs() < 1e-15, "s {} vs {want_s}", a.s.norm_sqr());
-            assert!((a.p.norm_sqr() - want_p).abs() < 1e-15, "p {} vs {want_p}", a.p.norm_sqr());
+            assert!(
+                (a.s.norm_sqr() - want_s).abs() < 1e-15,
+                "s {} vs {want_s}",
+                a.s.norm_sqr()
+            );
+            assert!(
+                (a.p.norm_sqr() - want_p).abs() < 1e-15,
+                "p {} vs {want_p}",
+                a.p.norm_sqr()
+            );
         }
         // Reading the branches asked nothing else of the coating.
         assert_eq!(counting.response_calls.load(core::sync::atomic::Ordering::Relaxed), 1);
@@ -580,7 +617,12 @@ mod tests {
         }
 
         fn power() -> fresnel::Power {
-            fresnel::Power { rs: 0.04, rp: 0.02, ts: 0.96, tp: 0.98 }
+            fresnel::Power {
+                rs: 0.04,
+                rp: 0.02,
+                ts: 0.96,
+                tp: 0.98,
+            }
         }
     }
 
@@ -600,7 +642,8 @@ mod tests {
             amplitudes: &mut Option<fresnel::Amplitudes>,
         ) -> fresnel::Power {
             self.evaluations.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-            self.amplitudes_asked.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            self.amplitudes_asked
+                .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             *amplitudes = Some(FusedCoating::amplitudes());
             FusedCoating::power()
         }
@@ -637,8 +680,16 @@ mod tests {
             if polarized {
                 // Every branch read its side of the one answer: nothing more was
                 // asked of the coating.
-                assert_eq!(FusedCoating::count(&fused.evaluations), 1, "polarized: still one evaluation");
-                assert_eq!(FusedCoating::count(&fused.power_asks), 0, "polarized: response untouched");
+                assert_eq!(
+                    FusedCoating::count(&fused.evaluations),
+                    1,
+                    "polarized: still one evaluation"
+                );
+                assert_eq!(
+                    FusedCoating::count(&fused.power_asks),
+                    0,
+                    "polarized: response untouched"
+                );
                 assert_eq!(FusedCoating::count(&fused.amplitudes_asked), 1, "polarized: one field");
             } else {
                 // With a powers-only context the door that reads the branches cannot know
@@ -705,7 +756,11 @@ mod tests {
             let a = branch_amplitudes(&c, branch, InteractionKind::Refract);
             assert_eq!(a.source, AmplitudeSource::Coating);
             assert!(a.is_polarizing());
-            let (want_s, want_p) = if i == 0 { (power.ts, power.tp) } else { (power.rs, power.rp) };
+            let (want_s, want_p) = if i == 0 {
+                (power.ts, power.tp)
+            } else {
+                (power.rs, power.rp)
+            };
             let s = power_out(&a, &c, branch, JonesVector::from_sp(re(1.0), re(0.0)));
             let p = power_out(&a, &c, branch, JonesVector::from_sp(re(0.0), re(1.0)));
             assert!((s - want_s).abs() < 1e-12, "channel {i}: s {s} vs {want_s}");
@@ -726,7 +781,11 @@ mod tests {
         let out = branches(&Refractive::default(), &c);
         assert_eq!(out.len(), 1);
         let t = 0.5 * (power.ts + power.tp);
-        assert!((out[0].weight - t).abs() < 1e-15, "weight {} vs Fresnel {t}", out[0].weight);
+        assert!(
+            (out[0].weight - t).abs() < 1e-15,
+            "weight {} vs Fresnel {t}",
+            out[0].weight
+        );
         let a = branch_amplitudes(&c, &out[0], InteractionKind::Refract);
         assert_eq!(a.source, AmplitudeSource::Fresnel);
         let s = power_out(&a, &c, &out[0], JonesVector::from_sp(re(1.0), re(0.0)));
@@ -772,7 +831,10 @@ mod tests {
         let a = branch_amplitudes(&c, &out[0], InteractionKind::Reflect);
         assert_eq!(a.source, AmplitudeSource::Scalar);
         assert!(!a.is_polarizing());
-        for state in [JonesVector::from_sp(re(1.0), re(0.0)), JonesVector::from_sp(re(0.0), re(1.0))] {
+        for state in [
+            JonesVector::from_sp(re(1.0), re(0.0)),
+            JonesVector::from_sp(re(0.0), re(1.0)),
+        ] {
             let power = power_out(&a, &c, &out[0], state);
             assert!((power - 1.0).abs() < 1e-12, "power {power}");
         }
@@ -952,8 +1014,8 @@ mod tests {
         // Moving the local operator into world coordinates rotates it, so
         // rotating the input with it gives the rotated output — and the power
         // cannot change.
-        let frame = Frame::from_tilts_deg(Vec3::new(1.0, 2.0, 3.0), 12.0, -20.0, 35.0)
-            .unwrap_or_else(|e| panic!("frame: {e}"));
+        let frame =
+            Frame::from_tilts_deg(Vec3::new(1.0, 2.0, 3.0), 12.0, -20.0, 35.0).unwrap_or_else(|e| panic!("frame: {e}"));
         let rotation = frame.rotation_matrix().map(|v| Index::new(v, 0.0));
         let j = JonesMatrix::from_amplitudes(Index::new(0.3, 0.2), Index::new(-0.3, -0.2));
         let k_in = Vec3::new(0.3, 0.0, -1.0).normalize();
@@ -975,8 +1037,7 @@ mod tests {
         // The hits above are synthetic; this pins the geometry they stand for so
         // a broken `Conic` cannot make them meaningless.
         let plane = Conic::plane();
-        let ray = Ray::new(Vec3::new(0.1, 0.0, -1.0), Vec3::z(), 550.0, 1.0)
-            .unwrap_or_else(|e| panic!("ray: {e}"));
+        let ray = Ray::new(Vec3::new(0.1, 0.0, -1.0), Vec3::z(), 550.0, 1.0).unwrap_or_else(|e| panic!("ray: {e}"));
         let hit = plane.intersect(&ray, 0.0, None).map(|h| h.point);
         assert!(hit.is_some_and(|p| (p - Vec3::new(0.1, 0.0, 0.0)).norm() < 1e-15));
     }

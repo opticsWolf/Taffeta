@@ -37,12 +37,8 @@ impl PacketProgram<'_> {
         out: PolarizedOutput<'_>,
     ) -> Result<()> {
         match out {
-            PolarizedOutput::Field(_) => {
-                self.trace_kernel::<true, false>(rays, None, Output::Polarized(input, out))
-            }
-            PolarizedOutput::Operator(_) => {
-                self.trace_kernel::<true, true>(rays, None, Output::Polarized(input, out))
-            }
+            PolarizedOutput::Field(_) => self.trace_kernel::<true, false>(rays, None, Output::Polarized(input, out)),
+            PolarizedOutput::Operator(_) => self.trace_kernel::<true, true>(rays, None, Output::Polarized(input, out)),
         }
     }
 
@@ -207,10 +203,7 @@ impl PacketProgram<'_> {
                         n_before: before_index[lane],
                         n_after: after_index[lane],
                         vignetted: clipped_bits & (1 << lane) != 0,
-                        incident_angle_deg: (-before[lane].dot(&normals[lane]))
-                            .clamp(-1.0, 1.0)
-                            .acos()
-                            .to_degrees(),
+                        incident_angle_deg: (-before[lane].dot(&normals[lane])).clamp(-1.0, 1.0).acos().to_degrees(),
                     });
                 }
             }
@@ -227,8 +220,7 @@ impl PacketProgram<'_> {
                     channels,
                 });
             }
-            throughput = (outgoing & energy.cmp_gt(F::ZERO))
-                .blend(throughput * (outgoing_energy / energy), throughput);
+            throughput = (outgoing & energy.cmp_gt(F::ZERO)).blend(throughput * (outgoing_energy / energy), throughput);
             p = V::blend(outgoing, global_point, p);
             d = V::blend(outgoing, direction, d);
             n = n_after;
@@ -268,13 +260,7 @@ impl PacketProgram<'_> {
             match &mut output {
                 Output::Scalar(buffers, out) if !POLARIZED => {
                     let summary = if let Some(start) = fallback[lane] {
-                        let result = buffers.resume_image(
-                            self.system,
-                            &self.indices,
-                            start,
-                            state,
-                            reference,
-                        )?;
+                        let result = buffers.resume_image(self.system, &self.indices, start, state, reference)?;
                         image[lane] = buffers.records().first().copied().or(image[lane]);
                         result
                     } else {
@@ -356,11 +342,7 @@ impl Operation<'_> {
         if let Some((_, offset)) = self.translation {
             point.translated(offset)
         } else {
-            V::from_lanes(
-                point
-                    .into_lanes()
-                    .map(|p| self.surface.frame.to_global_point(p)),
-            )
+            V::from_lanes(point.into_lanes().map(|p| self.surface.frame.to_global_point(p)))
         }
     }
 
@@ -428,29 +410,17 @@ impl Operation<'_> {
             bend.crossed = !bend.tir;
             bend.kind = Some(BranchKind::Refracted);
             let against = V::blend(dot.cmp_gt(F::ZERO), normal.scaled(-F::ONE), normal);
-            let refracted = d
-                .scaled(eta)
-                .plus(against.scaled(eta * ci - k.sqrt()))
-                .normalized()
-                .0;
+            let refracted = d.scaled(eta).plus(against.scaled(eta * ci - k.sqrt())).normalized().0;
             bend.direction = V::blend(bend.tir, reflected, refracted);
         }
         if !reflect && self.bare_fresnel {
-            let (t, valid, transmission) =
-                transmission::<POLARIZED>(n, F::splat(self.n_next.re), cos);
+            let (t, valid, transmission) = transmission::<POLARIZED>(n, F::splat(self.n_next.re), cos);
             bend.weight = bend.tir.blend(F::ONE, t);
             bend.fallback = !bend.tir & !valid;
             if POLARIZED {
                 *channels = transmission;
                 if (found & bend.tir).any() {
-                    self.polarized_channels(
-                        incident,
-                        hit,
-                        wavelength,
-                        found & bend.tir,
-                        &mut bend,
-                        channels,
-                    );
+                    self.polarized_channels(incident, hit, wavelength, found & bend.tir, &mut bend, channels);
                 }
             } else if branching {
                 bend.fallback |= !bend.tir & energy.cmp_gt(F::splat(f64::MAX / 2.0));
@@ -596,8 +566,7 @@ fn transmission<const POLARIZED: bool>(n1: F, n2: F, cos: F) -> (F, F, Channels)
         let amplitude = |raw: F, power: F| {
             let target = power.sqrt();
             let norm = raw.abs();
-            (norm.cmp_gt(F::splat(f64::MIN_POSITIVE)) & target.cmp_gt(F::ZERO))
-                .blend(raw * (target / norm), target)
+            (norm.cmp_gt(F::splat(f64::MIN_POSITIVE)) & target.cmp_gt(F::ZERO)).blend(raw * (target / norm), target)
         };
         Channels {
             s: C::real(amplitude(ts, ps)),

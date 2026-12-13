@@ -18,8 +18,7 @@ use taffeta_core::interaction::Absorbing;
 use taffeta_core::material::Constant;
 use taffeta_core::{Aperture, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    Eyebox, PupilGrid, SceneSurface, SourceGrid, SubBin, TraceConfig, TraceResult, Tracer,
-    Uniformity,
+    Eyebox, PupilGrid, SceneSurface, SourceGrid, SubBin, TraceConfig, TraceResult, Tracer, Uniformity,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -53,27 +52,24 @@ fn detector_scene() -> CoreResult<(taffeta_waveguide::Scene, usize), taffeta_wav
 }
 
 /// Traces one on-axis ray launched at `(x, y)`.
-fn trace_at(
-    scene: &taffeta_waveguide::Scene,
-    x: f64,
-    y: f64,
-) -> CoreResult<TraceResult, taffeta_waveguide::Error> {
+fn trace_at(scene: &taffeta_waveguide::Scene, x: f64, y: f64) -> CoreResult<TraceResult, taffeta_waveguide::Error> {
     let ray = Ray::new(Vec3::new(x, y, 0.0), Vec3::z(), 532.0, 1.0)?;
     Tracer::new(scene, &TraceConfig::deterministic()).trace_one(&ray, 1)
 }
 
 /// An eyebox over ±2 mm in 4 cells, with the given deposition.
-fn eyebox(
-    detector: usize,
-    mode: SubBin,
-) -> CoreResult<Eyebox, taffeta_waveguide::Error> {
+fn eyebox(detector: usize, mode: SubBin) -> CoreResult<Eyebox, taffeta_waveguide::Error> {
     Ok(Eyebox::new(detector, BINS, BINS, (-HALF, HALF), (-HALF, HALF), 1, 1)?.with_sub_bin(mode))
 }
 
 /// A 5 × 5 grid of unit rays on the cell corners of the ±2 mm eyebox — the
 /// worst case for a nearest-cell deposition, because every hit sits on the
 /// boundary of four cells.
-fn corner_grid(scene: &taffeta_waveguide::Scene, mode: SubBin, detector: usize) -> CoreResult<Eyebox, Box<dyn std::error::Error>> {
+fn corner_grid(
+    scene: &taffeta_waveguide::Scene,
+    mode: SubBin,
+    detector: usize,
+) -> CoreResult<Eyebox, Box<dyn std::error::Error>> {
     let mut accumulator = eyebox(detector, mode)?;
     for ix in -2..=2 {
         for iy in -2..=2 {
@@ -94,7 +90,11 @@ fn spreading_conserves_the_whole_weight_of_a_sparse_source() -> TestResult {
 
     let total = |eyebox: &Eyebox| -> f64 { eyebox.map(0, 0).map(|m| m.iter().sum()).unwrap_or(f64::NAN) };
     let expected = 25.0;
-    assert!((total(&nearest) - expected).abs() < 1e-12, "nearest {}", total(&nearest));
+    assert!(
+        (total(&nearest) - expected).abs() < 1e-12,
+        "nearest {}",
+        total(&nearest)
+    );
     assert!((total(&spread) - expected).abs() < 1e-12, "spread {}", total(&spread));
     // Same delivered energy and same efficiency: only the distribution moves.
     assert!((spread.delivered(0, 0)? - nearest.delivered(0, 0)?).abs() < 1e-12);
@@ -149,8 +149,7 @@ fn spreading_does_not_move_the_delivered_energy_of_a_real_waveguide() -> TestRes
         .trace(&rays.iter().map(|r| r.ray).collect::<Vec<_>>())?;
 
     let mut nearest = Eyebox::new(detector, 20, 5, (0.0, 14.0), (-3.0, 3.0), 1, 1)?;
-    let mut spread = Eyebox::new(detector, 20, 5, (0.0, 14.0), (-3.0, 3.0), 1, 1)?
-        .with_sub_bin_spreading();
+    let mut spread = Eyebox::new(detector, 20, 5, (0.0, 14.0), (-3.0, 3.0), 1, 1)?.with_sub_bin_spreading();
     nearest.accumulate_batch(&plate.scene, &rays, &results)?;
     spread.accumulate_batch(&plate.scene, &rays, &results)?;
 

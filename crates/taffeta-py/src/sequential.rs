@@ -13,8 +13,8 @@ use pyo3::prelude::*;
 use taffeta::core::fresnel::Index;
 use taffeta::seq::aiming::{AimingMode, Launcher as SeqLauncher};
 use taffeta::seq::analysis::{
-    PupilPattern, SeidelSums as SeqSeidel, SpotDiagram as SeqSpot, Wavefront as SeqWavefront,
-    ZernikeFit as SeqZernike, ZernikeOrdering as SeqOrdering,
+    PupilPattern, SeidelSums as SeqSeidel, SpotDiagram as SeqSpot, Wavefront as SeqWavefront, ZernikeFit as SeqZernike,
+    ZernikeOrdering as SeqOrdering,
 };
 use taffeta::seq::builder::{Grating, Row as SeqRow, SystemBuilder as SeqBuilder};
 use taffeta::seq::paraxial::ParaxialSystem as SeqParaxial;
@@ -170,25 +170,33 @@ pub struct Builder {
 impl Builder {
     #[new]
     fn new() -> Self {
-        Self { inner: SeqBuilder::new() }
+        Self {
+            inner: SeqBuilder::new(),
+        }
     }
 
     /// Appends a row.
     #[must_use]
     fn row(&self, row: &Row) -> Self {
-        Self { inner: self.inner.clone().row(row.inner.clone()) }
+        Self {
+            inner: self.inner.clone().row(row.inner.clone()),
+        }
     }
 
     /// The medium in front of the first surface, as an index.
     #[must_use]
     fn with_object_index(&self, index: f64) -> Self {
-        Self { inner: self.inner.clone().with_object_index(index) }
+        Self {
+            inner: self.inner.clone().with_object_index(index),
+        }
     }
 
     /// The index of the aperture stop among the rows.
     #[must_use]
     fn with_stop(&self, index: usize) -> Self {
-        Self { inner: self.inner.clone().with_stop(index) }
+        Self {
+            inner: self.inner.clone().with_stop(index),
+        }
     }
 
     /// Resolves the rows against a catalogue.
@@ -197,7 +205,9 @@ impl Builder {
     /// [`SeqError`][crate::error::SeqError] for a glass the catalogue lacks, a
     /// row the model cannot place, or an empty prescription.
     fn build(&self, catalogue: &Library) -> PyResult<System> {
-        Ok(System { inner: self.inner.build(catalogue.inner()).map_err(error::seq)? })
+        Ok(System {
+            inner: self.inner.build(catalogue.inner()).map_err(error::seq)?,
+        })
     }
 }
 
@@ -238,7 +248,9 @@ impl System {
 
     /// Marks every row's aperture for the footprint solve.
     fn with_solved_apertures(&self) -> Self {
-        Self { inner: self.inner.clone().with_solved_apertures() }
+        Self {
+            inner: self.inner.clone().with_solved_apertures(),
+        }
     }
 
     /// The same system with every numeric clear aperture removed, so nothing
@@ -258,7 +270,9 @@ impl System {
     /// [`SeqError`][crate::error::SeqError] for a prescription that cannot be
     /// placed or traced, naming the row.
     fn resolve(&self) -> PyResult<Resolved> {
-        Ok(Resolved { inner: Arc::new(self.inner.resolve().map_err(error::seq)?) })
+        Ok(Resolved {
+            inner: Arc::new(self.inner.resolve().map_err(error::seq)?),
+        })
     }
 
     /// The same system with `index` as its aperture stop.
@@ -266,7 +280,9 @@ impl System {
     /// # Errors
     /// [`SeqError`][crate::error::SeqError] for an index outside the stack.
     fn with_stop(&self, index: usize) -> PyResult<Self> {
-        Ok(Self { inner: self.inner.clone().with_stop(index).map_err(error::seq)? })
+        Ok(Self {
+            inner: self.inner.clone().with_stop(index).map_err(error::seq)?,
+        })
     }
 
     /// The clear semi-diameters in mm, `None` where a row has none.
@@ -313,9 +329,7 @@ impl Resolved {
     /// index.
     fn paraxial(&self, wavelength_nm: f64) -> PyResult<Paraxial> {
         Ok(Paraxial {
-            inner: Arc::new(
-                SeqParaxial::new(&self.inner, wavelength_nm).map_err(error::seq)?,
-            ),
+            inner: Arc::new(SeqParaxial::new(&self.inner, wavelength_nm).map_err(error::seq)?),
         })
     }
 
@@ -404,11 +418,7 @@ impl Paraxial {
     }
 
     fn __repr__(&self) -> String {
-        format!(
-            "<Paraxial efl={:?} mm bfl={:?} mm>",
-            self.inner.efl(),
-            self.inner.bfl()
-        )
+        format!("<Paraxial efl={:?} mm bfl={:?} mm>", self.inner.efl(), self.inner.bfl())
     }
 }
 
@@ -425,25 +435,33 @@ impl Field {
     /// The axial field.
     #[staticmethod]
     fn on_axis() -> Self {
-        Self { inner: SeqField::on_axis() }
+        Self {
+            inner: SeqField::on_axis(),
+        }
     }
 
     /// A field at `x_deg` and `y_deg`.
     #[staticmethod]
     fn angle(x_deg: f64, y_deg: f64) -> Self {
-        Self { inner: SeqField::angle(x_deg, y_deg) }
+        Self {
+            inner: SeqField::angle(x_deg, y_deg),
+        }
     }
 
     /// A field in the meridional plane at `y_deg`.
     #[staticmethod]
     fn angle_y(y_deg: f64) -> Self {
-        Self { inner: SeqField::angle_y(y_deg) }
+        Self {
+            inner: SeqField::angle_y(y_deg),
+        }
     }
 
     /// A field at an object height of `(x_mm, y_mm)`.
     #[staticmethod]
     fn height(x_mm: f64, y_mm: f64) -> Self {
-        Self { inner: SeqField::height(x_mm, y_mm) }
+        Self {
+            inner: SeqField::height(x_mm, y_mm),
+        }
     }
 
     fn __repr__(&self) -> String {
@@ -471,19 +489,25 @@ impl Pattern {
     /// `1 + 3·rings·(rings + 1)` points on concentric hexagons, the centre first.
     #[staticmethod]
     fn hexapolar(rings: usize) -> Self {
-        Self { inner: PupilPattern::hexapolar(rings) }
+        Self {
+            inner: PupilPattern::hexapolar(rings),
+        }
     }
 
     /// A `nx × ny` rectangle in the unit pupil disc.
     #[staticmethod]
     fn rectangular(nx: usize, ny: usize) -> Self {
-        Self { inner: PupilPattern::rectangular(nx, ny) }
+        Self {
+            inner: PupilPattern::rectangular(nx, ny),
+        }
     }
 
     /// `points` samples along both axes.
     #[staticmethod]
     fn cross(points: usize) -> Self {
-        Self { inner: PupilPattern::cross(points) }
+        Self {
+            inner: PupilPattern::cross(points),
+        }
     }
 
     /// `points` Owen-scrambled Sobol samples uniformly over the pupil disc.
@@ -495,7 +519,9 @@ impl Pattern {
     /// reproduces the samples exactly.
     #[staticmethod]
     fn sobol(points: usize, seed: u64) -> Self {
-        Self { inner: PupilPattern::Sobol { points, seed } }
+        Self {
+            inner: PupilPattern::Sobol { points, seed },
+        }
     }
 
     /// How many rays the pattern asks for.
@@ -538,7 +564,12 @@ impl Launcher {
     /// a `pyclass`: it takes these instead and rebuilds the launcher inside the
     /// released region.
     pub(crate) fn parts(&self) -> (Arc<ResolvedSystem>, f64, AimingMode, Option<f64>) {
-        (Arc::clone(&self.system), self.wavelength_nm, self.mode, self.pupil_radius_mm)
+        (
+            Arc::clone(&self.system),
+            self.wavelength_nm,
+            self.mode,
+            self.pupil_radius_mm,
+        )
     }
 }
 
@@ -576,7 +607,10 @@ impl Launcher {
     /// The pupil radius the launch fills, in mm.
     #[must_use]
     fn with_pupil_radius(&self, radius_mm: f64) -> Self {
-        Self { pupil_radius_mm: Some(radius_mm), ..self.clone() }
+        Self {
+            pupil_radius_mm: Some(radius_mm),
+            ..self.clone()
+        }
     }
 
     /// `"paraxial"` (aim at the paraxial entrance pupil) or `"real"` (solve for
@@ -684,7 +718,12 @@ impl Spot {
     fn x(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
         array1(
             py,
-            self.inner.points.iter().filter_map(|point| point.point).map(|point| point.x).collect(),
+            self.inner
+                .points
+                .iter()
+                .filter_map(|point| point.point)
+                .map(|point| point.x)
+                .collect(),
         )
     }
 
@@ -693,7 +732,12 @@ impl Spot {
     fn y(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
         array1(
             py,
-            self.inner.points.iter().filter_map(|point| point.point).map(|point| point.y).collect(),
+            self.inner
+                .points
+                .iter()
+                .filter_map(|point| point.point)
+                .map(|point| point.y)
+                .collect(),
         )
     }
 
@@ -734,12 +778,7 @@ impl Wavefront {
     /// [`SeqError`][crate::error::SeqError] when the system declares no stop, the
     /// chief ray is blocked, or a trace fails.
     #[staticmethod]
-    fn compute(
-        py: Python<'_>,
-        launcher: &Launcher,
-        field: &Field,
-        pattern: &Pattern,
-    ) -> PyResult<Self> {
+    fn compute(py: Python<'_>, launcher: &Launcher, field: &Field, pattern: &Pattern) -> PyResult<Self> {
         let (system, wavelength_nm, mode, radius) = launcher.parts();
         let (field, pattern) = (field.inner, pattern.inner);
         let inner = py.detach(move || -> PyResult<SeqWavefront> {
@@ -778,7 +817,12 @@ impl Wavefront {
     fn pupil_x(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
         array1(
             py,
-            self.inner.samples.iter().filter(|s| s.opd_waves.is_some()).map(|s| s.pupil.px).collect(),
+            self.inner
+                .samples
+                .iter()
+                .filter(|s| s.opd_waves.is_some())
+                .map(|s| s.pupil.px)
+                .collect(),
         )
     }
 
@@ -787,7 +831,12 @@ impl Wavefront {
     fn pupil_y(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
         array1(
             py,
-            self.inner.samples.iter().filter(|s| s.opd_waves.is_some()).map(|s| s.pupil.py).collect(),
+            self.inner
+                .samples
+                .iter()
+                .filter(|s| s.opd_waves.is_some())
+                .map(|s| s.pupil.py)
+                .collect(),
         )
     }
 
@@ -813,16 +862,10 @@ impl Seidel {
     /// [`SeqError`][crate::error::SeqError] when the entrance pupil is undefined
     /// or the paraxial model is degenerate.
     #[staticmethod]
-    fn compute(
-        py: Python<'_>,
-        system: &Resolved,
-        field_angle_deg: f64,
-        wavelength_nm: f64,
-    ) -> PyResult<Self> {
+    fn compute(py: Python<'_>, system: &Resolved, field_angle_deg: f64, wavelength_nm: f64) -> PyResult<Self> {
         let resolved = Arc::clone(&system.inner);
-        let inner = py.detach(move || {
-            SeqSeidel::compute(&resolved, field_angle_deg, wavelength_nm).map_err(error::seq)
-        })?;
+        let inner =
+            py.detach(move || SeqSeidel::compute(&resolved, field_angle_deg, wavelength_nm).map_err(error::seq))?;
         Ok(Self { inner })
     }
 
@@ -840,13 +883,8 @@ impl Seidel {
     ) -> PyResult<Self> {
         let resolved = Arc::clone(&system.inner);
         let inner = py.detach(move || {
-            SeqSeidel::compute_with_pupil(
-                &resolved,
-                field_angle_deg,
-                wavelength_nm,
-                pupil_radius_mm,
-            )
-            .map_err(error::seq)
+            SeqSeidel::compute_with_pupil(&resolved, field_angle_deg, wavelength_nm, pupil_radius_mm)
+                .map_err(error::seq)
         })?;
         Ok(Self { inner })
     }
@@ -973,17 +1011,10 @@ impl Zernike {
     /// [`SeqError`][crate::error::SeqError] for fewer usable samples than terms,
     /// or a pupil sampling that does not span the disc.
     #[staticmethod]
-    fn compute(
-        py: Python<'_>,
-        wavefront: &Wavefront,
-        ordering_name: &str,
-        terms: usize,
-    ) -> PyResult<Self> {
+    fn compute(py: Python<'_>, wavefront: &Wavefront, ordering_name: &str, terms: usize) -> PyResult<Self> {
         let samples = wavefront.inner.clone();
         let ordering = ordering(ordering_name)?;
-        let inner = py.detach(move || {
-            SeqZernike::compute(&samples, ordering, terms).map_err(error::seq)
-        })?;
+        let inner = py.detach(move || SeqZernike::compute(&samples, ordering, terms).map_err(error::seq))?;
         Ok(Self { inner })
     }
 
@@ -1061,7 +1092,9 @@ impl Batch {
         if result.blocked.is_some() {
             return None;
         }
-        result.record_at_image(&self.system).map(|record| (record.local.x, record.local.y))
+        result
+            .record_at_image(&self.system)
+            .map(|record| (record.local.x, record.local.y))
     }
 }
 
@@ -1076,13 +1109,25 @@ impl Batch {
     /// Each ray's image `x` in mm, `NaN` where it did not arrive.
     #[getter]
     fn image_x(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
-        array1(py, self.results.iter().map(|r| self.image(r).map_or(f64::NAN, |p| p.0)).collect())
+        array1(
+            py,
+            self.results
+                .iter()
+                .map(|r| self.image(r).map_or(f64::NAN, |p| p.0))
+                .collect(),
+        )
     }
 
     /// Each ray's image `y` in mm, `NaN` where it did not arrive.
     #[getter]
     fn image_y(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
-        array1(py, self.results.iter().map(|r| self.image(r).map_or(f64::NAN, |p| p.1)).collect())
+        array1(
+            py,
+            self.results
+                .iter()
+                .map(|r| self.image(r).map_or(f64::NAN, |p| p.1))
+                .collect(),
+        )
     }
 
     /// Each ray's optical path length in mm.
@@ -1110,7 +1155,10 @@ impl Batch {
             py,
             self.results
                 .iter()
-                .map(|r| r.blocked.map_or(-1, |reason| i64::try_from(reason.surface()).unwrap_or(-1)))
+                .map(|r| {
+                    r.blocked
+                        .map_or(-1, |reason| i64::try_from(reason.surface()).unwrap_or(-1))
+                })
                 .collect(),
         )
     }
@@ -1176,7 +1224,10 @@ fn trace(
     for result in tried {
         results.push(result.map_err(error::seq)?);
     }
-    Ok(Batch { system: Arc::clone(&system.inner), results })
+    Ok(Batch {
+        system: Arc::clone(&system.inner),
+        results,
+    })
 }
 
 /// The polarized readout of one traced ray.
@@ -1273,10 +1324,7 @@ fn trace_polarized(
     )?;
     let system = Arc::clone(&system.inner);
     let tracing = Arc::clone(&system);
-    let jones = taffeta::core::polarization::JonesVector::from_sp(
-        Index::new(jones.0, 0.0),
-        Index::new(jones.1, 0.0),
-    );
+    let jones = taffeta::core::polarization::JonesVector::from_sp(Index::new(jones.0, 0.0), Index::new(jones.1, 0.0));
     let traced = py.detach(move || {
         let mut traced = Vec::with_capacity(rays.len());
         for ray in &rays {
@@ -1302,7 +1350,9 @@ fn trace_polarized(
         batch.transmission.push(result.transmission());
         batch.diattenuation.push(result.diattenuation().unwrap_or(f64::NAN));
         batch.retardance.push(result.retardance().unwrap_or(f64::NAN));
-        batch.signed_retardance.push(result.signed_retardance().unwrap_or(f64::NAN));
+        batch
+            .signed_retardance
+            .push(result.signed_retardance().unwrap_or(f64::NAN));
     }
     Ok(batch)
 }

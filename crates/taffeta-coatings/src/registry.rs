@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use navette::structure::providers::MaterialProvider;
-use taffeta_core::fresnel::Index;
 use taffeta_core::Material;
+use taffeta_core::fresnel::Index;
 
 use crate::error::CoatingError;
 
@@ -62,7 +62,9 @@ impl MaterialRegistry {
     /// # Errors
     /// The name is not in the registry.
     pub fn require(&self, name: &str) -> Result<&Arc<dyn Material>, CoatingError> {
-        self.materials.get(name).ok_or_else(|| CoatingError::UnknownMaterial { name: name.to_string() })
+        self.materials
+            .get(name)
+            .ok_or_else(|| CoatingError::UnknownMaterial { name: name.to_string() })
     }
 
     /// Whether `name` is registered (the inherent twin of
@@ -93,7 +95,10 @@ impl MaterialRegistry {
 
 impl MaterialProvider for MaterialRegistry {
     fn nk(&self, name: &str, wavelengths: &[f64]) -> Result<Vec<Index>, String> {
-        let material = self.materials.get(name).ok_or_else(|| format!("material '{name}' is not in the registry"))?;
+        let material = self
+            .materials
+            .get(name)
+            .ok_or_else(|| format!("material '{name}' is not in the registry"))?;
         Ok(material.nk_on(wavelengths))
     }
 
@@ -135,7 +140,12 @@ mod tests {
         let reg = MaterialRegistry::new();
         assert!(reg.is_empty());
         assert_eq!(reg.len(), 0);
-        assert_eq!(reg.require("gold").err(), Some(CoatingError::UnknownMaterial { name: "gold".to_string() }));
+        assert_eq!(
+            reg.require("gold").err(),
+            Some(CoatingError::UnknownMaterial {
+                name: "gold".to_string()
+            })
+        );
         assert!(MaterialProvider::nk(&reg, "gold", &[550.0]).is_err());
     }
 

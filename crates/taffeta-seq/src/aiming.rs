@@ -203,12 +203,18 @@ impl<'a> Launcher<'a> {
 
     pub(crate) fn trace_pupils(&self, field: Field, pupils: &[Pupil]) -> Result<Vec<crate::BundleRay>> {
         let launches = self.for_field(field)?;
-        let rays = pupils.iter().map(|&pupil| launches.launch(pupil)).collect::<Result<Vec<_>>>()?;
+        let rays = pupils
+            .iter()
+            .map(|&pupil| launches.launch(pupil))
+            .collect::<Result<Vec<_>>>()?;
         let mut traces = Vec::new();
         crate::trace_bundle(
             self.system,
             &rays,
-            crate::BundleOptions { force_scalar: self.scalar_bundles, reference: None },
+            crate::BundleOptions {
+                force_scalar: self.scalar_bundles,
+                reference: None,
+            },
             &mut traces,
         )?;
         Ok(traces)
@@ -369,7 +375,14 @@ impl<'a> Launcher<'a> {
             Conjugate::Infinite => z_pupil.min(-margin),
             Conjugate::Finite { distance_mm } => -distance_mm,
         };
-        Ok(LaunchGeometry { frame, radius, z_pupil, z_launch, margin, telecentric })
+        Ok(LaunchGeometry {
+            frame,
+            radius,
+            z_pupil,
+            z_launch,
+            margin,
+            telecentric,
+        })
     }
 
     /// The z of the stop's vertex in the first surface's frame, in mm, or `0`
@@ -418,7 +431,11 @@ impl<'a> Launcher<'a> {
     /// [`SeqError::FieldConjugateMismatch`] for a field that does not fit the
     /// conjugate.
     pub fn for_field<'l>(&'l self, field: Field) -> Result<FieldLauncher<'l, 'a>> {
-        Ok(FieldLauncher { launcher: self, field, geometry: self.launch_geometry()? })
+        Ok(FieldLauncher {
+            launcher: self,
+            field,
+            geometry: self.launch_geometry()?,
+        })
     }
 
     /// Launches and traces one ray.
@@ -436,15 +453,18 @@ impl<'a> Launcher<'a> {
         let offset = Vec3::new(pupil.px * geometry.radius, pupil.py * geometry.radius, 0.0);
         match self.system.conjugate() {
             Conjugate::Infinite => {
-                let direction = field
-                    .direction()
-                    .ok_or(SeqError::FieldConjugateMismatch { field: field.name(), conjugate: "infinite" })?;
+                let direction = field.direction().ok_or(SeqError::FieldConjugateMismatch {
+                    field: field.name(),
+                    conjugate: "infinite",
+                })?;
                 // Launch on the plane through `z_launch`, offset so that the
                 // backward extension crosses the pupil point exactly.
                 let dz = geometry.z_launch - geometry.z_pupil;
                 let slope = Vec3::new(direction.x / direction.z, direction.y / direction.z, 0.0);
                 let origin = offset + slope * dz + Vec3::new(0.0, 0.0, geometry.z_launch);
-                let global = geometry.frame.to_global_ray(&Ray::new(origin, direction, self.wavelength_nm, 1.0)?)?;
+                let global = geometry
+                    .frame
+                    .to_global_ray(&Ray::new(origin, direction, self.wavelength_nm, 1.0)?)?;
                 Ok(global)
             }
             Conjugate::Finite { distance_mm } => {
@@ -462,11 +482,9 @@ impl<'a> Launcher<'a> {
                     // what makes the launch telecentric rather than merely
                     // aimed at the first surface plane.
                     let stop = self.stop_index().ok_or(SeqError::NoStop)?;
-                    let (ux, uy) = self.paraxial.launch_slope_at(
-                        stop,
-                        (height.x, height.y),
-                        (target.x, target.y),
-                    )?;
+                    let (ux, uy) = self
+                        .paraxial
+                        .launch_slope_at(stop, (height.x, height.y), (target.x, target.y))?;
                     let global = geometry.frame.to_global_ray(&Ray::new(
                         origin,
                         Vec3::new(ux, uy, 1.0),
@@ -481,8 +499,9 @@ impl<'a> Launcher<'a> {
                         "the object point coincides with the entrance pupil centre".into(),
                     ));
                 }
-                let global =
-                    geometry.frame.to_global_ray(&Ray::new(origin, delta, self.wavelength_nm, 1.0)?)?;
+                let global = geometry
+                    .frame
+                    .to_global_ray(&Ray::new(origin, delta, self.wavelength_nm, 1.0)?)?;
                 Ok(global)
             }
         }
@@ -501,13 +520,7 @@ impl<'a> Launcher<'a> {
     /// Aims at the real stop hit of the requested pupil point: the damped
     /// Gauss-Newton from the paraxial launch, and the multi-start fallback
     /// behind it.
-    fn iterate(
-        &self,
-        field: Field,
-        pupil: Pupil,
-        geometry: &LaunchGeometry,
-        start: Ray,
-    ) -> Result<AimOutcome> {
+    fn iterate(&self, field: Field, pupil: Pupil, geometry: &LaunchGeometry, start: Ray) -> Result<AimOutcome> {
         let Some(stop) = self.stop_index() else {
             return Ok(AimOutcome {
                 ray: start,
@@ -619,8 +632,11 @@ impl<'a> Launcher<'a> {
         }
         .unwrap_or((0.0, 0.0));
         let magnitude = transverse.0.hypot(transverse.1);
-        let meridional =
-            if magnitude > 0.0 { (transverse.0 / magnitude, transverse.1 / magnitude) } else { (1.0, 0.0) };
+        let meridional = if magnitude > 0.0 {
+            (transverse.0 / magnitude, transverse.1 / magnitude)
+        } else {
+            (1.0, 0.0)
+        };
         (meridional, (-meridional.1, meridional.0))
     }
 
@@ -629,12 +645,7 @@ impl<'a> Launcher<'a> {
     ///
     /// The pupil sizes it so that an on-axis field, whose parameter is nearly
     /// zero, still gets a ladder wide enough to move the ray across the stop.
-    fn parameter_scale(
-        &self,
-        geometry: &LaunchGeometry,
-        seed: (f64, f64),
-        stop_radius: f64,
-    ) -> f64 {
+    fn parameter_scale(&self, geometry: &LaunchGeometry, seed: (f64, f64), stop_radius: f64) -> f64 {
         let pupil = match self.system.conjugate() {
             Conjugate::Infinite => geometry.radius,
             Conjugate::Finite { distance_mm } => {
@@ -649,19 +660,13 @@ impl<'a> Launcher<'a> {
     /// The launch that would cross the target if no surface bent the ray: the
     /// straight line from the object point, or from the launch plane along the
     /// field's own direction, to the target point on the stop.
-    fn straight_line_start(
-        &self,
-        field: Field,
-        geometry: &LaunchGeometry,
-        target: (f64, f64),
-    ) -> Option<(f64, f64)> {
+    fn straight_line_start(&self, field: Field, geometry: &LaunchGeometry, target: (f64, f64)) -> Option<(f64, f64)> {
         let z_stop = self.stop_plane_z(&geometry.frame);
         match self.system.conjugate() {
             Conjugate::Finite { distance_mm } => {
                 let height = field.height_mm()?;
                 let dz = z_stop + distance_mm;
-                (dz.abs() > 1e-12)
-                    .then(|| ((target.0 - height.x) / dz, (target.1 - height.y) / dz))
+                (dz.abs() > 1e-12).then(|| ((target.0 - height.x) / dz, (target.1 - height.y) / dz))
             }
             Conjugate::Infinite => {
                 let direction = field.direction()?;

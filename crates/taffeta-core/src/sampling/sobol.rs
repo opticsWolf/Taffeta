@@ -228,7 +228,13 @@ impl<const K: usize> SobolIter<K> {
             dim_seeds[d] = dimension_seed(scramble_seed, d);
             d += 1;
         }
-        Self { state: [0u32; K], dim_seeds, scrambled: true, index: 0, exhausted: false }
+        Self {
+            state: [0u32; K],
+            dim_seeds,
+            scrambled: true,
+            index: 0,
+            exhausted: false,
+        }
     }
 
     /// Creates an unscrambled sequential Sobol iterator for `K` dimensions.
@@ -241,7 +247,13 @@ impl<const K: usize> SobolIter<K> {
             K <= MAX_SOBOL_DIMS,
             "Sobol dimension {K} exceeds MAX_SOBOL_DIMS ({MAX_SOBOL_DIMS})"
         );
-        Self { state: [0u32; K], dim_seeds: [0u32; K], scrambled: false, index: 0, exhausted: false }
+        Self {
+            state: [0u32; K],
+            dim_seeds: [0u32; K],
+            scrambled: false,
+            index: 0,
+            exhausted: false,
+        }
     }
 }
 

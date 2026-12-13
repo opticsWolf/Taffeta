@@ -12,15 +12,15 @@ mod support;
 
 use std::sync::Arc;
 
-use support::{air, n_glass, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass};
 
 use taffeta_coatings::{LayerStack, MaterialRegistry, NavetteCoating};
-use taffeta_core::material::Constant;
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::Absorbing;
+use taffeta_core::material::Constant;
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    equal_output_reflectances, Cascade, CascadeBuilder, Error, MirrorSpec, SceneSurface, TraceConfig, Tracer,
+    Cascade, CascadeBuilder, Error, MirrorSpec, SceneSurface, TraceConfig, Tracer, equal_output_reflectances,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -106,7 +106,11 @@ fn ideal_mirrors_designed_for_equal_output_deliver_one_over_n_each() -> TestResu
 
     assert_eq!(traced.detector_hits.len(), n);
     for hit in &traced.detector_hits {
-        assert!((hit.energy - 1.0 / n as f64).abs() < 1e-12, "beam energy {}", hit.energy);
+        assert!(
+            (hit.energy - 1.0 / n as f64).abs() < 1e-12,
+            "beam energy {}",
+            hit.energy
+        );
     }
     assert!((traced.delivered - 1.0).abs() < 1e-12, "delivered {}", traced.delivered);
     assert!(traced.absorbed.abs() < 1e-15, "IdealCoating absorbs nothing");
@@ -127,7 +131,11 @@ fn a_flat_cascade_decays_geometrically() -> TestResult {
     let config = TraceConfig::deterministic();
     let traced = Tracer::new(&cascade.scene, &config).trace_one(&ray, 1)?;
     let expected = support::geometric_total(r, n);
-    assert!((traced.delivered - expected).abs() < 1e-12, "delivered {}", traced.delivered);
+    assert!(
+        (traced.delivered - expected).abs() < 1e-12,
+        "delivered {}",
+        traced.delivered
+    );
     // What the cascade leaves passes the last mirror and out of the top face.
     let leftover = (1.0 - r).powi(n.cast_signed() as i32);
     assert!((traced.escaped - leftover).abs() < 1e-12, "escaped {}", traced.escaped);
@@ -149,8 +157,7 @@ fn a_lossy_mirror_cascade_puts_the_deficit_in_absorbed() -> TestResult {
     let registry = Arc::new(MaterialRegistry::new().with(tio2.clone()).with(sio2.clone()));
     let mut coatings: Vec<Arc<dyn Coating>> = Vec::new();
     for target in equal_output_reflectances(n) {
-        let stack =
-            LayerStack::partial_mirror(LAMBDA_NM, target, 1.5, 1.5, 0.0, tio2.as_ref(), sio2.as_ref());
+        let stack = LayerStack::partial_mirror(LAMBDA_NM, target, 1.5, 1.5, 0.0, tio2.as_ref(), sio2.as_ref());
         coatings.push(Arc::new(NavetteCoating::new(stack, registry.clone())));
     }
     let (cascade, _) = cascade(coatings.clone())?;
@@ -174,21 +181,11 @@ fn navette_partial_mirrors_close_the_ledger_with_absorption() -> TestResult {
     let n = 4;
     let tio2: Arc<dyn Material> = Arc::new(Constant::real("TiO2", 2.35));
     let sio2: Arc<dyn Material> = Arc::new(Constant::real("SiO2", 1.46));
-    let registry = Arc::new(
-        MaterialRegistry::new().with(tio2.clone()).with(sio2.clone()),
-    );
+    let registry = Arc::new(MaterialRegistry::new().with(tio2.clone()).with(sio2.clone()));
     let reflectances = equal_output_reflectances(n);
     let mut coatings: Vec<Arc<dyn Coating>> = Vec::new();
     for target in &reflectances {
-        let stack = LayerStack::partial_mirror(
-            LAMBDA_NM,
-            *target,
-            1.5,
-            1.5,
-            0.0,
-            tio2.as_ref(),
-            sio2.as_ref(),
-        );
+        let stack = LayerStack::partial_mirror(LAMBDA_NM, *target, 1.5, 1.5, 0.0, tio2.as_ref(), sio2.as_ref());
         assert!(!stack.is_empty(), "target {target} produced no films");
         coatings.push(Arc::new(NavetteCoating::new(stack, registry.clone())));
     }
@@ -211,9 +208,7 @@ fn navette_partial_mirrors_close_the_ledger_with_absorption() -> TestResult {
     // The ledger closes with the stacks' absorption in the absorbed bucket.
     assert!(traced.closes(1e-12), "ledger: {traced:?}");
     assert!(traced.absorbed >= 0.0);
-    assert!(
-        (traced.delivered + traced.absorbed + traced.escaped - 1.0).abs() < 1e-12
-    );
+    assert!((traced.delivered + traced.absorbed + traced.escaped - 1.0).abs() < 1e-12);
     assert!(traced.delivered > 0.5, "delivered {}", traced.delivered);
     assert!(traced.absorbed < 0.5, "absorbed {}", traced.absorbed);
     Ok(())

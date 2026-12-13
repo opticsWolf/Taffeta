@@ -19,15 +19,14 @@ mod support;
 
 use std::sync::Arc;
 
-use support::{air, n_glass, table, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass, table};
 
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::Absorbing;
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    CascadeBuilder, EdgeWalls, MirrorSpec, PupilGrid, Rng, Scene, SceneSurface, SlabBuilder,
-    TraceConfig, Tracer,
+    CascadeBuilder, EdgeWalls, MirrorSpec, PupilGrid, Rng, Scene, SceneSurface, SlabBuilder, TraceConfig, Tracer,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -85,8 +84,7 @@ fn sub_critical_batch() -> core::result::Result<(taffeta_waveguide::Plate, Vec<R
 
 /// The 40-mirror cascade of `tests/broad_phase.rs`.
 fn cascade_batch() -> core::result::Result<(Scene, Vec<Ray>), Box<dyn std::error::Error>> {
-    let splitter: Arc<dyn taffeta_core::Coating> =
-        Arc::new(taffeta_core::coating::IdealCoating::splitter(0.25));
+    let splitter: Arc<dyn taffeta_core::Coating> = Arc::new(taffeta_core::coating::IdealCoating::splitter(0.25));
     let mirrors = 40_usize;
     let mut builder = CascadeBuilder::new(n_glass(1.5), air(), 4.0 * mirrors as f64 + 10.0)?
         .size(20.0, 20.0)?

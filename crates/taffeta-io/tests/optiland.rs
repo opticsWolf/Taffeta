@@ -19,15 +19,18 @@ const INACTIVE_WAVELENGTHS: &[u8] = include_bytes!("fixtures/inactive_wavelength
 const SIMPLE_FOLD_MIRROR_UP: &[u8] = include_bytes!("fixtures/simple_fold_mirror_up.zmx");
 const ONE_MIRROR_UP_45DEG: &[u8] = include_bytes!("fixtures/one_mirror_up_45deg.zmx");
 const LENS_FLOA: &[u8] = include_bytes!("fixtures/lens_floa.zmx");
-const CIRCULAR_APERTURE: &[u8] =
-    include_bytes!("fixtures/circular_aperture_example_with_aperture.zmx");
+const CIRCULAR_APERTURE: &[u8] = include_bytes!("fixtures/circular_aperture_example_with_aperture.zmx");
 const FLAT_TRANSMISSION_GRATING: &[u8] = include_bytes!("fixtures/flat_transmission_grating.zmx");
 
 #[test]
 fn lens1_reads_glass_hints_and_display_units() {
     let system = common::parse(LENS1);
     assert_eq!(system.surfaces.len(), 9);
-    common::assert_near(system.entrance_pupil_diameter_mm.expect("ENPD"), 8.333333969116211, 1e-12);
+    common::assert_near(
+        system.entrance_pupil_diameter_mm.expect("ENPD"),
+        8.333333969116211,
+        1e-12,
+    );
     assert_eq!(system.glass_catalogs, ["SCHOTT"]);
     // WAVM slots, in micrometres in the file and nanometres in the model.
     assert_eq!(system.wavelengths.len(), 3);
@@ -97,7 +100,10 @@ fn an_offset_aperture_is_read_with_its_decenter() {
     common::assert_near(aperture.decenter_y_mm, -3.5, 0.0);
     assert_eq!(
         aperture.shape,
-        ApertureShape::Annular { inner_radius_mm: 1.5, outer_radius_mm: 12.5 }
+        ApertureShape::Annular {
+            inner_radius_mm: 1.5,
+            outer_radius_mm: 12.5
+        }
     );
     // The two radii are the ones the file gives, decenter and all; how a
     // central hole blocks a ray is a question for the trace, not for the DTO.
@@ -182,11 +188,9 @@ fn a_floating_stop_is_preserved_and_flagged() {
     let system = common::parse(LENS_FLOA);
     assert_eq!(system.extra_lines, ["FLOA"]);
     assert!(
-        system
-            .warnings
-            .iter()
-            .any(|warning| warning.detail.contains("FLOA")
-                && warning.kind == taffeta_io::WarningKind::UnmodelledOperand),
+        system.warnings.iter().any(
+            |warning| warning.detail.contains("FLOA") && warning.kind == taffeta_io::WarningKind::UnmodelledOperand
+        ),
         "{:?}",
         system.warnings
     );
@@ -211,10 +215,7 @@ fn a_diffraction_grating_reads_its_density_and_order() {
     // file's `UNIT`, so a `CM` file would read the same.
     let system = common::parse(FLAT_TRANSMISSION_GRATING);
     let grating = &system.surfaces[3];
-    assert_eq!(
-        grating.surface_type,
-        taffeta_io::model::SurfaceType::DiffractionGrating
-    );
+    assert_eq!(grating.surface_type, taffeta_io::model::SurfaceType::DiffractionGrating);
     assert!(grating.is_stop);
     let data = grating.diffraction_grating.expect("the grating data");
     common::assert_near(data.lines_per_um, 0.2, 1e-15);
@@ -227,6 +228,9 @@ fn a_diffraction_grating_reads_its_density_and_order() {
     // the light leaves the plate's back face.
     assert_eq!(grating.curvature_per_mm, 0.0);
     assert!(grating.glass.is_none());
-    assert_eq!(system.surfaces[2].glass.as_ref().map(|g| g.name.as_str()), Some("N-BK7"));
+    assert_eq!(
+        system.surfaces[2].glass.as_ref().map(|g| g.name.as_str()),
+        Some("N-BK7")
+    );
     common::round_trip(&system);
 }

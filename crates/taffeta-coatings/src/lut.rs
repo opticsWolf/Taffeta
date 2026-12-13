@@ -159,14 +159,14 @@
 //! `r_p = +1`, nothing transmitted), which is what the table's first node
 //! stores.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use taffeta_core::Material;
 use taffeta_core::coating::{Coating, CoatingError as CoreCoatingError};
 use taffeta_core::fresnel::{Amplitudes, Index, Power};
 use taffeta_core::polarization::{JonesMatrix, field_amplitudes};
 use taffeta_core::snell::Side;
-use taffeta_core::Material;
 
 use crate::coating::{NavetteCoating, solve_grid};
 use crate::error::CoatingError;
@@ -282,8 +282,16 @@ impl Axis {
         } else {
             None
         };
-        let buckets = if uniform_step.is_none() { Self::buckets_of(&values) } else { Vec::new() };
-        Self { values, uniform_step, buckets }
+        let buckets = if uniform_step.is_none() {
+            Self::buckets_of(&values)
+        } else {
+            Vec::new()
+        };
+        Self {
+            values,
+            uniform_step,
+            buckets,
+        }
     }
 
     /// The inverse-lookup index of [`Axis::cell`] over a non-uniform axis: one
@@ -328,7 +336,11 @@ impl Axis {
     fn walk_to_cell(&self, x: f64, cells: usize) -> usize {
         let n = self.buckets.len();
         if n == 0 {
-            return self.values.partition_point(|v| *v <= x).saturating_sub(1).min(cells - 1);
+            return self
+                .values
+                .partition_point(|v| *v <= x)
+                .saturating_sub(1)
+                .min(cells - 1);
         }
         let scale = n as f64 / (self.last() - self.first());
         let mut at = (x - self.first()) * scale;
@@ -362,7 +374,11 @@ impl Axis {
             self.walk_to_cell(x, cells)
         };
         let (lo, hi) = (self.values[lower], self.values[lower + 1]);
-        let fraction = if hi > lo { ((x - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
+        let fraction = if hi > lo {
+            ((x - lo) / (hi - lo)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         Some((lower, fraction))
     }
 }
@@ -394,7 +410,11 @@ impl Axis {
 /// medium. `cos_i` is taken as its magnitude, clamped to `[0, 1]`; a non-finite
 /// query is answered with 0 rather than propagated.
 fn blend_coordinate(cos_i: f64, n1: Index, n2: Index) -> f64 {
-    let cos_i = if cos_i.is_finite() { cos_i.abs().min(1.0) } else { return 0.0 };
+    let cos_i = if cos_i.is_finite() {
+        cos_i.abs().min(1.0)
+    } else {
+        return 0.0;
+    };
     if !lossless(n1, n2) {
         return cos_i;
     }
@@ -419,7 +439,11 @@ fn lossless(n1: Index, n2: Index) -> bool {
 fn exit_cosine(sin_i: f64, n1: Index, n2: Index) -> f64 {
     let sin_t = n1.re * sin_i / n2.re;
     let cos_t_sq = 1.0 - sin_t * sin_t;
-    if cos_t_sq >= 0.0 { cos_t_sq.sqrt() } else { -(-cos_t_sq).sqrt() }
+    if cos_t_sq >= 0.0 {
+        cos_t_sq.sqrt()
+    } else {
+        -(-cos_t_sq).sqrt()
+    }
 }
 
 /// The position of `x` inside the span `lo..hi`, in `[0, 1]`, or `None` when
@@ -605,7 +629,11 @@ impl<'a> CoatingLutBuilder<'a> {
     /// the range.
     #[must_use]
     pub fn wavelength_range_nm(mut self, first_nm: f64, last_nm: f64, step_nm: f64) -> Self {
-        self.wavelengths = WavelengthSpec::Range { first: first_nm, last: last_nm, step: step_nm };
+        self.wavelengths = WavelengthSpec::Range {
+            first: first_nm,
+            last: last_nm,
+            step: step_nm,
+        };
         self
     }
 
@@ -798,8 +826,11 @@ impl<'a> CoatingLutBuilder<'a> {
 
     /// Whether either gate is still missed.
     fn wants_more(&self, measured: &Measured) -> bool {
-        self.target_error.is_some_and(|target| measured.max_amplitude_error > target)
-            || self.target_phase_error.is_some_and(|target| measured.max_phase_error > target)
+        self.target_error
+            .is_some_and(|target| measured.max_amplitude_error > target)
+            || self
+                .target_phase_error
+                .is_some_and(|target| measured.max_phase_error > target)
     }
 
     /// The validated, sorted wavelength list.
@@ -808,7 +839,9 @@ impl<'a> CoatingLutBuilder<'a> {
             WavelengthSpec::Range { first, last, step } => {
                 if !(first.is_finite() && last.is_finite() && step.is_finite()) || *step <= 0.0 || last <= first {
                     return Err(CoatingError::InvalidGrid {
-                        what: format!("a wavelength range needs finite ends with last > first and step > 0, got {first}..{last} by {step} nm"),
+                        what: format!(
+                            "a wavelength range needs finite ends with last > first and step > 0, got {first}..{last} by {step} nm"
+                        ),
                     });
                 }
                 let cells = ((last - first) / step).floor().max(0.0) as usize;
@@ -845,7 +878,9 @@ impl<'a> CoatingLutBuilder<'a> {
                         what: "the cos θ grid needs at least one interval".to_string(),
                     });
                 }
-                (0..=*intervals).map(|i| i as f64 / *intervals as f64).collect::<Vec<f64>>()
+                (0..=*intervals)
+                    .map(|i| i as f64 / *intervals as f64)
+                    .collect::<Vec<f64>>()
             }
             AngleSpec::List(values) => values.clone(),
         };
@@ -861,7 +896,10 @@ impl<'a> CoatingLutBuilder<'a> {
                 what: "the cos θ list collapses to one distinct value".to_string(),
             });
         }
-        if !values.iter().all(|v| v.is_finite()) || values[0] < 0.0 || values.last().copied().unwrap_or(0.0) > 1.000_000_1 {
+        if !values.iter().all(|v| v.is_finite())
+            || values[0] < 0.0
+            || values.last().copied().unwrap_or(0.0) > 1.000_000_1
+        {
             return Err(CoatingError::InvalidGrid {
                 what: "cos θ must lie in [0, 1]".to_string(),
             });
@@ -873,7 +911,11 @@ impl<'a> CoatingLutBuilder<'a> {
     fn media_arrays(&self, wavelengths: &[f64]) -> Result<[Vec<Index>; 2], CoatingError> {
         let front: Vec<Index> = wavelengths.iter().map(|&l| self.n_front.nk(l)).collect();
         let back: Vec<Index> = wavelengths.iter().map(|&l| self.n_back.nk(l)).collect();
-        if !front.iter().chain(back.iter()).all(|z| z.re.is_finite() && z.im.is_finite()) {
+        if !front
+            .iter()
+            .chain(back.iter())
+            .all(|z| z.re.is_finite() && z.im.is_finite())
+        {
             return Err(CoatingError::InvalidGrid {
                 what: "an ambient medium has no finite index on the wavelength grid".to_string(),
             });
@@ -1008,7 +1050,15 @@ impl<'a> CoatingLutBuilder<'a> {
             } else {
                 (&mid_media[BACK], &mid_media[FRONT])
             };
-            let solved = solve_grid(&self.stack, &self.registry, &mid_wav, &sin_theta, incident, exit, side == FRONT)?;
+            let solved = solve_grid(
+                &self.stack,
+                &self.registry,
+                &mid_wav,
+                &sin_theta,
+                incident,
+                exit,
+                side == FRONT,
+            )?;
             let offset = side * n_nodes * CHANNELS;
             for i in 0..n_mid_cos {
                 for j in 0..n_mid_wav {
@@ -1057,7 +1107,10 @@ impl<'a> CoatingLutBuilder<'a> {
                         }
                     }
                     let blended_power = blend_real(&corner_powers, weights);
-                    for (channel, want) in [solved.rs[at], solved.rp[at], solved.ts[at], solved.tp[at]].iter().enumerate() {
+                    for (channel, want) in [solved.rs[at], solved.rp[at], solved.ts[at], solved.tp[at]]
+                        .iter()
+                        .enumerate()
+                    {
                         let got = if channel < REFLECTION_CHANNELS {
                             blended_power[channel]
                         } else {
@@ -1125,7 +1178,11 @@ impl<'a> CoatingLutBuilder<'a> {
 /// `values` with the midpoints of the failing cells inserted, per axis.
 fn grow(cos_values: &[f64], wavelengths: &[f64], failing: &[Failing]) -> (Vec<f64>, Vec<f64>) {
     let mut cos_extra: Vec<f64> = failing.iter().map(|f| f.cos_mid).filter(|v| v.is_finite()).collect();
-    let mut wav_extra: Vec<f64> = failing.iter().map(|f| f.wavelength_mid).filter(|v| v.is_finite()).collect();
+    let mut wav_extra: Vec<f64> = failing
+        .iter()
+        .map(|f| f.wavelength_mid)
+        .filter(|v| v.is_finite())
+        .collect();
     cos_extra.sort_by(f64::total_cmp);
     wav_extra.sort_by(f64::total_cmp);
     (merged(cos_values, &cos_extra), merged(wavelengths, &wav_extra))
@@ -1159,7 +1216,13 @@ fn with_critical_nodes(values: &[f64], critical: &[Option<(f64, f64)>; 2], nodes
     let anchors: Vec<f64> = critical
         .iter()
         .flatten()
-        .flat_map(|(low, high)| if (high - low).abs() > NODE_EPSILON { vec![*low, *high] } else { vec![*low] })
+        .flat_map(|(low, high)| {
+            if (high - low).abs() > NODE_EPSILON {
+                vec![*low, *high]
+            } else {
+                vec![*low]
+            }
+        })
         .filter(|c| *c > 0.0 && *c < 1.0)
         .collect();
     // A node that earlier rounds (or the caller) left on an anchor is replaced
@@ -1249,7 +1312,11 @@ fn media_tolerances(media: &[Vec<Index>; 2], n_wav: usize) -> Vec<f64> {
     for values in media {
         for (j, value) in values.iter().take(n_wav).enumerate() {
             let left = if j > 0 { (value - values[j - 1]).norm() } else { 0.0 };
-            let right = if j + 1 < n_wav { (values[j + 1] - value).norm() } else { 0.0 };
+            let right = if j + 1 < n_wav {
+                (values[j + 1] - value).norm()
+            } else {
+                0.0
+            };
             tolerance[j] = tolerance[j].max(MEDIA_TOLERANCE + left.max(right));
         }
     }
@@ -1337,7 +1404,14 @@ impl LutTable {
         let cos_i = cos_i.abs().clamp(0.0, 1.0);
         let (i, _) = self.cos.cell(cos_i)?;
         let (j, fy) = self.wav_nm.cell(wavelength_nm)?;
-        Some(Cell { side: if front { FRONT } else { BACK }, i, j, fx: 0.0, fy, evanescent: false })
+        Some(Cell {
+            side: if front { FRONT } else { BACK },
+            i,
+            j,
+            fx: 0.0,
+            fy,
+            evanescent: false,
+        })
     }
 
     /// Fills in the blend fraction and the evanescence flag of `cell` from the
@@ -1425,7 +1499,10 @@ impl LutTable {
     /// `(i,j), (i,j+1), (i+1,j), (i+1,j+1)`.
     #[inline]
     fn corners(&self, cell: &Cell) -> ([usize; 4], [f64; 4]) {
-        (corner_nodes(cell.i, cell.j, self.wav_nm.len()), corner_weights(cell.fx, cell.fy))
+        (
+            corner_nodes(cell.i, cell.j, self.wav_nm.len()),
+            corner_weights(cell.fx, cell.fy),
+        )
     }
 
     /// The corner amplitudes of a cell, `[corner][channel]`.
@@ -1509,7 +1586,11 @@ impl LutTable {
             }
             None => {
                 // Outside the grid: the nearest tabulated medium.
-                if wavelength_nm < self.wav_nm.first() { values[0] } else { values[values.len() - 1] }
+                if wavelength_nm < self.wav_nm.first() {
+                    values[0]
+                } else {
+                    values[values.len() - 1]
+                }
             }
         }
     }
@@ -1762,7 +1843,14 @@ impl CoatingLut {
     /// [`Self::lookup_amplitudes`] for the convention, and [`Self::jones`] for
     /// the door that turns them into an operator on fields.
     #[must_use]
-    pub fn amplitudes(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> (Index, Index, Index, Index) {
+    pub fn amplitudes(
+        &self,
+        cos_i: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+    ) -> (Index, Index, Index, Index) {
         match self.lookup_amplitudes(cos_i, wavelength_nm, n1, n2, front) {
             Some(amplitudes) => amplitudes,
             None => {
@@ -1852,7 +1940,14 @@ impl Coating for CoatingLut {
     /// than the tabulated ones, or a non-finite argument is
     /// [`CoreCoatingError::OutOfRange`] rather than a silent fallback. Use
     /// [`Self::response`] where a fallback is what is wanted.
-    fn try_response(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Result<Power, CoreCoatingError> {
+    fn try_response(
+        &self,
+        cos_i: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+    ) -> Result<Power, CoreCoatingError> {
         self.lookup(cos_i, wavelength_nm, n1, n2, front).ok_or_else(|| {
             CoreCoatingError::out_of_range(format!(
                 "cos θ = {cos_i}, λ = {wavelength_nm} nm, n1 = {n1}, n2 = {n2}, front = {front} is outside the tabulated grid"
@@ -1918,20 +2013,33 @@ mod tests {
     #[test]
     fn cell_matches_a_brute_force_search_on_both_axis_kinds() {
         let uniform = Axis::new((0..=64).map(|i| i as f64 / 64.0).collect());
-        assert!(uniform.uniform_step.is_some(), "a uniform grid must take the arithmetic path");
+        assert!(
+            uniform.uniform_step.is_some(),
+            "a uniform grid must take the arithmetic path"
+        );
         let split = with_critical_nodes(&uniform.values, &[Some((0.3, 0.3)), None], 8);
         // The critical cosine is a node of its own, to the last bit, and the
         // graded nodes stand on either side of it, far closer than the grid.
         assert!(split.contains(&0.3), "the exact critical angle must be a node");
-        let below = split.iter().copied().filter(|v| *v < 0.3).fold(f64::NEG_INFINITY, f64::max);
+        let below = split
+            .iter()
+            .copied()
+            .filter(|v| *v < 0.3)
+            .fold(f64::NEG_INFINITY, f64::max);
         let above = split.iter().copied().filter(|v| *v > 0.3).fold(f64::INFINITY, f64::min);
-        assert!((0.3 - below) < 2e-2 && (above - 0.3) < 2e-2, "the graded nodes hug the anchor: {below} {above}");
+        assert!(
+            (0.3 - below) < 2e-2 && (above - 0.3) < 2e-2,
+            "the graded nodes hug the anchor: {below} {above}"
+        );
         assert!(
             split.windows(2).all(|w| w[1] - w[0] > NODE_EPSILON),
             "sorted, distinct and with no cell narrower than a node tolerance"
         );
         let split = Axis::new(split);
-        assert!(split.uniform_step.is_none(), "an inserted node makes the axis non-uniform");
+        assert!(
+            split.uniform_step.is_none(),
+            "an inserted node makes the axis non-uniform"
+        );
         let mut rng = Rng(7);
         for axis in [&uniform, &split] {
             for _ in 0..2000 {
@@ -2008,7 +2116,11 @@ mod tests {
         let a = Index::new(-1.0, -1e-16);
         let b = Index::new(-1.0, 1e-16);
         assert!((a.arg() - b.arg()).abs() > 3.0, "the raw arguments do straddle the cut");
-        assert!(phase_error(a, b) < 1e-6, "but the lifted ones agree: {}", phase_error(a, b));
+        assert!(
+            phase_error(a, b) < 1e-6,
+            "but the lifted ones agree: {}",
+            phase_error(a, b)
+        );
     }
 
     #[test]
@@ -2031,12 +2143,20 @@ mod tests {
     fn growth_inserts_only_the_midpoints_it_is_given() {
         let cos = vec![0.0, 0.5, 1.0];
         let wav = vec![500.0, 510.0, 520.0];
-        let failing = [Failing { error: 1.0, cos_mid: 0.25, wavelength_mid: f64::NAN }];
+        let failing = [Failing {
+            error: 1.0,
+            cos_mid: 0.25,
+            wavelength_mid: f64::NAN,
+        }];
         let (grown_cos, grown_wav) = grow(&cos, &wav, &failing);
         assert_eq!(grown_cos, vec![0.0, 0.25, 0.5, 1.0]);
         assert_eq!(grown_wav, wav, "no wavelength node was asked for");
         // A midpoint that is already a node is not inserted twice.
-        let failing = [Failing { error: 1.0, cos_mid: 0.5, wavelength_mid: 505.0 }];
+        let failing = [Failing {
+            error: 1.0,
+            cos_mid: 0.5,
+            wavelength_mid: 505.0,
+        }];
         let (grown_cos, grown_wav) = grow(&cos, &wav, &failing);
         assert_eq!(grown_cos, cos);
         assert_eq!(grown_wav, vec![500.0, 505.0, 510.0, 520.0]);
@@ -2055,13 +2175,21 @@ mod tests {
         /// `blend_coordinate` as it was: every call re-derives `sin θ` and
         /// re-checks the media.
         fn coordinate(cos_i: f64, n1: Index, n2: Index) -> f64 {
-            let cos_i = if cos_i.is_finite() { cos_i.abs().min(1.0) } else { return 0.0 };
+            let cos_i = if cos_i.is_finite() {
+                cos_i.abs().min(1.0)
+            } else {
+                return 0.0;
+            };
             if n1.im != 0.0 || n2.im != 0.0 || n1.re <= 0.0 || n2.re <= 0.0 {
                 return cos_i;
             }
             let sin_t = n1.re * (1.0 - cos_i * cos_i).max(0.0).sqrt() / n2.re;
             let cos_t_sq = 1.0 - sin_t * sin_t;
-            if cos_t_sq >= 0.0 { cos_t_sq.sqrt() } else { -(-cos_t_sq).sqrt() }
+            if cos_t_sq >= 0.0 {
+                cos_t_sq.sqrt()
+            } else {
+                -(-cos_t_sq).sqrt()
+            }
         }
 
         fn fraction(x: f64, lo: f64, hi: f64) -> Option<f64> {
@@ -2081,7 +2209,11 @@ mod tests {
             let cells = values.len() - 1;
             let lower = values.partition_point(|v| *v <= x).saturating_sub(1).min(cells - 1);
             let (lo, hi) = (values[lower], values[lower + 1]);
-            let fraction = if hi > lo { ((x - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
+            let fraction = if hi > lo {
+                ((x - lo) / (hi - lo)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             Some((lower, fraction))
         }
 
@@ -2178,8 +2310,11 @@ mod tests {
             // The gate as it was written: `hypot` per corner, not the squared
             // comparison the fast path now uses.
             let polar = coordinate(cos_i, n1, n2) < 0.0
-                && (0..REFLECTION_CHANNELS)
-                    .all(|channel| corners.iter().all(|corner| corner[channel].norm() >= LOG_POLAR_MIN_MODULUS));
+                && (0..REFLECTION_CHANNELS).all(|channel| {
+                    corners
+                        .iter()
+                        .all(|corner| corner[channel].norm() >= LOG_POLAR_MIN_MODULUS)
+                });
             let [rs, rp, ts, tp] = blend_complex(&corners, weights, polar);
             Some((rs, rp, ts, tp))
         }
@@ -2193,10 +2328,15 @@ mod tests {
         let tio2 = Arc::new(Constant::real("TiO2", 2.35));
         let sio2 = Arc::new(Constant::real("SiO2", 1.46));
         let registry = MaterialRegistry::new().with(tio2.clone()).with(sio2.clone());
-        CoatingLut::builder(LayerStack::bragg_mirror(550.0, tio2.as_ref(), sio2.as_ref(), 6), registry, &Constant::real("air", 1.0), &Constant::real("glass", 1.52))
-            .wavelength_range_nm(400.0, 700.0, 4.0)
-            .angle_intervals(64)
-            .build()
+        CoatingLut::builder(
+            LayerStack::bragg_mirror(550.0, tio2.as_ref(), sio2.as_ref(), 6),
+            registry,
+            &Constant::real("air", 1.0),
+            &Constant::real("glass", 1.52),
+        )
+        .wavelength_range_nm(400.0, 700.0, 4.0)
+        .angle_intervals(64)
+        .build()
     }
 
     #[test]
@@ -2235,11 +2375,17 @@ mod tests {
         for &(cos_i, wavelength, front) in &queries {
             let (n1, n2) = if front { (n_front, n_back) } else { (n_back, n_front) };
             let want = pre_pass::power(table, cos_i, wavelength, n1, n2, front).map(|p| [p.rs, p.rp, p.ts, p.tp]);
-            let got = lut.lookup(cos_i, wavelength, n1, n2, front).map(|p| [p.rs, p.rp, p.ts, p.tp]);
+            let got = lut
+                .lookup(cos_i, wavelength, n1, n2, front)
+                .map(|p| [p.rs, p.rp, p.ts, p.tp]);
             match (got, want) {
                 (Some(got), Some(want)) => {
                     for (got, want) in got.iter().zip(&want) {
-                        assert_eq!(got.to_bits(), want.to_bits(), "power at cos = {cos_i}, λ = {wavelength} nm, front = {front}: {got} vs {want}");
+                        assert_eq!(
+                            got.to_bits(),
+                            want.to_bits(),
+                            "power at cos = {cos_i}, λ = {wavelength} nm, front = {front}: {got} vs {want}"
+                        );
                     }
                 }
                 (None, None) => {}
@@ -2249,9 +2395,20 @@ mod tests {
             let got = lut.lookup_amplitudes(cos_i, wavelength, n1, n2, front);
             match (got, want) {
                 (Some(got), Some(want)) => {
-                    for (got, want) in [got.0, got.1, got.2, got.3].iter().zip([want.0, want.1, want.2, want.3].iter()) {
-                        assert_eq!(got.re.to_bits(), want.re.to_bits(), "amplitude at cos = {cos_i}, λ = {wavelength} nm, front = {front}");
-                        assert_eq!(got.im.to_bits(), want.im.to_bits(), "amplitude at cos = {cos_i}, λ = {wavelength} nm, front = {front}");
+                    for (got, want) in [got.0, got.1, got.2, got.3]
+                        .iter()
+                        .zip([want.0, want.1, want.2, want.3].iter())
+                    {
+                        assert_eq!(
+                            got.re.to_bits(),
+                            want.re.to_bits(),
+                            "amplitude at cos = {cos_i}, λ = {wavelength} nm, front = {front}"
+                        );
+                        assert_eq!(
+                            got.im.to_bits(),
+                            want.im.to_bits(),
+                            "amplitude at cos = {cos_i}, λ = {wavelength} nm, front = {front}"
+                        );
                     }
                 }
                 (None, None) => {}
@@ -2261,12 +2418,27 @@ mod tests {
         }
         // Out-of-grid and foreign-media queries refuse in both, so a query the
         // table cannot serve is still counted rather than answered.
-        for &(cos_i, wavelength, front) in &[(cos_lo - 1e-9, wav_lo, true), (cos_hi + 1e-9, wav_lo, true), (0.5, wav_lo - 1e-9, true), (0.5, 0.5 * (wav_lo + wav_hi), true)] {
+        for &(cos_i, wavelength, front) in &[
+            (cos_lo - 1e-9, wav_lo, true),
+            (cos_hi + 1e-9, wav_lo, true),
+            (0.5, wav_lo - 1e-9, true),
+            (0.5, 0.5 * (wav_lo + wav_hi), true),
+        ] {
             let (n1, n2) = if front { (n_front, n_back) } else { (n_back, n_front) };
-            let n1 = if cos_i > 0.4 && cos_i < 0.6 && wavelength != wav_lo { Index::new(n1.re + 1e-6, 0.0) } else { n1 };
-            assert_eq!(lut.lookup(cos_i, wavelength, n1, n2, front).is_some(), pre_pass::power(table, cos_i, wavelength, n1, n2, front).is_some(), "cos = {cos_i}, λ = {wavelength}: coverage");
+            let n1 = if cos_i > 0.4 && cos_i < 0.6 && wavelength != wav_lo {
+                Index::new(n1.re + 1e-6, 0.0)
+            } else {
+                n1
+            };
+            assert_eq!(
+                lut.lookup(cos_i, wavelength, n1, n2, front).is_some(),
+                pre_pass::power(table, cos_i, wavelength, n1, n2, front).is_some(),
+                "cos = {cos_i}, λ = {wavelength}: coverage"
+            );
         }
-        println!("bit-for-bit equivalence with the pre-pass lookup: {checked} queries, both sides, powers and amplitudes");
+        println!(
+            "bit-for-bit equivalence with the pre-pass lookup: {checked} queries, both sides, powers and amplitudes"
+        );
         Ok(())
     }
 
@@ -2280,8 +2452,15 @@ mod tests {
         let uniform = Axis::new((0..=64).map(|i| i as f64 / 64.0).collect());
         assert!(uniform.buckets.is_empty(), "a uniform axis needs no index");
         let critical = (1.0 - (1.0_f64 / 1.52).powi(2)).sqrt();
-        let graded = Axis::new(with_critical_nodes(&uniform.values, &[Some((critical, critical)), None], DEFAULT_CRITICAL_NODES));
-        assert!(graded.uniform_step.is_none() && !graded.buckets.is_empty(), "a graded axis carries an index");
+        let graded = Axis::new(with_critical_nodes(
+            &uniform.values,
+            &[Some((critical, critical)), None],
+            DEFAULT_CRITICAL_NODES,
+        ));
+        assert!(
+            graded.uniform_step.is_none() && !graded.buckets.is_empty(),
+            "a graded axis carries an index"
+        );
         let mut rng = Rng(0x5EED);
         for axis in [&graded] {
             let cells = axis.len() - 1;
@@ -2307,16 +2486,34 @@ mod tests {
                     assert_eq!(axis.cell(x), None, "a non-finite query is refused");
                     continue;
                 }
-                let got = if x < axis.first() || x > axis.last() { None } else { Some(axis.walk_to_cell(x, cells)) };
+                let got = if x < axis.first() || x > axis.last() {
+                    None
+                } else {
+                    Some(axis.walk_to_cell(x, cells))
+                };
                 let want = if x < axis.first() || x > axis.last() {
                     None
                 } else {
-                    Some(axis.values.partition_point(|v| *v <= x).saturating_sub(1).min(cells - 1))
+                    Some(
+                        axis.values
+                            .partition_point(|v| *v <= x)
+                            .saturating_sub(1)
+                            .min(cells - 1),
+                    )
                 };
-                assert_eq!(got, want, "x = {x} ({:e} from {critical}): bucket walk vs binary search", x - critical);
+                assert_eq!(
+                    got,
+                    want,
+                    "x = {x} ({:e} from {critical}): bucket walk vs binary search",
+                    x - critical
+                );
                 checked += 1;
             }
-            println!("bucket walk = binary search on {} probes over {} nodes", checked, axis.len());
+            println!(
+                "bucket walk = binary search on {} probes over {} nodes",
+                checked,
+                axis.len()
+            );
         }
     }
 
@@ -2392,8 +2589,12 @@ mod tests {
 
         let axis = bench(QUERIES, |i| {
             let (c, w, _) = queries[i];
-            let Some((i, _)) = black_box(table.cos.cell(c.abs().clamp(0.0, 1.0))) else { return 0 };
-            let Some((j, _)) = black_box(table.wav_nm.cell(w)) else { return 0 };
+            let Some((i, _)) = black_box(table.cos.cell(c.abs().clamp(0.0, 1.0))) else {
+                return 0;
+            };
+            let Some((j, _)) = black_box(table.wav_nm.cell(w)) else {
+                return 0;
+            };
             (i + j) as u64
         });
         let coordinate = bench(QUERIES, |i| {
@@ -2403,7 +2604,10 @@ mod tests {
         });
         let cos_axis = bench(QUERIES, |i| {
             let (c, _, _) = queries[i];
-            table.cos.cell(c.abs().clamp(0.0, 1.0)).map_or(0, |(i, f)| (i as u64) ^ f.to_bits())
+            table
+                .cos
+                .cell(c.abs().clamp(0.0, 1.0))
+                .map_or(0, |(i, f)| (i as u64) ^ f.to_bits())
         });
         let wav_axis = bench(QUERIES, |i| {
             let (_, w, _) = queries[i];
@@ -2412,37 +2616,49 @@ mod tests {
         let placed = bench(QUERIES, |i| {
             let (c, w, front) = queries[i];
             let (n1, n2) = media(front);
-            let Some(mut cell) = table.locate(c, w, front) else { return 0 };
+            let Some(mut cell) = table.locate(c, w, front) else {
+                return 0;
+            };
             table.place(&mut cell, c, n1, n2);
             black_box(cell.fx).to_bits().wrapping_add(cell.i as u64)
         });
         let cell = bench(QUERIES, |i| {
             let (c, w, front) = queries[i];
             let (n1, n2) = media(front);
-            table.cell(c, w, n1, n2, front).map_or(0, |cell| (cell.i + cell.j) as u64)
+            table
+                .cell(c, w, n1, n2, front)
+                .map_or(0, |cell| (cell.i + cell.j) as u64)
         });
         let powers = bench(QUERIES, |i| {
             let (c, w, front) = queries[i];
             let (n1, n2) = media(front);
-            let Some(cell) = table.cell(c, w, n1, n2, front) else { return 0 };
+            let Some(cell) = table.cell(c, w, n1, n2, front) else {
+                return 0;
+            };
             black_box(table.real_at(&cell))[0].to_bits()
         });
         let power = bench(QUERIES, |i| {
             let (c, w, front) = queries[i];
             let (n1, n2) = media(front);
-            let Some(cell) = table.cell(c, w, n1, n2, front) else { return 0 };
+            let Some(cell) = table.cell(c, w, n1, n2, front) else {
+                return 0;
+            };
             black_box(table.power_at(&cell)).rs.to_bits()
         });
         let amplitudes = bench(QUERIES, |i| {
             let (c, w, front) = queries[i];
             let (n1, n2) = media(front);
-            let Some(cell) = table.cell(c, w, n1, n2, front) else { return 0 };
+            let Some(cell) = table.cell(c, w, n1, n2, front) else {
+                return 0;
+            };
             black_box(table.complex_at(&cell))[0].norm().to_bits()
         });
         let lookup = bench(QUERIES, |i| {
             let (c, w, front) = queries[i];
             let (n1, n2) = media(front);
-            black_box(lut.lookup(c, w, n1, n2, front)).map_or(0.0, |p| p.rs).to_bits()
+            black_box(lut.lookup(c, w, n1, n2, front))
+                .map_or(0.0, |p| p.rs)
+                .to_bits()
         });
         let response = bench(QUERIES, |i| {
             let (c, w, front) = queries[i];
@@ -2452,7 +2668,9 @@ mod tests {
         let lookup_amplitudes = bench(QUERIES, |i| {
             let (c, w, front) = queries[i];
             let (n1, n2) = media(front);
-            black_box(lut.lookup_amplitudes(c, w, n1, n2, front)).map_or(0.0, |a| a.0.norm()).to_bits()
+            black_box(lut.lookup_amplitudes(c, w, n1, n2, front))
+                .map_or(0.0, |a| a.0.norm())
+                .to_bits()
         });
 
         println!(
@@ -2464,7 +2682,7 @@ lookup {lookup:.1}, response {response:.1}, lookup_amplitudes {lookup_amplitudes
         Ok(())
     }
 
-#[test]
+    #[test]
     fn critical_band_needs_a_real_lower_index_on_the_exit_side() {
         let glass = Index::new(1.52, 0.0);
         let air = Index::new(1.0, 0.0);

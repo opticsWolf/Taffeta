@@ -29,8 +29,7 @@ use taffeta_core::material::Vacuum;
 use taffeta_core::{Aperture, Conic, Surface, interaction};
 use taffeta_seq::aiming::{AimingMode, Launcher};
 use taffeta_seq::analysis::{
-    DiffractionPsf, GeometricPsf, Mtf, MtfKind, PupilFunction, PupilPattern, Wavefront,
-    diffraction_limited_mtf,
+    DiffractionPsf, GeometricPsf, Mtf, MtfKind, PupilFunction, PupilPattern, Wavefront, diffraction_limited_mtf,
 };
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::Field;
@@ -139,11 +138,17 @@ fn an_ideal_pupil_has_the_diffraction_limited_mtf_and_unit_strehl() {
         let sagittal = mtf.sagittal.values[index];
         worst = worst.max((tangential - want).abs()).max((sagittal - want).abs());
         if index % 32 == 0 || index + 1 == 256 {
-            println!("  f/f_c {:6.3}: tangential {tangential:.9}, sagittal {sagittal:.9}, limit {want:.9}", frequency / cutoff);
+            println!(
+                "  f/f_c {:6.3}: tangential {tangential:.9}, sagittal {sagittal:.9}, limit {want:.9}",
+                frequency / cutoff
+            );
         }
     }
     println!("  worst |MTF − 2/π(φ − cos φ sin φ)| = {worst:.3e} over 256 lags");
-    assert!(worst < 1e-3, "the discrete disc's MTF differs from the continuous one by {worst:e}");
+    assert!(
+        worst < 1e-3,
+        "the discrete disc's MTF differs from the continuous one by {worst:e}"
+    );
     assert!((mtf.tangential.values[0] - 1.0).abs() < 1e-15, "MTF(0) is one");
 
     // Exact for the ideal pupil: the phase is zero, so every sample adds in phase
@@ -184,7 +189,10 @@ fn a_traced_parabola_is_aberration_free() {
         wavefront.used(),
         wavefront.samples.len()
     );
-    assert!(wavefront.rms_waves.unwrap_or(f64::NAN) < 1e-6, "the wavefront must be flat");
+    assert!(
+        wavefront.rms_waves.unwrap_or(f64::NAN) < 1e-6,
+        "the wavefront must be flat"
+    );
 
     let pupil = PupilFunction::compute(&launcher, Field::on_axis(), 128).expect("the pupil traces");
     assert_eq!(pupil.transmitting, disc_count(128), "the mask is the nominal disc");
@@ -204,7 +212,10 @@ fn a_traced_parabola_is_aberration_free() {
         psf.strehl
     );
     // 8.9e-4 is the 128-sample disc's own staircase; the trace adds 1e-6 waves.
-    assert!(worst < 2e-3, "the traced parabola's MTF differs from the limit by {worst:e}");
+    assert!(
+        worst < 2e-3,
+        "the traced parabola's MTF differs from the limit by {worst:e}"
+    );
 }
 
 /// The number of cells of a `size × size` grid inside the unit disc, which is
@@ -266,7 +277,11 @@ fn a_known_defocus_has_the_maréchal_strehl_ratio() {
         assert!(sigma > 0.01, "the defocus must actually wrong the wavefront");
         assert_close(w20, predicted, 2e-2, "W₂₀ against δ·NA²/2λ");
         let relative = (psf.strehl - marechal).abs() / marechal;
-        assert!(relative < 0.03, "Strehl {:.6} against Maréchal {marechal:.6} ({relative:e})", psf.strehl);
+        assert!(
+            relative < 0.03,
+            "Strehl {:.6} against Maréchal {marechal:.6} ({relative:e})",
+            psf.strehl
+        );
         checked += 1;
     }
     assert_eq!(checked, 3);
@@ -286,9 +301,12 @@ fn the_psf_transform_and_the_pupil_autocorrelation_agree() {
     let size = psf.grid_size;
 
     // Row and column sums first, so the direct transform is one phase per line.
-    let rows: Vec<f64> = (0..size).map(|row| (0..size).map(|column| psf.at(column, row)).sum()).collect();
-    let columns: Vec<f64> =
-        (0..size).map(|column| (0..size).map(|row| psf.at(column, row)).sum()).collect();
+    let rows: Vec<f64> = (0..size)
+        .map(|row| (0..size).map(|column| psf.at(column, row)).sum())
+        .collect();
+    let columns: Vec<f64> = (0..size)
+        .map(|column| (0..size).map(|row| psf.at(column, row)).sum())
+        .collect();
     let total: f64 = rows.iter().sum();
     let transform = |lines: &[f64], lag: usize| -> f64 {
         let (mut real, mut imaginary) = (0.0_f64, 0.0_f64);
@@ -315,7 +333,10 @@ fn the_psf_transform_and_the_pupil_autocorrelation_agree() {
         }
     }
     println!("  worst difference over 16 lags: {worst:.3e}");
-    assert!(worst < 1e-9, "the transform of the PSF and the autocorrelation differ by {worst:e}");
+    assert!(
+        worst < 1e-9,
+        "the transform of the PSF and the autocorrelation differ by {worst:e}"
+    );
 }
 
 #[test]
@@ -334,8 +355,16 @@ fn the_diffraction_mtf_ends_at_the_cutoff() {
     let wavelength_mm = common::D_LINE * 1e-6;
     let mut rim = [0.0_f64; 2];
     for (axis, a, b) in [
-        (0usize, taffeta_seq::Pupil::new(-1.0, 0.0), taffeta_seq::Pupil::new(1.0, 0.0)),
-        (1usize, taffeta_seq::Pupil::new(0.0, -1.0), taffeta_seq::Pupil::new(0.0, 1.0)),
+        (
+            0usize,
+            taffeta_seq::Pupil::new(-1.0, 0.0),
+            taffeta_seq::Pupil::new(1.0, 0.0),
+        ),
+        (
+            1usize,
+            taffeta_seq::Pupil::new(0.0, -1.0),
+            taffeta_seq::Pupil::new(0.0, 1.0),
+        ),
     ] {
         let first = launcher.trace(Field::on_axis(), a).expect("the rim ray traces");
         let second = launcher.trace(Field::on_axis(), b).expect("the rim ray traces");
@@ -348,8 +377,18 @@ fn the_diffraction_mtf_ends_at_the_cutoff() {
         "  cutoff sagittal {:.6}, tangential {:.6} cycles/mm; rim cosines {:.9}, {:.9}",
         mtf.sagittal.cutoff_cpmm, mtf.tangential.cutoff_cpmm, rim[0], rim[1]
     );
-    assert_close(mtf.sagittal.cutoff_cpmm, rim[0] / wavelength_mm, 1e-12, "the sagittal cutoff");
-    assert_close(mtf.tangential.cutoff_cpmm, rim[1] / wavelength_mm, 1e-12, "the tangential cutoff");
+    assert_close(
+        mtf.sagittal.cutoff_cpmm,
+        rim[0] / wavelength_mm,
+        1e-12,
+        "the sagittal cutoff",
+    );
+    assert_close(
+        mtf.tangential.cutoff_cpmm,
+        rim[1] / wavelength_mm,
+        1e-12,
+        "the tangential cutoff",
+    );
 
     // And the physical reading: a 20 mm parabola at 50 mm is f/2.5, whose
     // `1/(λ·F#)` is 680.78 cycles/mm. The traced cone gives 674.04, 1 % less,
@@ -366,7 +405,10 @@ fn the_diffraction_mtf_ends_at_the_cutoff() {
         1e-12,
         "the last lag's frequency",
     );
-    assert!(mtf.tangential.values.last().copied().unwrap_or(1.0) < 1e-3, "the MTF vanishes there");
+    assert!(
+        mtf.tangential.values.last().copied().unwrap_or(1.0) < 1e-3,
+        "the MTF vanishes there"
+    );
     assert_eq!(mtf.tangential.values.len(), 64, "one lag per pupil sample");
 
     // An interpolated read at half the band, which is what a caller asking for
@@ -401,7 +443,10 @@ fn the_geometric_psf_is_the_spot_density() {
     let total: f64 = psf.samples.iter().sum();
     println!(
         "  geometric PSF: {} rays, {} cells of {:.6} mm, peak {:.4}, sum {total:.12}",
-        psf.rays, psf.cells, psf.spacing_mm, psf.peak()
+        psf.rays,
+        psf.cells,
+        psf.spacing_mm,
+        psf.peak()
     );
     assert_close(total, 1.0, 1e-12, "the density normalisation");
     assert_eq!(psf.samples.len(), 64 * 64);

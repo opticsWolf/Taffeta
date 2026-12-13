@@ -9,14 +9,10 @@
 
 use std::path::{Path, PathBuf};
 
-use taffeta_io::document::{
-    AssemblyDocument, ComponentDocument, ComponentRef, FrameSpec, resolve_placements,
-};
+use taffeta_io::document::{AssemblyDocument, ComponentDocument, ComponentRef, FrameSpec, resolve_placements};
 
 fn data_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("data")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("data")
 }
 
 /// Loads a component from a path relative to `tests/data`.
@@ -57,10 +53,7 @@ fn show(frame: &FrameSpec) -> String {
 #[test]
 fn every_example_assembly_resolves_and_reports_its_frames() {
     let paths = assemblies();
-    assert!(
-        paths.len() >= 2,
-        "expected the cemented and air-spaced examples"
-    );
+    assert!(paths.len() >= 2, "expected the cemented and air-spaced examples");
     for path in paths {
         let name = Path::new(&path)
             .file_name()
@@ -75,21 +68,14 @@ fn every_example_assembly_resolves_and_reports_its_frames() {
             .filter(|diagnostic| diagnostic.is_error())
             .map(|diagnostic| diagnostic.code)
             .collect();
-        assert!(
-            errors.is_empty(),
-            "{name} does not resolve: {:?}",
-            resolved.diagnostics
-        );
+        assert!(errors.is_empty(), "{name} does not resolve: {:?}", resolved.diagnostics);
         let placements = resolved.placements.expect("a resolved assembly has frames");
         println!("{name}: {} instances", placements.len());
         for (instance, frame) in &placements {
             println!("  {instance}: {}", show(frame));
         }
         for warning in &resolved.diagnostics {
-            println!(
-                "  {} at {}: {}",
-                warning.code, warning.path, warning.message
-            );
+            println!("  {} at {}: {}", warning.code, warning.path, warning.message);
         }
     }
 }

@@ -28,9 +28,9 @@
 use taffeta_core::material::{MaterialLibrary, lines};
 use taffeta_core::nalgebra::Matrix2;
 use taffeta_core::types::Vec3;
+use taffeta_seq::SequentialSystem;
 use taffeta_seq::abcd::{free_space, refracting_surface};
 use taffeta_seq::builder::{Row, SystemBuilder};
-use taffeta_seq::SequentialSystem;
 
 use crate::error::{Error, Result};
 
@@ -191,10 +191,7 @@ impl Singlet {
         let scale = solve_scale(&trial, spec.focal_length_mm)?;
         let front = scale * spec.front_curvature(n);
         let back = scale * spec.back_curvature(n);
-        let back_focal_distance_mm = back_focal_distance(&[
-            (front, spec.center_thickness_mm, n),
-            (back, 0.0, 1.0),
-        ]);
+        let back_focal_distance_mm = back_focal_distance(&[(front, spec.center_thickness_mm, n), (back, 0.0, 1.0)]);
         let singlet = Self {
             spec: spec.clone(),
             front_radius_mm: radius_of(front),
@@ -276,11 +273,7 @@ impl AchromatSpec {
     ///
     /// # Errors
     /// [`Error::InvalidParameter`] when the focal length is zero or not finite.
-    pub fn new(
-        focal_length_mm: f64,
-        crown: impl Into<String>,
-        flint: impl Into<String>,
-    ) -> Result<Self> {
+    pub fn new(focal_length_mm: f64, crown: impl Into<String>, flint: impl Into<String>) -> Result<Self> {
         if !(focal_length_mm.is_finite() && focal_length_mm != 0.0) {
             return Err(Error::InvalidParameter(format!(
                 "an achromat needs a non-zero finite focal length, got {focal_length_mm}"
@@ -359,10 +352,7 @@ impl Achromat {
                 spec.focal_length_mm
             )));
         }
-        for (name, thickness) in [
-            ("crown", spec.crown_thickness_mm),
-            ("flint", spec.flint_thickness_mm),
-        ] {
+        for (name, thickness) in [("crown", spec.crown_thickness_mm), ("flint", spec.flint_thickness_mm)] {
             if !(thickness.is_finite() && thickness > 0.0) {
                 return Err(Error::InvalidParameter(format!(
                     "the {name} of an achromat needs a positive centre thickness, got {thickness}"
@@ -524,16 +514,8 @@ pub fn fold_mirror(fold_deg: f64, semi_diameter_mm: Option<f64>) -> Result<Row> 
 }
 
 /// A row for one surface of an element.
-fn row_of(
-    radius_mm: f64,
-    thickness_mm: f64,
-    glass: &str,
-    semi_diameter_mm: Option<f64>,
-) -> Row {
-    let mut row = Row::new(
-        if radius_mm.is_infinite() { 0.0 } else { radius_mm },
-        thickness_mm,
-    );
+fn row_of(radius_mm: f64, thickness_mm: f64, glass: &str, semi_diameter_mm: Option<f64>) -> Row {
+    let mut row = Row::new(if radius_mm.is_infinite() { 0.0 } else { radius_mm }, thickness_mm);
     if !glass.eq_ignore_ascii_case("air") {
         row = row.glass(glass);
     }
@@ -605,10 +587,7 @@ fn system_matrix(elements: &[Trial], n_object: f64) -> Matrix2<f64> {
 /// singlet — and Newton on the real system finishes the job, so the answer is
 /// the thickened stack's focal length and not a thin-lens approximation. The
 /// bending is untouched, because every curvature moves by the same factor.
-fn solve_scale(
-    trial: &impl Fn(f64) -> Vec<Trial>,
-    focal_length_mm: f64,
-) -> Result<f64> {
+fn solve_scale(trial: &impl Fn(f64) -> Vec<Trial>, focal_length_mm: f64) -> Result<f64> {
     let target = -1.0 / focal_length_mm;
     let evaluate = |scale: f64| c_element(&trial(scale), 1.0) - target;
 
@@ -667,9 +646,7 @@ fn solve_scale(
     }
 
     let achieved = -1.0 / (evaluate(scale) + target);
-    if !achieved.is_finite()
-        || ((achieved - focal_length_mm) / focal_length_mm).abs() > FOCAL_LENGTH_TOLERANCE
-    {
+    if !achieved.is_finite() || ((achieved - focal_length_mm) / focal_length_mm).abs() > FOCAL_LENGTH_TOLERANCE {
         return Err(Error::InvalidParameter(format!(
             "the thickened stack reaches a focal length of {achieved} mm, not {focal_length_mm} mm; \
              the thickness is too large for this bending and glass"
@@ -682,12 +659,20 @@ fn solve_scale(
 fn back_focal_distance(elements: &[Trial]) -> f64 {
     let matrix = system_matrix(elements, 1.0);
     let c = matrix[(1, 0)];
-    if c.abs() < 1e-15 { f64::INFINITY } else { -matrix[(0, 0)] / c }
+    if c.abs() < 1e-15 {
+        f64::INFINITY
+    } else {
+        -matrix[(0, 0)] / c
+    }
 }
 
 /// The radius of a curvature, infinite for a flat face.
 fn radius_of(curvature: f64) -> f64 {
-    if curvature == 0.0 { f64::INFINITY } else { 1.0 / curvature }
+    if curvature == 0.0 {
+        f64::INFINITY
+    } else {
+        1.0 / curvature
+    }
 }
 
 /// How far a spherical face of `radius_mm` stands off its vertex at

@@ -6,14 +6,10 @@ mod support;
 
 use std::sync::Arc;
 
-use support::{
-    geometric_total, out_couple_positions, table, DETECTOR_Z, LAMBDA_NM, N_PLATE, THICKNESS,
-};
+use support::{DETECTOR_Z, LAMBDA_NM, N_PLATE, THICKNESS, geometric_total, out_couple_positions, table};
 
 use taffeta_core::{Ray, Vec3};
-use taffeta_waveguide::{
-    Eyebox, GradedEfficiency, LinearRamp, PupilGrid, SourceGrid, Table1D, TraceConfig, Tracer,
-};
+use taffeta_waveguide::{Eyebox, GradedEfficiency, LinearRamp, PupilGrid, SourceGrid, Table1D, TraceConfig, Tracer};
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -41,7 +37,11 @@ fn out_coupled_energies_follow_the_geometric_series() -> TestResult {
     hits.sort_by(|a, b| a.point.x.total_cmp(&b.point.x));
     for (k, (hit, x)) in hits.iter().zip(&positions).enumerate() {
         let expected = eta * (1.0 - eta).powi(k as i32);
-        assert!((hit.energy - expected).abs() < 1e-12, "hit {k}: {} vs {expected}", hit.energy);
+        assert!(
+            (hit.energy - expected).abs() < 1e-12,
+            "hit {k}: {} vs {expected}",
+            hit.energy
+        );
         assert!((hit.point.x - x).abs() < 1e-9, "hit {k} at {} vs {x}", hit.point.x);
         assert!((hit.point.z - DETECTOR_Z).abs() < 1e-12);
     }
@@ -97,10 +97,7 @@ fn a_linear_ramp_beats_a_constant_out_coupler() -> TestResult {
     let n = n_hits();
     let constant_ratio = (1.0 - eta).powi((n - 1) as i32);
     let positions = out_couple_positions();
-    let ramp = Arc::new(LinearRamp::new(
-        (positions[0], 0.2),
-        (positions[n - 1], 0.8),
-    )?);
+    let ramp = Arc::new(LinearRamp::new((positions[0], 0.2), (positions[n - 1], 0.8))?);
     let graded = Arc::new(GradedEfficiency::replacing(ramp, -1));
     let (plate, detector) = support::expansion_plate(graded)?;
     let source = support::expansion_source()?;

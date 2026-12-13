@@ -23,24 +23,24 @@ mod common;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+use taffeta_core::Frame;
 use taffeta_core::coating::{Coating, FresnelCoating};
 use taffeta_core::fresnel::{self, Index};
 use taffeta_core::interaction::{Branch, Context, Interaction, InteractionKind, Refractive};
 use taffeta_core::nalgebra::Matrix3;
 use taffeta_core::polarization::{
-    AmplitudeSource, BeamFrame, BranchAmplitudes, ComplexField, JonesMatrix, JonesVector,
-    branch_amplitudes, p_out, p_out_of_unit, sp_basis, sp_basis_of_unit,
+    AmplitudeSource, BeamFrame, BranchAmplitudes, ComplexField, JonesMatrix, JonesVector, branch_amplitudes, p_out,
+    p_out_of_unit, sp_basis, sp_basis_of_unit,
 };
 use taffeta_core::snell::Side;
 use taffeta_core::types::{Hit, Ray, Vec3};
-use taffeta_core::Frame;
 
+use taffeta_seq::PolarizedStep;
 use taffeta_seq::aiming::Launcher;
 use taffeta_seq::analysis::PupilPattern;
 use taffeta_seq::field::Field;
 use taffeta_seq::presets;
 use taffeta_seq::system::ResolvedSystem;
-use taffeta_seq::PolarizedStep;
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -90,8 +90,14 @@ fn operator_in_pair(change: &[[f64; 2]; 2], s: Index, p: Index) -> [[Index; 2]; 
 /// `a·b` for two 2×2 complex matrices.
 fn multiply(a: &[[Index; 2]; 2], b: &[[Index; 2]; 2]) -> [[Index; 2]; 2] {
     [
-        [a[0][0] * b[0][0] + a[0][1] * b[1][0], a[0][0] * b[0][1] + a[0][1] * b[1][1]],
-        [a[1][0] * b[0][0] + a[1][1] * b[1][0], a[1][0] * b[0][1] + a[1][1] * b[1][1]],
+        [
+            a[0][0] * b[0][0] + a[0][1] * b[1][0],
+            a[0][0] * b[0][1] + a[0][1] * b[1][1],
+        ],
+        [
+            a[1][0] * b[0][0] + a[1][1] * b[1][0],
+            a[1][0] * b[0][1] + a[1][1] * b[1][1],
+        ],
     ]
 }
 
@@ -188,7 +194,9 @@ fn harvest(system: &ResolvedSystem, ray: &Ray) -> core::result::Result<Vec<Sampl
     let mut beam: Option<BeamFrame> = None;
     for s in system.surfaces() {
         let n_next = s.medium_after.nk(LAMBDA_NM);
-        let Some(hit) = s.surface.intersect(&current, 0.0)? else { continue };
+        let Some(hit) = s.surface.intersect(&current, 0.0)? else {
+            continue;
+        };
         if hit.global.t < 0.0 {
             continue;
         }
@@ -204,7 +212,9 @@ fn harvest(system: &ResolvedSystem, ray: &Ray) -> core::result::Result<Vec<Sampl
         };
         let mut branches = Vec::new();
         s.surface.interaction.interact(&ctx, &mut branches);
-        let Some(primary) = branches.first().copied() else { continue };
+        let Some(primary) = branches.first().copied() else {
+            continue;
+        };
         let frame = *s.frame();
         let kind = s.kind();
         let pair_in = sp_basis(&current.direction, &hit.global.normal);
@@ -427,7 +437,9 @@ fn the_cost_of_each_stage_of_a_polarized_surface() -> TestResult {
     let mut sink = 0.0;
     for _ in 0..PASSES {
         for sample in &samples {
-            let k = sample.frame.to_global_direction(black_box(sample.branches[0].direction));
+            let k = sample
+                .frame
+                .to_global_direction(black_box(sample.branches[0].direction));
             sink += k.x;
         }
     }
@@ -460,7 +472,9 @@ fn the_cost_of_each_stage_of_a_polarized_surface() -> TestResult {
     let mut sink = 0.0;
     for _ in 0..PASSES {
         for sample in &samples {
-            let m = sample.amplitudes.prt_with(black_box(&sample.pair_in), black_box(&sample.p_leave));
+            let m = sample
+                .amplitudes
+                .prt_with(black_box(&sample.pair_in), black_box(&sample.p_leave));
             sink += black_box(m)[(0, 0)].re + m[(2, 2)].im;
         }
     }
@@ -516,8 +530,8 @@ fn the_cost_of_each_stage_of_a_polarized_surface() -> TestResult {
         for sample in &samples {
             let x = project(&sample.pair_in.0, &field);
             let y = project(&sample.pair_in.1, &field);
-            let out = scaled(&sample.pair_in.0, sample.amplitudes.s * x)
-                + scaled(&sample.p_leave, sample.amplitudes.p * y);
+            let out =
+                scaled(&sample.pair_in.0, sample.amplitudes.s * x) + scaled(&sample.p_leave, sample.amplitudes.p * y);
             sink += black_box(out)[0].re;
         }
     }
@@ -547,14 +561,16 @@ fn the_cost_of_each_stage_of_a_polarized_surface() -> TestResult {
     }
     report("BeamFrame::carry_through", ops, start.elapsed(), sink);
 
-
     // 12b. The transport with the change of basis it applies, and the 2×2
     //      accumulation the trace keeps instead of a 3×3 product: the hit's own
     //      operator first, so that only the product against the accumulator is a
     //      serial step.
     let start = Instant::now();
     let mut sink = 0.0;
-    let mut readout = [[Index::new(1.0, 0.0), Index::new(0.0, 0.0)], [Index::new(0.0, 0.0), Index::new(1.0, 0.0)]];
+    let mut readout = [
+        [Index::new(1.0, 0.0), Index::new(0.0, 0.0)],
+        [Index::new(0.0, 0.0), Index::new(1.0, 0.0)],
+    ];
     for _ in 0..PASSES {
         for sample in &samples {
             let mut f = sample.beam;

@@ -32,8 +32,7 @@ mod common;
 use taffeta_core::material::MaterialLibrary;
 use taffeta_seq::aiming::Launcher;
 use taffeta_seq::analysis::{
-    C_LINE_NM, F_LINE_NM, PupilPattern, SeidelOptions, SeidelSums, Wavefront, ZernikeFit,
-    ZernikeOrdering,
+    C_LINE_NM, F_LINE_NM, PupilPattern, SeidelOptions, SeidelSums, Wavefront, ZernikeFit, ZernikeOrdering,
 };
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::Field;
@@ -101,7 +100,9 @@ fn tutorial(catalogue: &MaterialLibrary, stop_semi_mm: Option<f64>) -> Sequentia
 }
 
 fn resolved(catalogue: &MaterialLibrary) -> ResolvedSystem {
-    tutorial(catalogue, None).resolve().expect("the tutorial's prescription resolves")
+    tutorial(catalogue, None)
+        .resolve()
+        .expect("the tutorial's prescription resolves")
 }
 
 /// Asserts `|actual − expected| ≤ tolerance · max(1, |expected|)`.
@@ -237,8 +238,8 @@ fn the_paraxial_rays_match_optiland() {
 
     // The two rays the sums are built from: the axial bundle at EPD/2 and the
     // paraxial chief ray through the entrance pupil's centre at 20°.
-    let sums = SeidelSums::compute_with_pupil(&system, FULL_FIELD_DEG, PRIMARY_NM, PUPIL_RADIUS_MM)
-        .expect("the sums compute");
+    let sums =
+        SeidelSums::compute_with_pupil(&system, FULL_FIELD_DEG, PRIMARY_NM, PUPIL_RADIUS_MM).expect("the sums compute");
     assert_close(sums.pupil_radius_mm, PUPIL_RADIUS_MM, 0.0, "the pupil radius");
     // Optiland's invariant for this system, which fixes the field the chief ray
     // was scaled to.
@@ -282,17 +283,19 @@ fn the_paraxial_rays_match_optiland() {
 fn the_seidel_sums_are_the_negative_of_optiland() {
     let catalogue = common::dispersive_catalogue();
     let system = resolved(&catalogue);
-    let sums = SeidelSums::compute_with_pupil(&system, FULL_FIELD_DEG, PRIMARY_NM, PUPIL_RADIUS_MM)
-        .expect("the sums compute");
+    let sums =
+        SeidelSums::compute_with_pupil(&system, FULL_FIELD_DEG, PRIMARY_NM, PUPIL_RADIUS_MM).expect("the sums compute");
     // Six lens surfaces plus the image plane; a plane of zero power at the end
     // adds nothing, which is why Optiland's surface range stops before it.
     let rows = &sums.surfaces;
     assert_eq!(rows.len(), 7, "six lens surfaces and the image plane");
     let names = ["S I", "S II", "S III", "S IV", "S V", "C I", "C II"];
-    let column = |f: fn(&taffeta_seq::analysis::SurfaceSeidel) -> f64| -> [f64; 6] {
-        core::array::from_fn(|i| f(&rows[i]))
-    };
-    assert!(rows[6].si.abs() < 1e-15 && rows[6].sv.abs() < 1e-15, "the image plane adds nothing");
+    let column =
+        |f: fn(&taffeta_seq::analysis::SurfaceSeidel) -> f64| -> [f64; 6] { core::array::from_fn(|i| f(&rows[i])) };
+    assert!(
+        rows[6].si.abs() < 1e-15 && rows[6].sv.abs() < 1e-15,
+        "the image plane adds nothing"
+    );
     let mine: [[f64; 6]; 7] = [
         column(|s| s.si),
         column(|s| s.sii),
@@ -317,7 +320,11 @@ fn the_seidel_sums_are_the_negative_of_optiland() {
         for surface in 0..6 {
             // The five monochromatic sums are Optiland's, negated; the two
             // chromatic ones are already Welford's (see the module docs).
-            let expected = if row < 5 { -theirs[row][surface] } else { theirs[row][surface] };
+            let expected = if row < 5 {
+                -theirs[row][surface]
+            } else {
+                theirs[row][surface]
+            };
             let actual = mine[row][surface];
             println!(
                 "  {name:6} surface {surface}: {actual:.12e} (Optiland {:.12e})",
@@ -351,7 +358,10 @@ fn the_chromatic_sums_are_reported_in_welfords_convention() {
         &system,
         FULL_FIELD_DEG,
         PRIMARY_NM,
-        SeidelOptions { pupil_radius_mm: Some(PUPIL_RADIUS_MM), chromatic_nm: Some((486.1, 656.3)) },
+        SeidelOptions {
+            pupil_radius_mm: Some(PUPIL_RADIUS_MM),
+            chromatic_nm: Some((486.1, 656.3)),
+        },
     )
     .expect("the sums compute");
     assert_eq!(sums.chromatic_nm, (486.1, 656.3));
@@ -451,8 +461,7 @@ fn cooke_wavefront(system: &ResolvedSystem, field: Field) -> Wavefront {
     let launcher = Launcher::new(system, PRIMARY_NM)
         .expect("the launcher builds")
         .with_pupil_radius(PUPIL_RADIUS_MM);
-    Wavefront::compute_with(&launcher, field, PupilPattern::hexapolar(15))
-        .expect("the wavefront computes")
+    Wavefront::compute_with(&launcher, field, PupilPattern::hexapolar(15)).expect("the wavefront computes")
 }
 
 #[test]
@@ -480,12 +489,16 @@ fn the_zernike_fit_matches_optiland() {
     let tolerance = 2e-2;
     for (label, field, expected, floor) in [
         ("on axis", Field::on_axis(), &OPTILAND_FRINGE_ON_AXIS, 1e-7),
-        ("full field", Field::angle_y(FULL_FIELD_DEG), &OPTILAND_FRINGE_FULL_FIELD, 5e-2),
+        (
+            "full field",
+            Field::angle_y(FULL_FIELD_DEG),
+            &OPTILAND_FRINGE_FULL_FIELD,
+            5e-2,
+        ),
     ] {
         let wavefront = cooke_wavefront(&system, field);
         assert_eq!(wavefront.used(), 721, "hexapolar 15 rings is 721 samples");
-        let fit = ZernikeFit::compute(&wavefront, ZernikeOrdering::Fringe, 37)
-            .expect("the fit runs");
+        let fit = ZernikeFit::compute(&wavefront, ZernikeOrdering::Fringe, 37).expect("the fit runs");
         println!("  {label}: {}", fit.summary());
         let mut worst: f64 = 0.0;
         let mut checked = 0;
@@ -497,12 +510,7 @@ fn the_zernike_fit_matches_optiland() {
             }
             worst = worst.max((actual - want).abs() / want.abs());
             checked += 1;
-            assert_close(
-                actual,
-                *want,
-                tolerance,
-                &format!("{label} Fringe Z{}", index + 1),
-            );
+            assert_close(actual, *want, tolerance, &format!("{label} Fringe Z{}", index + 1));
         }
         println!("  {checked} coefficients pinned, worst relative {worst:.3e}");
         assert!(checked >= 6, "at least six coefficients are comparable");
@@ -511,7 +519,9 @@ fn the_zernike_fit_matches_optiland() {
         assert_close(fit.total_rms_waves(), expected_rms, 1e-9, "the RMS identity");
         println!(
             "    fit {:+.9e} + residual {:.3e} = {:.9e} waves (OPD {expected_rms:.9e})",
-            fit.rms_waves, fit.residual_rms_waves, fit.total_rms_waves()
+            fit.rms_waves,
+            fit.residual_rms_waves,
+            fit.total_rms_waves()
         );
         assert!(fit.residual_rms_waves < 1e-2, "{}", fit.residual_rms_waves);
     }
@@ -552,8 +562,7 @@ fn the_noll_fit_is_the_same_surface_as_optiland() {
         .expect("the unbounded prescription resolves");
     let wavefront = cooke_wavefront(&system, Field::angle_y(FULL_FIELD_DEG));
     let fit = ZernikeFit::compute(&wavefront, ZernikeOrdering::Noll, 37).expect("the fit runs");
-    let fringe = ZernikeFit::compute(&wavefront, ZernikeOrdering::Fringe, 37)
-        .expect("the fringe fit runs");
+    let fringe = ZernikeFit::compute(&wavefront, ZernikeOrdering::Fringe, 37).expect("the fringe fit runs");
     let mut checked = 0;
     for (index, want) in OPTILAND_NOLL_FULL_FIELD.iter().enumerate() {
         let term = index + 1;
@@ -591,8 +600,7 @@ fn a_real_optical_path_difference_has_w040_spherical_aberration() {
     // Put the image plane on the paraxial focus, or the defocus term swamps the
     // `ρ⁴` one and the three-parameter fit separates them by luck.
     let unfocused = singlet.resolve().expect("the singlet resolves");
-    let paraxial =
-        ParaxialSystem::new(&unfocused, common::D_LINE).expect("the paraxial model builds");
+    let paraxial = ParaxialSystem::new(&unfocused, common::D_LINE).expect("the paraxial model builds");
     let focus_mm = paraxial.bfl().expect("the singlet has a focus");
     println!("  paraxial focus {focus_mm:.6} mm past the back face");
     let system = singlet
@@ -601,16 +609,15 @@ fn a_real_optical_path_difference_has_w040_spherical_aberration() {
         .resolve()
         .expect("the singlet resolves");
 
-    let sums = SeidelSums::compute_with_pupil(&system, 0.0, common::D_LINE, 2.0)
-        .expect("the sums compute");
+    let sums = SeidelSums::compute_with_pupil(&system, 0.0, common::D_LINE, 2.0).expect("the sums compute");
     let w040 = sums.wavefront_coefficients()[0];
     println!("  S I {:.9e} mm, W₀₄₀ = S I/8 = {w040:.9e} mm", sums.total.si);
 
     let launcher = Launcher::new(&system, common::D_LINE)
         .expect("the launcher builds")
         .with_pupil_radius(2.0);
-    let wavefront = Wavefront::compute_with(&launcher, Field::on_axis(), PupilPattern::cross(20))
-        .expect("the wavefront computes");
+    let wavefront =
+        Wavefront::compute_with(&launcher, Field::on_axis(), PupilPattern::cross(20)).expect("the wavefront computes");
     // The samples on the y axis only: `opd(ρ) = a·ρ⁴ + b·ρ² + c`.
     let mut rows: Vec<[f64; 3]> = Vec::new();
     let mut values: Vec<f64> = Vec::new();
@@ -689,8 +696,8 @@ fn fit_quadratic(rows: &[[f64; 3]], values: &[f64]) -> f64 {
 fn the_default_chromatic_pair_is_the_f_and_c_lines() {
     let catalogue = common::dispersive_catalogue();
     let system = resolved(&catalogue);
-    let sums = SeidelSums::compute_with_pupil(&system, FULL_FIELD_DEG, PRIMARY_NM, PUPIL_RADIUS_MM)
-        .expect("the sums compute");
+    let sums =
+        SeidelSums::compute_with_pupil(&system, FULL_FIELD_DEG, PRIMARY_NM, PUPIL_RADIUS_MM).expect("the sums compute");
     assert_eq!(sums.chromatic_nm, (F_LINE_NM, C_LINE_NM));
 }
 
@@ -713,8 +720,8 @@ fn cost_of_a_cooke_seidel_and_zernike_analysis() {
     // Warm up: the first call pays for the allocator and the branch predictors.
     for _ in 0..3 {
         let _ = SeidelSums::compute_with_pupil(&system, FULL_FIELD_DEG, PRIMARY_NM, PUPIL_RADIUS_MM);
-        let wavefront = Wavefront::compute_with(&launcher, field, PupilPattern::hexapolar(6))
-            .expect("the wavefront computes");
+        let wavefront =
+            Wavefront::compute_with(&launcher, field, PupilPattern::hexapolar(6)).expect("the wavefront computes");
         let _ = ZernikeFit::compute(&wavefront, ZernikeOrdering::Fringe, 37);
     }
 
@@ -735,11 +742,9 @@ fn cost_of_a_cooke_seidel_and_zernike_analysis() {
         let start = std::time::Instant::now();
         for _ in 0..runs {
             let middle = std::time::Instant::now();
-            let wavefront =
-                Wavefront::compute_with(&launcher, field, pattern).expect("the wavefront computes");
+            let wavefront = Wavefront::compute_with(&launcher, field, pattern).expect("the wavefront computes");
             let after_wavefront = std::time::Instant::now();
-            let zernike = ZernikeFit::compute(&wavefront, ZernikeOrdering::Fringe, 37)
-                .expect("the fit runs");
+            let zernike = ZernikeFit::compute(&wavefront, ZernikeOrdering::Fringe, 37).expect("the fit runs");
             assert!(zernike.residual_rms_waves.is_finite());
             let end = std::time::Instant::now();
             opd += (after_wavefront - middle).as_secs_f64();
@@ -776,7 +781,11 @@ fn the_cooke_opd_rms_matches_optiland() {
     let system = tutorial(&catalogue, None).resolve().expect("the prescription resolves");
     for (label, field, want) in [
         ("on axis", Field::on_axis(), OPTILAND_RMS_ON_AXIS_WAVES),
-        ("full field", Field::angle_y(FULL_FIELD_DEG), OPTILAND_RMS_FULL_FIELD_WAVES),
+        (
+            "full field",
+            Field::angle_y(FULL_FIELD_DEG),
+            OPTILAND_RMS_FULL_FIELD_WAVES,
+        ),
     ] {
         let wavefront = cooke_wavefront(&system, field);
         let rms = wavefront.rms_waves.expect("an RMS");
@@ -811,15 +820,11 @@ fn folded_flat_mirror(stop_gap_mm: f64, distance_mm: f64) -> SequentialSystem {
         std::sync::Arc::new(taffeta_core::interaction::Reflective::default()),
     );
     system.push(
-        taffeta_seq::system::SeqSurface::new(
-            mirror,
-            std::sync::Arc::new(taffeta_core::material::Vacuum),
-            distance_mm,
-        )
-        .with_break(taffeta_core::CoordinateBreak::new(
-            taffeta_core::types::Vec3::zeros(),
-            taffeta_core::types::Vec3::new(45.0, 0.0, 0.0),
-        )),
+        taffeta_seq::system::SeqSurface::new(mirror, std::sync::Arc::new(taffeta_core::material::Vacuum), distance_mm)
+            .with_break(taffeta_core::CoordinateBreak::new(
+                taffeta_core::types::Vec3::zeros(),
+                taffeta_core::types::Vec3::new(45.0, 0.0, 0.0),
+            )),
     );
     system.push(taffeta_seq::system::SeqSurface::new(
         taffeta_core::Surface::new(

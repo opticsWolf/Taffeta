@@ -81,6 +81,9 @@ pub type Result<T> = core::result::Result<T, SeqError>;
 impl SeqError {
     /// Builds [`SeqError::InvalidSurface`].
     pub(crate) fn surface(index: usize, reason: impl Into<String>) -> Self {
-        Self::InvalidSurface { index, reason: reason.into() }
+        Self::InvalidSurface {
+            index,
+            reason: reason.into(),
+        }
     }
 }

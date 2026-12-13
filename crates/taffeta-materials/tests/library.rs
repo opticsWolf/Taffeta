@@ -110,7 +110,10 @@ fn the_reference_glasses_match_their_catalogues() {
     for (name, n_d, v_d) in REFERENCE_GLASSES {
         let glass = require(&library, name);
         let measured = glass.n(D);
-        assert!((measured - n_d).abs() < 1e-5, "{name}: n_d = {measured}, catalogued {n_d}");
+        assert!(
+            (measured - n_d).abs() < 1e-5,
+            "{name}: n_d = {measured}, catalogued {n_d}"
+        );
         let abbe = abbe_number(glass.as_ref());
         assert!((abbe - v_d).abs() < 0.1, "{name}: V_d = {abbe}, catalogued {v_d}");
         // The lines both numbers are quoted for sit inside the fitted range.

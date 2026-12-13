@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use taffeta_core::material::{Constant, Material, Vacuum};
 use taffeta_core::types::{Ray, Vec3};
-use taffeta_core::{Aperture, Conic, CoordinateBreak, interaction, Surface};
+use taffeta_core::{Aperture, Conic, CoordinateBreak, Surface, interaction};
 use taffeta_seq::system::{SeqSurface, SequentialSystem};
 use taffeta_seq::trace;
 
@@ -51,8 +51,7 @@ fn prism(glass_index: f64) -> SequentialSystem {
 #[test]
 fn a_prism_reflects_at_its_hypotenuse_and_counts_one_tir() {
     let resolved = prism(1.5).resolve().expect("the prism resolves");
-    let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), common::D_LINE, 1.0)
-        .expect("the launch ray");
+    let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), common::D_LINE, 1.0).expect("the launch ray");
     let result = trace::trace(&resolved, &ray).expect("the trace runs");
 
     assert!(result.blocked.is_none(), "{:?}", result.blocked);
@@ -101,8 +100,10 @@ fn a_vignetted_ray_keeps_its_partial_path_and_a_reason() {
     // The same prism with a 2 mm entrance aperture: the axial ray passes, an
     // off-axis ray is recorded as blocked at surface 0 with the path so far.
     let mut system = prism(1.5);
-    system.surfaces[0].surface =
-        system.surfaces[0].surface.clone().with_aperture(Aperture::circular(2.0));
+    system.surfaces[0].surface = system.surfaces[0]
+        .surface
+        .clone()
+        .with_aperture(Aperture::circular(2.0));
     let resolved = system.resolve().expect("resolves");
     let ray = Ray::new(Vec3::new(0.0, 5.0, -5.0), Vec3::z(), common::D_LINE, 1.0).expect("the ray");
     let result = trace::trace(&resolved, &ray).expect("the trace runs");

@@ -32,21 +32,19 @@ use taffeta::waveguide::eyebox::{
 use taffeta::waveguide::guide::RouletteGuide as SeqRouletteGuide;
 use taffeta::waveguide::path::{PathRecord as SeqPathRecord, PathStep as SeqPathStep};
 use taffeta::waveguide::plate::{
-    Cascade as SeqCascade, CascadeBuilder as SeqCascadeBuilder, Edge as SeqEdge, EdgeWalls,
-    Face as SeqFace, MirrorSpec as SeqMirror, Plate as SeqPlate, SlabBuilder as SeqSlabBuilder,
-    WallBehaviour as SeqWallBehaviour,
+    Cascade as SeqCascade, CascadeBuilder as SeqCascadeBuilder, Edge as SeqEdge, EdgeWalls, Face as SeqFace,
+    MirrorSpec as SeqMirror, Plate as SeqPlate, SlabBuilder as SeqSlabBuilder, WallBehaviour as SeqWallBehaviour,
 };
 use taffeta::waveguide::scene::{Scene, SceneSurface};
 use taffeta::waveguide::source::{
-    FieldDomain as SeqFieldDomain, FieldGrid, PupilDomain as SeqPupilDomain, PupilGrid, SourceGrid,
-    SourceRay, StochasticSource as SeqStochasticSource, WavelengthDomain as SeqWavelengthDomain,
+    FieldDomain as SeqFieldDomain, FieldGrid, PupilDomain as SeqPupilDomain, PupilGrid, SourceGrid, SourceRay,
+    StochasticSource as SeqStochasticSource, WavelengthDomain as SeqWavelengthDomain,
 };
 use taffeta::waveguide::trace::{
     CutoffPolicy as SeqCutoffPolicy, PolarizedTraceResult, RouletteSampling as SeqRouletteSampling,
-    SampledPosition as SeqSampledPosition, SampledTrace as SeqSampledTrace,
-    StopMetric as SeqStopMetric, StopRule as SeqStopRule, TargetError as SeqTargetError,
-    TargetOutcome as SeqTargetOutcome, TargetedTrace as SeqTargetedTrace, TraceConfig, TraceMode,
-    TraceResult, Tracer as SeqTracer,
+    SampledPosition as SeqSampledPosition, SampledTrace as SeqSampledTrace, StopMetric as SeqStopMetric,
+    StopRule as SeqStopRule, TargetError as SeqTargetError, TargetOutcome as SeqTargetOutcome,
+    TargetedTrace as SeqTargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer as SeqTracer,
 };
 use taffeta::waveguide::{GratingSpec as SeqGratingSpec, SubBin};
 
@@ -154,19 +152,25 @@ impl Shaped {
     /// A rectangle `half_width × half_height` about the local origin.
     #[staticmethod]
     fn rectangular(half_width_mm: f64, half_height_mm: f64) -> Self {
-        Self { inner: CoreAperture::rectangular(half_width_mm, half_height_mm) }
+        Self {
+            inner: CoreAperture::rectangular(half_width_mm, half_height_mm),
+        }
     }
 
     /// A disc of the given radius about the local origin.
     #[staticmethod]
     fn circular(radius_mm: f64) -> Self {
-        Self { inner: CoreAperture::circular(radius_mm) }
+        Self {
+            inner: CoreAperture::circular(radius_mm),
+        }
     }
 
     /// The same shape, moved to `(x_mm, y_mm)`.
     #[must_use]
     fn decentered(&self, x_mm: f64, y_mm: f64) -> Self {
-        Self { inner: self.inner.clone().decentered(x_mm, y_mm) }
+        Self {
+            inner: self.inner.clone().decentered(x_mm, y_mm),
+        }
     }
 
     fn __repr__(&self) -> String {
@@ -191,20 +195,10 @@ impl Grating {
     /// [`WaveguideError`][crate::error::WaveguideError] for a period that is not
     /// positive and finite, or an azimuth that is not finite.
     #[new]
-    fn new(
-        footprint: &Shaped,
-        period_mm: f64,
-        azimuth_rad: f64,
-        orders: Vec<(i32, f64)>,
-    ) -> PyResult<Self> {
+    fn new(footprint: &Shaped, period_mm: f64, azimuth_rad: f64, orders: Vec<(i32, f64)>) -> PyResult<Self> {
         Ok(Self {
-            inner: SeqGratingSpec::with_table(
-                footprint.inner.clone(),
-                period_mm,
-                azimuth_rad,
-                orders,
-            )
-            .map_err(error::waveguide)?,
+            inner: SeqGratingSpec::with_table(footprint.inner.clone(), period_mm, azimuth_rad, orders)
+                .map_err(error::waveguide)?,
         })
     }
 
@@ -248,7 +242,9 @@ impl Wall {
     /// loss. This is a plate's default rim.
     #[staticmethod]
     fn absorbing() -> Self {
-        Self { inner: SeqWallBehaviour::Absorbing }
+        Self {
+            inner: SeqWallBehaviour::Absorbing,
+        }
     }
 
     /// Polished: a plain refractive face, so a ray below the critical angle
@@ -256,14 +252,18 @@ impl Wall {
     /// reflection and keeps going.
     #[staticmethod]
     fn polished() -> Self {
-        Self { inner: SeqWallBehaviour::Polished }
+        Self {
+            inner: SeqWallBehaviour::Polished,
+        }
     }
 
     /// Coated: the split between reflection and transmission is the coating's,
     /// and the light it reflects stays in the plate.
     #[staticmethod]
     fn coated(coating: &Coat) -> Self {
-        Self { inner: SeqWallBehaviour::Coated(coating.engine()) }
+        Self {
+            inner: SeqWallBehaviour::Coated(coating.engine()),
+        }
     }
 
     /// `"absorbing"`, `"polished"` or `"coated"`.
@@ -294,25 +294,33 @@ impl Walls {
     /// No walls at all: light leaving through the rim is measured as escaped.
     #[staticmethod]
     fn open() -> Self {
-        Self { inner: EdgeWalls::open() }
+        Self {
+            inner: EdgeWalls::open(),
+        }
     }
 
     /// Blackened walls: energy stops there and is booked as edge loss.
     #[staticmethod]
     fn absorbing() -> Self {
-        Self { inner: EdgeWalls::absorbing() }
+        Self {
+            inner: EdgeWalls::absorbing(),
+        }
     }
 
     /// Polished walls: total internal reflection keeps the light guided.
     #[staticmethod]
     fn polished() -> Self {
-        Self { inner: EdgeWalls::polished() }
+        Self {
+            inner: EdgeWalls::polished(),
+        }
     }
 
     /// All four walls carrying the same coating.
     #[staticmethod]
     fn coated(coating: &Coat) -> Self {
-        Self { inner: EdgeWalls::coated(coating.engine()) }
+        Self {
+            inner: EdgeWalls::coated(coating.engine()),
+        }
     }
 
     /// The same walls with `edge`'s behaviour replaced, and the others kept.
@@ -320,7 +328,9 @@ impl Walls {
     /// This is the per-edge rim: `EdgeWalls.polished().edge(Edge.minus_x(),
     /// WallBehaviour.absorbing())` polishes three edges and blackens one.
     fn edge(&self, edge: &Edge, behaviour: &Wall) -> Self {
-        Self { inner: self.inner.clone().edge(edge.inner, behaviour.inner()) }
+        Self {
+            inner: self.inner.clone().edge(edge.inner, behaviour.inner()),
+        }
     }
 
     /// What one edge does: `"absorbing"`, `"polished"` or `"coated"`.
@@ -361,10 +371,7 @@ impl Walls {
         format!(
             "<EdgeWalls {}{}>",
             if self.inner.is_open() { "open" } else { "closed" },
-            listed
-                .iter()
-                .map(|entry| format!(" {entry}"))
-                .collect::<String>()
+            listed.iter().map(|entry| format!(" {entry}")).collect::<String>()
         )
     }
 }
@@ -472,8 +479,7 @@ impl Detector {
         let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
             .with_frame(frame)
             .with_aperture(
-                CoreAperture::rectangular(self.half_width_mm, self.half_height_mm)
-                    .decentered(self.center_x_mm, 0.0),
+                CoreAperture::rectangular(self.half_width_mm, self.half_height_mm).decentered(self.center_x_mm, 0.0),
             );
         let medium: Arc<dyn taffeta::core::Material> = Arc::new(Constant::real("air", 1.0));
         Ok(SceneSurface::new(surface, Arc::clone(&medium), medium)
@@ -705,8 +711,7 @@ impl Slab {
     #[new]
     fn new(plate: &Material, ambient: &Material, thickness_mm: f64) -> PyResult<Self> {
         Ok(Self {
-            inner: SeqSlabBuilder::new(plate.handle(), ambient.handle(), thickness_mm)
-                .map_err(error::waveguide)?,
+            inner: SeqSlabBuilder::new(plate.handle(), ambient.handle(), thickness_mm).map_err(error::waveguide)?,
         })
     }
 
@@ -728,25 +733,33 @@ impl Slab {
     /// A grating region on a face.
     #[must_use]
     fn region(&self, face: &Face, spec: &Grating) -> Self {
-        Self { inner: self.inner.clone().region(face.inner, spec.inner.clone()) }
+        Self {
+            inner: self.inner.clone().region(face.inner, spec.inner.clone()),
+        }
     }
 
     /// The rim treatment; absorbing by default.
     #[must_use]
     fn walls(&self, walls: &Walls) -> Self {
-        Self { inner: self.inner.clone().walls(walls.inner.clone()) }
+        Self {
+            inner: self.inner.clone().walls(walls.inner.clone()),
+        }
     }
 
     /// Solves a stack on both large faces instead of Fresnel.
     #[must_use]
     fn coat_faces(&self, coating: &Coat) -> Self {
-        Self { inner: self.inner.clone().coat_faces(coating.engine()) }
+        Self {
+            inner: self.inner.clone().coat_faces(coating.engine()),
+        }
     }
 
     /// The name prefix of the built surfaces.
     #[must_use]
     fn named(&self, name: &str) -> Self {
-        Self { inner: self.inner.clone().named(name) }
+        Self {
+            inner: self.inner.clone().named(name),
+        }
     }
 
     /// Builds the plate.
@@ -760,7 +773,13 @@ impl Slab {
         let top = plate.top;
         let thickness_mm = plate.thickness_mm;
         let walls = plate.walls.clone();
-        Ok(Plate { inner: Owner::Plate(plate), bottom, top, thickness_mm, walls })
+        Ok(Plate {
+            inner: Owner::Plate(plate),
+            bottom,
+            top,
+            thickness_mm,
+            walls,
+        })
     }
 }
 
@@ -803,7 +822,12 @@ impl Mirror {
     /// A tilt of the mirror's frame, in degrees.
     #[must_use]
     fn tilted(&self, x_deg: f64, y_deg: f64, z_deg: f64) -> Self {
-        Self { inner: SeqMirror { tilt_deg: (x_deg, y_deg, z_deg), ..self.inner.clone() } }
+        Self {
+            inner: SeqMirror {
+                tilt_deg: (x_deg, y_deg, z_deg),
+                ..self.inner.clone()
+            },
+        }
     }
 
     /// A fixed reflectance, as an ideal splitter.
@@ -828,7 +852,12 @@ impl Mirror {
     /// Uses a stack the caller built, solved exactly at every hit.
     #[must_use]
     fn coating(&self, coating: &Coat) -> Self {
-        Self { inner: SeqMirror { coating: coating.engine(), ..self.inner.clone() } }
+        Self {
+            inner: SeqMirror {
+                coating: coating.engine(),
+                ..self.inner.clone()
+            },
+        }
     }
 }
 
@@ -850,8 +879,7 @@ impl CascadeBuilder {
     #[new]
     fn new(plate: &Material, ambient: &Material, thickness_mm: f64) -> PyResult<Self> {
         Ok(Self {
-            inner: SeqCascadeBuilder::new(plate.handle(), ambient.handle(), thickness_mm)
-                .map_err(error::waveguide)?,
+            inner: SeqCascadeBuilder::new(plate.handle(), ambient.handle(), thickness_mm).map_err(error::waveguide)?,
         })
     }
 
@@ -873,25 +901,33 @@ impl CascadeBuilder {
     /// Appends a mirror.
     #[must_use]
     fn mirror(&self, spec: &Mirror) -> Self {
-        Self { inner: self.inner.clone().mirror(spec.inner.clone()) }
+        Self {
+            inner: self.inner.clone().mirror(spec.inner.clone()),
+        }
     }
 
     /// The rim treatment.
     #[must_use]
     fn walls(&self, walls: &Walls) -> Self {
-        Self { inner: self.inner.clone().walls(walls.inner.clone()) }
+        Self {
+            inner: self.inner.clone().walls(walls.inner.clone()),
+        }
     }
 
     /// Solves a stack on both large faces instead of Fresnel.
     #[must_use]
     fn coat_faces(&self, coating: &Coat) -> Self {
-        Self { inner: self.inner.clone().coat_faces(coating.engine()) }
+        Self {
+            inner: self.inner.clone().coat_faces(coating.engine()),
+        }
     }
 
     /// The name prefix of the built surfaces.
     #[must_use]
     fn named(&self, name: &str) -> Self {
-        Self { inner: self.inner.clone().named(name) }
+        Self {
+            inner: self.inner.clone().named(name),
+        }
     }
 
     /// Builds the cascade.
@@ -905,7 +941,13 @@ impl CascadeBuilder {
         let top = cascade.top;
         let mirrors = cascade.mirrors.clone();
         let walls = cascade.walls.clone();
-        Ok(Cascade { inner: Owner::Cascade(cascade), bottom, top, mirrors, walls })
+        Ok(Cascade {
+            inner: Owner::Cascade(cascade),
+            bottom,
+            top,
+            mirrors,
+            walls,
+        })
     }
 }
 
@@ -943,7 +985,11 @@ impl Source {
     /// angles and heights.
     fn with_fields(&self, fields: &Fields) -> PyResult<Self> {
         Ok(Self {
-            inner: self.inner.clone().with_fields(fields.inner.clone()).map_err(error::waveguide)?,
+            inner: self
+                .inner
+                .clone()
+                .with_fields(fields.inner.clone())
+                .map_err(error::waveguide)?,
         })
     }
 
@@ -954,7 +1000,11 @@ impl Source {
     /// not usable.
     fn with_pupil(&self, pupil: &Pupil) -> PyResult<Self> {
         Ok(Self {
-            inner: self.inner.clone().with_pupil(pupil.inner.clone()).map_err(error::waveguide)?,
+            inner: self
+                .inner
+                .clone()
+                .with_pupil(pupil.inner.clone())
+                .map_err(error::waveguide)?,
         })
     }
 
@@ -1031,7 +1081,9 @@ impl Fields {
     /// The on-axis field alone.
     #[staticmethod]
     fn axial() -> Self {
-        Self { inner: FieldGrid::axial() }
+        Self {
+            inner: FieldGrid::axial(),
+        }
     }
 
     /// `count` fields spread over `±half_angle_rad` in x.
@@ -1041,7 +1093,9 @@ impl Fields {
     /// non-finite angle.
     #[staticmethod]
     fn symmetric_x(half_angle_rad: f64, count: usize) -> PyResult<Self> {
-        Ok(Self { inner: FieldGrid::symmetric_x(half_angle_rad, count).map_err(error::waveguide)? })
+        Ok(Self {
+            inner: FieldGrid::symmetric_x(half_angle_rad, count).map_err(error::waveguide)?,
+        })
     }
 
     /// Explicit `(x, y)` angles in radians.
@@ -1073,7 +1127,9 @@ impl Pupil {
     /// A single on-axis point.
     #[staticmethod]
     fn point() -> Self {
-        Self { inner: PupilGrid::point() }
+        Self {
+            inner: PupilGrid::point(),
+        }
     }
 
     /// A `nx × ny` rectangle.
@@ -1084,8 +1140,7 @@ impl Pupil {
     #[staticmethod]
     fn square(half_width_mm: f64, half_height_mm: f64, nx: usize, ny: usize) -> PyResult<Self> {
         Ok(Self {
-            inner: PupilGrid::square(half_width_mm, half_height_mm, nx, ny)
-                .map_err(error::waveguide)?,
+            inner: PupilGrid::square(half_width_mm, half_height_mm, nx, ny).map_err(error::waveguide)?,
         })
     }
 
@@ -1124,13 +1179,17 @@ impl LaunchPupil {
     /// A circular pupil of `radius_mm`, uniform in area (Shirley–Chiu).
     #[staticmethod]
     fn disk(radius_mm: f64) -> Self {
-        Self { inner: SeqPupilDomain::Disk { radius_mm } }
+        Self {
+            inner: SeqPupilDomain::Disk { radius_mm },
+        }
     }
 
     /// The rectangle `[-half_x, half_x] × [-half_y, half_y]` in mm.
     #[staticmethod]
     fn rectangle(half_x_mm: f64, half_y_mm: f64) -> Self {
-        Self { inner: SeqPupilDomain::Rectangle { half_x_mm, half_y_mm } }
+        Self {
+            inner: SeqPupilDomain::Rectangle { half_x_mm, half_y_mm },
+        }
     }
 
     /// `"disk"` or `"rectangle"`.
@@ -1182,13 +1241,17 @@ impl LaunchField {
     /// A cone of half-angle `half_angle_rad` about the source's forward axis.
     #[staticmethod]
     fn cone(half_angle_rad: f64) -> Self {
-        Self { inner: SeqFieldDomain::Cone { half_angle_rad } }
+        Self {
+            inner: SeqFieldDomain::Cone { half_angle_rad },
+        }
     }
 
     /// Angular offsets `±half_x_rad` and `±half_y_rad` in the source's own frame.
     #[staticmethod]
     fn rectangle(half_x_rad: f64, half_y_rad: f64) -> Self {
-        Self { inner: SeqFieldDomain::Rectangle { half_x_rad, half_y_rad } }
+        Self {
+            inner: SeqFieldDomain::Rectangle { half_x_rad, half_y_rad },
+        }
     }
 
     /// `"cone"` or `"rectangle"`.
@@ -1240,19 +1303,25 @@ impl LaunchWavelength {
     /// A single vacuum wavelength, nm.
     #[staticmethod]
     fn fixed(wavelength_nm: f64) -> Self {
-        Self { inner: SeqWavelengthDomain::Fixed(wavelength_nm) }
+        Self {
+            inner: SeqWavelengthDomain::Fixed(wavelength_nm),
+        }
     }
 
     /// A uniform band `[min_nm, max_nm)`, nm.
     #[staticmethod]
     fn band(min_nm: f64, max_nm: f64) -> Self {
-        Self { inner: SeqWavelengthDomain::Band { min_nm, max_nm } }
+        Self {
+            inner: SeqWavelengthDomain::Band { min_nm, max_nm },
+        }
     }
 
     /// A tabulated :class:`Spectrum`, sampled through its inverse CDF.
     #[staticmethod]
     fn spectrum(spectrum: &crate::sampling::Spectrum) -> Self {
-        Self { inner: SeqWavelengthDomain::Spectrum(spectrum.inner().clone()) }
+        Self {
+            inner: SeqWavelengthDomain::Spectrum(spectrum.inner().clone()),
+        }
     }
 
     /// `"fixed"`, `"band"` or `"spectrum"`.
@@ -1375,7 +1444,11 @@ impl Stochastic {
     /// half-extent.
     fn with_pupil(&self, pupil: &LaunchPupil) -> PyResult<Self> {
         Ok(Self {
-            inner: self.inner.clone().with_pupil(pupil.engine()).map_err(error::parameter)?,
+            inner: self
+                .inner
+                .clone()
+                .with_pupil(pupil.engine())
+                .map_err(error::parameter)?,
         })
     }
 
@@ -1385,11 +1458,7 @@ impl Stochastic {
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] for a degenerate or a
     /// parallel pair.
-    fn with_pupil_axes(
-        &self,
-        u_axis: (f64, f64, f64),
-        v_axis: (f64, f64, f64),
-    ) -> PyResult<Self> {
+    fn with_pupil_axes(&self, u_axis: (f64, f64, f64), v_axis: (f64, f64, f64)) -> PyResult<Self> {
         Ok(Self {
             inner: self
                 .inner
@@ -1418,7 +1487,11 @@ impl Stochastic {
     /// `[0, π/2]`.
     fn with_field(&self, field: &LaunchField) -> PyResult<Self> {
         Ok(Self {
-            inner: self.inner.clone().with_field(field.engine()).map_err(error::parameter)?,
+            inner: self
+                .inner
+                .clone()
+                .with_field(field.engine())
+                .map_err(error::parameter)?,
         })
     }
 
@@ -1440,7 +1513,9 @@ impl Stochastic {
     /// The point-sequence family.
     #[must_use]
     fn with_sequence(&self, sequence: &crate::sampling::Sequence) -> Self {
-        Self { inner: self.inner.clone().with_sequence(sequence.inner()) }
+        Self {
+            inner: self.inner.clone().with_sequence(sequence.inner()),
+        }
     }
 
     /// The total radiometric flux of the source, spread over the rays it draws.
@@ -1450,7 +1525,11 @@ impl Stochastic {
     /// non-finite flux.
     fn with_total_flux(&self, total_flux: f64) -> PyResult<Self> {
         Ok(Self {
-            inner: self.inner.clone().with_total_flux(total_flux).map_err(error::parameter)?,
+            inner: self
+                .inner
+                .clone()
+                .with_total_flux(total_flux)
+                .map_err(error::parameter)?,
         })
     }
 
@@ -1471,19 +1550,25 @@ impl Stochastic {
     /// The spatial pupil domain.
     #[getter]
     fn pupil(&self) -> LaunchPupil {
-        LaunchPupil { inner: self.inner.pupil }
+        LaunchPupil {
+            inner: self.inner.pupil,
+        }
     }
 
     /// The angular field domain.
     #[getter]
     fn field(&self) -> LaunchField {
-        LaunchField { inner: self.inner.field }
+        LaunchField {
+            inner: self.inner.field,
+        }
     }
 
     /// The wavelength distribution.
     #[getter]
     fn wavelength(&self) -> LaunchWavelength {
-        LaunchWavelength { inner: self.inner.wavelength.clone() }
+        LaunchWavelength {
+            inner: self.inner.wavelength.clone(),
+        }
     }
 
     /// The point-sequence family.
@@ -1509,7 +1594,10 @@ impl Stochastic {
     /// [`WaveguideError`][crate::error::WaveguideError] for a count of zero.
     fn sample_batch(&self, count: usize, scramble_seed: u64) -> PyResult<RayBatch> {
         Ok(RayBatch {
-            inner: self.inner.sample_batch(count, scramble_seed).map_err(error::parameter)?,
+            inner: self
+                .inner
+                .sample_batch(count, scramble_seed)
+                .map_err(error::parameter)?,
         })
     }
 
@@ -1549,9 +1637,7 @@ impl Rays {
         let rows: Vec<Vec<f64>> = self
             .inner
             .iter()
-            .map(|source| {
-                vec![source.ray.direction.x, source.ray.direction.y, source.ray.direction.z]
-            })
+            .map(|source| vec![source.ray.direction.x, source.ray.direction.y, source.ray.direction.z])
             .collect();
         array2(py, &rows, 3)
     }
@@ -1570,7 +1656,10 @@ impl Rays {
     fn field_index(&self, py: Python<'_>) -> Py<numpy::PyArray1<i64>> {
         array1_i64(
             py,
-            self.inner.iter().map(|source| i64::try_from(source.field).unwrap_or(-1)).collect(),
+            self.inner
+                .iter()
+                .map(|source| i64::try_from(source.field).unwrap_or(-1))
+                .collect(),
         )
     }
 
@@ -1578,7 +1667,10 @@ impl Rays {
     fn wavelength_index(&self, py: Python<'_>) -> Py<numpy::PyArray1<i64>> {
         array1_i64(
             py,
-            self.inner.iter().map(|source| i64::try_from(source.wavelength).unwrap_or(-1)).collect(),
+            self.inner
+                .iter()
+                .map(|source| i64::try_from(source.wavelength).unwrap_or(-1))
+                .collect(),
         )
     }
 
@@ -1683,13 +1775,17 @@ impl Cutoff {
     /// Drop every branch below the cutoff and book its energy as cutoff.
     #[staticmethod]
     fn truncate() -> Self {
-        Self { inner: SeqCutoffPolicy::Truncate }
+        Self {
+            inner: SeqCutoffPolicy::Truncate,
+        }
     }
 
     /// Play Russian roulette at the cutoff, keeping the estimate unbiased.
     #[staticmethod]
     fn roulette() -> Self {
-        Self { inner: SeqCutoffPolicy::Roulette }
+        Self {
+            inner: SeqCutoffPolicy::Roulette,
+        }
     }
 
     /// `"truncate"` or `"roulette"`.
@@ -1707,7 +1803,6 @@ impl Cutoff {
 
     fn __repr__(&self) -> String {
         format!("<CutoffPolicy {}>", self.kind())
-
     }
 }
 
@@ -1737,13 +1832,17 @@ impl Draw {
     /// Draw in proportion to branch power.
     #[staticmethod]
     fn plain() -> Self {
-        Self { inner: SeqRouletteSampling::Plain }
+        Self {
+            inner: SeqRouletteSampling::Plain,
+        }
     }
 
     /// Follow the deliveries a two-step look-ahead finds, then draw by power.
     #[staticmethod]
     fn eyebox_aware() -> Self {
-        Self { inner: SeqRouletteSampling::EyeboxAware }
+        Self {
+            inner: SeqRouletteSampling::EyeboxAware,
+        }
     }
 
     /// Keep the look-ahead and consult a pilot-trained table for the rest.
@@ -1753,7 +1852,9 @@ impl Draw {
     /// skips the training and reuses what a previous study learned.
     #[staticmethod]
     fn guided() -> Self {
-        Self { inner: SeqRouletteSampling::Guided }
+        Self {
+            inner: SeqRouletteSampling::Guided,
+        }
     }
 
     /// `"plain"`, `"eyebox_aware"` or `"guided"`.
@@ -1772,7 +1873,6 @@ impl Draw {
 
     fn __repr__(&self) -> String {
         format!("<RouletteSampling {}>", self.kind())
-
     }
 }
 
@@ -1813,7 +1913,9 @@ impl Guide {
     /// An empty table for a scene with `surfaces` surface ids.
     #[new]
     fn new(surfaces: usize) -> Self {
-        Self { inner: SeqRouletteGuide::new(surfaces) }
+        Self {
+            inner: SeqRouletteGuide::new(surfaces),
+        }
     }
 
     /// Sets one cell: the score of `kind` leaving `surface` at the given side
@@ -1827,14 +1929,7 @@ impl Guide {
     ///
     /// # Errors
     /// [`CoreError`][crate::error::CoreError] for a kind that names no branch.
-    fn set_score(
-        &mut self,
-        surface: usize,
-        kind: &str,
-        front_face: bool,
-        cosine: f64,
-        score: f64,
-    ) -> PyResult<()> {
+    fn set_score(&mut self, surface: usize, kind: &str, front_face: bool, cosine: f64, score: f64) -> PyResult<()> {
         let kind = branch_kind(kind)?;
         self.inner.set_score(surface, kind, front_face, cosine, narrow(score));
         Ok(())
@@ -1914,13 +2009,17 @@ impl Config {
     /// A deterministic configuration with the default limits.
     #[staticmethod]
     fn deterministic() -> Self {
-        Self { inner: TraceConfig::deterministic() }
+        Self {
+            inner: TraceConfig::deterministic(),
+        }
     }
 
     /// A Russian-roulette configuration with a base seed.
     #[staticmethod]
     fn roulette(seed: u64) -> Self {
-        Self { inner: TraceConfig::roulette(seed) }
+        Self {
+            inner: TraceConfig::roulette(seed),
+        }
     }
 
     /// A Russian-roulette configuration that knows where the eye is: a draw with a
@@ -1941,7 +2040,9 @@ impl Config {
     #[staticmethod]
     #[pyo3(signature = (seed, detector))]
     fn eyebox_aware(seed: u64, detector: usize) -> Self {
-        Self { inner: TraceConfig::roulette(seed).with_eyebox(detector) }
+        Self {
+            inner: TraceConfig::roulette(seed).with_eyebox(detector),
+        }
     }
 
     /// The same limits as a roulette draw with this base seed.
@@ -1964,25 +2065,33 @@ impl Config {
     /// Records up to `count` paths per trace.
     #[must_use]
     fn recording(&self, count: usize) -> Self {
-        Self { inner: self.inner.clone().recording(count) }
+        Self {
+            inner: self.inner.clone().recording(count),
+        }
     }
 
     /// The depth limit.
     #[must_use]
     fn with_max_depth(&self, depth: u32) -> Self {
-        Self { inner: self.inner.clone().with_max_depth(depth) }
+        Self {
+            inner: self.inner.clone().with_max_depth(depth),
+        }
     }
 
     /// The absolute energy below which a branch is dropped.
     #[must_use]
     fn with_energy_cutoff(&self, cutoff: f64) -> Self {
-        Self { inner: self.inner.clone().with_energy_cutoff(cutoff) }
+        Self {
+            inner: self.inner.clone().with_energy_cutoff(cutoff),
+        }
     }
 
     /// Declares the detector an eyebox sits on.
     #[must_use]
     fn with_eyebox(&self, detector: usize) -> Self {
-        Self { inner: self.inner.clone().with_eyebox(detector) }
+        Self {
+            inner: self.inner.clone().with_eyebox(detector),
+        }
     }
 
     /// The policy applied to a branch that falls below the energy cutoff.
@@ -1993,7 +2102,9 @@ impl Config {
     /// A deterministic trace ignores it and always truncates.
     #[must_use]
     fn with_cutoff_policy(&self, policy: &Cutoff) -> Self {
-        Self { inner: self.inner.clone().with_cutoff_policy(policy.engine()) }
+        Self {
+            inner: self.inner.clone().with_cutoff_policy(policy.engine()),
+        }
     }
 
     /// The proposal a roulette trace draws with.
@@ -2003,7 +2114,9 @@ impl Config {
     /// eyebox look-ahead the default has.
     #[must_use]
     fn with_roulette_sampling(&self, sampling: &Draw) -> Self {
-        Self { inner: self.inner.clone().with_roulette_sampling(sampling.engine()) }
+        Self {
+            inner: self.inner.clone().with_roulette_sampling(sampling.engine()),
+        }
     }
 
     /// The base seed of the per-ray streams: each ray's stream is a function of
@@ -2011,7 +2124,12 @@ impl Config {
     /// reproducible draw.
     #[must_use]
     fn with_seed(&self, seed: u64) -> Self {
-        Self { inner: TraceConfig { seed, ..self.inner.clone() } }
+        Self {
+            inner: TraceConfig {
+                seed,
+                ..self.inner.clone()
+            },
+        }
     }
 
     /// The safety cap on the interactions of one trace; a branch still alive when
@@ -2022,7 +2140,12 @@ impl Config {
     /// `max_depth` limits.
     #[must_use]
     fn with_max_interactions(&self, count: usize) -> Self {
-        Self { inner: TraceConfig { max_interactions: count, ..self.inner.clone() } }
+        Self {
+            inner: TraceConfig {
+                max_interactions: count,
+                ..self.inner.clone()
+            },
+        }
     }
 
     /// `"deterministic"` or `"roulette"`.
@@ -2121,19 +2244,25 @@ impl Metric {
     /// `min / max` over the occupied bins.
     #[staticmethod]
     fn min_over_max() -> Self {
-        Self { inner: SeqUniformityMetric::MinOverMax }
+        Self {
+            inner: SeqUniformityMetric::MinOverMax,
+        }
     }
 
     /// `min / max` over the nine ISO/ANSI sample points.
     #[staticmethod]
     fn nine_point() -> Self {
-        Self { inner: SeqUniformityMetric::NinePoint }
+        Self {
+            inner: SeqUniformityMetric::NinePoint,
+        }
     }
 
     /// The coefficient of variation, `std / mean`, over the occupied bins.
     #[staticmethod]
     fn cv() -> Self {
-        Self { inner: SeqUniformityMetric::Cv }
+        Self {
+            inner: SeqUniformityMetric::Cv,
+        }
     }
 
     /// `"min_over_max"`, `"nine_point"` or `"cv"`.
@@ -2152,7 +2281,6 @@ impl Metric {
 
     fn __repr__(&self) -> String {
         format!("<UniformityMetric {}>", self.kind())
-
     }
 }
 
@@ -2182,13 +2310,17 @@ impl Stopping {
     /// Stop on the first crossing of the uninflated estimate.
     #[staticmethod]
     fn estimate() -> Self {
-        Self { inner: SeqStopRule::Estimate }
+        Self {
+            inner: SeqStopRule::Estimate,
+        }
     }
 
     /// Stop once an inflated upper bound clears the target.
     #[staticmethod]
     fn conservative() -> Self {
-        Self { inner: SeqStopRule::Conservative }
+        Self {
+            inner: SeqStopRule::Conservative,
+        }
     }
 
     /// `"estimate"` or `"conservative"`.
@@ -2206,7 +2338,6 @@ impl Stopping {
 
     fn __repr__(&self) -> String {
         format!("<StopRule {}>", self.kind())
-
     }
 }
 
@@ -2235,19 +2366,25 @@ impl SamplingMetric {
     /// The relative RMS error of the eyebox map.
     #[staticmethod]
     fn map_rms() -> Self {
-        Self { inner: SeqStopMetric::MapRms }
+        Self {
+            inner: SeqStopMetric::MapRms,
+        }
     }
 
     /// `SE(metric) / |metric|` on the pooled map.
     #[staticmethod]
     fn uniformity_relative(metric: &Metric) -> Self {
-        Self { inner: SeqStopMetric::UniformityRelative(metric.engine()) }
+        Self {
+            inner: SeqStopMetric::UniformityRelative(metric.engine()),
+        }
     }
 
     /// `SE(metric)` on the pooled map, in the metric's own units.
     #[staticmethod]
     fn uniformity_absolute(metric: &Metric) -> Self {
-        Self { inner: SeqStopMetric::UniformityAbsolute(metric.engine()) }
+        Self {
+            inner: SeqStopMetric::UniformityAbsolute(metric.engine()),
+        }
     }
 
     /// `"map_rms"`, `"uniformity_relative"` or `"uniformity_absolute"`.
@@ -2263,8 +2400,9 @@ impl SamplingMetric {
     fn metric(&self) -> Option<Metric> {
         match self.inner {
             SeqStopMetric::MapRms => None,
-            SeqStopMetric::UniformityRelative(metric)
-            | SeqStopMetric::UniformityAbsolute(metric) => Some(Metric { inner: metric }),
+            SeqStopMetric::UniformityRelative(metric) | SeqStopMetric::UniformityAbsolute(metric) => {
+                Some(Metric { inner: metric })
+            }
         }
     }
 
@@ -2325,7 +2463,9 @@ impl Target {
     /// batches, 100 000 rays and no time cap.
     #[new]
     fn new(rms: f64) -> Self {
-        Self { inner: SeqTargetError::new(rms) }
+        Self {
+            inner: SeqTargetError::new(rms),
+        }
     }
 
     /// A target configured for the sampled loop: 256 rays a batch, 4 batches,
@@ -2336,25 +2476,33 @@ impl Target {
     /// through `with_batch_rays` to realise the Sobol ray reduction there.
     #[staticmethod]
     fn sampled(rms: f64) -> Self {
-        Self { inner: SeqTargetError::sampled(rms) }
+        Self {
+            inner: SeqTargetError::sampled(rms),
+        }
     }
 
     /// The rays of one batch.
     #[must_use]
     fn with_batch_rays(&self, rays: usize) -> Self {
-        Self { inner: self.inner.with_batch_rays(rays) }
+        Self {
+            inner: self.inner.with_batch_rays(rays),
+        }
     }
 
     /// The batches to trace before the estimate is trusted.
     #[must_use]
     fn with_min_batches(&self, batches: usize) -> Self {
-        Self { inner: self.inner.with_min_batches(batches) }
+        Self {
+            inner: self.inner.with_min_batches(batches),
+        }
     }
 
     /// The ray cap.
     #[must_use]
     fn with_max_rays(&self, rays: usize) -> Self {
-        Self { inner: self.inner.with_max_rays(rays) }
+        Self {
+            inner: self.inner.with_max_rays(rays),
+        }
     }
 
     /// The wall-clock cap, in seconds.
@@ -2368,13 +2516,17 @@ impl Target {
                 "a time cap is a finite, non-negative number of seconds, got {seconds}"
             ))
         })?;
-        Ok(Self { inner: self.inner.with_max_time(time) })
+        Ok(Self {
+            inner: self.inner.with_max_time(time),
+        })
     }
 
     /// The stopping rule, `StopRule.estimate()` by default.
     #[must_use]
     fn with_stop_rule(&self, rule: &Stopping) -> Self {
-        Self { inner: self.inner.with_stop_rule(rule.engine()) }
+        Self {
+            inner: self.inner.with_stop_rule(rule.engine()),
+        }
     }
 
     /// The metric the sampled loop tracks, `StopMetric.map_rms()` by default.
@@ -2384,7 +2536,9 @@ impl Target {
     /// and the loop enforces the same floor whatever is set here.
     #[must_use]
     fn with_stop_metric(&self, metric: &SamplingMetric) -> Self {
-        Self { inner: self.inner.with_stop_metric(metric.engine()) }
+        Self {
+            inner: self.inner.with_stop_metric(metric.engine()),
+        }
     }
 
     /// Checks the loop can run at all, so the error names the argument rather
@@ -2515,19 +2669,31 @@ impl Batch {
     /// Total-internal-reflection branches each trace followed.
     #[getter]
     fn tir_count(&self, py: Python<'_>) -> Py<numpy::PyArray1<i64>> {
-        array1_i64(py, self.results.iter().map(|result| i64::from(result.tir_count)).collect())
+        array1_i64(
+            py,
+            self.results.iter().map(|result| i64::from(result.tir_count)).collect(),
+        )
     }
 
     /// Interactions each trace performed.
     #[getter]
     fn interactions(&self, py: Python<'_>) -> Py<numpy::PyArray1<i64>> {
-        array1_i64(py, self.results.iter().map(|result| i64::from(result.interactions)).collect())
+        array1_i64(
+            py,
+            self.results
+                .iter()
+                .map(|result| i64::from(result.interactions))
+                .collect(),
+        )
     }
 
     /// The deepest interaction of each trace.
     #[getter]
     fn max_depth(&self, py: Python<'_>) -> Py<numpy::PyArray1<i64>> {
-        array1_i64(py, self.results.iter().map(|result| i64::from(result.max_depth)).collect())
+        array1_i64(
+            py,
+            self.results.iter().map(|result| i64::from(result.max_depth)).collect(),
+        )
     }
 
     /// Every recorded path, in trace order, each tagged with its input ray.
@@ -2542,9 +2708,7 @@ impl Batch {
         self.results
             .iter()
             .enumerate()
-            .flat_map(|(ray, result)| {
-                result.paths.iter().map(move |path| Record::new(path, ray))
-            })
+            .flat_map(|(ray, result)| result.paths.iter().map(move |path| Record::new(path, ray)))
             .collect()
     }
 
@@ -2684,7 +2848,10 @@ pub struct Record {
 impl Record {
     /// The engine's record wrapped for Python, tagged with its ray.
     fn new(inner: &SeqPathRecord, ray: usize) -> Self {
-        Self { inner: inner.clone(), ray }
+        Self {
+            inner: inner.clone(),
+            ray,
+        }
     }
 
     /// One step as a Python object.
@@ -2833,9 +3000,11 @@ impl Polarized {
         };
         for result in traced {
             batch.power.push(result.power());
-            batch
-                .stokes
-                .push(result.stokes().map(|stokes| [stokes.s0, stokes.s1, stokes.s2, stokes.s3]));
+            batch.stokes.push(
+                result
+                    .stokes()
+                    .map(|stokes| [stokes.s0, stokes.s1, stokes.s2, stokes.s3]),
+            );
             batch.diattenuation.push(result.diattenuation().unwrap_or(f64::NAN));
             batch.retardance.push(result.retardance().unwrap_or(f64::NAN));
             batch.traces.push(result.trace);
@@ -2885,9 +3054,7 @@ impl Polarized {
             self.stokes
                 .iter()
                 .map(|stokes| match stokes {
-                    Some([s0, s1, s2, s3]) if *s0 > f64::MIN_POSITIVE => {
-                        (s1 * s1 + s2 * s2 + s3 * s3).sqrt() / s0
-                    }
+                    Some([s0, s1, s2, s3]) if *s0 > f64::MIN_POSITIVE => (s1 * s1 + s2 * s2 + s3 * s3).sqrt() / s0,
                     _ => f64::NAN,
                 })
                 .collect(),
@@ -2913,7 +3080,10 @@ impl Polarized {
     /// eye-side readouts never pays for it.
     #[getter]
     fn ledger(&self) -> Batch {
-        Batch { results: self.traces.clone(), sources: self.sources.clone() }
+        Batch {
+            results: self.traces.clone(),
+            sources: self.sources.clone(),
+        }
     }
 
     /// Whether every ray's ledger closes within `tolerance`.
@@ -2974,7 +3144,9 @@ impl Flatness {
         }
         let (bins_y, bins_x) = (shape[0], shape[1]);
         let values = crate::convert::rows2(&map, bins_x, "the map")?;
-        Ok(Self { inner: SeqUniformity::of(&values, bins_x, bins_y) })
+        Ok(Self {
+            inner: SeqUniformity::of(&values, bins_x, bins_y),
+        })
     }
 
     /// Smallest occupied bin.
@@ -3289,7 +3461,13 @@ impl Sampled {
     /// The same relative to each bin's mean, zero where it is not positive.
     #[getter]
     fn relative(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
-        array2_flat(py, self.inner.relative.clone(), self.grid.1, self.grid.0, "the relative error map")
+        array2_flat(
+            py,
+            self.inner.relative.clone(),
+            self.grid.1,
+            self.grid.0,
+            "the relative error map",
+        )
     }
 
     /// The estimated relative RMS error over the reported bins; `inf` when it
@@ -3407,7 +3585,13 @@ impl Position {
     /// The same relative to each bin's mean, zero where it is not positive.
     #[getter]
     fn relative(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
-        array2_flat(py, self.inner.relative.clone(), self.grid.1, self.grid.0, "the relative error map")
+        array2_flat(
+            py,
+            self.inner.relative.clone(),
+            self.grid.1,
+            self.grid.0,
+            "the relative error map",
+        )
     }
 
     /// The estimated relative RMS error over the reported bins.
@@ -3477,7 +3661,10 @@ impl Tracer {
 impl Tracer {
     #[new]
     fn new(config: &Config) -> Self {
-        Self { config: config.inner.clone(), guide: None }
+        Self {
+            config: config.inner.clone(),
+            guide: None,
+        }
     }
 
     /// Supplies a frozen [`RouletteGuide`] for guided roulette.
@@ -3489,7 +3676,10 @@ impl Tracer {
     /// returns a new one.
     #[must_use]
     fn with_guide(&self, guide: &Guide) -> Self {
-        Self { config: self.config.clone(), guide: Some(guide.inner.clone()) }
+        Self {
+            config: self.config.clone(),
+            guide: Some(guide.inner.clone()),
+        }
     }
 
     /// Traces a batch of rays through `plate` or `cascade`.
@@ -3529,12 +3719,7 @@ impl Tracer {
     ///
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] from the engine.
-    fn trace_rays(
-        &self,
-        py: Python<'_>,
-        plate: &Bound<'_, PyAny>,
-        batch: &RayBatch,
-    ) -> PyResult<Batch> {
+    fn trace_rays(&self, py: Python<'_>, plate: &Bound<'_, PyAny>, batch: &RayBatch) -> PyResult<Batch> {
         let results = with_scene(plate, |scene| {
             py.detach(|| self.engine(scene).trace(&batch.inner).map_err(error::waveguide))
         })??;
@@ -3546,18 +3731,16 @@ impl Tracer {
     ///
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] from the engine.
-    fn trace_source(
-        &self,
-        py: Python<'_>,
-        plate: &Bound<'_, PyAny>,
-        source: &Source,
-    ) -> PyResult<Batch> {
+    fn trace_source(&self, py: Python<'_>, plate: &Bound<'_, PyAny>, source: &Source) -> PyResult<Batch> {
         let rays = source.inner.rays().map_err(error::waveguide)?;
         let to_trace: Vec<taffeta::core::Ray> = rays.iter().map(|source| source.ray).collect();
         let results = with_scene(plate, |scene| {
             py.detach(|| self.engine(scene).trace(&to_trace).map_err(error::waveguide))
         })??;
-        Ok(Batch { results, sources: Some(rays) })
+        Ok(Batch {
+            results,
+            sources: Some(rays),
+        })
     }
 
     /// Traces a batch polarized: every branch carries a complex field, and each
@@ -3653,14 +3836,14 @@ impl Tracer {
         )?;
         let pair = with_scene(plate, |scene| {
             py.detach(|| {
-                self.engine(scene).trace_polarized_unpolarized(&rays).map_err(error::waveguide)
+                self.engine(scene)
+                    .trace_polarized_unpolarized(&rays)
+                    .map_err(error::waveguide)
             })
         })?;
         let pair = pair?;
-        let (first, second): (Vec<PolarizedTraceResult>, Vec<PolarizedTraceResult>) = pair
-            .into_iter()
-            .map(|[s, p]| (s, p))
-            .collect::<(Vec<_>, Vec<_>)>();
+        let (first, second): (Vec<PolarizedTraceResult>, Vec<PolarizedTraceResult>) =
+            pair.into_iter().map(|[s, p]| (s, p)).collect::<(Vec<_>, Vec<_>)>();
         Ok((Polarized::new(first, None), Polarized::new(second, None)))
     }
 
@@ -3733,7 +3916,10 @@ impl Tracer {
                     .map_err(error::parameter)
             })
         })??;
-        Ok(Targeted { inner: traced, bins: (eyebox.inner.bins_x, eyebox.inner.bins_y) })
+        Ok(Targeted {
+            inner: traced,
+            bins: (eyebox.inner.bins_x, eyebox.inner.bins_y),
+        })
     }
 
     /// [`Tracer::trace_to_target`] on the **field**, stopping on the map's `S₀`,
@@ -3781,7 +3967,10 @@ impl Tracer {
                     .map_err(error::parameter)
             })
         })??;
-        Ok(Targeted { inner: traced, bins: (eyebox.inner.bins_x, eyebox.inner.bins_y) })
+        Ok(Targeted {
+            inner: traced,
+            bins: (eyebox.inner.bins_x, eyebox.inner.bins_y),
+        })
     }
 
     /// [`Tracer::trace_to_target_sampled`] on a continuous
@@ -3821,7 +4010,10 @@ impl Tracer {
                     .map_err(error::parameter)
             })
         })??;
-        Ok(Sampled { inner: traced, grid: (eyebox.inner.bins_x, eyebox.inner.bins_y) })
+        Ok(Sampled {
+            inner: traced,
+            grid: (eyebox.inner.bins_x, eyebox.inner.bins_y),
+        })
     }
 
     /// [`Tracer::trace_to_target_sampled`] on the **field**, stopping on the map's
@@ -3852,7 +4044,10 @@ impl Tracer {
                     .map_err(error::parameter)
             })
         })??;
-        Ok(Sampled { inner: traced, grid: (eyebox.inner.bins_x, eyebox.inner.bins_y) })
+        Ok(Sampled {
+            inner: traced,
+            grid: (eyebox.inner.bins_x, eyebox.inner.bins_y),
+        })
     }
 
     /// One sampled run evaluated at several eye-pupil positions, each from the
@@ -3911,13 +4106,7 @@ impl Tracer {
         let traced = with_scene(plate, |scene| {
             py.detach(|| {
                 self.engine(scene)
-                    .trace_sampled_positions_polarized(
-                        &source.inner,
-                        &windows,
-                        &state,
-                        batch_rays,
-                        batches,
-                    )
+                    .trace_sampled_positions_polarized(&source.inner, &windows, &state, batch_rays, batches)
                     .map_err(error::parameter)
             })
         })??;
@@ -3944,9 +4133,9 @@ fn sampled_windows(eyeboxes: &Bound<'_, PyAny>) -> PyResult<Windows> {
     let mut grids = Vec::new();
     for item in eyeboxes.try_iter()? {
         let item = item?;
-        let eye = item.extract::<PyRef<'_, Eye>>().map_err(|_| {
-            error::argument("expected the Eyebox list Eyebox.at_positions returns")
-        })?;
+        let eye = item
+            .extract::<PyRef<'_, Eye>>()
+            .map_err(|_| error::argument("expected the Eyebox list Eyebox.at_positions returns"))?;
         single_slot(&eye)?;
         grids.push((eye.inner.bins_x, eye.inner.bins_y));
         windows.push(eye.inner.clone());
@@ -4070,9 +4259,7 @@ fn jones_vector(jones: (f64, f64)) -> PyResult<JonesVector> {
 }
 
 /// Runs `body` on the scene of a `Plate`, a `Cascade` or a `FacetArray`.
-fn with_scene<T>(    plate: &Bound<'_, PyAny>,
-    body: impl FnOnce(&Scene) -> T,
-) -> PyResult<T> {
+fn with_scene<T>(plate: &Bound<'_, PyAny>, body: impl FnOnce(&Scene) -> T) -> PyResult<T> {
     if let Ok(plate) = plate.extract::<PyRef<'_, Plate>>() {
         return Ok(body(plate.scene()));
     }
@@ -4145,15 +4332,8 @@ impl Eye {
         bins_x: usize,
         bins_y: usize,
     ) -> PyResult<Vec<Self>> {
-        let windows = SeqEyebox::at_positions(
-            detector,
-            &positions_mm,
-            half_width_mm,
-            half_height_mm,
-            bins_x,
-            bins_y,
-        )
-        .map_err(error::parameter)?;
+        let windows = SeqEyebox::at_positions(detector, &positions_mm, half_width_mm, half_height_mm, bins_x, bins_y)
+            .map_err(error::parameter)?;
         Ok(windows.into_iter().map(|inner| Self { inner }).collect())
     }
 
@@ -4172,15 +4352,8 @@ impl Eye {
         half_height_mm: f64,
     ) -> PyResult<Self> {
         Ok(Self {
-            inner: SeqEyebox::from_source(
-                detector,
-                &source.inner,
-                bins_x,
-                bins_y,
-                half_width_mm,
-                half_height_mm,
-            )
-            .map_err(error::waveguide)?,
+            inner: SeqEyebox::from_source(detector, &source.inner, bins_x, bins_y, half_width_mm, half_height_mm)
+                .map_err(error::waveguide)?,
         })
     }
 
@@ -4188,13 +4361,17 @@ impl Eye {
     /// cell, instead of into the nearest one.
     #[must_use]
     fn with_sub_bin_spreading(&self) -> Self {
-        Self { inner: self.inner.clone().with_sub_bin_spreading() }
+        Self {
+            inner: self.inner.clone().with_sub_bin_spreading(),
+        }
     }
 
     /// Also accumulates the Stokes parameters of the delivered light.
     #[must_use]
     fn with_stokes(&self) -> Self {
-        Self { inner: self.inner.clone().with_stokes() }
+        Self {
+            inner: self.inner.clone().with_stokes(),
+        }
     }
 
     /// Bins a batch traced from a source grid.
@@ -4244,11 +4421,7 @@ impl Eye {
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] when the batch carries no
     /// source indices, or the arrays disagree in length.
-    fn accumulate_polarized(
-        &mut self,
-        plate: &Bound<'_, PyAny>,
-        batch: &Polarized,
-    ) -> PyResult<()> {
+    fn accumulate_polarized(&mut self, plate: &Bound<'_, PyAny>, batch: &Polarized) -> PyResult<()> {
         let Some(sources) = &batch.sources else {
             return Err(error::argument(
                 "an eyebox bins a batch traced from a source grid; \
@@ -4271,11 +4444,7 @@ impl Eye {
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] for a scene the engine
     /// refuses.
-    fn accumulate_polarized_rays(
-        &mut self,
-        plate: &Bound<'_, PyAny>,
-        batch: &Polarized,
-    ) -> PyResult<()> {
+    fn accumulate_polarized_rays(&mut self, plate: &Bound<'_, PyAny>, batch: &Polarized) -> PyResult<()> {
         with_scene(plate, |scene| -> PyResult<()> {
             for trace in &batch.traces {
                 self.inner.accumulate(scene, trace, 0, 0).map_err(error::waveguide)?;
@@ -4293,8 +4462,7 @@ impl Eye {
         let map = self.inner.map(field, wavelength).map_err(error::waveguide)?;
         let bins_y = self.inner.bins_y;
         let bins_x = self.inner.bins_x;
-        let rows: Vec<Vec<f64>> =
-            map.chunks_exact(bins_x).map(<[f64]>::to_vec).collect();
+        let rows: Vec<Vec<f64>> = map.chunks_exact(bins_x).map(<[f64]>::to_vec).collect();
         if rows.len() != bins_y {
             return Err(error::waveguide("the map is not bins_y rows"));
         }
@@ -4334,19 +4502,12 @@ impl Eye {
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] for an index outside the
     /// grid.
-    fn stokes_map(
-        &self,
-        py: Python<'_>,
-        field: usize,
-        wavelength: usize,
-    ) -> PyResult<Option<StokesMaps>> {
+    fn stokes_map(&self, py: Python<'_>, field: usize, wavelength: usize) -> PyResult<Option<StokesMaps>> {
         let Some(cells) = self.inner.stokes_map(field, wavelength).map_err(error::waveguide)? else {
             return Ok(None);
         };
         let (bins_x, bins_y) = (self.inner.bins_x, self.inner.bins_y);
-        let channel = |pick: fn(&Stokes) -> f64, what: &str| {
-            stokes_channel(py, cells, bins_x, bins_y, pick, what)
-        };
+        let channel = |pick: fn(&Stokes) -> f64, what: &str| stokes_channel(py, cells, bins_x, bins_y, pick, what);
         Ok(Some((
             channel(|cell| cell.s0, "the S₀ map")?,
             channel(|cell| cell.s1, "the S₁ map")?,
@@ -4362,11 +4523,7 @@ impl Eye {
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] for an index outside the
     /// grid.
-    fn stokes_total(
-        &self,
-        field: usize,
-        wavelength: usize,
-    ) -> PyResult<Option<(f64, f64, f64, f64)>> {
+    fn stokes_total(&self, field: usize, wavelength: usize) -> PyResult<Option<(f64, f64, f64, f64)>> {
         let total = self.inner.stokes_total(field, wavelength).map_err(error::waveguide)?;
         Ok(total.map(|stokes| (stokes.s0, stokes.s1, stokes.s2, stokes.s3)))
     }
@@ -4379,7 +4536,9 @@ impl Eye {
     /// [`WaveguideError`][crate::error::WaveguideError] for an index outside the
     /// grid.
     fn polarization_degree(&self, field: usize, wavelength: usize) -> PyResult<Option<f64>> {
-        self.inner.polarization_degree(field, wavelength).map_err(error::waveguide)
+        self.inner
+            .polarization_degree(field, wavelength)
+            .map_err(error::waveguide)
     }
 
     /// The efficiency of one field and wavelength.

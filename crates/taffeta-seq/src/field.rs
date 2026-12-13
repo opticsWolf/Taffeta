@@ -156,7 +156,9 @@ impl FieldGroup {
     /// A group with only the on-axis field.
     #[must_use]
     pub fn on_axis() -> Self {
-        Self { fields: vec![Field::on_axis()] }
+        Self {
+            fields: vec![Field::on_axis()],
+        }
     }
 
     /// A meridional fan of `count` angular fields spanning `±half_field_deg`.
@@ -166,7 +168,9 @@ impl FieldGroup {
             return Self::default();
         }
         if count == 1 {
-            return Self { fields: vec![Field::angle_y(half_field_deg)] };
+            return Self {
+                fields: vec![Field::angle_y(half_field_deg)],
+            };
         }
         let fields = (0..count)
             .map(|i| {
@@ -263,7 +267,10 @@ impl Pupil {
     /// A pupil point from polar coordinates.
     #[must_use]
     pub fn from_polar(radius: f64, angle_rad: f64) -> Self {
-        Self { px: radius * angle_rad.cos(), py: radius * angle_rad.sin() }
+        Self {
+            px: radius * angle_rad.cos(),
+            py: radius * angle_rad.sin(),
+        }
     }
 
     /// Whether the point is inside the stop.
@@ -275,7 +282,10 @@ impl Pupil {
     /// Scales the coordinates by `factor`.
     #[must_use]
     pub fn scaled(&self, factor: f64) -> Self {
-        Self { px: self.px * factor, py: self.py * factor }
+        Self {
+            px: self.px * factor,
+            py: self.py * factor,
+        }
     }
 
     /// Converts to a 2-D geometry vector.
@@ -305,7 +315,11 @@ mod tests {
 
     #[test]
     fn a_height_field_needs_a_finite_object() {
-        assert!(Field::height(1.0, 0.0).check_conjugate(Conjugate::Finite { distance_mm: 50.0 }).is_ok());
+        assert!(
+            Field::height(1.0, 0.0)
+                .check_conjugate(Conjugate::Finite { distance_mm: 50.0 })
+                .is_ok()
+        );
         assert!(Field::height(1.0, 0.0).check_conjugate(Conjugate::Infinite).is_err());
         assert!(Field::angle_y(3.0).check_conjugate(Conjugate::Infinite).is_ok());
         assert!(

@@ -1,7 +1,5 @@
 use taffeta_core::Ray;
-use taffeta_waveguide::{
-    Eyebox, MapError, RouletteSampling, Scene, StopRule, TargetError, TraceConfig, Tracer,
-};
+use taffeta_waveguide::{Eyebox, MapError, RouletteSampling, Scene, StopRule, TargetError, TraceConfig, Tracer};
 
 fn median_and_range_usize(values: &mut [usize]) -> (usize, usize, usize) {
     values.sort_unstable();
@@ -31,9 +29,7 @@ pub fn target_rows(
         ("estimate", StopRule::Estimate),
         ("conservative", StopRule::Conservative),
     ] {
-        let target = TargetError::default()
-            .with_batch_rays(rays.len())
-            .with_stop_rule(rule);
+        let target = TargetError::default().with_batch_rays(rays.len()).with_stop_rule(rule);
         for (name, sampling) in [
             ("plain", RouletteSampling::Plain),
             ("aware", RouletteSampling::EyeboxAware),
@@ -124,9 +120,7 @@ pub fn calibration_rows(
                 declared.push(traced.rms);
                 measured.push(MapError::of(&traced.map, reference).rms);
             }
-            let qmean = |vals: &[f64]| {
-                (vals.iter().map(|v| v * v).sum::<f64>() / vals.len() as f64).sqrt()
-            };
+            let qmean = |vals: &[f64]| (vals.iter().map(|v| v * v).sum::<f64>() / vals.len() as f64).sqrt();
             let d_rms = qmean(&declared);
             let m_rms = qmean(&measured);
             let mut sorted = measured.clone();
@@ -149,9 +143,7 @@ pub fn calibration_rows(
         ("estimate", StopRule::Estimate),
         ("conservative", StopRule::Conservative),
     ] {
-        let target = TargetError::default()
-            .with_batch_rays(rays.len())
-            .with_stop_rule(rule);
+        let target = TargetError::default().with_batch_rays(rays.len()).with_stop_rule(rule);
         for (name, sampling) in [
             ("aware", RouletteSampling::EyeboxAware),
             ("guided", RouletteSampling::Guided),

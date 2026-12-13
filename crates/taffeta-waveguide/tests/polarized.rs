@@ -13,7 +13,7 @@ mod support;
 
 use std::sync::Arc;
 
-use support::{air, n_glass, table, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass, table};
 
 use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::{Amplitudes, Index, Power};
@@ -22,8 +22,7 @@ use taffeta_core::interaction::{Absorbing, Refractive};
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    EdgeWalls, Error, Eyebox, Plate, PolarizedTraceResult, SceneSurface, SlabBuilder, SourceGrid,
-    TraceConfig, Tracer,
+    EdgeWalls, Error, Eyebox, Plate, PolarizedTraceResult, SceneSurface, SlabBuilder, SourceGrid, TraceConfig, Tracer,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -56,7 +55,11 @@ fn tir_phase_difference(n1: f64, n2: f64, cos_1: f64) -> f64 {
 /// `φ` folded into `[0, π]`, which is the range a retardance is reported in.
 fn fold_retardance(phase: f64) -> f64 {
     let folded = phase.abs().rem_euclid(core::f64::consts::TAU);
-    if folded > core::f64::consts::PI { core::f64::consts::TAU - folded } else { folded }
+    if folded > core::f64::consts::PI {
+        core::f64::consts::TAU - folded
+    } else {
+        folded
+    }
 }
 
 #[test]
@@ -79,14 +82,18 @@ fn a_slab_accumulates_the_tir_phase_once_per_bounce() -> TestResult {
             LAMBDA_NM,
             1.0,
         )?;
-        let traced = Tracer::new(&plate.scene, &config)
-            .trace_one_polarized(&ray, &JonesVector::orthogonal_pair()[0], 1)?;
+        let traced =
+            Tracer::new(&plate.scene, &config).trace_one_polarized(&ray, &JonesVector::orthogonal_pair()[0], 1)?;
         let bounces = traced.trace.tir_count as usize;
         let (hits, _exit) = support::light_pipe(thickness, half_width, thickness / 2.0, sin, cos);
         assert_eq!(bounces, hits.len(), "one TIR per face hit at {half_width} mm");
         assert!(bounces >= 1);
         // Nothing is lost at a TIR, however many of them there are.
-        assert!((traced.power() - 1.0).abs() < 1e-12, "{bounces}: power {}", traced.power());
+        assert!(
+            (traced.power() - 1.0).abs() < 1e-12,
+            "{bounces}: power {}",
+            traced.power()
+        );
         assert!(traced.closes(1e-12), "{bounces}: {:?}", traced.trace);
         assert!(traced.field.iter().all(|z| z.re.is_finite() && z.im.is_finite()));
         // The accumulated phase. `N` identical bounces add `N` times the
@@ -96,7 +103,9 @@ fn a_slab_accumulates_the_tir_phase_once_per_bounce() -> TestResult {
         // with its p̂ axis reversed after an even number of reflections. That was
         // the pair's turnaround, not the light's, and `BeamFrame` removed it.
         let want = fold_retardance(bounces as f64 * delta);
-        let got = traced.retardance().unwrap_or_else(|| panic!("{bounces}: no retardance"));
+        let got = traced
+            .retardance()
+            .unwrap_or_else(|| panic!("{bounces}: no retardance"));
         assert!(
             (got - want).abs() < 1e-9,
             "{bounces} bounces: retardance {got} vs {want} (δ = {delta})"
@@ -104,7 +113,10 @@ fn a_slab_accumulates_the_tir_phase_once_per_bounce() -> TestResult {
         if bounces == 1 {
             // The per-bounce number itself, straight from the analytic formula.
             assert!((got - delta.abs()).abs() < 1e-12, "one bounce: {got} vs {delta}");
-            assert!((traced.diattenuation().unwrap_or_default()).abs() < 1e-9, "a TIR is not a diattenuator");
+            assert!(
+                (traced.diattenuation().unwrap_or_default()).abs() < 1e-9,
+                "a TIR is not a diattenuator"
+            );
         }
     }
     Ok(())
@@ -133,13 +145,23 @@ struct FixedAmplitudes {
 impl FixedAmplitudes {
     /// A mirror with reflection amplitudes `r_s`, `r_p`.
     fn mirror(rs: Index, rp: Index) -> Self {
-        Self { rs, rp, ts: Index::new(0.0, 0.0), tp: Index::new(0.0, 0.0) }
+        Self {
+            rs,
+            rp,
+            ts: Index::new(0.0, 0.0),
+            tp: Index::new(0.0, 0.0),
+        }
     }
 
     /// A transmitting interface with `t_s`, `t_p` — what unfolding a reflection
     /// turns it into.
     fn transmitter(ts: Index, tp: Index) -> Self {
-        Self { rs: Index::new(0.0, 0.0), rp: Index::new(0.0, 0.0), ts, tp }
+        Self {
+            rs: Index::new(0.0, 0.0),
+            rp: Index::new(0.0, 0.0),
+            ts,
+            tp,
+        }
     }
 }
 
@@ -153,14 +175,7 @@ impl Coating for FixedAmplitudes {
         }
     }
 
-    fn amplitudes(
-        &self,
-        _cos_i: f64,
-        _wavelength_nm: f64,
-        _n1: Index,
-        _n2: Index,
-        _front: bool,
-    ) -> Option<Amplitudes> {
+    fn amplitudes(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Option<Amplitudes> {
         Some(Amplitudes {
             rs: self.rs,
             rp: self.rp,
@@ -247,15 +262,25 @@ fn a_folded_waveguide_path_reads_out_like_its_unfolded_twin() -> TestResult {
         assert_eq!(unfolded.trace.interactions as usize, bounces, "one interface per fold");
 
         let (got, want) = (
-            folded.retardance().unwrap_or_else(|| panic!("{bounces}: no retardance")),
-            unfolded.retardance().unwrap_or_else(|| panic!("{bounces}: no twin retardance")),
+            folded
+                .retardance()
+                .unwrap_or_else(|| panic!("{bounces}: no retardance")),
+            unfolded
+                .retardance()
+                .unwrap_or_else(|| panic!("{bounces}: no twin retardance")),
         );
-        assert!((got - want).abs() < 1e-12, "{bounces} folds: retardance {got} vs twin {want}");
+        assert!(
+            (got - want).abs() < 1e-12,
+            "{bounces} folds: retardance {got} vs twin {want}"
+        );
         let (got_d, want_d) = (
             folded.diattenuation().unwrap_or_default(),
             unfolded.diattenuation().unwrap_or_default(),
         );
-        assert!((got_d - want_d).abs() < 1e-12, "{bounces} folds: diattenuation {got_d} vs {want_d}");
+        assert!(
+            (got_d - want_d).abs() < 1e-12,
+            "{bounces} folds: diattenuation {got_d} vs {want_d}"
+        );
         assert!(
             (folded.power() - unfolded.power()).abs() < 1e-12,
             "{bounces} folds: power {} vs {}",
@@ -276,10 +301,16 @@ fn a_folded_waveguide_path_reads_out_like_its_unfolded_twin() -> TestResult {
         assert!((output.0.norm() - 1.0).abs() < 1e-12 && (output.1.norm() - 1.0).abs() < 1e-12);
         assert!(output.0.dot(&output.1).abs() < 1e-12, "{bounces} folds: {output:?}");
         assert!((output.0 - input.0).norm() < 1e-12, "{bounces} folds: ŝ moved");
-        assert!(output.1.y.abs() < 1e-12, "{bounces} folds: p̂ left the plane of incidence");
+        assert!(
+            output.1.y.abs() < 1e-12,
+            "{bounces} folds: p̂ left the plane of incidence"
+        );
     }
     // The fixtures really do produce odd and even fold counts.
-    assert!(seen.iter().any(|n| n % 2 == 1) && seen.iter().any(|n| n % 2 == 0), "counts {seen:?}");
+    assert!(
+        seen.iter().any(|n| n % 2 == 1) && seen.iter().any(|n| n % 2 == 0),
+        "counts {seen:?}"
+    );
     Ok(())
 }
 
@@ -321,7 +352,10 @@ fn an_unpolarized_beam_at_one_split_carries_the_scalar_ledger() -> TestResult {
     assert!(p.closes(1e-12), "p: {:?}", p.trace);
     assert!(scalar.closes(1e-12), "scalar: {scalar:?}");
     // The two states differ at 30°, and their average is the scalar answer.
-    assert!((s.trace.delivered - p.trace.delivered).abs() > 1e-3, "s and p must part at 30°");
+    assert!(
+        (s.trace.delivered - p.trace.delivered).abs() > 1e-3,
+        "s and p must part at 30°"
+    );
     assert!(
         (0.5 * (s.trace.delivered + p.trace.delivered) - scalar.delivered).abs() < 1e-12,
         "{} vs {}",
@@ -341,7 +375,10 @@ fn an_unpolarized_beam_at_one_split_carries_the_scalar_ledger() -> TestResult {
     let stokes = hit.stokes.ok_or("a polarized hit carries a Stokes vector")?;
     assert!((field.iter().map(|z| z.norm_sqr()).sum::<f64>() - hit.energy).abs() < 1e-12);
     assert!((stokes.s0 - hit.energy).abs() < 1e-12);
-    assert!((stokes.degree_of_polarization() - 1.0).abs() < 1e-12, "one state is fully polarized");
+    assert!(
+        (stokes.degree_of_polarization() - 1.0).abs() < 1e-12,
+        "one state is fully polarized"
+    );
     Ok(())
 }
 
@@ -364,7 +401,12 @@ fn a_polarized_path_records_its_fields() -> TestResult {
     let scalar_path = scalar.paths.first().ok_or("a path was recorded")?;
     assert_eq!(scalar_path.polarized_steps(), 0);
     assert!(scalar_path.final_field().is_none());
-    assert!(scalar.detector_hits.iter().all(|h| h.field.is_none() && h.stokes.is_none()));
+    assert!(
+        scalar
+            .detector_hits
+            .iter()
+            .all(|h| h.field.is_none() && h.stokes.is_none())
+    );
     Ok(())
 }
 
@@ -399,7 +441,10 @@ fn the_eyebox_can_accumulate_the_stokes_vector_of_what_it_bins() -> TestResult {
         }
         let total = eyebox.stokes_total(0, 0)?.ok_or("a total")?;
         assert!((total.s0 - map.iter().sum::<f64>()).abs() < 1e-12);
-        assert!((total.degree_of_polarization() - 1.0).abs() < 1e-9, "one state is fully polarized");
+        assert!(
+            (total.degree_of_polarization() - 1.0).abs() < 1e-9,
+            "one state is fully polarized"
+        );
         let degree = eyebox.polarization_degree(0, 0)?.ok_or("a degree")?;
         assert!((degree - 1.0).abs() < 1e-9, "one coherent state: {degree}");
         // The trace and the bins agree on how much arrived.
@@ -440,7 +485,9 @@ fn a_scalar_eyebox_has_no_stokes_map_and_changes_nothing() -> TestResult {
     assert!(eyebox.stokes_total(0, 0)?.is_none());
     assert!(eyebox.polarization_degree(0, 0)?.is_none());
     assert_eq!(eyebox.outside(), 0.0);
-    assert!((eyebox.efficiency(0, 0)? - support::geometric_total(eta, support::out_couple_positions().len())).abs() < 1e-12);
+    assert!(
+        (eyebox.efficiency(0, 0)? - support::geometric_total(eta, support::out_couple_positions().len())).abs() < 1e-12
+    );
     Ok(())
 }
 
@@ -514,12 +561,22 @@ fn the_plain_polarized_draw_is_the_one_the_look_ahead_had_to_leave_alone() -> Te
     }
     assert_eq!(
         digests[0],
-        [397807469908599483, 2351125882242803655, 11921362545073340028, 13691666049596752180],
+        [
+            397807469908599483,
+            2351125882242803655,
+            11921362545073340028,
+            13691666049596752180
+        ],
         "s state"
     );
     assert_eq!(
         digests[1],
-        [12931514566542838473, 10063136089798989706, 9243975751215411093, 12862603627251054805],
+        [
+            12931514566542838473,
+            10063136089798989706,
+            9243975751215411093,
+            12862603627251054805
+        ],
         "p state"
     );
     Ok(())

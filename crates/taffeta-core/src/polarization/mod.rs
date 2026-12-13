@@ -117,17 +117,15 @@
 //! hidden from the documentation because it is test support, not part of the
 //! physics the module above states.
 
+mod beam;
 #[doc(hidden)]
 pub mod invariants;
-mod beam;
 mod jones;
 mod transfer;
 
 pub use beam::BeamFrame;
 pub use jones::{ComplexField, JonesMatrix, JonesVector, Stokes, as_complex, dot_real, rotation};
-pub use transfer::{
-    AmplitudeSource, BranchAmplitudes, branch_amplitudes, branch_prt, branch_side, prt_in_frame,
-};
+pub use transfer::{AmplitudeSource, BranchAmplitudes, branch_amplitudes, branch_prt, branch_side, prt_in_frame};
 
 use crate::fresnel::{Amplitudes, Index};
 use crate::snell::Side;
@@ -229,7 +227,11 @@ pub fn sp_basis(k_in: &Vec3, normal: &Vec3) -> (Vec3, Vec3) {
     let n = unit(normal).map_or_else(|| -k, |n| if k.dot(&n) > 0.0 { -n } else { n });
     let s = k.cross(&n);
     let sine = s.norm();
-    let s_hat = if sine > DEGENERATE_SIN { s / sine } else { fallback_transverse(&k) };
+    let s_hat = if sine > DEGENERATE_SIN {
+        s / sine
+    } else {
+        fallback_transverse(&k)
+    };
     (s_hat, s_hat.cross(&k))
 }
 
@@ -251,14 +253,26 @@ pub fn sp_basis(k_in: &Vec3, normal: &Vec3) -> (Vec3, Vec3) {
 #[must_use]
 #[inline]
 pub fn sp_basis_of_unit(k_unit: &Vec3, normal_unit: &Vec3) -> (Vec3, Vec3) {
-    let k = if k_unit.iter().all(|c| c.is_finite()) { *k_unit } else { Vec3::z() };
+    let k = if k_unit.iter().all(|c| c.is_finite()) {
+        *k_unit
+    } else {
+        Vec3::z()
+    };
     let n = if normal_unit.iter().all(|c| c.is_finite()) {
-        if k.dot(normal_unit) > 0.0 { -*normal_unit } else { *normal_unit }
+        if k.dot(normal_unit) > 0.0 {
+            -*normal_unit
+        } else {
+            *normal_unit
+        }
     } else {
         -k
     };
     let s = k.cross(&n);
-    let s_hat = if s.norm() > DEGENERATE_SIN { s / s.norm() } else { fallback_transverse(&k) };
+    let s_hat = if s.norm() > DEGENERATE_SIN {
+        s / s.norm()
+    } else {
+        fallback_transverse(&k)
+    };
     (s_hat, s_hat.cross(&k))
 }
 
@@ -472,8 +486,18 @@ mod tests {
             let (k, n) = (k.normalize(), n.normalize());
             let general = sp_basis(&k, &n);
             let unit = sp_basis_of_unit(&k, &n);
-            assert!((general.0 - unit.0).norm() < 1e-12, "s: {:?} vs {:?}", general.0, unit.0);
-            assert!((general.1 - unit.1).norm() < 1e-12, "p: {:?} vs {:?}", general.1, unit.1);
+            assert!(
+                (general.0 - unit.0).norm() < 1e-12,
+                "s: {:?} vs {:?}",
+                general.0,
+                unit.0
+            );
+            assert!(
+                (general.1 - unit.1).norm() < 1e-12,
+                "p: {:?} vs {:?}",
+                general.1,
+                unit.1
+            );
             for side in [Side::Transmit, Side::Reflect] {
                 let k_out = if side == Side::Transmit {
                     crate::snell::refract(&k, &n, 1.0, 1.5).unwrap_or(Vec3::z())

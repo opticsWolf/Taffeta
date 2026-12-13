@@ -113,7 +113,13 @@ impl SampleTable {
             Interpolation::Linear => Vec::new(),
             Interpolation::Cubic => natural_cubic(&xs, &ys),
         };
-        Ok(Self { xs, ys, interp, policy, cubic })
+        Ok(Self {
+            xs,
+            ys,
+            interp,
+            policy,
+            cubic,
+        })
     }
 
     /// The sample wavelengths in nm, ascending.
@@ -163,7 +169,11 @@ impl SampleTable {
         match self.policy {
             OutOfRange::Error => f64::NAN,
             OutOfRange::Clamp => {
-                if wavelength_nm < self.xs[0] { self.ys[0] } else { self.ys[self.ys.len() - 1] }
+                if wavelength_nm < self.xs[0] {
+                    self.ys[0]
+                } else {
+                    self.ys[self.ys.len() - 1]
+                }
             }
             OutOfRange::Extrapolate => self.extrapolate(wavelength_nm),
         }
@@ -185,12 +195,18 @@ impl SampleTable {
                 );
                 match self.policy {
                     OutOfRange::Clamp => clamped.mapv(|index| index.re),
-                    OutOfRange::Error => Array1::from_iter(clamped.iter().zip(wavelength_nm.iter()).map(
-                        |(index, &w)| if self.covers(w) { index.re } else { f64::NAN },
-                    )),
-                    OutOfRange::Extrapolate => Array1::from_iter(clamped.iter().zip(wavelength_nm.iter()).map(
-                        |(index, &w)| if self.covers(w) { index.re } else { self.extrapolate(w) },
-                    )),
+                    OutOfRange::Error => Array1::from_iter(
+                        clamped
+                            .iter()
+                            .zip(wavelength_nm.iter())
+                            .map(|(index, &w)| if self.covers(w) { index.re } else { f64::NAN }),
+                    ),
+                    OutOfRange::Extrapolate => Array1::from_iter(
+                        clamped
+                            .iter()
+                            .zip(wavelength_nm.iter())
+                            .map(|(index, &w)| if self.covers(w) { index.re } else { self.extrapolate(w) }),
+                    ),
                 }
             }
             Interpolation::Cubic => Array1::from_iter(wavelength_nm.iter().map(|&w| self.value(w))),
@@ -283,11 +299,7 @@ impl Table {
     ///
     /// # Errors
     /// See [`SampleTable::from_points`].
-    pub fn from_nk(
-        points: &[(f64, f64, f64)],
-        interp: Interpolation,
-        policy: OutOfRange,
-    ) -> Result<Self, TableError> {
+    pub fn from_nk(points: &[(f64, f64, f64)], interp: Interpolation, policy: OutOfRange) -> Result<Self, TableError> {
         let n_points: Vec<(f64, f64)> = points.iter().map(|&(w, n, _)| (w, n)).collect();
         let k_points: Vec<(f64, f64)> = points.iter().map(|&(w, _, k)| (w, k)).collect();
         Ok(Self {
@@ -301,7 +313,10 @@ impl Table {
     /// # Errors
     /// See [`SampleTable::from_points`].
     pub fn from_n(points: &[(f64, f64)], interp: Interpolation, policy: OutOfRange) -> Result<Self, TableError> {
-        Ok(Self { index: SampleTable::from_points(points, interp, policy)?, extinction: None })
+        Ok(Self {
+            index: SampleTable::from_points(points, interp, policy)?,
+            extinction: None,
+        })
     }
 
     /// The index samples.
@@ -374,7 +389,11 @@ impl Absorbing {
     #[must_use]
     pub fn new(refractive: Arc<dyn Material>, extinction: SampleTable) -> Self {
         let name = refractive.name().to_string();
-        Self { name, refractive, extinction }
+        Self {
+            name,
+            refractive,
+            extinction,
+        }
     }
 
     /// Override the display name.

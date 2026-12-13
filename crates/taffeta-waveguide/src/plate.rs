@@ -30,7 +30,7 @@ use taffeta_core::nalgebra::Rotation3;
 use taffeta_core::phase::LinearGrating;
 use taffeta_core::{Aperture, Coating, Frame, Interaction, Material, Surface, Vec3};
 
-use crate::error::{positive, Error, Result};
+use crate::error::{Error, Result, positive};
 use crate::grating::{GuidedGrating, Regional};
 use crate::scene::{Scene, SceneSurface, SurfaceRole};
 
@@ -127,10 +127,7 @@ impl WallBehaviour {
             // No branches at all, which is how an interaction says "absorbed".
             Self::Absorbing => Arc::new(Absorbing),
             Self::Polished => Arc::new(Refractive { branching: true }),
-            Self::Coated(coating) => Arc::new(Coated::new(
-                Arc::new(Refractive { branching: true }),
-                coating.clone(),
-            )),
+            Self::Coated(coating) => Arc::new(Coated::new(Arc::new(Refractive { branching: true }), coating.clone())),
         }
     }
 
@@ -177,7 +174,10 @@ impl Default for EdgeWalls {
 impl EdgeWalls {
     /// The same behaviour on all four edges.
     fn uniform(behaviour: WallBehaviour, open: bool) -> Self {
-        Self { behaviours: core::array::from_fn(|_| behaviour.clone()), open }
+        Self {
+            behaviours: core::array::from_fn(|_| behaviour.clone()),
+            open,
+        }
     }
 
     /// Four absorbing walls, the default.
@@ -331,19 +331,20 @@ impl GratingSpec {
         if !azimuth_rad.is_finite() {
             return Err(Error::InvalidParameter("grating azimuth must be finite".into()));
         }
-        Ok(Self { footprint, period_mm, azimuth_rad, orders, efficiency })
+        Ok(Self {
+            footprint,
+            period_mm,
+            azimuth_rad,
+            orders,
+            efficiency,
+        })
     }
 
     /// A region with a fixed efficiency per order.
     ///
     /// # Errors
     /// See [`GratingSpec::new`].
-    pub fn with_table(
-        footprint: Aperture,
-        period_mm: f64,
-        azimuth_rad: f64,
-        orders: Vec<(i32, f64)>,
-    ) -> Result<Self> {
+    pub fn with_table(footprint: Aperture, period_mm: f64, azimuth_rad: f64, orders: Vec<(i32, f64)>) -> Result<Self> {
         let numbers = orders.iter().map(|&(order, _)| order).collect();
         let efficiency = Arc::new(taffeta_core::interaction::TableEfficiency { orders });
         Self::new(footprint, period_mm, azimuth_rad, numbers, efficiency)
@@ -353,7 +354,10 @@ impl GratingSpec {
     #[must_use]
     pub fn interaction(&self) -> Arc<dyn Interaction> {
         Arc::new(GuidedGrating::new(
-            Arc::new(LinearGrating { period_mm: self.period_mm, angle_rad: self.azimuth_rad }),
+            Arc::new(LinearGrating {
+                period_mm: self.period_mm,
+                angle_rad: self.azimuth_rad,
+            }),
             self.orders.clone(),
             self.efficiency.clone(),
         ))
@@ -487,7 +491,12 @@ impl SlabBuilder {
     fn face_surface(&self, face: Face) -> Result<SceneSurface> {
         let (z_mm, regions, front, back) = match face {
             Face::Bottom => (0.0, &self.bottom, self.ambient.clone(), self.plate_material.clone()),
-            Face::Top => (self.thickness_mm, &self.top, self.plate_material.clone(), self.ambient.clone()),
+            Face::Top => (
+                self.thickness_mm,
+                &self.top,
+                self.plate_material.clone(),
+                self.ambient.clone(),
+            ),
         };
         // Branching: the bare face's Fresnel reflection is real light the
         // waveguide follows, not a loss.
@@ -523,7 +532,8 @@ impl SlabBuilder {
 
     /// One edge wall of this slab, built by its rim's behaviour.
     fn wall_surface(&self, edge: Edge) -> Result<SceneSurface> {
-        self.walls.surface(edge, &self.name, self.outline(), &self.plate_material, &self.ambient)
+        self.walls
+            .surface(edge, &self.name, self.outline(), &self.plate_material, &self.ambient)
     }
 
     /// Builds the scene.
@@ -540,7 +550,13 @@ impl SlabBuilder {
                 walls.push(scene.push(self.wall_surface(edge)?));
             }
         }
-        Ok(Plate { scene, bottom, top, thickness_mm: self.thickness_mm, walls })
+        Ok(Plate {
+            scene,
+            bottom,
+            top,
+            thickness_mm: self.thickness_mm,
+            walls,
+        })
     }
 }
 
@@ -712,27 +728,24 @@ impl CascadeBuilder {
             if let Some(coating) = &face_coating {
                 surface = surface.with_coating(coating.clone());
             }
-            Ok(scene.push(
-                SceneSurface::new(surface, front.clone(), back.clone())
-                    .named(format!("{}.{side}", self.name)),
-            ))
+            Ok(scene
+                .push(SceneSurface::new(surface, front.clone(), back.clone()).named(format!("{}.{side}", self.name))))
         };
         let bottom = face(0.0, &self.ambient, &self.plate_material, "bottom")?;
         let top = face(self.thickness_mm, &self.plate_material, &self.ambient, "top")?;
         let mut mirrors = Vec::with_capacity(self.mirrors.len());
         for (index, spec) in self.mirrors.iter().enumerate() {
             let (tx, ty, tz) = spec.tilt_deg;
-            let surface = Surface::new(
-                Arc::new(Conic::plane()),
-                Arc::new(Reflective { branching: true }),
-            )
-            .with_frame(Frame::from_tilts_deg(spec.center, tx, ty, tz)?)
-            .with_aperture(Aperture::rectangular(spec.half_width_mm, spec.half_height_mm))
-            .with_coating(spec.coating.clone());
-            mirrors.push(scene.push(
-                SceneSurface::new(surface, self.plate_material.clone(), self.plate_material.clone())
-                    .named(format!("{}.mirror{index}", self.name)),
-            ));
+            let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Reflective { branching: true }))
+                .with_frame(Frame::from_tilts_deg(spec.center, tx, ty, tz)?)
+                .with_aperture(Aperture::rectangular(spec.half_width_mm, spec.half_height_mm))
+                .with_coating(spec.coating.clone());
+            mirrors.push(
+                scene.push(
+                    SceneSurface::new(surface, self.plate_material.clone(), self.plate_material.clone())
+                        .named(format!("{}.mirror{index}", self.name)),
+                ),
+            );
         }
         let mut walls = Vec::new();
         if !self.walls.is_open() {
@@ -751,7 +764,13 @@ impl CascadeBuilder {
                 )?));
             }
         }
-        Ok(Cascade { scene, bottom, top, mirrors, walls })
+        Ok(Cascade {
+            scene,
+            bottom,
+            top,
+            mirrors,
+            walls,
+        })
     }
 }
 
@@ -824,13 +843,10 @@ impl FacetSpec {
     /// # Errors
     /// Propagates frame construction errors.
     fn surface(&self, name: &str, plate_material: &Arc<dyn Material>) -> Result<SceneSurface> {
-        let surface = Surface::new(
-            Arc::new(Conic::plane()),
-            Arc::new(Reflective { branching: true }),
-        )
-        .with_frame(self.frame()?)
-        .with_aperture(Aperture::rectangular(self.half_span_mm, self.half_length_mm))
-        .with_coating(self.coating.clone());
+        let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Reflective { branching: true }))
+            .with_frame(self.frame()?)
+            .with_aperture(Aperture::rectangular(self.half_span_mm, self.half_length_mm))
+            .with_coating(self.coating.clone());
         Ok(SceneSurface::new(surface, plate_material.clone(), plate_material.clone()).named(name))
     }
 }
@@ -1059,11 +1075,7 @@ impl FacetArrayBuilder {
     ///
     /// # Errors
     /// [`Error::InvalidParameter`] if the thickness is not positive and finite.
-    pub fn new(
-        plate_material: Arc<dyn Material>,
-        ambient: Arc<dyn Material>,
-        thickness_mm: f64,
-    ) -> Result<Self> {
+    pub fn new(plate_material: Arc<dyn Material>, ambient: Arc<dyn Material>, thickness_mm: f64) -> Result<Self> {
         Ok(Self {
             plate_material,
             ambient,
@@ -1293,7 +1305,11 @@ pub fn out_coupling_facet(guided_sin: f64) -> Result<OutCouplingFacet> {
     let guided = Vec3::new(guided_sin, 0.0, (1.0 - guided_sin * guided_sin).sqrt());
     let normal = unit(Vec3::z() - guided, "out-coupling normal")?;
     let through = unit(Vec3::z() - normal * normal.dot(&Vec3::z()), "out-coupling through")?;
-    Ok(OutCouplingFacet { normal, through, tilt_rad: 0.5 * guided_sin.clamp(-1.0, 1.0).asin() })
+    Ok(OutCouplingFacet {
+        normal,
+        through,
+        tilt_rad: 0.5 * guided_sin.clamp(-1.0, 1.0).asin(),
+    })
 }
 
 /// The normal of a plane that reflects `incoming` onto `outgoing`, oriented
@@ -1357,8 +1373,14 @@ mod tests {
         // Two large faces and the four edge walls.
         assert_eq!(plate.scene.len(), 6);
         assert_eq!(plate.walls.len(), 4);
-        let bottom = plate.scene.surface(plate.bottom).ok_or(Error::InvalidParameter("bottom".into()))?;
-        let top = plate.scene.surface(plate.top).ok_or(Error::InvalidParameter("top".into()))?;
+        let bottom = plate
+            .scene
+            .surface(plate.bottom)
+            .ok_or(Error::InvalidParameter("bottom".into()))?;
+        let top = plate
+            .scene
+            .surface(plate.top)
+            .ok_or(Error::InvalidParameter("top".into()))?;
         // The bottom face's -z side is outside, the top face's -z side is inside.
         assert!((bottom.front.nk(550.0).re - 1.0).abs() < 1e-12);
         assert!((bottom.back.nk(550.0).re - 1.8).abs() < 1e-12);
@@ -1371,13 +1393,24 @@ mod tests {
     fn every_edge_wall_looks_outward_with_the_plate_inside() -> Result<()> {
         let plate = SlabBuilder::new(glass(), air(), 1.0)?.size(5.0, 2.0)?.build()?;
         for edge in Edge::ALL {
-            let id = plate.wall(edge).ok_or(Error::InvalidParameter(format!("{edge:?} wall")))?;
+            let id = plate
+                .wall(edge)
+                .ok_or(Error::InvalidParameter(format!("{edge:?} wall")))?;
             let wall = plate.scene.surface(id).ok_or(Error::InvalidParameter("wall".into()))?;
             // The frame's +z is the outward normal, so the plate material is on
             // the front side and the ambient behind the wall.
-            assert!((wall.surface.frame.axis() - edge.outward()).norm() < 1e-12, "{edge:?} faces out");
-            assert!((wall.front.nk(550.0).re - 1.8).abs() < 1e-12, "{edge:?} inside is the plate");
-            assert!((wall.back.nk(550.0).re - 1.0).abs() < 1e-12, "{edge:?} outside is the ambient");
+            assert!(
+                (wall.surface.frame.axis() - edge.outward()).norm() < 1e-12,
+                "{edge:?} faces out"
+            );
+            assert!(
+                (wall.front.nk(550.0).re - 1.8).abs() < 1e-12,
+                "{edge:?} inside is the plate"
+            );
+            assert!(
+                (wall.back.nk(550.0).re - 1.0).abs() < 1e-12,
+                "{edge:?} outside is the ambient"
+            );
             assert_eq!(wall.role, SurfaceRole::Edge, "{edge:?} books its loss at the edge");
         }
         Ok(())
@@ -1407,7 +1440,11 @@ mod tests {
         assert!(!walls.is_open());
         // The default rim is absorbing on all four edges.
         let default = EdgeWalls::default();
-        assert!(Edge::ALL.iter().all(|e| matches!(default.behaviour(*e), WallBehaviour::Absorbing)));
+        assert!(
+            Edge::ALL
+                .iter()
+                .all(|e| matches!(default.behaviour(*e), WallBehaviour::Absorbing))
+        );
 
         // A polished wall is a plain refractive face, and an absorbing one
         // removes: the ids exist and the roles follow the behaviour.
@@ -1415,9 +1452,13 @@ mod tests {
             .size(5.0, 2.0)?
             .walls(walls)
             .build()?;
-        let plus_x = plate.scene.surface(plate.wall(Edge::PlusX).ok_or(Error::InvalidParameter("wall".into()))?);
+        let plus_x = plate
+            .scene
+            .surface(plate.wall(Edge::PlusX).ok_or(Error::InvalidParameter("wall".into()))?);
         assert!(plus_x.is_some_and(|w| w.role == SurfaceRole::Edge));
-        let minus_x = plate.scene.surface(plate.wall(Edge::MinusX).ok_or(Error::InvalidParameter("wall".into()))?);
+        let minus_x = plate
+            .scene
+            .surface(plate.wall(Edge::MinusX).ok_or(Error::InvalidParameter("wall".into()))?);
         assert!(minus_x.is_some_and(|w| w.role == SurfaceRole::Optical));
         Ok(())
     }
@@ -1432,7 +1473,13 @@ mod tests {
             .build()?;
         // Both faces carry a Regional wrapper now, which the default check
         // distinguishes from a bare Refractive.
-        assert!(!plate.scene.surface(plate.top).map(|s| s.surface.aperture.is_none()).unwrap_or(true));
+        assert!(
+            !plate
+                .scene
+                .surface(plate.top)
+                .map(|s| s.surface.aperture.is_none())
+                .unwrap_or(true)
+        );
         Ok(())
     }
 
@@ -1463,7 +1510,10 @@ mod tests {
         let cascade = CascadeBuilder::new(glass(), air(), 1.0)?.mirror(spec).build()?;
         assert_eq!(cascade.scene.len(), 3);
         assert_eq!(cascade.mirrors.len(), 1);
-        let mirror = cascade.scene.surface(cascade.mirrors[0]).ok_or(Error::InvalidParameter("mirror".into()))?;
+        let mirror = cascade
+            .scene
+            .surface(cascade.mirrors[0])
+            .ok_or(Error::InvalidParameter("mirror".into()))?;
         assert!((mirror.front.nk(550.0).re - 1.8).abs() < 1e-12);
         assert!((mirror.back.nk(550.0).re - 1.8).abs() < 1e-12);
         assert!(mirror.surface.coating.is_some());

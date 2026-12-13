@@ -62,15 +62,24 @@ impl ModelGlass {
     /// determine a distinct model.
     pub fn with_partial_dispersion(nd: f64, vd: f64, d_pgf: f64) -> Result<Self> {
         if !(nd.is_finite() && nd > 1.0) {
-            return Err(Error::InvalidParameter(format!("a model glass needs n_d > 1, got {nd}")));
+            return Err(Error::InvalidParameter(format!(
+                "a model glass needs n_d > 1, got {nd}"
+            )));
         }
         if !(vd.is_finite() && vd > 0.0) {
-            return Err(Error::InvalidParameter(format!("a model glass needs V_d > 0, got {vd}")));
+            return Err(Error::InvalidParameter(format!(
+                "a model glass needs V_d > 0, got {vd}"
+            )));
         }
         if !d_pgf.is_finite() {
             return Err(Error::InvalidParameter(format!("ΔP_g,F must be finite, got {d_pgf}")));
         }
-        Ok(Self { nd, vd, d_pgf, fit: fit_cauchy(nd, vd, d_pgf)? })
+        Ok(Self {
+            nd,
+            vd,
+            d_pgf,
+            fit: fit_cauchy(nd, vd, d_pgf)?,
+        })
     }
 
     /// The specified `n_d`.
@@ -134,7 +143,9 @@ fn fit_cauchy(nd: f64, vd: f64, d_pgf: f64) -> Result<ExtendedCauchy> {
     ];
     let [a, b, c, d] = solve4(rows, [nd, n_c, n_f, n_g])?;
     if ![a, b, c, d].iter().all(|coefficient| coefficient.is_finite()) {
-        return Err(Error::InvalidParameter(format!("the model-glass fit for n_d = {nd} is not finite")));
+        return Err(Error::InvalidParameter(format!(
+            "the model-glass fit for n_d = {nd} is not finite"
+        )));
     }
     Ok(ExtendedCauchy::new(a, b, c, d))
 }

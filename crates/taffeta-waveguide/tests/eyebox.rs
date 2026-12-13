@@ -12,14 +12,14 @@ mod support;
 
 use std::sync::Arc;
 
-use support::{air, n_glass, table, DETECTOR_Z, LAMBDA_NM, N_PLATE, PERIOD_MM, THICKNESS};
+use support::{DETECTOR_Z, LAMBDA_NM, N_PLATE, PERIOD_MM, THICKNESS, air, n_glass, table};
 
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::Absorbing;
 use taffeta_core::{Aperture, Frame, Interaction, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    Error, Eyebox, Face, FieldGrid, GratingSpec, Plate, PupilGrid, SceneSurface, SlabBuilder, SourceGrid,
-    TraceConfig, Tracer, Uniformity,
+    Error, Eyebox, Face, FieldGrid, GratingSpec, Plate, PupilGrid, SceneSurface, SlabBuilder, SourceGrid, TraceConfig,
+    Tracer, Uniformity,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -27,11 +27,9 @@ type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 /// A detector plane at the eye relief whose local (x, y) is global (x, y).
 fn detector(half_width_mm: f64) -> core::result::Result<Surface, taffeta_core::Error> {
     let interaction: Arc<dyn Interaction> = Arc::new(Absorbing);
-    Ok(
-        Surface::new(Arc::new(Conic::plane()), interaction)
-            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, DETECTOR_Z))?)
-            .with_aperture(Aperture::rectangular(half_width_mm, 8.0)),
-    )
+    Ok(Surface::new(Arc::new(Conic::plane()), interaction)
+        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, DETECTOR_Z))?)
+        .with_aperture(Aperture::rectangular(half_width_mm, 8.0)))
 }
 
 #[test]
@@ -50,7 +48,10 @@ fn efficiency_reproduces_the_analytic_out_coupler_series() -> TestResult {
     let n = support::out_couple_positions().len();
     let expected = support::geometric_total(eta, n);
     let measured = eyebox.efficiency(0, 0)?;
-    assert!((measured - expected).abs() < 1e-12, "efficiency {measured} vs {expected}");
+    assert!(
+        (measured - expected).abs() < 1e-12,
+        "efficiency {measured} vs {expected}"
+    );
     assert!((eyebox.efficiency_all() - expected).abs() < 1e-12);
     assert!((eyebox.outside()).abs() < 1e-12, "the eye window catches everything");
 
@@ -73,8 +74,12 @@ fn efficiency_reproduces_the_analytic_out_coupler_series() -> TestResult {
 
 /// A slab with a symmetric in-coupler and two mirrored out-couplers.
 fn symmetric_plate(out_eta: f64) -> core::result::Result<(Plate, usize), Error> {
-    let in_coupler =
-        GratingSpec::with_table(Aperture::rectangular(1.0, 3.0), PERIOD_MM, 0.0, vec![(1, 0.5), (-1, 0.5)])?;
+    let in_coupler = GratingSpec::with_table(
+        Aperture::rectangular(1.0, 3.0),
+        PERIOD_MM,
+        0.0,
+        vec![(1, 0.5), (-1, 0.5)],
+    )?;
     // The grating vector flips with x, which is what makes the design mirror
     // symmetric: both out-couplers take order −1 of their own vector.
     let right = GratingSpec::with_table(
@@ -95,7 +100,9 @@ fn symmetric_plate(out_eta: f64) -> core::result::Result<(Plate, usize), Error> 
         .region(Face::Top, right)
         .region(Face::Top, left)
         .build()?;
-    let eye = plate.scene.push(SceneSurface::new(detector(15.0)?, air(), air()).detector().named("eye"));
+    let eye = plate
+        .scene
+        .push(SceneSurface::new(detector(15.0)?, air(), air()).detector().named("eye"));
     Ok((plate, eye))
 }
 
@@ -130,7 +137,11 @@ fn a_symmetric_system_gives_a_symmetric_map() -> TestResult {
     // Both halves out-couple the same number of times; each starts with half
     // the flux, so the eyebox sees the single-sided series.
     let expected = support::geometric_total(eta, 4);
-    assert!((eyebox.efficiency(0, 0)? - expected).abs() < 1e-12, "efficiency {}", eyebox.efficiency(0, 0)?);
+    assert!(
+        (eyebox.efficiency(0, 0)? - expected).abs() < 1e-12,
+        "efficiency {}",
+        eyebox.efficiency(0, 0)?
+    );
     let uniformity = eyebox.uniformity(0, 0)?;
     assert!(uniformity.occupied >= 6, "occupied {}", uniformity.occupied);
     assert!(uniformity.min_over_max > 0.0);

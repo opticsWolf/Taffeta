@@ -75,12 +75,12 @@ pub struct UnknownGlass {
 /// # Errors
 /// [`UnknownGlass`] when the catalogue has no entry under the name and the file
 /// gives no index to model the glass from.
-pub fn resolve(
-    glass: &FormatGlass,
-    catalogue: &MaterialLibrary,
-) -> core::result::Result<ResolvedGlass, UnknownGlass> {
+pub fn resolve(glass: &FormatGlass, catalogue: &MaterialLibrary) -> core::result::Result<ResolvedGlass, UnknownGlass> {
     if let Some(material) = catalogue.get(&glass.name) {
-        return Ok(ResolvedGlass { material, source: GlassSource::Catalogue });
+        return Ok(ResolvedGlass {
+            material,
+            source: GlassSource::Catalogue,
+        });
     }
     model(glass, catalogue)
 }
@@ -103,11 +103,17 @@ pub(super) fn model(
                 NavetteMaterial::new(glass.name.clone(), model)
                     .with_validity(MODEL_GLASS_RANGE_NM.0, MODEL_GLASS_RANGE_NM.1),
             );
-            Ok(ResolvedGlass { material, source: GlassSource::ModelGlass { nd, vd } })
+            Ok(ResolvedGlass {
+                material,
+                source: GlassSource::ModelGlass { nd, vd },
+            })
         }
         (Some(index), None) => {
             let material: Arc<dyn Material> = Arc::new(Constant::real(glass.name.clone(), index));
-            Ok(ResolvedGlass { material, source: GlassSource::ConstantIndex { index } })
+            Ok(ResolvedGlass {
+                material,
+                source: GlassSource::ConstantIndex { index },
+            })
         }
         _ => Err(UnknownGlass {
             name: glass.name.clone(),

@@ -51,11 +51,16 @@ impl<T> Resolution<'_, T> {
         if self.alternatives.is_empty() {
             return None;
         }
-        let alternatives = self.alternatives.iter()
+        let alternatives = self
+            .alternatives
+            .iter()
             .map(|entry| format!("`{}` in `{}`", entry.name, entry.catalogue))
-            .collect::<Vec<_>>().join(", ");
-        Some(format!("selected `{}` in `{}`; also matched {alternatives}",
-            self.winner.name, self.winner.catalogue))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!(
+            "selected `{}` in `{}`; also matched {alternatives}",
+            self.winner.name, self.winner.catalogue
+        ))
     }
 }
 
@@ -67,7 +72,9 @@ pub struct NamedCatalogue<T> {
 
 impl<T> Default for NamedCatalogue<T> {
     fn default() -> Self {
-        Self { entries: BTreeMap::new() }
+        Self {
+            entries: BTreeMap::new(),
+        }
     }
 }
 
@@ -77,7 +84,11 @@ impl<T> NamedCatalogue<T> {
     pub fn insert(&mut self, catalogue: &str, name: &str, value: T) {
         let entries = self.entries.entry(name.to_ascii_lowercase()).or_default();
         entries.retain(|entry| !(entry.catalogue.eq_ignore_ascii_case(catalogue) && entry.name == name));
-        entries.push(CatalogueEntry { catalogue: catalogue.to_owned(), name: name.to_owned(), value });
+        entries.push(CatalogueEntry {
+            catalogue: catalogue.to_owned(),
+            name: name.to_owned(),
+            value,
+        });
     }
 
     /// Looks for an exact match across the listed catalogues, then repeats
@@ -89,17 +100,25 @@ impl<T> NamedCatalogue<T> {
     #[must_use]
     pub fn resolve(&self, name: &str, catalogues: &[&str]) -> Option<Resolution<'_, T>> {
         let entries = self.entries.get(&name.to_ascii_lowercase())?;
-        let mut matches: Vec<_> = entries.iter().rev().filter_map(|entry| {
-            let priority = if catalogues.is_empty() {
-                0
-            } else {
-                catalogues.iter().position(|catalogue| entry.catalogue.eq_ignore_ascii_case(catalogue))?
-            };
-            Some((entry.name != name, priority, entry))
-        }).collect();
+        let mut matches: Vec<_> = entries
+            .iter()
+            .rev()
+            .filter_map(|entry| {
+                let priority = if catalogues.is_empty() {
+                    0
+                } else {
+                    catalogues
+                        .iter()
+                        .position(|catalogue| entry.catalogue.eq_ignore_ascii_case(catalogue))?
+                };
+                Some((entry.name != name, priority, entry))
+            })
+            .collect();
         matches.sort_by_key(|&(folded, priority, _)| (folded, priority));
         let &(folded, _, winner) = matches.first()?;
-        let alternatives = matches.into_iter().skip(1)
+        let alternatives = matches
+            .into_iter()
+            .skip(1)
             .take_while(|&(other_folded, _, _)| other_folded == folded)
             .map(|(_, _, entry)| entry)
             .collect();
@@ -161,8 +180,11 @@ impl MaterialLibrary {
     /// wins across all catalogues, ignoring ASCII case.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<Arc<dyn Material>> {
-        self.catalogue.entries.get(&name.to_ascii_lowercase())?
-            .last().map(|entry| Arc::clone(&entry.value))
+        self.catalogue
+            .entries
+            .get(&name.to_ascii_lowercase())?
+            .last()
+            .map(|entry| Arc::clone(&entry.value))
     }
 
     /// Look up with the legacy collision rule of [`Self::get`], with a
@@ -194,9 +216,14 @@ impl MaterialLibrary {
     #[must_use]
     pub fn closest_name_within(&self, query: &str, max_distance: usize) -> Option<&str> {
         let query = query.to_ascii_lowercase();
-        self.catalogue.entries
+        self.catalogue
+            .entries
             .iter()
-            .filter_map(|(key, bucket)| bucket.last().map(|entry| (edit_distance(&query, key), entry.value.name())))
+            .filter_map(|(key, bucket)| {
+                bucket
+                    .last()
+                    .map(|entry| (edit_distance(&query, key), entry.value.name()))
+            })
             .filter(|(distance, _)| *distance <= max_distance)
             .min_by_key(|(distance, _)| *distance)
             .map(|(_, name)| name)
@@ -206,7 +233,13 @@ impl MaterialLibrary {
     /// duplicates: two spellings of one glass are listed once.
     #[must_use]
     pub fn names(&self) -> Vec<&str> {
-        let mut names: Vec<&str> = self.catalogue.entries.values().flatten().map(|entry| entry.value.name()).collect();
+        let mut names: Vec<&str> = self
+            .catalogue
+            .entries
+            .values()
+            .flatten()
+            .map(|entry| entry.value.name())
+            .collect();
         names.sort_unstable();
         names.dedup();
         names
@@ -260,7 +293,12 @@ mod tests {
     /// fits live in `taffeta_materials::presets()`.
     fn sample_library() -> MaterialLibrary {
         let mut library = MaterialLibrary::new();
-        for (name, n) in [("N-BK7", 1.5168), ("N-SF11", 1.7847), ("F2", 1.6200), ("fused silica", 1.4585)] {
+        for (name, n) in [
+            ("N-BK7", 1.5168),
+            ("N-SF11", 1.7847),
+            ("F2", 1.6200),
+            ("fused silica", 1.4585),
+        ] {
             library.insert(Arc::new(Constant::real(name, n)));
         }
         let bk7 = require(&library, "N-BK7");
@@ -275,24 +313,36 @@ mod tests {
         library.insert_in("crystals", Arc::new(Constant::real("BaF2", 1.4)));
         assert_eq!(library.len(), 2);
 
-        let schott = library.resolve("BAF2", &["schott"]).unwrap_or_else(|| panic!("SCHOTT glass missing"));
-        let crystal = library.resolve("BAF2", &["crystals"]).unwrap_or_else(|| panic!("crystal missing"));
+        let schott = library
+            .resolve("BAF2", &["schott"])
+            .unwrap_or_else(|| panic!("SCHOTT glass missing"));
+        let crystal = library
+            .resolve("BAF2", &["crystals"])
+            .unwrap_or_else(|| panic!("crystal missing"));
         assert_eq!(schott.winner.name, "BAF2");
         assert_eq!(crystal.winner.name, "BaF2");
-        let bare = library.resolve("baf2", &[]).unwrap_or_else(|| panic!("folded lookup missed"));
+        let bare = library
+            .resolve("baf2", &[])
+            .unwrap_or_else(|| panic!("folded lookup missed"));
         assert!(bare.ambiguity().is_some());
         assert_eq!(bare.alternatives.len(), 1);
-        let exact = library.resolve("BAF2", &["crystals", "SCHOTT"]).unwrap_or_else(|| panic!("exact lookup missed"));
+        let exact = library
+            .resolve("BAF2", &["crystals", "SCHOTT"])
+            .unwrap_or_else(|| panic!("exact lookup missed"));
         assert_eq!(exact.winner.catalogue, "SCHOTT");
         assert!(exact.alternatives.is_empty());
 
         library.insert_in("crystals", Arc::new(Constant::real("BAF2", 1.45)));
         library.insert_in("SCHOTT", Arc::new(Constant::real("BAF2", 1.7)));
         assert_eq!(library.len(), 3);
-        let ordered = library.resolve("BAF2", &["crystals", "SCHOTT"]).unwrap_or_else(|| panic!("ordered lookup missed"));
+        let ordered = library
+            .resolve("BAF2", &["crystals", "SCHOTT"])
+            .unwrap_or_else(|| panic!("ordered lookup missed"));
         assert_eq!(ordered.winner.catalogue, "crystals");
         assert_eq!(ordered.alternatives[0].catalogue, "SCHOTT");
-        let within_catalogue = library.resolve("baf2", &["crystals"]).unwrap_or_else(|| panic!("crystal lookup missed"));
+        let within_catalogue = library
+            .resolve("baf2", &["crystals"])
+            .unwrap_or_else(|| panic!("crystal lookup missed"));
         assert_eq!(within_catalogue.alternatives[0].name, "BaF2");
 
         let legacy = require(&library, "BaF2");
@@ -318,7 +368,10 @@ mod tests {
         library.insert(Arc::new(Constant::real("test", 1.5)));
         library.insert(Arc::new(Constant::real("test", 2.5)));
         assert_eq!(library.len(), 1);
-        let replaced = library.get("test").map(|material| material.n(500.0)).unwrap_or_default();
+        let replaced = library
+            .get("test")
+            .map(|material| material.n(500.0))
+            .unwrap_or_default();
         assert!((replaced - 2.5).abs() < 1e-15);
 
         let glass: Arc<dyn Material> = Arc::new(Constant::real("N-BK7", 1.5168));
@@ -326,14 +379,21 @@ mod tests {
         library.insert_as("BK7", glass);
         assert_eq!(library.len(), 3);
         // Both names reach the same material, whose display name is its own.
-        assert_eq!(library.get("bk7").map(|material| material.name().to_string()), Some("N-BK7".to_string()));
+        assert_eq!(
+            library.get("bk7").map(|material| material.name().to_string()),
+            Some("N-BK7".to_string())
+        );
         assert_eq!(library.names(), vec!["N-BK7", "test"]);
     }
 
     #[test]
     fn a_near_miss_suggests_the_closest_name() {
         let library = sample_library();
-        let error = library.require("n-bk77").err().map(|error| error.to_string()).unwrap_or_default();
+        let error = library
+            .require("n-bk77")
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
         assert!(error.contains("did you mean"), "{error}");
         assert!(error.contains("N-BK7"), "{error}");
         assert_eq!(library.closest_name("n-bk7"), Some("N-BK7"));
@@ -346,7 +406,11 @@ mod tests {
         assert_eq!(library.closest_name("unobtainium"), None);
         assert!(library.closest_name_within("unobtainium", 20).is_some());
         assert_eq!(library.closest_name_within("unobtainium", 3), None);
-        let error = library.require("unobtainium").err().map(|error| error.to_string()).unwrap_or_default();
+        let error = library
+            .require("unobtainium")
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
         assert!(error.contains("material not found"), "{error}");
         assert!(!error.contains("did you mean"), "{error}");
     }

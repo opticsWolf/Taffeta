@@ -32,13 +32,13 @@ use std::time::Instant;
 use taffeta_core::compensated::CompensatedSum;
 use taffeta_core::material::{Constant, Material, Vacuum};
 use taffeta_core::types::Ray;
-use taffeta_core::{interaction, Aperture, Conic, Surface};
+use taffeta_core::{Aperture, Conic, Surface, interaction};
 use taffeta_seq::aiming::Launcher;
-use taffeta_seq::field::Pupil;
-use taffeta_seq::analysis::sampling::PupilPattern;
 use taffeta_seq::analysis::Wavefront;
+use taffeta_seq::analysis::sampling::PupilPattern;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::Field;
+use taffeta_seq::field::Pupil;
 use taffeta_seq::system::{Conjugate, SeqSurface, SequentialSystem};
 use taffeta_seq::trace;
 
@@ -168,7 +168,12 @@ fn a_long_path_is_the_correctly_rounded_sum_of_its_segments() -> TestResult {
     // exact and no summation could lose anything — and deliberately not all the
     // same, which also sums exactly.
     let system = glass_stack(32, 40.0 * std::f64::consts::PI, 1.5).resolve()?;
-    let ray = Ray::new(taffeta_core::Vec3::new(0.0, 0.0, -100.0), taffeta_core::Vec3::z(), common::D_LINE, 1.0)?;
+    let ray = Ray::new(
+        taffeta_core::Vec3::new(0.0, 0.0, -100.0),
+        taffeta_core::Vec3::z(),
+        common::D_LINE,
+        1.0,
+    )?;
     let result = trace::trace(&system, &ray)?;
     assert!(result.blocked.is_none(), "{:?}", result.blocked);
     assert_eq!(result.reached(), 32);
@@ -211,7 +216,11 @@ fn a_long_path_is_the_correctly_rounded_sum_of_its_segments() -> TestResult {
     // The geometric path is summed the same way, and is shorter by the index.
     let geometric = exact_sum(result.records.iter().map(|record| record.segment_mm));
     assert!((result.path_mm - geometric).abs() <= 2.0 * geometric.abs() * f64::EPSILON);
-    assert!((5e3..7e3).contains(&result.path_mm), "the path is long: {} mm", result.path_mm);
+    assert!(
+        (5e3..7e3).contains(&result.path_mm),
+        "the path is long: {} mm",
+        result.path_mm
+    );
     Ok(())
 }
 
@@ -305,12 +314,18 @@ fn samples(
         }
     };
     let infinite = matches!(system.conjugate(), Conjugate::Infinite);
-    let n_object = if infinite { launcher.paraxial().object_index() } else { 0.0 };
+    let n_object = if infinite {
+        launcher.paraxial().object_index()
+    } else {
+        0.0
+    };
     let mut out = Vec::new();
     for pupil in PupilPattern::hexapolar(rings).points() {
         let aimed = launcher.aim(field, pupil)?;
         let result = trace::trace(system, &aimed.ray)?;
-        let Some(image) = result.record_at_image(system) else { continue };
+        let Some(image) = result.record_at_image(system) else {
+            continue;
+        };
         let delta = image.point - chief_point;
         let to_reference = match radius {
             Some(radius) => {
@@ -334,17 +349,20 @@ fn samples(
         } else {
             0.0
         };
-        out.push(Sample { ray: aimed.ray, result, to_reference, offset });
+        out.push(Sample {
+            ray: aimed.ray,
+            result,
+            to_reference,
+            offset,
+        });
     }
     Ok((out, chief, radius, n_image))
 }
 
 /// What [`samples`] hands back: the samples, the chief's trace, the reference
 /// radius and the image index.
-type TestResult2 = core::result::Result<
-    (Vec<Sample>, trace::TraceResult, Option<f64>, f64),
-    Box<dyn std::error::Error>,
->;
+type TestResult2 =
+    core::result::Result<(Vec<Sample>, trace::TraceResult, Option<f64>, f64), Box<dyn std::error::Error>>;
 
 #[test]
 fn the_cooke_opd_is_the_old_one_to_within_its_rounding() -> TestResult {
@@ -414,11 +432,7 @@ fn a_long_path_wavefront_keeps_its_digits() -> TestResult {
     let (traced, chief, radius, n_image) = samples(&system, field, 6, 8.0, wavelength_nm)?;
     assert_eq!(traced.len(), wavefront.used(), "every sample reached the image");
     let wavelength_mm = wavelength_nm * 1e-6;
-    assert!(
-        chief.opl_mm > 2e3,
-        "the chief's optical path is {} mm",
-        chief.opl_mm
-    );
+    assert!(chief.opl_mm > 2e3, "the chief's optical path is {} mm", chief.opl_mm);
     assert!(
         (chief.records.len() as f64) >= 40.0,
         "the path is many segments: {}",
@@ -594,14 +608,14 @@ fn the_cost_of_a_chief_relative_opd() -> TestResult {
                                 .trace_to_image_relative(black_box(&system), ray, &indices, &reference)
                                 .expect("traces")
                         } else {
-                            buffers.trace_to_image(black_box(&system), ray, &indices).expect("traces")
+                            buffers
+                                .trace_to_image(black_box(&system), ray, &indices)
+                                .expect("traces")
                         };
                         black_box(summary.opl_mm);
                     }
                 }
-                samples.push(
-                    start.elapsed().as_secs_f64() * 1e9 / (f64::from(rounds) * rays.len() as f64),
-                );
+                samples.push(start.elapsed().as_secs_f64() * 1e9 / (f64::from(rounds) * rays.len() as f64));
             }
         }
         let _ = pair;
@@ -619,6 +633,10 @@ fn the_cost_of_a_chief_relative_opd() -> TestResult {
         new / old,
         rays.len()
     );
-    assert!(new <= 1.10 * old, "the chief-relative bundle is {:.3}× the absolute one", new / old);
+    assert!(
+        new <= 1.10 * old,
+        "the chief-relative bundle is {:.3}× the absolute one",
+        new / old
+    );
     Ok(())
 }

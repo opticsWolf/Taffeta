@@ -176,7 +176,9 @@ pub fn expansion_plate_with_rim(
                 .with_frame(Frame::translation(Vec3::new(0.0, 0.0, DETECTOR_Z))?)
                 // Only the eyebox window: light leaving through the open plate
                 // edge has missed the eye and must stay in the escaped bucket.
-                .with_aperture(Aperture::rectangular((OUT_TO - OUT_FROM) / 2.0, 3.0).decentered((OUT_TO + OUT_FROM) / 2.0, 0.0)),
+                .with_aperture(
+                    Aperture::rectangular((OUT_TO - OUT_FROM) / 2.0, 3.0).decentered((OUT_TO + OUT_FROM) / 2.0, 0.0),
+                ),
             air(),
             air(),
         )

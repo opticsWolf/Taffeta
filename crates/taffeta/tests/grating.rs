@@ -20,7 +20,7 @@
 
 use std::path::{Path, PathBuf};
 
-use taffeta::import::{self, ImportedSystem, ImportWarningKind};
+use taffeta::import::{self, ImportWarningKind, ImportedSystem};
 use taffeta_core::InteractionKind;
 use taffeta_core::types::Ray;
 use taffeta_materials::presets;
@@ -115,8 +115,7 @@ fn the_grating_fixture_imports_as_a_diffractive_row() {
             .report
             .warnings
             .iter()
-            .any(|finding| finding.kind == ImportWarningKind::GratingOrder
-                && finding.surface == Some(3)),
+            .any(|finding| finding.kind == ImportWarningKind::GratingOrder && finding.surface == Some(3)),
         "the grating's single order is a finding: {}",
         imported.report
     );
@@ -170,7 +169,10 @@ fn the_image_position_is_the_grating_equation_and_the_geometry() {
     let ray = chief_ray(&imported, Field::on_axis(), wavelength_nm);
     let result = trace::trace(&resolved, &ray).expect("the axial chief ray traces");
     let grating = result.record(2).expect("the grating is reached");
-    assert!(grating.point.y.abs() < 1e-15, "the axis meets the grating at y = 0: {grating:?}");
+    assert!(
+        grating.point.y.abs() < 1e-15,
+        "the axis meets the grating at y = 0: {grating:?}"
+    );
     let sin_theta2 = hand_derived_sin_theta2(0.0, wavelength_nm);
     let image = result.record(3).expect("the image plane is reached");
     assert!(

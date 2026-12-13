@@ -159,7 +159,10 @@ fn the_unit_record_uses_its_first_argument() {
     let system = common::parse(b"MODE SEQ\nUNIT MM X W X CM MR CPMM\nSURF 0\nCURV 0.02\n");
     common::assert_close(system.surfaces[0].curvature_per_mm, 0.02);
     assert!(
-        system.warnings.iter().any(|warning| warning.detail.contains("display units")),
+        system
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("display units")),
         "{:?}",
         system.warnings
     );

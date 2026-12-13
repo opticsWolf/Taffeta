@@ -218,20 +218,16 @@ mod tests {
     #[test]
     fn power_fringes_and_radius_tolerance_are_detected_as_double_counting() {
         let t: SurfaceTolerances =
-            serde_json::from_str(r#"{"radius_mm":{"plus":0.5},"form":{"power_fringes":3.0}}"#)
-                .expect("parses");
+            serde_json::from_str(r#"{"radius_mm":{"plus":0.5},"form":{"power_fringes":3.0}}"#).expect("parses");
         assert!(t.double_counts_radius());
-        let ok: SurfaceTolerances = serde_json::from_str(
-            r#"{"radius_mm":{"plus":0.5},"form":{"irregularity_fringes":0.5}}"#,
-        )
-        .expect("parses");
+        let ok: SurfaceTolerances =
+            serde_json::from_str(r#"{"radius_mm":{"plus":0.5},"form":{"irregularity_fringes":0.5}}"#).expect("parses");
         assert!(!ok.double_counts_radius());
     }
 
     #[test]
     fn a_centering_tolerance_requires_a_datum() {
-        let err = serde_json::from_str::<Centering>(r#"{"tilt_arcmin":2.0}"#)
-            .expect_err("datum_ref is required");
+        let err = serde_json::from_str::<Centering>(r#"{"tilt_arcmin":2.0}"#).expect_err("datum_ref is required");
         assert!(err.to_string().contains("datum_ref"), "{err}");
     }
 }

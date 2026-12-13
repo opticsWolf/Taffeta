@@ -11,14 +11,12 @@ mod support;
 
 use std::sync::Arc;
 
-use support::{
-    expansion_plate, out_couple_positions, table, LAMBDA_NM, OUT_FROM, OUT_TO,
-};
+use support::{LAMBDA_NM, OUT_FROM, OUT_TO, expansion_plate, out_couple_positions, table};
 
 use taffeta_core::interaction::OrderEfficiency;
 use taffeta_waveguide::{
-    Eyebox, GradedEfficiency, GradedProfile, LinearRamp, SeparableProfile, Table1D, Table2D,
-    TraceConfig, Tracer, UniformProfile, Uniformity,
+    Eyebox, GradedEfficiency, GradedProfile, LinearRamp, SeparableProfile, Table1D, Table2D, TraceConfig, Tracer,
+    UniformProfile, Uniformity,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -55,10 +53,7 @@ fn eyebox_map(graded: Arc<dyn OrderEfficiency>) -> core::result::Result<Uniformi
 
 /// A 2-D table that varies along x through `values` at `positions` and is
 /// constant along y, i.e. a 1-D coupler written as a 2-D profile.
-fn x_table(
-    positions: &[f64],
-    values: &[f64],
-) -> core::result::Result<Table2D, Box<dyn std::error::Error>> {
+fn x_table(positions: &[f64], values: &[f64]) -> core::result::Result<Table2D, Box<dyn std::error::Error>> {
     let mut samples = Vec::with_capacity(values.len() * 2);
     for _ in [-2.0, 2.0] {
         samples.extend_from_slice(values);
@@ -120,10 +115,7 @@ fn an_inverse_series_2d_table_flattens_the_map_completely() -> TestResult {
     let positions = out_couple_positions();
     let n = positions.len();
     let etas: Vec<f64> = (0..n).map(|k| 1.0 / (n - k) as f64).collect();
-    let graded = Arc::new(GradedEfficiency::replacing(
-        Arc::new(x_table(&positions, &etas)?),
-        -1,
-    ));
+    let graded = Arc::new(GradedEfficiency::replacing(Arc::new(x_table(&positions, &etas)?), -1));
     let series = delivered_series(Arc::clone(&graded) as Arc<dyn OrderEfficiency>)?;
     assert_eq!(series.len(), n);
     for (k, energy) in series.iter().enumerate() {
@@ -142,10 +134,7 @@ fn a_2d_graded_coupler_follows_the_profile_at_the_hit_positions() -> TestResult 
     // r_{k+1} = r_k·(1 − η(x_k)).
     let positions = out_couple_positions();
     let profile = rising_ramp(&positions)?;
-    let series = delivered_series(Arc::new(GradedEfficiency::replacing(
-        Arc::new(profile.clone()),
-        -1,
-    )))?;
+    let series = delivered_series(Arc::new(GradedEfficiency::replacing(Arc::new(profile.clone()), -1)))?;
     let mut remaining = 1.0;
     for (k, x) in positions.iter().enumerate() {
         let eta = profile.at(*x, 0.0);
@@ -214,11 +203,7 @@ fn a_separable_profile_reproduces_the_table1d_it_factorises() -> TestResult {
 fn a_2d_table_is_exact_at_its_nodes_and_bilinear_between_them() -> TestResult {
     // Two samples per axis: every interior point is a bilinear mix of the four
     // corners, and the node values come back exactly.
-    let table = Table2D::new(
-        vec![OUT_FROM, OUT_TO],
-        vec![-1.0, 1.0],
-        vec![0.1, 0.2, 0.3, 0.4],
-    )?;
+    let table = Table2D::new(vec![OUT_FROM, OUT_TO], vec![-1.0, 1.0], vec![0.1, 0.2, 0.3, 0.4])?;
     for (ix, x) in [OUT_FROM, OUT_TO].iter().enumerate() {
         for (iy, y) in [-1.0, 1.0].iter().enumerate() {
             let node = table.at_node(ix, iy).ok_or("no node")?;

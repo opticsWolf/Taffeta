@@ -132,7 +132,10 @@ impl PathRecord {
     /// Number of total-internal-reflection steps.
     #[must_use]
     pub fn tir_count(&self) -> usize {
-        self.steps.iter().filter(|s| s.kind == BranchKind::TotalInternalReflection).count()
+        self.steps
+            .iter()
+            .filter(|s| s.kind == BranchKind::TotalInternalReflection)
+            .count()
     }
 
     /// The diffraction orders taken, in order of occurrence.
@@ -168,7 +171,10 @@ mod tests {
 
     /// A step with a field, the way a polarized trace writes one.
     fn polarized_step(surface: usize, energy: f64, field: ComplexField) -> PathStep {
-        PathStep { field: Some(field), ..step(surface, BranchKind::Reflected, energy) }
+        PathStep {
+            field: Some(field),
+            ..step(surface, BranchKind::Reflected, energy)
+        }
     }
 
     #[test]
@@ -192,7 +198,10 @@ mod tests {
             step(0, BranchKind::Refracted, 0.9),
             step(0, BranchKind::TotalInternalReflection, 0.9),
         ];
-        steps.push(PathStep { n_before: 1.5, ..step(0, BranchKind::Refracted, 0.81) });
+        steps.push(PathStep {
+            n_before: 1.5,
+            ..step(0, BranchKind::Refracted, 0.81)
+        });
         let record = PathRecord { steps };
         assert!((record.path_mm() - 3.0).abs() < 1e-15);
         assert!((record.opl_mm() - 3.5).abs() < 1e-15);
@@ -201,9 +210,13 @@ mod tests {
     #[test]
     fn a_polarized_record_carries_its_fields() {
         let field = taffeta_core::polarization::as_complex(&Vec3::new(0.0, 1.0, 0.0));
-        let record = PathRecord { steps: vec![polarized_step(1, 0.5, field)] };
+        let record = PathRecord {
+            steps: vec![polarized_step(1, 0.5, field)],
+        };
         assert_eq!(record.polarized_steps(), 1);
-        let power: f64 = record.final_field().map_or(0.0, |e| e.iter().map(|z| z.norm_sqr()).sum());
+        let power: f64 = record
+            .final_field()
+            .map_or(0.0, |e| e.iter().map(|z| z.norm_sqr()).sum());
         assert!((power - 1.0).abs() < 1e-15);
         assert!(PathRecord::default().final_field().is_none());
         assert_eq!(PathRecord::default().polarized_steps(), 0);
@@ -213,9 +226,23 @@ mod tests {
     fn a_record_reports_its_own_contents() {
         let record = PathRecord {
             steps: vec![
-                step(2, BranchKind::Diffracted { order: 1, side: Side::Transmit }, 0.9),
+                step(
+                    2,
+                    BranchKind::Diffracted {
+                        order: 1,
+                        side: Side::Transmit,
+                    },
+                    0.9,
+                ),
                 step(0, BranchKind::TotalInternalReflection, 0.9),
-                step(2, BranchKind::Diffracted { order: -1, side: Side::Transmit }, 0.3),
+                step(
+                    2,
+                    BranchKind::Diffracted {
+                        order: -1,
+                        side: Side::Transmit,
+                    },
+                    0.3,
+                ),
                 step(0, BranchKind::TotalInternalReflection, 0.3),
             ],
         };

@@ -49,7 +49,10 @@ fn glass(n: f64) -> Arc<dyn Material> {
 
 /// Aluminium near the d line, `n + ik`.
 fn aluminium() -> Arc<dyn Material> {
-    Arc::new(Constant { name: "Al".to_string(), index: Index::new(0.96, 6.69) })
+    Arc::new(Constant {
+        name: "Al".to_string(),
+        index: Index::new(0.96, 6.69),
+    })
 }
 
 fn re(n: f64) -> Index {
@@ -96,18 +99,14 @@ fn reflect_amplitudes(n1: f64, n2: Index, cos_1: f64) -> (Index, Index) {
 }
 
 /// A plane face at `z` on the axis, optionally reflective and optionally coated.
-fn plane_surface(
-    z: f64,
-    reflective: bool,
-    coating: bool,
-) -> core::result::Result<Surface, taffeta_core::Error> {
+fn plane_surface(z: f64, reflective: bool, coating: bool) -> core::result::Result<Surface, taffeta_core::Error> {
     let interaction: Arc<dyn Interaction> = if reflective {
         Arc::new(Reflective::default())
     } else {
         Arc::new(Refractive::default())
     };
-    let mut surface = Surface::new(Arc::new(Conic::plane()), interaction)
-        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?);
+    let mut surface =
+        Surface::new(Arc::new(Conic::plane()), interaction).with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?);
     if coating {
         surface = surface.with_coating(Arc::new(FresnelCoating));
     }
@@ -138,12 +137,22 @@ struct FixedAmplitudes {
 impl FixedAmplitudes {
     /// A mirror with reflection amplitudes `r_s`, `r_p`.
     fn mirror(rs: Index, rp: Index) -> Self {
-        Self { rs, rp, ts: re(0.0), tp: re(0.0) }
+        Self {
+            rs,
+            rp,
+            ts: re(0.0),
+            tp: re(0.0),
+        }
     }
 
     /// A transmitting plate with `t_s`, `t_p`.
     fn transmitter(ts: Index, tp: Index) -> Self {
-        Self { rs: re(0.0), rp: re(0.0), ts, tp }
+        Self {
+            rs: re(0.0),
+            rp: re(0.0),
+            ts,
+            tp,
+        }
     }
 }
 
@@ -158,7 +167,13 @@ impl Coating for FixedAmplitudes {
     }
 
     fn amplitudes(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Option<Amplitudes> {
-        Some(Amplitudes { rs: self.rs, rp: self.rp, ts: self.ts, tp: self.tp, cos_t: re(1.0) })
+        Some(Amplitudes {
+            rs: self.rs,
+            rp: self.rp,
+            ts: self.ts,
+            tp: self.tp,
+            cos_t: re(1.0),
+        })
     }
 }
 
@@ -182,9 +197,7 @@ fn folded_mirrors(count: usize, coating: Arc<dyn Coating>) -> Resolved {
     for index in 0..count {
         let tilt_deg = if index % 2 == 0 { 45.0 } else { -45.0 };
         let break_at = CoordinateBreak::new(Vec3::zeros(), Vec3::new(tilt_deg, 0.0, 0.0));
-        system.push(
-            SeqSurface::new(coated_face(true, Arc::clone(&coating))?, air(), 10.0).with_break(break_at),
-        );
+        system.push(SeqSurface::new(coated_face(true, Arc::clone(&coating))?, air(), 10.0).with_break(break_at));
     }
     system.resolve()
 }
@@ -234,7 +247,12 @@ fn coated_singlet() -> Resolved {
 /// plane.
 fn tilted_ray(angle_deg: f64) -> core::result::Result<Ray, taffeta_core::Error> {
     let theta = angle_deg.to_radians();
-    Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::new(theta.sin(), 0.0, theta.cos()), LAMBDA_NM, 1.0)
+    Ray::new(
+        Vec3::new(0.0, 0.0, -5.0),
+        Vec3::new(theta.sin(), 0.0, theta.cos()),
+        LAMBDA_NM,
+        1.0,
+    )
 }
 
 #[test]
@@ -259,9 +277,15 @@ fn a_plate_at_brewsters_angle_transmits_p_without_loss_and_s_with_the_fresnel_pr
     // The scalar trace of the same ray is the product of the per-face s/p
     // averages, which is what a ray weight is.
     let scalar = trace::trace(&system, &ray)?;
-    let want_scalar = 0.5 * (tp_flux(1.0, n, cos_1) + ts_flux(1.0, n, cos_1))
-        * 0.5 * (tp_flux(n, 1.0, cos_2) + ts_flux(n, 1.0, cos_2));
-    assert!((scalar.throughput - want_scalar).abs() < 1e-12, "{} vs {want_scalar}", scalar.throughput);
+    let want_scalar = 0.5
+        * (tp_flux(1.0, n, cos_1) + ts_flux(1.0, n, cos_1))
+        * 0.5
+        * (tp_flux(n, 1.0, cos_2) + ts_flux(n, 1.0, cos_2));
+    assert!(
+        (scalar.throughput - want_scalar).abs() < 1e-12,
+        "{} vs {want_scalar}",
+        scalar.throughput
+    );
     Ok(())
 }
 
@@ -282,15 +306,26 @@ fn an_uncoated_surface_is_the_bare_fresnel_interface_in_both_modes() -> TestResu
         let with = trace::trace(&coated, &ray)?;
         let cos_1 = f64::to_radians(angle).cos();
         let cos_2 = cos_out(1.0, re(n), cos_1).re;
-        let want = 0.5 * (tp_flux(1.0, n, cos_1) + ts_flux(1.0, n, cos_1))
-            * 0.5 * (tp_flux(n, 1.0, cos_2) + ts_flux(n, 1.0, cos_2));
-        assert!((bare.throughput - want).abs() < 1e-12, "{angle}°: {} vs {want}", bare.throughput);
+        let want = 0.5
+            * (tp_flux(1.0, n, cos_1) + ts_flux(1.0, n, cos_1))
+            * 0.5
+            * (tp_flux(n, 1.0, cos_2) + ts_flux(n, 1.0, cos_2));
+        assert!(
+            (bare.throughput - want).abs() < 1e-12,
+            "{angle}°: {} vs {want}",
+            bare.throughput
+        );
         assert!((bare.throughput - with.throughput).abs() < 1e-15);
         assert!((bare.exit.energy - with.exit.energy).abs() < 1e-15);
         for state in [s_state(), p_state()] {
             let a = trace_polarized(&uncoated, &ray, &state)?;
             let b = trace_polarized(&coated, &ray, &state)?;
-            assert!((a.power() - b.power()).abs() < 1e-15, "{angle}°: {} vs {}", a.power(), b.power());
+            assert!(
+                (a.power() - b.power()).abs() < 1e-15,
+                "{angle}°: {} vs {}",
+                a.power(),
+                b.power()
+            );
             assert!((a.scalar_power() - bare.throughput).abs() < 1e-15);
         }
     }
@@ -322,7 +357,11 @@ fn a_singlet_carries_the_product_of_the_fresnel_transmissions_of_every_face() ->
             // trace's throughput — the s/p average *at each surface* — is the
             // same number as either channel's product.
             assert!((want_s - want_p).abs() < 1e-12, "no diattenuation on axis");
-            assert!((scalar.throughput - want_s).abs() < 1e-12, "{} vs {want_s}", scalar.throughput);
+            assert!(
+                (scalar.throughput - want_s).abs() < 1e-12,
+                "{} vs {want_s}",
+                scalar.throughput
+            );
             assert!((s.power() - scalar.throughput).abs() < 1e-12);
         } else {
             // Off axis the scalar trace is the product of the averages, which is
@@ -353,12 +392,20 @@ fn a_metal_fold_mirror_at_45_degrees_reports_the_analytic_retardance() -> TestRe
     let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), LAMBDA_NM, 1.0)?;
     let traced = trace_polarized(&resolved, &ray, &JonesVector::linear_45())?;
     assert_eq!(traced.steps.len(), 1);
-    assert!((traced.trace.records[0].incident_angle_deg - 45.0).abs() < 1e-9, "the fold is 45°");
+    assert!(
+        (traced.trace.records[0].incident_angle_deg - 45.0).abs() < 1e-9,
+        "the fold is 45°"
+    );
     // The analytic reflection of air onto aluminium at 45°.
     let (rs, rp) = reflect_amplitudes(1.0, Index::new(0.96, 6.69), 45.0_f64.to_radians().cos());
     let want_retardance = (rp.arg() - rs.arg()).abs();
-    let got = traced.retardance().unwrap_or_else(|| panic!("a metal mirror has retardance"));
-    assert!((got - want_retardance).abs() < 1e-9, "retardance {got} vs {want_retardance}");
+    let got = traced
+        .retardance()
+        .unwrap_or_else(|| panic!("a metal mirror has retardance"));
+    assert!(
+        (got - want_retardance).abs() < 1e-9,
+        "retardance {got} vs {want_retardance}"
+    );
     // The diattenuation is the reflectance ratio, and the matrix's own channels
     // are the analytic amplitudes.
     let want_d = (rs.norm_sqr() - rp.norm_sqr()).abs() / (rs.norm_sqr() + rp.norm_sqr());
@@ -366,8 +413,14 @@ fn a_metal_fold_mirror_at_45_degrees_reports_the_analytic_retardance() -> TestRe
     let jones = traced.jones().unwrap_or_else(|| panic!("a matrix"));
     assert!((jones.a.norm_sqr() - rs.norm_sqr()).abs() < 1e-12);
     assert!((jones.d.norm_sqr() - rp.norm_sqr()).abs() < 1e-12);
-    assert!((jones.a.arg() - rs.arg()).abs() < 1e-12, "the s phase is the metal's own");
-    assert!((jones.d.arg() - rp.arg()).abs() < 1e-12, "the p phase is the metal's own");
+    assert!(
+        (jones.a.arg() - rs.arg()).abs() < 1e-12,
+        "the s phase is the metal's own"
+    );
+    assert!(
+        (jones.d.arg() - rp.arg()).abs() < 1e-12,
+        "the p phase is the metal's own"
+    );
     // A 45° linear state comes back with the two channels' powers averaged:
     // that is the retardance turning linear into elliptical, and none of it NaN.
     assert!((traced.power() - (rs.norm_sqr() + rp.norm_sqr()) / 2.0).abs() < 1e-12);
@@ -401,7 +454,10 @@ fn total_internal_reflection_inside_glass_keeps_the_power_and_the_phase() -> Tes
     // Nothing is lost at a TIR at all.
     assert!((traced.power() - 1.0).abs() < 1e-12, "power {}", traced.power());
     let scalar = trace::trace(&system, &ray)?;
-    assert!((scalar.throughput - 1.0).abs() < 1e-12, "the scalar trace sees no loss either");
+    assert!(
+        (scalar.throughput - 1.0).abs() < 1e-12,
+        "the scalar trace sees no loss either"
+    );
     Ok(())
 }
 
@@ -420,13 +476,21 @@ fn every_degenerate_angle_stays_finite() -> TestResult {
         cases.push((tir_face(n, tilt)?, tilted_ray(0.0)?));
     }
     for (system, ray) in cases {
-        for state in [s_state(), p_state(), JonesVector::linear_45(), JonesVector::circular_right()] {
+        for state in [
+            s_state(),
+            p_state(),
+            JonesVector::linear_45(),
+            JonesVector::circular_right(),
+        ] {
             let traced = trace_polarized(&system, &ray, &state)?;
             for (i, value) in traced.field.iter().enumerate() {
                 assert!(value.re.is_finite() && value.im.is_finite(), "field[{i}] = {value:?}");
             }
             let power = traced.power();
-            assert!(power.is_finite() && (0.0..=1.0 + 1e-12).contains(&power), "power {power}");
+            assert!(
+                power.is_finite() && (0.0..=1.0 + 1e-12).contains(&power),
+                "power {power}"
+            );
             assert!(traced.prt.iter().all(|z| z.re.is_finite() && z.im.is_finite()), "PRT");
             if let Some(retardance) = traced.retardance() {
                 assert!(retardance.is_finite(), "retardance {retardance}");
@@ -480,7 +544,10 @@ fn an_unpolarized_beam_through_one_face_carries_the_scalar_weight() -> TestResul
     assert_eq!(map.used(), map.points.len());
     let chief = map.chief_power().unwrap_or_default();
     assert!((chief - s.power()).abs() < 1e-9, "chief {chief} vs {}", s.power());
-    assert!(map.mean_retardance().abs() < 1e-9, "a dielectric face has no retardance");
+    assert!(
+        map.mean_retardance().abs() < 1e-9,
+        "a dielectric face has no retardance"
+    );
     Ok(())
 }
 
@@ -508,8 +575,13 @@ fn a_double_pass_through_a_quarter_wave_retarder_is_a_half_wave() -> TestResult 
     // The light is turned around: the third surface is met travelling −z.
     assert!((traced.trace.records[2].incoming.z + 1.0).abs() < 1e-12);
     let pi = core::f64::consts::PI;
-    let retardance = traced.retardance().unwrap_or_else(|| panic!("a half wave has a retardance"));
-    assert!((retardance - pi).abs() < 1e-12, "a double pass is a half wave, not {retardance}");
+    let retardance = traced
+        .retardance()
+        .unwrap_or_else(|| panic!("a half wave has a retardance"));
+    assert!(
+        (retardance - pi).abs() < 1e-12,
+        "a double pass is a half wave, not {retardance}"
+    );
     // The slow axis is the p̂ one on both transits, so the sign is the frame's
     // own: `+π`, and the magnitude is the same number.
     let signed = traced.signed_retardance().unwrap_or_default();
@@ -524,7 +596,10 @@ fn a_double_pass_through_a_quarter_wave_retarder_is_a_half_wave() -> TestResult 
         traced.input_basis.unwrap_or_else(|| panic!("an input pair")),
         traced.output_basis.unwrap_or_else(|| panic!("an output pair")),
     );
-    assert!((output.0 - input.0).norm() < 1e-12 && (output.1 - input.1).norm() < 1e-12, "{output:?} vs {input:?}");
+    assert!(
+        (output.0 - input.0).norm() < 1e-12 && (output.1 - input.1).norm() < 1e-12,
+        "{output:?} vs {input:?}"
+    );
     Ok(())
 }
 
@@ -544,8 +619,16 @@ fn a_folded_path_matches_its_unfolded_twin_in_retardance_and_diattenuation() -> 
     let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), LAMBDA_NM, 1.0)?;
 
     for folds in 1..=3_usize {
-        let folded = trace_polarized(&folded_mirrors(folds, Arc::clone(&mirror))?, &ray, &JonesVector::linear_45())?;
-        let unfolded = trace_polarized(&unfolded_twin(folds, Arc::clone(&twin))?, &ray, &JonesVector::linear_45())?;
+        let folded = trace_polarized(
+            &folded_mirrors(folds, Arc::clone(&mirror))?,
+            &ray,
+            &JonesVector::linear_45(),
+        )?;
+        let unfolded = trace_polarized(
+            &unfolded_twin(folds, Arc::clone(&twin))?,
+            &ray,
+            &JonesVector::linear_45(),
+        )?;
         assert_eq!(folded.steps.len(), folds);
         assert!(folded.trace.blocked.is_none());
         for record in &folded.trace.records {
@@ -557,13 +640,29 @@ fn a_folded_path_matches_its_unfolded_twin_in_retardance_and_diattenuation() -> 
             );
         }
         let (got, want) = (
-            folded.retardance().unwrap_or_else(|| panic!("{folds} folds: no retardance")),
-            unfolded.retardance().unwrap_or_else(|| panic!("{folds} folds: no twin retardance")),
+            folded
+                .retardance()
+                .unwrap_or_else(|| panic!("{folds} folds: no retardance")),
+            unfolded
+                .retardance()
+                .unwrap_or_else(|| panic!("{folds} folds: no twin retardance")),
         );
-        assert!((got - want).abs() < 1e-12, "{folds} folds: retardance {got} vs twin {want}");
-        let (got_d, want_d) = (folded.diattenuation().unwrap_or_default(), unfolded.diattenuation().unwrap_or_default());
-        assert!((got_d - want_d).abs() < 1e-12, "{folds} folds: diattenuation {got_d} vs {want_d}");
-        assert!((folded.power() - unfolded.power()).abs() < 1e-12, "{folds} folds: power");
+        assert!(
+            (got - want).abs() < 1e-12,
+            "{folds} folds: retardance {got} vs twin {want}"
+        );
+        let (got_d, want_d) = (
+            folded.diattenuation().unwrap_or_default(),
+            unfolded.diattenuation().unwrap_or_default(),
+        );
+        assert!(
+            (got_d - want_d).abs() < 1e-12,
+            "{folds} folds: diattenuation {got_d} vs {want_d}"
+        );
+        assert!(
+            (folded.power() - unfolded.power()).abs() < 1e-12,
+            "{folds} folds: power"
+        );
         // Both report the coating's own split, added once per fold: the folded
         // readout is the unfolded one, not one π away from it.
         let expected = (folds as f64 * per_fold).min(core::f64::consts::PI);
@@ -590,8 +689,7 @@ fn the_cost_of_a_polarized_trace_against_a_scalar_one() -> TestResult {
     }
     let system = system.resolve()?;
     let pattern = PupilPattern::hexapolar(6);
-    let launcher = taffeta_seq::aiming::Launcher::new(&system, LAMBDA_NM)?
-        .with_pupil_radius(5.0);
+    let launcher = taffeta_seq::aiming::Launcher::new(&system, LAMBDA_NM)?.with_pupil_radius(5.0);
     let rays: Vec<Ray> = pattern
         .points()
         .iter()

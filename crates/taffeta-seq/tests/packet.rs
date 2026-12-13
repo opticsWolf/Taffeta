@@ -12,8 +12,7 @@ use taffeta_core::aperture::Aperture;
 use taffeta_core::coating::IdealCoating;
 use taffeta_core::fresnel::Index;
 use taffeta_core::geometry::{
-    Asphere, Biconic, Conic, ForbesQbfs, ForbesQcon, Geometry, RadialProfile, Toroidal,
-    XyPolynomial, Zernike,
+    Asphere, Biconic, Conic, ForbesQbfs, ForbesQcon, Geometry, RadialProfile, Toroidal, XyPolynomial, Zernike,
 };
 use taffeta_core::interaction::{
     Absorbing, Coated, Diffractive, Interaction, PassThrough, Reflective, Refractive, ThinLens,
@@ -28,8 +27,8 @@ use taffeta_seq::analysis::{
     PupilFunction, PupilPattern, SeidelSums, SpotDiagram, Wavefront, ZernikeFit, ZernikeOrdering,
 };
 use taffeta_seq::{
-    BlockReason, BundleOptions, BundleRay, Conjugate, Field, PacketProgram, ResolvedSystem,
-    SeqSurface, SequentialSystem, SurfaceRole, trace_bundle,
+    BlockReason, BundleOptions, BundleRay, Conjugate, Field, PacketProgram, ResolvedSystem, SeqSurface,
+    SequentialSystem, SurfaceRole, trace_bundle,
 };
 
 const NM: f64 = common::D_LINE;
@@ -42,12 +41,7 @@ fn glass(n: f64) -> Arc<dyn Material> {
     Arc::new(Constant::real("test glass", n))
 }
 
-fn row(
-    g: impl Geometry + 'static,
-    i: impl Interaction + 'static,
-    n: Arc<dyn Material>,
-    gap: f64,
-) -> SeqSurface {
+fn row(g: impl Geometry + 'static, i: impl Interaction + 'static, n: Arc<dyn Material>, gap: f64) -> SeqSurface {
     SeqSurface::new(Surface::new(Arc::new(g), Arc::new(i)), n, gap)
 }
 
@@ -55,10 +49,7 @@ fn flat(i: impl Interaction + 'static, n: Arc<dyn Material>, gap: f64) -> SeqSur
     row(Conic::plane(), i, n, gap)
 }
 
-fn resolve(
-    object: Arc<dyn Material>,
-    rows: impl IntoIterator<Item = SeqSurface>,
-) -> ResolvedSystem {
+fn resolve(object: Arc<dyn Material>, rows: impl IntoIterator<Item = SeqSurface>) -> ResolvedSystem {
     let mut system = SequentialSystem::new(object, Conjugate::Infinite);
     for row in rows {
         system.push(row);
@@ -122,17 +113,10 @@ fn comparison(system: &ResolvedSystem, rays: &[Ray], reference: Option<&[f64]>) 
         close(p.summary.throughput, s.summary.throughput, "throughput");
         close(p.summary.exit.energy, s.summary.exit.energy, "energy");
         check_vec(p.summary.exit.origin, s.summary.exit.origin, "exit point");
-        check_vec(
-            p.summary.exit.direction,
-            s.summary.exit.direction,
-            "exit direction",
-        );
+        check_vec(p.summary.exit.direction, s.summary.exit.direction, "exit direction");
         match (p.image, s.image) {
             (Some(p), Some(s)) => {
-                assert_eq!(
-                    (p.index, p.kind, p.vignetted),
-                    (s.index, s.kind, s.vignetted)
-                );
+                assert_eq!((p.index, p.kind, p.vignetted), (s.index, s.kind, s.vignetted));
                 check_vec(p.point, s.point, "image point");
                 check_vec(p.local, s.local, "image local point");
                 check_vec(p.direction, s.direction, "image direction");
@@ -140,11 +124,7 @@ fn comparison(system: &ResolvedSystem, rays: &[Ray], reference: Option<&[f64]>) 
                 check_vec(p.normal, s.normal, "image normal");
                 close(p.segment_mm, s.segment_mm, "image segment");
                 close(p.opl_mm, s.opl_mm, "image segment OPL");
-                close(
-                    p.cumulative_opl_mm,
-                    s.cumulative_opl_mm,
-                    "image cumulative OPL",
-                );
+                close(p.cumulative_opl_mm, s.cumulative_opl_mm, "image cumulative OPL");
                 assert_eq!((p.n_before, p.n_after), (s.n_before, s.n_after));
             }
             (None, None) => {}
@@ -168,38 +148,23 @@ fn compare_polarized(system: &ResolvedSystem, rays: &[Ray]) {
         let check = |err: f64, part: &str| assert!(err <= 1e-12, "ray {i}, {part}: error {err:e}");
         assert_eq!(p.summary.blocked, s.trace.blocked, "ray {i}");
         assert_eq!(p.summary.reached, s.trace.reached(), "ray {i}");
-        assert_eq!(
-            p.summary.total_internal_reflections,
-            s.trace.total_internal_reflections
-        );
-        check(
-            (p.summary.exit.origin - s.trace.exit.origin).amax(),
-            "exit point",
-        );
+        assert_eq!(p.summary.total_internal_reflections, s.trace.total_internal_reflections);
+        check((p.summary.exit.origin - s.trace.exit.origin).amax(), "exit point");
         check(
             (p.summary.exit.direction - s.trace.exit.direction).amax(),
             "exit direction",
         );
         check((p.summary.opl_mm - s.trace.opl_mm).abs(), "OPL");
         check((p.summary.path_mm - s.trace.path_mm).abs(), "path");
-        check(
-            (p.summary.throughput - s.trace.throughput).abs(),
-            "throughput",
-        );
-        check(
-            (p.summary.exit.energy - s.trace.exit.energy).abs(),
-            "energy",
-        );
+        check((p.summary.throughput - s.trace.throughput).abs(), "throughput");
+        check((p.summary.exit.energy - s.trace.exit.energy).abs(), "energy");
         check((p.power() - s.power()).abs(), "exit power");
         check((p.power_in() - s.power_in()).abs(), "launch power");
         for (p, s) in p.field.iter().zip(&s.field) {
             check((*p - s).norm(), "field");
         }
         assert_eq!(field.summary, p.summary);
-        check(
-            (field.power_in() - s.power_in()).abs(),
-            "field-only launch power",
-        );
+        check((field.power_in() - s.power_in()).abs(), "field-only launch power");
         for (f, s) in field.field.iter().zip(&s.field) {
             check((*f - s).norm(), "field-only output");
         }
@@ -265,10 +230,7 @@ fn explicit_fresnel_uses_the_same_primary_packet_as_bare_interfaces() {
     let bare = bare.resolve().unwrap();
     let coated = coated.resolve().unwrap();
     let rays = launch(&bare, Field::angle_y(8.0), PupilPattern::hexapolar(6));
-    assert_eq!(
-        comparison(&bare, &rays, None),
-        comparison(&coated, &rays, None)
-    );
+    assert_eq!(comparison(&bare, &rays, None), comparison(&coated, &rays, None));
 }
 
 #[test]
@@ -342,9 +304,7 @@ fn a_bundle_keeps_each_wavelength_and_input_order() {
     .unwrap();
     assert_eq!(packet, scalar);
     let program = PacketProgram::compile(&system, NM).unwrap();
-    program
-        .trace(&rays, BundleOptions::default(), &mut packet)
-        .unwrap();
+    program.trace(&rays, BundleOptions::default(), &mut packet).unwrap();
     assert_eq!(packet, scalar);
 }
 
@@ -359,12 +319,7 @@ fn asphere_with_even_and_odd_terms() {
         [
             row(Conic::plane(), PassThrough, air(), 2.0),
             row(asphere, Refractive::default(), glass(1.62), 7.0),
-            row(
-                Conic::sphere(-77.0).unwrap(),
-                Refractive::default(),
-                air(),
-                30.0,
-            ),
+            row(Conic::sphere(-77.0).unwrap(), Refractive::default(), air(), 30.0),
             flat(PassThrough, air(), 0.0),
         ],
     );
@@ -400,11 +355,7 @@ fn asphere_continuation_keeps_the_earlier_path_and_index() {
     ];
     let result = comparison(&system, &rays, Some(&[30.0, 12.0, 6.0]));
     compare_polarized(&system, &rays);
-    assert!(
-        result
-            .iter()
-            .all(|ray| ray.summary.reached == 3 && ray.image.is_some())
-    );
+    assert!(result.iter().all(|ray| ray.summary.reached == 3 && ray.image.is_some()));
 }
 
 #[test]
@@ -438,12 +389,7 @@ fn fold_and_cemented_interface() {
 
 #[test]
 fn aperture_ranks_two_forward_conic_roots() {
-    let mut near = row(
-        Conic::from_curvature(0.2, -1.0).unwrap(),
-        PassThrough,
-        air(),
-        0.0,
-    );
+    let mut near = row(Conic::from_curvature(0.2, -1.0).unwrap(), PassThrough, air(), 0.0);
     near.surface.aperture = Some(Aperture::circular(1.0).decentered(1.1, 0.0));
     let mut far = near.clone();
     far.surface.aperture = Some(Aperture::circular(1.0).decentered(8.9, 0.0));
@@ -459,43 +405,30 @@ fn aperture_ranks_two_forward_conic_roots() {
 #[test]
 fn mixed_tir_apertures_misses_dummy_and_virtual() {
     let r = Refractive::default();
-    let prism = resolve(
-        glass(1.5),
-        [flat(r, air(), 0.0), flat(PassThrough, air(), 0.0)],
-    );
+    let prism = resolve(glass(1.5), [flat(r, air(), 0.0), flat(PassThrough, air(), 0.0)]);
     let rays = [0.2, 0.8, 0.4, 1.1, 0.9].map(|x| ray(0.1, 0.0, -1.0, Vec3::new(x, 0.0, 0.6)));
     let result = comparison(&prism, &rays, None);
     assert_eq!(result[0].summary.total_internal_reflections, 0);
     assert_eq!(result[1].summary.total_internal_reflections, 1);
 
-    let hypotenuse = flat(r, air(), 0.0).with_break(CoordinateBreak::new(
-        Vec3::zeros(),
-        Vec3::new(45.0, 0.0, 0.0),
-    ));
+    let hypotenuse = flat(r, air(), 0.0).with_break(CoordinateBreak::new(Vec3::zeros(), Vec3::new(45.0, 0.0, 0.0)));
     let prism = resolve(air(), [flat(r, glass(1.5), 10.0), hypotenuse]);
     let rays = [-0.2, 0.0, 0.2, 0.6, -0.3].map(|y| ray(0.1, 0.0, -5.0, Vec3::new(0.0, y, 1.0)));
     let result = comparison(&prism, &rays, None);
     assert_eq!(result[1].summary.total_internal_reflections, 1);
-    assert!(
-        result
-            .iter()
-            .any(|r| r.summary.total_internal_reflections == 0)
-    );
+    assert!(result.iter().any(|r| r.summary.total_internal_reflections == 0));
 
     for aperture in [
         Aperture::circular(2.0),
         Aperture::annular(0.5, 2.0),
-        Aperture::annular(0.5, 2.0)
-            .decentered(0.1, 0.2)
-            .obscuration(),
+        Aperture::annular(0.5, 2.0).decentered(0.1, 0.2).obscuration(),
         Aperture::rectangular(2.0, 1.0),
     ] {
         let mut stop = flat(PassThrough, air(), 1.0);
         stop.role = SurfaceRole::Stop;
         stop.surface.aperture = Some(aperture);
         let system = resolve(air(), [stop, flat(PassThrough, air(), 0.0)]);
-        let rays = [0.0, 0.5, 2.0 - 1e-14, 2.0, 2.0 + 1e-14, 2.1, 4.0]
-            .map(|x| ray(x, 0.0, -1.0, Vec3::z()));
+        let rays = [0.0, 0.5, 2.0 - 1e-14, 2.0, 2.0 + 1e-14, 2.1, 4.0].map(|x| ray(x, 0.0, -1.0, Vec3::z()));
         let result = comparison(&system, &rays, None);
         assert!(
             result
@@ -505,10 +438,7 @@ fn mixed_tir_apertures_misses_dummy_and_virtual() {
         assert!(result.iter().any(|r| r.summary.blocked.is_none()));
     }
 
-    let miss = resolve(
-        air(),
-        [row(Conic::sphere(2.0).unwrap(), r, glass(1.5), 5.0)],
-    );
+    let miss = resolve(air(), [row(Conic::sphere(2.0).unwrap(), r, glass(1.5), 5.0)]);
     let rays = [0.0, 1.9, 2.0, 2.1, 4.0].map(|x| ray(x, 0.0, -1.0, Vec3::z()));
     assert_eq!(
         comparison(&miss, &rays, None)[4].summary.blocked,
@@ -522,10 +452,7 @@ fn mixed_tir_apertures_misses_dummy_and_virtual() {
     let result = comparison(&reference, &rays, None);
     assert_eq!(result[0].summary.reached, 2);
     assert_eq!(result[1].summary.reached, 1);
-    assert_eq!(
-        result[3].summary.blocked,
-        Some(BlockReason::Miss { surface: 1 })
-    );
+    assert_eq!(result[3].summary.blocked, Some(BlockReason::Miss { surface: 1 }));
 
     let absorb = resolve(air(), [flat(Absorbing, air(), 0.0)]);
     assert_eq!(
@@ -538,10 +465,7 @@ fn mixed_tir_apertures_misses_dummy_and_virtual() {
 fn surface_and_interaction_coatings() {
     let film = glass(1.38);
     let stack = LayerStack::quarter_wave_ar(NM, film.as_ref());
-    let coating = Arc::new(NavetteCoating::new(
-        stack,
-        MaterialRegistry::new().with(film),
-    ));
+    let coating = Arc::new(NavetteCoating::new(stack, MaterialRegistry::new().with(film)));
     let mut front = row(
         Conic::sphere(50.0).unwrap(),
         Refractive { branching: true },
@@ -556,9 +480,7 @@ fn surface_and_interaction_coatings() {
     let mut back = flat(mirror, glass(1.52), 0.0);
     back.surface.coating = Some(Arc::new(IdealCoating::splitter(0.99)));
     let system = resolve(air(), [front, back]);
-    let rays: Vec<_> = (0..11)
-        .map(|i| ray(i as f64 * 0.5, -0.3, -5.0, Vec3::z()))
-        .collect();
+    let rays: Vec<_> = (0..11).map(|i| ray(i as f64 * 0.5, -0.3, -5.0, Vec3::z())).collect();
     let result = comparison(&system, &rays, None);
     assert!(result.iter().all(|r| r.summary.throughput < 0.35));
 }
@@ -577,15 +499,7 @@ fn each_coated_packet_lane_calls_the_fused_door_once() {
             fresnel::power(n1.re, n2, cos)
         }
 
-        fn answer(
-            &self,
-            cos: f64,
-            _: f64,
-            n1: Index,
-            n2: Index,
-            _: bool,
-            out: &mut Option<Amplitudes>,
-        ) -> Power {
+        fn answer(&self, cos: f64, _: f64, n1: Index, n2: Index, _: bool, out: &mut Option<Amplitudes>) -> Power {
             self.0.fetch_add(1, Ordering::Relaxed);
             let (amplitudes, power) = fresnel::amplitudes_and_power(n1, n2, cos);
             *out = Some(amplitudes);
@@ -668,16 +582,7 @@ fn refuses_unsupported_prescriptions_and_incomplete_description() {
     );
     assert!(
         PacketProgram::compile(
-            &resolve(
-                air(),
-                [flat(
-                    ThinLens {
-                        focal_length_mm: 100.0
-                    },
-                    air(),
-                    0.0
-                ),]
-            ),
+            &resolve(air(), [flat(ThinLens { focal_length_mm: 100.0 }, air(), 0.0),]),
             NM
         )
         .is_none()
@@ -686,13 +591,7 @@ fn refuses_unsupported_prescriptions_and_incomplete_description() {
         name: "complex".into(),
         index: Index::new(1.5, 0.01),
     });
-    assert!(
-        PacketProgram::compile(
-            &resolve(air(), [flat(Refractive::default(), complex, 0.0),]),
-            NM
-        )
-        .is_none()
-    );
+    assert!(PacketProgram::compile(&resolve(air(), [flat(Refractive::default(), complex, 0.0),]), NM).is_none());
 }
 
 fn time(repeat: usize, mut run: impl FnMut(bool)) -> (f64, f64) {
@@ -743,13 +642,8 @@ fn packet_release_cost() {
         .with_mode(AimingMode::Paraxial);
     let scalar_launcher = launcher.clone().with_scalar_bundles(true);
     for threads in [1, 8] {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap();
-        let pupil = |launcher| {
-            pool.install(|| black_box(PupilFunction::compute(launcher, field, 64).unwrap()))
-        };
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+        let pupil = |launcher| pool.install(|| black_box(PupilFunction::compute(launcher, field, 64).unwrap()));
         let select = |force| if force { &scalar_launcher } else { &launcher };
         let (scalar, packet) = time(20, |force| {
             pupil(select(force));
@@ -765,8 +659,7 @@ fn packet_release_cost() {
         let analyses = |launcher| {
             pool.install(|| {
                 black_box(SeidelSums::compute_with_pupil(&system, 8.0, NM, 5.0).unwrap());
-                let wave =
-                    Wavefront::compute_with(launcher, field, PupilPattern::hexapolar(15)).unwrap();
+                let wave = Wavefront::compute_with(launcher, field, PupilPattern::hexapolar(15)).unwrap();
                 black_box(ZernikeFit::compute(&wave, ZernikeOrdering::Fringe, 37).unwrap());
             })
         };
@@ -837,10 +730,7 @@ fn polarized_packet_release_cost() {
     let mut coated = bare.clone();
     let film = glass(1.38);
     let stack = LayerStack::quarter_wave_ar(NM, film.as_ref());
-    coated.surfaces[0].surface.coating = Some(Arc::new(NavetteCoating::new(
-        stack,
-        MaterialRegistry::new().with(film),
-    )));
+    coated.surfaces[0].surface.coating = Some(Arc::new(NavetteCoating::new(stack, MaterialRegistry::new().with(film))));
     let state = JonesVector::linear_45();
     let rounds = 200;
     for (name, system) in [
@@ -861,35 +751,16 @@ fn polarized_packet_release_cost() {
                 for _ in 0..rounds {
                     match mode {
                         0 => {
-                            trace_bundle(
-                                &system,
-                                black_box(&rays),
-                                BundleOptions::default(),
-                                &mut scalar,
-                            )
-                            .unwrap();
+                            trace_bundle(&system, black_box(&rays), BundleOptions::default(), &mut scalar).unwrap();
                             black_box(scalar.iter().map(|r| r.summary.throughput).sum::<f64>());
                         }
                         1 => {
-                            trace_polarized_field_bundle(
-                                &system,
-                                black_box(&rays),
-                                &state,
-                                false,
-                                &mut fields,
-                            )
-                            .unwrap();
+                            trace_polarized_field_bundle(&system, black_box(&rays), &state, false, &mut fields)
+                                .unwrap();
                             black_box(fields.iter().map(|r| r.power()).sum::<f64>());
                         }
                         3 | 4 => {
-                            trace_polarized_bundle(
-                                &system,
-                                black_box(&rays),
-                                &state,
-                                false,
-                                &mut polarized,
-                            )
-                            .unwrap();
+                            trace_polarized_bundle(&system, black_box(&rays), &state, false, &mut polarized).unwrap();
                             if mode == 4 {
                                 for ray in &polarized {
                                     black_box(ray.prt());
@@ -898,11 +769,9 @@ fn polarized_packet_release_cost() {
                             black_box(polarized.iter().map(|r| r.power()).sum::<f64>());
                         }
                         _ => {
-                            let power = rays.iter().map(|r| {
-                                trace_polarized(&system, black_box(r), &state)
-                                    .unwrap()
-                                    .power()
-                            });
+                            let power = rays
+                                .iter()
+                                .map(|r| trace_polarized(&system, black_box(r), &state).unwrap().power());
                             black_box(power.sum::<f64>());
                         }
                     }

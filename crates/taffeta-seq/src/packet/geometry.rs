@@ -88,9 +88,7 @@ fn conic(conic: Conic, p: V, d: V, aperture: Option<&Aperture>) -> Intersection 
         let same_direction = !(forward0 ^ forward1);
         choose1 |= valid1
             & ((forward1 & !forward0)
-                | (same_direction
-                    & ((forward1 & clear1 & !clear0)
-                        | ((!forward1 | !(clear0 ^ clear1)) & nearer))));
+                | (same_direction & ((forward1 & clear1 & !clear0) | ((!forward1 | !(clear0 ^ clear1)) & nearer))));
     }
     let t = choose1.blend(t1, t0);
     let point = p.plus(d.scaled(t));
@@ -176,13 +174,7 @@ fn asphere(asphere: &Asphere, p: V, d: V, aperture: Option<&Aperture>, live: F) 
     }
 }
 
-fn newton_update(
-    asphere: &Asphere,
-    ray: &Ray,
-    point: taffeta_core::Vec3,
-    t: f64,
-    residual: f64,
-) -> Option<f64> {
+fn newton_update(asphere: &Asphere, ray: &Ray, point: taffeta_core::Vec3, t: f64, residual: f64) -> Option<f64> {
     let (zx, zy) = asphere.sag_gradient(point.x, point.y)?;
     let x = zx * ray.direction.x;
     let y = zy * ray.direction.y;
@@ -193,18 +185,11 @@ fn newton_update(
     }
     let step = residual / slope;
     let next = t - step;
-    (step.is_finite() && next.is_finite() && step.abs() > 1e-13 * next.abs().max(1.0))
-        .then_some(next)
+    (step.is_finite() && next.is_finite() && step.abs() > 1e-13 * next.abs().max(1.0)).then_some(next)
 }
 
 #[inline]
-pub(super) fn intersect(
-    profile: RadialProfile<'_>,
-    p: V,
-    d: V,
-    ap: Option<&Aperture>,
-    live: F,
-) -> Intersection {
+pub(super) fn intersect(profile: RadialProfile<'_>, p: V, d: V, ap: Option<&Aperture>, live: F) -> Intersection {
     match profile {
         RadialProfile::Conic(shape) => conic(shape, p, d, ap),
         RadialProfile::Asphere(shape) => asphere(shape, p, d, ap, live),

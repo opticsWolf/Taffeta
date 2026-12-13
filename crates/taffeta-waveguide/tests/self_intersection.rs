@@ -28,11 +28,11 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
 
-use support::{air, n_glass, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass};
 
+use taffeta_core::Coating;
 use taffeta_core::coating::IdealCoating;
 use taffeta_core::interaction::{Absorbing, Refractive};
-use taffeta_core::Coating;
 use taffeta_core::{Aperture, Conic, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::{
     FacetArray, FacetArrayBuilder, FacetRow, Rehit, Rng, Scene, SceneSurface, TraceConfig, Tracer,
@@ -61,7 +61,6 @@ fn face(
     ))
 }
 
-
 /// A one-dimensional facet array: 1.5 mm of n = 1.75 glass, eight facets pitched
 /// along x, an absorbing rim and nothing else — every surface a plane, which is
 /// what the builders make.
@@ -70,15 +69,7 @@ fn facet_array() -> core::result::Result<FacetArray, taffeta_waveguide::Error> {
     let coatings: Vec<Arc<dyn Coating>> = (0..8)
         .map(|_| Arc::new(IdealCoating::splitter(0.1)) as Arc<dyn Coating>)
         .collect();
-    let row = FacetRow::new(
-        Vec3::new(-7.0, 0.0, 0.75),
-        Vec3::x(),
-        1.6,
-        8,
-        normal,
-        1.0,
-        coatings,
-    )?;
+    let row = FacetRow::new(Vec3::new(-7.0, 0.0, 0.75), Vec3::x(), 1.6, 8, normal, 1.0, coatings)?;
     FacetArrayBuilder::new(n_glass(1.75), air(), 1.5)?
         .size(20.0, 8.0)?
         .row(row)?
@@ -93,17 +84,11 @@ type TestResult2 = core::result::Result<SceneSurface, taffeta_core::Error>;
 fn a_plane_is_classified_as_unrepeatable_and_a_sphere_is_not() -> TestResult {
     let plane = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()));
     assert_eq!(Rehit::of(&plane), Rehit::Never);
-    let sphere = Surface::new(
-        Arc::new(Conic::sphere(50.0)?),
-        Arc::new(Refractive::default()),
-    );
+    let sphere = Surface::new(Arc::new(Conic::sphere(50.0)?), Arc::new(Refractive::default()));
     assert_eq!(Rehit::of(&sphere), Rehit::Possible);
     // A very weak curve is still a curve: 1e6 mm of radius, exact in the vertex
     // curvature and visible in the sag.
-    let gentle = Surface::new(
-        Arc::new(Conic::sphere(1e6)?),
-        Arc::new(Refractive::default()),
-    );
+    let gentle = Surface::new(Arc::new(Conic::sphere(1e6)?), Arc::new(Refractive::default()));
     assert_eq!(Rehit::of(&gentle), Rehit::Possible);
     // And a surface that only claims to be curved is still caught, because the
     // classification asks the shape rather than trusting the row.
@@ -118,7 +103,13 @@ fn a_gap_thinner_than_the_old_floor_is_crossed() -> TestResult {
     // pass-through, the second absorbs — the physics is irrelevant, what matters
     // is whether the tracer can find the second at all.
     let scene = Scene::new()
-        .with(face(0.0, Arc::new(taffeta_core::interaction::PassThrough), air(), air(), 5.0)?)
+        .with(face(
+            0.0,
+            Arc::new(taffeta_core::interaction::PassThrough),
+            air(),
+            air(),
+            5.0,
+        )?)
         .with(face(1e-10, Arc::new(Absorbing), air(), air(), 5.0)?);
     let ray = Ray::new(Vec3::new(0.0, 0.0, -1.0), Vec3::z(), LAMBDA_NM, 1.0)?;
     let mut scratch = Vec::new();
@@ -197,8 +188,7 @@ fn re_hit_mm(offset_mm: f64, radius_mm: f64) -> TestResult3 {
 }
 
 /// The re-hit, the automatic floor and what the old floor saw, in mm.
-type TestResult3 =
-    core::result::Result<(f64, f64, Option<f64>), Box<dyn std::error::Error>>;
+type TestResult3 = core::result::Result<(f64, f64, Option<f64>), Box<dyn std::error::Error>>;
 
 #[test]
 fn the_floor_tracks_the_coordinates_it_is_used_at() -> TestResult {
@@ -219,7 +209,10 @@ fn the_floor_tracks_the_coordinates_it_is_used_at() -> TestResult {
         );
         // The floor is a handful of ulps, never a distance: at 50 mm it is a
         // hundred times smaller than a micrometre.
-        assert!(floor < 1e-7 * largest, "the floor {floor:e} mm is not scaled to {largest:e} mm");
+        assert!(
+            floor < 1e-7 * largest,
+            "the floor {floor:e} mm is not scaled to {largest:e} mm"
+        );
         println!(
             "  coordinates {largest:8.3e} mm: re-hit {re_hit:.3e} mm, floor {floor:.3e} mm              ({:.1} ulps of the re-hit); the old 1e-9 floor saw {:?}",
             floor / re_hit,
@@ -256,12 +249,15 @@ fn a_curved_surface_is_still_the_searches_to_answer() -> TestResult {
     let (_, hit) = scene.nearest(&ray, 0.0, &mut scratch)?.ok_or("the sphere")?;
     let standing = Ray::new(hit.global.point, Vec3::z(), LAMBDA_NM, 1.0)?;
     assert_eq!(
-        scene.nearest_avoiding(&standing, 0.0, None, &mut scratch)?.map(|(id, _)| id),
+        scene
+            .nearest_avoiding(&standing, 0.0, None, &mut scratch)?
+            .map(|(id, _)| id),
         Some(id),
         "a surface that can be met again must still be searched"
     );
     assert_eq!(
-        scene.nearest_avoiding(&standing, standing.origin_resolution(), None, &mut scratch)?
+        scene
+            .nearest_avoiding(&standing, standing.origin_resolution(), None, &mut scratch)?
             .map(|(hit, _)| hit),
         None,
         "and the floor must hold it off at zero distance"
@@ -274,11 +270,13 @@ fn a_curved_surface_is_still_the_searches_to_answer() -> TestResult {
     let mut flat = Scene::new();
     let flat_id = flat.push(SceneSurface::new(plane, air(), air()));
     assert_eq!(
-        flat.nearest_avoiding(&standing, 0.0, None, &mut scratch).map(|hit| hit.map(|(id, _)| id)),
+        flat.nearest_avoiding(&standing, 0.0, None, &mut scratch)
+            .map(|hit| hit.map(|(id, _)| id)),
         Ok(Some(flat_id))
     );
     assert_eq!(
-        flat.nearest_avoiding(&standing, 0.0, Some(flat_id), &mut scratch).map(|hit| hit.is_none()),
+        flat.nearest_avoiding(&standing, 0.0, Some(flat_id), &mut scratch)
+            .map(|hit| hit.is_none()),
         Ok(true)
     );
     Ok(())
@@ -308,7 +306,11 @@ fn the_rule_does_not_change_a_built_fixture() -> TestResult {
             let legacy = scene.nearest(&current, LEGACY_T_MIN, &mut scratch)?;
             let modern = scene.nearest_avoiding(
                 &current,
-                if from.is_some() { current.origin_resolution() } else { 0.0 },
+                if from.is_some() {
+                    current.origin_resolution()
+                } else {
+                    0.0
+                },
                 from.filter(|id| !scene.surface(*id).is_some_and(|s| s.rejoinable())),
                 &mut scratch,
             )?;
@@ -339,20 +341,11 @@ fn the_rule_does_not_change_a_built_fixture() -> TestResult {
 ///
 /// Five pairs, alternating which rule goes first so a machine that drifts
 /// sideways hits both equally; the median ratio is the number to quote.
-fn ab(
-    label: &str,
-    scene: &Scene,
-    rays: &[Ray],
-    legacy: &TraceConfig,
-    modern: &TraceConfig,
-) -> (f64, f64) {
+fn ab(label: &str, scene: &Scene, rays: &[Ray], legacy: &TraceConfig, modern: &TraceConfig) -> (f64, f64) {
     let mut old_ns = Vec::new();
     let mut new_ns = Vec::new();
     for pair in 0..5 {
-        for (order, config, out) in [
-            (0, legacy, &mut old_ns),
-            (1, modern, &mut new_ns),
-        ] {
+        for (order, config, out) in [(0, legacy, &mut old_ns), (1, modern, &mut new_ns)] {
             // Alternate the order inside each pair.
             let reverse = pair % 2 == 1;
             if (order == 0) != reverse {
@@ -364,10 +357,7 @@ fn ab(
             out.push(start.elapsed().as_secs_f64() * 1e9 / rays.len() as f64);
             black_box(results.len());
         }
-        for (order, config, out) in [
-            (0, legacy, &mut old_ns),
-            (1, modern, &mut new_ns),
-        ] {
+        for (order, config, out) in [(0, legacy, &mut old_ns), (1, modern, &mut new_ns)] {
             let reverse = pair % 2 == 1;
             if (order == 0) == reverse {
                 continue;
@@ -435,18 +425,25 @@ fn the_cost_of_leaving_the_surface_just_touched() -> TestResult {
             "ray {index} delivered a different energy"
         );
     }
-    assert!(new <= 1.02 * old, "the identity rule is {:.3}× the old floor", new / old);
+    assert!(
+        new <= 1.02 * old,
+        "the identity rule is {:.3}× the old floor",
+        new / old
+    );
 
     // The facet array, where the surfaces are planes of a different outline.
     let facets = facet_array()?;
     let rays: Vec<Ray> = (0..2000)
         .map(|index| {
             let y = (index as f64 / 2000.0 - 0.5) * 3.0;
-            Ray::new(Vec3::new(-9.0, y, 0.3), Vec3::new(1.0, 0.0, 0.06), LAMBDA_NM, 1.0)
-                .expect("a ray")
+            Ray::new(Vec3::new(-9.0, y, 0.3), Vec3::new(1.0, 0.0, 0.06), LAMBDA_NM, 1.0).expect("a ray")
         })
         .collect();
     let (old, new) = ab("facet array 24", &facets.scene, &rays, &legacy, &modern);
-    assert!(new <= 1.02 * old, "the identity rule is {:.3}× the old floor", new / old);
+    assert!(
+        new <= 1.02 * old,
+        "the identity rule is {:.3}× the old floor",
+        new / old
+    );
     Ok(())
 }

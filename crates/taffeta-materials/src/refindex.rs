@@ -125,11 +125,17 @@ impl Directory {
 /// [`Error::Invalid`] for an unknown formula number, the wrong number of
 /// coefficients, or a table row or wavelength range that does not parse.
 pub fn parse_refindex(name: &str, yaml: &str) -> Result<RefindexSource> {
-    let document: Value = serde_yaml_ng::from_str(yaml.trim_start_matches('\u{feff}'))
-        .map_err(|error| Error::Yaml { origin: name.to_owned(), message: error.to_string() })?;
+    let document: Value =
+        serde_yaml_ng::from_str(yaml.trim_start_matches('\u{feff}')).map_err(|error| Error::Yaml {
+            origin: name.to_owned(),
+            message: error.to_string(),
+        })?;
     let references = document.get("REFERENCES").and_then(Value::as_str).map(str::to_owned);
     let Some(blocks) = document.get("DATA").and_then(Value::as_sequence) else {
-        return Err(Error::MissingField { origin: name.to_owned(), field: "DATA".to_owned() });
+        return Err(Error::MissingField {
+            origin: name.to_owned(),
+            field: "DATA".to_owned(),
+        });
     };
 
     let mut formula: Option<(RefindexFormula, Option<(f64, f64)>)> = None;
@@ -140,7 +146,10 @@ pub fn parse_refindex(name: &str, yaml: &str) -> Result<RefindexSource> {
         let kind = block
             .get("type")
             .and_then(Value::as_str)
-            .ok_or_else(|| Error::MissingField { origin: name.to_owned(), field: "DATA[].type".to_owned() })?
+            .ok_or_else(|| Error::MissingField {
+                origin: name.to_owned(),
+                field: "DATA[].type".to_owned(),
+            })?
             .trim();
         if let Some(number) = kind.strip_prefix("formula") {
             if formula.is_some() {
@@ -151,14 +160,20 @@ pub fn parse_refindex(name: &str, yaml: &str) -> Result<RefindexSource> {
                 message: format!("`{kind}` does not name a formula"),
             })?;
             let coefficients = numbers_of(block, "coefficients", name)?;
-            let model = RefindexFormula::new(code, &coefficients)
-                .map_err(|error| Error::Invalid { origin: name.to_owned(), message: error.to_string() })?;
+            let model = RefindexFormula::new(code, &coefficients).map_err(|error| Error::Invalid {
+                origin: name.to_owned(),
+                message: error.to_string(),
+            })?;
             formula = Some((model, wavelength_range(block, name)?));
         } else if kind == "tabulated n" || kind == "tabulated nk" {
             if tabulated.is_some() {
                 continue;
             }
-            tabulated = Some(tabulated_material(name, &table_rows(block, name)?, kind == "tabulated nk")?);
+            tabulated = Some(tabulated_material(
+                name,
+                &table_rows(block, name)?,
+                kind == "tabulated nk",
+            )?);
         } else if kind == "tabulated k" {
             if extinction.is_some() {
                 continue;
@@ -191,7 +206,11 @@ pub fn parse_refindex(name: &str, yaml: &str) -> Result<RefindexSource> {
         });
     };
 
-    Ok(RefindexSource { name: name.to_owned(), references, material })
+    Ok(RefindexSource {
+        name: name.to_owned(),
+        references,
+        material,
+    })
 }
 
 /// Load one refractiveindex.info file from disk, named after the file stem.
@@ -200,8 +219,15 @@ pub fn parse_refindex(name: &str, yaml: &str) -> Result<RefindexSource> {
 /// [`Error::Io`] if the file cannot be read, and everything
 /// [`parse_refindex`] reports.
 pub fn load_refindex(path: &Path) -> Result<RefindexSource> {
-    let name = path.file_stem().and_then(OsStr::to_str).unwrap_or("material").to_owned();
-    let text = fs::read_to_string(path).map_err(|error| Error::Io { path: path.to_path_buf(), message: error.to_string() })?;
+    let name = path
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .unwrap_or("material")
+        .to_owned();
+    let text = fs::read_to_string(path).map_err(|error| Error::Io {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })?;
     parse_refindex(&name, &text)
 }
 
@@ -233,7 +259,13 @@ pub fn load_refindex_dir_in(root: &Path, catalogue: &str) -> Result<Directory> {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) => {
-                directory.skipped.push((path.clone(), Error::Io { path: path.clone(), message: error.to_string() }));
+                directory.skipped.push((
+                    path.clone(),
+                    Error::Io {
+                        path: path.clone(),
+                        message: error.to_string(),
+                    },
+                ));
                 continue;
             }
         };
@@ -258,9 +290,15 @@ fn relative_name(root: &Path, path: &Path) -> String {
 
 /// Collect the database files under `dir`, recursively.
 fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    let entries = fs::read_dir(dir).map_err(|error| Error::Io { path: dir.to_path_buf(), message: error.to_string() })?;
+    let entries = fs::read_dir(dir).map_err(|error| Error::Io {
+        path: dir.to_path_buf(),
+        message: error.to_string(),
+    })?;
     for entry in entries {
-        let entry = entry.map_err(|error| Error::Io { path: dir.to_path_buf(), message: error.to_string() })?;
+        let entry = entry.map_err(|error| Error::Io {
+            path: dir.to_path_buf(),
+            message: error.to_string(),
+        })?;
         let path = entry.path();
         if path.is_dir() {
             collect_files(&path, files)?;
@@ -274,9 +312,10 @@ fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
 /// The numbers in a field: a space-separated string in the published files,
 /// but also a single number or a YAML list is accepted.
 fn numbers_of(block: &Value, field: &str, name: &str) -> Result<Vec<f64>> {
-    let value = block
-        .get(field)
-        .ok_or_else(|| Error::MissingField { origin: name.to_owned(), field: format!("DATA[].{field}") })?;
+    let value = block.get(field).ok_or_else(|| Error::MissingField {
+        origin: name.to_owned(),
+        field: format!("DATA[].{field}"),
+    })?;
     numbers(value).ok_or_else(|| Error::Invalid {
         origin: name.to_owned(),
         message: format!("`{field}` is not a list of numbers"),
@@ -308,7 +347,10 @@ fn wavelength_range(block: &Value, name: &str) -> Result<Option<(f64, f64)>> {
             message: format!("`wavelength_range` must be two increasing positive wavelengths, got {limits:?}"),
         });
     }
-    Ok(Some((limits[0] * MICROMETRES_TO_NANOMETRES, limits[1] * MICROMETRES_TO_NANOMETRES)))
+    Ok(Some((
+        limits[0] * MICROMETRES_TO_NANOMETRES,
+        limits[1] * MICROMETRES_TO_NANOMETRES,
+    )))
 }
 
 /// The rows of a `data:` block scalar, one `Vec<f64>` per line.
@@ -316,7 +358,10 @@ fn table_rows(block: &Value, name: &str) -> Result<Vec<Vec<f64>>> {
     let text = block
         .get("data")
         .and_then(Value::as_str)
-        .ok_or_else(|| Error::MissingField { origin: name.to_owned(), field: "DATA[].data".to_owned() })?;
+        .ok_or_else(|| Error::MissingField {
+            origin: name.to_owned(),
+            field: "DATA[].data".to_owned(),
+        })?;
     let mut rows = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -377,7 +422,10 @@ fn tabulated_material(name: &str, rows: &[Vec<f64>], with_extinction: bool) -> R
             });
         }
     }
-    let table_error = |error: TableError| Error::Invalid { origin: name.to_owned(), message: error.to_string() };
+    let table_error = |error: TableError| Error::Invalid {
+        origin: name.to_owned(),
+        message: error.to_string(),
+    };
     let rows = merged_rows(rows);
     if with_extinction {
         let points: Vec<(f64, f64, f64)> = rows
@@ -386,7 +434,10 @@ fn tabulated_material(name: &str, rows: &[Vec<f64>], with_extinction: bool) -> R
             .collect();
         Table::from_nk(&points, Interpolation::Linear, OutOfRange::Error).map_err(table_error)
     } else {
-        let points: Vec<(f64, f64)> = rows.iter().map(|row| (row[0] * MICROMETRES_TO_NANOMETRES, row[1])).collect();
+        let points: Vec<(f64, f64)> = rows
+            .iter()
+            .map(|row| (row[0] * MICROMETRES_TO_NANOMETRES, row[1]))
+            .collect();
         Table::from_n(&points, Interpolation::Linear, OutOfRange::Error).map_err(table_error)
     }
 }
@@ -402,7 +453,10 @@ fn extinction_table(name: &str, rows: &[Vec<f64>]) -> Result<SampleTable> {
         }
     }
     let rows = merged_rows(rows);
-    let points: Vec<(f64, f64)> = rows.iter().map(|row| (row[0] * MICROMETRES_TO_NANOMETRES, row[1])).collect();
+    let points: Vec<(f64, f64)> = rows
+        .iter()
+        .map(|row| (row[0] * MICROMETRES_TO_NANOMETRES, row[1]))
+        .collect();
     SampleTable::from_points(&points, Interpolation::Linear, OutOfRange::Clamp).map_err(|error| Error::Invalid {
         origin: name.to_owned(),
         message: error.to_string(),
@@ -464,7 +518,11 @@ DATA:
         let source = source(N_BK7);
         assert_eq!(source.name, "test");
         assert!(source.references.unwrap_or_default().contains("SCHOTT"));
-        assert!((source.material.n(lines::D) - 1.5168).abs() < 1e-4, "n_d = {}", source.material.n(lines::D));
+        assert!(
+            (source.material.n(lines::D) - 1.5168).abs() < 1e-4,
+            "n_d = {}",
+            source.material.n(lines::D)
+        );
         // The validity comes from the formula block, in nm.
         assert_eq!(source.material.validity_nm(), Some((300.0, 2500.0)));
         // The extinction table is attached, not lost.
@@ -526,6 +584,7 @@ DATA:
 
     #[test]
     fn every_published_formula_number_loads() {
+        #[rustfmt::skip]
         let samples: [(u8, &str); 9] = [
             (1, "0 1.03961212 0.077 0.231792344 0.141 1.01046945 10.176"),
             (2, "0 1.03961212 0.00600069867 0.231792344 0.0200179144 1.01046945 103.560653"),
@@ -560,7 +619,9 @@ DATA:
     fn missing_data_is_reported_by_name() {
         assert!(failure("REFERENCES: \"none\"\n").contains("DATA"));
         assert!(failure("DATA:\n  - wavelength_range: 1 2\n").contains("type"));
-        assert!(failure("DATA:\n  - type: tabulated k\n    data: |\n        0.4 0.1\n        0.5 0.2\n").contains("index"));
+        assert!(
+            failure("DATA:\n  - type: tabulated k\n    data: |\n        0.4 0.1\n        0.5 0.2\n").contains("index")
+        );
         assert!(parse_refindex("x", "DATA: [").is_err());
     }
 
@@ -577,8 +638,13 @@ DATA:
 
     #[test]
     fn a_malformed_table_names_the_row() {
-        assert!(failure("DATA:\n  - type: tabulated nk\n    data: |\n        0.4 1.6 0.1\n        0.5 1.5\n").contains("row 2"));
-        assert!(failure("DATA:\n  - type: tabulated n\n    data: |\n        0.4 1.6\n        0.5 abc\n").contains("abc"));
+        assert!(
+            failure("DATA:\n  - type: tabulated nk\n    data: |\n        0.4 1.6 0.1\n        0.5 1.5\n")
+                .contains("row 2")
+        );
+        assert!(
+            failure("DATA:\n  - type: tabulated n\n    data: |\n        0.4 1.6\n        0.5 abc\n").contains("abc")
+        );
         // A table with a single row has nothing to interpolate.
         assert!(failure("DATA:\n  - type: tabulated n\n    data: |\n        0.4 1.6\n").contains("two points"));
     }
@@ -603,7 +669,10 @@ DATA:
             }
         };
         // Registered by relative path, so two `Johnson.yml` files cannot collide.
-        assert!(directory.library.get("glass/N-BK7").is_some(), "glass/N-BK7 must be registered");
+        assert!(
+            directory.library.get("glass/N-BK7").is_some(),
+            "glass/N-BK7 must be registered"
+        );
         assert_eq!(directory.len(), 1);
         assert_eq!(directory.skipped.len(), 1);
         assert!(directory.skipped[0].0.ends_with("broken.yml"));

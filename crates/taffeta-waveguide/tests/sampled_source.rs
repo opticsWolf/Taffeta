@@ -3,26 +3,32 @@
 
 mod support;
 
+use taffeta_core::Vec3;
 use taffeta_core::fresnel::Index;
 use taffeta_core::polarization::JonesVector;
-use taffeta_core::Vec3;
 use taffeta_waveguide::{
-    Eyebox, FieldDomain, MapError, PupilDomain, RouletteSampling, Sequence, Spectrum,
-    StochasticSource, StopMetric, StopRule, TargetError, TraceConfig, TraceMode, Tracer,
-    Uniformity, UniformityMetric, UniformitySpread, WavelengthDomain,
+    Eyebox, FieldDomain, MapError, PupilDomain, RouletteSampling, Sequence, Spectrum, StochasticSource, StopMetric,
+    StopRule, TargetError, TraceConfig, TraceMode, Tracer, Uniformity, UniformityMetric, UniformitySpread,
+    WavelengthDomain,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
 /// Builds the standard diffractive expansion slab with a 3×3 eyebox and a 5-D
 /// continuous stochastic source for fast statistical tests.
-fn test_slab() -> core::result::Result<(taffeta_waveguide::Plate, usize, Eyebox, StochasticSource), Box<dyn std::error::Error>> {
+fn test_slab()
+-> core::result::Result<(taffeta_waveguide::Plate, usize, Eyebox, StochasticSource), Box<dyn std::error::Error>> {
     let (plate, detector) = support::expansion_plate(support::table(vec![(-1, 0.25)]))?;
     let eye = Eyebox::new(detector, 3, 1, (1.0, 11.0), (-2.0, 2.0), 1, 1)?;
     let source = StochasticSource::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), support::LAMBDA_NM)?
         .with_pupil(PupilDomain::Disk { radius_mm: 0.8 })?
-        .with_field(FieldDomain::Cone { half_angle_rad: 2.0_f64.to_radians() })?
-        .with_wavelength(WavelengthDomain::Band { min_nm: 520.0, max_nm: 544.0 })?
+        .with_field(FieldDomain::Cone {
+            half_angle_rad: 2.0_f64.to_radians(),
+        })?
+        .with_wavelength(WavelengthDomain::Band {
+            min_nm: 520.0,
+            max_nm: 544.0,
+        })?
         .with_sequence(Sequence::Sobol);
     Ok((plate, detector, eye, source))
 }
@@ -32,8 +38,13 @@ fn stochastic_source_domains_and_validation() -> TestResult {
     // Disk + Cone + Band
     let s1 = StochasticSource::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), 532.0)?
         .with_pupil(PupilDomain::Disk { radius_mm: 2.0 })?
-        .with_field(FieldDomain::Cone { half_angle_rad: 5.0_f64.to_radians() })?
-        .with_wavelength(WavelengthDomain::Band { min_nm: 500.0, max_nm: 600.0 })?
+        .with_field(FieldDomain::Cone {
+            half_angle_rad: 5.0_f64.to_radians(),
+        })?
+        .with_wavelength(WavelengthDomain::Band {
+            min_nm: 500.0,
+            max_nm: 600.0,
+        })?
         .with_total_flux(2.5)?;
     let rays = s1.sample_batch(64, 42)?;
     assert_eq!(rays.len(), 64);
@@ -48,7 +59,10 @@ fn stochastic_source_domains_and_validation() -> TestResult {
     // Rectangle pupil + Rectangle field + Tabulated Spectrum + Backoff
     let spec = Spectrum::new(&[(480.0, 0.2), (532.0, 1.0), (620.0, 0.1)])?;
     let s2 = StochasticSource::new(Vec3::new(1.0, 2.0, 0.0), Vec3::z(), 532.0)?
-        .with_pupil(PupilDomain::Rectangle { half_x_mm: 1.0, half_y_mm: 0.5 })?
+        .with_pupil(PupilDomain::Rectangle {
+            half_x_mm: 1.0,
+            half_y_mm: 0.5,
+        })?
         .with_field(FieldDomain::Rectangle {
             half_x_rad: 3.0_f64.to_radians(),
             half_y_rad: 2.0_f64.to_radians(),
@@ -109,17 +123,27 @@ fn sampled_trace_is_unbiased_closes_ledger_and_stops_on_uniformity() -> TestResu
         .with_batch_rays(256)
         .with_min_batches(16)
         .with_max_rays(4_096);
-    let reference = Tracer::new(&plate.scene, &TraceConfig { seed: 900_001, ..det_cfg.clone() })
-        .trace_to_target_sampled(&source, &eye, &ref_target)?;
+    let reference = Tracer::new(
+        &plate.scene,
+        &TraceConfig {
+            seed: 900_001,
+            ..det_cfg.clone()
+        },
+    )
+    .trace_to_target_sampled(&source, &eye, &ref_target)?;
 
     // Check ledger closure on every ray in both deterministic and roulette modes
     // (scalar and polarized).
     let state = JonesVector::new(Index::new(0.6, 0.0), Index::new(0.48, 0.64));
     let batch = source.sample_batch(64, 1234)?;
     for mode in [TraceMode::Deterministic, TraceMode::RussianRoulette] {
-        let cfg = TraceConfig { mode, energy_cutoff: 1e-4, ..TraceConfig::default() }
-            .with_eyebox(detector)
-            .with_roulette_sampling(RouletteSampling::EyeboxAware);
+        let cfg = TraceConfig {
+            mode,
+            energy_cutoff: 1e-4,
+            ..TraceConfig::default()
+        }
+        .with_eyebox(detector)
+        .with_roulette_sampling(RouletteSampling::EyeboxAware);
         let tracer = Tracer::new(&plate.scene, &cfg);
         for r in tracer.trace(&batch)? {
             assert!(r.closes(1e-10), "{mode:?} scalar residual {}", r.imbalance());
@@ -144,9 +168,11 @@ fn sampled_trace_is_unbiased_closes_ledger_and_stops_on_uniformity() -> TestResu
             .with_max_rays(512);
 
         for s in 0..runs {
-            let cfg = TraceConfig { seed: 10_000 + s * 7_919, ..det_cfg.clone() };
-            let traced = Tracer::new(&plate.scene, &cfg)
-                .trace_to_target_sampled(&src, &eye, &target)?;
+            let cfg = TraceConfig {
+                seed: 10_000 + s * 7_919,
+                ..det_cfg.clone()
+            };
+            let traced = Tracer::new(&plate.scene, &cfg).trace_to_target_sampled(&src, &eye, &target)?;
             assert_eq!(traced.batches, 8);
             assert_eq!(traced.rays, 512);
             for (dst, &v) in sum_map.iter_mut().zip(&traced.map) {
@@ -197,8 +223,7 @@ fn sampled_trace_is_unbiased_closes_ledger_and_stops_on_uniformity() -> TestResu
         .with_stop_metric(StopMetric::UniformityRelative(UniformityMetric::Cv))
         .with_stop_rule(StopRule::Estimate);
     assert!(u_target.min_batches >= taffeta_waveguide::MIN_UNIFORMITY_BATCHES);
-    let u_traced = Tracer::new(&plate.scene, &det_cfg)
-        .trace_to_target_sampled(&source, &eye, &u_target)?;
+    let u_traced = Tracer::new(&plate.scene, &det_cfg).trace_to_target_sampled(&source, &eye, &u_target)?;
     assert!(u_traced.met(), "expected uniformity target to be met");
     assert!(u_traced.batches >= taffeta_waveguide::MIN_UNIFORMITY_BATCHES);
     assert!(u_traced.uniformity.relative_se(UniformityMetric::Cv) <= 0.05);
@@ -209,14 +234,7 @@ fn sampled_trace_is_unbiased_closes_ledger_and_stops_on_uniformity() -> TestResu
 #[test]
 fn sampled_trace_and_positions_are_thread_count_independent() -> TestResult {
     let (plate, detector, eye, source) = test_slab()?;
-    let positions = Eyebox::at_positions(
-        detector,
-        &[(3.0, 0.0), (6.0, 0.0), (9.0, 0.0)],
-        1.5,
-        1.5,
-        2,
-        2,
-    )?;
+    let positions = Eyebox::at_positions(detector, &[(3.0, 0.0), (6.0, 0.0), (9.0, 0.0)], 1.5, 1.5, 2, 2)?;
     let state = JonesVector::new(Index::new(0.6, 0.0), Index::new(0.48, 0.64));
     let cfg = TraceConfig {
         mode: TraceMode::RussianRoulette,
@@ -263,14 +281,7 @@ fn sampled_trace_and_positions_are_thread_count_independent() -> TestResult {
 #[test]
 fn multi_position_helper_matches_separate_runs_bit_for_bit() -> TestResult {
     let (plate, detector, _, source) = test_slab()?;
-    let positions = Eyebox::at_positions(
-        detector,
-        &[(3.0, -0.5), (6.0, 0.0), (9.0, 0.5)],
-        1.5,
-        1.5,
-        2,
-        2,
-    )?;
+    let positions = Eyebox::at_positions(detector, &[(3.0, -0.5), (6.0, 0.0), (9.0, 0.5)], 1.5, 1.5, 2, 2)?;
     let cfg = TraceConfig {
         mode: TraceMode::Deterministic,
         energy_cutoff: 1e-6,
@@ -290,11 +301,21 @@ fn multi_position_helper_matches_separate_runs_bit_for_bit() -> TestResult {
     for (idx, (pos_res, eye)) in shared.iter().zip(&positions).enumerate() {
         let separate = tracer.trace_to_target_sampled(&source, eye, &fixed_target)?;
         assert_eq!(pos_res.map, separate.map, "position {idx} map mismatch");
-        assert_eq!(pos_res.rms.to_bits(), separate.rms.to_bits(), "position {idx} rms mismatch");
-        assert_eq!(pos_res.uniformity, separate.uniformity, "position {idx} uniformity mismatch");
+        assert_eq!(
+            pos_res.rms.to_bits(),
+            separate.rms.to_bits(),
+            "position {idx} rms mismatch"
+        );
+        assert_eq!(
+            pos_res.uniformity, separate.uniformity,
+            "position {idx} uniformity mismatch"
+        );
         let expected_eff: f64 = separate.map.iter().sum::<f64>() / source.total_flux;
         assert_eq!(pos_res.efficiency.to_bits(), expected_eff.to_bits());
-        assert_eq!(pos_res.uniformity.value, Uniformity::of(&separate.map, eye.bins_x, eye.bins_y));
+        assert_eq!(
+            pos_res.uniformity.value,
+            Uniformity::of(&separate.map, eye.bins_x, eye.bins_y)
+        );
     }
 
     // Polarized multi-position also matches separate runs bit-for-bit.

@@ -30,18 +30,18 @@ mod support;
 
 use std::sync::Arc;
 
-use support::{air, n_glass, table, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass, table};
 
 use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::{Amplitudes, Index, Power};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, OrderEfficiency, Refractive, TableEfficiency};
 use taffeta_core::polarization::JonesVector;
-use taffeta_core::polarization::invariants::{Checker, Bucket, field_power};
+use taffeta_core::polarization::invariants::{Bucket, Checker, field_power};
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    EdgeWalls, Error, Face, GradedEfficiency, GratingSpec, LinearRamp, Plate, PupilGrid, Scene,
-    SceneSurface, SlabBuilder, SourceGrid, TraceConfig, TraceMode, Tracer,
+    EdgeWalls, Error, Face, GradedEfficiency, GratingSpec, LinearRamp, Plate, PupilGrid, Scene, SceneSurface,
+    SlabBuilder, SourceGrid, TraceConfig, TraceMode, Tracer,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -157,11 +157,21 @@ struct FixedAmplitudes {
 
 impl FixedAmplitudes {
     fn mirror(rs: Index, rp: Index) -> Self {
-        Self { rs, rp, ts: Index::new(0.0, 0.0), tp: Index::new(0.0, 0.0) }
+        Self {
+            rs,
+            rp,
+            ts: Index::new(0.0, 0.0),
+            tp: Index::new(0.0, 0.0),
+        }
     }
 
     fn transmitter(ts: Index, tp: Index) -> Self {
-        Self { rs: Index::new(0.0, 0.0), rp: Index::new(0.0, 0.0), ts, tp }
+        Self {
+            rs: Index::new(0.0, 0.0),
+            rp: Index::new(0.0, 0.0),
+            ts,
+            tp,
+        }
     }
 }
 
@@ -175,14 +185,7 @@ impl Coating for FixedAmplitudes {
         }
     }
 
-    fn amplitudes(
-        &self,
-        _cos_i: f64,
-        _wavelength_nm: f64,
-        _n1: Index,
-        _n2: Index,
-        _front: bool,
-    ) -> Option<Amplitudes> {
+    fn amplitudes(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Option<Amplitudes> {
         Some(Amplitudes {
             rs: self.rs,
             rp: self.rp,
@@ -253,7 +256,12 @@ fn the_expansion_plate_keeps_every_invariant() -> TestResult {
             sweep(&mut checker, &format!("the expansion plate, ray {index}"), result);
             hit_count += result.trace.detector_hits.len();
         }
-        sweep_ledger(&mut checker, &format!("the expansion plate, {state:?}"), &scalar, &traced);
+        sweep_ledger(
+            &mut checker,
+            &format!("the expansion plate, {state:?}"),
+            &scalar,
+            &traced,
+        );
     }
     checker.assert_clean();
     assert!(hit_count > 20, "the sweep has to see deposits: {hit_count}");
@@ -322,8 +330,7 @@ fn the_light_pipe_keeps_every_invariant() -> TestResult {
 /// between the channels on purpose, so the two states are supposed to differ.
 #[test]
 fn the_coated_pipes_and_their_unfolded_twins_stay_transverse() -> TestResult {
-    let coating: Arc<dyn Coating> =
-        Arc::new(FixedAmplitudes::mirror(phased(0.98, 0.4), phased(0.97, -0.9)));
+    let coating: Arc<dyn Coating> = Arc::new(FixedAmplitudes::mirror(phased(0.98, 0.4), phased(0.97, -0.9)));
     let config = recording();
     let mut checker = Checker::new("the coated pipes");
     for bounces in 1..=4 {
@@ -345,10 +352,10 @@ fn the_coated_pipes_and_their_unfolded_twins_stay_transverse() -> TestResult {
         }
         // The unfolded twin: the same amplitudes as transmissions down a straight
         // stack, met on axis.
-        let scene = unfolded_twin(bounces, Arc::new(FixedAmplitudes::transmitter(
-            phased(0.98, 0.4),
-            phased(0.97, -0.9),
-        )))?;
+        let scene = unfolded_twin(
+            bounces,
+            Arc::new(FixedAmplitudes::transmitter(phased(0.98, 0.4), phased(0.97, -0.9))),
+        )?;
         let tracer = Tracer::new(&scene, &config);
         let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), LAMBDA_NM, 1.0)?;
         for state in JonesVector::orthogonal_pair() {
@@ -410,8 +417,9 @@ fn the_f3_expander_keeps_every_invariant() -> TestResult {
         core::f64::consts::FRAC_PI_2,
         vec![(1, F3_FOLD_ETA), (-1, F3_FOLD_ETA)],
     )?;
-    let base: Arc<dyn OrderEfficiency> =
-        Arc::new(TableEfficiency { orders: vec![(-1, 1.0), (-2, F3_GHOST)] });
+    let base: Arc<dyn OrderEfficiency> = Arc::new(TableEfficiency {
+        orders: vec![(-1, 1.0), (-2, F3_GHOST)],
+    });
     let grade = Arc::new(LinearRamp::new((F3_OUT_FROM, F3_ETA_NEAR), (F3_OUT_TO, F3_ETA_FAR))?);
     let out_coupler = GratingSpec::new(
         Aperture::rectangular((F3_OUT_TO - F3_OUT_FROM) / 2.0, F3_HALF_HEIGHT)
@@ -485,8 +493,7 @@ fn a_state_whose_power_is_lost_shows_up_as_a_ledger_violation() -> TestResult {
     // the size the defect cost — must be a violation, and a ledger that did not
     // must not be.
     let mut checker = Checker::new("the expansion plate");
-    let scalar: Vec<Bucket<'static>> =
-        vec![("delivered", 0.76), ("absorbed", 0.0), ("edge", 0.24)];
+    let scalar: Vec<Bucket<'static>> = vec![("delivered", 0.76), ("absorbed", 0.0), ("edge", 0.24)];
     checker.ledger("a faithful state", &scalar, &scalar, 1.0);
     assert!(checker.is_clean());
     let damaged: Vec<Bucket<'static>> = vec![("delivered", 0.30), ("absorbed", 0.46), ("edge", 0.24)];

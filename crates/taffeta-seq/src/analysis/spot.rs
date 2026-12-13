@@ -73,11 +73,7 @@ impl SpotDiagram {
     ///
     /// # Errors
     /// The launch errors of [`Launcher::launch`].
-    pub fn compute_with(
-        launcher: &Launcher<'_>,
-        field: Field,
-        pattern: PupilPattern,
-    ) -> Result<Self> {
+    pub fn compute_with(launcher: &Launcher<'_>, field: Field, pattern: PupilPattern) -> Result<Self> {
         let mut points = Vec::with_capacity(pattern.count());
         let mut chief = None;
         let pupils = pattern.points();
@@ -94,7 +90,9 @@ impl SpotDiagram {
             points.push(SpotPoint { pupil, point, blocked });
         }
         if matches!(pattern, PupilPattern::Sobol { .. }) && chief.is_none() {
-            chief = launcher.trace_pupils(field, &[Pupil::on_axis()])?.first()
+            chief = launcher
+                .trace_pupils(field, &[Pupil::on_axis()])?
+                .first()
                 .filter(|result| result.summary.blocked.is_none())
                 .and_then(|result| result.image)
                 .map(|r| Vec2::new(r.local.x, r.local.y));
@@ -211,12 +209,7 @@ impl RayFan {
     ///
     /// # Errors
     /// The launch errors of [`Launcher::launch`].
-    pub fn compute_with(
-        launcher: &Launcher<'_>,
-        field: Field,
-        axis: FanAxis,
-        samples: usize,
-    ) -> Result<Self> {
+    pub fn compute_with(launcher: &Launcher<'_>, field: Field, axis: FanAxis, samples: usize) -> Result<Self> {
         let mut points = Vec::new();
         let pupils = PupilPattern::fan_points(axis, samples);
         let traces = launcher.trace_pupils(field, &pupils)?;
@@ -228,9 +221,18 @@ impl RayFan {
                     FanAxis::Tangential => r.local.y,
                     FanAxis::Sagittal => r.local.x,
                 });
-            points.push(FanPoint { pupil, transverse_mm, blocked: result.summary.blocked });
+            points.push(FanPoint {
+                pupil,
+                transverse_mm,
+                blocked: result.summary.blocked,
+            });
         }
-        Ok(Self { field, wavelength_nm: launcher.wavelength_nm(), axis, points })
+        Ok(Self {
+            field,
+            wavelength_nm: launcher.wavelength_nm(),
+            axis,
+            points,
+        })
     }
 
     /// The transverse values of the unblocked samples.

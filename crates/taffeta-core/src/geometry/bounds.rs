@@ -108,7 +108,11 @@ impl SagSlab {
         // padding by it would widen the slab to the whole axis.
         let scale = low.abs().max(high.abs()).max(1.0);
         let pad = PAD_RELATIVE * scale;
-        Self { low: low.min(high) - pad, high: low.max(high) + pad, radius_mm }
+        Self {
+            low: low.min(high) - pad,
+            high: low.max(high) + pad,
+            radius_mm,
+        }
     }
 
     /// The same slab over a smaller disc.
@@ -117,7 +121,10 @@ impl SagSlab {
     /// shrinks: no coefficient work is repeated.
     #[must_use]
     pub(crate) fn clipped_to(&self, radius_mm: f64) -> Self {
-        Self { radius_mm: self.radius_mm.min(radius_mm), ..*self }
+        Self {
+            radius_mm: self.radius_mm.min(radius_mm),
+            ..*self
+        }
     }
 }
 
@@ -127,11 +134,7 @@ impl SagSlab {
 /// The aperture can only ever *narrow* the region, and only for
 /// [`Region::Aperture`]. An obscuration is left alone: what it transmits is
 /// outside its own shape, which is not bounded by its extent.
-pub(crate) fn for_aperture(
-    domain: Option<SagSlab>,
-    aperture: Option<&Aperture>,
-    region: Region,
-) -> Option<SagSlab> {
+pub(crate) fn for_aperture(domain: Option<SagSlab>, aperture: Option<&Aperture>, region: Region) -> Option<SagSlab> {
     let slab = domain?;
     if region == Region::Domain {
         return Some(slab);
@@ -139,7 +142,11 @@ pub(crate) fn for_aperture(
     match aperture {
         Some(aperture) if !aperture.is_obscuration => {
             let radius = aperture.max_radial_extent();
-            if radius.is_finite() { Some(slab.clipped_to(radius)) } else { None }
+            if radius.is_finite() {
+                Some(slab.clipped_to(radius))
+            } else {
+                None
+            }
         }
         // No aperture, or an obscuration: nothing to clip to.
         _ => Some(slab),
@@ -411,17 +418,35 @@ mod tests {
     fn the_aperture_narrows_the_region_only_when_asked() {
         let slab = Some(SagSlab::new(-1.0, 1.0, 30.0));
         let aperture = Aperture::circular(10.0);
-        assert_eq!(for_aperture(slab, Some(&aperture), Region::Domain).expect("a slab").radius_mm, 30.0);
-        assert_eq!(for_aperture(slab, Some(&aperture), Region::Aperture).expect("a slab").radius_mm, 10.0);
+        assert_eq!(
+            for_aperture(slab, Some(&aperture), Region::Domain)
+                .expect("a slab")
+                .radius_mm,
+            30.0
+        );
+        assert_eq!(
+            for_aperture(slab, Some(&aperture), Region::Aperture)
+                .expect("a slab")
+                .radius_mm,
+            10.0
+        );
         // A decentred aperture clips to its far edge, not its own radius.
         let shifted = Aperture::circular(6.0).decentered(4.0, -3.0);
-        assert_eq!(for_aperture(slab, Some(&shifted), Region::Aperture).expect("a slab").radius_mm, 11.0);
+        assert_eq!(
+            for_aperture(slab, Some(&shifted), Region::Aperture)
+                .expect("a slab")
+                .radius_mm,
+            11.0
+        );
         for region in [Region::Domain, Region::Aperture] {
             // No domain bound means no test at all.
             assert!(for_aperture(None, Some(&aperture), region).is_none());
             // An obscuration transmits outside its own extent, so it cannot clip.
             let blocked = Aperture::circular(10.0).obscuration();
-            assert_eq!(for_aperture(slab, Some(&blocked), region).expect("a slab").radius_mm, 30.0);
+            assert_eq!(
+                for_aperture(slab, Some(&blocked), region).expect("a slab").radius_mm,
+                30.0
+            );
             // No aperture: nothing to clip to.
             assert_eq!(for_aperture(slab, None, region).expect("a slab").radius_mm, 30.0);
         }

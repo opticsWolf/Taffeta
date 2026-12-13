@@ -45,18 +45,18 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_core::fresnel::Index;
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, BranchKind};
 use taffeta_core::material::Constant;
 use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
-use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_waveguide::{
-    CouplingFace, CutoffPolicy, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, FieldDomain,
-    MapError, PupilDomain, RouletteGuide, RouletteSampling, Scene, SceneSurface, Sequence,
-    StochasticSource, StopRule, TargetError, TargetOutcome, TraceConfig, TraceMode, Tracer,
-    Uniformity, WavelengthDomain, out_coupling_facet, turning_normal,
+    CouplingFace, CutoffPolicy, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, FieldDomain, MapError,
+    PupilDomain, RouletteGuide, RouletteSampling, Scene, SceneSurface, Sequence, StochasticSource, StopRule,
+    TargetError, TargetOutcome, TraceConfig, TraceMode, Tracer, Uniformity, WavelengthDomain, out_coupling_facet,
+    turning_normal,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -236,7 +236,10 @@ impl ArrayDesign {
     /// The bench array with `facets` facets: the same plate, the same pitch, the
     /// same launch, so the sweep changes one thing.
     const fn with_facets(facets: usize) -> Self {
-        Self { facets, ..Self::bench() }
+        Self {
+            facets,
+            ..Self::bench()
+        }
     }
 
     /// The bench array.
@@ -280,8 +283,7 @@ impl ArrayDesign {
 /// Propagates builder errors.
 fn fixture(design: &ArrayDesign) -> core::result::Result<Fixture, Boxed> {
     let facet = out_coupling_facet(guided().0)?;
-    let coatings: Vec<Arc<dyn Coating>> =
-        (0..design.facets).map(|k| film(design.film_nm(k))).collect();
+    let coatings: Vec<Arc<dyn Coating>> = (0..design.facets).map(|k| film(design.film_nm(k))).collect();
     let row = FacetRow::new(
         Vec3::new(design.first_x, 0.0, THICKNESS / 2.0),
         Vec3::x(),
@@ -360,13 +362,19 @@ fn limits(cutoff: f64) -> TraceConfig {
 
 /// The same limits with another energy cutoff.
 fn with_cutoff(config: &TraceConfig, cutoff: f64) -> TraceConfig {
-    TraceConfig { energy_cutoff: cutoff, ..config.clone() }
+    TraceConfig {
+        energy_cutoff: cutoff,
+        ..config.clone()
+    }
 }
 
 /// The three schemes, on the same limits.
 fn configs(fixture: &Fixture) -> [(&'static str, TraceConfig); 3] {
     let deep = limits(CUTOFF);
-    let draw = TraceConfig { mode: TraceMode::RussianRoulette, ..deep };
+    let draw = TraceConfig {
+        mode: TraceMode::RussianRoulette,
+        ..deep
+    };
     [
         ("deterministic", deep),
         ("plain draw", draw.clone()),
@@ -376,7 +384,15 @@ fn configs(fixture: &Fixture) -> [(&'static str, TraceConfig); 3] {
 
 /// A fresh eyebox accumulator on the fixture's eye.
 fn eyebox(fixture: &Fixture) -> core::result::Result<Eyebox, Boxed> {
-    Ok(Eyebox::new(fixture.eye, BINS.0, BINS.1, fixture.extent_x, fixture.extent_y, 1, 1)?)
+    Ok(Eyebox::new(
+        fixture.eye,
+        BINS.0,
+        BINS.1,
+        fixture.extent_x,
+        fixture.extent_y,
+        1,
+        1,
+    )?)
 }
 
 /// One run's map, ledger and per-ray statistics.
@@ -392,8 +408,6 @@ struct Run {
     /// Deliveries per ray.
     deliveries: f64,
 }
-
-
 
 impl Run {
     /// Whether the ledger closes (including signed `roulette_adjustment`).
@@ -602,7 +616,10 @@ fn the_facet_array_is_a_reflective_waveguide() -> TestResult {
         assert!((50.0 * (s + p) - expect).abs() < 0.01, "film {film_nm}: R out");
         // A fifth of the out-coupling at worst: the ghost is weak, and not zero.
         assert!(gs + gp > 1e-3, "the ghost band must not be a pass-through");
-        assert!(gs + gp < 0.4 * (s + p) || film_nm < 30.0, "the ghost band must be weaker");
+        assert!(
+            gs + gp < 0.4 * (s + p) || film_nm < 30.0,
+            "the ghost band must be weaker"
+        );
     }
 
     // The trace: the array is a waveguide that delivers.
@@ -621,7 +638,11 @@ fn the_facet_array_is_a_reflective_waveguide() -> TestResult {
         traced.deliveries
     );
     assert!(traced.closes(), "ledger: {:?}", traced.ledger);
-    assert!(traced.ledger[1] > 0.3, "the array delivers {:.3} of the input", traced.ledger[1]);
+    assert!(
+        traced.ledger[1] > 0.3,
+        "the array delivers {:.3} of the input",
+        traced.ledger[1]
+    );
     assert!(traced.deliveries > 10.0, "deliveries per ray {:.1}", traced.deliveries);
     // Every facet exists, spans the thickness, and faces the guided beam.
     assert_eq!(fixture.facets.len(), FACETS);
@@ -644,11 +665,7 @@ fn the_facet_array_is_a_reflective_waveguide() -> TestResult {
     // absorbing walls.
     assert!(fixture.coupler.is_some());
     assert!(fixture.walls[Edge::MinusX.index()].is_none());
-    for edge in [
-        Edge::PlusX,
-        Edge::MinusY,
-        Edge::PlusY,
-    ] {
+    for edge in [Edge::PlusX, Edge::MinusY, Edge::PlusY] {
         assert!(fixture.walls[edge.index()].is_some(), "{edge:?} wall");
     }
     Ok(())
@@ -662,20 +679,14 @@ fn the_ledger_closes_scalar_and_polarized() -> TestResult {
         println!(
             "ledger {label:13}: delivered {:.6} | absorbed {:.3e} | edge {:.6} | escaped {:.6} | \
              cutoff {:.3e} | {:.0} interactions per ray",
-            traced.ledger[1],
-            traced.ledger[2],
-            traced.ledger[3],
-            traced.ledger[4],
-            traced.ledger[5],
-            traced.hits
+            traced.ledger[1], traced.ledger[2], traced.ledger[3], traced.ledger[4], traced.ledger[5], traced.hits
         );
         assert!(traced.closes(), "{label} ledger: {:?}", traced.ledger);
     }
     // Polarized: the field's powers book the same ledger, and every facet's
     // stack is lossless, so the s and p states sum to the scalar trace.
     let state = JonesVector::orthogonal_pair()[0];
-    let pair = Tracer::new(&fixture.scene, &limits(CUTOFF))
-        .trace_polarized_unpolarized(&fixture.rays)?;
+    let pair = Tracer::new(&fixture.scene, &limits(CUTOFF)).trace_polarized_unpolarized(&fixture.rays)?;
     let mut delivered = 0.0;
     let mut input = 0.0;
     for [a, b] in &pair {
@@ -699,8 +710,7 @@ fn the_ledger_closes_scalar_and_polarized() -> TestResult {
         2.0 * scalar.ledger[1]
     );
     assert!(gap < 1e-3, "the two states book the scalar ledger twice: {gap:.3e}");
-    let single = Tracer::new(&fixture.scene, &limits(CUTOFF))
-        .trace_polarized(&fixture.rays, &state)?;
+    let single = Tracer::new(&fixture.scene, &limits(CUTOFF)).trace_polarized(&fixture.rays, &state)?;
     let mut ledger = [0.0; 6];
     for result in &single {
         ledger[0] += result.trace.input;
@@ -737,10 +747,7 @@ fn every_facet_is_met_from_both_sides_at_the_two_bands() -> TestResult {
     for path in &traced.paths {
         for step in &path.steps {
             if facet_ids.contains(&step.surface) {
-                let surface = fixture
-                    .scene
-                    .surface(step.surface)
-                    .ok_or_else(|| "facet".to_string())?;
+                let surface = fixture.scene.surface(step.surface).ok_or_else(|| "facet".to_string())?;
                 let normal = surface.surface.frame.axis();
                 // The ray arrives along `step.direction`; the hit's cosine is
                 // against the facet's normal.
@@ -774,7 +781,10 @@ fn every_facet_is_met_from_both_sides_at_the_two_bands() -> TestResult {
     );
     assert!(up > 0, "the up-pass band is met");
     assert!(down > 0, "the down-pass band is met");
-    assert!(front > 0 && back > 0, "the facets are met from both sides of the normal");
+    assert!(
+        front > 0 && back > 0,
+        "the facets are met from both sides of the normal"
+    );
     let met_twice = both.values().filter(|e| e[0] && e[1]).count();
     println!(
         "{met_twice} of {} facets in the recorded paths were met in both bands",
@@ -822,8 +832,17 @@ impl Coating for TwoBandCoating {
         _front: bool,
     ) -> taffeta_core::fresnel::Power {
         // The bands are 53° apart on one facet, so the step needs no finesse.
-        let r = if (cos_i - cos_out()).abs() < 0.15 { self.r_out } else { self.r_ghost };
-        taffeta_core::fresnel::Power { rs: r, rp: r, ts: 1.0 - r, tp: 1.0 - r }
+        let r = if (cos_i - cos_out()).abs() < 0.15 {
+            self.r_out
+        } else {
+            self.r_ghost
+        };
+        taffeta_core::fresnel::Power {
+            rs: r,
+            rp: r,
+            ts: 1.0 - r,
+            tp: 1.0 - r,
+        }
     }
 }
 
@@ -867,7 +886,10 @@ fn fixture_with(
         .detector(),
     );
     Ok(Fixture {
-        extent_x: (design.first_x, design.first_x + design.pitch * (design.facets - 1) as f64),
+        extent_x: (
+            design.first_x,
+            design.first_x + design.pitch * (design.facets - 1) as f64,
+        ),
         extent_y: (-HALF_HEIGHT, HALF_HEIGHT),
         facets: array.facets,
         coupler: array.coupler,
@@ -895,7 +917,10 @@ fn the_ghosts_are_counted_and_land_where_the_geometry_says() -> TestResult {
         .map(|k| {
             let d = design.film_nm(k);
             let (s, p) = reflectance(film(d).as_ref(), cos_out());
-            Arc::new(TwoBandCoating { r_out: 0.5 * (s + p), r_ghost: 0.0 }) as Arc<dyn Coating>
+            Arc::new(TwoBandCoating {
+                r_out: 0.5 * (s + p),
+                r_ghost: 0.0,
+            }) as Arc<dyn Coating>
         })
         .collect();
     let without_ghosts = fixture_with(&design, ideal, &fixture.rays)?;
@@ -904,7 +929,9 @@ fn the_ghosts_are_counted_and_land_where_the_geometry_says() -> TestResult {
     let share = (real.ledger[1] - clean.ledger[1]) / real.ledger[1];
     println!(
         "delivered: {:.6} with the film ladder, {:.6} with the ghost band dead: the ghost crossings          change the delivered light by {:+.2} % of it",
-        real.ledger[1], clean.ledger[1], share * 100.0
+        real.ledger[1],
+        clean.ledger[1],
+        share * 100.0
     );
     // Weak, not zero: the difference is measurable and is not the whole map.
     assert!(share.abs() > 1e-3, "ghosts exist: {share:.3e}");
@@ -950,8 +977,12 @@ fn the_out_coupled_pupil_is_roughly_uniform() -> TestResult {
     );
     println!(
         "uniformity: min {:.4} max {:.4} min/max {:.3} nine-point {:.3} occupied {}/{}",
-        uniformity.min, uniformity.max, uniformity.min_over_max, uniformity.nine_point,
-        uniformity.occupied, uniformity.bins
+        uniformity.min,
+        uniformity.max,
+        uniformity.min_over_max,
+        uniformity.nine_point,
+        uniformity.occupied,
+        uniformity.bins
     );
     assert_eq!(uniformity.occupied, uniformity.bins, "every bin is lit");
     // A real waveguide's eyebox is judged on min/max and the nine-point ratio and
@@ -962,7 +993,10 @@ fn the_out_coupled_pupil_is_roughly_uniform() -> TestResult {
 
     // The grading is what does it: an ungraded array (one film everywhere) is
     // much worse, and the test says so rather than trusting the claim.
-    let flat = ArrayDesign { film_near_nm: FILM_FAR_NM, ..design };
+    let flat = ArrayDesign {
+        film_near_nm: FILM_FAR_NM,
+        ..design
+    };
     let ungraded_run = {
         let ungraded = fixture(&flat)?;
         run(&ungraded, &limits(1e-6), &ungraded.rays)?
@@ -1001,10 +1035,7 @@ fn the_branch_count_against_the_cutoff() -> TestResult {
             assert!(traced.closes(1e-12), "ledger: {traced:?}");
             println!(
                 "| {facets} | {cutoff:.0e} | {} | {} | {:.4} | {:.2e} |",
-                traced.interactions,
-                traced.max_depth,
-                traced.delivered,
-                traced.cutoff
+                traced.interactions, traced.max_depth, traced.delivered, traced.cutoff
             );
             assert!(traced.interactions >= 1);
         }
@@ -1069,11 +1100,7 @@ fn the_polarized_roulette_mean_is_the_converged_map_in_the_stokes_parameters() -
     let fixture = fixture(&ArrayDesign::reduced())?;
     let schemes = configs(&fixture);
     let state = JonesVector::orthogonal_pair()[0];
-    let (exact, exact_stokes) = polarized_run(
-        &fixture,
-        &with_cutoff(&schemes[0].1, REDUCED_REFERENCE),
-        &state,
-    )?;
+    let (exact, exact_stokes) = polarized_run(&fixture, &with_cutoff(&schemes[0].1, REDUCED_REFERENCE), &state)?;
     let totals = stokes_totals(&exact_stokes);
     // Every surface of this array is bare glass or a lossless oxide stack, so
     // the two states book the scalar ledger: `S₀` is the energy map to round-off.
@@ -1088,8 +1115,7 @@ fn the_polarized_roulette_mean_is_the_converged_map_in_the_stokes_parameters() -
     #[allow(clippy::cast_precision_loss)]
     let seeds = SEEDS as f64;
     for (label, config) in &schemes[1..] {
-        let mut samples: Vec<Vec<f64>> =
-            (0..5).map(|_| Vec::with_capacity(SEEDS)).collect();
+        let mut samples: Vec<Vec<f64>> = (0..5).map(|_| Vec::with_capacity(SEEDS)).collect();
         for seed in 0..SEEDS {
             #[allow(clippy::cast_possible_truncation)]
             let seed = seed as u64;
@@ -1104,8 +1130,7 @@ fn the_polarized_roulette_mean_is_the_converged_map_in_the_stokes_parameters() -
         let mut worst = 0.0_f64;
         for (index, name) in names.iter().enumerate() {
             let mean = samples[index].iter().sum::<f64>() / seeds;
-            let variance = samples[index].iter().map(|v| (v - mean) * (v - mean)).sum::<f64>()
-                / (seeds - 1.0);
+            let variance = samples[index].iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (seeds - 1.0);
             let standard_error = (variance / seeds).sqrt();
             let deviation = (mean - reference[index]).abs();
             println!(
@@ -1113,7 +1138,11 @@ fn the_polarized_roulette_mean_is_the_converged_map_in_the_stokes_parameters() -
                  {:.6} ({:.2} standard errors)",
                 fixture.rays.len(),
                 reference[index],
-                if standard_error > 0.0 { deviation / standard_error } else { 0.0 },
+                if standard_error > 0.0 {
+                    deviation / standard_error
+                } else {
+                    0.0
+                },
             );
             assert!(
                 deviation <= 4.0 * standard_error + 1e-12,
@@ -1135,7 +1164,10 @@ fn the_two_axis_layout_turns_x_into_y_towards_the_eye() -> TestResult {
     // The 2-D variant: a first array that expands along x and turns the guided
     // beam into +y, and a second array along y that out-couples it to the eye.
     // It is the same builder — two rows, two orientations.
-    let turn = turning_normal(Vec3::new(guided().0, 0.0, guided().1), Vec3::new(0.0, guided().0, guided().1))?;
+    let turn = turning_normal(
+        Vec3::new(guided().0, 0.0, guided().1),
+        Vec3::new(0.0, guided().0, guided().1),
+    )?;
     println!("turn normal {turn:?}");
     // Both beams have the same z, so the turn facet is an in-plane mirror at 45°.
     assert!(turn.z.abs() < 1e-12);
@@ -1155,12 +1187,23 @@ fn the_two_axis_layout_turns_x_into_y_towards_the_eye() -> TestResult {
         traced.deliveries
     );
     assert!(traced.closes(), "ledger: {:?}", traced.ledger);
-    assert!(traced.ledger[1] > 0.05, "the 2-D array delivers {:.4}", traced.ledger[1]);
+    assert!(
+        traced.ledger[1] > 0.05,
+        "the 2-D array delivers {:.4}",
+        traced.ledger[1]
+    );
     // The second array's light leaves along +z from a +y-guided beam, so the
     // deliveries are spread along y (the map's own second axis).
     let uniformity = Uniformity::of(&traced.map, BINS.0, BINS.1);
-    println!("2-D map {:?}", traced.map.iter().map(|v| format!("{v:.4}")).collect::<Vec<_>>());
-    assert!(uniformity.occupied >= 2, "the 2-D map is spread: {}", uniformity.occupied);
+    println!(
+        "2-D map {:?}",
+        traced.map.iter().map(|v| format!("{v:.4}")).collect::<Vec<_>>()
+    );
+    assert!(
+        uniformity.occupied >= 2,
+        "the 2-D map is spread: {}",
+        uniformity.occupied
+    );
     Ok(())
 }
 
@@ -1208,12 +1251,8 @@ fn two_axis_fixture(design: &TwoAxisDesign) -> core::result::Result<Fixture, Box
     let turned = Vec3::new(0.0, sine, cosine);
     let turn_normal = turning_normal(guided_dir, turned)?;
     let out_normal = turning_normal(turned, Vec3::z())?;
-    let turn_coatings: Vec<Arc<dyn Coating>> = (0..design.turn_facets)
-        .map(|k| mirror(1 + k / 6, LAMBDA_NM))
-        .collect();
-    let out_coatings: Vec<Arc<dyn Coating>> = (0..design.out_facets)
-        .map(|k| film(20.0 + 4.0 * k as f64))
-        .collect();
+    let turn_coatings: Vec<Arc<dyn Coating>> = (0..design.turn_facets).map(|k| mirror(1 + k / 6, LAMBDA_NM)).collect();
+    let out_coatings: Vec<Arc<dyn Coating>> = (0..design.out_facets).map(|k| film(20.0 + 4.0 * k as f64)).collect();
     let half_height = 17.0;
     let half_width = 20.0;
     let turn_row = FacetRow::new(
@@ -1450,23 +1489,35 @@ fn error_against_time_on_the_facet_array() -> TestResult {
         sine.asin().to_degrees(),
         2.0 * THICKNESS * (sine / cosine),
         tilt_rad().to_degrees(),
-        100.0 * 0.5 * (reflectance(film(FILM_NEAR_NM).as_ref(), cos_out()).0
-            + reflectance(film(FILM_NEAR_NM).as_ref(), cos_out()).1),
-        100.0 * 0.5 * (reflectance(film(FILM_FAR_NM).as_ref(), cos_out()).0
-            + reflectance(film(FILM_FAR_NM).as_ref(), cos_out()).1),
+        100.0
+            * 0.5
+            * (reflectance(film(FILM_NEAR_NM).as_ref(), cos_out()).0
+                + reflectance(film(FILM_NEAR_NM).as_ref(), cos_out()).1),
+        100.0
+            * 0.5
+            * (reflectance(film(FILM_FAR_NM).as_ref(), cos_out()).0
+                + reflectance(film(FILM_FAR_NM).as_ref(), cos_out()).1),
         cos_out().acos().to_degrees(),
-        100.0 * 0.5 * (reflectance(film(FILM_NEAR_NM).as_ref(), cos_ghost()).0
-            + reflectance(film(FILM_NEAR_NM).as_ref(), cos_ghost()).1),
-        100.0 * 0.5 * (reflectance(film(FILM_FAR_NM).as_ref(), cos_ghost()).0
-            + reflectance(film(FILM_FAR_NM).as_ref(), cos_ghost()).1),
+        100.0
+            * 0.5
+            * (reflectance(film(FILM_NEAR_NM).as_ref(), cos_ghost()).0
+                + reflectance(film(FILM_NEAR_NM).as_ref(), cos_ghost()).1),
+        100.0
+            * 0.5
+            * (reflectance(film(FILM_FAR_NM).as_ref(), cos_ghost()).0
+                + reflectance(film(FILM_FAR_NM).as_ref(), cos_ghost()).1),
         cos_ghost().acos().to_degrees(),
     );
     let reference = run(&fixture, &limits(REFERENCE), &fixture.rays)?;
     println!(
         "\n# the reference at {REFERENCE:.0e}: {} interactions per ray, {:.1} deliveries per ray, \
          delivered {:.6} | edge {:.6} | escaped {:.6} | cutoff {:.2e}",
-        reference.hits, reference.deliveries, reference.ledger[1], reference.ledger[3],
-        reference.ledger[4], reference.ledger[5]
+        reference.hits,
+        reference.deliveries,
+        reference.ledger[1],
+        reference.ledger[3],
+        reference.ledger[4],
+        reference.ledger[5]
     );
     // The reference is converged: a hundred times finer does not move the map.
     let finer = run(&fixture, &limits(REFERENCE * 0.1), &fixture.rays)?;
@@ -1477,11 +1528,13 @@ fn error_against_time_on_the_facet_array() -> TestResult {
         drift.rms * 100.0,
         drift.worst * 100.0
     );
-    assert!(drift.rms < 1e-3, "the reference is the converged map: {:.3e}", drift.rms);
-
-    println!(
-        "\n| scheme | batches | rays | time (ms) | hits/ray | worst bin | rms | nine-point | bias (se) |"
+    assert!(
+        drift.rms < 1e-3,
+        "the reference is the converged map: {:.3e}",
+        drift.rms
     );
+
+    println!("\n| scheme | batches | rays | time (ms) | hits/ray | worst bin | rms | nine-point | bias (se) |");
     for cutoff in [1e-4, 1e-6, 1e-8] {
         let label = format!("deterministic {cutoff:.0e}");
         let row = measure(&fixture, &limits(cutoff), &reference.map, 1, 3)?;
@@ -1525,8 +1578,7 @@ fn error_against_time_on_the_facet_array() -> TestResult {
         println!(
             "ledger {name:13}: delivered {:.6} | edge {:.6} | escaped {:.6} | cutoff {:.3e} | \
              {:.1} interactions per ray | {:.1} deliveries per ray",
-            traced.ledger[1], traced.ledger[3], traced.ledger[4], traced.ledger[5],
-            traced.hits, traced.deliveries
+            traced.ledger[1], traced.ledger[3], traced.ledger[4], traced.ledger[5], traced.hits, traced.deliveries
         );
     }
     Ok(())
@@ -1554,9 +1606,7 @@ fn the_target_table() -> TestResult {
     for (label, fixture) in designs {
         let fixture = fixture?;
         let reference = run(&fixture, &limits(REFERENCE), &fixture.rays)?;
-        let Some((cutoff, deterministic)) =
-            cutoff_for_one_percent(&fixture, &reference.map, &LADDER)?
-        else {
+        let Some((cutoff, deterministic)) = cutoff_for_one_percent(&fixture, &reference.map, &LADDER)? else {
             println!("| {label} | none in the ladder | — | — | — | — | — | — |");
             continue;
         };
@@ -1585,9 +1635,7 @@ fn the_target_table() -> TestResult {
 fn the_tree_size_table() -> TestResult {
     // Branches per ray against the cutoff, 1-D and 2-D. The count is fixed by the
     // geometry and repeats exactly.
-    println!(
-        "| layout | facets | cutoff | interactions/ray | deepest | delivered | booked as cutoff |"
-    );
+    println!("| layout | facets | cutoff | interactions/ray | deepest | delivered | booked as cutoff |");
     for facets in [10usize, 20, 30, 40] {
         let design = ArrayDesign::with_facets(facets);
         let fixture = fixture(&design)?;
@@ -1714,10 +1762,7 @@ fn guided_calibration_table() -> TestResult {
 fn trained_roulette_preserves_scalar_and_stokes_maps() -> TestResult {
     let fixture = fixture(&ArrayDesign::reduced())?;
     let eye = eyebox(&fixture)?.with_stokes();
-    let state = JonesVector::new(
-        Index::new(0.6, 0.0),
-        Index::new(0.48, 0.64),
-    );
+    let state = JonesVector::new(Index::new(0.6, 0.0), Index::new(0.48, 0.64));
     let exact = limits(REDUCED_REFERENCE);
     let reference = run(&fixture, &exact, &fixture.rays)?.map;
     let (_, reference_stokes) = polarized_run(&fixture, &exact, &state)?;
@@ -1762,10 +1807,18 @@ fn trained_roulette_preserves_scalar_and_stokes_maps() -> TestResult {
 fn worst_component_bias(samples: &[Vec<f64>], reference: &[f64]) -> f64 {
     let mean = mean_map(samples);
     let variance = variance_map(samples, &mean);
-    mean.iter().zip(reference).zip(variance).map(|((mean, reference), variance)| {
-        let deviation = (mean - reference).abs();
-        if deviation < 1e-12 { 0.0 } else { deviation / (variance / 256.0).sqrt() }
-    }).fold(0.0, f64::max)
+    mean.iter()
+        .zip(reference)
+        .zip(variance)
+        .map(|((mean, reference), variance)| {
+            let deviation = (mean - reference).abs();
+            if deviation < 1e-12 {
+                0.0
+            } else {
+                deviation / (variance / 256.0).sqrt()
+            }
+        })
+        .fold(0.0, f64::max)
 }
 
 #[test]
@@ -1785,11 +1838,18 @@ fn even_wrong_guides_converge() -> TestResult {
         for surface in 0..fixture.scene.surfaces().len() {
             for front in [false, true] {
                 for bin in 0..8 {
-                    for kind in [BranchKind::Reflected, BranchKind::Refracted,
-                        BranchKind::Transmitted, BranchKind::TotalInternalReflection] {
+                    for kind in [
+                        BranchKind::Reflected,
+                        BranchKind::Refracted,
+                        BranchKind::Transmitted,
+                        BranchKind::TotalInternalReflection,
+                    ] {
                         #[allow(clippy::cast_possible_truncation)]
-                        let score = if random { (rng.next_f64() * 100.0) as f32 }
-                            else { f32::from(kind == BranchKind::Reflected) };
+                        let score = if random {
+                            (rng.next_f64() * 100.0) as f32
+                        } else {
+                            f32::from(kind == BranchKind::Reflected)
+                        };
                         table.set_score(surface, kind, front, (f64::from(bin) + 0.5) / 8.0, score);
                     }
                 }
@@ -1825,8 +1885,7 @@ fn frozen_pilot_and_main_batches_are_thread_count_independent() -> TestResult {
         .with_roulette_sampling(RouletteSampling::Guided);
     let eye = eyebox(&fixture)?;
     let mut dirty_eye = eye.clone().with_stokes();
-    let result = Tracer::new(&fixture.scene, &limits(CUTOFF))
-        .trace_one(&fixture.rays[0], 0)?;
+    let result = Tracer::new(&fixture.scene, &limits(CUTOFF)).trace_one(&fixture.rays[0], 0)?;
     dirty_eye.accumulate(&fixture.scene, &result, 0, 0)?;
     let target = TargetError::new(1e-12)
         .with_batch_rays(6)
@@ -1838,9 +1897,7 @@ fn frozen_pilot_and_main_batches_are_thread_count_independent() -> TestResult {
             let tracer = Tracer::new(&fixture.scene, &config);
             (
                 tracer.trace_to_target(&fixture.rays, eye, &target),
-                tracer.trace_to_target_polarized(
-                    &fixture.rays, eye, &JonesVector::linear_at(0.53), &target,
-                ),
+                tracer.trace_to_target_polarized(&fixture.rays, eye, &JonesVector::linear_at(0.53), &target),
             )
         });
         Ok([scalar?, polarized?])
@@ -1854,7 +1911,9 @@ fn frozen_pilot_and_main_batches_are_thread_count_independent() -> TestResult {
         assert_eq!(single, parallel);
     }
     let capped = Tracer::new(&fixture.scene, &config).trace_to_target(
-        &fixture.rays, &eye, &target.with_max_time(Duration::ZERO),
+        &fixture.rays,
+        &eye,
+        &target.with_max_time(Duration::ZERO),
     )?;
     assert_eq!(capped.outcome, TargetOutcome::TimeCap);
     assert_eq!((capped.pilot_rays, capped.rays), (0, 6));
@@ -1885,9 +1944,12 @@ fn stopping_rule_honours_binding_target_for_aware_and_guided() -> TestResult {
         let mut measured = Vec::with_capacity(seeds as usize);
         let mut inside = 0_usize;
         for seed in 0..seeds {
-            let seeded = TraceConfig { seed: 500 + seed * 7_919, ..base.clone() };
-            let traced = Tracer::new(&fixture.scene, &seeded)
-                .trace_to_target(&fixture.rays, &eyebox(&fixture)?, &target)?;
+            let seeded = TraceConfig {
+                seed: 500 + seed * 7_919,
+                ..base.clone()
+            };
+            let traced =
+                Tracer::new(&fixture.scene, &seeded).trace_to_target(&fixture.rays, &eyebox(&fixture)?, &target)?;
             assert!(traced.met(), "{label} seed {seed} did not meet target");
             assert!(traced.rms <= request, "{label} declared {:.4} > {request}", traced.rms);
             let err = MapError::of(&traced.map, &reference).rms;
@@ -1928,8 +1990,8 @@ fn default_stop_rule_matches_pre_j3_first_crossing() -> TestResult {
     }
     .with_eyebox(fixture.eye);
 
-    let traced = Tracer::new(&fixture.scene, &config)
-        .trace_to_target(&fixture.rays, &eyebox(&fixture)?, &default_target)?;
+    let traced =
+        Tracer::new(&fixture.scene, &config).trace_to_target(&fixture.rays, &eyebox(&fixture)?, &default_target)?;
     assert!(traced.met());
 
     // Reproduce the pre-J3 first-crossing loop manually with the same seed.
@@ -1937,7 +1999,10 @@ fn default_stop_rule_matches_pre_j3_first_crossing() -> TestResult {
     let mut expected_batches = 0_usize;
     loop {
         let batch_seed = taffeta_waveguide::rng::Rng::stream_seed(config.seed, expected_batches as u64);
-        let batch_cfg = TraceConfig { seed: batch_seed, ..config.clone() };
+        let batch_cfg = TraceConfig {
+            seed: batch_seed,
+            ..config.clone()
+        };
         let mut acc = eyebox(&fixture)?;
         for result in Tracer::new(&fixture.scene, &batch_cfg).trace(&fixture.rays)? {
             acc.accumulate(&fixture.scene, &result, 0, 0)?;
@@ -1953,8 +2018,11 @@ fn default_stop_rule_matches_pre_j3_first_crossing() -> TestResult {
     assert_eq!(traced.rms, spread.rms());
     assert_eq!(traced.map, spread.mean());
 
-    let conservative = Tracer::new(&fixture.scene, &config)
-        .trace_to_target(&fixture.rays, &eyebox(&fixture)?, &conservative_target)?;
+    let conservative = Tracer::new(&fixture.scene, &config).trace_to_target(
+        &fixture.rays,
+        &eyebox(&fixture)?,
+        &conservative_target,
+    )?;
     assert!(conservative.met());
     assert!(conservative.batches >= traced.batches);
     assert!(conservative.rms <= request);
@@ -1998,7 +2066,10 @@ fn quadratic_mean(values: &[f64]) -> f64 {
 /// Sample variance of `values`.
 fn sample_variance(values: &[f64]) -> f64 {
     let centre = mean(values);
-    values.iter().map(|value| (value - centre) * (value - centre)).sum::<f64>()
+    values
+        .iter()
+        .map(|value| (value - centre) * (value - centre))
+        .sum::<f64>()
         / (values.len() - 1) as f64
 }
 
@@ -2009,8 +2080,7 @@ fn the_target_estimate_matches_the_measured_error() -> TestResult {
     // converged deterministic map of the same fixture.
     let fixture = fixture(&ArrayDesign::reduced())?;
     let schemes = configs(&fixture);
-    let reference =
-        run(&fixture, &with_cutoff(&schemes[0].1, REDUCED_REFERENCE), &fixture.rays)?.map;
+    let reference = run(&fixture, &with_cutoff(&schemes[0].1, REDUCED_REFERENCE), &fixture.rays)?.map;
     let aware = &schemes[2].1;
     let target = TargetError::new(TARGET_RMS)
         .with_batch_rays(target_batch_rays(&fixture))
@@ -2044,7 +2114,12 @@ fn the_target_estimate_matches_the_measured_error() -> TestResult {
     let mut per_bin = Vec::with_capacity(bins);
     for bin in 0..bins {
         let samples = runs.iter().map(|run| run.map[bin]).collect::<Vec<_>>();
-        let declared = mean(&runs.iter().map(|run| run.error[bin] * run.error[bin]).collect::<Vec<_>>());
+        let declared = mean(
+            &runs
+                .iter()
+                .map(|run| run.error[bin] * run.error[bin])
+                .collect::<Vec<_>>(),
+        );
         let empirical = sample_variance(&samples);
         if mean(&samples) > 0.0 && empirical > 0.0 {
             per_bin.push((bin, (declared / empirical).sqrt(), mean(&samples)));
@@ -2061,16 +2136,19 @@ fn the_target_estimate_matches_the_measured_error() -> TestResult {
         TARGET_RMS * 100.0,
         quadratic_mean(&estimated) * 100.0,
         quadratic_mean(&measured) * 100.0,
-        runs.iter().map(|run| run.batches).collect::<Vec<_>>().iter().copied().max().unwrap_or(0),
+        runs.iter()
+            .map(|run| run.batches)
+            .collect::<Vec<_>>()
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0),
     );
     println!(
         "  declared / empirical per bin (reported bins in bold): {:?}",
         per_bin
             .iter()
-            .map(|(bin, ratio, weight)| format!(
-                "{bin}: {ratio:.2}{}",
-                if *weight >= threshold { " *" } else { "" }
-            ))
+            .map(|(bin, ratio, weight)| format!("{bin}: {ratio:.2}{}", if *weight >= threshold { " *" } else { "" }))
             .collect::<Vec<_>>()
     );
 
@@ -2087,10 +2165,22 @@ fn the_target_estimate_matches_the_measured_error() -> TestResult {
     // seeds: 96 % measured, asserted at 90 %.
     #[allow(clippy::cast_precision_loss)]
     let fraction = inside as f64 / TARGET_SEEDS as f64;
-    assert!(fraction >= 0.90, "a {:.0} % request landed in {:.0} % of seeds", TARGET_RMS * 100.0, fraction * 100.0);
+    assert!(
+        fraction >= 0.90,
+        "a {:.0} % request landed in {:.0} % of seeds",
+        TARGET_RMS * 100.0,
+        fraction * 100.0
+    );
     // The bins the RMS is taken over are the report's: the ones holding 1 % of
     // the reference.
-    assert_eq!(reported, MapError::of(&mean_map(&runs.iter().map(|run| run.map.clone()).collect::<Vec<_>>()), &reference).bins);
+    assert_eq!(
+        reported,
+        MapError::of(
+            &mean_map(&runs.iter().map(|run| run.map.clone()).collect::<Vec<_>>()),
+            &reference
+        )
+        .bins
+    );
     for (bin, ratio, weight) in &per_bin {
         if *weight >= threshold {
             assert!(
@@ -2109,14 +2199,14 @@ fn the_target_estimate_matches_the_measured_error() -> TestResult {
         #[allow(clippy::cast_possible_truncation)]
         let seed = seed as u64;
         let seeded = TraceConfig { seed, ..aware.clone() };
-        let traced = Tracer::new(&fixture.scene, &seeded)
-            .trace_to_target_polarized(&fixture.rays, &definition, &state, &target)?;
+        let traced = Tracer::new(&fixture.scene, &seeded).trace_to_target_polarized(
+            &fixture.rays,
+            &definition,
+            &state,
+            &target,
+        )?;
         assert!(traced.met(), "polarized target missed on {} batches", traced.batches);
-        polarized.push((
-            traced.rms,
-            MapError::of(&traced.map, &reference).rms,
-            traced.batches,
-        ));
+        polarized.push((traced.rms, MapError::of(&traced.map, &reference).rms, traced.batches));
     }
     let estimated = polarized.iter().map(|(estimated, _, _)| *estimated).collect::<Vec<_>>();
     let measured = polarized.iter().map(|(_, measured, _)| *measured).collect::<Vec<_>>();
@@ -2140,7 +2230,10 @@ fn the_target_estimate_matches_the_measured_error() -> TestResult {
 fn the_caps_stop_the_loop_and_say_the_target_was_not_met() -> TestResult {
     let fixture = fixture(&ArrayDesign::reduced())?;
     let aware = &configs(&fixture)[2].1;
-    let seeded = TraceConfig { seed: 5, ..aware.clone() };
+    let seeded = TraceConfig {
+        seed: 5,
+        ..aware.clone()
+    };
     let tracer = Tracer::new(&fixture.scene, &seeded);
     let definition = eyebox(&fixture)?;
     // A target no draw of this fixture reaches, so only a cap can stop the loop.
@@ -2166,11 +2259,7 @@ fn the_caps_stop_the_loop_and_say_the_target_was_not_met() -> TestResult {
 
     // A zero time cap still traces one batch, and reports it as capped rather
     // than as met.
-    let timed = tracer.trace_to_target(
-        &fixture.rays,
-        &definition,
-        &unreachable.with_max_time(Duration::ZERO),
-    )?;
+    let timed = tracer.trace_to_target(&fixture.rays, &definition, &unreachable.with_max_time(Duration::ZERO))?;
     println!(
         "time cap: {:?} after {} batches and {} rays, estimated {:.2e}",
         timed.outcome, timed.batches, timed.rays, timed.rms
@@ -2179,7 +2268,11 @@ fn the_caps_stop_the_loop_and_say_the_target_was_not_met() -> TestResult {
     assert!(!timed.met());
     assert_eq!(timed.batches, 1);
     assert_eq!(timed.rays, 3);
-    assert!(timed.rms.is_infinite(), "one batch has no spread to estimate: {}", timed.rms);
+    assert!(
+        timed.rms.is_infinite(),
+        "one batch has no spread to estimate: {}",
+        timed.rms
+    );
     assert_eq!(timed.error.len(), definition.bins().len());
 
     // A cap and a reached target in the same run: the target wins, because the
@@ -2207,9 +2300,13 @@ fn the_caps_stop_the_loop_and_say_the_target_was_not_met() -> TestResult {
 fn invalid_targets_are_errors() -> TestResult {
     let fixture = fixture(&ArrayDesign::reduced())?;
     let aware = &configs(&fixture)[2].1;
-    let seeded = TraceConfig { seed: 1, ..aware.clone() };
+    let seeded = TraceConfig {
+        seed: 1,
+        ..aware.clone()
+    };
     let tracer = Tracer::new(&fixture.scene, &seeded);
     let definition = eyebox(&fixture)?;
+    #[rustfmt::skip]
     let cases = [
         ("a zero target", TargetError::new(0.0)),
         ("a negative target", TargetError::new(-0.01)),
@@ -2232,9 +2329,11 @@ fn invalid_targets_are_errors() -> TestResult {
     // A deterministic trace has no spread to estimate, and says so rather than
     // reporting a zero error.
     let deterministic = TraceConfig::deterministic();
-    let Err(error) = Tracer::new(&fixture.scene, &deterministic)
-        .trace_to_target(&fixture.rays, &definition, &TargetError::default())
-    else {
+    let Err(error) = Tracer::new(&fixture.scene, &deterministic).trace_to_target(
+        &fixture.rays,
+        &definition,
+        &TargetError::default(),
+    ) else {
         panic!("a deterministic trace has no spread to estimate");
     };
     assert!(
@@ -2266,14 +2365,15 @@ fn trace_to_target_on_the_facet_array() -> TestResult {
     // error the spread declares against the error the map actually has. This is
     // what makes the target loop worth having, and it is also what says how many
     // batches a 1 % map needs — §17.4 rescaled one row's error as 1/√B instead.
-    println!(
-        "\n| batches | declared per batch | measured per batch | declared | measured |"
-    );
+    println!("\n| batches | declared per batch | measured per batch | declared | measured |");
     for batches in [8usize, 16, 32, 56] {
         let mut declared = Vec::new();
         let mut measured = Vec::new();
         for seed in 0..8u64 {
-            let seeded = TraceConfig { seed: seed * 7_919, ..aware.clone() };
+            let seeded = TraceConfig {
+                seed: seed * 7_919,
+                ..aware.clone()
+            };
             let traced = Tracer::new(&fixture.scene, &seeded).trace_to_target(
                 &fixture.rays,
                 &eyebox(&fixture)?,
@@ -2307,7 +2407,10 @@ fn trace_to_target_on_the_facet_array() -> TestResult {
     let mut standard_errors: Vec<Vec<f64>> = Vec::new();
     let pooled_seeds = 4;
     for seed in 0..pooled_seeds {
-        let seeded = TraceConfig { seed: 1_000 + seed, ..aware.clone() };
+        let seeded = TraceConfig {
+            seed: 1_000 + seed,
+            ..aware.clone()
+        };
         let traced = Tracer::new(&fixture.scene, &seeded).trace_to_target(
             &fixture.rays,
             &eyebox(&fixture)?,
@@ -2377,8 +2480,8 @@ fn trace_to_target_on_the_facet_array() -> TestResult {
             #[allow(clippy::cast_possible_truncation)]
             let seed = aware.seed.wrapping_add(run as u64);
             let seeded = TraceConfig { seed, ..aware.clone() };
-            let traced = Tracer::new(&fixture.scene, &seeded)
-                .trace_to_target(&fixture.rays, &eyebox(&fixture)?, &target)?;
+            let traced =
+                Tracer::new(&fixture.scene, &seeded).trace_to_target(&fixture.rays, &eyebox(&fixture)?, &target)?;
             let error = MapError::of(&traced.map, &reference.map);
             println!(
                 "| request {:.1} %, run {run} | {} | {:.2} ms | {:.3} % | {:.3} % | {:?} after {} \
@@ -2419,12 +2522,9 @@ fn target_requests_on_the_reduced_fixture() -> TestResult {
     // reason a request should be the error a study can certify.
     let fixture = fixture(&ArrayDesign::reduced())?;
     let schemes = configs(&fixture);
-    let reference =
-        run(&fixture, &with_cutoff(&schemes[0].1, REDUCED_REFERENCE), &fixture.rays)?.map;
+    let reference = run(&fixture, &with_cutoff(&schemes[0].1, REDUCED_REFERENCE), &fixture.rays)?.map;
     let aware = &schemes[2].1;
-    println!(
-        "| request | min batches | seeds | met | measured at or below | within 1.25x | median batches |"
-    );
+    println!("| request | min batches | seeds | met | measured at or below | within 1.25x | median batches |");
     for (request, min_batches) in [(0.10, 8usize), (0.05, 8), (0.03, 8)] {
         let target = TargetError::new(request)
             .with_batch_rays(fixture.rays.len())
@@ -2435,8 +2535,8 @@ fn target_requests_on_the_reduced_fixture() -> TestResult {
         let seeds = 128u64;
         for seed in 0..seeds {
             let seeded = TraceConfig { seed, ..aware.clone() };
-            let traced = Tracer::new(&fixture.scene, &seeded)
-                .trace_to_target(&fixture.rays, &eyebox(&fixture)?, &target)?;
+            let traced =
+                Tracer::new(&fixture.scene, &seeded).trace_to_target(&fixture.rays, &eyebox(&fixture)?, &target)?;
             let measured = MapError::of(&traced.map, &reference).rms;
             met += usize::from(traced.met());
             inside += usize::from(measured <= request);
@@ -2505,7 +2605,10 @@ fn cutoff_roulette_eliminates_bias_scalar_and_stokes_and_closes_ledger() -> Test
         &limits(HIGH_CUTOFF).with_cutoff_policy(CutoffPolicy::Roulette),
         &fixture.rays,
     )?;
-    assert_eq!(det_trunc.map, det_roul.map, "deterministic mode must ignore CutoffPolicy::Roulette");
+    assert_eq!(
+        det_trunc.map, det_roul.map,
+        "deterministic mode must ignore CutoffPolicy::Roulette"
+    );
 
     let mut trunc_scalar = Vec::with_capacity(SEEDS);
     let mut roul_scalar = Vec::with_capacity(SEEDS);
@@ -2564,7 +2667,10 @@ fn cutoff_roulette_eliminates_bias_scalar_and_stokes_and_closes_ledger() -> Test
         }
     }
 
-    assert!(saw_nonzero_adjustment, "expected cutoff roulette to trigger at least once");
+    assert!(
+        saw_nonzero_adjustment,
+        "expected cutoff roulette to trigger at least once"
+    );
 
     let trunc_mean = mean_map(&trunc_scalar);
     let roul_mean = mean_map(&roul_scalar);
@@ -2597,7 +2703,10 @@ fn cutoff_roulette_eliminates_bias_scalar_and_stokes_and_closes_ledger() -> Test
     // Roulette must be unbiased within 4 standard errors in both scalar and Stokes.
     assert!(roul_rms < 0.05, "Roulette scalar RMS unexpectedly high: {roul_rms:.4}");
     assert!(roul_se < 4.0, "Roulette scalar bias too large: {roul_se:.2} SE");
-    assert!(roul_stokes_se < 4.0, "Roulette Stokes bias too large: {roul_stokes_se:.2} SE");
+    assert!(
+        roul_stokes_se < 4.0,
+        "Roulette Stokes bias too large: {roul_stokes_se:.2} SE"
+    );
     Ok(())
 }
 
@@ -2664,11 +2773,7 @@ fn cutoff_roulette_is_thread_count_independent() -> TestResult {
 
 /// Computes the exact deterministic `1e-9` reference map for a cycled batch of
 /// length `batch_rays` from per-ray deterministic traces (zero composition bias).
-fn cycled_reference(
-    fixture: &Fixture,
-    per_ray: &[Vec<f64>],
-    batch_rays: usize,
-) -> Vec<f64> {
+fn cycled_reference(fixture: &Fixture, per_ray: &[Vec<f64>], batch_rays: usize) -> Vec<f64> {
     let m = fixture.rays.len();
     let bins = per_ray[0].len();
     let full = batch_rays / m;
@@ -2750,8 +2855,7 @@ fn k1_cutoff_policy_table() -> TestResult {
                     .with_eyebox(fixture.eye)
                     .with_roulette_sampling(RouletteSampling::EyeboxAware)
                     .with_cutoff_policy(policy);
-                    let traced = Tracer::new(&fixture.scene, &cfg)
-                        .trace_to_target(&fixture.rays, &eye, &target)?;
+                    let traced = Tracer::new(&fixture.scene, &cfg).trace_to_target(&fixture.rays, &eye, &target)?;
                     let err = MapError::of(&traced.map, &reference).rms;
                     counts.push(traced.rays);
                     times.push(traced.seconds * 1e3);
@@ -2883,8 +2987,14 @@ fn k3_b1_table() -> TestResult {
             .with_batch_rays(ref_batch)
             .with_min_batches(16)
             .with_max_rays(16 * ref_batch);
-        let ref_run = Tracer::new(scene, &TraceConfig { seed: 900_001, ..det_cfg.clone() })
-            .trace_to_target_sampled(base_src, eye, &ref_target)?;
+        let ref_run = Tracer::new(
+            scene,
+            &TraceConfig {
+                seed: 900_001,
+                ..det_cfg.clone()
+            },
+        )
+        .trace_to_target_sampled(base_src, eye, &ref_target)?;
         println!(
             "\n=== K3 B1 ({label}, deterministic {DET_CUTOFF:.0e}, 3x3 eyebox, ref={} rays, ref_SE={:.4}%, min/max={:.4}, 9pt={:.4}, cv={:.4}) ===",
             ref_run.rays,
@@ -2895,9 +3005,7 @@ fn k3_b1_table() -> TestResult {
         );
 
         // Part 1: Adaptive 1% target (batch_rays = 256, min_batches = 4, 16 seeds).
-        println!(
-            "| seq | rays med [range] | ms med | est med % | meas med % [range] | cal (meas/est) | met |"
-        );
+        println!("| seq | rays med [range] | ms med | est med % | meas med % [range] | cal (meas/est) | met |");
         let target_1pct = TargetError::sampled(0.01)
             .with_batch_rays(256)
             .with_min_batches(4)
@@ -2917,7 +3025,10 @@ fn k3_b1_table() -> TestResult {
             let mut cals = Vec::with_capacity(TARGET_SEEDS as usize);
             let mut met = 0usize;
             for s in 0..TARGET_SEEDS {
-                let cfg = TraceConfig { seed: 30_000 + s * 7_919, ..det_cfg.clone() };
+                let cfg = TraceConfig {
+                    seed: 30_000 + s * 7_919,
+                    ..det_cfg.clone()
+                };
                 let tr = Tracer::new(scene, &cfg).trace_to_target_sampled(&src, eye, &target_1pct)?;
                 let meas = MapError::of(&tr.map, &ref_run.map).rms;
                 rays.push(tr.rays);
@@ -2969,7 +3080,10 @@ fn k3_b1_table() -> TestResult {
             let (mut sq_np, mut sq_npe) = (0.0_f64, 0.0_f64);
             let (mut sq_cv, mut sq_cve) = (0.0_f64, 0.0_f64);
             for s in 0..CAL_SEEDS {
-                let cfg = TraceConfig { seed: 60_000 + s * 10_007, ..det_cfg.clone() };
+                let cfg = TraceConfig {
+                    seed: 60_000 + s * 10_007,
+                    ..det_cfg.clone()
+                };
                 let tr = Tracer::new(scene, &cfg).trace_to_target_sampled(&src, eye, &cal_target)?;
                 let em = MapError::of(&tr.map, &ref_run.map).rms;
                 sq_m += em * em;
@@ -3029,8 +3143,14 @@ fn k3_b1_2d_unfloored() -> TestResult {
         .with_batch_rays(1024)
         .with_min_batches(16)
         .with_max_rays(16_384);
-    let ref_run = Tracer::new(&f2d.scene, &TraceConfig { seed: 900_001, ..det_cfg.clone() })
-        .trace_to_target_sampled(&src2d, &eye2d, &ref_target)?;
+    let ref_run = Tracer::new(
+        &f2d.scene,
+        &TraceConfig {
+            seed: 900_001,
+            ..det_cfg.clone()
+        },
+    )
+    .trace_to_target_sampled(&src2d, &eye2d, &ref_target)?;
 
     for (batch_rays, target_rms) in [(64usize, 0.01), (256usize, 0.005)] {
         println!(
@@ -3056,7 +3176,10 @@ fn k3_b1_2d_unfloored() -> TestResult {
             let mut cals = Vec::with_capacity(TARGET_SEEDS as usize);
             let mut met = 0usize;
             for s in 0..TARGET_SEEDS {
-                let cfg = TraceConfig { seed: 30_000 + s * 7_919, ..det_cfg.clone() };
+                let cfg = TraceConfig {
+                    seed: 30_000 + s * 7_919,
+                    ..det_cfg.clone()
+                };
                 let tr = Tracer::new(&f2d.scene, &cfg).trace_to_target_sampled(&src, &eye2d, &target)?;
                 let meas = MapError::of(&tr.map, &ref_run.map).rms;
                 rays.push(tr.rays);
@@ -3088,7 +3211,10 @@ fn k3_b1_2d_unfloored() -> TestResult {
         }
         #[allow(clippy::cast_precision_loss)]
         let ratio = med_rays[0] as f64 / med_rays[1] as f64;
-        println!("  [2-D facets {:.1}% (batch={batch_rays}) ray ratio Pseudo/Sobol = {ratio:.2}x]", target_rms * 100.0);
+        println!(
+            "  [2-D facets {:.1}% (batch={batch_rays}) ray ratio Pseudo/Sobol = {ratio:.2}x]",
+            target_rms * 100.0
+        );
     }
     Ok(())
 }
@@ -3147,40 +3273,38 @@ fn k3_uniformity_calibration_sweep() -> TestResult {
     let det_cfg = limits(DET_CUTOFF);
 
     // Helper: sample SEEDS * MAX_B independent batch maps for a sequence.
-    let trace_all_batches = |scene: &Scene,
-                             eye: &Eyebox,
-                             src: &StochasticSource|
-     -> core::result::Result<Vec<Vec<Vec<f64>>>, Boxed> {
-        let mut all = Vec::with_capacity(SEEDS);
-        let tracer = Tracer::new(scene, &det_cfg);
-        #[allow(clippy::cast_precision_loss)]
-        let inv = 1.0 / BATCH_RAYS as f64;
-        for s in 0..SEEDS {
-            let mut seed_batches = Vec::with_capacity(MAX_B);
-            let base_seed = 70_000_u64 + (s as u64) * 10_007;
-            for b in 0..MAX_B {
-                let scramble = taffeta_waveguide::Rng::stream_seed(base_seed, b as u64);
-                let rays = src.sample_batch(BATCH_RAYS, scramble)?;
-                // Launch with unit energy (total_flux) and divide by BATCH_RAYS
-                // so DET_CUTOFF is scale-invariant, matching trace_to_target_sampled.
-                let unit_rays: Vec<Ray> = rays
-                    .into_iter()
-                    .map(|mut r| {
-                        r.energy = src.total_flux;
-                        r
-                    })
-                    .collect();
-                let results = tracer.trace(&unit_rays)?;
-                let mut acc = eye.clone();
-                for res in &results {
-                    acc.accumulate(scene, res, 0, 0)?;
+    let trace_all_batches =
+        |scene: &Scene, eye: &Eyebox, src: &StochasticSource| -> core::result::Result<Vec<Vec<Vec<f64>>>, Boxed> {
+            let mut all = Vec::with_capacity(SEEDS);
+            let tracer = Tracer::new(scene, &det_cfg);
+            #[allow(clippy::cast_precision_loss)]
+            let inv = 1.0 / BATCH_RAYS as f64;
+            for s in 0..SEEDS {
+                let mut seed_batches = Vec::with_capacity(MAX_B);
+                let base_seed = 70_000_u64 + (s as u64) * 10_007;
+                for b in 0..MAX_B {
+                    let scramble = taffeta_waveguide::Rng::stream_seed(base_seed, b as u64);
+                    let rays = src.sample_batch(BATCH_RAYS, scramble)?;
+                    // Launch with unit energy (total_flux) and divide by BATCH_RAYS
+                    // so DET_CUTOFF is scale-invariant, matching trace_to_target_sampled.
+                    let unit_rays: Vec<Ray> = rays
+                        .into_iter()
+                        .map(|mut r| {
+                            r.energy = src.total_flux;
+                            r
+                        })
+                        .collect();
+                    let results = tracer.trace(&unit_rays)?;
+                    let mut acc = eye.clone();
+                    for res in &results {
+                        acc.accumulate(scene, res, 0, 0)?;
+                    }
+                    seed_batches.push(acc.bins().iter().map(|&v| v * inv).collect());
                 }
-                seed_batches.push(acc.bins().iter().map(|&v| v * inv).collect());
+                all.push(seed_batches);
             }
-            all.push(seed_batches);
-        }
-        Ok(all)
-    };
+            Ok(all)
+        };
 
     let se_of = |vals: &[f64]| -> f64 {
         #[allow(clippy::cast_precision_loss)]
@@ -3215,8 +3339,7 @@ fn k3_uniformity_calibration_sweep() -> TestResult {
             }
         }
         #[allow(clippy::cast_precision_loss)]
-        let full_sobol_ref: Vec<f64> =
-            sobol_total.iter().map(|&v| v / (SEEDS * MAX_B) as f64).collect();
+        let full_sobol_ref: Vec<f64> = sobol_total.iter().map(|&v| v / (SEEDS * MAX_B) as f64).collect();
         let full_u = Uniformity::of(&full_sobol_ref, eye.bins_x, eye.bins_y);
         println!(
             "\n=== K3 Uniformity Calibration Sweep ({label}, {SEEDS} seeds x B x {BATCH_RAYS} rays, ref=262144 Sobol rays: min/max={:.4}, 9pt={:.4}, cv={:.4}) ===\n\
@@ -3224,10 +3347,7 @@ fn k3_uniformity_calibration_sweep() -> TestResult {
             full_u.min_over_max, full_u.nine_point, full_u.cv
         );
 
-        for (seq_name, all_batches, is_sobol) in [
-            ("Pseudo", &pseudo_batches, false),
-            ("Sobol", &sobol_batches, true),
-        ] {
+        for (seq_name, all_batches, is_sobol) in [("Pseudo", &pseudo_batches, false), ("Sobol", &sobol_batches, true)] {
             for &b in &BS {
                 let (mut sq_map, mut sq_map_e) = (0.0_f64, 0.0_f64);
                 let (mut sq_mm, mut sq_mm_j, mut sq_mm_b) = (0.0_f64, 0.0_f64, 0.0_f64);

@@ -8,9 +8,9 @@
 use std::sync::Arc;
 
 use taffeta_core::material::Material;
+use taffeta_materials::NavetteMaterial;
 use taffeta_materials::dispersion::SellmeierN;
 use taffeta_materials::table::{Absorbing, Interpolation, OutOfRange, SampleTable, Table, TableError};
-use taffeta_materials::NavetteMaterial;
 
 fn table(points: &[(f64, f64)], interp: Interpolation, policy: OutOfRange) -> SampleTable {
     match SampleTable::from_points(points, interp, policy) {
@@ -22,8 +22,9 @@ fn table(points: &[(f64, f64)], interp: Interpolation, policy: OutOfRange) -> Sa
 #[test]
 fn cubic_spline_interpolates_smoothly() {
     // Sample sin at one-degree steps; the spline recovers the midpoints.
-    let pairs: Vec<(f64, f64)> =
-        (0..=90).map(|d| (f64::from(d), (f64::from(d) * core::f64::consts::PI / 180.0).sin())).collect();
+    let pairs: Vec<(f64, f64)> = (0..=90)
+        .map(|d| (f64::from(d), (f64::from(d) * core::f64::consts::PI / 180.0).sin()))
+        .collect();
     let samples = table(&pairs, Interpolation::Cubic, OutOfRange::Clamp);
     let mid = samples.value(45.5);
     let expected = (45.5 * core::f64::consts::PI / 180.0).sin();
@@ -32,7 +33,11 @@ fn cubic_spline_interpolates_smoothly() {
 
 #[test]
 fn linear_interpolation_is_exact_at_the_samples() {
-    let samples = table(&[(400.0, 1.5), (600.0, 1.6), (800.0, 1.7)], Interpolation::Linear, OutOfRange::Clamp);
+    let samples = table(
+        &[(400.0, 1.5), (600.0, 1.6), (800.0, 1.7)],
+        Interpolation::Linear,
+        OutOfRange::Clamp,
+    );
     assert!((samples.value(600.0) - 1.6).abs() < 1e-15);
     assert!((samples.value(500.0) - 1.55).abs() < 1e-15);
     assert!((samples.value(700.0) - 1.65).abs() < 1e-15);
@@ -85,7 +90,11 @@ fn out_of_range_clamp_holds_the_endpoints() {
 
 #[test]
 fn out_of_range_extrapolate_continues_the_end_segments() {
-    let samples = table(&[(400.0, 1.5), (800.0, 1.6)], Interpolation::Cubic, OutOfRange::Extrapolate);
+    let samples = table(
+        &[(400.0, 1.5), (800.0, 1.6)],
+        Interpolation::Cubic,
+        OutOfRange::Extrapolate,
+    );
     // 2.5e-4 nm⁻¹, so 200 nm past the red end adds 0.05.
     assert!((samples.value(1000.0) - 1.65).abs() < 1e-12);
     // And 200 nm below the blue end subtracts 0.05.
@@ -134,9 +143,11 @@ fn tabulated_n_only_has_no_absorption() {
 
 #[test]
 fn absorbing_combines_a_formula_with_a_measured_k() {
-    let Ok(extinction) =
-        SampleTable::from_points(&[(400.0, 1e-7), (700.0, 1e-8)], Interpolation::Linear, OutOfRange::Clamp)
-    else {
+    let Ok(extinction) = SampleTable::from_points(
+        &[(400.0, 1e-7), (700.0, 1e-8)],
+        Interpolation::Linear,
+        OutOfRange::Clamp,
+    ) else {
         panic!("the test table must be valid");
     };
     let glass: Arc<dyn Material> =

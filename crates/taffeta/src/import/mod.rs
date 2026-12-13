@@ -102,13 +102,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use taffeta_core::Aperture;
 use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
 use taffeta_core::types::Vec3;
-use taffeta_core::Aperture;
 use taffeta_io::FormatGlass;
-use taffeta_io::model::{
-    FieldType, FormatOpticalSystem, FormatSurface, FormatWavelength, SurfaceType,
-};
+use taffeta_io::model::{FieldType, FormatOpticalSystem, FormatSurface, FormatWavelength, SurfaceType};
 use taffeta_seq::builder::{Grating, Row, SystemBuilder};
 use taffeta_seq::{Conjugate, Field, FieldGroup, SeqSurface, SequentialSystem, SurfaceRole};
 
@@ -130,9 +128,11 @@ mod catalogue_tests {
         let mut catalogue = MaterialLibrary::new();
         catalogue.insert_in("FIRST", Arc::new(Constant::real("BAF2", 1.6)));
         catalogue.insert_in("SECOND", Arc::new(Constant::real("BAF2", 1.4)));
-        let design = |order| format!(
-            "MODE SEQ\nGCAT {order}\nWAVL 0.55\nENPD 10\nSURF 0\n DISZ INFINITY\nSURF 1\n DISZ 10\n GLAS BAF2\nSURF 2\n DISZ 0\n"
-        );
+        let design = |order| {
+            format!(
+                "MODE SEQ\nGCAT {order}\nWAVL 0.55\nENPD 10\nSURF 0\n DISZ INFINITY\nSURF 1\n DISZ 10\n GLAS BAF2\nSURF 2\n DISZ 0\n"
+            )
+        };
         for (order, index, warning) in [
             ("FIRST SECOND", 1.6, Some(ImportWarningKind::GlassAmbiguous)),
             ("SECOND FIRST", 1.4, Some(ImportWarningKind::GlassAmbiguous)),
@@ -143,7 +143,10 @@ mod catalogue_tests {
             let system = import.system.resolve().unwrap_or_else(|error| panic!("{error}"));
             assert!((system.surfaces()[0].medium_after.n(550.0) - index).abs() < 1e-12);
             let lookup = import.report.about(1).into_iter().find(|finding| {
-                matches!(finding.kind, ImportWarningKind::GlassAmbiguous | ImportWarningKind::GlassOutsideCatalogues)
+                matches!(
+                    finding.kind,
+                    ImportWarningKind::GlassAmbiguous | ImportWarningKind::GlassOutsideCatalogues
+                )
             });
             assert_eq!(lookup.map(|finding| finding.kind), warning);
         }
@@ -374,7 +377,11 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
 
 /// The name a design is displayed with.
 fn name_of(model: &FormatOpticalSystem) -> String {
-    if model.name.is_empty() { "the design".to_string() } else { model.name.clone() }
+    if model.name.is_empty() {
+        "the design".to_string()
+    } else {
+        model.name.clone()
+    }
 }
 
 /// The surface's own `SURF` number, or its position in the file.
@@ -398,18 +405,17 @@ fn object_medium(
         );
         return Ok(Arc::new(Vacuum));
     }
-    let resolved = glasses.resolve(glass, 0, report).map_err(|unknown| Error::UnknownGlass {
-        surface: 0,
-        name: unknown.name,
-        suggestion: unknown.suggestion,
-    })?;
+    let resolved = glasses
+        .resolve(glass, 0, report)
+        .map_err(|unknown| Error::UnknownGlass {
+            surface: 0,
+            name: unknown.name,
+            suggestion: unknown.suggestion,
+        })?;
     if resolved.source != GlassSource::Catalogue {
         report.system(
             ImportWarningKind::GlassModelled,
-            format!(
-                "the object medium `{}` is modelled from the file's hints",
-                glass.name
-            ),
+            format!("the object medium `{}` is modelled from the file's hints", glass.name),
         );
     }
     Ok(resolved.material)
@@ -439,28 +445,44 @@ impl ImportGlasses<'_> {
         let Some(resolution) = resolution else {
             let key = name.to_ascii_lowercase();
             if let Some(material) = self.modelled.get(&key) {
-                return Ok(ResolvedGlass { material: Arc::clone(material), source: GlassSource::Catalogue });
+                return Ok(ResolvedGlass {
+                    material: Arc::clone(material),
+                    source: GlassSource::Catalogue,
+                });
             }
             let resolved = glass::model(glass, self.base)?;
             self.modelled.insert(key, Arc::clone(&resolved.material));
-            self.working.insert_as_in("document", name, Arc::clone(&resolved.material));
+            self.working
+                .insert_as_in("document", name, Arc::clone(&resolved.material));
             return Ok(resolved);
         };
         let winner = resolution.winner;
         if outside {
-            report.surface(surface, ImportWarningKind::GlassOutsideCatalogues, format!(
-                "`{name}` was absent from GCAT ({}); using `{}` in `{}`",
-                self.order.join(", "), winner.name, winner.catalogue,
-            ));
+            report.surface(
+                surface,
+                ImportWarningKind::GlassOutsideCatalogues,
+                format!(
+                    "`{name}` was absent from GCAT ({}); using `{}` in `{}`",
+                    self.order.join(", "),
+                    winner.name,
+                    winner.catalogue,
+                ),
+            );
         }
         if let Some(detail) = resolution.ambiguity() {
             report.surface(surface, ImportWarningKind::GlassAmbiguous, detail);
         }
-        Ok(ResolvedGlass { material: Arc::clone(&winner.value), source: GlassSource::Catalogue })
+        Ok(ResolvedGlass {
+            material: Arc::clone(&winner.value),
+            source: GlassSource::Catalogue,
+        })
     }
 
     fn bind(&mut self, name: &str, resolved: ResolvedGlass) -> String {
-        if self.working.get(name).is_some_and(|legacy| Arc::ptr_eq(&legacy, &resolved.material))
+        if self
+            .working
+            .get(name)
+            .is_some_and(|legacy| Arc::ptr_eq(&legacy, &resolved.material))
         {
             return name.to_owned();
         }
@@ -596,7 +618,11 @@ impl PendingBreak {
 
     /// The accumulated break, with the row counter reset.
     fn take_bare(&mut self) -> Break {
-        let taken = Break { tilt_deg: self.tilt_deg, decenter_mm: self.decenter_mm, gap_mm: self.gap_mm };
+        let taken = Break {
+            tilt_deg: self.tilt_deg,
+            decenter_mm: self.decenter_mm,
+            gap_mm: self.gap_mm,
+        };
         *self = Self::default();
         taken
     }
@@ -642,7 +668,11 @@ fn row_for(
     report: &mut ImportReport,
     break_before: Break,
 ) -> Result<(Row, Option<Aperture>)> {
-    let radius_mm = if surface.curvature_per_mm == 0.0 { 0.0 } else { surface.radius_mm() };
+    let radius_mm = if surface.curvature_per_mm == 0.0 {
+        0.0
+    } else {
+        surface.radius_mm()
+    };
     let mut row = Row::new(radius_mm, surface.thickness_mm).conic(surface.conic_constant);
 
     match surface.surface_type {
@@ -693,13 +723,13 @@ fn row_for(
     if surface.is_mirror() {
         row = row.mirror();
     } else if let Some(glass) = &surface.glass {
-        let resolved = glasses.resolve(glass, number, report).map_err(|unknown| {
-            Error::UnknownGlass {
+        let resolved = glasses
+            .resolve(glass, number, report)
+            .map_err(|unknown| Error::UnknownGlass {
                 surface: number,
                 name: unknown.name,
                 suggestion: unknown.suggestion,
-            }
-        })?;
+            })?;
         match &resolved.source {
             GlassSource::Catalogue => {}
             GlassSource::ModelGlass { nd, vd } => report.surface(
@@ -826,11 +856,7 @@ fn described_aperture(
 }
 
 /// The file's field points as [`Field`]s.
-fn fields_for(
-    model: &FormatOpticalSystem,
-    system: &SequentialSystem,
-    report: &mut ImportReport,
-) -> Result<FieldGroup> {
+fn fields_for(model: &FormatOpticalSystem, system: &SequentialSystem, report: &mut ImportReport) -> Result<FieldGroup> {
     if model.fields.is_empty() {
         report.system(
             ImportWarningKind::FieldCoordinate,
@@ -862,9 +888,7 @@ fn fields_for(
             model
                 .fields
                 .iter()
-                .map(|f| {
-                    Field::angle((f.x / efl).atan().to_degrees(), (f.y / efl).atan().to_degrees())
-                })
+                .map(|f| Field::angle((f.x / efl).atan().to_degrees(), (f.y / efl).atan().to_degrees()))
                 .collect()
         }
         FieldType::Other(token) => {
@@ -880,11 +904,7 @@ fn fields_for(
 
 /// The paraxial focal length at the primary wavelength, for the image-height
 /// field types.
-fn image_height_efl(
-    model: &FormatOpticalSystem,
-    system: &SequentialSystem,
-    kind: &FieldType,
-) -> Result<f64> {
+fn image_height_efl(model: &FormatOpticalSystem, system: &SequentialSystem, kind: &FieldType) -> Result<f64> {
     let Some(primary) = model.primary_wavelength() else {
         return Err(Error::InvalidParameter(format!(
             "the file declares `{kind:?}` fields but no wavelength, so they cannot be converted to \
@@ -893,13 +913,16 @@ fn image_height_efl(
     };
     let resolved = system.resolve()?;
     let paraxial = taffeta_seq::paraxial::ParaxialSystem::new(&resolved, primary.nanometres)?;
-    paraxial.efl().filter(|efl| efl.is_finite() && efl.abs() > 0.0).ok_or_else(|| {
-        Error::InvalidParameter(format!(
-            "the file declares `{kind:?}` fields but its prescription is afocal at {} nm, so an image \
+    paraxial
+        .efl()
+        .filter(|efl| efl.is_finite() && efl.abs() > 0.0)
+        .ok_or_else(|| {
+            Error::InvalidParameter(format!(
+                "the file declares `{kind:?}` fields but its prescription is afocal at {} nm, so an image \
              height has no angle to convert to",
-            primary.nanometres
-        ))
-    })
+                primary.nanometres
+            ))
+        })
 }
 
 /// The file's wavelengths, refusing a design that declares none.

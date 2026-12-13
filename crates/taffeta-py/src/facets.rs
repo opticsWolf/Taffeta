@@ -23,11 +23,10 @@ use pyo3::prelude::*;
 
 use taffeta::core::Vec3;
 use taffeta::waveguide::{
-    CouplingFace as SeqCouplingFace, FacetArray as SeqFacetArray,
-    FacetArrayBuilder as SeqFacetArrayBuilder, FacetRow as SeqFacetRow,
-    FacetSpec as SeqFacetSpec, OutCouplingFacet as SeqOutCouplingFacet, Scene,
-    equal_output_reflectances as seq_equal_output_reflectances,
-    out_coupling_facet as seq_out_coupling_facet, turning_normal as seq_turning_normal,
+    CouplingFace as SeqCouplingFace, FacetArray as SeqFacetArray, FacetArrayBuilder as SeqFacetArrayBuilder,
+    FacetRow as SeqFacetRow, FacetSpec as SeqFacetSpec, OutCouplingFacet as SeqOutCouplingFacet, Scene,
+    equal_output_reflectances as seq_equal_output_reflectances, out_coupling_facet as seq_out_coupling_facet,
+    turning_normal as seq_turning_normal,
 };
 
 use crate::coatings::Coat;
@@ -251,12 +250,7 @@ impl CouplingFace {
     /// of the two it was.
     #[new]
     #[pyo3(signature = (prism, guided_momentum, wavelength_nm, tilt_deg = 0.0))]
-    fn new(
-        prism: &Material,
-        guided_momentum: f64,
-        wavelength_nm: f64,
-        tilt_deg: f64,
-    ) -> Self {
+    fn new(prism: &Material, guided_momentum: f64, wavelength_nm: f64, tilt_deg: f64) -> Self {
         Self {
             inner: SeqCouplingFace {
                 prism: prism.handle(),
@@ -342,13 +336,17 @@ impl FacetArrayBuilder {
     /// `name.coupler` and `name.edge.<edge>`.
     #[must_use]
     fn named(&self, name: &str) -> Self {
-        Self { inner: self.inner.clone().named(name) }
+        Self {
+            inner: self.inner.clone().named(name),
+        }
     }
 
     /// Appends one facet.
     #[must_use]
     fn facet(&self, spec: &FacetSpec) -> Self {
-        Self { inner: self.inner.clone().facet(spec.inner.clone()) }
+        Self {
+            inner: self.inner.clone().facet(spec.inner.clone()),
+        }
     }
 
     /// Appends a row of parallel facets, each spanning the plate's thickness.
@@ -360,26 +358,34 @@ impl FacetArrayBuilder {
     /// `ValueError` if the row is degenerate, or if a facet would be parallel to
     /// the plate's faces, where there is no thickness to span.
     fn row(&self, row: &FacetRow) -> PyResult<Self> {
-        Ok(Self { inner: self.inner.clone().row(row.inner.clone()).map_err(error::parameter)? })
+        Ok(Self {
+            inner: self.inner.clone().row(row.inner.clone()).map_err(error::parameter)?,
+        })
     }
 
     /// Puts an in-coupling prism on the `−x` end face.
     #[must_use]
     fn coupler(&self, spec: &CouplingFace) -> Self {
-        Self { inner: self.inner.clone().coupler(spec.inner.clone()) }
+        Self {
+            inner: self.inner.clone().coupler(spec.inner.clone()),
+        }
     }
 
     /// Coats both large faces (an AR stack, or an ideal splitter for a study that
     /// should see only the facets).
     #[must_use]
     fn coat_faces(&self, coating: &Coat) -> Self {
-        Self { inner: self.inner.clone().coat_faces(coating.engine()) }
+        Self {
+            inner: self.inner.clone().coat_faces(coating.engine()),
+        }
     }
 
     /// The rim treatment; absorbing by default, as on a slab.
     #[must_use]
     fn walls(&self, walls: &Walls) -> Self {
-        Self { inner: self.inner.clone().walls(walls.inner()) }
+        Self {
+            inner: self.inner.clone().walls(walls.inner()),
+        }
     }
 
     /// Builds the array.
@@ -388,7 +394,9 @@ impl FacetArrayBuilder {
     /// `ValueError` if the coupling face cannot be built from its prism and
     /// momentum, or `WaveguideError` for a scene the engine refuses.
     fn build(&self) -> PyResult<FacetArray> {
-        Ok(FacetArray { inner: self.inner.clone().build().map_err(error::parameter)? })
+        Ok(FacetArray {
+            inner: self.inner.clone().build().map_err(error::parameter)?,
+        })
     }
 }
 
@@ -570,10 +578,7 @@ fn out_coupling_facet(guided_sin: f64) -> PyResult<OutCouplingFacet> {
 /// `ValueError` if the two directions are the same, where there is no reflection,
 /// or if either is degenerate.
 #[pyfunction]
-fn turning_normal(
-    incoming: (f64, f64, f64),
-    outgoing: (f64, f64, f64),
-) -> PyResult<(f64, f64, f64)> {
+fn turning_normal(incoming: (f64, f64, f64), outgoing: (f64, f64, f64)) -> PyResult<(f64, f64, f64)> {
     Ok(tuple(
         seq_turning_normal(vec3(incoming), vec3(outgoing)).map_err(error::parameter)?,
     ))

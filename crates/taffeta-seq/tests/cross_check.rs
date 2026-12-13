@@ -160,7 +160,11 @@ fn hexapolar(rings: usize) -> Vec<(f64, f64)> {
     for ring in 1..=rings {
         let radius = ring as f64 / rings as f64;
         let count = 6 * ring;
-        let offset = if ring % 2 == 0 { std::f64::consts::PI / count as f64 } else { 0.0 };
+        let offset = if ring % 2 == 0 {
+            std::f64::consts::PI / count as f64
+        } else {
+            0.0
+        };
         for k in 0..count {
             let angle = offset + std::f64::consts::TAU * k as f64 / count as f64;
             points.push((radius * angle.cos(), radius * angle.sin()));
@@ -244,7 +248,12 @@ fn the_independent_trace_reproduces_the_entrance_pupil() {
         "entrance pupil radius: engine {:.12} mm, independent {:.12} mm",
         pupil.semi_diameter_mm, independent
     );
-    common::assert_close(pupil.semi_diameter_mm, independent, 1e-9 * independent, "the pupil radius");
+    common::assert_close(
+        pupil.semi_diameter_mm,
+        independent,
+        1e-9 * independent,
+        "the pupil radius",
+    );
 }
 
 #[test]
@@ -268,7 +277,12 @@ fn the_independent_trace_reproduces_the_on_axis_spot_radius() {
         engine_spot.geometric_radius_mm
     );
     common::assert_close(engine_spot.rms_radius_mm, independent_rms, 1e-12, "the RMS radius");
-    common::assert_close(engine_spot.geometric_radius_mm, independent_max, 1e-12, "the max radius");
+    common::assert_close(
+        engine_spot.geometric_radius_mm,
+        independent_max,
+        1e-12,
+        "the max radius",
+    );
 }
 
 #[test]
@@ -279,7 +293,9 @@ fn the_independent_trace_reproduces_the_off_axis_behaviour() {
     let launcher = Launcher::new(&resolved, common::D_LINE)
         .expect("the launcher builds")
         .with_pupil_radius(5.0);
-    let chief = launcher.launch(Field::angle_y(10.0), Pupil::on_axis()).expect("the chief ray");
+    let chief = launcher
+        .launch(Field::angle_y(10.0), Pupil::on_axis())
+        .expect("the chief ray");
     let result = taffeta_seq::trace::trace(&resolved, &chief).expect("the chief trace");
     let image = result.image_record().expect("the image hit");
 

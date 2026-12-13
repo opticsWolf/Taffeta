@@ -54,9 +54,10 @@ fn primary_wavelength(imported: &ImportedSystem) -> f64 {
 /// The chief ray of `field`, aimed at the stop the way an analysis launches it.
 fn chief_ray(imported: &ImportedSystem, field: Field) -> Ray {
     let resolved = imported.system.resolve().expect("the system resolves");
-    let launcher = Launcher::new(&resolved, primary_wavelength(imported))
-        .expect("the launcher builds");
-    launcher.launch(field, Pupil::on_axis()).expect("the chief ray launches")
+    let launcher = Launcher::new(&resolved, primary_wavelength(imported)).expect("the launcher builds");
+    launcher
+        .launch(field, Pupil::on_axis())
+        .expect("the chief ray launches")
 }
 
 /// **Invariant (a)** for one recorded trace: every surface's field against the
@@ -66,10 +67,18 @@ fn chief_ray(imported: &ImportedSystem, field: Field) -> Ray {
 /// recorded.
 fn sweep(checker: &mut Checker, name: &str, traced: &taffeta_seq::PolarizedTrace) {
     assert_eq!(traced.fields.len(), traced.steps.len(), "{name}: one field per step");
-    assert_eq!(traced.trace.records.len(), traced.steps.len(), "{name}: one record per step");
+    assert_eq!(
+        traced.trace.records.len(),
+        traced.steps.len(),
+        "{name}: one record per step"
+    );
     for ((step, record), field) in traced.steps.iter().zip(&traced.trace.records).zip(&traced.fields) {
         let what = format!("{name}, surface {} ({:?})", step.surface, step.kind);
-        let direction = if step.kind.is_some() { record.direction } else { record.incoming };
+        let direction = if step.kind.is_some() {
+            record.direction
+        } else {
+            record.incoming
+        };
         checker.transverse(&what, field, &direction);
         checker.deposit(&what, field, step.power_after);
     }

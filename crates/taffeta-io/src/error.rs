@@ -76,9 +76,7 @@ pub enum FormatParseError {
     },
 
     /// A `UNIT` record appeared after the first surface.
-    #[error(
-        "Line {line}: UNIT must come before the first SURF, because the scale applies to every length in the file"
-    )]
+    #[error("Line {line}: UNIT must come before the first SURF, because the scale applies to every length in the file")]
     UnitAfterSurface {
         /// Line number (1-based).
         line: usize,

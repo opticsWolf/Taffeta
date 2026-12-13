@@ -18,7 +18,7 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use support::{air, n_glass, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass};
 
 use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::{Amplitudes, Index, Power};
@@ -26,9 +26,7 @@ use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, Refractive};
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
-use taffeta_waveguide::{
-    EdgeWalls, Error, Plate, Scene, SceneSurface, SlabBuilder, TraceConfig, Tracer,
-};
+use taffeta_waveguide::{EdgeWalls, Error, Plate, Scene, SceneSurface, SlabBuilder, TraceConfig, Tracer};
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -61,10 +59,14 @@ impl CountingCoating {
     /// phase, so a zig-zag through the plate really does carry one.
     fn answer_now(&self) -> (Power, Amplitudes) {
         self.evaluations.fetch_add(1, Ordering::Relaxed);
-        let phased =
-            |magnitude: f64, phase: f64| Index::new(magnitude, 0.0) * Index::new(0.0, phase).exp();
+        let phased = |magnitude: f64, phase: f64| Index::new(magnitude, 0.0) * Index::new(0.0, phase).exp();
         (
-            Power { rs: 0.81, rp: 0.64, ts: 0.19, tp: 0.36 },
+            Power {
+                rs: 0.81,
+                rp: 0.64,
+                ts: 0.19,
+                tp: 0.36,
+            },
             Amplitudes {
                 rs: phased(0.9, 0.0),
                 rp: phased(0.8, 0.5),
@@ -81,14 +83,7 @@ impl Coating for CountingCoating {
         self.answer_now().0
     }
 
-    fn amplitudes(
-        &self,
-        _cos_i: f64,
-        _wavelength_nm: f64,
-        _n1: Index,
-        _n2: Index,
-        _front: bool,
-    ) -> Option<Amplitudes> {
+    fn amplitudes(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Option<Amplitudes> {
         self.amplitudes_asked.fetch_add(1, Ordering::Relaxed);
         Some(self.answer_now().1)
     }
@@ -175,7 +170,12 @@ fn a_total_internal_reflection_asks_the_coating_once_in_polarized_mode_only() ->
     let tracer = Tracer::new(&plate.scene, &config);
     // 72° from the face normal in n = 1.8, well past the critical angle, from
     // near the launch end of a 12 mm plate 0.5 mm thick: a long zig-zag.
-    let ray = Ray::new(Vec3::new(-5.5, 0.0, 0.25), Vec3::new(0.95, 0.0, 0.312_249_899_9), LAMBDA_NM, 1.0)?;
+    let ray = Ray::new(
+        Vec3::new(-5.5, 0.0, 0.25),
+        Vec3::new(0.95, 0.0, 0.312_249_899_9),
+        LAMBDA_NM,
+        1.0,
+    )?;
 
     let scalar = tracer.trace_one(&ray, 0)?;
     assert!(scalar.interactions > 3, "the zig-zag bounces: {}", scalar.interactions);

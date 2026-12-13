@@ -87,7 +87,10 @@ fn the_reference_presets_are_their_database_fits() {
             Ok(source) => source,
             Err(error) => panic!("{}: {error}", path.display()),
         };
-        assert!(source.references.unwrap_or_default().contains(publisher), "{name}: the file must cite {publisher}");
+        assert!(
+            source.references.unwrap_or_default().contains(publisher),
+            "{name}: the file must cite {publisher}"
+        );
         let preset = match library.require(name) {
             Ok(material) => material,
             Err(error) => panic!("{name} must be a preset: {error}"),
@@ -194,8 +197,16 @@ fn a_schott_directory_loads_nearly_every_glass() {
         Ok(directory) => directory,
         Err(error) => panic!("glass/schott must load: {error}"),
     };
-    assert!(directory.len() >= 150, "only {} of the Schott glasses loaded", directory.len());
-    assert!(directory.skipped.len() <= 12, "{} files were rejected", directory.skipped.len());
+    assert!(
+        directory.len() >= 150,
+        "only {} of the Schott glasses loaded",
+        directory.len()
+    );
+    assert!(
+        directory.skipped.len() <= 12,
+        "{} files were rejected",
+        directory.skipped.len()
+    );
     for (path, error) in &directory.skipped {
         eprintln!("skipped {}: {error}", path.display());
     }

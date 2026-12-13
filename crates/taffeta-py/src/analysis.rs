@@ -17,12 +17,10 @@ use numpy::{PyArray1, PyArray2};
 use pyo3::prelude::*;
 use taffeta::core::nalgebra::Complex;
 use taffeta::seq::analysis::{
-    DiffractionPsf as SeqDiffractionPsf, GeometricPsf as SeqGeometricPsf, Mtf as SeqMtf,
-    MtfCurve as SeqMtfCurve, MtfErrorTarget as SeqMtfErrorTarget,
-    MtfFieldPatch as SeqMtfFieldPatch, MtfKind as SeqMtfKind,
-    MtfSampleDomain as SeqMtfSampleDomain, MtfWavelengths as SeqMtfWavelengths,
-    PupilFunction as SeqPupilFunction, SampledMtf as SeqSampledMtf,
-    SampledMtfResult as SeqSampledMtfResult,
+    DiffractionPsf as SeqDiffractionPsf, GeometricPsf as SeqGeometricPsf, Mtf as SeqMtf, MtfCurve as SeqMtfCurve,
+    MtfErrorTarget as SeqMtfErrorTarget, MtfFieldPatch as SeqMtfFieldPatch, MtfKind as SeqMtfKind,
+    MtfSampleDomain as SeqMtfSampleDomain, MtfWavelengths as SeqMtfWavelengths, PupilFunction as SeqPupilFunction,
+    SampledMtf as SeqSampledMtf, SampledMtfResult as SeqSampledMtfResult,
     diffraction_limited_mtf as seq_diffraction_limited_mtf,
 };
 
@@ -64,13 +62,17 @@ impl Pupil {
             let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
             SeqPupilFunction::compute(&engine, field, size).map_err(error::seq)
         });
-        Ok(Self { inner: computed.map_err(error::seq)? })
+        Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
     }
 
     /// The unaberrated reference pupil: unit amplitude on the disc, zero phase.
     #[staticmethod]
     fn ideal(size: usize) -> Self {
-        Self { inner: SeqPupilFunction::ideal(size) }
+        Self {
+            inner: SeqPupilFunction::ideal(size),
+        }
     }
 
     /// Samples across the pupil diameter.
@@ -169,27 +171,24 @@ impl Geometric {
     /// # Errors
     /// [`SeqError`][crate::error::SeqError] from the launch or the trace.
     #[staticmethod]
-    fn compute(
-        py: Python<'_>,
-        launcher: &Launcher,
-        field: &Field,
-        cells: usize,
-        pattern: &Pattern,
-    ) -> PyResult<Self> {
+    fn compute(py: Python<'_>, launcher: &Launcher, field: &Field, cells: usize, pattern: &Pattern) -> PyResult<Self> {
         let (system, wavelength_nm, mode, radius) = launcher.parts();
         let (field, pattern) = (field.inner(), pattern.inner());
         let computed = py.detach(move || -> PyResult<_> {
             let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
-            SeqGeometricPsf::compute_with(&engine, field, cells, pattern)
-                .map_err(error::seq)
+            SeqGeometricPsf::compute_with(&engine, field, cells, pattern).map_err(error::seq)
         });
-        Ok(Self { inner: computed.map_err(error::seq)? })
+        Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
     }
 
     /// Bins an existing spot diagram, without tracing anything.
     #[staticmethod]
     fn from_spot(spot: &Spot, cells: usize) -> Self {
-        Self { inner: SeqGeometricPsf::from_spot(spot.engine(), cells) }
+        Self {
+            inner: SeqGeometricPsf::from_spot(spot.engine(), cells),
+        }
     }
 
     /// Cells along each axis.
@@ -225,7 +224,13 @@ impl Geometric {
     /// The `cells × cells` fraction of the rays per cell; they sum to one.
     #[getter]
     fn samples(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
-        array2_flat(py, self.inner.samples.clone(), self.inner.cells, self.inner.cells, "the PSF")
+        array2_flat(
+            py,
+            self.inner.samples.clone(),
+            self.inner.cells,
+            self.inner.cells,
+            "the PSF",
+        )
     }
 
     /// The same grid as a density in rays per mm².
@@ -281,10 +286,11 @@ impl Diffraction {
         let field = field.inner();
         let computed = py.detach(move || -> PyResult<_> {
             let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
-            SeqDiffractionPsf::compute(&engine, field, pupil_size, grid_size)
-                .map_err(error::seq)
+            SeqDiffractionPsf::compute(&engine, field, pupil_size, grid_size).map_err(error::seq)
         });
-        Ok(Self { inner: computed.map_err(error::seq)? })
+        Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
     }
 
     /// Transforms an existing pupil function to a `grid_size × grid_size` grid.
@@ -295,10 +301,11 @@ impl Diffraction {
     #[staticmethod]
     fn from_pupil(py: Python<'_>, pupil: &Pupil, grid_size: usize) -> PyResult<Self> {
         let inner = pupil.inner().clone();
-        let transformed = py.detach(move || -> PyResult<_> {
-            SeqDiffractionPsf::from_pupil(&inner, grid_size).map_err(error::seq)
-        });
-        Ok(Self { inner: transformed.map_err(error::seq)? })
+        let transformed =
+            py.detach(move || -> PyResult<_> { SeqDiffractionPsf::from_pupil(&inner, grid_size).map_err(error::seq) });
+        Ok(Self {
+            inner: transformed.map_err(error::seq)?,
+        })
     }
 
     /// Strehl ratio: the peak intensity against the diffraction-limited peak of
@@ -440,7 +447,13 @@ impl Sampled {
     #[pyo3(signature = (points, scrambles = 8, sequence = None))]
     fn new(points: usize, scrambles: usize, sequence: Option<&Sequence>) -> Self {
         let sequence = sequence.map_or_else(Sequence::default_engine, Sequence::inner);
-        Self { inner: SeqSampledMtf { points, scrambles, sequence } }
+        Self {
+            inner: SeqSampledMtf {
+                points,
+                scrambles,
+                sequence,
+            },
+        }
     }
 
     /// Points per scramble: powers of two give the best Sobol stratification.
@@ -494,7 +507,12 @@ pub struct ErrorTarget {
 impl ErrorTarget {
     #[new]
     fn new(standard_error: f64, max_points: usize) -> Self {
-        Self { inner: SeqMtfErrorTarget { standard_error, max_points } }
+        Self {
+            inner: SeqMtfErrorTarget {
+                standard_error,
+                max_points,
+            },
+        }
     }
 
     /// The requested standard error, in modulation units.
@@ -545,12 +563,11 @@ impl Wavelengths {
     fn engine(&self) -> SeqMtfWavelengths<'_> {
         match &self.inner {
             OwnedWavelengths::Mono => SeqMtfWavelengths::Mono,
-            OwnedWavelengths::Band { min_nm, max_nm } => {
-                SeqMtfWavelengths::Band { min_nm: *min_nm, max_nm: *max_nm }
-            }
-            OwnedWavelengths::Spectrum(spectrum) => {
-                SeqMtfWavelengths::Spectrum(spectrum.inner())
-            }
+            OwnedWavelengths::Band { min_nm, max_nm } => SeqMtfWavelengths::Band {
+                min_nm: *min_nm,
+                max_nm: *max_nm,
+            },
+            OwnedWavelengths::Spectrum(spectrum) => SeqMtfWavelengths::Spectrum(spectrum.inner()),
         }
     }
 }
@@ -560,19 +577,25 @@ impl Wavelengths {
     /// The launcher's nominal wavelength.
     #[staticmethod]
     fn mono() -> Self {
-        Self { inner: OwnedWavelengths::Mono }
+        Self {
+            inner: OwnedWavelengths::Mono,
+        }
     }
 
     /// A uniform band `[min_nm, max_nm)`.
     #[staticmethod]
     fn band(min_nm: f64, max_nm: f64) -> Self {
-        Self { inner: OwnedWavelengths::Band { min_nm, max_nm } }
+        Self {
+            inner: OwnedWavelengths::Band { min_nm, max_nm },
+        }
     }
 
     /// A tabulated :class:`Spectrum`.
     #[staticmethod]
     fn spectrum(spectrum: &Spectrum) -> Self {
-        Self { inner: OwnedWavelengths::Spectrum(spectrum.clone()) }
+        Self {
+            inner: OwnedWavelengths::Spectrum(spectrum.clone()),
+        }
     }
 
     /// `"mono"`, `"band"` or `"spectrum"`.
@@ -615,7 +638,9 @@ pub struct Patch {
 impl Patch {
     #[new]
     fn new(half_x: f64, half_y: f64) -> Self {
-        Self { inner: SeqMtfFieldPatch { half_x, half_y } }
+        Self {
+            inner: SeqMtfFieldPatch { half_x, half_y },
+        }
     }
 
     /// The half-width along `x`, in degrees or mm as the field is.
@@ -724,7 +749,9 @@ impl SampledResult {
     /// The curves, as an :class:`Mtf` of kind `"geometric"`.
     #[getter]
     fn mtf(&self) -> Transfer {
-        Transfer { inner: self.inner.mtf.clone() }
+        Transfer {
+            inner: self.inner.mtf.clone(),
+        }
     }
 
     /// The frequencies the curves were sampled at, in cycles/mm.
@@ -829,10 +856,11 @@ impl Transfer {
         let (field, pattern) = (field.inner(), pattern.inner());
         let computed = py.detach(move || -> PyResult<_> {
             let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
-            SeqMtf::geometric(&engine, field, &frequencies_cpmm, bins, pattern)
-                .map_err(error::seq)
+            SeqMtf::geometric(&engine, field, &frequencies_cpmm, bins, pattern).map_err(error::seq)
         });
-        Ok(Self { inner: computed.map_err(error::seq)? })
+        Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
     }
 
     /// The geometric MTF of an existing spot diagram, with the cutoff supplied.
@@ -853,10 +881,11 @@ impl Transfer {
         let diagram = spot.engine().clone();
         let cutoff = taffeta::core::types::Vec2::new(cutoff_cpmm.0, cutoff_cpmm.1);
         let computed = py.detach(move || -> PyResult<_> {
-            SeqMtf::geometric_from_spot(&diagram, &frequencies_cpmm, bins, cutoff)
-                .map_err(error::seq)
+            SeqMtf::geometric_from_spot(&diagram, &frequencies_cpmm, bins, cutoff).map_err(error::seq)
         });
-        Ok(Self { inner: computed.map_err(error::seq)? })
+        Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
     }
 
     /// The **sampled** geometric MTF of `frequencies_cpmm`: the complex
@@ -889,10 +918,11 @@ impl Transfer {
         let (field, sampling) = (field.inner(), sampling.inner);
         let computed = py.detach(move || -> PyResult<_> {
             let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
-            SeqMtf::geometric_sampled(&engine, field, &frequencies_cpmm, &sampling)
-                .map_err(error::seq)
+            SeqMtf::geometric_sampled(&engine, field, &frequencies_cpmm, &sampling).map_err(error::seq)
         });
-        Ok(SampledResult { inner: computed.map_err(error::seq)? })
+        Ok(SampledResult {
+            inner: computed.map_err(error::seq)?,
+        })
     }
 
     /// [`Mtf.geometric_sampled`] over a wavelength distribution and a field patch.
@@ -919,16 +949,12 @@ impl Transfer {
         let (field, sampling, domain) = (field.inner(), sampling.inner, domain.clone());
         let computed = py.detach(move || -> PyResult<_> {
             let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
-            SeqMtf::geometric_sampled_with(
-                &engine,
-                field,
-                &frequencies_cpmm,
-                &sampling,
-                &domain.engine(),
-            )
-            .map_err(error::seq)
+            SeqMtf::geometric_sampled_with(&engine, field, &frequencies_cpmm, &sampling, &domain.engine())
+                .map_err(error::seq)
         });
-        Ok(SampledResult { inner: computed.map_err(error::seq)? })
+        Ok(SampledResult {
+            inner: computed.map_err(error::seq)?,
+        })
     }
 
     /// [`Mtf.geometric_sampled_with`], doubling the points until every standard
@@ -956,17 +982,12 @@ impl Transfer {
         let target = target.inner;
         let computed = py.detach(move || -> PyResult<_> {
             let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
-            SeqMtf::geometric_sampled_to_error(
-                &engine,
-                field,
-                &frequencies_cpmm,
-                &sampling,
-                &domain.engine(),
-                target,
-            )
-            .map_err(error::seq)
+            SeqMtf::geometric_sampled_to_error(&engine, field, &frequencies_cpmm, &sampling, &domain.engine(), target)
+                .map_err(error::seq)
         });
-        Ok(SampledResult { inner: computed.map_err(error::seq)? })
+        Ok(SampledResult {
+            inner: computed.map_err(error::seq)?,
+        })
     }
 
     /// The **diffraction** MTF of a pupil function: its normalized
@@ -974,7 +995,9 @@ impl Transfer {
     #[staticmethod]
     fn diffraction(py: Python<'_>, pupil: &Pupil) -> Self {
         let inner = pupil.inner().clone();
-        Self { inner: py.detach(move || SeqMtf::diffraction(&inner)) }
+        Self {
+            inner: py.detach(move || SeqMtf::diffraction(&inner)),
+        }
     }
 
     /// Traces a `pupil_size × pupil_size` pupil and returns its diffraction MTF.
@@ -982,19 +1005,16 @@ impl Transfer {
     /// # Errors
     /// As [`PupilFunction.compute`].
     #[staticmethod]
-    fn diffraction_with(
-        py: Python<'_>,
-        launcher: &Launcher,
-        field: &Field,
-        pupil_size: usize,
-    ) -> PyResult<Self> {
+    fn diffraction_with(py: Python<'_>, launcher: &Launcher, field: &Field, pupil_size: usize) -> PyResult<Self> {
         let (system, wavelength_nm, mode, radius) = launcher.parts();
         let field = field.inner();
         let computed = py.detach(move || -> PyResult<_> {
             let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
             SeqMtf::diffraction_with(&engine, field, pupil_size).map_err(error::seq)
         });
-        Ok(Self { inner: computed.map_err(error::seq)? })
+        Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
     }
 
     /// A frequency grid from zero to `cutoff_cpmm` in `points` samples.
@@ -1021,13 +1041,17 @@ impl Transfer {
     /// The meridional curve, along the field's own plane.
     #[getter]
     fn tangential(&self) -> Curve {
-        Curve { inner: self.inner.tangential.clone() }
+        Curve {
+            inner: self.inner.tangential.clone(),
+        }
     }
 
     /// The orthogonal curve.
     #[getter]
     fn sagittal(&self) -> Curve {
-        Curve { inner: self.inner.sagittal.clone() }
+        Curve {
+            inner: self.inner.sagittal.clone(),
+        }
     }
 
     /// Both curves at one frequency, `(tangential, sagittal)`.
@@ -1037,7 +1061,9 @@ impl Transfer {
 
     /// The diffraction-limited curve of this analysis' cutoff.
     fn diffraction_limit(&self) -> Curve {
-        Curve { inner: self.inner.diffraction_limit() }
+        Curve {
+            inner: self.inner.diffraction_limit(),
+        }
     }
 
     fn __repr__(&self) -> String {

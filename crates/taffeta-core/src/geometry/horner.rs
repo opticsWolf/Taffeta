@@ -28,7 +28,11 @@ const FMA: bool = cfg!(target_feature = "fma");
 /// One Horner step: `acc·base + coefficient`.
 #[inline(always)]
 pub(crate) fn step(acc: f64, base: f64, coefficient: f64) -> f64 {
-    if FMA { acc.mul_add(base, coefficient) } else { acc * base + coefficient }
+    if FMA {
+        acc.mul_add(base, coefficient)
+    } else {
+        acc * base + coefficient
+    }
 }
 
 /// `Σ coefficients[i]·base^i`, highest power first.
@@ -75,8 +79,7 @@ mod tests {
         for _ in 0..200 {
             let count = 1 + (rng.unit() * 6.0) as usize;
             // Coefficients spread over five decades, as an asphere's are.
-            let coefficients: Vec<f64> =
-                (0..count).map(|i| rng.coefficient(-((i + 4) as i32))).collect();
+            let coefficients: Vec<f64> = (0..count).map(|i| rng.coefficient(-((i + 4) as i32))).collect();
             let base = rng.range(0.0, 400.0);
             let mut power = 1.0;
             let mut term_by_term = 0.0;
@@ -107,7 +110,10 @@ mod tests {
                 "{coefficients:?} at {base}: {weighted_form} vs {derivative}"
             );
         }
-        assert!(worst_relative > 0.0, "the random coefficients found no rounding difference at all");
+        assert!(
+            worst_relative > 0.0,
+            "the random coefficients found no rounding difference at all"
+        );
         println!("horner against term by term: {worst_ulps} ULP, {worst_relative:.3e} relative");
     }
 

@@ -153,7 +153,10 @@ impl Aabb {
     /// A box that contains nothing, ready for [`Aabb::union`].
     #[must_use]
     fn empty() -> Self {
-        Self { min: Vec3::repeat(f64::INFINITY), max: Vec3::repeat(f64::NEG_INFINITY) }
+        Self {
+            min: Vec3::repeat(f64::INFINITY),
+            max: Vec3::repeat(f64::NEG_INFINITY),
+        }
     }
 
     /// The smallest box containing every point, or `None` if there is none or
@@ -175,7 +178,10 @@ impl Aabb {
     /// The smallest box containing both.
     #[must_use]
     pub fn union(self, other: Self) -> Self {
-        Self { min: self.min.inf(&other.min), max: self.max.sup(&other.max) }
+        Self {
+            min: self.min.inf(&other.min),
+            max: self.max.sup(&other.max),
+        }
     }
 
     /// Whether the box holds no point at all: one `min` above its `max` is
@@ -309,7 +315,10 @@ pub struct SurfaceBound {
 #[must_use]
 pub fn surface_bounds(scene_surface: &SceneSurface) -> SurfaceBound {
     let surface = &scene_surface.surface;
-    let unbounded = SurfaceBound { aabb: None, kind: BoundKind::Unbounded };
+    let unbounded = SurfaceBound {
+        aabb: None,
+        kind: BoundKind::Unbounded,
+    };
     let Some(aperture) = surface.aperture.as_ref() else {
         return unbounded;
     };
@@ -384,11 +393,16 @@ pub fn surface_bounds(scene_surface: &SceneSurface) -> SurfaceBound {
         (x1 + pad, y1 + pad, high),
     ];
     let Some(aabb) = Aabb::from_points(
-        corners.into_iter().map(|(x, y, z)| surface.frame.to_global_point(Vec3::new(x, y, z))),
+        corners
+            .into_iter()
+            .map(|(x, y, z)| surface.frame.to_global_point(Vec3::new(x, y, z))),
     ) else {
         return unbounded;
     };
-    SurfaceBound { aabb: Some(aabb), kind: if flat { BoundKind::Flat } else { BoundKind::Sampled } }
+    SurfaceBound {
+        aabb: Some(aabb),
+        kind: if flat { BoundKind::Flat } else { BoundKind::Sampled },
+    }
 }
 
 /// The axis of the largest component of `extent`.
@@ -471,7 +485,11 @@ impl Wide {
     fn of(id: usize, bounds: &Aabb) -> Self {
         let extent = bounds.extent();
         let axis = (0..3).min_by(|a, b| extent[*a].total_cmp(&extent[*b])).unwrap_or(0);
-        Self { id, axis, along: (bounds.min[axis], bounds.max[axis]) }
+        Self {
+            id,
+            axis,
+            along: (bounds.min[axis], bounds.max[axis]),
+        }
     }
 
     /// Whether the ray can reach the surface at a parameter in `[t_min, limit]`.
@@ -571,7 +589,13 @@ impl Bvh {
         } else {
             nodes.clear();
         }
-        Self { nodes, order, always, wide, boxes }
+        Self {
+            nodes,
+            order,
+            always,
+            wide,
+            boxes,
+        }
     }
 
     /// Surface ids that every ray tests, because their shape is not bounded.
@@ -621,13 +645,24 @@ impl Bvh {
 /// The split is the median of the centroids along the widest axis, which is
 /// balanced by construction whatever the geometry does.
 fn build(items: &mut [(usize, Aabb)], order: &mut Vec<usize>, nodes: &mut Vec<Node>, depth: u32) -> usize {
-    let bounds = items.iter().fold(Aabb::empty(), |hull, (_, bounds)| hull.union(*bounds));
+    let bounds = items
+        .iter()
+        .fold(Aabb::empty(), |hull, (_, bounds)| hull.union(*bounds));
     let id = nodes.len();
-    nodes.push(Node { bounds, kind: NodeKind::Leaf { start: 0, count: 0 } });
+    nodes.push(Node {
+        bounds,
+        kind: NodeKind::Leaf { start: 0, count: 0 },
+    });
     if items.len() <= LEAF_SIZE || depth >= MAX_DEPTH {
         let start = order.len();
         order.extend(items.iter().map(|(surface, _)| *surface));
-        nodes[id] = Node { bounds, kind: NodeKind::Leaf { start, count: items.len() } };
+        nodes[id] = Node {
+            bounds,
+            kind: NodeKind::Leaf {
+                start,
+                count: items.len(),
+            },
+        };
         return id;
     }
     let centroids = items.iter().map(|(_, bounds)| bounds.center());
@@ -644,14 +679,20 @@ fn build(items: &mut [(usize, Aabb)], order: &mut Vec<usize>, nodes: &mut Vec<No
     let (near, far) = items.split_at_mut(items.len() / 2);
     let left = build(near, order, nodes, depth + 1);
     let right = build(far, order, nodes, depth + 1);
-    nodes[id] = Node { bounds, kind: NodeKind::Inner { left, right } };
+    nodes[id] = Node {
+        bounds,
+        kind: NodeKind::Inner { left, right },
+    };
     id
 }
 
 /// Whether the ray can be tested at all. A non-finite component would make
 /// every box test lie, so such a ray goes to the reference scan instead.
 fn testable(ray: &Ray) -> bool {
-    ray.origin.iter().chain(ray.direction.iter()).all(|value| value.is_finite())
+    ray.origin
+        .iter()
+        .chain(ray.direction.iter())
+        .all(|value| value.is_finite())
 }
 
 impl BroadPhase for Bvh {
@@ -689,13 +730,14 @@ impl BroadPhase for Bvh {
                 NodeKind::Inner { left, right } => {
                     let mut children = [
                         (left, self.nodes[left].bounds.entry(ray, &reciprocal, f64::NEG_INFINITY)),
-                        (right, self.nodes[right].bounds.entry(ray, &reciprocal, f64::NEG_INFINITY)),
+                        (
+                            right,
+                            self.nodes[right].bounds.entry(ray, &reciprocal, f64::NEG_INFINITY),
+                        ),
                     ];
                     // Descending by entry, so the pushes below leave the
                     // nearest child on top of the stack.
-                    children.sort_by(|a, b| {
-                        b.1.unwrap_or(f64::INFINITY).total_cmp(&a.1.unwrap_or(f64::INFINITY))
-                    });
+                    children.sort_by(|a, b| b.1.unwrap_or(f64::INFINITY).total_cmp(&a.1.unwrap_or(f64::INFINITY)));
                     for (child, entry) in children {
                         if let Some(entry) = entry {
                             debug_assert!(top < MAX_STACK);

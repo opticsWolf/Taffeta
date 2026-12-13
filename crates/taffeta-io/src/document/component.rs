@@ -362,10 +362,7 @@ impl ComponentDocument {
         match address.index {
             Some(i) => self.surfaces.get(i),
             None => match &address.id {
-                Some(id) => self
-                    .surfaces
-                    .iter()
-                    .find(|s| s.id.as_deref() == Some(id.as_str())),
+                Some(id) => self.surfaces.iter().find(|s| s.id.as_deref() == Some(id.as_str())),
                 None => None,
             },
         }
@@ -398,10 +395,7 @@ mod tests {
     #[test]
     fn a_cemented_catalog_doublet_carries_its_cement_as_a_medium() {
         let doc: ComponentDocument = serde_json::from_str(ACHROMAT).expect("parses");
-        let cement = doc.surfaces[1]
-            .medium_after
-            .as_ref()
-            .expect("cement medium");
+        let cement = doc.surfaces[1].medium_after.as_ref().expect("cement medium");
         assert_eq!(cement.name(), "NOA61");
         assert_eq!(doc.surfaces[1].to_next_mm, Some(0.005));
     }
@@ -409,8 +403,7 @@ mod tests {
     #[test]
     fn a_misspelled_surface_field_is_rejected() {
         let broken = ACHROMAT.replace("\"radius_mm\": 61.0", "\"raduis_mm\": 61.0");
-        let err = serde_json::from_str::<ComponentDocument>(&broken)
-            .expect_err("a typo must not be ignored");
+        let err = serde_json::from_str::<ComponentDocument>(&broken).expect_err("a typo must not be ignored");
         assert!(
             err.to_string().contains("unknown field") || err.to_string().contains("missing field"),
             "{err}"
@@ -425,27 +418,24 @@ mod tests {
 
     #[test]
     fn an_obscured_aperture_and_a_d_shape_both_parse() {
-        let mirror: ComponentDocument = serde_json::from_str(include_str!(
-            "../../tests/data/example-primary-mirror.component.json"
-        ))
-        .expect("mirror parses");
+        let mirror: ComponentDocument =
+            serde_json::from_str(include_str!("../../tests/data/example-primary-mirror.component.json"))
+                .expect("mirror parses");
         let aperture = mirror.surfaces[0].aperture.as_ref().expect("aperture");
         assert_eq!(aperture.obscurations.len(), 1);
 
-        let lens: ComponentDocument = serde_json::from_str(include_str!(
-            "../../tests/data/example-dcut-lens.component.json"
-        ))
-        .expect("d-cut lens parses");
+        let lens: ComponentDocument =
+            serde_json::from_str(include_str!("../../tests/data/example-dcut-lens.component.json"))
+                .expect("d-cut lens parses");
         let outer = &lens.surfaces[0].aperture.as_ref().expect("aperture").outer;
         assert!(matches!(outer, ShapeSpec::Intersection { shapes } if shapes.len() == 2));
     }
 
     #[test]
     fn absorption_is_an_interaction() {
-        let baffle: ComponentDocument = serde_json::from_str(include_str!(
-            "../../tests/data/example-baffle.component.json"
-        ))
-        .expect("baffle parses");
+        let baffle: ComponentDocument =
+            serde_json::from_str(include_str!("../../tests/data/example-baffle.component.json"))
+                .expect("baffle parses");
         assert!(matches!(
             baffle.surfaces[0].interaction,
             InteractionSpec::Absorbing { .. }

@@ -43,9 +43,7 @@ use std::time::Instant;
 
 use taffeta_core::material::MaterialLibrary;
 use taffeta_seq::aiming::Launcher;
-use taffeta_seq::analysis::{
-    DiffractionPsf, Mtf, PupilFunction, PupilPattern, Wavefront, ZernikeFit, ZernikeOrdering,
-};
+use taffeta_seq::analysis::{DiffractionPsf, Mtf, PupilFunction, PupilPattern, Wavefront, ZernikeFit, ZernikeOrdering};
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::Field;
 use taffeta_seq::system::{ResolvedSystem, SequentialSystem};
@@ -246,19 +244,32 @@ fn the_stages_of_a_cooke_opd() {
     });
     let trace_with = per_ray(runs, rays_count, || {
         for ray in &rays {
-            black_box(trace::trace_with(&system, ray, &indices).expect("the ray traces").opl_mm);
+            black_box(
+                trace::trace_with(&system, ray, &indices)
+                    .expect("the ray traces")
+                    .opl_mm,
+            );
         }
     });
     let mut buffers = TraceBuffers::with_capacity(system.len());
     let trace_all = per_ray(runs, rays_count, || {
         for ray in &rays {
-            black_box(buffers.trace_all(&system, ray, &indices).expect("the ray traces").opl_mm);
+            black_box(
+                buffers
+                    .trace_all(&system, ray, &indices)
+                    .expect("the ray traces")
+                    .opl_mm,
+            );
         }
     });
     let mut lean = TraceBuffers::with_capacity(system.len());
     let trace_image = per_ray(runs, rays_count, || {
         for ray in &rays {
-            black_box(lean.trace_to_image(&system, ray, &indices).expect("the ray traces").opl_mm);
+            black_box(
+                lean.trace_to_image(&system, ray, &indices)
+                    .expect("the ray traces")
+                    .opl_mm,
+            );
         }
     });
     let trace_old = per_ray(runs, rays_count, || {
@@ -270,7 +281,11 @@ fn the_stages_of_a_cooke_opd() {
     let sample = per_ray(runs, rays_count, || {
         for pupil in &pupils {
             let ray = launches.launch(*pupil).expect("the ray aims");
-            black_box(lean.trace_to_image(&system, &ray, &indices).expect("the ray traces").opl_mm);
+            black_box(
+                lean.trace_to_image(&system, &ray, &indices)
+                    .expect("the ray traces")
+                    .opl_mm,
+            );
         }
     });
     let sample_before = per_ray(runs, rays_count, || {
@@ -384,23 +399,17 @@ fn the_stages_of_a_cooke_zernike_fit() {
 
     for rings in [6usize, 15] {
         let pattern = PupilPattern::hexapolar(rings);
-        let wavefront =
-            Wavefront::compute_with(&launcher, field, pattern).expect("the wavefront computes");
+        let wavefront = Wavefront::compute_with(&launcher, field, pattern).expect("the wavefront computes");
         let n = wavefront.used();
         let cold: Vec<Vec<(f64, f64, f64)>> = (0..runs)
             .map(|run| shrunk_grid(&wavefront, 1.0 - 1e-6 + 1e-9 * f64::from(run)))
             .collect();
         let cold_ms = per_call(runs, |run| {
             let samples = cold.get(run as usize).expect("a grid per run");
-            black_box(
-                ZernikeFit::fit_samples(samples, ZernikeOrdering::Fringe, 37)
-                    .expect("the fit runs"),
-            );
+            black_box(ZernikeFit::fit_samples(samples, ZernikeOrdering::Fringe, 37).expect("the fit runs"));
         });
         let warm_ms = per_call(runs, |_| {
-            black_box(
-                ZernikeFit::compute(&wavefront, ZernikeOrdering::Fringe, 37).expect("the fit runs"),
-            );
+            black_box(ZernikeFit::compute(&wavefront, ZernikeOrdering::Fringe, 37).expect("the fit runs"));
         });
         println!(
             "cooke zernike-37 on {n} samples: cold grid {cold_ms:.4} ms, cached grid {warm_ms:.4} ms ({runs} runs)"
@@ -468,11 +477,7 @@ fn the_stages_of_a_cooke_diffraction_mtf() {
 /// outgoing buffer per ray, no record-keeping parameter, every field accounted —
 /// so the profile above compares two shapes in one process rather than across
 /// sessions. The only edits are `t_min()` spelled `0.0` and the return value.
-fn trace_before(
-    system: &ResolvedSystem,
-    ray: &taffeta_core::types::Ray,
-    indices: &Indices,
-) -> (f64, usize) {
+fn trace_before(system: &ResolvedSystem, ray: &taffeta_core::types::Ray, indices: &Indices) -> (f64, usize) {
     use taffeta_core::fresnel::Index;
     use taffeta_core::interaction::{BranchKind, InteractionKind};
     use taffeta_seq::system::SurfaceRole;
@@ -488,8 +493,9 @@ fn trace_before(
     let mut blocked: Option<BlockReason> = None;
     let mut outgoing: Vec<taffeta_core::Outgoing> = Vec::with_capacity(2);
     for (index, s) in system.surfaces().iter().enumerate() {
-        let n_next: Index =
-            indices.after(index).unwrap_or_else(|| s.medium_after.nk(ray.wavelength_nm));
+        let n_next: Index = indices
+            .after(index)
+            .unwrap_or_else(|| s.medium_after.nk(ray.wavelength_nm));
         outgoing.clear();
         let Some(hit) = s
             .surface

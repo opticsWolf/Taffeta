@@ -83,8 +83,7 @@ impl MtfCurve {
     /// clamped to the ends of the curve.
     #[must_use]
     pub fn at(&self, frequency_cpmm: f64) -> f64 {
-        let (Some(first), Some(last)) = (self.frequencies_cpmm.first(), self.frequencies_cpmm.last())
-        else {
+        let (Some(first), Some(last)) = (self.frequencies_cpmm.first(), self.frequencies_cpmm.last()) else {
             return 0.0;
         };
         if frequency_cpmm <= *first || frequency_cpmm.is_nan() {
@@ -100,7 +99,11 @@ impl MtfCurve {
             .unwrap_or(0);
         let (lower, upper) = (self.frequencies_cpmm[position], self.frequencies_cpmm[position + 1]);
         let span = upper - lower;
-        let fraction = if span > 0.0 { (frequency_cpmm - lower) / span } else { 0.0 };
+        let fraction = if span > 0.0 {
+            (frequency_cpmm - lower) / span
+        } else {
+            0.0
+        };
         let a = self.values.get(position).copied().unwrap_or(0.0);
         let b = self.values.get(position + 1).copied().unwrap_or(0.0);
         a + (b - a) * fraction
@@ -298,8 +301,7 @@ impl Mtf {
         }
         if sagittal.is_empty() {
             return Err(SeqError::Analysis(
-                "no spot sample reaches the image inside the pupil, so there is no geometric MTF"
-                    .into(),
+                "no spot sample reaches the image inside the pupil, so there is no geometric MTF".into(),
             ));
         }
         let curve = |values: &[f64], cutoff: f64| MtfCurve {
@@ -394,29 +396,45 @@ fn sampled_mtf(
     target: Option<MtfErrorTarget>,
 ) -> Result<SampledMtfResult> {
     let max = target.map_or(sampling.points, |target| target.max_points);
-    if sampling.points == 0 || sampling.points > max || sampling.scrambles < 2
+    if sampling.points == 0
+        || sampling.points > max
+        || sampling.scrambles < 2
         || max.checked_mul(sampling.scrambles).is_none()
         || (sampling.sequence == Sequence::Sobol && max as u64 > u64::from(u32::MAX) + 1)
         || target.is_some_and(|target| !target.standard_error.is_finite() || target.standard_error <= 0.0)
     {
-        return Err(SeqError::Analysis("invalid sampled MTF point count, scramble count or error target".into()));
+        return Err(SeqError::Analysis(
+            "invalid sampled MTF point count, scramble count or error target".into(),
+        ));
     }
-    if frequencies.iter().any(|f| *f < 0.0 || !(core::f64::consts::TAU * f).is_finite())
+    if frequencies
+        .iter()
+        .any(|f| *f < 0.0 || !(core::f64::consts::TAU * f).is_finite())
         || frequencies.windows(2).any(|pair| pair[0] > pair[1])
     {
-        return Err(SeqError::Analysis("sampled MTF needs sorted, finite nonnegative frequencies".into()));
+        return Err(SeqError::Analysis(
+            "sampled MTF needs sorted, finite nonnegative frequencies".into(),
+        ));
     }
     domain.validate()?;
     let bandwidth = image_bandwidth(launcher, field)?;
     let cutoff = bandwidth * (image_index(launcher)? / (launcher.wavelength_nm() * 1e-6));
     let phase: Vec<_> = frequencies.iter().map(|f| core::f64::consts::TAU * f).collect();
     let origin = if domain.field_patch.is_none() {
-        launcher.trace(field, Pupil::on_axis())?.image_record()
+        launcher
+            .trace(field, Pupil::on_axis())?
+            .image_record()
             .map_or_else(Vec2::zeros, |r| Vec2::new(r.local.x, r.local.y))
     } else {
         Vec2::zeros()
     };
-    let integration = MtfIntegration { launcher, field, domain, phase: &phase, origin };
+    let integration = MtfIntegration {
+        launcher,
+        field,
+        domain,
+        phase: &phase,
+        origin,
+    };
     match (domain.wavelengths.bounds().is_some(), domain.field_patch.is_some()) {
         (false, false) => integration.run::<2>(sampling, target, frequencies, cutoff),
         (true, false) => integration.run::<3>(sampling, target, frequencies, cutoff),
@@ -447,31 +465,47 @@ impl MtfIntegration<'_, '_> {
         frequencies: &[f64],
         cutoff: Vec2,
     ) -> Result<SampledMtfResult> {
-        let mut runs: Vec<_> = (0..sampling.scrambles).map(|i| {
-            let seed = self.domain.seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            Scramble {
-                samples: sampling.sequence.iter::<D>(seed),
-                sums: vec![[Complex::default(); 2]; frequencies.len()],
-                hits: 0,
-            }
-        }).collect();
+        let mut runs: Vec<_> = (0..sampling.scrambles)
+            .map(|i| {
+                let seed = self
+                    .domain
+                    .seed
+                    .wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                Scramble {
+                    samples: sampling.sequence.iter::<D>(seed),
+                    sums: vec![[Complex::default(); 2]; frequencies.len()],
+                    hits: 0,
+                }
+            })
+            .collect();
         let mut points = sampling.points;
         let mut previous = 0;
         loop {
             // Only independent scrambles run in parallel. Each sample sum
             // and the final reduction always follow the same order.
-            runs.par_iter_mut().try_for_each(|run| self.extend(run, points - previous))?;
+            runs.par_iter_mut()
+                .try_for_each(|run| self.extend(run, points - previous))?;
             let hits = runs.iter().map(|run| run.hits).sum::<usize>();
             if hits > 0 {
                 let estimates = |axis, cutoff_cpmm| {
                     let (values, errors) = (0..frequencies.len())
-                        .map(|i| summarize_scrambles(&runs, hits, i, axis)).unzip();
-                    (MtfCurve { frequencies_cpmm: frequencies.to_vec(), values, cutoff_cpmm }, errors)
+                        .map(|i| summarize_scrambles(&runs, hits, i, axis))
+                        .unzip();
+                    (
+                        MtfCurve {
+                            frequencies_cpmm: frequencies.to_vec(),
+                            values,
+                            cutoff_cpmm,
+                        },
+                        errors,
+                    )
                 };
                 let (sagittal, sagittal_standard_error): (_, Vec<f64>) = estimates(0, cutoff.x);
                 let (tangential, tangential_standard_error) = estimates(1, cutoff.y);
                 let target_met = target.map(|target| {
-                    sagittal_standard_error.iter().chain(&tangential_standard_error)
+                    sagittal_standard_error
+                        .iter()
+                        .chain(&tangential_standard_error)
                         .all(|&error| error <= target.standard_error)
                 });
                 if target_met != Some(false) || target.is_some_and(|target| points == target.max_points) {
@@ -504,7 +538,10 @@ impl MtfIntegration<'_, '_> {
 
     fn extend<const D: usize>(&self, run: &mut Scramble<D>, mut count: usize) -> Result<()> {
         const CHUNK: usize = 512;
-        let options = BundleOptions { force_scalar: self.launcher.scalar_bundles(), reference: None };
+        let options = BundleOptions {
+            force_scalar: self.launcher.scalar_bundles(),
+            reference: None,
+        };
         let polychromatic = self.domain.wavelengths.bounds().is_some();
         let max_phase = self.phase.last().copied().unwrap_or(0.0);
         let fixed = self.launcher.for_field(self.field)?;
@@ -536,10 +573,13 @@ impl MtfIntegration<'_, '_> {
             trace_bundle(self.launcher.system(), &rays, options, &mut traces)?;
             trace_bundle(self.launcher.system(), &chiefs, options, &mut chief_traces)?;
             for (i, trace) in traces.iter().enumerate() {
-                let Some(image) = trace.image.filter(|_| trace.summary.blocked.is_none()) else { continue };
+                let Some(image) = trace.image.filter(|_| trace.summary.blocked.is_none()) else {
+                    continue;
+                };
                 let origin = if let Some(chief) = chief_traces.get(i) {
-                    let image = chief.image.filter(|_| chief.summary.blocked.is_none())
-                        .ok_or_else(|| SeqError::Analysis("a sampled field has no chief-ray image for registration".into()))?;
+                    let image = chief.image.filter(|_| chief.summary.blocked.is_none()).ok_or_else(|| {
+                        SeqError::Analysis("a sampled field has no chief-ray image for registration".into())
+                    })?;
                     Vec2::new(image.local.x, image.local.y)
                 } else {
                     self.origin
@@ -562,12 +602,7 @@ impl MtfIntegration<'_, '_> {
     }
 }
 
-fn summarize_scrambles<const D: usize>(
-    runs: &[Scramble<D>],
-    hits: usize,
-    frequency: usize,
-    axis: usize,
-) -> (f64, f64) {
+fn summarize_scrambles<const D: usize>(runs: &[Scramble<D>], hits: usize, frequency: usize, axis: usize) -> (f64, f64) {
     let sum: Complex<f64> = runs.iter().map(|run| run.sums[frequency][axis]).sum();
     let value = (sum.norm() / hits as f64).min(1.0);
     let mut mean = 0.0;
@@ -704,8 +739,7 @@ mod tests {
         assert!(diffraction_limited_mtf(100.0, 100.0).abs() < 1e-15);
         assert!(diffraction_limited_mtf(150.0, 100.0).abs() < 1e-15, "past the cutoff");
         // At f = f_c/2, φ = π/3: 2/π(π/3 − (1/2)(√3/2)).
-        let want = 2.0 / core::f64::consts::PI
-            * (core::f64::consts::FRAC_PI_3 - 0.5 * 0.75_f64.sqrt());
+        let want = 2.0 / core::f64::consts::PI * (core::f64::consts::FRAC_PI_3 - 0.5 * 0.75_f64.sqrt());
         assert!((diffraction_limited_mtf(50.0, 100.0) - want).abs() < 1e-12);
     }
 
@@ -733,7 +767,11 @@ mod tests {
 
     #[test]
     fn a_curve_interpolates_between_its_samples() {
-        let curve = MtfCurve { frequencies_cpmm: vec![0.0, 100.0], values: vec![1.0, 0.0], cutoff_cpmm: 100.0 };
+        let curve = MtfCurve {
+            frequencies_cpmm: vec![0.0, 100.0],
+            values: vec![1.0, 0.0],
+            cutoff_cpmm: 100.0,
+        };
         assert!((curve.at(50.0) - 0.5).abs() < 1e-12);
         assert!((curve.at(-10.0) - 1.0).abs() < 1e-12);
         assert!(curve.at(200.0).abs() < 1e-12);

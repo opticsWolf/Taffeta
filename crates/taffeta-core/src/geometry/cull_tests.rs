@@ -27,6 +27,7 @@ use crate::types::{Hit, Ray, Vec3};
 type Attempt<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
 /// One shape per domain situation the cull has to get right.
+#[rustfmt::skip]
 fn shapes() -> Attempt<Vec<(&'static str, Box<dyn Geometry>)>> {
     Ok(vec![
         // A bounded sheet: `r <= 1/(|c|√(1+k))`.
@@ -62,7 +63,12 @@ fn apertures() -> Vec<Option<Aperture>> {
         Some(Aperture::rectangular(8.0, 5.0)),
         Some(Aperture::annular(3.0, 10.0)),
         Some(Aperture::circular(6.0).decentered(4.0, -2.0)),
-        Some(Aperture::polygon(vec![(-8.0, -5.0), (9.0, -4.0), (7.0, 6.0), (-6.0, 3.0)])),
+        Some(Aperture::polygon(vec![
+            (-8.0, -5.0),
+            (9.0, -4.0),
+            (7.0, 6.0),
+            (-6.0, 3.0),
+        ])),
     ]
 }
 
@@ -109,13 +115,7 @@ fn identical(name: &str, new: Option<Hit>, old: Option<Hit>) -> Attempt<bool> {
 }
 
 /// Runs one ray through the culled and the unculled path and compares.
-fn compare(
-    name: &str,
-    g: &dyn Geometry,
-    r: &Ray,
-    t_min: f64,
-    aperture: Option<&Aperture>,
-) -> Attempt<bool> {
+fn compare(name: &str, g: &dyn Geometry, r: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Attempt<bool> {
     bounds::set_enabled(false);
     let unculled = g.intersect(r, t_min, aperture);
     bounds::set_enabled(true);
@@ -127,7 +127,11 @@ fn compare(
 /// jitter — which is what turns an aim into a graze or a near miss.
 fn aimed(rng: &mut Rng) -> Attempt<Ray> {
     let target = Vec3::new(rng.range(-13.0, 13.0), rng.range(-13.0, 13.0), rng.range(-4.0, 4.0));
-    let from = Vec3::new(rng.range(-150.0, 150.0), rng.range(-150.0, 150.0), rng.range(-200.0, -15.0));
+    let from = Vec3::new(
+        rng.range(-150.0, 150.0),
+        rng.range(-150.0, 150.0),
+        rng.range(-200.0, -15.0),
+    );
     let jitter = Vec3::new(rng.signed(), rng.signed(), rng.signed()) * 0.03;
     Ok(Ray::new(from, (target - from).normalize() + jitter, 587.56, 1.0)?)
 }
@@ -193,7 +197,10 @@ fn the_cull_never_changes_an_answer() -> Attempt<()> {
     }
     // The test must not be vacuous: it has to see hits, misses and culls.
     assert!(hits > 2_000, "only {hits} hits among {compared} trials");
-    assert!(culled > 500, "the cull only fired {culled} times among {compared} trials");
+    assert!(
+        culled > 500,
+        "the cull only fired {culled} times among {compared} trials"
+    );
     println!("cull against the solver: {compared} trials, {hits} hits, {culled} culls, no difference");
     Ok(())
 }
@@ -214,7 +221,11 @@ fn compare_in_aperture(
     match (clipped, unculled) {
         (None, Some(hit)) => {
             let outside = aperture.is_some_and(|a| !a.contains(hit.point.x, hit.point.y));
-            assert!(outside, "{name}: the aperture door dropped a hit inside the aperture at t = {}", hit.t);
+            assert!(
+                outside,
+                "{name}: the aperture door dropped a hit inside the aperture at t = {}",
+                hit.t
+            );
             Ok(false)
         }
         (clipped, unculled) => identical(name, clipped, unculled),
@@ -243,7 +254,10 @@ fn the_aperture_cull_only_drops_vignetted_hits() -> Attempt<()> {
         }
         // The near-edge grid, along the axis, where a too-tight clip would
         // drop a hit just inside the edge.
-        for aperture in [Aperture::circular(10.0).decentered(3.0, -4.0), Aperture::rectangular(8.0, 5.0)] {
+        for aperture in [
+            Aperture::circular(10.0).decentered(3.0, -4.0),
+            Aperture::rectangular(8.0, 5.0),
+        ] {
             for iy in 0..41 {
                 for ix in 0..41 {
                     let x = -16.0 + 32.0 * f64::from(ix) / 40.0;
@@ -258,8 +272,13 @@ fn the_aperture_cull_only_drops_vignetted_hits() -> Attempt<()> {
         }
     }
     // Not vacuous: the clip has to drop vignetted hits the domain cull keeps.
-    assert!(dropped > 200, "the aperture door only dropped {dropped} of {compared} answers");
-    println!("aperture door against the solver: {compared} trials, {dropped} vignetted hits dropped, no other difference");
+    assert!(
+        dropped > 200,
+        "the aperture door only dropped {dropped} of {compared} answers"
+    );
+    println!(
+        "aperture door against the solver: {compared} trials, {dropped} vignetted hits dropped, no other difference"
+    );
     Ok(())
 }
 
@@ -321,7 +340,12 @@ fn the_cost_of_a_miss_and_of_the_cull() -> Attempt<()> {
     let mut hitting = Vec::new();
     let mut missing = Vec::new();
     for _ in 0..batch {
-        hitting.push(Ray::new(Vec3::new(rng.signed() * 9.0, rng.signed() * 9.0, -60.0), Vec3::z(), 587.56, 1.0)?);
+        hitting.push(Ray::new(
+            Vec3::new(rng.signed() * 9.0, rng.signed() * 9.0, -60.0),
+            Vec3::z(),
+            587.56,
+            1.0,
+        )?);
         let far = 60.0 + rng.unit() * 100.0;
         missing.push(Ray::new(Vec3::new(far, far, -60.0), Vec3::z(), 587.56, 1.0)?);
     }
@@ -341,7 +365,10 @@ fn the_cost_of_a_miss_and_of_the_cull() -> Attempt<()> {
             black_box(g.intersect(r, 1e-9, Some(&aperture)));
         }
         hit_ns.push(start.elapsed().as_secs_f64() * 1e9 / batch as f64);
-        hits += hitting.iter().filter(|r| g.intersect(r, 1e-9, Some(&aperture)).is_some()).count();
+        hits += hitting
+            .iter()
+            .filter(|r| g.intersect(r, 1e-9, Some(&aperture)).is_some())
+            .count();
 
         bounds::set_enabled(false);
         let start = std::time::Instant::now();
@@ -365,11 +392,18 @@ fn the_cost_of_a_miss_and_of_the_cull() -> Attempt<()> {
         culled_ns.push(start.elapsed().as_secs_f64() * 1e9 / batch as f64);
         culls += bounds::culled() as usize;
     }
-    let (hit, hit_unculled, miss, culled) =
-        (median(hit_ns), median(hit_unculled_ns), median(miss_ns), median(culled_ns));
+    let (hit, hit_unculled, miss, culled) = (
+        median(hit_ns),
+        median(hit_unculled_ns),
+        median(miss_ns),
+        median(culled_ns),
+    );
     println!("asphere miss cull, R = {radius} mm, {batch} rays per run, {runs} runs, ns/ray:");
     println!("  hit, culled        {hit:8.1}   ({hits} hits counted)");
-    println!("  hit, unculled      {hit_unculled:8.1}   (the bound's cost: {:+.1})", hit - hit_unculled);
+    println!(
+        "  hit, unculled      {hit_unculled:8.1}   (the bound's cost: {:+.1})",
+        hit - hit_unculled
+    );
     println!("  miss, unculled     {miss:8.1}");
     println!("  miss, culled       {culled:8.1}   ({culls} culls counted)");
     println!(
@@ -411,7 +445,9 @@ fn the_cost_of_horner_and_of_mul_add() -> Attempt<()> {
     let long = Asphere::from_radius(
         120.0,
         -0.6,
-        vec![2e-5, 1e-8, -4e-12, 1e-15, 2e-19, -3e-23, 4e-27, 5e-31, -6e-35, 7e-39, 8e-43],
+        vec![
+            2e-5, 1e-8, -4e-12, 1e-15, 2e-19, -3e-23, 4e-27, 5e-31, -6e-35, 7e-39, 8e-43,
+        ],
     )?;
     for (label, g) in [("five terms", &short), ("eleven terms", &long)] {
         // Every variant pays the same base-conic work — the construction and
@@ -515,10 +551,17 @@ fn the_cost_of_horner_and_of_mul_add() -> Attempt<()> {
             }
             gradient_ns.push(start.elapsed().as_secs_f64() * 1e9 / batch as f64);
         }
-        let (terms, plain, fma) =
-            (median(terms_ns.clone()), median(plain_ns.clone()), median(fma_ns.clone()));
+        let (terms, plain, fma) = (
+            median(terms_ns.clone()),
+            median(plain_ns.clone()),
+            median(fma_ns.clone()),
+        );
         println!("sag of a {label} even asphere, {batch} points per run, {runs} runs, ns/call:");
-        println!("  term by term       {terms:8.2}   ({:.2}–{:.2})", low(&terms_ns), high(&terms_ns));
+        println!(
+            "  term by term       {terms:8.2}   ({:.2}–{:.2})",
+            low(&terms_ns),
+            high(&terms_ns)
+        );
         println!(
             "  horner, a*b+c      {plain:8.2}   ({:.2}–{:.2})   ({:.2}× the term-by-term form)",
             low(&plain_ns),
@@ -531,8 +574,7 @@ fn the_cost_of_horner_and_of_mul_add() -> Attempt<()> {
             high(&fma_ns),
             fma / terms
         );
-        let (gradient_terms, gradient) =
-            (median(gradient_terms_ns.clone()), median(gradient_ns.clone()));
+        let (gradient_terms, gradient) = (median(gradient_terms_ns.clone()), median(gradient_ns.clone()));
         println!(
             "  gradient by terms  {gradient_terms:8.2}   ({:.2}–{:.2})",
             low(&gradient_terms_ns),
@@ -576,14 +618,26 @@ fn the_share_of_newton_calls_the_cull_saves() -> Attempt<()> {
     let mut rng = Rng::new(0x1eaf);
     // The shapes a freeform scene is made of, each with a 10 mm aperture.
     let surfaces: Vec<(&'static str, Box<dyn Geometry>)> = vec![
-        ("asphere", Box::new(Asphere::from_radius(50.0, -0.6, vec![1e-5, -2e-8])?)),
-        ("xy_polynomial", Box::new(XyPolynomial::from_radius(
-            80.0,
-            -0.3,
-            vec![XyTerm::new(2, 0, 1e-4), XyTerm::new(2, 2, -3e-8)],
-        )?)),
-        ("zernike", Box::new(Zernike::from_radius(70.0, -0.2, 12.0, vec![(4, 5e-4), (11, 8e-5)])?)),
-        ("forbes_qcon", Box::new(ForbesQcon::from_radius(60.0, -0.4, 15.0, vec![1e-3, -5e-4])?)),
+        (
+            "asphere",
+            Box::new(Asphere::from_radius(50.0, -0.6, vec![1e-5, -2e-8])?),
+        ),
+        (
+            "xy_polynomial",
+            Box::new(XyPolynomial::from_radius(
+                80.0,
+                -0.3,
+                vec![XyTerm::new(2, 0, 1e-4), XyTerm::new(2, 2, -3e-8)],
+            )?),
+        ),
+        (
+            "zernike",
+            Box::new(Zernike::from_radius(70.0, -0.2, 12.0, vec![(4, 5e-4), (11, 8e-5)])?),
+        ),
+        (
+            "forbes_qcon",
+            Box::new(ForbesQcon::from_radius(60.0, -0.4, 15.0, vec![1e-3, -5e-4])?),
+        ),
     ];
     let aperture = Aperture::circular(10.0);
     let mut rows = Vec::new();
@@ -595,7 +649,12 @@ fn the_share_of_newton_calls_the_cull_saves() -> Attempt<()> {
             let radius = 10.0 * (i as f64 / 720.0) * rng.unit();
             let angle = rng.range(0.0, core::f64::consts::TAU);
             let d = Vec3::new(-radius * angle.cos(), -radius * angle.sin(), 20.0).normalize();
-            fan.push(Ray::new(Vec3::new(radius * angle.cos(), radius * angle.sin(), -20.0), d, 587.56, 1.0)?);
+            fan.push(Ray::new(
+                Vec3::new(radius * angle.cos(), radius * angle.sin(), -20.0),
+                d,
+                587.56,
+                1.0,
+            )?);
         }
         // A freeform scene: aimed from around the surface, half of them wide.
         let mut freeform = Vec::new();
@@ -603,12 +662,21 @@ fn the_share_of_newton_calls_the_cull_saves() -> Attempt<()> {
             let spread = if i < 360 { 12.0 } else { 90.0 };
             let x = rng.range(-spread, spread);
             let y = rng.range(-spread, spread);
-            freeform.push(Ray::new(Vec3::new(x, y, rng.range(-80.0, -20.0)), Vec3::z(), 587.56, 1.0)?);
+            freeform.push(Ray::new(
+                Vec3::new(x, y, rng.range(-80.0, -20.0)),
+                Vec3::z(),
+                587.56,
+                1.0,
+            )?);
         }
         // Stray light: from random directions, at random origins in a 200 mm box.
         let mut stray = Vec::new();
         for _ in 0..721 {
-            let origin = Vec3::new(rng.range(-100.0, 100.0), rng.range(-100.0, 100.0), rng.range(-100.0, 100.0));
+            let origin = Vec3::new(
+                rng.range(-100.0, 100.0),
+                rng.range(-100.0, 100.0),
+                rng.range(-100.0, 100.0),
+            );
             let direction = Vec3::new(rng.signed(), rng.signed(), rng.signed());
             stray.push(Ray::new(origin, direction, 587.56, 1.0)?);
         }

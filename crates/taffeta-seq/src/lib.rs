@@ -92,13 +92,12 @@ pub mod trace;
 pub use error::{Result, SeqError};
 pub use field::{Field, FieldGroup, Pupil};
 pub use footprint::{FOOTPRINT_RING_SAMPLES, SemiDiameterSolve};
-pub use packet::{BundleOptions, BundleRay, PacketProgram, PolarizedBundleRay, PolarizedFieldRay, trace_bundle, trace_polarized_bundle, trace_polarized_field_bundle};
-pub use system::{
-    ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem,
-    SurfaceRole,
+pub use packet::{
+    BundleOptions, BundleRay, PacketProgram, PolarizedBundleRay, PolarizedFieldRay, trace_bundle,
+    trace_polarized_bundle, trace_polarized_field_bundle,
 };
-pub use polarized::{
-    PolarizedStep, PolarizedTrace, trace_polarized, trace_polarized_field,
-    trace_polarized_recording,
+pub use polarized::{PolarizedStep, PolarizedTrace, trace_polarized, trace_polarized_field, trace_polarized_recording};
+pub use system::{
+    ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole,
 };
 pub use trace::{BlockReason, SurfaceRecord, TraceBuffers, TraceResult, TraceSummary};

@@ -13,12 +13,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use taffeta::Error;
-use taffeta::import::{self, ImportedSystem, ImportWarningKind};
+use taffeta::import::{self, ImportWarningKind, ImportedSystem};
 use taffeta_core::material::{MaterialLibrary, lines};
 use taffeta_io::model::FormatOpticalSystem;
 use taffeta_materials::{ModelGlass, NavetteMaterial, presets};
 use taffeta_seq::paraxial::ParaxialSystem;
-use taffeta_seq::{presets as seq_presets, Field};
+use taffeta_seq::{Field, presets as seq_presets};
 
 /// The directory the `taffeta-io` fixtures live in.
 fn fixtures() -> PathBuf {
@@ -95,11 +95,7 @@ fn assert_relative(actual: f64, expected: f64, tolerance: f64, what: &str) {
 }
 
 /// The real index the file's glass has at a wavelength, from a catalogue.
-fn file_index(
-    surface: &taffeta_io::FormatSurface,
-    catalogue: &MaterialLibrary,
-    wavelength_nm: f64,
-) -> f64 {
+fn file_index(surface: &taffeta_io::FormatSurface, catalogue: &MaterialLibrary, wavelength_nm: f64) -> f64 {
     match &surface.glass {
         Some(glass) => catalogue
             .get(&glass.name)
@@ -114,17 +110,17 @@ fn file_index(
 ///
 /// The launch is a ray parallel to the axis at unit height; after the last
 /// surface its slope is `u` and the focal length is `−1/u`.
-fn reference_efl(
-    model: &FormatOpticalSystem,
-    catalogue: &MaterialLibrary,
-    wavelength_nm: f64,
-) -> f64 {
+fn reference_efl(model: &FormatOpticalSystem, catalogue: &MaterialLibrary, wavelength_nm: f64) -> f64 {
     let mut height = 1.0;
     let mut slope = 0.0;
     let mut n_before = 1.0;
     for surface in &model.surfaces[1..] {
         let mirror = surface.is_mirror();
-        let n_after = if mirror { n_before } else { file_index(surface, catalogue, wavelength_nm) };
+        let n_after = if mirror {
+            n_before
+        } else {
+            file_index(surface, catalogue, wavelength_nm)
+        };
         let curvature = surface.curvature_per_mm;
         let power = if mirror {
             -2.0 * n_before * curvature
@@ -169,7 +165,12 @@ fn the_cooke_triplet_fixture_imports_to_its_own_prescription() {
     assert_eq!(imported.fields.fields()[2], Field::angle(0.0, 20.0));
     // `PWAV 2` is the second wavelength, so index 1.
     assert_eq!(imported.primary_wavelength_index, 1);
-    assert_relative(imported.primary_wavelength_nm().expect("a primary wavelength"), 587.5618, 1e-9, "primary");
+    assert_relative(
+        imported.primary_wavelength_nm().expect("a primary wavelength"),
+        587.5618,
+        1e-9,
+        "primary",
+    );
     assert_eq!(imported.wavelengths.len(), 3);
 
     // The entrance pupil diameter overrides the stop's own `DIAM 4.5`, which is
@@ -237,8 +238,8 @@ fn the_double_gauss_fixture_imports_to_its_own_prescription() {
     assert_eq!(imported.aperture.entrance_pupil_diameter_mm, Some(25.0));
 
     let efl = imported_efl(&imported, lines::D);
-    let text = taffeta_io::text::decode(&std::fs::read(fixture("double_gauss_f2_0.zmx")).expect("read"))
-        .expect("decode");
+    let text =
+        taffeta_io::text::decode(&std::fs::read(fixture("double_gauss_f2_0.zmx")).expect("read")).expect("decode");
     let reference = reference_efl(&taffeta_io::zmx::read(&text).expect("read"), &catalogue, lines::D);
     assert_relative(efl, reference, 1e-9, "Double Gauss EFL");
     assert!((efl - 50.002162605980374).abs() < 1e-9, "EFL {efl}");
@@ -292,8 +293,8 @@ fn the_unit_fixtures_import_to_one_system() {
     let millimetres = import::from_zmx_file(fixture("unit_mm.zmx"), &catalogue)
         .unwrap_or_else(|error| panic!("unit_mm imports: {error}"));
     for name in ["unit_cm.zmx", "unit_in.zmx", "unit_m.zmx"] {
-        let other = import::from_zmx_file(fixture(name), &catalogue)
-            .unwrap_or_else(|error| panic!("{name} imports: {error}"));
+        let other =
+            import::from_zmx_file(fixture(name), &catalogue).unwrap_or_else(|error| panic!("{name} imports: {error}"));
         assert_eq!(other.system.len(), millimetres.system.len(), "{name}");
         let left = other.system.resolve().expect("resolves");
         let right = millimetres.system.resolve().expect("resolves");
@@ -356,7 +357,11 @@ fn a_fold_mirror_and_its_break_fold_the_axis() {
         .unwrap_or_else(|error| panic!("the fold fixture imports: {error}"));
     // The `COORDBRK` surface becomes the mirror's break, not a row.
     assert_eq!(imported.system.len(), 2, "the mirror and the image plane");
-    assert!(imported.report.is_empty(), "nothing was approximated: {}", imported.report);
+    assert!(
+        imported.report.is_empty(),
+        "nothing was approximated: {}",
+        imported.report
+    );
 
     let resolved = imported.system.resolve().expect("resolves");
     let mirror = &resolved.surfaces()[0];
@@ -474,7 +479,10 @@ fn the_one_mirror_45deg_fixture_imports_its_return_path() {
     );
     let resolved = imported.system.resolve().expect("resolves");
     assert_eq!(resolved.surfaces()[3].role, taffeta_seq::SurfaceRole::Dummy);
-    assert!(resolved.surfaces()[3].reversed, "the return break is on the returning leg");
+    assert!(
+        resolved.surfaces()[3].reversed,
+        "the return break is on the returning leg"
+    );
     assert!(resolved.surfaces()[4].reversed, "so is the image");
 
     // The vertices are the file's own, to a part in a tenth of a nanometre:
@@ -554,7 +562,12 @@ fn the_simple_fold_mirror_fixture_imports_its_double_pass() {
     }
     let image = vertices.last().expect("the image");
     assert_relative(image.y, 50.0, 1e-12, "the fold's height");
-    assert_relative(image.z, 90.0, 1e-12, "the return leg's length, back on the original axis");
+    assert_relative(
+        image.z,
+        90.0,
+        1e-12,
+        "the return leg's length, back on the original axis",
+    );
 
     // Two flat mirrors: afocal again, and again a unit-magnification relay —
     // the second mirror's turn is a −45° break about x, so the two folds cancel
@@ -647,17 +660,21 @@ fn the_readers_findings_reach_the_import_report() {
     // The ISO-8859-1 asphere is laid out like a catalogue dump: solves, `MIRR`,
     // `SLAB`, `POPS` and 23 inactive wavelengths, none of them interpreted.
     let bytes = std::fs::read(fixture("asphere_iso_8859_1.zmx")).expect("the fixture reads");
-    let imported =
-        import::from_zmx_bytes(&bytes, &presets_catalogue()).expect("the asphere catalogue dump imports");
+    let imported = import::from_zmx_bytes(&bytes, &presets_catalogue()).expect("the asphere catalogue dump imports");
     let kinds: Vec<ImportWarningKind> = imported.report.warnings.iter().map(|w| w.kind).collect();
-    for kind in [
-        ImportWarningKind::SolveNotApplied,
-        ImportWarningKind::IgnoredData,
-    ] {
-        assert!(kinds.contains(&kind), "expected a {kind} finding in {}", imported.report);
+    for kind in [ImportWarningKind::SolveNotApplied, ImportWarningKind::IgnoredData] {
+        assert!(
+            kinds.contains(&kind),
+            "expected a {kind} finding in {}",
+            imported.report
+        );
     }
     assert!(
-        imported.report.warnings.iter().all(|warning| warning.line.is_some() || warning.surface.is_some()),
+        imported
+            .report
+            .warnings
+            .iter()
+            .all(|warning| warning.line.is_some() || warning.surface.is_some()),
         "every finding names a line or a surface: {}",
         imported.report
     );
@@ -681,7 +698,11 @@ fn every_fixture_imports_or_fails_with_a_named_reason() {
         .filter(|path| path.extension().is_some_and(|extension| extension == "zmx"))
         .collect();
     paths.sort();
-    assert!(paths.len() >= 17, "expected the whole fixture set, found {}", paths.len());
+    assert!(
+        paths.len() >= 17,
+        "expected the whole fixture set, found {}",
+        paths.len()
+    );
 
     let mut imported = Vec::new();
     let mut refused = Vec::new();
@@ -826,8 +847,8 @@ fn a_glass_name_is_case_insensitive_and_its_aliases_resolve() {
     let catalogue = presets_catalogue();
     let mut indices = Vec::new();
     for glass in ["N-BK7", "n-bk7", "BK7", "bk7"] {
-        let imported = import::from_zmx(&design(glass), &catalogue)
-            .unwrap_or_else(|error| panic!("`{glass}` imports: {error}"));
+        let imported =
+            import::from_zmx(&design(glass), &catalogue).unwrap_or_else(|error| panic!("`{glass}` imports: {error}"));
         assert!(
             !imported
                 .report
@@ -840,6 +861,13 @@ fn a_glass_name_is_case_insensitive_and_its_aliases_resolve() {
         let resolved = imported.system.resolve().expect("resolves");
         indices.push(resolved.surfaces()[0].medium_after.n(lines::D));
     }
-    assert!(indices.windows(2).all(|pair| (pair[0] - pair[1]).abs() < 1e-15), "{indices:?}");
-    assert!((indices[0] - 1.5168).abs() < 1e-3, "N-BK7's d-line index: {}", indices[0]);
+    assert!(
+        indices.windows(2).all(|pair| (pair[0] - pair[1]).abs() < 1e-15),
+        "{indices:?}"
+    );
+    assert!(
+        (indices[0] - 1.5168).abs() < 1e-3,
+        "N-BK7's d-line index: {}",
+        indices[0]
+    );
 }

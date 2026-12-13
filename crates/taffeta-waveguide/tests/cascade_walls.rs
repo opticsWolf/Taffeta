@@ -16,13 +16,13 @@ mod support;
 use std::sync::Arc;
 use std::time::Instant;
 
-use support::{air, n_glass, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass};
 
 use taffeta_core::coating::IdealCoating;
 use taffeta_core::{Coating, Ray, Vec3};
 use taffeta_waveguide::{
-    Cascade, CascadeBuilder, DEFAULT_MIN_SURFACES, Edge, EdgeWalls, MirrorSpec, Rng, SlabBuilder,
-    SurfaceRole, TraceConfig, Tracer,
+    Cascade, CascadeBuilder, DEFAULT_MIN_SURFACES, Edge, EdgeWalls, MirrorSpec, Rng, SlabBuilder, SurfaceRole,
+    TraceConfig, Tracer,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -161,12 +161,7 @@ fn a_probe_that_can_only_meet_the_rim_loses_everything_to_it() -> TestResult {
     let thickness = 4.0 * 1.0 + 10.0;
     // 0.1 mm short of the +x wall, aimed at it: the rim is the only surface the
     // ray can reach before the outline.
-    let probe = Ray::new(
-        Vec3::new(20.0 - 0.1, 0.0, thickness / 2.0),
-        Vec3::x(),
-        LAMBDA_NM,
-        0.8,
-    )?;
+    let probe = Ray::new(Vec3::new(20.0 - 0.1, 0.0, thickness / 2.0), Vec3::x(), LAMBDA_NM, 0.8)?;
     let traced = Tracer::new(&rimmed.scene, &TraceConfig::deterministic()).trace_one(&probe, 1)?;
     assert!((traced.edge - 0.8).abs() < 1e-15, "{traced:?}");
     assert!(traced.escaped.abs() < 1e-15, "{traced:?}");
@@ -237,10 +232,7 @@ fn a_roulette_trace_books_the_rim_without_tracing_the_wall() -> TestResult {
             ("escaped", drawn.escaped, exact.escaped),
         ] {
             let scale = exact.max(drawn).max(1.0);
-            assert!(
-                (drawn - exact).abs() < 1e-12 * scale,
-                "{name}: {drawn} against {exact}"
-            );
+            assert!((drawn - exact).abs() < 1e-12 * scale, "{name}: {drawn} against {exact}");
         }
         assert!(drawn.closes(1e-12), "ledger: {drawn:?}");
         edge += drawn.edge;
@@ -255,11 +247,7 @@ type TestResult2<T> = core::result::Result<T, Box<dyn std::error::Error>>;
 
 /// Rays per second of one cascade under its default search, best of five, with
 /// the ledger's interaction count.
-fn rate(
-    scene: &taffeta_waveguide::Scene,
-    rays: &[Ray],
-    config: &TraceConfig,
-) -> TestResult2<(f64, u64)> {
+fn rate(scene: &taffeta_waveguide::Scene, rays: &[Ray], config: &TraceConfig) -> TestResult2<(f64, u64)> {
     let tracer = Tracer::new(scene, config);
     let warm = tracer.trace(rays)?;
     let hits: u64 = warm.iter().map(|r| u64::from(r.interactions)).sum();

@@ -38,7 +38,10 @@ pub const VALIDITY_NM: (f64, f64) = (200.0, 2000.0);
 /// The condition the Edlén standard refractivity `n_s` is quoted at: 15 °C
 /// and one standard atmosphere, the reference for air-corrected catalogue
 /// indices.
-pub const REFRACTIVITY_REFERENCE: Environment = Environment { temperature_c: 15.0, pressure_pa: 101_325.0 };
+pub const REFRACTIVITY_REFERENCE: Environment = Environment {
+    temperature_c: 15.0,
+    pressure_pa: 101_325.0,
+};
 
 /// Standard atmospheric pressure, Pa.
 const STANDARD_PRESSURE_PA: f64 = 101_325.0;
@@ -72,8 +75,8 @@ pub fn air_index(wavelength_nm: f64, env: &Environment) -> f64 {
     let n_s = 1.0 + 1e-8 * (8342.54 + 2_406_147.0 / long_wave + 15_998.0 / short_wave);
     // Virial correction, as a factor on the pressure ratio.
     let alpha = |pressure: f64, celsius: f64| 1.0 + pressure * (5.79e-7 - 9.325e-9 * celsius) * 1e-5;
-    let pressure_factor = (pressure_pa * alpha(pressure_pa, temperature_c))
-        / (STANDARD_PRESSURE_PA * alpha(STANDARD_PRESSURE_PA, 15.0));
+    let pressure_factor =
+        (pressure_pa * alpha(pressure_pa, temperature_c)) / (STANDARD_PRESSURE_PA * alpha(STANDARD_PRESSURE_PA, 15.0));
     let temperature_factor = STANDARD_TEMPERATURE_K / (temperature_c + 273.15);
     1.0 + (n_s - 1.0) * pressure_factor * temperature_factor
 }
@@ -135,7 +138,9 @@ impl Default for Air {
 impl Dispersion for Air {
     fn nk(&self, wavelength_nm: ArrayView1<f64>) -> Array1<Index> {
         let env = self.env;
-        map_nm(wavelength_nm, move |wavelength_nm| Index::new(air_index(wavelength_nm, &env), 0.0))
+        map_nm(wavelength_nm, move |wavelength_nm| {
+            Index::new(air_index(wavelength_nm, &env), 0.0)
+        })
     }
 }
 
@@ -151,7 +156,10 @@ impl AirMaterial {
     /// Air at the given conditions.
     #[must_use]
     pub fn at(env: &Environment) -> Self {
-        Self { name: "air".to_owned(), env: *env }
+        Self {
+            name: "air".to_owned(),
+            env: *env,
+        }
     }
 
     /// Air at the glass reference condition, 20 °C and one atmosphere.

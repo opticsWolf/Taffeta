@@ -5,9 +5,7 @@ mod kernel;
 mod lanes;
 mod polarized;
 
-pub use polarized::{
-    PolarizedBundleRay, PolarizedFieldRay, trace_polarized_bundle, trace_polarized_field_bundle,
-};
+pub use polarized::{PolarizedBundleRay, PolarizedFieldRay, trace_polarized_bundle, trace_polarized_field_bundle};
 
 use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::Index;
@@ -71,11 +69,7 @@ impl<'a> PacketProgram<'a> {
         Self::compile_with(system, wavelength_nm, &indices)
     }
 
-    pub(crate) fn compile_with(
-        system: &'a ResolvedSystem,
-        wavelength_nm: f64,
-        indices: &Indices,
-    ) -> Option<Self> {
+    pub(crate) fn compile_with(system: &'a ResolvedSystem, wavelength_nm: f64, indices: &Indices) -> Option<Self> {
         if !(wavelength_nm.is_finite() && wavelength_nm > 0.0 && is_real(indices.object())) {
             return None;
         }
@@ -88,13 +82,7 @@ impl<'a> PacketProgram<'a> {
                 let profile = surface.geometry.radial_profile()?;
                 let (interaction, coating) = surface.interaction.simple_interaction()?;
                 let n_next = indices.after(i).filter(|&n| is_real(n))?;
-                for (x, y) in [
-                    (0.0, 0.0),
-                    (0.001, -0.002),
-                    (0.1, 0.2),
-                    (-0.5, 0.25),
-                    (2.0, 3.0),
-                ] {
+                for (x, y) in [(0.0, 0.0), (0.001, -0.002), (0.1, 0.2), (-0.5, 0.25), (2.0, 3.0)] {
                     let expected = surface.geometry.sag(x, y).map(f64::to_bits);
                     if expected != profile.sag(x, y).map(f64::to_bits) {
                         return None;
@@ -133,18 +121,10 @@ impl<'a> PacketProgram<'a> {
     ///
     /// # Errors
     /// Propagates the same trace errors as the single-ray tracer.
-    pub fn trace(
-        &self,
-        rays: &[Ray],
-        options: BundleOptions<'_>,
-        out: &mut Vec<BundleRay>,
-    ) -> Result<()> {
+    pub fn trace(&self, rays: &[Ray], options: BundleOptions<'_>, out: &mut Vec<BundleRay>) -> Result<()> {
         out.clear();
         out.reserve(rays.len());
-        if rays
-            .iter()
-            .any(|ray| ray.wavelength_nm != self.wavelength_nm)
-        {
+        if rays.iter().any(|ray| ray.wavelength_nm != self.wavelength_nm) {
             return trace_bundle(self.system, rays, options, out);
         }
         if options.force_scalar {
@@ -177,10 +157,7 @@ pub fn trace_bundle(
     out.reserve(rays.len());
     while let Some(first) = rays.first() {
         let wavelength = first.wavelength_nm;
-        let count = 1 + rays[1..]
-            .iter()
-            .take_while(|r| r.wavelength_nm == wavelength)
-            .count();
+        let count = 1 + rays[1..].iter().take_while(|r| r.wavelength_nm == wavelength).count();
         let (group, rest) = rays.split_at(count);
         let indices = Indices::new(system, wavelength);
         let program = (!options.force_scalar && group.len() > 1)

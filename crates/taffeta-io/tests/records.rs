@@ -9,8 +9,8 @@
 mod common;
 
 use taffeta_core::aperture::ApertureShape;
-use taffeta_io::model::{FormatFieldType, FieldType, SurfaceType};
-use taffeta_io::{zmx, WarningKind};
+use taffeta_io::model::{FieldType, FormatFieldType, SurfaceType};
+use taffeta_io::{WarningKind, zmx};
 
 #[test]
 fn a_legacy_wavl_column_is_a_list_of_wavelengths() {
@@ -126,11 +126,26 @@ SURF 4
     assert_eq!(
         shapes,
         [
-            ApertureShape::Rectangular { half_width_mm: 4.0, half_height_mm: 2.0 },
-            ApertureShape::Elliptical { semi_axis_x_mm: 3.0, semi_axis_y_mm: 1.5 },
-            ApertureShape::Annular { inner_radius_mm: 2.0, outer_radius_mm: 8.0 },
-            ApertureShape::Elliptical { semi_axis_x_mm: 3.0, semi_axis_y_mm: 1.5 },
-            ApertureShape::Rectangular { half_width_mm: 4.0, half_height_mm: 2.0 },
+            ApertureShape::Rectangular {
+                half_width_mm: 4.0,
+                half_height_mm: 2.0
+            },
+            ApertureShape::Elliptical {
+                semi_axis_x_mm: 3.0,
+                semi_axis_y_mm: 1.5
+            },
+            ApertureShape::Annular {
+                inner_radius_mm: 2.0,
+                outer_radius_mm: 8.0
+            },
+            ApertureShape::Elliptical {
+                semi_axis_x_mm: 3.0,
+                semi_axis_y_mm: 1.5
+            },
+            ApertureShape::Rectangular {
+                half_width_mm: 4.0,
+                half_height_mm: 2.0
+            },
         ]
     );
     // OBSC and ELOB block inside the shape; the others pass inside it.
@@ -247,12 +262,18 @@ fn a_field_column_writes_the_mnemonic_its_type_needs() {
     let heights = zmx::write(&system);
     assert!(heights.contains("XFLD 1\n"), "{heights}");
     assert!(heights.contains("YFLD 2\n"), "{heights}");
-    system.field_type = Some(FormatFieldType { kind: FieldType::ObjectHeight, arguments: Vec::new() });
+    system.field_type = Some(FormatFieldType {
+        kind: FieldType::ObjectHeight,
+        arguments: Vec::new(),
+    });
     let heights = zmx::write(&system);
     // FTYP 1 is the object-height code, so the columns stay Fld.
     assert!(heights.contains("FTYP 1\n"), "{heights}");
     assert!(heights.contains("XFLD 1\n"), "{heights}");
-    system.field_type = Some(FormatFieldType { kind: FieldType::Angle, arguments: Vec::new() });
+    system.field_type = Some(FormatFieldType {
+        kind: FieldType::Angle,
+        arguments: Vec::new(),
+    });
     let angles = zmx::write(&system);
     assert!(angles.contains("XFLN 1\n"), "{angles}");
     assert_eq!(zmx::read(&angles).expect("reads").fields, system.fields);

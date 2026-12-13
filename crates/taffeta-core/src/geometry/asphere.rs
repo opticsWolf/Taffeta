@@ -55,13 +55,14 @@ impl Asphere {
     ///
     /// # Errors
     /// [`Error::InvalidSurface`] if an input is non-finite.
-    pub fn from_curvature(
-        curvature: f64,
-        conic_constant: f64,
-        even_coefficients: Vec<f64>,
-    ) -> Result<Self> {
+    pub fn from_curvature(curvature: f64, conic_constant: f64, even_coefficients: Vec<f64>) -> Result<Self> {
         validate(curvature, conic_constant, &even_coefficients, &[])?;
-        Ok(Self { curvature, conic_constant, even_coefficients, odd_coefficients: Vec::new() })
+        Ok(Self {
+            curvature,
+            conic_constant,
+            even_coefficients,
+            odd_coefficients: Vec::new(),
+        })
     }
 
     /// Even asphere from a radius of curvature in mm
@@ -70,11 +71,7 @@ impl Asphere {
     /// # Errors
     /// [`Error::InvalidSurface`] if the radius is zero or an input is
     /// non-finite.
-    pub fn from_radius(
-        radius_mm: f64,
-        conic_constant: f64,
-        even_coefficients: Vec<f64>,
-    ) -> Result<Self> {
+    pub fn from_radius(radius_mm: f64, conic_constant: f64, even_coefficients: Vec<f64>) -> Result<Self> {
         let base = super::Conic::from_radius(radius_mm, conic_constant)?;
         Self::from_curvature(base.curvature, conic_constant, even_coefficients)
     }
@@ -84,7 +81,12 @@ impl Asphere {
     /// # Errors
     /// [`Error::InvalidSurface`] if a coefficient is non-finite.
     pub fn with_odd_terms(mut self, odd_coefficients: Vec<f64>) -> Result<Self> {
-        validate(self.curvature, self.conic_constant, &self.even_coefficients, &odd_coefficients)?;
+        validate(
+            self.curvature,
+            self.conic_constant,
+            &self.even_coefficients,
+            &odd_coefficients,
+        )?;
         self.odd_coefficients = odd_coefficients;
         Ok(self)
     }
@@ -92,7 +94,11 @@ impl Asphere {
     /// Radius of the base in mm (infinite for a flat base).
     #[must_use]
     pub fn radius(&self) -> f64 {
-        if self.curvature == 0.0 { f64::INFINITY } else { 1.0 / self.curvature }
+        if self.curvature == 0.0 {
+            f64::INFINITY
+        } else {
+            1.0 / self.curvature
+        }
     }
 
     /// Whether the built-in asphere solver would try its Newton iteration.
@@ -116,8 +122,7 @@ impl Asphere {
     /// `None` when the base sheet is unbounded and a term is non-zero.
     fn domain_slab(&self) -> Option<bounds::SagSlab> {
         let (low, high, radius) = bounds::conic_sheet_slab(self.curvature, self.conic_constant)?;
-        let spare =
-            self.even_coefficients.iter().all(|&a| a == 0.0) && self.odd_coefficients.is_empty();
+        let spare = self.even_coefficients.iter().all(|&a| a == 0.0) && self.odd_coefficients.is_empty();
         if !radius.is_finite() {
             // The whole plane: the base is flat and only departure-free is
             // bounded.
@@ -267,10 +272,8 @@ mod tests {
     /// Central difference of the sag, in mm per mm.
     fn finite_difference(g: &Asphere, x: f64, y: f64) -> (f64, f64) {
         let h = 1e-4;
-        let dx = (g.sag(x + h, y).unwrap_or(f64::NAN) - g.sag(x - h, y).unwrap_or(f64::NAN))
-            / (2.0 * h);
-        let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN))
-            / (2.0 * h);
+        let dx = (g.sag(x + h, y).unwrap_or(f64::NAN) - g.sag(x - h, y).unwrap_or(f64::NAN)) / (2.0 * h);
+        let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN)) / (2.0 * h);
         (dx, dy)
     }
 
@@ -339,9 +342,12 @@ mod tests {
         for _ in 0..200 {
             let radius = rng.range(20.0, 500.0) * if rng.signed() < 0.0 { -1.0 } else { 1.0 };
             let conic = rng.range(-3.0, 1.0);
-            let even: Vec<f64> = (0..(rng.unit() * 5.0) as usize).map(|i| rng.coefficient(-(4 + 2 * i as i32))).collect();
-            let odd: Vec<f64> =
-                (0..(rng.unit() * 4.0) as usize).map(|i| rng.coefficient(-(5 + 2 * i as i32))).collect();
+            let even: Vec<f64> = (0..(rng.unit() * 5.0) as usize)
+                .map(|i| rng.coefficient(-(4 + 2 * i as i32)))
+                .collect();
+            let odd: Vec<f64> = (0..(rng.unit() * 4.0) as usize)
+                .map(|i| rng.coefficient(-(5 + 2 * i as i32)))
+                .collect();
             let g = Asphere::from_radius(radius, conic, even)?.with_odd_terms(odd)?;
             for _ in 0..20 {
                 // Inside the base conic's sheet, and off the cone point.
@@ -351,16 +357,17 @@ mod tests {
                     continue;
                 };
                 assert!(sag.record(new, old) <= 1e-12, "sag at ({x}, {y}): {new} vs {old}");
-                let (Some((nx, ny)), Some((ox, oy))) =
-                    (g.sag_gradient(x, y), term_by_term_gradient(&g, x, y))
-                else {
+                let (Some((nx, ny)), Some((ox, oy))) = (g.sag_gradient(x, y), term_by_term_gradient(&g, x, y)) else {
                     continue;
                 };
                 assert!(gradient.record(nx, ox) <= 1e-12, "dz/dx at ({x}, {y}): {nx} vs {ox}");
                 assert!(gradient.record(ny, oy) <= 1e-12, "dz/dy at ({x}, {y}): {ny} vs {oy}");
             }
         }
-        assert!(sag.compared > 1_000 && gradient.compared > 1_000, "{sag:?} {gradient:?}");
+        assert!(
+            sag.compared > 1_000 && gradient.compared > 1_000,
+            "{sag:?} {gradient:?}"
+        );
         println!("asphere horner: {sag:?}, gradient {gradient:?}");
         Ok(())
     }
@@ -447,8 +454,7 @@ mod tests {
 
     #[test]
     fn odd_asphere_sag_and_normal() -> TestResult {
-        let g = Asphere::from_curvature(0.02, 0.0, vec![0.0, 1e-6])?
-            .with_odd_terms(vec![1e-5])?;
+        let g = Asphere::from_curvature(0.02, 0.0, vec![0.0, 1e-6])?.with_odd_terms(vec![1e-5])?;
         assert!(g.sag(5.0, 0.0).ok_or("sag")? > 0.0);
         let (gx, gy) = g.sag_gradient(3.0, 4.0).ok_or("gradient")?;
         assert!(gx.is_finite() && gy.is_finite());
@@ -500,7 +506,11 @@ mod tests {
             let r = ray(o, d)?;
             let expected = conic.intersect(&r, 1e-9, None).ok_or("no conic hit")?;
             let h = hit(&g, &r)?;
-            assert!((h.point - expected.point).norm() < 1e-10, "δ = {}", (h.point - expected.point).norm());
+            assert!(
+                (h.point - expected.point).norm() < 1e-10,
+                "δ = {}",
+                (h.point - expected.point).norm()
+            );
             assert!((h.t - expected.t).abs() < 1e-10);
         }
         Ok(())
@@ -514,14 +524,21 @@ mod tests {
         assert!(g.is_rotationally_symmetric());
         assert!(Asphere::from_radius(0.0, 0.0, vec![]).is_err());
         assert!(Asphere::from_curvature(0.0, 0.0, vec![f64::NAN]).is_err());
-        assert!(Asphere::from_curvature(0.0, 0.0, vec![])?.with_odd_terms(vec![f64::INFINITY]).is_err());
+        assert!(
+            Asphere::from_curvature(0.0, 0.0, vec![])?
+                .with_odd_terms(vec![f64::INFINITY])
+                .is_err()
+        );
         Ok(())
     }
 
     #[test]
     fn missing_ray_and_backward_fallback() -> TestResult {
         let g = Asphere::from_radius(10.0, 0.0, vec![])?;
-        assert!(g.intersect(&ray([0.0, 400.0, -5.0], [0.0, 0.0, 1.0])?, 1e-9, None).is_none());
+        assert!(
+            g.intersect(&ray([0.0, 400.0, -5.0], [0.0, 0.0, 1.0])?, 1e-9, None)
+                .is_none()
+        );
         // A ray heading away from the surface still finds the virtual vertex
         // root, as the trait's fallback promises.
         let back = g.intersect(&ray([0.0, 0.0, -10.0], [0.0, 0.0, -1.0])?, 1e-9, None);

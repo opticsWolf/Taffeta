@@ -45,7 +45,9 @@ impl Conic {
     /// or the conic constant is infinite.
     pub fn from_radius(radius_mm: f64, conic_constant: f64) -> Result<Self> {
         if radius_mm.is_nan() || radius_mm.abs() < 1e-15 {
-            return Err(Error::InvalidSurface(format!("radius must be non-zero, got {radius_mm}")));
+            return Err(Error::InvalidSurface(format!(
+                "radius must be non-zero, got {radius_mm}"
+            )));
         }
         let c = if radius_mm.is_infinite() { 0.0 } else { 1.0 / radius_mm };
         Self::from_curvature(c, conic_constant)
@@ -59,7 +61,10 @@ impl Conic {
         if !curvature.is_finite() || !conic_constant.is_finite() {
             return Err(Error::InvalidSurface("conic parameters must be finite".into()));
         }
-        Ok(Self { curvature, conic_constant })
+        Ok(Self {
+            curvature,
+            conic_constant,
+        })
     }
 
     /// Sphere of the given radius in mm.
@@ -73,13 +78,20 @@ impl Conic {
     /// The plane z = 0.
     #[must_use]
     pub const fn plane() -> Self {
-        Self { curvature: 0.0, conic_constant: 0.0 }
+        Self {
+            curvature: 0.0,
+            conic_constant: 0.0,
+        }
     }
 
     /// Radius of curvature in mm (infinite for a plane).
     #[must_use]
     pub fn radius(&self) -> f64 {
-        if self.curvature.abs() < FLAT { f64::INFINITY } else { 1.0 / self.curvature }
+        if self.curvature.abs() < FLAT {
+            f64::INFINITY
+        } else {
+            1.0 / self.curvature
+        }
     }
 
     fn is_flat(&self) -> bool {
@@ -402,7 +414,10 @@ mod tests {
     #[test]
     fn missing_ray() -> TestResult {
         let g = Conic::sphere(10.0)?;
-        assert!(g.intersect(&ray([0.0, 30.0, -5.0], [0.0, 0.0, 1.0])?, 1e-9, None).is_none());
+        assert!(
+            g.intersect(&ray([0.0, 30.0, -5.0], [0.0, 0.0, 1.0])?, 1e-9, None)
+                .is_none()
+        );
         Ok(())
     }
 }

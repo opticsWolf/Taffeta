@@ -45,7 +45,10 @@ pub fn catalogue() -> MaterialLibrary {
 
 /// The real index of a catalogue material at a wavelength in nm.
 pub fn index_of(catalogue: &MaterialLibrary, name: &str, wavelength_nm: f64) -> f64 {
-    catalogue.get(name).map(|m: Arc<dyn Material>| m.n(wavelength_nm)).unwrap_or(f64::NAN)
+    catalogue
+        .get(name)
+        .map(|m: Arc<dyn Material>| m.n(wavelength_nm))
+        .unwrap_or(f64::NAN)
 }
 
 /// The helium d line, 587.5618 nm: the reference wavelength of both published

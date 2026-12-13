@@ -75,7 +75,12 @@ fn a_singlet_hits_its_focal_length() {
         let system = singlet.build(&catalogue).expect("the singlet builds");
         // The engine's paraxial trace, not the builder's own solve.
         let measured = efl(&system, lines::D);
-        assert_relative(measured, focal_length_mm, 1e-9, &format!("f {focal_length_mm} X {bending}"));
+        assert_relative(
+            measured,
+            focal_length_mm,
+            1e-9,
+            &format!("f {focal_length_mm} X {bending}"),
+        );
         assert_relative(measured, focal_length_mm, 1e-6, "the required 1e-6");
         // The back focal distance the builder reports is the one the engine
         // measures, so the image plane it appends is the focus.
@@ -105,14 +110,23 @@ fn the_bending_chooses_the_shape() {
     };
     // X = 1 is plano-convex with a flat back, X = −1 with a flat front.
     let plano_back = design(1.0);
-    assert!(plano_back.back_radius_mm.is_infinite(), "{:?}", plano_back.back_radius_mm);
+    assert!(
+        plano_back.back_radius_mm.is_infinite(),
+        "{:?}",
+        plano_back.back_radius_mm
+    );
     assert!(plano_back.front_radius_mm.is_finite());
     let plano_front = design(-1.0);
     assert!(plano_front.front_radius_mm.is_infinite());
     assert!(plano_front.back_radius_mm.is_finite());
     // X = 0 is equiconvex: equal radii, opposite signs.
     let equiconvex = design(0.0);
-    assert_relative(equiconvex.front_radius_mm, -equiconvex.back_radius_mm, 1e-12, "equiconvex");
+    assert_relative(
+        equiconvex.front_radius_mm,
+        -equiconvex.back_radius_mm,
+        1e-12,
+        "equiconvex",
+    );
     // Plano-convex with the curve first is the shape a plano-convex lens is
     // normally drawn with: a shorter radius than the equiconvex one.
     assert!(plano_back.front_radius_mm > 0.0 && plano_back.front_radius_mm < equiconvex.front_radius_mm);
@@ -135,9 +149,7 @@ fn an_impossible_singlet_is_refused() {
         other => panic!("expected an unknown glass, got {other:?}"),
     }
     // A thickness that is not a thickness.
-    let no_thickness = SingletSpec::new(100.0, "N-BK7")
-        .expect("a spec")
-        .thickness_mm(0.0);
+    let no_thickness = SingletSpec::new(100.0, "N-BK7").expect("a spec").thickness_mm(0.0);
     assert!(Singlet::design(&no_thickness, &catalogue).is_err());
 }
 
@@ -189,9 +201,7 @@ fn the_achromat_is_achromatic() {
     )
     .expect("the achromat solves");
     let achromat_system = achromat.build(&catalogue).expect("the achromat builds");
-    let shift_fc = |system: &SequentialSystem| {
-        (efl(system, lines::F) - efl(system, lines::C)).abs()
-    };
+    let shift_fc = |system: &SequentialSystem| (efl(system, lines::F) - efl(system, lines::C)).abs();
 
     // The same power in the crown alone, plano-convex like the doublet's crown.
     let singlet = Singlet::design(
@@ -219,7 +229,10 @@ fn the_achromat_is_achromatic() {
         "the cemented pair leaves a secondary spectrum of about a sixteenth of the singlet's: \
          {achromat_shift} against {singlet_shift} mm"
     );
-    assert!(achromat_shift > 0.0, "a real pair is achromatic to the second order only");
+    assert!(
+        achromat_shift > 0.0,
+        "a real pair is achromatic to the second order only"
+    );
 }
 
 #[test]
@@ -238,11 +251,7 @@ fn the_fold_mirror_turns_the_axis_by_its_angle() {
         let mut catalogue = MaterialLibrary::new();
         catalogue.insert(Arc::new(Constant::real("air", 1.0)));
         let system = SystemBuilder::new()
-            .row(
-                fold_mirror(fold_deg, Some(8.0))
-                    .expect("a fold mirror")
-                    .thickness(20.0),
-            )
+            .row(fold_mirror(fold_deg, Some(8.0)).expect("a fold mirror").thickness(20.0))
             .row(taffeta_seq::builder::Row::new(0.0, 0.0).semi_diameter(20.0))
             .build(&catalogue)
             .expect("the folded system builds")
@@ -263,8 +272,18 @@ fn the_fold_mirror_turns_the_axis_by_its_angle() {
     );
     // A normal-incidence mirror sends the axis straight back, which is a 180°
     // turn; a grazing one leaves it alone, which is 0°.
-    assert_close(folded(180.0), taffeta_core::Vec3::new(0.0, 0.0, -20.0), 1e-12, "a retroreflection");
-    assert_close(folded(0.0), taffeta_core::Vec3::new(0.0, 0.0, 20.0), 1e-12, "a grazing mirror");
+    assert_close(
+        folded(180.0),
+        taffeta_core::Vec3::new(0.0, 0.0, -20.0),
+        1e-12,
+        "a retroreflection",
+    );
+    assert_close(
+        folded(0.0),
+        taffeta_core::Vec3::new(0.0, 0.0, 20.0),
+        1e-12,
+        "a grazing mirror",
+    );
     // A turn outside [−180, 180] has no mirror orientation.
     assert!(fold_mirror(180.5, None).is_err());
     assert!(fold_mirror(90.0, Some(0.0)).is_err());
@@ -295,7 +314,11 @@ fn a_folded_system_still_focuses() {
     .expect("the singlet solves");
     let system = SystemBuilder::new()
         .with_conjugate(Conjugate::Infinite)
-        .row(Row::new(singlet.front_radius_mm, 4.0).glass("N-BK7").semi_diameter(12.0))
+        .row(
+            Row::new(singlet.front_radius_mm, 4.0)
+                .glass("N-BK7")
+                .semi_diameter(12.0),
+        )
         .row(Row::new(singlet.back_radius_mm, 20.0).semi_diameter(12.0))
         .row(fold_mirror(90.0, Some(12.0)).expect("a fold mirror"))
         .build(&catalogue)

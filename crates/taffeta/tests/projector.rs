@@ -90,9 +90,7 @@ fn a_projector_without_a_stop_is_refused() {
     let catalogue = presets();
     // No surface carries an aperture, so nothing defines a pupil at all.
     let singlet = Singlet::design(
-        &SingletSpec::new(60.0, "N-BK7")
-            .expect("a spec")
-            .without_image_plane(),
+        &SingletSpec::new(60.0, "N-BK7").expect("a spec").without_image_plane(),
         &catalogue,
     )
     .expect("the singlet solves");
@@ -145,11 +143,7 @@ fn the_projector_drives_the_slab_end_to_end() -> Result<(), Box<dyn std::error::
     let detector = plate.scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
-                .with_frame(Frame::translation(Vec3::new(
-                    0.0,
-                    0.0,
-                    THICKNESS_MM + 5.0,
-                ))?)
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, THICKNESS_MM + 5.0))?)
                 .with_aperture(Aperture::rectangular(20.0, 8.0)),
             media.ambient.clone(),
             media.ambient.clone(),
@@ -176,18 +170,11 @@ fn the_projector_drives_the_slab_end_to_end() -> Result<(), Box<dyn std::error::
     // Every ray's energy is accounted for, and the eyebox bins agree with what
     // the traces delivered.
     for result in &results {
-        assert!(
-            result.closes(1e-12),
-            "one ray's ledger: {:?}",
-            result.imbalance()
-        );
+        assert!(result.closes(1e-12), "one ray's ledger: {:?}", result.imbalance());
     }
     let reported: f64 = results.iter().map(|result| result.delivered).sum();
     assert_eq!(eyebox.outside(), 0.0, "the window covers the eye's aperture");
-    assert!(
-        eyebox.closes(1e-12, reported),
-        "the eyebox books {reported} delivered"
-    );
+    assert!(eyebox.closes(1e-12, reported), "the eyebox books {reported} delivered");
 
     // Light arrives at the eye. This fixture's eye plane spans the whole plate,
     // so the delivered flux is the out-coupled beams plus the light that crossed
@@ -199,10 +186,7 @@ fn the_projector_drives_the_slab_end_to_end() -> Result<(), Box<dyn std::error::
         "the projector reaches the eye: efficiency {efficiency}"
     );
     assert!(efficiency <= 1.0, "no gain: {efficiency}");
-    assert!(
-        eyebox.delivered(1, 0)? > 0.0,
-        "the off-axis field reaches the eye too"
-    );
+    assert!(eyebox.delivered(1, 0)? > 0.0, "the off-axis field reaches the eye too");
     // Some light is guided past the out-coupler and leaves through the rim.
     assert!(eyebox.efficiency(0, 0)? > 0.0);
     Ok(())

@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use taffeta_core::material::{Constant, Vacuum};
 use taffeta_core::types::{Ray, Vec3};
-use taffeta_core::{Aperture, Conic, InteractionKind, interaction, Surface};
+use taffeta_core::{Aperture, Conic, InteractionKind, Surface, interaction};
 use taffeta_seq::builder::{MediumSpec, Row, SystemBuilder};
-use taffeta_seq::system::{Conjugate, SeqSurface, SequentialSystem, SurfaceRole};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::presets;
-use taffeta_seq::{BlockReason, SeqError};
+use taffeta_seq::system::{Conjugate, SeqSurface, SequentialSystem, SurfaceRole};
 use taffeta_seq::trace;
+use taffeta_seq::{BlockReason, SeqError};
 
 #[test]
 fn a_row_builder_places_surfaces_and_resolves_glasses() {
@@ -36,14 +36,24 @@ fn a_row_builder_places_surfaces_and_resolves_glasses() {
     common::assert_close(z[2], 99.0, 1e-12, "vertex 2");
     // The glass is the catalogue's, not a name.
     let n = system.surfaces[0].medium_after.n(common::D_LINE);
-    common::assert_close(n, common::index_of(&catalogue, "N-BK7", common::D_LINE), 0.0, "the glass");
+    common::assert_close(
+        n,
+        common::index_of(&catalogue, "N-BK7", common::D_LINE),
+        0.0,
+        "the glass",
+    );
 }
 
 #[test]
 fn a_mirror_row_folds_and_is_reflective() {
     let catalogue = common::dispersive_catalogue();
     let system = SystemBuilder::new()
-        .row(Row::new(-100.0, 50.0).mirror().semi_diameter(10.0).tilt_deg(Vec3::zeros()))
+        .row(
+            Row::new(-100.0, 50.0)
+                .mirror()
+                .semi_diameter(10.0)
+                .tilt_deg(Vec3::zeros()),
+        )
         .row(Row::new(0.0, 0.0).semi_diameter(10.0))
         .build(&catalogue)
         .expect("the mirror builds");
@@ -53,7 +63,12 @@ fn a_mirror_row_folds_and_is_reflective() {
     // A normal-incidence mirror folds the axis, so the image plane is in front.
     common::assert_close(resolved.surfaces()[1].frame().origin().z, -50.0, 1e-12, "the fold");
     // The mirror kept the object medium (vacuum) after it.
-    common::assert_close(system.surfaces[0].medium_after.n(common::D_LINE), 1.0, 0.0, "air after a mirror");
+    common::assert_close(
+        system.surfaces[0].medium_after.n(common::D_LINE),
+        1.0,
+        0.0,
+        "air after a mirror",
+    );
 }
 
 #[test]
@@ -83,7 +98,10 @@ fn a_constant_index_row_needs_no_catalogue() {
     common::assert_close(n, 1.6, 0.0, "the constant index");
     // The row spec keeps what was asked for, so a prescription round-trips.
     assert_eq!(Row::new(50.0, 5.0).index(1.6).medium, MediumSpec::Index(1.6));
-    assert_eq!(Row::new(50.0, 5.0).glass("N-BK7").medium, MediumSpec::Glass("N-BK7".into()));
+    assert_eq!(
+        Row::new(50.0, 5.0).glass("N-BK7").medium,
+        MediumSpec::Glass("N-BK7".into())
+    );
 }
 
 #[test]
@@ -94,7 +112,10 @@ fn validation_rejects_a_malformed_prescription() {
         .row(Row::new(50.0, 4.0).semi_diameter(-1.0))
         .build(&catalogue)
         .err();
-    assert!(matches!(error, Some(SeqError::InvalidSurface { index: 0, .. })), "{error:?}");
+    assert!(
+        matches!(error, Some(SeqError::InvalidSurface { index: 0, .. })),
+        "{error:?}"
+    );
 
     // A stop index outside the stack.
     let error = SystemBuilder::new()
@@ -120,7 +141,10 @@ fn validation_rejects_a_malformed_prescription() {
         0.0,
     ));
     let error = system.validate().err();
-    assert!(matches!(error, Some(SeqError::InvalidSurface { index: 0, .. })), "{error:?}");
+    assert!(
+        matches!(error, Some(SeqError::InvalidSurface { index: 0, .. })),
+        "{error:?}"
+    );
 
     // Two stops: a role is a single position in the stack.
     let mut system = SequentialSystem::vacuum();
@@ -135,7 +159,10 @@ fn validation_rejects_a_malformed_prescription() {
         );
     }
     let error = system.validate().err();
-    assert!(matches!(error, Some(SeqError::InvalidSurface { index: 1, .. })), "{error:?}");
+    assert!(
+        matches!(error, Some(SeqError::InvalidSurface { index: 1, .. })),
+        "{error:?}"
+    );
 
     // An empty stack.
     assert_eq!(SequentialSystem::vacuum().validate().err(), Some(SeqError::NoSurfaces));
@@ -145,8 +172,7 @@ fn validation_rejects_a_malformed_prescription() {
 fn an_absorbing_surface_blocks_the_ray_with_a_reason() {
     let mut system = SequentialSystem::vacuum();
     system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::plane()), Arc::new(interaction::Absorbing))
-            .with_aperture(Aperture::circular(5.0)),
+        Surface::new(Arc::new(Conic::plane()), Arc::new(interaction::Absorbing)).with_aperture(Aperture::circular(5.0)),
         Arc::new(Vacuum),
         10.0,
     ));
@@ -169,7 +195,10 @@ fn a_ray_that_misses_is_reported_as_a_miss() {
     // A strong sphere: a ray far off the axis never meets it.
     let mut system = SequentialSystem::vacuum();
     system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::sphere(5.0).expect("a small sphere")), Arc::new(interaction::Refractive::default())),
+        Surface::new(
+            Arc::new(Conic::sphere(5.0).expect("a small sphere")),
+            Arc::new(interaction::Refractive::default()),
+        ),
         Arc::new(Constant::real("glass", 1.5)),
         10.0,
     ));
@@ -193,8 +222,13 @@ fn a_finite_conjugate_needs_an_object_height() {
     let resolved = system.resolve().expect("resolves");
     let launcher = taffeta_seq::aiming::Launcher::new(&resolved, common::D_LINE).expect("launcher");
     // An angle field with a finite object is refused, not silently reinterpreted.
-    let error = launcher.launch(taffeta_seq::Field::angle_y(2.0), taffeta_seq::Pupil::on_axis()).err();
-    assert!(matches!(error, Some(SeqError::FieldConjugateMismatch { .. })), "{error:?}");
+    let error = launcher
+        .launch(taffeta_seq::Field::angle_y(2.0), taffeta_seq::Pupil::on_axis())
+        .err();
+    assert!(
+        matches!(error, Some(SeqError::FieldConjugateMismatch { .. })),
+        "{error:?}"
+    );
     // A height field launches from the object plane.
     let ray = launcher
         .launch(taffeta_seq::Field::height(1.0, -2.0), taffeta_seq::Pupil::on_axis())

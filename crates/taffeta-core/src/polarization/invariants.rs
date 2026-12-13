@@ -179,7 +179,11 @@ pub fn s0_residual(s0: f64, energy: f64) -> f64 {
         return 0.0;
     }
     let reference = s0.abs().max(energy.abs());
-    if reference <= f64::MIN_POSITIVE { f64::INFINITY } else { difference / reference }
+    if reference <= f64::MIN_POSITIVE {
+        f64::INFINITY
+    } else {
+        difference / reference
+    }
 }
 
 /// The relative residual of (c): `|state − scalar| / max(|scalar|, |scale|)`.
@@ -198,7 +202,11 @@ pub fn ledger_residual(state: f64, scalar: f64, scale: f64) -> f64 {
         return 0.0;
     }
     let reference = scalar.abs().max(scale.abs());
-    if reference <= f64::MIN_POSITIVE { f64::INFINITY } else { difference / reference }
+    if reference <= f64::MIN_POSITIVE {
+        f64::INFINITY
+    } else {
+        difference / reference
+    }
 }
 
 /// One named bucket of a ledger, the form (c) compares bucket by bucket.
@@ -220,7 +228,11 @@ impl Checker {
     /// A checker for one fixture.
     #[must_use]
     pub fn new(fixture: impl Into<String>) -> Self {
-        Self { fixture: fixture.into(), checks: 0, violations: Vec::new() }
+        Self {
+            fixture: fixture.into(),
+            checks: 0,
+            violations: Vec::new(),
+        }
     }
 
     /// The fixture this checker names in its failures.
@@ -349,7 +361,8 @@ mod tests {
 
     #[test]
     fn a_longitudinal_component_is_its_relative_size() {
-        let e: ComplexField = field(Vec3::new(1.0, 0.0, 0.0)) + field(Vec3::z()) * crate::fresnel::Index::new(1e-3, 0.0);
+        let e: ComplexField =
+            field(Vec3::new(1.0, 0.0, 0.0)) + field(Vec3::z()) * crate::fresnel::Index::new(1e-3, 0.0);
         let residual = transverse_residual(&e, &Vec3::z());
         // |E| = √(1 + 1e-6), so the residual is 1e-3/√(1 + 1e-6) to round-off.
         assert!((residual - 1e-3).abs() < 1e-9, "{residual}");

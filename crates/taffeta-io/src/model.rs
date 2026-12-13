@@ -229,7 +229,10 @@ impl FormatGlass {
     /// A glass with the given name and no hint arguments.
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), arguments: Vec::new() }
+        Self {
+            name: name.into(),
+            arguments: Vec::new(),
+        }
     }
 
     /// Whether the surface is a mirror (`GLAS MIRROR`).
@@ -429,7 +432,10 @@ impl FormatSurface {
     /// A standard surface with the given `SURF` index and default data.
     #[must_use]
     pub fn new(index: usize) -> Self {
-        Self { index: Some(index), ..Self::default() }
+        Self {
+            index: Some(index),
+            ..Self::default()
+        }
     }
 
     /// Radius of curvature in mm, infinite for a plane.
@@ -582,7 +588,11 @@ impl Warning {
     /// A warning about `line` with the given kind and detail.
     #[must_use]
     pub fn new(line: usize, kind: WarningKind, detail: impl Into<String>) -> Self {
-        Self { line, kind, detail: detail.into() }
+        Self {
+            line,
+            kind,
+            detail: detail.into(),
+        }
     }
 }
 

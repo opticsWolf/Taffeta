@@ -17,7 +17,7 @@ mod support;
 use std::sync::Arc;
 use std::time::Instant;
 
-use support::{air, n_glass, table, LAMBDA_NM, N_PLATE, THICKNESS};
+use support::{LAMBDA_NM, N_PLATE, THICKNESS, air, n_glass, table};
 
 use taffeta_core::geometry::{
     Asphere, Biconic, Conic, ForbesQbfs, ForbesQcon, Toroidal, XyPolynomial, XyTerm, Zernike,
@@ -25,8 +25,8 @@ use taffeta_core::geometry::{
 use taffeta_core::interaction::Absorbing;
 use taffeta_core::{Aperture, Coating, Frame, Geometry, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    Aabb, BoundKind, Bvh, CascadeBuilder, DEFAULT_MIN_SURFACES, EdgeWalls, Error, MirrorSpec, Plate, PupilGrid, Rng, Scene,
-    SceneSurface, SlabBuilder, SurfaceRole, TraceConfig, TraceResult, Tracer, surface_bounds,
+    Aabb, BoundKind, Bvh, CascadeBuilder, DEFAULT_MIN_SURFACES, EdgeWalls, Error, MirrorSpec, Plate, PupilGrid, Rng,
+    Scene, SceneSurface, SlabBuilder, SurfaceRole, TraceConfig, TraceResult, Tracer, surface_bounds,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -176,16 +176,22 @@ fn lens_scene() -> TestResult2<Scene> {
     let glass: Arc<dyn taffeta_core::Material> = Arc::new(taffeta_core::material::Constant::real("glass", 1.5));
     let mut scene = Scene::new();
     scene.push(SceneSurface::new(
-        Surface::new(Arc::new(Conic::sphere(30.0)?), Arc::new(taffeta_core::interaction::Refractive { branching: true }))
-            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 0.0))?)
-            .with_aperture(Aperture::circular(12.0)),
+        Surface::new(
+            Arc::new(Conic::sphere(30.0)?),
+            Arc::new(taffeta_core::interaction::Refractive { branching: true }),
+        )
+        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 0.0))?)
+        .with_aperture(Aperture::circular(12.0)),
         air(),
         glass.clone(),
     ));
     scene.push(SceneSurface::new(
-        Surface::new(Arc::new(Conic::sphere(-30.0)?), Arc::new(taffeta_core::interaction::Refractive { branching: true }))
-            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 3.0))?)
-            .with_aperture(Aperture::circular(12.0)),
+        Surface::new(
+            Arc::new(Conic::sphere(-30.0)?),
+            Arc::new(taffeta_core::interaction::Refractive { branching: true }),
+        )
+        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 3.0))?)
+        .with_aperture(Aperture::circular(12.0)),
         glass,
         air(),
     ));
@@ -275,7 +281,11 @@ fn fixtures() -> TestResult2<Vec<(&'static str, Scene, Vec<Ray>)>> {
 /// searches really are compared and not both left on the scan.
 fn force_bvh(scene: &mut Scene) {
     scene.set_broad_phase(Box::new(Bvh::with_min_surfaces(scene.surfaces(), 0)));
-    assert_eq!(scene.broad_phase().name(), "bvh", "the hierarchy has to be the search under test");
+    assert_eq!(
+        scene.broad_phase().name(),
+        "bvh",
+        "the hierarchy has to be the search under test"
+    );
 }
 
 #[test]
@@ -301,7 +311,10 @@ fn the_hierarchy_answers_exactly_what_the_linear_scan_answers() -> TestResult {
                 match (expected, &found) {
                     (None, None) => {}
                     (Some((want_id, want_hit)), Some((got_id, got_hit))) => {
-                        assert_eq!(*want_id, *got_id, "{label} at t_min {t_min}: ray {index} met a different surface");
+                        assert_eq!(
+                            *want_id, *got_id,
+                            "{label} at t_min {t_min}: ray {index} met a different surface"
+                        );
                         assert_eq!(
                             want_hit.global.t.to_bits(),
                             got_hit.global.t.to_bits(),
@@ -316,7 +329,11 @@ fn the_hierarchy_answers_exactly_what_the_linear_scan_answers() -> TestResult {
                 }
             }
             // The fixture must actually exercise the search, not just escape.
-            assert!(hits > rays.len() / 2, "{label} at t_min {t_min}: only {hits} of {} rays hit", rays.len());
+            assert!(
+                hits > rays.len() / 2,
+                "{label} at t_min {t_min}: only {hits} of {} rays hit",
+                rays.len()
+            );
         }
     }
     Ok(())
@@ -338,8 +355,14 @@ fn the_ledger_of_a_trace_is_bitwise_the_same_either_way() -> TestResult {
                 ledger(tree),
                 "{label}: ray {index} booked a different ledger\n{linear:?}\n{tree:?}"
             );
-            assert_eq!(linear.detector_hits, tree.detector_hits, "{label}: ray {index} detector hits");
-            assert_eq!(linear.interactions, tree.interactions, "{label}: ray {index} interactions");
+            assert_eq!(
+                linear.detector_hits, tree.detector_hits,
+                "{label}: ray {index} detector hits"
+            );
+            assert_eq!(
+                linear.interactions, tree.interactions,
+                "{label}: ray {index} interactions"
+            );
             assert_eq!(linear.tir_count, tree.tir_count, "{label}: ray {index} TIRs");
             assert_eq!(linear.max_depth, tree.max_depth, "{label}: ray {index} depth");
         }
@@ -373,16 +396,34 @@ struct Shape {
 /// Every geometry kind a Taffeta surface can be built from.
 fn shapes() -> TestResult2<Vec<Shape>> {
     Ok(vec![
-        Shape { name: "Conic::plane", geometry: Arc::new(Conic::plane()) },
-        Shape { name: "Conic::sphere(50)", geometry: Arc::new(Conic::sphere(50.0)?) },
-        Shape { name: "Conic::sphere(-80)", geometry: Arc::new(Conic::sphere(-80.0)?) },
-        Shape { name: "Conic::paraboloid", geometry: Arc::new(Conic::from_radius(90.0, -1.0)?) },
+        Shape {
+            name: "Conic::plane",
+            geometry: Arc::new(Conic::plane()),
+        },
+        Shape {
+            name: "Conic::sphere(50)",
+            geometry: Arc::new(Conic::sphere(50.0)?),
+        },
+        Shape {
+            name: "Conic::sphere(-80)",
+            geometry: Arc::new(Conic::sphere(-80.0)?),
+        },
+        Shape {
+            name: "Conic::paraboloid",
+            geometry: Arc::new(Conic::from_radius(90.0, -1.0)?),
+        },
         Shape {
             name: "Asphere",
             geometry: Arc::new(Asphere::from_radius(-120.0, 0.0, vec![2e-5, 1e-8])?.with_odd_terms(vec![1e-5])?),
         },
-        Shape { name: "Biconic", geometry: Arc::new(Biconic::from_radii(60.0, 0.0, 40.0, 0.0)?) },
-        Shape { name: "Toroidal", geometry: Arc::new(Toroidal::from_radii(30.0, 80.0, 0.0)?) },
+        Shape {
+            name: "Biconic",
+            geometry: Arc::new(Biconic::from_radii(60.0, 0.0, 40.0, 0.0)?),
+        },
+        Shape {
+            name: "Toroidal",
+            geometry: Arc::new(Toroidal::from_radii(30.0, 80.0, 0.0)?),
+        },
         Shape {
             name: "XyPolynomial",
             geometry: Arc::new(XyPolynomial::from_radius(80.0, 0.0, vec![XyTerm::new(1, 1, 1e-3)])?),
@@ -395,7 +436,10 @@ fn shapes() -> TestResult2<Vec<Shape>> {
             name: "ForbesQcon",
             geometry: Arc::new(ForbesQcon::from_radius(60.0, 0.0, FORBES_R_MAX, vec![1e-3])?),
         },
-        Shape { name: "ForbesQbfs", geometry: Arc::new(ForbesQbfs::from_radius(60.0, FORBES_R_MAX, vec![1e-3])?) },
+        Shape {
+            name: "ForbesQbfs",
+            geometry: Arc::new(ForbesQbfs::from_radius(60.0, FORBES_R_MAX, vec![1e-3])?),
+        },
     ])
 }
 
@@ -423,7 +467,9 @@ fn a_box_covers_the_sag_of_every_geometry_kind() -> TestResult {
                 .with_frame(frame)
                 .with_aperture(aperture.clone());
             let bound = surface_bounds(&SceneSurface::new(surface, air(), air()));
-            let Some(box_) = bound.aabb else { panic!("{} has no box", shape.name) };
+            let Some(box_) = bound.aabb else {
+                panic!("{} has no box", shape.name)
+            };
             assert_ne!(bound.kind, BoundKind::Unbounded, "{}", shape.name);
             if shape.name.starts_with("Conic::plane") {
                 assert_eq!(bound.kind, BoundKind::Flat, "a plane is a thin box");
@@ -460,7 +506,11 @@ fn a_box_covers_the_sag_of_every_geometry_kind() -> TestResult {
                     }
                     let Some(sag) = shape.geometry.sag(x, y) else { continue };
                     let point = frame.to_global_point(Vec3::new(x, y, sag));
-                    assert!(box_.contains(point), "{} rim at ({x:.4}, {y:.4}): {point:?} outside {box_:?}", shape.name);
+                    assert!(
+                        box_.contains(point),
+                        "{} rim at ({x:.4}, {y:.4}): {point:?} outside {box_:?}",
+                        shape.name
+                    );
                     checked += 1;
                 }
             }
@@ -474,7 +524,11 @@ fn a_box_covers_the_sag_of_every_geometry_kind() -> TestResult {
 #[test]
 fn a_surface_with_no_bound_goes_on_the_always_test_list() -> TestResult {
     // No aperture at all: nothing says where it ends.
-    let unbounded = SceneSurface::new(Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing)), air(), air());
+    let unbounded = SceneSurface::new(
+        Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing)),
+        air(),
+        air(),
+    );
     let bound = surface_bounds(&unbounded);
     assert_eq!(bound.kind, BoundKind::Unbounded);
     assert!(bound.aabb.is_none());
@@ -541,11 +595,19 @@ fn a_rim_that_spans_the_scene_is_tested_outside_the_tree() -> TestResult {
             "surface {wall} is a wall"
         );
     }
-    assert!(wide.len() < rimmed.len() / 2, "{} surfaces outside the tree", wide.len());
+    assert!(
+        wide.len() < rimmed.len() / 2,
+        "{} surfaces outside the tree",
+        wide.len()
+    );
     // The tree itself is the one the open cascade builds: the rim costs it no
     // node, which is what keeps the walls off the cost of a query.
     assert_eq!(spanned.node_count(), plain.node_count());
-    assert_eq!(plain.wide_tested(), [0, 1, 22], "the open cascade spans with its faces and eye");
+    assert_eq!(
+        plain.wide_tested(),
+        [0, 1, 22],
+        "the open cascade spans with its faces and eye"
+    );
 
     // A compact rim does not span its scene, so nothing leaves the tree: the
     // seven-surface plate keeps the hierarchy it was measured with.
@@ -568,7 +630,9 @@ fn a_rim_that_spans_the_scene_is_tested_outside_the_tree() -> TestResult {
     let thickness = 4.0 * 20.0 + 10.0;
     // The plate is 20 mm half-width, so its +x wall is at x = 20.
     let probe = Ray::new(Vec3::new(20.0 - 0.1, 0.0, thickness / 2.0), Vec3::x(), LAMBDA_NM, 1.0)?;
-    let found = scene.nearest(&probe, T_MIN, &mut scratch)?.map(|(id, hit)| (id, hit.global.t));
+    let found = scene
+        .nearest(&probe, T_MIN, &mut scratch)?
+        .map(|(id, hit)| (id, hit.global.t));
     let (id, t) = found.ok_or("the probe meets the wall")?;
     assert_eq!(id, wall);
     assert!((t - 0.1).abs() < 1e-9, "the wall is 0.1 mm away: t = {t}");
@@ -601,7 +665,9 @@ fn the_thin_box_of_a_plane_keeps_a_ray_running_along_it() -> TestResult {
     assert!(scene.nearest(&off, T_MIN, &mut scratch)?.is_none());
     // And one crossing the thin box is still found.
     let crossing = Ray::new(Vec3::new(0.0, 0.0, 0.0), Vec3::z(), LAMBDA_NM, 1.0)?;
-    let (id, hit) = scene.nearest(&crossing, T_MIN, &mut scratch)?.ok_or("the crossing ray missed")?;
+    let (id, hit) = scene
+        .nearest(&crossing, T_MIN, &mut scratch)?
+        .ok_or("the crossing ray missed")?;
     assert_eq!(id, 0);
     assert!((hit.global.t - 3.0).abs() < 1e-12);
     Ok(())
@@ -705,7 +771,11 @@ fn the_hierarchy_narrows_the_candidates_of_a_cascade() -> TestResult {
         scene.len(),
         rays.len()
     );
-    assert!(mean < 0.75 * scene.len() as f64, "mean {mean} of {} surfaces", scene.len());
+    assert!(
+        mean < 0.75 * scene.len() as f64,
+        "mean {mean} of {} surfaces",
+        scene.len()
+    );
     Ok(())
 }
 
@@ -719,7 +789,11 @@ fn the_hierarchy_is_the_default_above_the_threshold() -> TestResult {
     // The crossover is six surfaces: the three-surface fixtures keep the scan,
     // which is where they were measured, and a seven-surface one is indexed.
     let (plate, _) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
-    assert!(plate.scene.len() < DEFAULT_MIN_SURFACES, "{} surfaces", plate.scene.len());
+    assert!(
+        plate.scene.len() < DEFAULT_MIN_SURFACES,
+        "{} surfaces",
+        plate.scene.len()
+    );
     assert_eq!(plate.scene.broad_phase().name(), "linear scan");
     let (rimmed, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
     assert!(rimmed.scene.len() >= DEFAULT_MIN_SURFACES);
@@ -779,8 +853,8 @@ fn a_surface_pushed_after_the_build_is_indexed_by_a_rebuilt_tree() -> TestResult
 
 #[test]
 fn a_box_test_is_exact_at_its_own_faces() -> TestResult {
-    let box_ = Aabb::from_points([Vec3::new(-1.0, -2.0, -3.0), Vec3::new(1.0, 2.0, 3.0)])
-        .ok_or("a box needs points")?;
+    let box_ =
+        Aabb::from_points([Vec3::new(-1.0, -2.0, -3.0), Vec3::new(1.0, 2.0, 3.0)]).ok_or("a box needs points")?;
     assert!(box_.contains(Vec3::new(1.0, 2.0, 3.0)));
     assert!(!box_.contains(Vec3::new(1.0, 2.0, 3.001)));
     assert_eq!(box_.center(), Vec3::zeros());
@@ -800,7 +874,9 @@ fn a_box_test_is_exact_at_its_own_faces() -> TestResult {
     // A ray running along the top face is inside the box, not outside it: a
     // zero direction component constrains nothing when the origin is in the
     // slab. The box is entered before `t_min`, so the entry reports `t_min`.
-    let entry = box_.ray_entry(&along, 0.0).ok_or("a ray along a face is still in the box")?;
+    let entry = box_
+        .ray_entry(&along, 0.0)
+        .ok_or("a ray along a face is still in the box")?;
     assert!((entry - 0.0).abs() < 1e-12, "entry {entry}");
     // The same ray one millimetre up misses.
     let above = Ray::new(Vec3::new(0.0, 0.0, 4.0), Vec3::x(), LAMBDA_NM, 1.0)?;

@@ -22,7 +22,7 @@ use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
 use taffeta_core::phase::LinearGrating;
 use taffeta_core::snell::Side;
 use taffeta_core::types::Vec3;
-use taffeta_core::{Aperture, Conic, CoordinateBreak, interaction, Surface};
+use taffeta_core::{Aperture, Conic, CoordinateBreak, Surface, interaction};
 
 use crate::error::{Result, SeqError};
 use crate::system::{Conjugate, SeqSurface, SequentialSystem, SurfaceRole};
@@ -86,7 +86,11 @@ impl Grating {
     /// local `+y`.
     #[must_use]
     pub fn new(period_mm: f64, order: i32) -> Self {
-        Self { period_mm, order, angle_rad: core::f64::consts::FRAC_PI_2 }
+        Self {
+            period_mm,
+            order,
+            angle_rad: core::f64::consts::FRAC_PI_2,
+        }
     }
 
     /// Disperses along local `+x` instead of `+y`.
@@ -99,7 +103,10 @@ impl Grating {
     /// The phase profile the trace applies.
     #[must_use]
     pub fn phase(&self) -> LinearGrating {
-        LinearGrating { period_mm: self.period_mm, angle_rad: self.angle_rad }
+        LinearGrating {
+            period_mm: self.period_mm,
+            angle_rad: self.angle_rad,
+        }
     }
 }
 
@@ -443,24 +450,23 @@ impl SystemBuilder {
             } else {
                 Arc::new(Conic::from_radius(row.radius_mm, row.conic_constant)?)
             };
-            let interaction: Arc<dyn taffeta_core::Interaction> =
-                if let Some(grating) = &row.grating {
-                    // A grating is the whole interaction: the row's radius and
-                    // conic are the substrate the phase sits on, and core's
-                    // diffractive interaction carries the order.
-                    let side = if row.mirror { Side::Reflect } else { Side::Transmit };
-                    Arc::new(interaction::Diffractive::ideal(
-                        Arc::new(grating.phase()),
-                        side,
-                        grating.order,
-                    ))
-                } else if row.pass_through {
-                    Arc::new(interaction::PassThrough)
-                } else if row.mirror {
-                    Arc::new(interaction::Reflective::default())
-                } else {
-                    Arc::new(interaction::Refractive::default())
-                };
+            let interaction: Arc<dyn taffeta_core::Interaction> = if let Some(grating) = &row.grating {
+                // A grating is the whole interaction: the row's radius and
+                // conic are the substrate the phase sits on, and core's
+                // diffractive interaction carries the order.
+                let side = if row.mirror { Side::Reflect } else { Side::Transmit };
+                Arc::new(interaction::Diffractive::ideal(
+                    Arc::new(grating.phase()),
+                    side,
+                    grating.order,
+                ))
+            } else if row.pass_through {
+                Arc::new(interaction::PassThrough)
+            } else if row.mirror {
+                Arc::new(interaction::Reflective::default())
+            } else {
+                Arc::new(interaction::Refractive::default())
+            };
             let mut surface = Surface::new(geometry, interaction);
             if let Some(coating) = &row.coating {
                 surface = surface.with_coating(Arc::clone(&coating.0));
@@ -471,8 +477,7 @@ impl SystemBuilder {
             let mut entry = if row.pass_through {
                 // A reference plane is transparent: it neither acts on the ray
                 // nor changes the medium the next row is measured in.
-                SeqSurface::new(surface, Arc::clone(&current), row.thickness_mm)
-                    .with_role(SurfaceRole::Dummy)
+                SeqSurface::new(surface, Arc::clone(&current), row.thickness_mm).with_role(SurfaceRole::Dummy)
             } else if row.mirror {
                 // A mirror returns the ray into the medium it came from.
                 SeqSurface::new(surface, Arc::clone(&current), row.thickness_mm)
@@ -599,12 +604,7 @@ mod tests {
 
     /// One ray along the axis, starting `distance_mm` in front of the origin.
     fn axial_ray(wavelength_nm: f64) -> Result<Ray> {
-        Ok(Ray::new(
-            Vec3::new(0.0, 0.0, -10.0),
-            Vec3::z(),
-            wavelength_nm,
-            1.0,
-        )?)
+        Ok(Ray::new(Vec3::new(0.0, 0.0, -10.0), Vec3::z(), wavelength_nm, 1.0)?)
     }
 
     #[test]

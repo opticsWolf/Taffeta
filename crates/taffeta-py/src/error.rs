@@ -28,12 +28,37 @@ create_exception!(
     PyException,
     "A Taffeta build, import or trace step failed."
 );
-create_exception!(taffeta, CoreError, TaffetaError, "A geometry, frame or ray call failed.");
-create_exception!(taffeta, SeqError, TaffetaError, "The sequential engine refused a system, a launch or a trace.");
-create_exception!(taffeta, WaveguideError, TaffetaError, "The waveguide engine refused a scene, a source or a ledger.");
-create_exception!(taffeta, CoatingError, TaffetaError, "A layer stack could not be solved.");
+create_exception!(
+    taffeta,
+    CoreError,
+    TaffetaError,
+    "A geometry, frame or ray call failed."
+);
+create_exception!(
+    taffeta,
+    SeqError,
+    TaffetaError,
+    "The sequential engine refused a system, a launch or a trace."
+);
+create_exception!(
+    taffeta,
+    WaveguideError,
+    TaffetaError,
+    "The waveguide engine refused a scene, a source or a ledger."
+);
+create_exception!(
+    taffeta,
+    CoatingError,
+    TaffetaError,
+    "A layer stack could not be solved."
+);
 create_exception!(taffeta, FormatError, TaffetaError, "A design file could not be read.");
-create_exception!(taffeta, MaterialsError, TaffetaError, "A glass catalogue or a sample table could not be read.");
+create_exception!(
+    taffeta,
+    MaterialsError,
+    TaffetaError,
+    "A glass catalogue or a sample table could not be read."
+);
 
 /// The umbrella crate's error.
 pub fn taffeta(error: taffeta::Error) -> PyErr {

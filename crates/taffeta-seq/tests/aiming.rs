@@ -9,11 +9,11 @@
 
 mod common;
 
+use taffeta_seq::Conjugate;
 use taffeta_seq::aiming::{AimPath, AimingMode, Launcher};
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::{Field, Pupil};
 use taffeta_seq::presets;
-use taffeta_seq::Conjugate;
 
 /// The Cooke triplet plus an image plane, so a trace reaches the end.
 fn cooke() -> taffeta_seq::ResolvedSystem {
@@ -27,11 +27,7 @@ fn cooke() -> taffeta_seq::ResolvedSystem {
 }
 
 /// Where a ray crosses the stop, in the stop's local `(x, y)`.
-fn stop_hit(
-    system: &taffeta_seq::ResolvedSystem,
-    ray: &taffeta_core::types::Ray,
-    stop: usize,
-) -> Option<(f64, f64)> {
+fn stop_hit(system: &taffeta_seq::ResolvedSystem, ray: &taffeta_core::types::Ray, stop: usize) -> Option<(f64, f64)> {
     let result = taffeta_seq::trace::trace(system, ray).ok()?;
     result.record(stop).map(|r| (r.local.x, r.local.y))
 }
@@ -39,7 +35,12 @@ fn stop_hit(
 #[test]
 fn the_aimed_chief_ray_hits_the_stop_centre() {
     let resolved = cooke();
-    for field in [Field::on_axis(), Field::angle_y(5.0), Field::angle_y(10.0), Field::angle(3.0, 8.0)] {
+    for field in [
+        Field::on_axis(),
+        Field::angle_y(5.0),
+        Field::angle_y(10.0),
+        Field::angle(3.0, 8.0),
+    ] {
         let launcher = Launcher::new(&resolved, common::D_LINE)
             .expect("the launcher builds")
             .with_mode(AimingMode::RealIterative);
@@ -54,8 +55,16 @@ fn the_aimed_chief_ray_hits_the_stop_centre() {
             hit.1
         );
         assert!(outcome.converged, "the chief ray for {field:?} must converge");
-        assert!(hit.0.abs() < 1e-9, "the chief ray must hit the stop centre, got {}", hit.0);
-        assert!(hit.1.abs() < 1e-9, "the chief ray must hit the stop centre, got {}", hit.1);
+        assert!(
+            hit.0.abs() < 1e-9,
+            "the chief ray must hit the stop centre, got {}",
+            hit.0
+        );
+        assert!(
+            hit.1.abs() < 1e-9,
+            "the chief ray must hit the stop centre, got {}",
+            hit.1
+        );
     }
 }
 
@@ -130,8 +139,7 @@ fn aiming_a_finite_object_moves_the_direction_instead() {
     // With an object at a finite distance the launch point is the object point,
     // so the iteration solves for the direction.
     let catalogue = common::catalogue();
-    let system = presets::plano_convex(&catalogue, 51.68, 12.5, 4.0, "N-BK7", 95.0)
-        .expect("the singlet builds");
+    let system = presets::plano_convex(&catalogue, 51.68, 12.5, 4.0, "N-BK7", 95.0).expect("the singlet builds");
     let mut system = system.with_stop(0).expect("the stop is in the stack");
     system.conjugate = taffeta_seq::Conjugate::Finite { distance_mm: 300.0 };
     let resolved = system.resolve().expect("the singlet resolves");
@@ -194,8 +202,7 @@ fn fisheye_projection_lens() -> taffeta_seq::SequentialSystem {
         (15, -0.9870, -1.9356e-03, 0.0),
         (16, 0.0, 4.4369e-04, 9.9655e-07),
     ];
-    let mut builder =
-        SystemBuilder::new().with_conjugate(Conjugate::Finite { distance_mm: 300.0 });
+    let mut builder = SystemBuilder::new().with_conjugate(Conjugate::Finite { distance_mm: 300.0 });
     for (index, (radius, thickness, index_after)) in rows.into_iter().enumerate() {
         let mut row = Row::new(radius, thickness);
         if let Some(index) = index_after {
@@ -209,7 +216,10 @@ fn fisheye_projection_lens() -> taffeta_seq::SequentialSystem {
         }
         builder = builder.row(row);
     }
-    builder.with_stop(FISHEYE_STOP).build(&common::catalogue()).expect("the fisheye builds")
+    builder
+        .with_stop(FISHEYE_STOP)
+        .build(&common::catalogue())
+        .expect("the fisheye builds")
 }
 
 /// The stop row of [`fisheye_projection_lens`] (surface 12 of the patent, whose
@@ -232,7 +242,9 @@ fn the_fisheye_aims_at_80_degrees_only_with_the_fallback() {
     // The ordinary fields: the damped Gauss-Newton from the paraxial start, no
     // fallback, and the iteration counts this crate has always recorded.
     for (degrees, iterations) in [(0.0_f64, 1usize), (20.0, 4), (40.0, 5), (60.0, 9)] {
-        let outcome = launcher.aim(fisheye_field(degrees), Pupil::on_axis()).expect("the aim runs");
+        let outcome = launcher
+            .aim(fisheye_field(degrees), Pupil::on_axis())
+            .expect("the aim runs");
         assert_eq!(outcome.path, AimPath::Newton, "{degrees}° must not need a fallback");
         assert!(outcome.converged, "{degrees}° must converge");
         assert_eq!(outcome.iterations, iterations, "{degrees}° iteration count");
@@ -250,21 +262,29 @@ fn the_fisheye_aims_at_80_degrees_only_with_the_fallback() {
             "{degrees}° without the fallback: converged {}, {} iterations, residual {:?}",
             direct.converged, direct.iterations, direct.residual_mm
         );
-        assert!(!direct.converged, "{degrees}° is supposed to defeat the plain Gauss-Newton");
-        assert_eq!(direct.residual_mm, None, "the seed misses the stop entirely at {degrees}°");
+        assert!(
+            !direct.converged,
+            "{degrees}° is supposed to defeat the plain Gauss-Newton"
+        );
+        assert_eq!(
+            direct.residual_mm, None,
+            "the seed misses the stop entirely at {degrees}°"
+        );
 
-        let aimed = launcher.aim(fisheye_field(degrees), Pupil::on_axis()).expect("the aim runs");
+        let aimed = launcher
+            .aim(fisheye_field(degrees), Pupil::on_axis())
+            .expect("the aim runs");
         println!(
             "{degrees}° with the fallback: converged {}, {:?}, {} iterations, residual {:?}",
-            aimed.converged,
-            aimed.path,
-            aimed.iterations,
-            aimed.residual_mm
+            aimed.converged, aimed.path, aimed.iterations, aimed.residual_mm
         );
         assert!(aimed.converged, "{degrees}° must converge with the fallback");
         assert!(aimed.used_fallback(), "{degrees}° has to report the fallback path");
         let residual = aimed.residual_mm.expect("a converged aim has a residual");
-        assert!(residual <= 1e-9, "{degrees}° residual {residual:e} mm is above the tolerance");
+        assert!(
+            residual <= 1e-9,
+            "{degrees}° residual {residual:e} mm is above the tolerance"
+        );
 
         // And the ray really does cross the stop where it was asked to: the
         // residual is measured at the stop, so this is the same statement made

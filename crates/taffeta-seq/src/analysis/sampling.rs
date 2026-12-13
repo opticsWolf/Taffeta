@@ -85,7 +85,11 @@ impl PupilPattern {
                     let count = 6 * ring;
                     // Offset alternate rings by half a step, as Optiland does,
                     // so the spokes do not line up.
-                    let offset = if ring % 2 == 0 { std::f64::consts::PI / count as f64 } else { 0.0 };
+                    let offset = if ring % 2 == 0 {
+                        std::f64::consts::PI / count as f64
+                    } else {
+                        0.0
+                    };
                     for k in 0..count {
                         let angle = offset + std::f64::consts::TAU * k as f64 / count as f64;
                         out.push(Pupil::from_polar(radius, angle));
@@ -98,9 +102,17 @@ impl PupilPattern {
                 let ny = y.max(1);
                 let mut out = Vec::with_capacity(nx * ny);
                 for j in 0..ny {
-                    let py = if ny == 1 { 0.0 } else { -1.0 + 2.0 * j as f64 / (ny - 1) as f64 };
+                    let py = if ny == 1 {
+                        0.0
+                    } else {
+                        -1.0 + 2.0 * j as f64 / (ny - 1) as f64
+                    };
                     for i in 0..nx {
-                        let px = if nx == 1 { 0.0 } else { -1.0 + 2.0 * i as f64 / (nx - 1) as f64 };
+                        let px = if nx == 1 {
+                            0.0
+                        } else {
+                            -1.0 + 2.0 * i as f64 / (nx - 1) as f64
+                        };
                         out.push(Pupil::new(px, py));
                     }
                 }
@@ -118,8 +130,11 @@ impl PupilPattern {
                 }
                 out
             }
-            Self::Sobol { points, seed } => Sequence::Sobol.iter::<2>(seed).take(points)
-                .map(|[u, v]| disc_pupil(u, v)).collect(),
+            Self::Sobol { points, seed } => Sequence::Sobol
+                .iter::<2>(seed)
+                .take(points)
+                .map(|[u, v]| disc_pupil(u, v))
+                .collect(),
         }
     }
 
@@ -226,12 +241,16 @@ impl MtfSampleDomain<'_> {
         if let Some((lo, hi)) = self.wavelengths.bounds()
             && !(lo.is_finite() && hi.is_finite() && lo > 0.0 && hi > lo)
         {
-            return Err(SeqError::Analysis("sampled MTF needs a finite positive wavelength interval".into()));
+            return Err(SeqError::Analysis(
+                "sampled MTF needs a finite positive wavelength interval".into(),
+            ));
         }
         if let Some(patch) = self.field_patch
             && (!patch.half_x.is_finite() || !patch.half_y.is_finite() || patch.half_x < 0.0 || patch.half_y < 0.0)
         {
-            return Err(SeqError::Analysis("sampled MTF needs finite nonnegative field half-widths".into()));
+            return Err(SeqError::Analysis(
+                "sampled MTF needs finite nonnegative field half-widths".into(),
+            ));
         }
         Ok(())
     }

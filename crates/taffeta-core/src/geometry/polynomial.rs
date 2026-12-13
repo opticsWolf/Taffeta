@@ -56,7 +56,11 @@ impl XyTerm {
     /// A term `A_ij x^i y^j`.
     #[must_use]
     pub const fn new(x_power: u32, y_power: u32, coefficient: f64) -> Self {
-        Self { x_power, y_power, coefficient }
+        Self {
+            x_power,
+            y_power,
+            coefficient,
+        }
     }
 }
 
@@ -85,8 +89,12 @@ impl Powers {
             max_x = max_x.max(term.x_power);
             max_y = max_y.max(term.y_power);
         }
-        let mut powers =
-            Self { x, y, xs: [1.0; MAX_CACHED_POWER as usize + 1], ys: [1.0; MAX_CACHED_POWER as usize + 1] };
+        let mut powers = Self {
+            x,
+            y,
+            xs: [1.0; MAX_CACHED_POWER as usize + 1],
+            ys: [1.0; MAX_CACHED_POWER as usize + 1],
+        };
         for power in 1..=max_x.min(MAX_CACHED_POWER) {
             powers.xs[power as usize] = powers.xs[power as usize - 1] * x;
         }
@@ -98,12 +106,18 @@ impl Powers {
 
     #[inline]
     fn x(&self, power: u32) -> f64 {
-        self.xs.get(power as usize).copied().unwrap_or_else(|| self.x.powi(power as i32))
+        self.xs
+            .get(power as usize)
+            .copied()
+            .unwrap_or_else(|| self.x.powi(power as i32))
     }
 
     #[inline]
     fn y(&self, power: u32) -> f64 {
-        self.ys.get(power as usize).copied().unwrap_or_else(|| self.y.powi(power as i32))
+        self.ys
+            .get(power as usize)
+            .copied()
+            .unwrap_or_else(|| self.y.powi(power as i32))
     }
 }
 
@@ -130,9 +144,15 @@ impl XyPolynomial {
             ));
         }
         if !terms.iter().all(|t| t.coefficient.is_finite()) {
-            return Err(Error::InvalidSurface("XY polynomial coefficients must be finite".into()));
+            return Err(Error::InvalidSurface(
+                "XY polynomial coefficients must be finite".into(),
+            ));
         }
-        Ok(Self { curvature, conic_constant, terms })
+        Ok(Self {
+            curvature,
+            conic_constant,
+            terms,
+        })
     }
 
     /// XY polynomial from a radius of curvature in mm
@@ -149,7 +169,11 @@ impl XyPolynomial {
     /// Radius of the base in mm (infinite for a flat base).
     #[must_use]
     pub fn radius(&self) -> f64 {
-        if self.curvature == 0.0 { f64::INFINITY } else { 1.0 / self.curvature }
+        if self.curvature == 0.0 {
+            f64::INFINITY
+        } else {
+            1.0 / self.curvature
+        }
     }
 
     fn base_conic(&self) -> Option<super::Conic> {
@@ -283,11 +307,14 @@ impl Zernike {
             return Err(Error::InvalidSurface("Zernike coefficients must be finite".into()));
         }
         if coefficients.iter().any(|&(j, _)| j == 0) {
-            return Err(Error::InvalidSurface(
-                "Zernike Noll indices are 1-based; got 0".into(),
-            ));
+            return Err(Error::InvalidSurface("Zernike Noll indices are 1-based; got 0".into()));
         }
-        Ok(Self { curvature, conic_constant, norm_radius_mm, coefficients })
+        Ok(Self {
+            curvature,
+            conic_constant,
+            norm_radius_mm,
+            coefficients,
+        })
     }
 
     /// Zernike surface from a radius of curvature in mm
@@ -437,14 +464,22 @@ pub fn noll_to_nm(j: usize) -> Option<(u32, i32)> {
         n += 1;
     }
     let position = j - n * (n + 1) / 2;
-    let m_abs = if n % 2 == 0 { 2 * (position / 2) } else { 2 * ((position - 1) / 2) + 1 };
+    let m_abs = if n % 2 == 0 {
+        2 * (position / 2)
+    } else {
+        2 * ((position - 1) / 2) + 1
+    };
     let m = i32::try_from(m_abs).ok()?;
     Some((u32::try_from(n).ok()?, if j.is_multiple_of(2) { m } else { -m }))
 }
 
 /// Noll normalization: `√(n+1)` for `m = 0`, `√(2n+2)` otherwise.
 fn normalization(n: u32, m_abs: u32) -> f64 {
-    if m_abs == 0 { f64::from(n + 1).sqrt() } else { f64::from(2 * n + 2).sqrt() }
+    if m_abs == 0 {
+        f64::from(n + 1).sqrt()
+    } else {
+        f64::from(2 * n + 2).sqrt()
+    }
 }
 
 /// `C(n, k)` in f64: an integer, exact for the radial orders a Zernike surface
@@ -536,10 +571,8 @@ mod tests {
 
     fn finite_difference<G: Geometry>(g: &G, x: f64, y: f64) -> (f64, f64) {
         let h = 1e-5;
-        let dx = (g.sag(x + h, y).unwrap_or(f64::NAN) - g.sag(x - h, y).unwrap_or(f64::NAN))
-            / (2.0 * h);
-        let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN))
-            / (2.0 * h);
+        let dx = (g.sag(x + h, y).unwrap_or(f64::NAN) - g.sag(x - h, y).unwrap_or(f64::NAN)) / (2.0 * h);
+        let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN)) / (2.0 * h);
         (dx, dy)
     }
 
@@ -594,19 +627,26 @@ mod tests {
                 let base = g.base_conic().and_then(|base| base.sag(x, y));
                 let Some(base) = base else { continue };
                 let reference = base + term_by_term_poly(&terms, x, y);
-                assert!(sag.record(new, reference) <= 1e-12, "sag at ({x}, {y}): {new} vs {reference}");
+                assert!(
+                    sag.record(new, reference) <= 1e-12,
+                    "sag at ({x}, {y}): {new} vs {reference}"
+                );
                 // The gradient's polynomial part, against the powi form.
                 let (bx, by) = g.base_conic().and_then(|b| b.sag_gradient(x, y)).unwrap_or((0.0, 0.0));
                 let mut rx = 0.0;
                 let mut ry = 0.0;
                 for term in &terms {
                     if term.x_power > 0 {
-                        rx += term.coefficient * f64::from(term.x_power)
-                            * x.powi(term.x_power as i32 - 1) * y.powi(term.y_power as i32);
+                        rx += term.coefficient
+                            * f64::from(term.x_power)
+                            * x.powi(term.x_power as i32 - 1)
+                            * y.powi(term.y_power as i32);
                     }
                     if term.y_power > 0 {
-                        ry += term.coefficient * f64::from(term.y_power)
-                            * x.powi(term.x_power as i32) * y.powi(term.y_power as i32 - 1);
+                        ry += term.coefficient
+                            * f64::from(term.y_power)
+                            * x.powi(term.x_power as i32)
+                            * y.powi(term.y_power as i32 - 1);
                     }
                 }
                 assert!(gradient.record(zx, bx + rx) <= 1e-12, "dz/dx at ({x}, {y})");
@@ -670,7 +710,11 @@ mod tests {
                     let rho = rng.range(-1.5, 1.5);
                     let bound = radial_bound(n, m_abs, rho);
                     let (value, _) = radial(n, m_abs, rho);
-                    assert!(value.abs() <= bound * (1.0 + 1e-12), "|R_{n}^{m_abs}({rho})| = {} > {bound}", value.abs());
+                    assert!(
+                        value.abs() <= bound * (1.0 + 1e-12),
+                        "|R_{n}^{m_abs}({rho})| = {} > {bound}",
+                        value.abs()
+                    );
                 }
             }
         }
@@ -699,7 +743,11 @@ mod tests {
                 radius,
                 conic,
                 rng.range(5.0, 20.0),
-                vec![(4, rng.coefficient(-3)), (11, rng.coefficient(-4)), (22, rng.coefficient(-5))],
+                vec![
+                    (4, rng.coefficient(-3)),
+                    (11, rng.coefficient(-4)),
+                    (22, rng.coefficient(-5)),
+                ],
             )?;
             let Some(slab) = zernike.domain_slab() else { continue };
             bounded += 1;
@@ -725,11 +773,7 @@ mod tests {
 
     #[test]
     fn xy_polynomial_evaluation() -> TestResult {
-        let g = XyPolynomial::from_curvature(
-            0.0,
-            0.0,
-            vec![XyTerm::new(2, 0, 1e-4), XyTerm::new(0, 2, 1e-4)],
-        )?;
+        let g = XyPolynomial::from_curvature(0.0, 0.0, vec![XyTerm::new(2, 0, 1e-4), XyTerm::new(0, 2, 1e-4)])?;
         assert!((g.sag(5.0, 5.0).ok_or("sag")? - 5e-3).abs() < 1e-15);
         let n = g.normal(&Vec3::new(5.0, 5.0, 5e-3)).ok_or("normal")?;
         assert!((n.norm() - 1.0).abs() < 1e-12);
@@ -773,12 +817,14 @@ mod tests {
     fn zernike_defocus_and_spherical() -> TestResult {
         let g = Zernike::from_curvature(0.0, 0.0, 10.0, vec![(4, 1e-3), (11, 2e-4)])?;
         assert!(g.sag(0.0, 0.0).ok_or("sag")?.is_finite());
-        let n = g.normal(&Vec3::new(3.0, 4.0, g.sag(3.0, 4.0).ok_or("sag")?)).ok_or("normal")?;
+        let n = g
+            .normal(&Vec3::new(3.0, 4.0, g.sag(3.0, 4.0).ok_or("sag")?))
+            .ok_or("normal")?;
         assert!((n.norm() - 1.0).abs() < 1e-12);
         assert!(n.z < 0.0);
         // Defocus is √3(2ρ² − 1) and primary spherical √5(6ρ⁴ − 6ρ² + 1).
-        let expected = 1e-3 * 3.0_f64.sqrt() * (2.0 * 0.25 - 1.0)
-            + 2e-4 * 5.0_f64.sqrt() * (6.0 * 0.0625 - 6.0 * 0.25 + 1.0);
+        let expected =
+            1e-3 * 3.0_f64.sqrt() * (2.0 * 0.25 - 1.0) + 2e-4 * 5.0_f64.sqrt() * (6.0 * 0.0625 - 6.0 * 0.25 + 1.0);
         assert!((g.sag(5.0, 0.0).ok_or("sag")? - expected).abs() < 1e-15);
         Ok(())
     }

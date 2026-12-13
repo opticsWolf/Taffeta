@@ -41,7 +41,10 @@ fn diffractive_lens(focal_mm: f64) -> SequentialSystem {
     .with_aperture(Aperture::circular(10.0));
     system.push(SeqSurface::new(lens, Arc::new(Vacuum), focal_mm));
     system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::plane()), Arc::new(taffeta_core::interaction::PassThrough)),
+        Surface::new(
+            Arc::new(Conic::plane()),
+            Arc::new(taffeta_core::interaction::PassThrough),
+        ),
         Arc::new(Vacuum),
         0.0,
     ));
@@ -72,7 +75,10 @@ fn a_diffractive_lens_focuses_at_its_design_focal_length() {
         let lens = result.record(0).expect("the lens hit");
         assert_eq!(
             lens.kind,
-            Some(taffeta_core::BranchKind::Diffracted { order: 1, side: Side::Transmit })
+            Some(taffeta_core::BranchKind::Diffracted {
+                order: 1,
+                side: Side::Transmit
+            })
         );
         let image = result.record(1).expect("the image hit");
         let miss = image.local.y;
@@ -89,20 +95,17 @@ fn a_diffractive_lens_is_chromatic_by_design() {
     let focal = 100.0;
     let resolved = diffractive_lens(focal).resolve().expect("the lens resolves");
     let height = 5.0;
-    let ray_at = |nm: f64| {
-        Ray::new(Vec3::new(0.0, height, -5.0), Vec3::z(), nm, 1.0).expect("the ray")
-    };
+    let ray_at = |nm: f64| Ray::new(Vec3::new(0.0, height, -5.0), Vec3::z(), nm, 1.0).expect("the ray");
     let on_design = trace::trace(&resolved, &ray_at(DESIGN_NM)).expect("the trace runs");
     let off_design = trace::trace(&resolved, &ray_at(DESIGN_NM * 1.1)).expect("the trace runs");
-    let focus = |result: &trace::TraceResult| {
-        result
-            .record(1)
-            .map(|r| r.local.x.hypot(r.local.y))
-            .unwrap_or(f64::NAN)
-    };
+    let focus = |result: &trace::TraceResult| result.record(1).map(|r| r.local.x.hypot(r.local.y)).unwrap_or(f64::NAN);
     // The parabolic profile's own residual at this height is ~0.017 mm, so the
     // design wavelength "focuses" to well under 0.1 mm.
-    assert!(focus(&on_design) < 0.1, "the design wavelength focuses: {}", focus(&on_design));
+    assert!(
+        focus(&on_design) < 0.1,
+        "the design wavelength focuses: {}",
+        focus(&on_design)
+    );
     assert!(
         focus(&off_design) > 0.5,
         "a 10 % wavelength error must defocus, got {}",
@@ -131,7 +134,10 @@ fn an_evanescent_design_order_follows_an_order_that_does_propagate() {
     .with_aperture(Aperture::circular(10.0));
     system.push(SeqSurface::new(grating, Arc::new(Vacuum), 10.0));
     system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::plane()), Arc::new(taffeta_core::interaction::PassThrough)),
+        Surface::new(
+            Arc::new(Conic::plane()),
+            Arc::new(taffeta_core::interaction::PassThrough),
+        ),
         Arc::new(Vacuum),
         0.0,
     ));
@@ -141,7 +147,10 @@ fn an_evanescent_design_order_follows_an_order_that_does_propagate() {
     assert!(result.blocked.is_none(), "{:?}", result.blocked);
     assert_eq!(
         result.record(0).expect("the grating hit").kind,
-        Some(taffeta_core::BranchKind::Diffracted { order: 1, side: Side::Transmit })
+        Some(taffeta_core::BranchKind::Diffracted {
+            order: 1,
+            side: Side::Transmit
+        })
     );
     common::assert_close(result.throughput, 0.5, 1e-12, "order 1 carries its own 50 %");
     let bent = result.record(0).expect("the grating hit").direction;
@@ -164,14 +173,20 @@ fn an_evanescent_order_blocks_the_ray_and_says_why() {
     .with_aperture(Aperture::circular(10.0));
     system.push(SeqSurface::new(grating, Arc::new(Vacuum), 10.0));
     system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::plane()), Arc::new(taffeta_core::interaction::PassThrough)),
+        Surface::new(
+            Arc::new(Conic::plane()),
+            Arc::new(taffeta_core::interaction::PassThrough),
+        ),
         Arc::new(Vacuum),
         0.0,
     ));
     let resolved = system.resolve().expect("resolves");
     let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), 550.0, 1.0).expect("the ray");
     let result = trace::trace(&resolved, &ray).expect("the trace runs");
-    assert_eq!(result.blocked, Some(taffeta_seq::BlockReason::Evanescent { surface: 0 }));
+    assert_eq!(
+        result.blocked,
+        Some(taffeta_seq::BlockReason::Evanescent { surface: 0 })
+    );
     assert_eq!(result.records.len(), 1, "the hit itself is recorded");
     assert_eq!(result.records[0].kind, None, "no branch was produced");
 }
@@ -184,12 +199,19 @@ fn the_grating_equation_bends_each_order_by_the_right_angle() {
         let mut system = SequentialSystem::vacuum();
         let surface = Surface::new(
             Arc::new(Conic::plane()),
-            Arc::new(Diffractive::ideal(Arc::clone(&grating) as Arc<dyn taffeta_core::PhaseProfile>, Side::Transmit, order)),
+            Arc::new(Diffractive::ideal(
+                Arc::clone(&grating) as Arc<dyn taffeta_core::PhaseProfile>,
+                Side::Transmit,
+                order,
+            )),
         )
         .with_aperture(Aperture::circular(10.0));
         system.push(SeqSurface::new(surface, Arc::new(Vacuum), 10.0));
         system.push(SeqSurface::new(
-            Surface::new(Arc::new(Conic::plane()), Arc::new(taffeta_core::interaction::PassThrough)),
+            Surface::new(
+                Arc::new(Conic::plane()),
+                Arc::new(taffeta_core::interaction::PassThrough),
+            ),
             Arc::new(Vacuum),
             0.0,
         ));
@@ -212,7 +234,9 @@ fn a_skew_ray_on_a_grating_keeps_its_power_in_both_polarization_states() {
     // must carry exactly the scalar throughput through the next surface, which
     // projects the field onto its own transverse pair.
     let grating = Arc::new(LinearGrating::along_x(2.0e-3));
-    let efficiency = Arc::new(TableEfficiency { orders: vec![(0, 0.3), (1, 0.7)] });
+    let efficiency = Arc::new(TableEfficiency {
+        orders: vec![(0, 0.3), (1, 0.7)],
+    });
     let mut system = SequentialSystem::vacuum();
     let surface = Surface::new(
         Arc::new(Conic::plane()),
@@ -228,7 +252,10 @@ fn a_skew_ray_on_a_grating_keeps_its_power_in_both_polarization_states() {
     .with_aperture(Aperture::circular(10.0));
     system.push(SeqSurface::new(surface, Arc::new(Vacuum), 10.0));
     system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::plane()), Arc::new(taffeta_core::interaction::PassThrough)),
+        Surface::new(
+            Arc::new(Conic::plane()),
+            Arc::new(taffeta_core::interaction::PassThrough),
+        ),
         Arc::new(Vacuum),
         0.0,
     ));
@@ -237,7 +264,10 @@ fn a_skew_ray_on_a_grating_keeps_its_power_in_both_polarization_states() {
     let ray = Ray::new(Vec3::new(0.0, -1.5, -5.0), direction, 550.0, 1.0).expect("the ray");
     let scalar = trace::trace(&resolved, &ray).expect("the trace runs");
     let bent = scalar.record(0).expect("the grating hit").direction;
-    assert!(bent.x.abs() > 0.1 && bent.y.abs() > 0.1, "the order must leave the plane of incidence: {bent:?}");
+    assert!(
+        bent.x.abs() > 0.1 && bent.y.abs() > 0.1,
+        "the order must leave the plane of incidence: {bent:?}"
+    );
     for state in taffeta_core::polarization::JonesVector::orthogonal_pair() {
         let polarized = taffeta_seq::polarized::trace_polarized(&resolved, &ray, &state).expect("the trace runs");
         common::assert_close(
@@ -252,7 +282,9 @@ fn a_skew_ray_on_a_grating_keeps_its_power_in_both_polarization_states() {
 #[test]
 fn an_efficiency_table_splits_power_and_the_trace_follows_the_design_order() {
     let grating = Arc::new(LinearGrating::along_x(2.0e-3));
-    let efficiency = Arc::new(TableEfficiency { orders: vec![(0, 0.3), (1, 0.7)] });
+    let efficiency = Arc::new(TableEfficiency {
+        orders: vec![(0, 0.3), (1, 0.7)],
+    });
     let mut system = SequentialSystem::vacuum();
     let surface = Surface::new(
         Arc::new(Conic::plane()),
@@ -268,7 +300,10 @@ fn an_efficiency_table_splits_power_and_the_trace_follows_the_design_order() {
     .with_aperture(Aperture::circular(10.0));
     system.push(SeqSurface::new(surface, Arc::new(Vacuum), 10.0));
     system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::plane()), Arc::new(taffeta_core::interaction::PassThrough)),
+        Surface::new(
+            Arc::new(Conic::plane()),
+            Arc::new(taffeta_core::interaction::PassThrough),
+        ),
         Arc::new(Vacuum),
         0.0,
     ));
@@ -278,6 +313,9 @@ fn an_efficiency_table_splits_power_and_the_trace_follows_the_design_order() {
     common::assert_close(result.throughput, 0.7, 1e-12, "the design order carries 70 %");
     assert_eq!(
         result.record(0).expect("the grating hit").kind,
-        Some(taffeta_core::BranchKind::Diffracted { order: 1, side: Side::Transmit })
+        Some(taffeta_core::BranchKind::Diffracted {
+            order: 1,
+            side: Side::Transmit
+        })
     );
 }

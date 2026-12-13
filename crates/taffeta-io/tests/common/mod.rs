@@ -9,7 +9,7 @@
 
 use taffeta_core::aperture::ApertureShape;
 use taffeta_io::model::{FormatOpticalSystem, FormatSurface};
-use taffeta_io::{zmx, FormatParseError};
+use taffeta_io::{FormatParseError, zmx};
 
 /// Decode and read a fixture, panicking with the error if it does not parse.
 pub fn parse(bytes: &[u8]) -> FormatOpticalSystem {

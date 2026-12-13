@@ -33,7 +33,15 @@ fn the_cooke_triplet_footprint_is_wider_than_the_preset_apertures() {
     let mut system = cooke(&catalogue).with_solved_apertures();
     assert_eq!(
         system.semi_diameters_mm(),
-        [Some(6.0), Some(6.0), Some(6.0), Some(6.0), Some(6.0), Some(6.0), Some(20.0)],
+        [
+            Some(6.0),
+            Some(6.0),
+            Some(6.0),
+            Some(6.0),
+            Some(6.0),
+            Some(6.0),
+            Some(20.0)
+        ],
         "the preset starts from tpt's uniform 6 mm"
     );
 
@@ -122,9 +130,7 @@ fn a_solved_image_plane_is_sized_for_the_field() {
     let report = system
         .solve_semi_diameters(&[Field::on_axis(), Field::angle_y(10.0)], &[common::D_LINE], 1.0)
         .expect("the solve runs");
-    let detector = report
-        .semi_diameter_mm(image)
-        .expect("the image plane is sized");
+    let detector = report.semi_diameter_mm(image).expect("the image plane is sized");
     println!("detector semi-diameter {detector:.9} mm at a 10° field");
     // The 10° chief ray lands at the paraxial image height and the pupil edge
     // ring adds half the beam there, so the detector comes out at 8.82 mm; the
@@ -167,7 +173,10 @@ fn a_round_footprint_keeps_a_circular_aperture() {
     }
     // And it is still the marginal ray's height: 5 mm of stop, less the ring's
     // part in a million.
-    assert!((solved - 5.0).abs() < 1e-4, "the back surface takes the marginal height, got {solved}");
+    assert!(
+        (solved - 5.0).abs() < 1e-4,
+        "the back surface takes the marginal height, got {solved}"
+    );
 }
 
 #[test]
@@ -185,7 +194,10 @@ fn an_oblique_footprint_is_stretched_into_an_ellipse() {
     let report = system
         .solve_semi_diameters(&[Field::on_axis(), Field::angle_y(10.0)], &[common::D_LINE], 1.0)
         .expect("the solve runs");
-    assert_eq!(report.elliptical, 1, "the plate's back face is the one that is stretched");
+    assert_eq!(
+        report.elliptical, 1,
+        "the plate's back face is the one that is stretched"
+    );
     let solved = report.semi_diameter_mm(1).expect("the back surface is sized");
     let shape = system.surfaces[1]
         .surface
@@ -194,7 +206,10 @@ fn an_oblique_footprint_is_stretched_into_an_ellipse() {
         .map(|aperture| aperture.shape.clone())
         .expect("the back face has an aperture");
     match shape {
-        ApertureShape::Elliptical { semi_axis_x_mm, semi_axis_y_mm } => {
+        ApertureShape::Elliptical {
+            semi_axis_x_mm,
+            semi_axis_y_mm,
+        } => {
             println!("plate back face: {semi_axis_x_mm} x {semi_axis_y_mm} mm, report {solved}");
             // The major axis keeps the largest radial height, which is the
             // number the report always quoted.
@@ -229,9 +244,15 @@ fn every_traced_footprint_point_lies_inside_a_solved_aperture() {
         "solved {:?}, {} elliptical",
         report.semi_diameters_mm, report.elliptical
     );
-    assert!(report.elliptical > 0, "the Cooke's obliquely seen rows have to be elliptical");
+    assert!(
+        report.elliptical > 0,
+        "the Cooke's obliquely seen rows have to be elliptical"
+    );
     for (index, surface) in system.surfaces.iter().enumerate() {
-        println!("  surface {index}: {:?}", surface.surface.aperture.as_ref().map(|a| a.shape.clone()));
+        println!(
+            "  surface {index}: {:?}",
+            surface.surface.aperture.as_ref().map(|a| a.shape.clone())
+        );
     }
 
     let resolved = system.resolve().expect("the solved system resolves");

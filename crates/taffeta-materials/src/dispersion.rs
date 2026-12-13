@@ -76,7 +76,11 @@ fn index_from_n_squared(n_squared: f64) -> Index {
 
 /// `n` as a complex index, NaN when the fitted value is not a positive number.
 fn index_from_n(n: f64) -> Index {
-    if n.is_finite() && n > 0.0 { Index::new(n, 0.0) } else { Index::new(f64::NAN, 0.0) }
+    if n.is_finite() && n > 0.0 {
+        Index::new(n, 0.0)
+    } else {
+        Index::new(f64::NAN, 0.0)
+    }
 }
 
 /// Sellmeier's equation with a variable term count:
@@ -121,7 +125,10 @@ impl SellmeierN {
 
     /// Build from `(Bᵢ, Cᵢ)` pairs.
     pub fn from_pairs(pairs: impl IntoIterator<Item = (f64, f64)>) -> Self {
-        Self { offset: 0.0, terms: pairs.into_iter().collect() }
+        Self {
+            offset: 0.0,
+            terms: pairs.into_iter().collect(),
+        }
     }
 
     /// Build from alternating `[B₁, C₁, B₂, C₂, …]`, the coefficient order of
@@ -139,13 +146,21 @@ impl SellmeierN {
     /// n of Schott N-BK7 at the d line is 1.51680.
     #[must_use]
     pub fn bk7() -> Self {
-        Self::from_pairs([(1.039_612_12, 0.006_000_698_67), (0.231_792_344, 0.020_017_914_4), (1.010_469_45, 103.560_653)])
+        Self::from_pairs([
+            (1.039_612_12, 0.006_000_698_67),
+            (0.231_792_344, 0.020_017_914_4),
+            (1.010_469_45, 103.560_653),
+        ])
     }
 
     /// Fused silica, Malitson 1965.
     #[must_use]
     pub fn fused_silica() -> Self {
-        Self::from_pairs([(0.696_166_3, 0.004_679_148_26), (0.407_942_6, 0.013_512_063_1), (0.897_479_4, 97.934_002_5)])
+        Self::from_pairs([
+            (0.696_166_3, 0.004_679_148_26),
+            (0.407_942_6, 0.013_512_063_1),
+            (0.897_479_4, 97.934_002_5),
+        ])
     }
 
     /// Diamond (Peter 1923), two terms.
@@ -157,38 +172,62 @@ impl SellmeierN {
     /// Schott N-SF11.
     #[must_use]
     pub fn n_sf11() -> Self {
-        Self::from_pairs([(1.737_596_95, 0.013_188_707), (0.313_747_346, 0.062_306_814_2), (1.898_781_01, 155.236_29)])
+        Self::from_pairs([
+            (1.737_596_95, 0.013_188_707),
+            (0.313_747_346, 0.062_306_814_2),
+            (1.898_781_01, 155.236_29),
+        ])
     }
 
     /// Schott F2.
     #[must_use]
     pub fn f2() -> Self {
-        Self::from_pairs([(1.345_333_59, 0.009_977_438_71), (0.209_073_176, 0.047_045_076_7), (0.937_357_162, 111.886_764)])
+        Self::from_pairs([
+            (1.345_333_59, 0.009_977_438_71),
+            (0.209_073_176, 0.047_045_076_7),
+            (0.937_357_162, 111.886_764),
+        ])
     }
 
     /// Schott N-SK16, the 620603 crown a prescription quotes as SK16: `n_d`
     /// 1.62041, `V_d` 60.32, fitted over 0.31–2.5 µm.
     #[must_use]
     pub fn n_sk16() -> Self {
-        Self::from_pairs([(1.343_177_74, 0.007_046_873_39), (0.241_144_399, 0.022_900_5), (0.994_317_969, 92.750_852_6)])
+        Self::from_pairs([
+            (1.343_177_74, 0.007_046_873_39),
+            (0.241_144_399, 0.022_900_5),
+            (0.994_317_969, 92.750_852_6),
+        ])
     }
 
     /// Schott N-SF5: `n_d` 1.67271, `V_d` 32.25, fitted over 0.37–2.5 µm.
     #[must_use]
     pub fn n_sf5() -> Self {
-        Self::from_pairs([(1.524_818_89, 0.011_254_756), (0.187_085_527, 0.058_899_539_2), (1.427_290_15, 129.141_675)])
+        Self::from_pairs([
+            (1.524_818_89, 0.011_254_756),
+            (0.187_085_527, 0.058_899_539_2),
+            (1.427_290_15, 129.141_675),
+        ])
     }
 
     /// OHARA S-LAM3: `n_d` 1.71700, `V_d` 47.93, fitted over 0.34–2.4 µm.
     #[must_use]
     pub fn s_lam3() -> Self {
-        Self::from_pairs([(1.642_587_13, 0.008_682_460_2), (0.239_634_61, 0.035_122_624_2), (1.224_830_26, 116.604_369)])
+        Self::from_pairs([
+            (1.642_587_13, 0.008_682_460_2),
+            (0.239_634_61, 0.035_122_624_2),
+            (1.224_830_26, 116.604_369),
+        ])
     }
 
     /// OHARA S-BAH11: `n_d` 1.66672, `V_d` 48.33, fitted over 0.34–2.4 µm.
     #[must_use]
     pub fn s_bah11() -> Self {
-        Self::from_pairs([(1.571_388_6, 0.009_108_079_36), (0.147_869_313, 0.040_240_168_4), (1.280_928_46, 130.399_367)])
+        Self::from_pairs([
+            (1.571_388_6, 0.009_108_079_36),
+            (0.147_869_313, 0.040_240_168_4),
+            (1.280_928_46, 130.399_367),
+        ])
     }
 
     /// navette's model for this fit, when navette covers it.
@@ -254,7 +293,12 @@ impl Cauchy {
 
 impl Dispersion for Cauchy {
     fn nk(&self, wavelength_nm: ArrayView1<f64>) -> Array1<Index> {
-        Model::Cauchy { a: self.a, b: self.b, c: self.c }.nk(wavelength_nm)
+        Model::Cauchy {
+            a: self.a,
+            b: self.b,
+            c: self.c,
+        }
+        .nk(wavelength_nm)
     }
 }
 
@@ -329,7 +373,13 @@ impl Herzberger {
                 coefficients.len()
             )));
         }
-        let (a, d, e, b, c) = (coefficients[0], coefficients[1], coefficients[2], coefficients[3], coefficients[4]);
+        let (a, d, e, b, c) = (
+            coefficients[0],
+            coefficients[1],
+            coefficients[2],
+            coefficients[3],
+            coefficients[4],
+        );
         Ok(Self { a, b, c, d, e })
     }
 }
@@ -501,8 +551,7 @@ impl Dispersion for Extended2 {
             let um = wavelength_nm * 1e-3;
             let l2 = um * um;
             let inverse = 1.0 / l2;
-            let n_squared =
-                a0 + a1 * l2 + inverse * (a2 + inverse * (a3 + inverse * a4)) + l2 * l2 * (a5 + a6 * l2);
+            let n_squared = a0 + a1 * l2 + inverse * (a2 + inverse * (a3 + inverse * a4)) + l2 * l2 * (a5 + a6 * l2);
             index_from_n_squared(n_squared)
         })
     }
@@ -558,7 +607,11 @@ impl PowerSeries {
     /// A series in `n²` when `squared` is set, in `n` otherwise.
     #[must_use]
     pub fn new(squared: bool) -> Self {
-        Self { squared, offset: 0.0, terms: Vec::new() }
+        Self {
+            squared,
+            offset: 0.0,
+            terms: Vec::new(),
+        }
     }
 
     /// Add one term `c·λ^exponent`, λ in µm.
@@ -601,11 +654,14 @@ impl Dispersion for PowerSeries {
         let squared = self.squared;
         map_nm(wavelength_nm, |wavelength_nm| {
             let um = wavelength_nm * 1e-3;
-            let value = self
-                .terms
-                .iter()
-                .fold(self.offset, |sum, (coefficient, exponent)| sum + coefficient * um.powf(*exponent));
-            if squared { index_from_n_squared(value) } else { index_from_n(value) }
+            let value = self.terms.iter().fold(self.offset, |sum, (coefficient, exponent)| {
+                sum + coefficient * um.powf(*exponent)
+            });
+            if squared {
+                index_from_n_squared(value)
+            } else {
+                index_from_n(value)
+            }
         })
     }
 }
@@ -661,7 +717,9 @@ impl RefindexFormula {
     /// not finite, or the coefficient count does not fit the equation.
     pub fn new(code: u8, coefficients: &[f64]) -> Result<Self> {
         if !coefficients.iter().all(|c| c.is_finite()) {
-            return Err(Error::InvalidParameter(format!("formula {code}: coefficients must be finite")));
+            return Err(Error::InvalidParameter(format!(
+                "formula {code}: coefficients must be finite"
+            )));
         }
         let count = coefficients.len();
         let odd_pairs = count >= 1 && !count.is_multiple_of(2);
@@ -672,15 +730,22 @@ impl RefindexFormula {
                 }
                 let offset = coefficients[0];
                 let squared = code == 1;
-                let terms = pairs_from(coefficients, 1)
-                    .into_iter()
-                    .map(|(coefficient, resonance)| (coefficient, if squared { resonance * resonance } else { resonance }));
-                RefindexModel::Sellmeier(SellmeierN { offset, terms: terms.collect::<Vec<_>>() })
+                let terms = pairs_from(coefficients, 1).into_iter().map(|(coefficient, resonance)| {
+                    (coefficient, if squared { resonance * resonance } else { resonance })
+                });
+                RefindexModel::Sellmeier(SellmeierN {
+                    offset,
+                    terms: terms.collect::<Vec<_>>(),
+                })
             }
             3 => RefindexModel::PowerSeries(PowerSeries::from_coefficients(true, coefficients)?),
             4 => {
                 if count < 9 || count.is_multiple_of(2) {
-                    return Err(bad_arity(code, "at least nine coefficients, pairs after the ninth", count));
+                    return Err(bad_arity(
+                        code,
+                        "at least nine coefficients, pairs after the ninth",
+                        count,
+                    ));
                 }
                 RefindexModel::Formula4(coefficients.to_vec())
             }
@@ -717,7 +782,11 @@ impl RefindexFormula {
                 )));
             }
         };
-        Ok(Self { code, coefficients: coefficients.to_vec(), model })
+        Ok(Self {
+            code,
+            coefficients: coefficients.to_vec(),
+            model,
+        })
     }
 
     /// The published formula number, 1–9.
@@ -844,21 +913,32 @@ impl DrudeLorentz {
     /// Construct from a background permittivity and explicit terms.
     #[must_use]
     pub fn new(epsilon_infinity: f64, oscillators: Vec<Oscillator>) -> Self {
-        Self { epsilon_infinity, oscillators }
+        Self {
+            epsilon_infinity,
+            oscillators,
+        }
     }
 
     /// Add a free-electron (Drude) term with plasma frequency `wp` and damping
     /// `gamma`, both angular frequencies in rad/s.
     #[must_use]
     pub fn drude(mut self, wp: f64, gamma: f64) -> Self {
-        self.oscillators.push(Oscillator { strength: wp * wp, omega0: 0.0, gamma });
+        self.oscillators.push(Oscillator {
+            strength: wp * wp,
+            omega0: 0.0,
+            gamma,
+        });
         self
     }
 
     /// Add a bound-electron (Lorentz) term.
     #[must_use]
     pub fn lorentz(mut self, strength: f64, omega0: f64, gamma: f64) -> Self {
-        self.oscillators.push(Oscillator { strength, omega0, gamma });
+        self.oscillators.push(Oscillator {
+            strength,
+            omega0,
+            gamma,
+        });
         self
     }
 
@@ -900,7 +980,10 @@ impl DrudeLorentz {
                 eps_inf: self.epsilon_infinity,
                 osc: oscillators(bound)?,
             }),
-            None => Some(Model::Lorentz { osc: oscillators(bound)?, eps_inf: self.epsilon_infinity }),
+            None => Some(Model::Lorentz {
+                osc: oscillators(bound)?,
+                eps_inf: self.epsilon_infinity,
+            }),
         }
     }
 }

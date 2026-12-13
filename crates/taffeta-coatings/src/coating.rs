@@ -60,7 +60,12 @@ impl NavetteSample {
     /// The unpolarized power split this sample carries.
     #[must_use]
     pub fn power(&self) -> Power {
-        Power { rs: self.rs, rp: self.rp, ts: self.ts, tp: self.tp }
+        Power {
+            rs: self.rs,
+            rp: self.rp,
+            ts: self.ts,
+            tp: self.tp,
+        }
     }
 
     /// The complex amplitudes, `(rs, rp, ts, tp)`, as the solve returns them.
@@ -228,7 +233,9 @@ pub(crate) fn solve_grid(
     front: bool,
 ) -> Result<GridSolve, CoatingError> {
     if wavelengths.is_empty() || sin_theta.is_empty() {
-        return Err(CoatingError::InvalidGrid { what: "an empty wavelength or angle grid".to_string() });
+        return Err(CoatingError::InvalidGrid {
+            what: "an empty wavelength or angle grid".to_string(),
+        });
     }
     if incident.len() != wavelengths.len() || exit.len() != wavelengths.len() {
         return Err(CoatingError::InvalidGrid {
@@ -236,14 +243,23 @@ pub(crate) fn solve_grid(
         });
     }
     if !wavelengths.iter().chain(sin_theta.iter()).all(|v| v.is_finite())
-        || !incident.iter().chain(exit.iter()).all(|z| z.re.is_finite() && z.im.is_finite())
+        || !incident
+            .iter()
+            .chain(exit.iter())
+            .all(|z| z.re.is_finite() && z.im.is_finite())
     {
-        return Err(CoatingError::NonFinite { what: "wavelength, angle or index" });
+        return Err(CoatingError::NonFinite {
+            what: "wavelength, angle or index",
+        });
     }
     // navette's solver rejects gain and silently flattens an absorbing
     // ambient; refuse both here, where the values that caused it are still in
     // hand.
-    if let Some(z) = incident.iter().find(|z| z.im < 0.0).or_else(|| exit.iter().find(|z| z.im < 0.0)) {
+    if let Some(z) = incident
+        .iter()
+        .find(|z| z.im < 0.0)
+        .or_else(|| exit.iter().find(|z| z.im < 0.0))
+    {
         return Err(CoatingError::GainMedium { k: z.im });
     }
     if let Some(z) = incident.iter().find(|z| z.im != 0.0) {
@@ -251,16 +267,23 @@ pub(crate) fn solve_grid(
     }
 
     let structure = stack.to_navette(front, INCIDENT, EXIT);
-    let provider = CallProvider { registry, incident, exit };
+    let provider = CallProvider {
+        registry,
+        incident,
+        exit,
+    };
     // Resolve the films before navette does, so a missing material comes back
     // as the name it is rather than inside navette's validation text.
     for layer in stack.layers() {
         if !provider.contains(&layer.material) {
-            return Err(CoatingError::UnknownMaterial { name: layer.material.clone() });
+            return Err(CoatingError::UnknownMaterial {
+                name: layer.material.clone(),
+            });
         }
     }
-    let (_warnings, arrays, _spans) =
-        structure.solver_inputs(&provider, wavelengths).map_err(CoatingError::from_navette)?;
+    let (_warnings, arrays, _spans) = structure
+        .solver_inputs(&provider, wavelengths)
+        .map_err(CoatingError::from_navette)?;
     if let Some(gain) = arrays.indices.iter().find(|z| z.im < 0.0) {
         return Err(CoatingError::GainMedium { k: gain.im });
     }
@@ -518,7 +541,14 @@ impl NavetteCoating {
     /// For a trace, build a [`crate::CoatingLut`] instead and call its
     /// `amplitudes`/`jones`: this door solves navette per call.
     #[must_use]
-    pub fn amplitudes(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> (Index, Index, Index, Index) {
+    pub fn amplitudes(
+        &self,
+        cos_i: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+    ) -> (Index, Index, Index, Index) {
         match self.sample(cos_i, wavelength_nm, n1, n2, front) {
             Ok(sample) => sample.amplitudes(),
             Err(error) => {
@@ -529,9 +559,24 @@ impl NavetteCoating {
     }
 
     /// Solves without consulting the cache.
-    fn solve(&self, sin_theta: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Result<NavetteSample, CoatingError> {
-        solve_grid(&self.stack, &self.registry, &[wavelength_nm], &[sin_theta], &[n1], &[n2], front)
-            .map(|grid| grid.sample_at(0, 0))
+    fn solve(
+        &self,
+        sin_theta: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+    ) -> Result<NavetteSample, CoatingError> {
+        solve_grid(
+            &self.stack,
+            &self.registry,
+            &[wavelength_nm],
+            &[sin_theta],
+            &[n1],
+            &[n2],
+            front,
+        )
+        .map(|grid| grid.sample_at(0, 0))
     }
 
     /// Records a failure and warns about the first one.
@@ -587,7 +632,14 @@ impl Coating for NavetteCoating {
     /// The solve's own answer, or the refusal — no Fresnel stand-in, no counter
     /// and no warning. This is the door for a caller that must not trace
     /// against a stand-in; see [`CoatingError`] for what a solve can report.
-    fn try_response(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Result<Power, CoreCoatingError> {
+    fn try_response(
+        &self,
+        cos_i: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+    ) -> Result<Power, CoreCoatingError> {
         self.sample(cos_i, wavelength_nm, n1, n2, front)
             .map(|sample| sample.power())
             .map_err(CoreCoatingError::from)

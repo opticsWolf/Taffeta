@@ -25,8 +25,8 @@
 use std::collections::BTreeMap;
 
 use super::assembly::{
-    AssemblyDocument, ComponentRef, FrameSpec, InstanceSpec, InterfaceKind, RelationKind,
-    RelationSpec, SurfaceAddress, SurfaceSelector,
+    AssemblyDocument, ComponentRef, FrameSpec, InstanceSpec, InterfaceKind, RelationKind, RelationSpec, SurfaceAddress,
+    SurfaceSelector,
 };
 use super::common::Conventions;
 use super::component::ComponentDocument;
@@ -67,12 +67,7 @@ pub fn resolve_placements(
     let mut placements = BTreeMap::new();
     let mut visiting = Vec::new();
     for instance in &doc.instances {
-        let _ = ctx.placement_of(
-            &instance.id,
-            &mut placements,
-            &mut visiting,
-            &mut diagnostics,
-        );
+        let _ = ctx.placement_of(&instance.id, &mut placements, &mut visiting, &mut diagnostics);
     }
     let failed = diagnostics.iter().any(Diagnostic::is_error);
     Resolved {
@@ -182,10 +177,7 @@ impl Ctx<'_> {
     /// The position of an instance in the document, so a diagnostic names the same path the
     /// structural checks use and the two passes cannot report one finding twice.
     fn index_of_instance(&self, id: &str) -> Option<usize> {
-        self.doc
-            .instances
-            .iter()
-            .position(|instance| instance.id == id)
+        self.doc.instances.iter().position(|instance| instance.id == id)
     }
 
     /// The index a surface address names, by number or by id.
@@ -201,17 +193,11 @@ impl Ctx<'_> {
         }
     }
 
-    fn index_of_selector(
-        &self,
-        instance: &str,
-        selector: Option<&SurfaceSelector>,
-    ) -> Option<usize> {
+    fn index_of_selector(&self, instance: &str, selector: Option<&SurfaceSelector>) -> Option<usize> {
         let component = self.component(instance)?;
         match selector {
             None => Some(0),
-            Some(SurfaceSelector::Index(index)) => {
-                (*index < component.surfaces.len()).then_some(*index)
-            }
+            Some(SurfaceSelector::Index(index)) => (*index < component.surfaces.len()).then_some(*index),
             Some(SurfaceSelector::Id(id)) => component
                 .surfaces
                 .iter()
@@ -239,9 +225,7 @@ impl Ctx<'_> {
             let b = SurfaceAddress::parse(&interface.between[1])?;
             let first_address = (a.instance.clone(), self.index_of(&a)?);
             let second_address = (b.instance.clone(), self.index_of(&b)?);
-            let same = |left: &(String, usize), right: &(&str, usize)| {
-                left.0 == right.0 && left.1 == right.1
-            };
+            let same = |left: &(String, usize), right: &(&str, usize)| left.0 == right.0 && left.1 == right.1;
             let spans = (same(&first_address, &first) && same(&second_address, &second))
                 || (same(&first_address, &second) && same(&second_address, &first));
             spans.then(|| interface.bond_thickness_mm.unwrap_or(0.0))
@@ -341,9 +325,7 @@ impl Ctx<'_> {
         let z_b = self.vertex_mm(id, face_b)?;
 
         let axial_mm = match relation.kind {
-            RelationKind::FaceContact => {
-                z_a + self.gap_for(id, face_b, &address, path, relation, out)?
-            }
+            RelationKind::FaceContact => z_a + self.gap_for(id, face_b, &address, path, relation, out)?,
             RelationKind::AxisCoincident | RelationKind::Concentric => {
                 let Some(authored) = self.instance(id).and_then(|instance| instance.frame) else {
                     out.push(Diagnostic::error(
@@ -406,16 +388,9 @@ impl Ctx<'_> {
     }
 
     /// Warns when a relation moved an instance away from the frame its author wrote.
-    fn check_frame(
-        &self,
-        index: usize,
-        authored: &FrameSpec,
-        derived: &FrameSpec,
-        out: &mut Vec<Diagnostic>,
-    ) {
+    fn check_frame(&self, index: usize, authored: &FrameSpec, derived: &FrameSpec, out: &mut Vec<Diagnostic>) {
         let offset_mm = distance(authored.decenter_mm, derived.decenter_mm);
-        let axis_arcsec =
-            axis_angle_arcsec(&rotation(authored.tilt_deg), &rotation(derived.tilt_deg));
+        let axis_arcsec = axis_angle_arcsec(&rotation(authored.tilt_deg), &rotation(derived.tilt_deg));
         let tolerance_mm = self.conventions.frame_agreement_tolerance_mm;
         let tolerance_arcsec = self.conventions.frame_agreement_tolerance_arcsec;
         if offset_mm > tolerance_mm || axis_arcsec > tolerance_arcsec {
@@ -491,9 +466,7 @@ mod tests {
                 r#"{{"geometry":{{"type":"conic","radius_mm":{radius}}},"interaction":{{"type":"refractive"}},"to_next_mm":{thickness},"medium_after":{{"ref":"N-BK7"}}}},"#
             ));
         }
-        surfaces.push_str(
-            r#"{"geometry":{"type":"conic","radius_mm":-20.0},"interaction":{"type":"refractive"}}"#,
-        );
+        surfaces.push_str(r#"{"geometry":{"type":"conic","radius_mm":-20.0},"interaction":{"type":"refractive"}}"#);
         let text = format!(
             r#"{{"format":"taffeta.component/1","name":"{name}","medium":{{"ref":"N-BK7"}},
                  "surfaces":[{surfaces}]}}"#
@@ -517,11 +490,7 @@ mod tests {
             "{:?}",
             l2.decenter_mm
         );
-        assert!(
-            (l2.decenter_mm[2] - 7.005).abs() < 1e-12,
-            "{:?}",
-            l2.decenter_mm
-        );
+        assert!((l2.decenter_mm[2] - 7.005).abs() < 1e-12, "{:?}", l2.decenter_mm);
         assert_eq!(l2.tilt_deg, [0.0, 0.0, 0.0]);
     }
 
@@ -574,10 +543,8 @@ mod tests {
 
     #[test]
     fn a_gap_that_contradicts_the_cement_is_an_error() {
-        let text = editor_of("example-doublet.assembly.json").replace(
-            "\"self_face\": 0 }",
-            "\"self_face\": 0, \"gap_mm\": 0.010 }",
-        );
+        let text = editor_of("example-doublet.assembly.json")
+            .replace("\"self_face\": 0 }", "\"self_face\": 0, \"gap_mm\": 0.010 }");
         let doc = assembly_of(&text);
         let resolved = resolve_placements(&doc, &load_example);
         assert!(resolved.placements.is_none());
@@ -611,10 +578,8 @@ mod tests {
 
     #[test]
     fn a_frame_that_disagrees_warns_rather_than_fails() {
-        let text = editor_of("example-doublet.assembly.json").replace(
-            "\"decenter_mm\": [0, 0, 7.005]",
-            "\"decenter_mm\": [0, 0, 7.02]",
-        );
+        let text = editor_of("example-doublet.assembly.json")
+            .replace("\"decenter_mm\": [0, 0, 7.005]", "\"decenter_mm\": [0, 0, 7.02]");
         let doc = assembly_of(&text);
         let resolved = resolve_placements(&doc, &load_example);
         assert!(resolved.placements.is_some(), "{:?}", resolved.diagnostics);
@@ -633,11 +598,7 @@ mod tests {
         );
         let doc = assembly_of(&text);
         let resolved = resolve_placements(&doc, &load_example);
-        let warnings: Vec<&Diagnostic> = resolved
-            .diagnostics
-            .iter()
-            .filter(|d| d.code == "W010")
-            .collect();
+        let warnings: Vec<&Diagnostic> = resolved.diagnostics.iter().filter(|d| d.code == "W010").collect();
         assert_eq!(warnings.len(), 1, "{:?}", resolved.diagnostics);
         assert!(warnings[0].message.contains("arcsec"));
     }

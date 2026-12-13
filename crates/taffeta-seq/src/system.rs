@@ -286,7 +286,10 @@ impl SeqSurface {
     /// The surface's clear semi-diameter in mm, when it has an aperture.
     #[must_use]
     pub fn semi_diameter_mm(&self) -> Option<f64> {
-        self.surface.aperture.as_ref().map(taffeta_core::Aperture::max_radial_extent)
+        self.surface
+            .aperture
+            .as_ref()
+            .map(taffeta_core::Aperture::max_radial_extent)
     }
 }
 
@@ -308,7 +311,11 @@ impl SequentialSystem {
     /// An empty system with a vacuum object space and an object at infinity.
     #[must_use]
     pub fn new(object: Arc<dyn Material>, conjugate: Conjugate) -> Self {
-        Self { object, conjugate, surfaces: Vec::new() }
+        Self {
+            object,
+            conjugate,
+            surfaces: Vec::new(),
+        }
     }
 
     /// An empty system in vacuum, object at infinity.
@@ -348,11 +355,7 @@ impl SequentialSystem {
         if let Some(r) = semi_diameter_mm {
             surface = surface.with_aperture(taffeta_core::Aperture::circular(r));
         }
-        Ok(self.with(SeqSurface::new(
-            surface,
-            medium_after,
-            thickness_mm,
-        )))
+        Ok(self.with(SeqSurface::new(surface, medium_after, thickness_mm)))
     }
 
     /// Declares surface `index` the aperture stop.
@@ -700,7 +703,10 @@ impl ResolvedSurface {
     /// The surface's clear semi-diameter in mm.
     #[must_use]
     pub fn semi_diameter_mm(&self) -> Option<f64> {
-        self.surface.aperture.as_ref().map(taffeta_core::Aperture::max_radial_extent)
+        self.surface
+            .aperture
+            .as_ref()
+            .map(taffeta_core::Aperture::max_radial_extent)
     }
 
     /// What the surface does to a ray.
@@ -728,8 +734,7 @@ impl ResolvedSurface {
     #[must_use]
     pub fn paraxial_power(&self, n_before: f64, n_after: f64, wavelength_nm: f64) -> f64 {
         let n_after = if self.is_reflective() { n_before } else { n_after };
-        self.direction_sign()
-            * self.surface.paraxial_power(n_before, n_after, wavelength_nm)
+        self.direction_sign() * self.surface.paraxial_power(n_before, n_after, wavelength_nm)
     }
 }
 
@@ -841,7 +846,10 @@ impl ResolvedSystem {
     /// [`SeqError::IndexOutOfRange`] when `i` is not a surface.
     pub fn index_after(&self, i: usize, wavelength_nm: f64) -> Result<f64> {
         let count = self.surfaces.len();
-        let s = self.surfaces.get(i).ok_or(SeqError::IndexOutOfRange { index: i, count })?;
+        let s = self
+            .surfaces
+            .get(i)
+            .ok_or(SeqError::IndexOutOfRange { index: i, count })?;
         Ok(s.medium_after.n(wavelength_nm))
     }
 }
@@ -881,21 +889,14 @@ mod tests {
         let air: Arc<dyn Material> = Arc::new(Vacuum);
         let mut system = SequentialSystem::vacuum();
         system.push(plane(Arc::new(Refractive::default()), Arc::clone(&air), 10.0));
-        system.push(
-            plane(Arc::new(Refractive::default()), Arc::clone(&air), 30.0)
-                .with_role(SurfaceRole::Stop),
-        );
-        system.push(
-            plane(Arc::new(Reflective::default()), Arc::clone(&air), 0.0).with_break(tilt_x(45.0)),
-        );
+        system.push(plane(Arc::new(Refractive::default()), Arc::clone(&air), 30.0).with_role(SurfaceRole::Stop));
+        system.push(plane(Arc::new(Reflective::default()), Arc::clone(&air), 0.0).with_break(tilt_x(45.0)));
         system.push(
             plane(Arc::new(PassThrough), Arc::clone(&air), -20.0)
                 .with_break(tilt_x(45.0))
                 .with_role(SurfaceRole::Dummy),
         );
-        system.push(
-            plane(Arc::new(PassThrough), air, 0.0).with_role(SurfaceRole::Image),
-        );
+        system.push(plane(Arc::new(PassThrough), air, 0.0).with_role(SurfaceRole::Image));
         Ok(system)
     }
 
@@ -938,13 +939,15 @@ mod tests {
         // `fold_mirror_90deg.zmx`, and it must keep its numbers.
         let air: Arc<dyn Material> = Arc::new(Vacuum);
         let mut system = SequentialSystem::vacuum();
-        system.push(
-            plane(Arc::new(Reflective::default()), Arc::clone(&air), 20.0).with_break(tilt_x(45.0)),
-        );
+        system.push(plane(Arc::new(Reflective::default()), Arc::clone(&air), 20.0).with_break(tilt_x(45.0)));
         system.push(plane(Arc::new(PassThrough), air, 0.0).with_role(SurfaceRole::Image));
         assert!(system.folds_at_mirrors());
         let resolved = system.resolve()?;
-        assert_at(resolved.surfaces()[1].vertex(), Vec3::new(0.0, 20.0, 0.0), "the folded image");
+        assert_at(
+            resolved.surfaces()[1].vertex(),
+            Vec3::new(0.0, 20.0, 0.0),
+            "the folded image",
+        );
         assert!(resolved.surfaces().iter().all(|s| !s.reversed), "no return leg");
         Ok(())
     }
@@ -982,7 +985,10 @@ mod tests {
         system.push(plane(Arc::new(PassThrough), air, 0.0));
         match system.validate() {
             Err(SeqError::InvalidSurface { index: 0, reason }) => {
-                assert!(reason.contains("returns legs") || reason.contains("return legs"), "{reason}");
+                assert!(
+                    reason.contains("returns legs") || reason.contains("return legs"),
+                    "{reason}"
+                );
             }
             other => panic!("expected a refusal at surface 0, got {other:?}"),
         }

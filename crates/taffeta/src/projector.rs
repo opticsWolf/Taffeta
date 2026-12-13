@@ -111,10 +111,7 @@ impl ProjectorSource {
     #[must_use]
     pub fn beam_angles_deg(&self) -> (Vec<f64>, Vec<f64>) {
         let to_degrees = |values: &[f64]| values.iter().map(|v| v.to_degrees()).collect();
-        (
-            to_degrees(&self.beam_angles_rad.0),
-            to_degrees(&self.beam_angles_rad.1),
-        )
+        (to_degrees(&self.beam_angles_rad.0), to_degrees(&self.beam_angles_rad.1))
     }
 }
 
@@ -137,9 +134,7 @@ pub fn projector_source(
     placement: &ProjectorPlacement,
 ) -> Result<ProjectorSource> {
     if fields.is_empty() {
-        return Err(Error::InvalidParameter(
-            "a projector needs at least one field".into(),
-        ));
+        return Err(Error::InvalidParameter("a projector needs at least one field".into()));
     }
     let forward = unit(placement.forward, "the projector's forward axis")?;
     let up = unit(placement.up, "the projector's up axis")?;
@@ -233,11 +228,19 @@ fn axes(fields: &FieldGroup) -> Result<(Vec<FieldCoordinate>, Vec<FieldCoordinat
     Ok((
         distinct(x_values)
             .into_iter()
-            .map(|value| FieldCoordinate { value, is_angular, axis: Axis::X })
+            .map(|value| FieldCoordinate {
+                value,
+                is_angular,
+                axis: Axis::X,
+            })
             .collect(),
         distinct(y_values)
             .into_iter()
-            .map(|value| FieldCoordinate { value, is_angular, axis: Axis::Y })
+            .map(|value| FieldCoordinate {
+                value,
+                is_angular,
+                axis: Axis::Y,
+            })
             .collect(),
     ))
 }
@@ -270,10 +273,7 @@ impl FieldCoordinate {
 /// Two values that agree to a part in a million of their magnitude are one
 /// field, so a file that writes `10` and `10.0000000000001` samples it once.
 fn distinct(mut values: Vec<f64>) -> Vec<f64> {
-    values.sort_by(|left, right| {
-        left.partial_cmp(right)
-            .unwrap_or(core::cmp::Ordering::Equal)
-    });
+    values.sort_by(|left, right| left.partial_cmp(right).unwrap_or(core::cmp::Ordering::Equal));
     values.dedup_by(|left, right| {
         let scale = left.abs().max(right.abs()).max(1.0);
         (*left - *right).abs() <= 1e-9 * scale

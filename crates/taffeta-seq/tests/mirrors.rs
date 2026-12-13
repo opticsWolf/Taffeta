@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use taffeta_core::material::{Constant, Vacuum};
 use taffeta_core::types::{Ray, Vec3};
-use taffeta_core::{Aperture, Conic, CoordinateBreak, interaction, Surface};
+use taffeta_core::{Aperture, Conic, CoordinateBreak, Surface, interaction};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::system::{SeqSurface, SequentialSystem};
 use taffeta_seq::trace;
@@ -24,8 +24,10 @@ use taffeta_seq::trace;
 fn fold_mirror(z: f64, tilt_deg: f64, thickness_mm: f64) -> SeqSurface {
     let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(interaction::Reflective::default()))
         .with_aperture(Aperture::circular(20.0));
-    SeqSurface::new(surface, Arc::new(Vacuum), thickness_mm)
-        .with_break(CoordinateBreak::new(Vec3::new(0.0, 0.0, z), Vec3::new(tilt_deg, 0.0, 0.0)))
+    SeqSurface::new(surface, Arc::new(Vacuum), thickness_mm).with_break(CoordinateBreak::new(
+        Vec3::new(0.0, 0.0, z),
+        Vec3::new(tilt_deg, 0.0, 0.0),
+    ))
 }
 
 /// An inert plane, for marking a vertex.
@@ -64,8 +66,7 @@ fn a_45_degree_mirror_sends_the_beam_to_plus_y_and_the_image_lands_there() {
     common::assert_close(vertex.y, 20.0, 1e-12, "image vertex y");
     common::assert_close(image_frame.axis().y, 1.0, 1e-12, "image plane normal");
 
-    let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), common::D_LINE, 1.0)
-        .expect("the launch ray");
+    let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), common::D_LINE, 1.0).expect("the launch ray");
     let result = trace::trace(&resolved, &ray).expect("the folded trace runs");
     assert!(result.blocked.is_none(), "{:?}", result.blocked);
     assert_eq!(result.records.len(), 2);
@@ -99,8 +100,7 @@ fn a_spherical_mirror_focuses_at_half_its_radius() {
         let focal = radius.abs() / 2.0;
         let system = spherical_mirror(radius, 10.0, focal);
         let resolved = system.resolve().expect("the mirror resolves");
-        let paraxial =
-            ParaxialSystem::new(&resolved, common::D_LINE).expect("the paraxial model builds");
+        let paraxial = ParaxialSystem::new(&resolved, common::D_LINE).expect("the paraxial model builds");
         common::assert_close(
             paraxial.efl().expect("the mirror focuses"),
             focal,
@@ -117,8 +117,7 @@ fn a_spherical_mirror_focuses_at_half_its_radius() {
         // Real parallel rays also land on the axis at the image plane, up to the
         // spherical aberration of a sphere at that height.
         for height in [1.0_f64, 2.0] {
-            let ray = Ray::new(Vec3::new(0.0, height, -5.0), Vec3::z(), common::D_LINE, 1.0)
-                .expect("the launch ray");
+            let ray = Ray::new(Vec3::new(0.0, height, -5.0), Vec3::z(), common::D_LINE, 1.0).expect("the launch ray");
             let result = trace::trace(&resolved, &ray).expect("the mirror trace runs");
             assert!(result.blocked.is_none(), "{:?}", result.blocked);
             let image = result.record(1).expect("the image hit");
@@ -151,8 +150,7 @@ fn a_paraboloid_mirror_has_no_spherical_aberration() {
     system.push(dummy_plane(0.0));
     let resolved = system.resolve().expect("the system resolves");
     for height in [1.0_f64, 5.0, 9.0] {
-        let ray = Ray::new(Vec3::new(0.0, height, -5.0), Vec3::z(), common::D_LINE, 1.0)
-            .expect("the launch ray");
+        let ray = Ray::new(Vec3::new(0.0, height, -5.0), Vec3::z(), common::D_LINE, 1.0).expect("the launch ray");
         let result = trace::trace(&resolved, &ray).expect("the trace runs");
         let image = result.record(1).expect("the image hit");
         let miss = image.local.x.hypot(image.local.y);
@@ -164,7 +162,9 @@ fn a_paraboloid_mirror_has_no_spherical_aberration() {
 fn a_tilt_and_its_reversed_break_cancel_at_the_same_vertex() {
     // A break and the reversed break at one vertex are the identity, so a ray
     // through the pair is the ray through the plain stack.
-    let plain = SequentialSystem::vacuum().with(dummy_plane(0.0)).with(dummy_plane(10.0));
+    let plain = SequentialSystem::vacuum()
+        .with(dummy_plane(0.0))
+        .with(dummy_plane(10.0));
     let tilt = CoordinateBreak::new(Vec3::new(0.7, -0.4, 0.0), Vec3::new(5.0, 3.0, 2.0));
     let broken = SequentialSystem::vacuum()
         .with(dummy_plane(0.0).with_break(tilt))
@@ -189,11 +189,12 @@ fn a_tilt_and_its_reversed_break_cancel_at_the_same_vertex() {
 
     // The ray through the break's own vertex, so that it meets both surfaces at
     // the same point and the pair is a genuine single-vertex sandwich.
-    let ray = Ray::new(Vec3::new(0.7, -0.4, -2.0), Vec3::z(), common::D_LINE, 1.0)
-        .expect("the launch ray");
+    let ray = Ray::new(Vec3::new(0.7, -0.4, -2.0), Vec3::z(), common::D_LINE, 1.0).expect("the launch ray");
     let first = trace::trace(&plain, &ray).expect("the plain trace");
     let second = trace::trace(&broken, &ray).expect("the broken trace");
-    let hit_a = first.record(1).unwrap_or_else(|| panic!("the plain hit is missing: {:?}", first.blocked));
+    let hit_a = first
+        .record(1)
+        .unwrap_or_else(|| panic!("the plain hit is missing: {:?}", first.blocked));
     let hit_b = second
         .record(1)
         .unwrap_or_else(|| panic!("the broken hit is missing: blocked at {:?}", second.blocked));
@@ -206,7 +207,9 @@ fn a_decentered_element_returns_to_the_parent_frame() {
     // A pure decenter commutes with the thickness, so the return break puts the
     // following surface exactly where the unbroken stack has it.
     let decenter = Vec3::new(1.5, -0.75, 0.0);
-    let plain = SequentialSystem::vacuum().with(dummy_plane(12.0)).with(dummy_plane(0.0));
+    let plain = SequentialSystem::vacuum()
+        .with(dummy_plane(12.0))
+        .with(dummy_plane(0.0));
     let decentered = SequentialSystem::vacuum()
         .with(dummy_plane(12.0).with_break(CoordinateBreak::new(decenter, Vec3::zeros())))
         .with(
@@ -226,8 +229,7 @@ fn a_decentered_element_returns_to_the_parent_frame() {
     );
 
     // The decentered plane is the same infinite plane, so the rays are too.
-    let ray = Ray::new(Vec3::new(0.4, -0.2, -2.0), Vec3::z(), common::D_LINE, 1.0)
-        .expect("the launch ray");
+    let ray = Ray::new(Vec3::new(0.4, -0.2, -2.0), Vec3::z(), common::D_LINE, 1.0).expect("the launch ray");
     let a = trace::trace(&plain, &ray).expect("the plain trace");
     let b = trace::trace(&decentered, &ray).expect("the decentered trace");
     assert_eq!(a.records.len(), 2);
@@ -275,7 +277,12 @@ fn a_tilted_glass_plate_shifts_the_beam_without_turning_it() {
     // The exit ray keeps the launch direction and is displaced in y. A positive
     // tilt about x leans the plate's normal toward −y, so the beam follows it.
     let exit = result.exit;
-    common::assert_close((exit.direction - Vec3::z()).norm(), 0.0, 1e-12, "the beam is not turned");
+    common::assert_close(
+        (exit.direction - Vec3::z()).norm(),
+        0.0,
+        1e-12,
+        "the beam is not turned",
+    );
     let shift_y = exit.origin.y;
     assert!(shift_y.abs() > 1e-6, "the beam must be displaced, got {shift_y}");
     common::assert_close(shift_y, -shift, 1e-9, "plate displacement");

@@ -10,8 +10,14 @@ use taffeta_materials::dispersion::SellmeierN;
 use taffeta_materials::thermal::{SchottThermal, Thermal, ThermalModel};
 
 /// N-BK7's datasheet thermal coefficients.
-const N_BK7_THERMAL: SchottThermal =
-    SchottThermal { d0: 1.86e-6, d1: 1.31e-8, d2: -1.37e-11, e0: 4.34e-7, e1: 6.27e-10, lambda_tk_um: 0.17 };
+const N_BK7_THERMAL: SchottThermal = SchottThermal {
+    d0: 1.86e-6,
+    d1: 1.31e-8,
+    d2: -1.37e-11,
+    e0: 4.34e-7,
+    e1: 6.27e-10,
+    lambda_tk_um: 0.17,
+};
 
 fn n_bk7(model: ThermalModel) -> Thermal<SellmeierN> {
     Thermal::new("N-BK7", SellmeierN::bk7(), model).with_validity(300.0, 2500.0)
@@ -35,8 +41,14 @@ fn thermal_material_heats_through_nk_env_only() {
     assert_eq!(material.name(), "N-BK7");
     assert_eq!(material.reference_c(), 20.0);
     assert_eq!(material.validity_nm(), Some((300.0, 2500.0)));
-    let cold = Environment { temperature_c: 20.0, pressure_pa: 101_325.0 };
-    let warm = Environment { temperature_c: 40.0, pressure_pa: 101_325.0 };
+    let cold = Environment {
+        temperature_c: 20.0,
+        pressure_pa: 101_325.0,
+    };
+    let warm = Environment {
+        temperature_c: 40.0,
+        pressure_pa: 101_325.0,
+    };
     assert_eq!(material.nk_env(587.6, &cold), material.nk(587.6));
     let shift = material.nk_env(587.6, &warm).re - material.n(587.6);
     assert!(shift > 0.0 && shift < 1e-4, "shift = {shift}");
@@ -46,7 +58,10 @@ fn thermal_material_heats_through_nk_env_only() {
 #[test]
 fn linear_model_is_dn_dt_times_delta_t() {
     let material = n_bk7(ThermalModel::Linear { dn_dt_per_k: 3.0e-6 });
-    let warm = Environment { temperature_c: 40.0, pressure_pa: 101_325.0 };
+    let warm = Environment {
+        temperature_c: 40.0,
+        pressure_pa: 101_325.0,
+    };
     let shift = material.nk_env(587.6, &warm).re - material.n(587.6);
     assert!((shift - 6.0e-5).abs() < 1e-12, "shift = {shift}");
     assert!(matches!(material.model(), ThermalModel::Linear { .. }));
@@ -57,7 +72,10 @@ fn linear_model_is_dn_dt_times_delta_t() {
 #[test]
 fn reference_temperature_can_move() {
     let material = n_bk7(ThermalModel::Linear { dn_dt_per_k: 1e-6 }).with_reference_c(0.0);
-    let at_zero = Environment { temperature_c: 0.0, pressure_pa: 101_325.0 };
+    let at_zero = Environment {
+        temperature_c: 0.0,
+        pressure_pa: 101_325.0,
+    };
     assert_eq!(material.nk_env(600.0, &at_zero), material.nk(600.0));
     assert_eq!(material.model().delta_n(1.5, 600.0, 0.0), 0.0);
 }
@@ -85,8 +103,14 @@ fn thermo_optic_slope_matches_the_n_sf5_datasheet() {
         }),
     );
     let slope = |nm: f64, lo: f64, hi: f64| {
-        let cold = Environment { temperature_c: lo, pressure_pa: 101_325.0 };
-        let warm = Environment { temperature_c: hi, pressure_pa: 101_325.0 };
+        let cold = Environment {
+            temperature_c: lo,
+            pressure_pa: 101_325.0,
+        };
+        let warm = Environment {
+            temperature_c: hi,
+            pressure_pa: 101_325.0,
+        };
         (material.nk_env(nm, &warm).re - material.nk_env(nm, &cold).re) / (hi - lo)
     };
     // Absolute dn/dT in units of 1e-6/K: 0.4 at 1060 nm, 2.0 at the e line.
@@ -96,5 +120,8 @@ fn thermo_optic_slope_matches_the_n_sf5_datasheet() {
     assert!((at_e - 2.0).abs() < 0.3, "e-line slope {at_e} vs 2.0");
     // And −40/−20 °C at 1060 nm: −0.5e-6/K.
     let cold_slope = slope(1060.0, -40.0, -20.0) * 1e6;
-    assert!((cold_slope + 0.5).abs() < 0.3, "cold 1060 nm slope {cold_slope} vs -0.5");
+    assert!(
+        (cold_slope + 0.5).abs() < 0.3,
+        "cold 1060 nm slope {cold_slope} vs -0.5"
+    );
 }

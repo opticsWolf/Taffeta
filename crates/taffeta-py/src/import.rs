@@ -7,8 +7,7 @@
 
 use pyo3::prelude::*;
 use taffeta::import::{
-    ImportReport as SeqReport, ImportWarning as SeqWarning, ImportWarningKind, ImportedSystem,
-    from_zmx, from_zmx_file,
+    ImportReport as SeqReport, ImportWarning as SeqWarning, ImportWarningKind, ImportedSystem, from_zmx, from_zmx_file,
 };
 
 use crate::error;

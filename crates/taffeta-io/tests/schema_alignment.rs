@@ -14,20 +14,14 @@ use serde_json::Value;
 use taffeta_io::document::{AssemblyDocument, ComponentDocument};
 
 fn schema_file(name: &str) -> Value {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("schemas")
-        .join(name);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("{} is unreadable: {e}", path.display()));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas").join(name);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{} is unreadable: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{} is not JSON: {e}", path.display()))
 }
 
 fn example(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(name);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("{} is unreadable: {e}", path.display()))
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{} is unreadable: {e}", path.display()))
 }
 
 fn declared_keys(schema: &Value) -> BTreeSet<String> {
@@ -42,9 +36,7 @@ fn declared_keys(schema: &Value) -> BTreeSet<String> {
 
 /// Asserts every key of `value` is declared in `schema.properties`.
 fn assert_declared(value: &Value, schema: &Value, path: &str) {
-    let object = value
-        .as_object()
-        .unwrap_or_else(|| panic!("{path} is not an object"));
+    let object = value.as_object().unwrap_or_else(|| panic!("{path} is not an object"));
     let declared = declared_keys(schema);
     let unexpected: Vec<&String> = object.keys().filter(|k| !declared.contains(*k)).collect();
     assert!(
@@ -68,28 +60,18 @@ fn the_format_tags_match_the_schemas() {
 #[test]
 fn a_component_serializes_into_keys_its_schema_declares() {
     let schema = schema_file("taffeta.component-1.schema.json");
-    let doc: ComponentDocument = serde_json::from_str(&example("example-achromat.component.json"))
-        .expect("the example parses");
+    let doc: ComponentDocument =
+        serde_json::from_str(&example("example-achromat.component.json")).expect("the example parses");
     let value = serde_json::to_value(&doc).expect("serializes");
 
     assert_declared(&value, &schema, "component");
 
     let surface_schema = &schema["$defs"]["surface"];
-    for (i, surface) in value["surfaces"]
-        .as_array()
-        .expect("surfaces")
-        .iter()
-        .enumerate()
-    {
+    for (i, surface) in value["surfaces"].as_array().expect("surfaces").iter().enumerate() {
         assert_declared(surface, surface_schema, &format!("surfaces[{i}]"));
     }
     let aperture_schema = &schema["$defs"]["aperture"];
-    for (i, surface) in value["surfaces"]
-        .as_array()
-        .expect("surfaces")
-        .iter()
-        .enumerate()
-    {
+    for (i, surface) in value["surfaces"].as_array().expect("surfaces").iter().enumerate() {
         if surface.get("aperture").is_some() {
             assert_declared(
                 &surface["aperture"],
@@ -103,34 +85,16 @@ fn a_component_serializes_into_keys_its_schema_declares() {
 #[test]
 fn an_assembly_serializes_into_keys_its_schema_declares() {
     let schema = schema_file("taffeta.assembly-1.schema.json");
-    let doc: AssemblyDocument = serde_json::from_str(&example("example-doublet.assembly.json"))
-        .expect("the example parses");
+    let doc: AssemblyDocument =
+        serde_json::from_str(&example("example-doublet.assembly.json")).expect("the example parses");
     let value = serde_json::to_value(&doc).expect("serializes");
 
     assert_declared(&value, &schema, "assembly");
-    for (i, instance) in value["instances"]
-        .as_array()
-        .expect("instances")
-        .iter()
-        .enumerate()
-    {
-        assert_declared(
-            instance,
-            &schema["$defs"]["instance"],
-            &format!("instances[{i}]"),
-        );
+    for (i, instance) in value["instances"].as_array().expect("instances").iter().enumerate() {
+        assert_declared(instance, &schema["$defs"]["instance"], &format!("instances[{i}]"));
     }
-    for (i, interface) in value["interfaces"]
-        .as_array()
-        .expect("interfaces")
-        .iter()
-        .enumerate()
-    {
-        assert_declared(
-            interface,
-            &schema["$defs"]["interface"],
-            &format!("interfaces[{i}]"),
-        );
+    for (i, interface) in value["interfaces"].as_array().expect("interfaces").iter().enumerate() {
+        assert_declared(interface, &schema["$defs"]["interface"], &format!("interfaces[{i}]"));
     }
 }
 
@@ -150,9 +114,15 @@ fn catalogue_fields_round_trip_and_are_declared_in_the_schemas() {
 
     let common = schema_file("taffeta.common-1.schema.json");
     for key in ["medium_ref", "coating_ref"] {
-        assert_eq!(common["$defs"][key]["oneOf"][0]["properties"]["catalogue"]["type"], "string");
+        assert_eq!(
+            common["$defs"][key]["oneOf"][0]["properties"]["catalogue"]["type"],
+            "string"
+        );
     }
-    assert_eq!(common["$defs"]["coating_ref"]["oneOf"][0]["properties"]["optional"]["type"], "boolean");
+    assert_eq!(
+        common["$defs"]["coating_ref"]["oneOf"][0]["properties"]["optional"]["type"],
+        "boolean"
+    );
 
     let mut assembly: Value = serde_json::from_str(&example("example-doublet.assembly.json")).expect("example");
     assembly["catalogue_order"] = serde_json::json!(["presets"]);
@@ -375,9 +345,7 @@ impl Schemas {
         if let Some(properties) = node.get("properties").and_then(Value::as_object) {
             for (key, sub) in properties {
                 out.entry(label.to_owned()).or_default().insert(key.clone());
-                if let Some((sub_label, sub_doc, sub_node)) =
-                    self.descend(doc, sub, label, expanded)
-                {
+                if let Some((sub_label, sub_doc, sub_node)) = self.descend(doc, sub, label, expanded) {
                     self.declared(sub_doc, sub_node, &sub_label, expanded, out);
                 }
             }
@@ -406,10 +374,8 @@ impl Schemas {
         out: &mut BTreeMap<String, BTreeSet<String>>,
     ) {
         let (doc, node) = self.deref(doc, node);
-        if let (Some(object), Some(properties)) = (
-            value.as_object(),
-            node.get("properties").and_then(Value::as_object),
-        ) {
+        if let (Some(object), Some(properties)) = (value.as_object(), node.get("properties").and_then(Value::as_object))
+        {
             for (key, inner) in object {
                 out.entry(label.to_owned()).or_default().insert(key.clone());
                 if let Some(sub) = properties.get(key) {
@@ -452,9 +418,7 @@ fn every_declared_property_is_exercised_or_listed() {
     }
 
     // Use side: every example read through its own document schema.
-    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("data");
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("data");
     for entry in std::fs::read_dir(&data).expect("tests/data exists") {
         let path = entry.expect("readable").path();
         if path.extension().is_none_or(|ext| ext != "json") {
@@ -462,10 +426,7 @@ fn every_declared_property_is_exercised_or_listed() {
         }
         let text = std::fs::read_to_string(&path).expect("example is readable");
         let value: Value = serde_json::from_str(&text).expect("example is JSON");
-        let is_assembly = value["format"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("assembly");
+        let is_assembly = value["format"].as_str().unwrap_or_default().contains("assembly");
         let (name, label) = if is_assembly {
             ("taffeta.assembly-1.schema.json", "assembly")
         } else {
@@ -484,9 +445,7 @@ fn every_declared_property_is_exercised_or_listed() {
             if key == "meta" {
                 continue;
             }
-            let reached = emitted
-                .get(label)
-                .is_some_and(|emitted| emitted.contains(key));
+            let reached = emitted.get(label).is_some_and(|emitted| emitted.contains(key));
             if !reached && !allowed.contains(&(label.as_str(), key.as_str())) {
                 unexercised.push(format!("{label}.{key}"));
             }

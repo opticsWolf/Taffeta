@@ -37,15 +37,15 @@ mod support;
 use std::sync::Arc;
 use std::time::Instant;
 
-use support::{air, n_glass, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass};
 
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, OrderEfficiency, TableEfficiency};
 use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    EdgeWalls, Eyebox, Face, GradedEfficiency, GratingSpec, LinearRamp, PupilGrid, Scene,
-    SceneSurface, SlabBuilder, SourceGrid, TraceConfig, TraceMode, Tracer, Uniformity,
+    EdgeWalls, Eyebox, Face, GradedEfficiency, GratingSpec, LinearRamp, PupilGrid, Scene, SceneSurface, SlabBuilder,
+    SourceGrid, TraceConfig, TraceMode, Tracer, Uniformity,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -150,18 +150,17 @@ fn fixture_with(fold_eta: f64, ghost: f64, pupil: (usize, usize)) -> core::resul
         vec![(1, 1.0)],
     )?;
     let fold = GratingSpec::with_table(
-        Aperture::rectangular((FOLD_TO - FOLD_FROM) / 2.0, HALF_HEIGHT)
-            .decentered((FOLD_TO + FOLD_FROM) / 2.0, 0.0),
+        Aperture::rectangular((FOLD_TO - FOLD_FROM) / 2.0, HALF_HEIGHT).decentered((FOLD_TO + FOLD_FROM) / 2.0, 0.0),
         PERIOD_FOLD_MM,
         core::f64::consts::FRAC_PI_2,
         vec![(1, fold_eta), (-1, fold_eta)],
     )?;
-    let base: Arc<dyn OrderEfficiency> =
-        Arc::new(TableEfficiency { orders: vec![(-1, 1.0), (-2, ghost)] });
+    let base: Arc<dyn OrderEfficiency> = Arc::new(TableEfficiency {
+        orders: vec![(-1, 1.0), (-2, ghost)],
+    });
     let grade = Arc::new(LinearRamp::new((OUT_FROM, ETA_NEAR), (OUT_TO, ETA_FAR))?);
     let out_coupler = GratingSpec::new(
-        Aperture::rectangular((OUT_TO - OUT_FROM) / 2.0, HALF_HEIGHT)
-            .decentered((OUT_TO + OUT_FROM) / 2.0, 0.0),
+        Aperture::rectangular((OUT_TO - OUT_FROM) / 2.0, HALF_HEIGHT).decentered((OUT_TO + OUT_FROM) / 2.0, 0.0),
         PERIOD_IN_MM,
         0.0,
         vec![-1, -2],
@@ -208,6 +207,7 @@ fn limits() -> TraceConfig {
 }
 
 /// The three schemes, on the same fixture and the same limits.
+#[rustfmt::skip]
 fn configs(fixture: &Fixture) -> [(&'static str, TraceConfig); 3] {
     let deep = limits();
     let draw = TraceConfig { mode: TraceMode::RussianRoulette, ..deep };
@@ -220,7 +220,10 @@ fn configs(fixture: &Fixture) -> [(&'static str, TraceConfig); 3] {
 
 /// The same limits with another energy cutoff.
 fn with_cutoff(config: &TraceConfig, cutoff: f64) -> TraceConfig {
-    TraceConfig { energy_cutoff: cutoff, ..config.clone() }
+    TraceConfig {
+        energy_cutoff: cutoff,
+        ..config.clone()
+    }
 }
 
 /// A fresh eyebox accumulator on the fixture's detector.
@@ -433,8 +436,7 @@ fn run(
             eyebox.accumulate(&fixture.scene, result, 0, 0)?;
         }
         maps.push(eyebox.map(0, 0)?.to_vec());
-        hits = results.iter().map(|r| f64::from(r.interactions)).sum::<f64>()
-            / fixture.rays.len() as f64;
+        hits = results.iter().map(|r| f64::from(r.interactions)).sum::<f64>() / fixture.rays.len() as f64;
     }
     let mean = mean_map(&maps);
     let variance = variance_map(&maps, &mean);
@@ -515,7 +517,9 @@ fn the_plate_is_a_two_dimensional_expander() -> TestResult {
     // Eight face hits inside the first fold footprint, and the ladder's first
     // out-coupler hit falls outside it.
     let step = 2.0 * THICKNESS * tan;
-    let hits = (0..).map(|k| IN_X + THICKNESS * tan + step * f64::from(k)).take_while(|&x| x <= OUT_TO);
+    let hits = (0..)
+        .map(|k| IN_X + THICKNESS * tan + step * f64::from(k))
+        .take_while(|&x| x <= OUT_TO);
     let mut fold_hits = 0;
     let mut out_hits = 0;
     for x in hits {
@@ -542,15 +546,24 @@ fn the_plate_is_a_two_dimensional_expander() -> TestResult {
         fixture.rays.len(),
         tree / aware,
     );
-    assert!(tree > 8.0 * aware, "the tree is {tree:.0} hits against the draw's {aware:.0}");
-    assert!(aware > plain, "the look-ahead costs a query per branch: {aware} against {plain}");
+    assert!(
+        tree > 8.0 * aware,
+        "the tree is {tree:.0} hits against the draw's {aware:.0}"
+    );
+    assert!(
+        aware > plain,
+        "the look-ahead costs a query per branch: {aware} against {plain}"
+    );
 
     // Every branch of the deterministic trace is one of the three the grating
     // made, so the tree is the branching the document claims and not a path.
     let results = Tracer::new(&fixture.scene, &schemes[0].1).trace(&fixture.rays)?;
     let deepest = results.iter().map(|r| r.max_depth).max().unwrap_or(0);
     println!("                  deepest branch: {deepest} interactions");
-    assert!(deepest > 20, "a 2-D expander's paths are longer than a plate's thickness");
+    assert!(
+        deepest > 20,
+        "a 2-D expander's paths are longer than a plate's thickness"
+    );
     Ok(())
 }
 
@@ -678,7 +691,11 @@ fn the_polarized_roulette_mean_is_the_converged_map_in_the_stokes_parameters() -
                  against {:.6} ({:.2} standard errors)",
                 fixture.rays.len(),
                 reference[index],
-                if standard_error > 0.0 { deviation / standard_error } else { 0.0 },
+                if standard_error > 0.0 {
+                    deviation / standard_error
+                } else {
+                    0.0
+                },
             );
             assert!(
                 deviation <= 4.0 * standard_error + 1e-15,
@@ -784,9 +801,7 @@ fn the_target_table() -> TestResult {
     let aware = run(&fixture, &schemes[2].1, &reference, 256, 1)?;
     // The deterministic trace is exact for the tree it traces, so its own row
     // is one batch and its error is the cutoff's, not a sampler's.
-    println!(
-        "| row | one batch (ms) | hits/ray | one-batch rms | batches for 1 % rms | time for 1 % rms (ms) |"
-    );
+    println!("| row | one batch (ms) | hits/ray | one-batch rms | batches for 1 % rms | time for 1 % rms (ms) |");
     println!("|---|---|---|---|---|---|");
     println!(
         "| deterministic | {:.2} | {:.1} | exact at its cutoff ({:.2} % from the converged map) | — | {:.2} |",

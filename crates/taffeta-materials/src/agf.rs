@@ -117,7 +117,11 @@ impl AgfCatalog {
     pub fn library(&self) -> MaterialLibrary {
         let mut library = MaterialLibrary::new();
         for glass in &self.glasses {
-            library.insert_as_in(self.name.as_deref().unwrap_or("default"), &glass.name, Arc::clone(&glass.material));
+            library.insert_as_in(
+                self.name.as_deref().unwrap_or("default"),
+                &glass.name,
+                Arc::clone(&glass.material),
+            );
         }
         library
     }
@@ -223,8 +227,14 @@ pub fn parse_agf(text: &str) -> Result<AgfCatalog, AgfError> {
                         message: format!("glass '{name}' has a bad dispersion formula '{token}'"),
                     })?),
                 };
-                let nd = args.get(3).and_then(|token| token.parse::<f64>().ok()).filter(|v| v.is_finite());
-                let vd = args.get(4).and_then(|token| token.parse::<f64>().ok()).filter(|v| v.is_finite());
+                let nd = args
+                    .get(3)
+                    .and_then(|token| token.parse::<f64>().ok())
+                    .filter(|v| v.is_finite());
+                let vd = args
+                    .get(4)
+                    .and_then(|token| token.parse::<f64>().ok())
+                    .filter(|v| v.is_finite());
                 current = Some(Record {
                     name,
                     line: line_number,
@@ -237,8 +247,11 @@ pub fn parse_agf(text: &str) -> Result<AgfCatalog, AgfError> {
             }
             "TD" => {
                 let values = [number(0)?, number(1)?, number(2)?, number(3)?, number(4)?, number(5)?];
-                let scaled: Vec<f64> =
-                    values.iter().zip(THERMAL_SCALES).map(|(value, scale)| value * scale).collect();
+                let scaled: Vec<f64> = values
+                    .iter()
+                    .zip(THERMAL_SCALES)
+                    .map(|(value, scale)| value * scale)
+                    .collect();
                 if let Some(record) = current.as_mut() {
                     record.thermal = Some(SchottThermal {
                         d0: scaled[0],
@@ -271,7 +284,10 @@ pub fn parse_agf(text: &str) -> Result<AgfCatalog, AgfError> {
             }
             "CD" => {
                 let Some(record) = current.as_mut() else {
-                    return Err(AgfError { line: line_number, message: "CD before NM".to_owned() });
+                    return Err(AgfError {
+                        line: line_number,
+                        message: "CD before NM".to_owned(),
+                    });
                 };
                 for token in &args {
                     let value = token
@@ -329,7 +345,10 @@ fn store(catalog: &mut AgfCatalog, record: &Record) {
 
 /// Build the material for one record, or say why the record cannot be used.
 fn build(record: &Record) -> Result<AgfGlass, AgfError> {
-    let fail = |message: String| AgfError { line: record.line, message };
+    let fail = |message: String| AgfError {
+        line: record.line,
+        message,
+    };
     if record.name.is_empty() {
         return Err(fail("glass without a name".to_owned()));
     }
@@ -345,9 +364,8 @@ fn build(record: &Record) -> Result<AgfGlass, AgfError> {
     if record.coefficients.iter().all(|value| *value == 0.0) {
         return Err(fail(format!("glass '{}' has no dispersion data", record.name)));
     }
-    let model = dispersion(formula, &record.coefficients).map_err(|message| {
-        fail(format!("glass '{}': {message}", record.name))
-    })?;
+    let model = dispersion(formula, &record.coefficients)
+        .map_err(|message| fail(format!("glass '{}': {message}", record.name)))?;
     let material: Arc<dyn Material> = match record.thermal {
         Some(thermal) => {
             let mut material = Thermal::new(record.name.as_str(), model, ThermalModel::Schott(thermal));
@@ -412,7 +430,10 @@ fn offset_sellmeier(formula: u32, coefficients: &[f64]) -> Result<SellmeierN, St
 /// Exactly `N` coefficients, or a message naming the count.
 fn take<const N: usize>(formula: u32, coefficients: &[f64]) -> Result<[f64; N], String> {
     if coefficients.len() != N {
-        return Err(format!("formula {formula} takes {N} CD coefficients, got {}", coefficients.len()));
+        return Err(format!(
+            "formula {formula} takes {N} CD coefficients, got {}",
+            coefficients.len()
+        ));
     }
     let mut values = [0.0; N];
     values.copy_from_slice(&coefficients[..N]);
@@ -421,8 +442,8 @@ fn take<const N: usize>(formula: u32, coefficients: &[f64]) -> Result<[f64; N], 
 
 #[cfg(test)]
 mod tests {
-    use taffeta_core::material::lines;
     use taffeta_core::material::Environment;
+    use taffeta_core::material::lines;
 
     use crate::testkit::n_at;
 
@@ -462,20 +483,32 @@ IT 0.550 0.998 10.0
         assert_eq!(bk7.formula, 2);
         assert_eq!(bk7.nd, Some(1.5168));
         assert_eq!(bk7.vd, Some(64.17));
-        assert!((bk7.material.n(lines::D) - 1.5168).abs() < 1e-4, "n_d = {}", bk7.material.n(lines::D));
-        assert_eq!(catalogue.library().get("n-bk7").map(|material| material.name().to_string()), Some("N-BK7".to_owned()));
+        assert!(
+            (bk7.material.n(lines::D) - 1.5168).abs() < 1e-4,
+            "n_d = {}",
+            bk7.material.n(lines::D)
+        );
+        assert_eq!(
+            catalogue
+                .library()
+                .get("n-bk7")
+                .map(|material| material.name().to_string()),
+            Some("N-BK7".to_owned())
+        );
     }
 
     #[test]
     fn a_named_agf_catalogue_merges_without_losing_its_spelling() {
         let schott = parse_agf_named("SCHOTT", N_BK7).unwrap_or_else(|error| panic!("{error}"));
-        let other = parse_agf_named("other", &N_BK7.replace("N-BK7", "N-bk7"))
-            .unwrap_or_else(|error| panic!("{error}"));
+        let other =
+            parse_agf_named("other", &N_BK7.replace("N-BK7", "N-bk7")).unwrap_or_else(|error| panic!("{error}"));
         let mut library = schott.library();
         library.extend(other.library());
-        let exact = library.resolve("N-BK7", &["other", "SCHOTT"])
+        let exact = library
+            .resolve("N-BK7", &["other", "SCHOTT"])
             .unwrap_or_else(|| panic!("SCHOTT entry missing"));
-        let folded = library.resolve("n-bk7", &["other", "SCHOTT"])
+        let folded = library
+            .resolve("n-bk7", &["other", "SCHOTT"])
             .unwrap_or_else(|| panic!("folded lookup missed"));
         assert_eq!(exact.winner.catalogue, "SCHOTT");
         assert_eq!(folded.winner.name, "N-bk7");
@@ -486,8 +519,16 @@ IT 0.550 0.998 10.0
     fn bk7_matches_the_published_line_indices() {
         let catalogue = catalogue(N_BK7);
         let bk7 = glass(&catalogue, "N-BK7");
-        assert!((bk7.material.n(486.1) - 1.52238).abs() < 2e-4, "n_F = {}", bk7.material.n(486.1));
-        assert!((bk7.material.n(656.3) - 1.51432).abs() < 2e-4, "n_C = {}", bk7.material.n(656.3));
+        assert!(
+            (bk7.material.n(486.1) - 1.52238).abs() < 2e-4,
+            "n_F = {}",
+            bk7.material.n(486.1)
+        );
+        assert!(
+            (bk7.material.n(656.3) - 1.51432).abs() < 2e-4,
+            "n_C = {}",
+            bk7.material.n(656.3)
+        );
     }
 
     #[test]
@@ -508,7 +549,11 @@ IT 0.550 0.998 10.0
     fn glass_without_data_is_skipped_with_a_reason() {
         let catalogue = catalogue("NM EMPTY 1 1 1 1 0 0 0\n");
         assert!(catalogue.is_empty());
-        assert!(catalogue.skipped[0].message.contains("no dispersion"), "{}", catalogue.skipped[0]);
+        assert!(
+            catalogue.skipped[0].message.contains("no dispersion"),
+            "{}",
+            catalogue.skipped[0]
+        );
     }
 
     #[test]
@@ -528,7 +573,11 @@ IT 0.550 0.998 10.0
         let catalogue = catalogue(text);
         assert!(catalogue.is_empty());
         assert_eq!(catalogue.skipped.len(), 1);
-        assert!(catalogue.skipped[0].message.contains("takes 6 CD coefficients"), "{}", catalogue.skipped[0]);
+        assert!(
+            catalogue.skipped[0].message.contains("takes 6 CD coefficients"),
+            "{}",
+            catalogue.skipped[0]
+        );
     }
 
     #[test]
@@ -554,7 +603,11 @@ IT 0.550 0.998 10.0
         let catalogue = catalogue(text);
         assert_eq!(catalogue.len(), 1);
         assert!(catalogue.skipped.len() == 1);
-        assert!(catalogue.skipped[0].message.contains("formula"), "{}", catalogue.skipped[0]);
+        assert!(
+            catalogue.skipped[0].message.contains("formula"),
+            "{}",
+            catalogue.skipped[0]
+        );
         assert_eq!(glass(&catalogue, "S").formula, 1);
     }
 
@@ -564,7 +617,11 @@ IT 0.550 0.998 10.0
         let catalogue = catalogue(text);
         assert_eq!(catalogue.skipped.len(), 1);
         assert_eq!(catalogue.skipped[0].line, 3, "{}", catalogue.skipped[0]);
-        assert!(catalogue.skipped[0].message.contains("formula 7 takes 4"), "{}", catalogue.skipped[0]);
+        assert!(
+            catalogue.skipped[0].message.contains("formula 7 takes 4"),
+            "{}",
+            catalogue.skipped[0]
+        );
     }
 
     #[test]
@@ -572,15 +629,25 @@ IT 0.550 0.998 10.0
         // OpticsLab degraded this to a constant index of nd.
         let catalogue = catalogue("NM X 2 0 1.5 60\nCD 1 0.01 0.2 0.02\n");
         assert!(catalogue.is_empty());
-        assert!(catalogue.skipped[0].message.contains("takes 6 CD coefficients"), "{}", catalogue.skipped[0]);
+        assert!(
+            catalogue.skipped[0].message.contains("takes 6 CD coefficients"),
+            "{}",
+            catalogue.skipped[0]
+        );
     }
 
     #[test]
     fn the_td_line_gives_the_schott_thermal_model() {
         let catalogue = catalogue(N_BK7);
         let bk7 = glass(&catalogue, "N-BK7");
-        let cold = Environment { temperature_c: 20.0, pressure_pa: 101_325.0 };
-        let warm = Environment { temperature_c: 40.0, pressure_pa: 101_325.0 };
+        let cold = Environment {
+            temperature_c: 20.0,
+            pressure_pa: 101_325.0,
+        };
+        let warm = Environment {
+            temperature_c: 40.0,
+            pressure_pa: 101_325.0,
+        };
         assert_eq!(bk7.material.nk_env(587.6, &cold), bk7.material.nk(587.6));
         let shift = bk7.material.nk_env(587.6, &warm).re - bk7.material.n(587.6);
         // D₀ = 1.86 in 10⁻⁶ K⁻¹: about +4e-5 over 20 K at the d line.
@@ -591,7 +658,10 @@ IT 0.550 0.998 10.0
     fn the_ed_line_is_not_read_as_a_thermal_coefficient() {
         let catalogue = catalogue("NM S 1 0 1.5 60\nCD 2.3 0.01 0 0 0 0\nED 1 2 3 4 9 6\n");
         let material = &glass(&catalogue, "S").material;
-        let hot = Environment { temperature_c: 60.0, pressure_pa: 101_325.0 };
+        let hot = Environment {
+            temperature_c: 60.0,
+            pressure_pa: 101_325.0,
+        };
         assert_eq!(material.nk_env(500.0, &hot), material.nk(500.0));
     }
 
@@ -619,6 +689,7 @@ IT 0.550 0.998 10.0
     fn every_formula_code_dispatches() {
         // A well-posed coefficient set for each code, in the units each
         // equation expects (µm).
+        #[rustfmt::skip]
         let samples: [(u32, Vec<f64>); 12] = [
             (1, vec![2.3, 0.01, 0.01, 0.0, 0.0, 0.0]),
             (2, vec![1.039_612_12, 0.006_000_698_67, 0.231_792_344, 0.020_017_914_4, 1.010_469_45, 103.560_653]),

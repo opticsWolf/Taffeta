@@ -10,8 +10,7 @@
 use std::sync::Arc;
 
 use taffeta::waveguides::{
-    CouplerRegion, DiffractiveSlabSpec, MirrorPlane, ReflectiveSlabSpec, SlabMedia, diffractive_slab,
-    reflective_slab,
+    CouplerRegion, DiffractiveSlabSpec, MirrorPlane, ReflectiveSlabSpec, SlabMedia, diffractive_slab, reflective_slab,
 };
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, InteractionKind};
@@ -52,10 +51,7 @@ fn a_diffractive_slab_has_its_regions_and_walls() -> Result<(), Box<dyn std::err
     assert_eq!(bottom.name.as_deref(), Some("slab.bottom"));
     assert_eq!(top.name.as_deref(), Some("slab.top"));
     // The face's clear aperture is the plate outline.
-    assert_eq!(
-        bottom.surface.aperture,
-        Some(Aperture::rectangular(15.0, 5.0))
-    );
+    assert_eq!(bottom.surface.aperture, Some(Aperture::rectangular(15.0, 5.0)));
     // Both faces are grating regions, not plain refracting faces.
     assert_eq!(bottom.surface.interaction.kind(), InteractionKind::Composite);
     assert_eq!(top.surface.interaction.kind(), InteractionKind::Composite);
@@ -93,10 +89,7 @@ fn a_region_outside_its_face_is_refused() {
         .size(10.0, 3.0)
         .expect("a size")
         // A 6 mm half-width centred 8 mm out reaches 14 mm on a 10 mm face.
-        .out_coupler(
-            CouplerRegion::new(8.0, 0.0, 6.0, 2.0).expect("a region"),
-            Face::Top,
-        );
+        .out_coupler(CouplerRegion::new(8.0, 0.0, 6.0, 2.0).expect("a region"), Face::Top);
     let error = diffractive_slab(&media, &spec).expect_err("the patch misses the face");
     assert!(error.to_string().contains("outside"), "{error}");
 
@@ -104,7 +97,12 @@ fn a_region_outside_its_face_is_refused() {
     assert!(DiffractiveSlabSpec::new(1.0, 0.0).is_err());
     assert!(DiffractiveSlabSpec::new(-1.0, PERIOD_MM).is_err());
     // An efficiency that is not a share.
-    assert!(CouplerRegion::new(0.0, 0.0, 1.0, 1.0).expect("a region").order(-1, 1.5).is_err());
+    assert!(
+        CouplerRegion::new(0.0, 0.0, 1.0, 1.0)
+            .expect("a region")
+            .order(-1, 1.5)
+            .is_err()
+    );
 }
 
 #[test]
@@ -119,10 +117,7 @@ fn a_gratings_orders_are_the_designs() {
     assert!((grating.period_mm - PERIOD_MM).abs() < 1e-18);
     assert!((grating.azimuth_rad - 0.5).abs() < 1e-18);
     assert_eq!(grating.orders, vec![-2]);
-    assert_eq!(
-        grating.footprint,
-        Aperture::rectangular(3.0, 4.0).decentered(1.0, -2.0)
-    );
+    assert_eq!(grating.footprint, Aperture::rectangular(3.0, 4.0).decentered(1.0, -2.0));
 }
 
 #[test]
@@ -150,7 +145,11 @@ fn a_reflective_cascade_delivers_equal_shares() -> Result<(), Box<dyn std::error
             true,
         );
         let expected = 1.0 / (3 - index) as f64;
-        assert!((power.rs - expected).abs() < 1e-12, "mirror {index}: {} vs {expected}", power.rs);
+        assert!(
+            (power.rs - expected).abs() < 1e-12,
+            "mirror {index}: {} vs {expected}",
+            power.rs
+        );
     }
 
     // A ray down the middle of the plate meets every mirror and its ledger closes.
@@ -189,7 +188,9 @@ fn the_edge_walls_are_the_callers_choice() -> Result<(), Box<dyn std::error::Err
     let media = SlabMedia::of_index(N_PLATE);
     let open = diffractive_slab(
         &media,
-        &DiffractiveSlabSpec::new(1.0, PERIOD_MM)?.size(15.0, 5.0)?.walls(EdgeWalls::open()),
+        &DiffractiveSlabSpec::new(1.0, PERIOD_MM)?
+            .size(15.0, 5.0)?
+            .walls(EdgeWalls::open()),
     )?;
     assert!(open.walls.is_empty(), "an open rim has no wall surfaces");
     assert_eq!(open.scene.len(), 2);
@@ -197,8 +198,7 @@ fn the_edge_walls_are_the_callers_choice() -> Result<(), Box<dyn std::error::Err
 }
 
 #[test]
-fn a_detector_and_an_eyebox_can_be_attached_to_a_built_slab()
--> Result<(), Box<dyn std::error::Error>> {
+fn a_detector_and_an_eyebox_can_be_attached_to_a_built_slab() -> Result<(), Box<dyn std::error::Error>> {
     // The combined study's scaffolding, without the projector: a built plate, a
     // detector above it, and an eyebox that books the delivered energy.
     let media = SlabMedia::of_index(N_PLATE);

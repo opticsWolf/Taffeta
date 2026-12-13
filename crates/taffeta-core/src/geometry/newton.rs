@@ -186,13 +186,7 @@ mod tests {
         let conic = Conic::sphere(60.0)?;
         let r = ray([3.0, 4.0, -20.0], [0.0, 0.0, 1.0])?;
         let expected = conic.intersect(&r, 1e-9, None).ok_or("no conic hit")?;
-        let t = refine(
-            &r,
-            20.0,
-            |x, y| conic.sag(x, y),
-            |x, y| conic.sag_gradient(x, y),
-        )
-        .ok_or("no refine")?;
+        let t = refine(&r, 20.0, |x, y| conic.sag(x, y), |x, y| conic.sag_gradient(x, y)).ok_or("no refine")?;
         assert!((t - expected.t).abs() < 1e-10, "t = {t}, conic t = {}", expected.t);
         Ok(())
     }

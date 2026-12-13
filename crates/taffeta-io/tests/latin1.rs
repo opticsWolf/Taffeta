@@ -25,7 +25,10 @@ fn the_fixture_really_is_single_byte() {
 #[test]
 fn a_latin1_catalogue_dump_decodes_and_reads() {
     let system = common::parse(ASPHERE_LATIN1);
-    assert_eq!(system.name, "Test asphere Ø20 mm, f=20 mm, 0.78 µm, tilt 0°, ±1 %, Größe");
+    assert_eq!(
+        system.name,
+        "Test asphere Ø20 mm, f=20 mm, 0.78 µm, tilt 0°, ±1 %, Größe"
+    );
     assert_eq!(system.surfaces.len(), 4);
     let front = &system.surfaces[1];
     assert_eq!(front.comment.as_deref(), Some("Test asphere, Ø20 mm"));

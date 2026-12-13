@@ -36,11 +36,11 @@ use taffeta_core::fresnel::{Amplitudes, Index, Power};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Diffractive, Interaction, PassThrough, Reflective, Refractive};
 use taffeta_core::material::{Constant, Material, Vacuum};
+use taffeta_core::phase::LinearGrating;
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::polarization::invariants::{Checker, field_power};
 use taffeta_core::snell::Side;
 use taffeta_core::types::Ray;
-use taffeta_core::phase::LinearGrating;
 use taffeta_core::{Aperture, CoordinateBreak, Frame, Surface, Vec3};
 use taffeta_seq::aiming::Launcher;
 use taffeta_seq::analysis::PupilPattern;
@@ -85,7 +85,12 @@ struct FixedAmplitudes {
 
 impl FixedAmplitudes {
     fn mirror(rs: Index, rp: Index) -> Self {
-        Self { rs, rp, ts: re(0.0), tp: re(0.0) }
+        Self {
+            rs,
+            rp,
+            ts: re(0.0),
+            tp: re(0.0),
+        }
     }
 }
 
@@ -99,15 +104,14 @@ impl Coating for FixedAmplitudes {
         }
     }
 
-    fn amplitudes(
-        &self,
-        _cos_i: f64,
-        _wavelength_nm: f64,
-        _n1: Index,
-        _n2: Index,
-        _front: bool,
-    ) -> Option<Amplitudes> {
-        Some(Amplitudes { rs: self.rs, rp: self.rp, ts: self.ts, tp: self.tp, cos_t: re(1.0) })
+    fn amplitudes(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Option<Amplitudes> {
+        Some(Amplitudes {
+            rs: self.rs,
+            rp: self.rp,
+            ts: self.ts,
+            tp: self.tp,
+            cos_t: re(1.0),
+        })
     }
 }
 
@@ -122,8 +126,8 @@ fn plane_surface(
     } else {
         Arc::new(Refractive::default())
     };
-    let mut surface = Surface::new(Arc::new(Conic::plane()), interaction)
-        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?);
+    let mut surface =
+        Surface::new(Arc::new(Conic::plane()), interaction).with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?);
     if let Some(coating) = coating {
         surface = surface.with_coating(coating);
     }
@@ -148,12 +152,7 @@ fn folded_mirrors(count: usize, coating: Arc<dyn Coating>) -> Resolved {
         let tilt_deg = if index % 2 == 0 { 45.0 } else { -45.0 };
         let break_at = CoordinateBreak::new(Vec3::zeros(), Vec3::new(tilt_deg, 0.0, 0.0));
         system.push(
-            SeqSurface::new(
-                plane_surface(0.0, true, Some(Arc::clone(&coating)))?,
-                air(),
-                10.0,
-            )
-            .with_break(break_at),
+            SeqSurface::new(plane_surface(0.0, true, Some(Arc::clone(&coating)))?, air(), 10.0).with_break(break_at),
         );
     }
     system.resolve()
@@ -164,7 +163,11 @@ fn folded_mirrors(count: usize, coating: Arc<dyn Coating>) -> Resolved {
 fn unfolded_twin(count: usize, coating: Arc<dyn Coating>) -> Resolved {
     let mut system = SequentialSystem::new(air(), Conjugate::Infinite);
     for _ in 0..count {
-        system.push(SeqSurface::new(plane_surface(0.0, false, Some(Arc::clone(&coating)))?, air(), 10.0));
+        system.push(SeqSurface::new(
+            plane_surface(0.0, false, Some(Arc::clone(&coating)))?,
+            air(),
+            10.0,
+        ));
     }
     system.resolve()
 }
@@ -175,8 +178,7 @@ fn tir_face(n: f64, tilt_deg: f64) -> Resolved {
     let break_at = CoordinateBreak::new(Vec3::zeros(), Vec3::new(0.0, tilt_deg, 0.0));
     let mut system = SequentialSystem::new(glass(n), Conjugate::Infinite);
     system.push(
-        SeqSurface::new(plane_surface(0.0, false, Some(Arc::new(FresnelCoating)))?, air(), 10.0)
-            .with_break(break_at),
+        SeqSurface::new(plane_surface(0.0, false, Some(Arc::new(FresnelCoating)))?, air(), 10.0).with_break(break_at),
     );
     system.resolve()
 }
@@ -184,7 +186,11 @@ fn tir_face(n: f64, tilt_deg: f64) -> Resolved {
 /// A parallel plate of index `n`, coated on both faces.
 fn coated_plate(n: f64, thickness_mm: f64) -> Resolved {
     let mut system = SequentialSystem::new(air(), Conjugate::Infinite);
-    system.push(SeqSurface::new(plane_surface(0.0, false, Some(Arc::new(FresnelCoating)))?, glass(n), 0.0));
+    system.push(SeqSurface::new(
+        plane_surface(0.0, false, Some(Arc::new(FresnelCoating)))?,
+        glass(n),
+        0.0,
+    ));
     system.push(SeqSurface::new(
         plane_surface(thickness_mm, false, Some(Arc::new(FresnelCoating)))?,
         air(),
@@ -249,7 +255,11 @@ fn sweep(checker: &mut Checker, name: &str, trace: &PolarizedTrace, state: &Jone
         let what = format!("{name}, surface {} ({:?})", step.surface, step.kind);
         // (a), against the direction this step left in (or arrived in, when
         // nothing left the surface).
-        let direction = if step.kind.is_some() { record.direction } else { record.incoming };
+        let direction = if step.kind.is_some() {
+            record.direction
+        } else {
+            record.incoming
+        };
         checker.transverse(&what, field, &direction);
         // (b): the field's power is the power the step booked.
         checker.deposit(&what, field, step.power_after);
@@ -278,9 +288,7 @@ fn sweep(checker: &mut Checker, name: &str, trace: &PolarizedTrace, state: &Jone
 fn side_of(step: &taffeta_seq::PolarizedStep) -> Side {
     match step.kind {
         Some(taffeta_core::BranchKind::Diffracted { side, .. }) => side,
-        Some(taffeta_core::BranchKind::Refracted | taffeta_core::BranchKind::Transmitted) => {
-            Side::Transmit
-        }
+        Some(taffeta_core::BranchKind::Refracted | taffeta_core::BranchKind::Transmitted) => Side::Transmit,
         _ => Side::Reflect,
     }
 }
@@ -328,16 +336,28 @@ fn the_cooke_carries_a_transverse_field_through_every_surface() -> TestResult {
 /// is checked in `a_bare_total_internal_reflection_books_the_scalar_ledger`.
 #[test]
 fn the_fold_and_tir_twins_stay_transverse() -> TestResult {
-    let coating: Arc<dyn Coating> =
-        Arc::new(FixedAmplitudes::mirror(phased(0.98, 0.4), phased(0.97, -0.9)));
+    let coating: Arc<dyn Coating> = Arc::new(FixedAmplitudes::mirror(phased(0.98, 0.4), phased(0.97, -0.9)));
     let mut checker = Checker::new("the fold/TIR twins");
     let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), LAMBDA_NM, 1.0)?;
     for folds in 1..=3 {
         for traced in [
-            trace_polarized_recording(&folded_mirrors(folds, Arc::clone(&coating))?, &ray, &JonesVector::linear_45())?,
-            trace_polarized_recording(&unfolded_twin(folds, Arc::clone(&coating))?, &ray, &JonesVector::linear_45())?,
+            trace_polarized_recording(
+                &folded_mirrors(folds, Arc::clone(&coating))?,
+                &ray,
+                &JonesVector::linear_45(),
+            )?,
+            trace_polarized_recording(
+                &unfolded_twin(folds, Arc::clone(&coating))?,
+                &ray,
+                &JonesVector::linear_45(),
+            )?,
         ] {
-            sweep(&mut checker, &format!("{folds} folds"), &traced, &JonesVector::linear_45());
+            sweep(
+                &mut checker,
+                &format!("{folds} folds"),
+                &traced,
+                &JonesVector::linear_45(),
+            );
         }
     }
     // A tilted ray through the bare TIR face, both states: the phase split of a
@@ -424,7 +444,12 @@ fn everywhere_every_step(checker: &mut Checker, name: &str, trace: &PolarizedTra
     // weights — so the deposit is the field's power against it.
     let scalar = trace.scalar_power();
     let power = trace.power();
-    checker.ledger(name, &[("throughput", power)], &[("throughput", scalar)], trace.power_in());
+    checker.ledger(
+        name,
+        &[("throughput", power)],
+        &[("throughput", scalar)],
+        trace.power_in(),
+    );
 }
 
 /// **Invariant (c) on the two sequential scenes that have no s/p power model.**

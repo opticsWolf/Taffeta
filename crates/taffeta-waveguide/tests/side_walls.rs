@@ -16,16 +16,13 @@ mod support;
 
 use std::sync::Arc;
 
-use support::{
-    air, expansion_plate_with_rim, geometric_total, n_glass, table, LAMBDA_NM, N_PLATE, THICKNESS,
-};
+use support::{LAMBDA_NM, N_PLATE, THICKNESS, air, expansion_plate_with_rim, geometric_total, n_glass, table};
 
 use taffeta_core::coating::IdealCoating;
 use taffeta_core::interaction::BranchKind;
 use taffeta_core::{Coating, Ray, Vec3};
 use taffeta_waveguide::{
-    Edge, EdgeWalls, Eyebox, Plate, Scene, SlabBuilder, TraceConfig, TraceResult, Tracer,
-    WallBehaviour,
+    Edge, EdgeWalls, Eyebox, Plate, Scene, SlabBuilder, TraceConfig, TraceResult, Tracer, WallBehaviour,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -71,9 +68,7 @@ fn rim_probe(dx: f64) -> core::result::Result<Ray, taffeta_core::Error> {
 /// The nearest surface a global ray meets.
 fn nearest_id(scene: &Scene, ray: &Ray) -> core::result::Result<usize, Box<dyn std::error::Error>> {
     let mut scratch = Vec::new();
-    let (id, _) = scene
-        .nearest(ray, 1e-9, &mut scratch)?
-        .ok_or("the ray met nothing")?;
+    let (id, _) = scene.nearest(ray, 1e-9, &mut scratch)?.ok_or("the ray met nothing")?;
     Ok(id)
 }
 
@@ -89,11 +84,7 @@ fn a_ray_that_reaches_the_outline_hits_the_edge_wall() -> TestResult {
         1.0,
     )?;
     let id = nearest_id(&plate.scene, &probe)?;
-    assert_eq!(
-        Some(id),
-        plate.wall(Edge::PlusX),
-        "the +x wall is the nearest surface"
-    );
+    assert_eq!(Some(id), plate.wall(Edge::PlusX), "the +x wall is the nearest surface");
     let wall = plate.scene.surface(id).ok_or("no wall")?;
     // The plate material is on the wall's inward side, the ambient behind it.
     assert!((wall.front.nk(LAMBDA_NM).re - 1.5).abs() < 1e-12);
@@ -169,11 +160,7 @@ fn a_polished_edge_reflects_the_guided_ray_by_tir() -> TestResult {
     assert!(traced.edge.abs() < 1e-15, "edge {}", traced.edge);
     assert!(traced.escaped.abs() < 1e-15, "escaped {}", traced.escaped);
     assert!(traced.absorbed.abs() < 1e-15);
-    assert!(
-        traced.tir_count >= 2,
-        "rim plus faces, tir_count {}",
-        traced.tir_count
-    );
+    assert!(traced.tir_count >= 2, "rim plus faces, tir_count {}", traced.tir_count);
     assert!(
         traced.cutoff > 0.7,
         "the depth limit stops it: cutoff {}",
@@ -217,8 +204,8 @@ fn a_coated_edge_splits_the_beam_between_the_guide_and_the_outside() -> TestResu
 
     // In a full trace the transmitted half escapes and the reflected half is
     // still bouncing when the depth limit stops it: no edge loss either way.
-    let traced = Tracer::new(&plate.scene, &TraceConfig::deterministic().with_max_depth(2))
-        .trace_one(&rim_probe(0.9)?, 1)?;
+    let traced =
+        Tracer::new(&plate.scene, &TraceConfig::deterministic().with_max_depth(2)).trace_one(&rim_probe(0.9)?, 1)?;
     assert!(traced.edge.abs() < 1e-15, "a coated rim absorbs nothing here");
     assert!(traced.absorbed.abs() < 1e-15);
     assert!((traced.escaped - 0.5).abs() < 1e-12, "escaped {}", traced.escaped);
@@ -232,14 +219,8 @@ fn each_edge_keeps_its_own_behaviour() -> TestResult {
     // Absorbing on +x, polished on the other three: the guided ray that runs
     // into +x stops there, and the bucket says so.
     let walls = EdgeWalls::polished().edge(Edge::PlusX, WallBehaviour::Absorbing);
-    assert!(matches!(
-        walls.behaviour(Edge::PlusX),
-        WallBehaviour::Absorbing
-    ));
-    assert!(matches!(
-        walls.behaviour(Edge::MinusX),
-        WallBehaviour::Polished
-    ));
+    assert!(matches!(walls.behaviour(Edge::PlusX), WallBehaviour::Absorbing));
+    assert!(matches!(walls.behaviour(Edge::MinusX), WallBehaviour::Polished));
     let plate = slab(walls)?;
 
     let ray = edge_ray(1.0)?;
@@ -260,13 +241,11 @@ fn delivered_plus_edge_plus_outside_equals_launched() -> TestResult {
 
     // The expansion fixture with the *default* rim: the guided remainder is
     // stopped at the +x wall instead of leaving the scene.
-    let (plate, detector) =
-        expansion_plate_with_rim(table(vec![(-1, eta)]), EdgeWalls::absorbing())?;
+    let (plate, detector) = expansion_plate_with_rim(table(vec![(-1, eta)]), EdgeWalls::absorbing())?;
     let source = support::expansion_source()?;
     let rays = source.rays()?;
     let config = TraceConfig::deterministic();
-    let results = Tracer::new(&plate.scene, &config)
-        .trace(&rays.iter().map(|r| r.ray).collect::<Vec<_>>())?;
+    let results = Tracer::new(&plate.scene, &config).trace(&rays.iter().map(|r| r.ray).collect::<Vec<_>>())?;
     let traced: &TraceResult = &results[0];
 
     // The delivered series is untouched by the rim: η(1−η)^k still.
@@ -275,11 +254,7 @@ fn delivered_plus_edge_plus_outside_equals_launched() -> TestResult {
         "delivered {}",
         traced.delivered
     );
-    assert!(
-        (traced.edge - leftover).abs() < 1e-12,
-        "edge loss {}",
-        traced.edge
-    );
+    assert!((traced.edge - leftover).abs() < 1e-12, "edge loss {}", traced.edge);
     assert!(
         traced.escaped.abs() < 1e-12,
         "nothing leaves the part: {}",
@@ -318,12 +293,7 @@ fn the_default_rim_is_absorbing_and_closes_every_bucket() -> TestResult {
         .size(4.0, 2.0)?
         .build()?;
     assert_eq!(plate.walls.len(), 4, "four edge surfaces by default");
-    let ray = Ray::new(
-        Vec3::new(0.0, 0.0, 0.5),
-        Vec3::new(0.7, 0.0, 0.714),
-        LAMBDA_NM,
-        1.0,
-    )?;
+    let ray = Ray::new(Vec3::new(0.0, 0.0, 0.5), Vec3::new(0.7, 0.0, 0.714), LAMBDA_NM, 1.0)?;
     let traced = Tracer::new(&plate.scene, &TraceConfig::deterministic()).trace_one(&ray, 1)?;
     assert!(traced.edge > 0.0, "the rim caught something: {traced:?}");
     assert!(traced.delivered.abs() < 1e-15);
@@ -339,8 +309,7 @@ fn the_default_rim_is_absorbing_and_closes_every_bucket() -> TestResult {
 fn an_open_slab_lets_the_guided_ray_leave() -> TestResult {
     let plate = slab(EdgeWalls::open())?;
     assert!(plate.walls.is_empty());
-    let traced =
-        Tracer::new(&plate.scene, &TraceConfig::deterministic()).trace_one(&edge_ray(0.75)?, 1)?;
+    let traced = Tracer::new(&plate.scene, &TraceConfig::deterministic()).trace_one(&edge_ray(0.75)?, 1)?;
     assert!(traced.edge.abs() < 1e-15);
     assert!((traced.escaped - 0.75).abs() < 1e-15);
     assert!(traced.closes(1e-12));

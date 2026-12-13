@@ -91,8 +91,8 @@ use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{Branch, BranchKind, Context, InteractionKind};
 use taffeta_core::polarization::{
-    AmplitudeSource, BeamFrame, BranchAmplitudes, ComplexField, JonesMatrix, JonesVector, branch_amplitudes, p_out_of_unit,
-    sp_basis_of_unit, turning_pair,
+    AmplitudeSource, BeamFrame, BranchAmplitudes, ComplexField, JonesMatrix, JonesVector, branch_amplitudes,
+    p_out_of_unit, sp_basis_of_unit, turning_pair,
 };
 use taffeta_core::types::{Ray, Vec3};
 
@@ -191,7 +191,11 @@ impl PolarizedTrace {
     #[must_use]
     pub fn transmission(&self) -> f64 {
         let input = self.power_in();
-        if input <= f64::MIN_POSITIVE { 0.0 } else { self.power() / input }
+        if input <= f64::MIN_POSITIVE {
+            0.0
+        } else {
+            self.power() / input
+        }
     }
 
     /// The accumulated matrix read back as a 2×2 in the bases it started and
@@ -245,7 +249,10 @@ impl PolarizedTrace {
     /// amplitudes, i.e. everything that is not a `√weight` fallback.
     #[must_use]
     pub fn polarizing_steps(&self) -> usize {
-        self.steps.iter().filter(|s| s.source != AmplitudeSource::Scalar).count()
+        self.steps
+            .iter()
+            .filter(|s| s.source != AmplitudeSource::Scalar)
+            .count()
     }
 }
 
@@ -288,12 +295,7 @@ pub(crate) fn return_branches(mut branches: Vec<Branch>) {
 /// not depend on the accumulator: the one step that does is a single 2×2 product,
 /// where the three-stage form chained three of them per surface.
 #[inline(always)]
-fn accumulate(
-    accumulated: &[[Index; 2]; 2],
-    change: &[[f64; 2]; 2],
-    s: Index,
-    p: Index,
-) -> [[Index; 2]; 2] {
+fn accumulate(accumulated: &[[Index; 2]; 2], change: &[[f64; 2]; 2], s: Index, p: Index) -> [[Index; 2]; 2] {
     // `R·J·Rᵀ = s·(R·[:,0]⊗R·[:,0]) + p·(R·[:,1]⊗R·[:,1])`.
     let mut hit = [[Index::new(0.0, 0.0); 2]; 2];
     for i in 0..2 {
@@ -316,19 +318,15 @@ fn accumulate(
 
 /// A real interface followed by a real accumulator needs one real 2×2 product.
 #[inline]
-fn accumulate_real(
-    previous: &[[Index; 2]; 2],
-    [[a, b], [c, d]]: [[f64; 2]; 2],
-    s: f64,
-    p: f64,
-) -> [[Index; 2]; 2] {
+fn accumulate_real(previous: &[[Index; 2]; 2], [[a, b], [c, d]]: [[f64; 2]; 2], s: f64, p: f64) -> [[Index; 2]; 2] {
     let h00 = s * (a * a) + p * (b * b);
     let h01 = s * (a * c) + p * (b * d);
     let h11 = s * (c * c) + p * (d * d);
-    let entry = |u: f64, v: f64, j: usize| {
-        Index::new(u * previous[0][j].re + v * previous[1][j].re, 0.0)
-    };
-    [[entry(h00, h01, 0), entry(h00, h01, 1)], [entry(h01, h11, 0), entry(h01, h11, 1)]]
+    let entry = |u: f64, v: f64, j: usize| Index::new(u * previous[0][j].re + v * previous[1][j].re, 0.0);
+    [
+        [entry(h00, h01, 0), entry(h00, h01, 1)],
+        [entry(h01, h11, 0), entry(h01, h11, 1)],
+    ]
 }
 
 /// The 3×3 operator of an accumulated 2×2, in the pair it started and ended in.
@@ -378,7 +376,10 @@ impl Polarization {
             input_basis: None,
             carried: None,
             first_pair: None,
-            readout: [[Index::new(1.0, 0.0), Index::new(0.0, 0.0)], [Index::new(0.0, 0.0), Index::new(1.0, 0.0)]],
+            readout: [
+                [Index::new(1.0, 0.0), Index::new(0.0, 0.0)],
+                [Index::new(0.0, 0.0), Index::new(1.0, 0.0)],
+            ],
             input_power: 0.0,
             carried_power: None,
         }
@@ -435,8 +436,13 @@ impl PolarizedState {
     pub(crate) fn new(ray: Ray, medium: Index, field: Option<ComplexField>, input: Option<JonesVector>) -> Self {
         Self {
             summary: TraceSummary {
-                blocked: None, total_internal_reflections: 0, exit: ray, opl_mm: 0.0,
-                path_mm: 0.0, throughput: 1.0, reached: 0,
+                blocked: None,
+                total_internal_reflections: 0,
+                exit: ray,
+                opl_mm: 0.0,
+                path_mm: 0.0,
+                throughput: 1.0,
+                reached: 0,
             },
             medium,
             light: Polarization::new(field, input),
@@ -457,7 +463,6 @@ fn check_indices(n1: Index, n2: Index) -> Result<()> {
     }
     Ok(())
 }
-
 
 /// Traces one ray through a resolved system, carrying `input` as its field.
 ///
@@ -482,11 +487,7 @@ pub fn trace_polarized(system: &ResolvedSystem, ray: &Ray, input: &JonesVector) 
 ///
 /// # Errors
 /// As [`trace_polarized`].
-pub fn trace_polarized_recording(
-    system: &ResolvedSystem,
-    ray: &Ray,
-    input: &JonesVector,
-) -> Result<PolarizedTrace> {
+pub fn trace_polarized_recording(system: &ResolvedSystem, ray: &Ray, input: &JonesVector) -> Result<PolarizedTrace> {
     trace_polarized_state::<true>(system, ray, None, Some(*input))
 }
 
@@ -531,8 +532,7 @@ fn trace_polarized_state<const RECORD: bool>(
     let mut launch = state;
     let mut real_field = match field {
         Some(field) => field.iter().all(|z| z.im == 0.0 && z.re.is_finite()),
-        None => state.is_none_or(|j| j.ex.im == 0.0 && j.ey.im == 0.0
-            && j.ex.re.is_finite() && j.ey.re.is_finite()),
+        None => state.is_none_or(|j| j.ex.im == 0.0 && j.ey.im == 0.0 && j.ex.re.is_finite() && j.ey.re.is_finite()),
     };
     let mut e_real = e.map(|z| z.re);
     let mut input_basis: Option<(Vec3, Vec3)> = None;
@@ -544,7 +544,10 @@ fn trace_polarized_state<const RECORD: bool>(
     // a 2×2 in that pair, `readout`, which is a fifth of the arithmetic of the
     // 3×3 it stands for — and is turned into the 3×3 once, below.
     let mut first_pair: Option<(Vec3, Vec3)> = None;
-    let mut readout = [[Index::new(1.0, 0.0), Index::new(0.0, 0.0)], [Index::new(0.0, 0.0), Index::new(1.0, 0.0)]];
+    let mut readout = [
+        [Index::new(1.0, 0.0), Index::new(0.0, 0.0)],
+        [Index::new(0.0, 0.0), Index::new(1.0, 0.0)],
+    ];
     let mut real_readout = true;
     // The power the field carries into the next surface, `|E|²` after the last
     // step: the same number that step recorded, so it is summed once.
@@ -585,8 +588,15 @@ fn trace_polarized_state<const RECORD: bool>(
         // One coating answer per hit: this trace reads the amplitudes, so the
         // interaction asks the coating for them in the same evaluation that
         // gives the branch weights.
-        let ctx = Context::new(hit.local_ray.direction, &hit.local, n_current, n_next, wavelength_nm, coating)
-            .with_amplitudes();
+        let ctx = Context::new(
+            hit.local_ray.direction,
+            &hit.local,
+            n_current,
+            n_next,
+            wavelength_nm,
+            coating,
+        )
+        .with_amplitudes();
         branches.clear();
         s.surface.interaction.interact(&ctx, &mut branches);
         // Held by reference: a `Branch` carries its interface answer inline, so
@@ -631,7 +641,11 @@ fn trace_polarized_state<const RECORD: bool>(
         // The power the last step left is the power this one starts with; only
         // the first hit has to sum the field.
         let power_before: f64 = carried_power.unwrap_or_else(|| {
-            if real_field { e_real.norm_squared() } else { e.iter().map(|z| z.norm_sqr()).sum() }
+            if real_field {
+                e_real.norm_squared()
+            } else {
+                e.iter().map(|z| z.norm_sqr()).sum()
+            }
         });
         let (source, applied, power_after) = match primary {
             None => {
@@ -653,8 +667,10 @@ fn trace_polarized_state<const RECORD: bool>(
                 let pair_out = p_out_of_unit(&basis_in.0, &k_out, amplitudes.side);
                 // The field, one operator per surface, applied without ever
                 // forming the operator: two projections and four scalings.
-                let real_branch = amplitudes.s.im == 0.0 && amplitudes.p.im == 0.0
-                    && amplitudes.s.re.is_finite() && amplitudes.p.re.is_finite();
+                let real_branch = amplitudes.s.im == 0.0
+                    && amplitudes.p.im == 0.0
+                    && amplitudes.s.re.is_finite()
+                    && amplitudes.p.re.is_finite();
                 let power = if real_field && real_branch {
                     let x = amplitudes.s.re * basis_in.0.dot(&e_real);
                     let y = amplitudes.p.re * basis_in.1.dot(&e_real);
@@ -677,8 +693,10 @@ fn trace_polarized_state<const RECORD: bool>(
                     started
                 });
                 let change = frame.carry_with_basis(&basis_in, &pair_out);
-                real_readout &= amplitudes.s.im == 0.0 && amplitudes.p.im == 0.0
-                    && amplitudes.s.re.is_finite() && amplitudes.p.re.is_finite();
+                real_readout &= amplitudes.s.im == 0.0
+                    && amplitudes.p.im == 0.0
+                    && amplitudes.s.re.is_finite()
+                    && amplitudes.p.re.is_finite();
                 readout = if real_readout {
                     accumulate_real(&readout, change, amplitudes.s.re, amplitudes.p.re)
                 } else {
@@ -696,7 +714,11 @@ fn trace_polarized_state<const RECORD: bool>(
             power_after,
         });
         if RECORD {
-            fields.push(if real_field { e_real.map(|value| Index::new(value, 0.0)) } else { e });
+            fields.push(if real_field {
+                e_real.map(|value| Index::new(value, 0.0))
+            } else {
+                e
+            });
         }
         carried_power = Some(power_after);
 
@@ -719,7 +741,12 @@ fn trace_polarized_state<const RECORD: bool>(
                 if crossing {
                     n_current = n_next;
                 }
-                current = Ray::new(hit.global.point, exit_direction.unwrap_or(current.direction), wavelength_nm, current.energy * branch.weight)?;
+                current = Ray::new(
+                    hit.global.point,
+                    exit_direction.unwrap_or(current.direction),
+                    wavelength_nm,
+                    current.energy * branch.weight,
+                )?;
             }
         }
 
@@ -754,7 +781,11 @@ fn trace_polarized_state<const RECORD: bool>(
             path_mm,
             throughput,
         },
-        field: if real_field { e_real.map(|value| Index::new(value, 0.0)) } else { e },
+        field: if real_field {
+            e_real.map(|value| Index::new(value, 0.0))
+        } else {
+            e
+        },
         prt,
         input_basis,
         output_basis,
@@ -776,7 +807,9 @@ pub(crate) fn resume_polarized<const OPERATOR: bool>(
     for row in system.surfaces().iter().skip(start) {
         let n_next = row.medium_after.nk(wavelength);
         check_indices(trace.medium, n_next)?;
-        let hit = row.surface.intersect(&summary.exit, t_min())?
+        let hit = row
+            .surface
+            .intersect(&summary.exit, t_min())?
             .filter(|hit| !matches!(hit.global.t.partial_cmp(&0.0), Some(core::cmp::Ordering::Less)));
         let Some(hit) = hit else {
             if row.role == SurfaceRole::Dummy {
@@ -792,16 +825,27 @@ pub(crate) fn resume_polarized<const OPERATOR: bool>(
         summary.reached += 1;
 
         let coating: Option<&dyn Coating> = row.surface.interaction.coating().or(row.surface.coating.as_deref());
-        let ctx = Context::new(hit.local_ray.direction, &hit.local, trace.medium, n_next, wavelength, coating)
-            .with_amplitudes();
+        let ctx = Context::new(
+            hit.local_ray.direction,
+            &hit.local,
+            trace.medium,
+            n_next,
+            wavelength,
+            coating,
+        )
+        .with_amplitudes();
         branches.clear();
         row.surface.interaction.interact(&ctx, &mut branches);
         let primary = branches.first();
         let kind = primary.map(|branch| branch.kind);
         let crossing = kind.is_some_and(|kind| kind.crosses());
-        let direction = primary.map_or(summary.exit.direction, |branch| row.frame().to_global_direction(branch.direction));
+        let direction = primary.map_or(summary.exit.direction, |branch| {
+            row.frame().to_global_direction(branch.direction)
+        });
         let amplitudes = primary.map(|branch| branch_amplitudes(&ctx, branch, row.kind()));
-        trace.light.apply::<OPERATOR>(&summary.exit.direction, &hit.global.normal, &direction, amplitudes);
+        trace
+            .light
+            .apply::<OPERATOR>(&summary.exit.direction, &hit.global.normal, &direction, amplitudes);
 
         let Some(branch) = primary else {
             summary.blocked = Some(match row.kind() {
@@ -833,7 +877,7 @@ pub(crate) fn resume_polarized<const OPERATOR: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
-        use std::sync::Arc;
+    use std::sync::Arc;
 
     use taffeta_core::coating::FresnelCoating;
     use taffeta_core::geometry::Conic;
@@ -858,8 +902,8 @@ mod tests {
         } else {
             Arc::new(Refractive::default())
         };
-        let mut surface = Surface::new(Arc::new(Conic::plane()), interaction)
-            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?);
+        let mut surface =
+            Surface::new(Arc::new(Conic::plane()), interaction).with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?);
         if let Some(coating) = coating {
             surface = surface.with_coating(coating);
         }
@@ -909,14 +953,22 @@ mod tests {
         // and the documented fallback axis is what the input state is written in.
         let resolved = one_face()?;
         let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), 550.0, 1.0)?;
-        let s = trace_polarized(&resolved, &ray, &JonesVector::from_sp(Index::new(1.0, 0.0), Index::new(0.0, 0.0)))?;
+        let s = trace_polarized(
+            &resolved,
+            &ray,
+            &JonesVector::from_sp(Index::new(1.0, 0.0), Index::new(0.0, 0.0)),
+        )?;
         assert!(s.field.iter().all(|z| z.re.is_finite() && z.im.is_finite()));
         let (s_hat, p_hat) = s.input_basis.unwrap_or_else(|| panic!("a basis"));
         // The documented fallback for a ray along +z is the projection of +x.
         assert!((s_hat - Vec3::x()).norm() < 1e-12, "s = {s_hat:?}");
         let _ = p_hat;
         // s and p are equal at normal incidence in this convention.
-        let p = trace_polarized(&resolved, &ray, &JonesVector::from_sp(Index::new(0.0, 0.0), Index::new(1.0, 0.0)))?;
+        let p = trace_polarized(
+            &resolved,
+            &ray,
+            &JonesVector::from_sp(Index::new(0.0, 0.0), Index::new(1.0, 0.0)),
+        )?;
         assert!((s.power() - p.power()).abs() < 1e-12);
         Ok(())
     }

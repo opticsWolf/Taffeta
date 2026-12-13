@@ -124,6 +124,15 @@ pub trait Geometry: Send + Sync + core::fmt::Debug {
 #[inline]
 pub(crate) fn make_hit(ray: &Ray, t: f64, point: Vec3, geometric_normal: Vec3) -> Hit {
     let front_face = ray.direction.dot(&geometric_normal) < 0.0;
-    let normal = if front_face { geometric_normal } else { -geometric_normal };
-    Hit { t, point, normal, front_face }
+    let normal = if front_face {
+        geometric_normal
+    } else {
+        -geometric_normal
+    };
+    Hit {
+        t,
+        point,
+        normal,
+        front_face,
+    }
 }

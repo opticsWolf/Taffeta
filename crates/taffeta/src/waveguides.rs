@@ -50,9 +50,7 @@ use taffeta_core::coating::IdealCoating;
 use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
 use taffeta_core::{Aperture, Vec2, Vec3};
 use taffeta_waveguide::equal_output_reflectances;
-use taffeta_waveguide::{
-    Cascade, CascadeBuilder, EdgeWalls, Face, GratingSpec, MirrorSpec, Plate, SlabBuilder,
-};
+use taffeta_waveguide::{Cascade, CascadeBuilder, EdgeWalls, Face, GratingSpec, MirrorSpec, Plate, SlabBuilder};
 
 use crate::error::{Error, Result};
 
@@ -90,10 +88,7 @@ impl SlabMedia {
     #[must_use]
     pub fn of_index(n: f64) -> Self {
         Self::new(
-            Arc::new(taffeta_core::material::Constant::real(
-                format!("plate n={n}"),
-                n,
-            )),
+            Arc::new(taffeta_core::material::Constant::real(format!("plate n={n}"), n)),
             Arc::new(Vacuum),
         )
     }
@@ -123,12 +118,7 @@ impl CouplerRegion {
     /// # Errors
     /// [`Error::InvalidParameter`] when a size is not positive and finite or a
     /// centre is not finite.
-    pub fn new(
-        center_x_mm: f64,
-        center_y_mm: f64,
-        half_width_mm: f64,
-        half_height_mm: f64,
-    ) -> Result<Self> {
+    pub fn new(center_x_mm: f64, center_y_mm: f64, half_width_mm: f64, half_height_mm: f64) -> Result<Self> {
         let region = Self {
             center_mm: Vec2::new(center_x_mm, center_y_mm),
             half_width_mm,
@@ -147,9 +137,7 @@ impl CouplerRegion {
     /// [`Error::InvalidParameter`] when the angle is not finite.
     pub fn azimuth_rad(mut self, azimuth_rad: f64) -> Result<Self> {
         if !azimuth_rad.is_finite() {
-            return Err(Error::InvalidParameter(
-                "a grating azimuth must be finite".into(),
-            ));
+            return Err(Error::InvalidParameter("a grating azimuth must be finite".into()));
         }
         self.azimuth_rad = azimuth_rad;
         Ok(self)
@@ -177,10 +165,7 @@ impl CouplerRegion {
                 "a grating patch's centre must be finite".into(),
             ));
         }
-        for (name, size) in [
-            ("half-width", self.half_width_mm),
-            ("half-height", self.half_height_mm),
-        ] {
+        for (name, size) in [("half-width", self.half_width_mm), ("half-height", self.half_height_mm)] {
             if !(size.is_finite() && size > 0.0) {
                 return Err(Error::InvalidParameter(format!(
                     "a grating patch's {name} must be positive and finite, got {size}"
@@ -271,10 +256,7 @@ impl DiffractiveSlabSpec {
     /// # Errors
     /// [`Error::InvalidParameter`] when a size is not positive and finite.
     pub fn size(mut self, half_width_mm: f64, half_height_mm: f64) -> Result<Self> {
-        for (name, value) in [
-            ("half-width", half_width_mm),
-            ("half-height", half_height_mm),
-        ] {
+        for (name, value) in [("half-width", half_width_mm), ("half-height", half_height_mm)] {
             if !(value.is_finite() && value > 0.0) {
                 return Err(Error::InvalidParameter(format!(
                     "a diffractive slab's {name} must be positive and finite, got {value}"
@@ -336,20 +318,18 @@ pub fn diffractive_slab(media: &SlabMedia, spec: &DiffractiveSlabSpec) -> Result
             "a diffractive slab needs at least one out-coupler".into(),
         ));
     }
-    for (region, face, label) in core::iter::once((&spec.in_coupler, spec.in_face, "in-coupler"))
-        .chain(spec.out_couplers.iter().map(|region| (region, spec.out_face, "out-coupler")))
-    {
+    for (region, face, label) in core::iter::once((&spec.in_coupler, spec.in_face, "in-coupler")).chain(
+        spec.out_couplers
+            .iter()
+            .map(|region| (region, spec.out_face, "out-coupler")),
+    ) {
         check_on_face(region, face, spec.half_width_mm, spec.half_height_mm, label)?;
     }
-    let mut builder = SlabBuilder::new(
-        Arc::clone(&media.plate),
-        Arc::clone(&media.ambient),
-        spec.thickness_mm,
-    )?
-    .size(spec.half_width_mm, spec.half_height_mm)?
-    .named(spec.name.clone())
-    .walls(spec.walls.clone())
-    .region(spec.in_face, spec.in_coupler.grating(spec.period_mm)?);
+    let mut builder = SlabBuilder::new(Arc::clone(&media.plate), Arc::clone(&media.ambient), spec.thickness_mm)?
+        .size(spec.half_width_mm, spec.half_height_mm)?
+        .named(spec.name.clone())
+        .walls(spec.walls.clone())
+        .region(spec.in_face, spec.in_coupler.grating(spec.period_mm)?);
     for region in &spec.out_couplers {
         builder = builder.region(spec.out_face, region.grating(spec.period_mm)?);
     }
@@ -445,14 +425,9 @@ impl MirrorPlane {
     /// Checks the mirror against itself.
     fn check(&self) -> Result<()> {
         if !self.center_mm.iter().all(|value| value.is_finite()) {
-            return Err(Error::InvalidParameter(
-                "a mirror's centre must be finite".into(),
-            ));
+            return Err(Error::InvalidParameter("a mirror's centre must be finite".into()));
         }
-        for (name, size) in [
-            ("half-width", self.half_width_mm),
-            ("half-height", self.half_height_mm),
-        ] {
+        for (name, size) in [("half-width", self.half_width_mm), ("half-height", self.half_height_mm)] {
             if !(size.is_finite() && size > 0.0) {
                 return Err(Error::InvalidParameter(format!(
                     "a mirror's {name} must be positive and finite, got {size}"
@@ -516,10 +491,7 @@ impl ReflectiveSlabSpec {
     /// # Errors
     /// [`Error::InvalidParameter`] when a size is not positive and finite.
     pub fn size(mut self, half_width_mm: f64, half_height_mm: f64) -> Result<Self> {
-        for (name, value) in [
-            ("half-width", half_width_mm),
-            ("half-height", half_height_mm),
-        ] {
+        for (name, value) in [("half-width", half_width_mm), ("half-height", half_height_mm)] {
             if !(value.is_finite() && value > 0.0) {
                 return Err(Error::InvalidParameter(format!(
                     "a reflective slab's {name} must be positive and finite, got {value}"
@@ -558,9 +530,7 @@ impl ReflectiveSlabSpec {
         half_height_mm: f64,
     ) -> Result<Self> {
         if count == 0 {
-            return Err(Error::InvalidParameter(
-                "a cascade needs at least one mirror".into(),
-            ));
+            return Err(Error::InvalidParameter("a cascade needs at least one mirror".into()));
         }
         if !(first_z_mm.is_finite() && pitch_x_mm.is_finite()) {
             return Err(Error::InvalidParameter(
@@ -606,13 +576,9 @@ pub fn reflective_slab(media: &SlabMedia, spec: &ReflectiveSlabSpec) -> Result<C
             )));
         }
     }
-    let mut builder = CascadeBuilder::new(
-        Arc::clone(&media.plate),
-        Arc::clone(&media.ambient),
-        spec.thickness_mm,
-    )?
-    .size(spec.half_width_mm, spec.half_height_mm)?
-    .named(spec.name.clone());
+    let mut builder = CascadeBuilder::new(Arc::clone(&media.plate), Arc::clone(&media.ambient), spec.thickness_mm)?
+        .size(spec.half_width_mm, spec.half_height_mm)?
+        .named(spec.name.clone());
     for mirror in &spec.mirrors {
         builder = builder.mirror(mirror.spec()?);
     }

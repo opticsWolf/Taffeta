@@ -80,6 +80,7 @@ fn windows_1252(b: u8) -> char {
 
 /// Windows-1252 for bytes 0x80–0x9F. The five unassigned bytes map to the C1
 /// control characters, as the WHATWG Encoding Standard does.
+#[rustfmt::skip]
 const CP1252_HIGH: [char; 32] = [
     '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
     '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008D}', '\u{017D}', '\u{008F}',
@@ -134,10 +135,7 @@ mod tests {
 
     #[test]
     fn utf16_little_endian_is_decoded() {
-        assert_eq!(
-            decode(&utf16le_with_bom("MODE SEQ\n")).unwrap(),
-            "MODE SEQ\n"
-        );
+        assert_eq!(decode(&utf16le_with_bom("MODE SEQ\n")).unwrap(), "MODE SEQ\n");
     }
 
     #[test]

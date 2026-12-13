@@ -75,7 +75,11 @@ fn tir_bounces_without_loss_and_exits_where_the_geometry_predicts() -> TestResul
     assert_eq!(traced.max_depth as usize, hits.len() + 1, "and then the detector");
     assert!(traced.absorbed.abs() < 1e-15, "TIR loses nothing");
     assert!(traced.cutoff.abs() < 1e-15);
-    assert!((traced.delivered - 1.0).abs() < 1e-15, "all of it arrives: {}", traced.delivered);
+    assert!(
+        (traced.delivered - 1.0).abs() < 1e-15,
+        "all of it arrives: {}",
+        traced.delivered
+    );
     assert!(traced.closes(1e-12), "ledger: {traced:?}");
 
     let hit = traced.detector_hits.first().ok_or("the far end was not reached")?;

@@ -39,11 +39,11 @@ mod common;
 use std::hint::black_box;
 use std::time::Instant;
 
+use taffeta_core::BranchKind;
 use taffeta_core::fresnel::{self, Index};
 use taffeta_core::interaction::{Branch, Context};
 use taffeta_core::material::MaterialLibrary;
 use taffeta_core::types::Ray;
-use taffeta_core::BranchKind;
 use taffeta_seq::aiming::Launcher;
 use taffeta_seq::analysis::PupilPattern;
 use taffeta_seq::builder::{Row, SystemBuilder};
@@ -147,7 +147,12 @@ fn corpus() -> Corpus {
                 if let Some(primary) = out.first() {
                     current = primary.ray;
                 }
-                hits.push(HitAt { local_ray: hit.local_ray, hit, n1, n2 });
+                hits.push(HitAt {
+                    local_ray: hit.local_ray,
+                    hit,
+                    n1,
+                    n2,
+                });
                 n1 = n2;
             }
         }
@@ -168,19 +173,25 @@ fn per_ray(rays: usize, rounds: u32, mut run: impl FnMut()) -> f64 {
 #[test]
 #[ignore = "cost measurement; run with --release --ignored --nocapture"]
 fn the_stages_of_the_cooke_trace() {
-    let Corpus { system, rays: launched, samples } = corpus();
+    let Corpus {
+        system,
+        rays: launched,
+        samples,
+    } = corpus();
     let indices = Indices::new(&system, PRIMARY_NM);
     let rays = launched.len();
     let rounds = 40_u32;
     // Warm up: the first pass pays the allocator and the branch predictors.
     let _ = trace::trace_with(&system, &launched[0], &indices);
     let surfaces: Vec<_> = system.surfaces().to_vec();
-    println!("cooke hot path: {rays} rays, {} surfaces, {rounds} rounds", system.len());
+    println!(
+        "cooke hot path: {rays} rays, {} surfaces, {rounds} rounds",
+        system.len()
+    );
 
     let tx = per_ray(rays, rounds, || {
         for ray in &launched {
-            let result = trace::trace_with(black_box(&system), black_box(ray), &indices)
-                .expect("the trace runs");
+            let result = trace::trace_with(black_box(&system), black_box(ray), &indices).expect("the trace runs");
             black_box(result.opl_mm);
         }
     });
@@ -232,7 +243,9 @@ fn the_stages_of_the_cooke_trace() {
         for sample in &samples {
             for (s, at) in surfaces.iter().zip(&sample.hits) {
                 out.clear();
-                s.surface.interact(black_box(&at.hit), at.n1, at.n2, &mut out).expect("no error");
+                s.surface
+                    .interact(black_box(&at.hit), at.n1, at.n2, &mut out)
+                    .expect("no error");
                 black_box(out.len());
             }
         }
@@ -361,11 +374,16 @@ fn the_stages_of_the_cooke_trace() {
 #[test]
 #[ignore = "cost measurement; run with --release --ignored --nocapture"]
 fn the_stages_of_the_cooke_trace_in_situ() {
-    let Corpus { system, rays: launched, .. } = corpus();
+    let Corpus {
+        system, rays: launched, ..
+    } = corpus();
     let indices = Indices::new(&system, PRIMARY_NM);
     let rays = launched.len();
     let rounds = 40_u32;
-    println!("cooke hot path, in situ: {rays} rays, {} surfaces, {rounds} rounds", system.len());
+    println!(
+        "cooke hot path, in situ: {rays} rays, {} surfaces, {rounds} rounds",
+        system.len()
+    );
 
     // Sanity: the copy is the library's own trace.
     let copy = per_ray(rays, rounds, || {
@@ -376,8 +394,7 @@ fn the_stages_of_the_cooke_trace_in_situ() {
             for (index, s) in system.surfaces().iter().enumerate() {
                 let n2 = indices.after(index).expect("the indices cover the stack");
                 let mut out: Vec<taffeta_core::Outgoing> = Vec::with_capacity(2);
-                let Some(hit) = s.surface.trace(&current, 0.0, n1, n2, &mut out).expect("no error")
-                else {
+                let Some(hit) = s.surface.trace(&current, 0.0, n1, n2, &mut out).expect("no error") else {
                     break;
                 };
                 opl += n1.re * hit.global.t;
@@ -405,8 +422,7 @@ fn the_stages_of_the_cooke_trace_in_situ() {
                     break;
                 };
                 span += hit.global.t;
-                current = taffeta_core::Ray::new(hit.global.point, current.direction, PRIMARY_NM, 1.0)
-                    .expect("a ray");
+                current = taffeta_core::Ray::new(hit.global.point, current.direction, PRIMARY_NM, 1.0).expect("a ray");
             }
             black_box(span);
         }
@@ -504,8 +520,7 @@ fn the_stages_of_the_cooke_trace_in_situ() {
                     let dir = s.surface.frame.to_global_direction(primary.direction);
                     let energy = current.energy * primary.weight;
                     weight *= energy;
-                    current =
-                        taffeta_core::Ray::new(hit.global.point, dir, PRIMARY_NM, energy).expect("a ray");
+                    current = taffeta_core::Ray::new(hit.global.point, dir, PRIMARY_NM, energy).expect("a ray");
                 }
             }
             black_box(weight);

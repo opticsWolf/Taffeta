@@ -60,7 +60,11 @@ impl<D: Dispersion> NavetteMaterial<D> {
     /// Wrap a model, without a declared validity range.
     #[must_use]
     pub fn new(name: impl Into<String>, model: D) -> Self {
-        Self { name: name.into(), model, validity_nm: None }
+        Self {
+            name: name.into(),
+            model,
+            validity_nm: None,
+        }
     }
 
     /// Declare the wavelength range (nm) the model was fitted over.
@@ -80,7 +84,11 @@ impl<D: Dispersion> NavetteMaterial<D> {
 impl<D: Dispersion + Send + Sync + fmt::Debug> Material for NavetteMaterial<D> {
     fn nk(&self, wavelength_nm: f64) -> Index {
         let grid = [wavelength_nm];
-        self.model.nk(ArrayView1::from(&grid)).first().copied().unwrap_or(Index::new(f64::NAN, 0.0))
+        self.model
+            .nk(ArrayView1::from(&grid))
+            .first()
+            .copied()
+            .unwrap_or(Index::new(f64::NAN, 0.0))
     }
 
     fn nk_on(&self, wavelengths_nm: &[f64]) -> Vec<Index> {
@@ -168,10 +176,13 @@ mod tests {
 
     #[test]
     fn one_point_and_a_grid_agree() {
-        let material = NavetteMaterial::new("N-BK7", Model::Sellmeier {
-            b: [1.039_612_12, 0.231_792_344, 1.010_469_45],
-            c: [0.006_000_698_67, 0.020_017_914_4, 103.560_653],
-        });
+        let material = NavetteMaterial::new(
+            "N-BK7",
+            Model::Sellmeier {
+                b: [1.039_612_12, 0.231_792_344, 1.010_469_45],
+                c: [0.006_000_698_67, 0.020_017_914_4, 103.560_653],
+            },
+        );
         let grid = [400.0, 550.0, 700.0];
         let on_grid = material.nk_on(&grid);
         assert_eq!(on_grid.len(), 3);

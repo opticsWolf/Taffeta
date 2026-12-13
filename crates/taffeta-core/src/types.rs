@@ -36,19 +36,30 @@ impl Ray {
     #[inline]
     pub fn new(origin: Vec3, direction: Vec3, wavelength_nm: f64, energy: f64) -> Result<Self> {
         if !origin.iter().all(|v| v.is_finite()) || !direction.iter().all(|v| v.is_finite()) {
-            return Err(Error::NumericalSingularity("ray origin or direction is non-finite".into()));
+            return Err(Error::NumericalSingularity(
+                "ray origin or direction is non-finite".into(),
+            ));
         }
         let norm = direction.norm();
         if norm < 1e-15 {
             return Err(Error::NumericalSingularity("ray direction has zero length".into()));
         }
         if !(wavelength_nm.is_finite() && wavelength_nm > 0.0) {
-            return Err(Error::InvalidParameter(format!("wavelength must be positive, got {wavelength_nm} nm")));
+            return Err(Error::InvalidParameter(format!(
+                "wavelength must be positive, got {wavelength_nm} nm"
+            )));
         }
         if !(energy.is_finite() && energy >= 0.0) {
-            return Err(Error::InvalidParameter(format!("energy must be non-negative, got {energy}")));
+            return Err(Error::InvalidParameter(format!(
+                "energy must be non-negative, got {energy}"
+            )));
         }
-        Ok(Self { origin, direction: direction / norm, wavelength_nm, energy })
+        Ok(Self {
+            origin,
+            direction: direction / norm,
+            wavelength_nm,
+            energy,
+        })
     }
 
     /// Point at parameter `t` (mm along the ray).
@@ -170,7 +181,10 @@ mod tests {
         assert!(far.origin_resolution() > 1e-9, "{}", far.origin_resolution());
         // A direction shorter than the normalization scale scales the bound up,
         // because the same coordinate change then takes a longer parameter.
-        let skew = Ray { direction: Vec3::new(0.0, 0.0, 2.0), ..near };
+        let skew = Ray {
+            direction: Vec3::new(0.0, 0.0, 2.0),
+            ..near
+        };
         assert!((skew.origin_resolution() - near.origin_resolution() * 0.5).abs() < 1e-20);
         // The origin at the coordinate origin has no rounding to respect.
         let centred = Ray::new(Vec3::zeros(), Vec3::z(), 550.0, 1.0)?;

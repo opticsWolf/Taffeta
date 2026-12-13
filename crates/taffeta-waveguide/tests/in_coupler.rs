@@ -9,7 +9,7 @@
 
 mod support;
 
-use support::{air, grating_momentum, guided_sin, n_glass, LAMBDA_NM, N_PLATE, PERIOD_MM};
+use support::{LAMBDA_NM, N_PLATE, PERIOD_MM, air, grating_momentum, guided_sin, n_glass};
 
 use taffeta_core::interaction::BranchKind;
 use taffeta_core::snell::Side;
@@ -50,7 +50,9 @@ fn first_branches(
     ray: &Ray,
 ) -> core::result::Result<(SurfaceHit, Vec<Outgoing>), Box<dyn std::error::Error>> {
     let mut scratch = Vec::new();
-    let (id, hit) = scene.nearest(ray, 1e-9, &mut scratch)?.ok_or("the launch ray hit nothing")?;
+    let (id, hit) = scene
+        .nearest(ray, 1e-9, &mut scratch)?
+        .ok_or("the launch ray hit nothing")?;
     let surface = scene.surface(id).ok_or("bad surface id")?;
     let (n1, n2) = surface.media(hit.global.front_face, ray.wavelength_nm);
     let mut out = Vec::new();
@@ -67,7 +69,15 @@ fn the_in_coupled_beam_carries_the_grating_momentum() -> TestResult {
     assert!(!hit.global.front_face, "the ray arrives from above");
     let guided = branches
         .iter()
-        .find(|b| matches!(b.kind, BranchKind::Diffracted { order: 1, side: Side::Transmit }))
+        .find(|b| {
+            matches!(
+                b.kind,
+                BranchKind::Diffracted {
+                    order: 1,
+                    side: Side::Transmit
+                }
+            )
+        })
         .ok_or("no +1 order")?;
     // n·s_x = λ/Λ.
     let momentum = N_PLATE * guided.ray.direction.x;
@@ -92,7 +102,11 @@ fn the_in_coupled_beam_is_guided_by_tir() -> TestResult {
     assert!(traced.tir_count >= 2, "tir_count {}", traced.tir_count);
     assert!(traced.absorbed.abs() < 1e-15, "no loss in the guide");
     assert!(traced.delivered.abs() < 1e-15, "there is no out-coupler here");
-    assert!((traced.escaped - 1.0).abs() < 1e-15, "it leaves the far end: {}", traced.escaped);
+    assert!(
+        (traced.escaped - 1.0).abs() < 1e-15,
+        "it leaves the far end: {}",
+        traced.escaped
+    );
     assert!(traced.closes(1e-12), "ledger: {traced:?}");
     Ok(())
 }
@@ -112,7 +126,10 @@ fn below_cutoff_the_order_is_evanescent_and_absent() -> TestResult {
     assert_eq!(branches.len(), 1);
     assert_eq!(branches[0].kind, BranchKind::Refracted);
     assert!((branches[0].ray.energy - 1.0).abs() < 1e-15);
-    assert!((branches[0].ray.direction - -Vec3::z()).norm() < 1e-12, "it goes straight through");
+    assert!(
+        (branches[0].ray.direction - -Vec3::z()).norm() < 1e-12,
+        "it goes straight through"
+    );
     Ok(())
 }
 

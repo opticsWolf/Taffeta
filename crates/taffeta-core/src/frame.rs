@@ -57,7 +57,10 @@ impl Frame {
     /// The identity frame: local coordinates are global coordinates.
     #[must_use]
     pub fn identity() -> Self {
-        Self { local_to_global: Isometry3::identity(), global_to_local: Isometry3::identity() }
+        Self {
+            local_to_global: Isometry3::identity(),
+            global_to_local: Isometry3::identity(),
+        }
     }
 
     /// An unturned frame whose origin sits at `origin` (mm).
@@ -121,7 +124,10 @@ impl Frame {
             return Err(Error::NumericalSingularity("frame rotation is not finite".into()));
         }
         let local_to_global = Isometry3::from_parts(Translation3::from(origin), rotation);
-        Ok(Self { local_to_global, global_to_local: local_to_global.inverse() })
+        Ok(Self {
+            local_to_global,
+            global_to_local: local_to_global.inverse(),
+        })
     }
 
     /// The frame's origin in global coordinates (mm).
@@ -210,7 +216,12 @@ impl Frame {
     /// [`Error::NumericalSingularity`] if the transformed direction underflows.
     #[inline]
     pub fn to_local_ray(&self, ray: &Ray) -> Result<Ray> {
-        Ray::new(self.to_local_point(ray.origin), self.to_local_direction(ray.direction), ray.wavelength_nm, ray.energy)
+        Ray::new(
+            self.to_local_point(ray.origin),
+            self.to_local_direction(ray.direction),
+            ray.wavelength_nm,
+            ray.energy,
+        )
     }
 
     /// Local ray → global ray, keeping wavelength and energy.
@@ -254,7 +265,10 @@ impl Frame {
     /// The exact inverse placement.
     #[must_use]
     pub fn inverse(&self) -> Frame {
-        Frame { local_to_global: self.global_to_local, global_to_local: self.local_to_global }
+        Frame {
+            local_to_global: self.global_to_local,
+            global_to_local: self.local_to_global,
+        }
     }
 
     /// The frame that continues along `reflected_axis` after a fold at this
@@ -334,7 +348,11 @@ pub struct CoordinateBreak {
 
 impl Default for CoordinateBreak {
     fn default() -> Self {
-        Self { decenter_mm: Vec3::zeros(), tilt_deg: Vec3::zeros(), tilt_first: false }
+        Self {
+            decenter_mm: Vec3::zeros(),
+            tilt_deg: Vec3::zeros(),
+            tilt_first: false,
+        }
     }
 }
 
@@ -342,13 +360,20 @@ impl CoordinateBreak {
     /// A break that decenters and then tilts (Zemax order flag 0).
     #[must_use]
     pub fn new(decenter_mm: Vec3, tilt_deg: Vec3) -> Self {
-        Self { decenter_mm, tilt_deg, tilt_first: false }
+        Self {
+            decenter_mm,
+            tilt_deg,
+            tilt_first: false,
+        }
     }
 
     /// The same break, made tilt-then-decenter (Zemax order flag 1).
     #[must_use]
     pub fn with_tilt_first(self) -> Self {
-        Self { tilt_first: true, ..self }
+        Self {
+            tilt_first: true,
+            ..self
+        }
     }
 
     /// The frame this break produces: the new local frame as placed in the
@@ -365,7 +390,11 @@ impl CoordinateBreak {
         check_finite(self.decenter_mm, "break decenter")?;
         check_finite(tilts, "break tilt")?;
         let rotation = rotation_from_tilts(tilts);
-        let origin = if self.tilt_first { rotation * self.decenter_mm } else { self.decenter_mm };
+        let origin = if self.tilt_first {
+            rotation * self.decenter_mm
+        } else {
+            self.decenter_mm
+        };
         Frame::from_quaternion(origin, rotation)
     }
 
@@ -498,7 +527,11 @@ mod tests {
     #[test]
     fn translation_only() -> TestResult {
         let f = Frame::translation(v(1.0, 2.0, 3.0))?;
-        assert_close(f.to_global_point(v(0.5, 0.5, 0.5)), v(1.5, 2.5, 3.5), "translation only");
+        assert_close(
+            f.to_global_point(v(0.5, 0.5, 0.5)),
+            v(1.5, 2.5, 3.5),
+            "translation only",
+        );
         Ok(())
     }
 
@@ -536,7 +569,11 @@ mod tests {
         let rz = Rotation3::from_axis_angle(&Unit::new_normalize(Vec3::z()), c);
         let expected = rz.into_inner() * ry.into_inner() * rx.into_inner();
         for p in [v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), v(0.0, 0.0, 1.0)] {
-            assert_close(f.to_global_direction(p), expected * p, "Rz·Ry·Rx matches from_axis_angle");
+            assert_close(
+                f.to_global_direction(p),
+                expected * p,
+                "Rz·Ry·Rx matches from_axis_angle",
+            );
         }
         // Sign convention in words: a positive x tilt tips +z toward −y.
         let small_x = Frame::from_tilts_deg(Vec3::zeros(), 1.0, 0.0, 0.0)?;
@@ -572,7 +609,11 @@ mod tests {
     // Ported from OpticsLab coordinate_break.rs::coordinate_break_roundtrip.
     #[test]
     fn coordinate_break_roundtrip() -> TestResult {
-        let cb = CoordinateBreak { decenter_mm: v(5.0, -2.0, 1.0), tilt_deg: v(10.0, -5.0, 15.0), tilt_first: false };
+        let cb = CoordinateBreak {
+            decenter_mm: v(5.0, -2.0, 1.0),
+            tilt_deg: v(10.0, -5.0, 15.0),
+            tilt_first: false,
+        };
         let initial = ray([1.0, 2.0, 3.0], [0.1, 0.2, 0.9746794])?;
         let frame = cb.to_frame()?;
         let forward = frame.to_local_ray(&initial)?;
@@ -587,7 +628,11 @@ mod tests {
         // A 90° z tilt with a +x decenter: decenter-first keeps the origin on
         // the parent x axis, tilt-first decenters along the turned +x axis.
         let decenter_then_tilt = CoordinateBreak::new(v(1.0, 0.0, 0.0), v(0.0, 0.0, 90.0));
-        assert_close(decenter_then_tilt.to_frame()?.origin(), v(1.0, 0.0, 0.0), "decenter then tilt");
+        assert_close(
+            decenter_then_tilt.to_frame()?.origin(),
+            v(1.0, 0.0, 0.0),
+            "decenter then tilt",
+        );
         let tilt_then_decenter = decenter_then_tilt.with_tilt_first();
         let frame = tilt_then_decenter.to_frame()?;
         assert_close(frame.origin(), v(0.0, 1.0, 0.0), "tilt then decenter");
@@ -595,7 +640,11 @@ mod tests {
         // An unturned break is a pure translation, whichever the order.
         let still = CoordinateBreak::new(v(2.0, -3.0, 4.0), Vec3::zeros());
         assert_close(still.to_frame()?.origin(), v(2.0, -3.0, 4.0), "plain decenter");
-        assert_close(still.with_tilt_first().to_frame()?.origin(), v(2.0, -3.0, 4.0), "tilt first with no tilt");
+        assert_close(
+            still.with_tilt_first().to_frame()?.origin(),
+            v(2.0, -3.0, 4.0),
+            "tilt first with no tilt",
+        );
         Ok(())
     }
 
@@ -641,7 +690,11 @@ mod tests {
         // Normal incidence: a 180° turn about local x leaves +x alone.
         let back = Frame::identity().folded(v(0.0, 0.0, -1.0))?;
         assert_close(back.axis(), v(0.0, 0.0, -1.0), "normal-incidence fold axis");
-        assert_close(back.to_global_direction(Vec3::x()), Vec3::x(), "normal-incidence fold keeps x");
+        assert_close(
+            back.to_global_direction(Vec3::x()),
+            Vec3::x(),
+            "normal-incidence fold keeps x",
+        );
         Ok(())
     }
 
@@ -700,13 +753,22 @@ mod tests {
     #[test]
     fn hit_to_global_turns_point_and_normal() -> TestResult {
         let f = Frame::from_tilts_deg(v(0.0, 0.0, 40.0), 90.0, 0.0, 0.0)?;
-        let hit = Hit { t: 12.5, point: v(2.0, 0.0, 3.0), normal: v(0.0, 0.0, -1.0), front_face: false };
+        let hit = Hit {
+            t: 12.5,
+            point: v(2.0, 0.0, 3.0),
+            normal: v(0.0, 0.0, -1.0),
+            front_face: false,
+        };
         let global = f.to_global_hit(&hit);
         assert_close(global.point, v(2.0, -3.0, 40.0), "hit point");
         assert_close(global.normal, v(0.0, 1.0, 0.0), "hit normal");
         assert_eq!(global.t, hit.t);
         assert_eq!(global.front_face, hit.front_face);
-        assert_close(global.normal, f.to_global_direction(hit.normal), "normal turns with the frame");
+        assert_close(
+            global.normal,
+            f.to_global_direction(hit.normal),
+            "normal turns with the frame",
+        );
         Ok(())
     }
 
@@ -716,7 +778,11 @@ mod tests {
         assert!(Frame::from_tilts_rad(Vec3::zeros(), 0.0, f64::INFINITY, 0.0).is_err());
         assert!(Frame::looking_along(Vec3::zeros(), v(0.0, 0.0, 0.0)).is_err());
         assert!(Frame::identity().folded(v(0.0, f64::NAN, 0.0)).is_err());
-        let bad = CoordinateBreak { decenter_mm: v(0.0, 0.0, 1.0), tilt_deg: v(f64::NAN, 0.0, 0.0), tilt_first: false };
+        let bad = CoordinateBreak {
+            decenter_mm: v(0.0, 0.0, 1.0),
+            tilt_deg: v(f64::NAN, 0.0, 0.0),
+            tilt_first: false,
+        };
         assert!(bad.to_frame().is_err());
         assert!(bad.reversed().is_err());
     }

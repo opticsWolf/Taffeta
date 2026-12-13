@@ -91,7 +91,10 @@ impl CoatingError {
     /// Whether this error was recovered from with the bare-interface split.
     #[must_use]
     pub fn is_recoverable(&self) -> bool {
-        matches!(self, Self::AbsorbingIncidentMedium { .. } | Self::GainMedium { .. } | Self::UnknownMaterial { .. })
+        matches!(
+            self,
+            Self::AbsorbingIncidentMedium { .. } | Self::GainMedium { .. } | Self::UnknownMaterial { .. }
+        )
     }
 }
 
@@ -111,20 +114,32 @@ mod tests {
 
     #[test]
     fn navette_gain_refusal_is_recognised() {
-        let msg = format!("Solver: layer 1 has Im(n) = -1e-2. {}", optics_core::GAIN_MEDIUM_EXPLANATION);
-        assert!(matches!(CoatingError::from_navette(msg), CoatingError::GainMedium { .. }));
+        let msg = format!(
+            "Solver: layer 1 has Im(n) = -1e-2. {}",
+            optics_core::GAIN_MEDIUM_EXPLANATION
+        );
+        assert!(matches!(
+            CoatingError::from_navette(msg),
+            CoatingError::GainMedium { .. }
+        ));
     }
 
     #[test]
     fn navette_ambient_refusal_is_recognised() {
         let msg = format!("the incident medium absorbs. {}", optics_core::AMBIENT_DROP_EXPLANATION);
-        assert!(matches!(CoatingError::from_navette(msg), CoatingError::AbsorbingIncidentMedium { .. }));
+        assert!(matches!(
+            CoatingError::from_navette(msg),
+            CoatingError::AbsorbingIncidentMedium { .. }
+        ));
     }
 
     #[test]
     fn anything_else_is_a_solver_refusal() {
         let e = CoatingError::from_navette("wavelengths must be non-empty");
-        assert_eq!(e, CoatingError::SolverRefused("wavelengths must be non-empty".to_string()));
+        assert_eq!(
+            e,
+            CoatingError::SolverRefused("wavelengths must be non-empty".to_string())
+        );
         assert!(!e.is_recoverable());
         assert!(CoatingError::UnknownMaterial { name: "x".to_string() }.is_recoverable());
     }

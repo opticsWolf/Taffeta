@@ -37,11 +37,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub(crate) fn error(
-        code: &'static str,
-        path: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
+    pub(crate) fn error(code: &'static str, path: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             severity: Severity::Error,
             code,
@@ -50,11 +46,7 @@ impl Diagnostic {
         }
     }
 
-    pub(crate) fn warning(
-        code: &'static str,
-        path: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
+    pub(crate) fn warning(code: &'static str, path: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             severity: Severity::Warning,
             code,
@@ -141,9 +133,8 @@ fn check_surface_tolerances(
         ));
     }
     if let Some(form) = &tolerances.form {
-        let has_fringes = form.power_fringes.is_some()
-            || form.irregularity_fringes.is_some()
-            || form.rot_sym_fringes.is_some();
+        let has_fringes =
+            form.power_fringes.is_some() || form.irregularity_fringes.is_some() || form.rot_sym_fringes.is_some();
         if has_fringes && form.test_wavelength_nm.is_none() {
             out.push(Diagnostic::warning(
                 "W001",
@@ -338,10 +329,7 @@ fn check_relation_graph(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
                 ));
                 continue;
             }
-            edges
-                .entry(instance.id.clone())
-                .or_default()
-                .push(address.instance);
+            edges.entry(instance.id.clone()).or_default().push(address.instance);
         }
     }
     if let Some(cycle) = find_cycle(&edges, &ids) {
@@ -353,10 +341,7 @@ fn check_relation_graph(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
     }
 }
 
-fn find_cycle(
-    edges: &BTreeMap<String, Vec<String>>,
-    ids: &BTreeSet<String>,
-) -> Option<Vec<String>> {
+fn find_cycle(edges: &BTreeMap<String, Vec<String>>, ids: &BTreeSet<String>) -> Option<Vec<String>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Mark {
         Open,
@@ -486,19 +471,13 @@ fn check_interfaces(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
 
 fn check_instance_datums(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
     for (i, instance) in doc.instances.iter().enumerate() {
-        if let Some(centering) = instance
-            .tolerances
-            .as_ref()
-            .and_then(|t| t.centering.as_ref())
+        if let Some(centering) = instance.tolerances.as_ref().and_then(|t| t.centering.as_ref())
             && !doc.datums.contains_key(&centering.datum_ref)
         {
             out.push(Diagnostic::error(
                 "E023",
                 format!("instances[{i}].tolerances.centering.datum_ref"),
-                format!(
-                    "datum {} is not declared in this assembly",
-                    centering.datum_ref
-                ),
+                format!("datum {} is not declared in this assembly", centering.datum_ref),
             ));
         }
     }
@@ -546,12 +525,7 @@ fn check_addresses(
             let Some(component) = resolve(&other.component) else {
                 continue;
             };
-            check_address(
-                &component,
-                text,
-                &format!("interfaces[{i}].between[{side}]"),
-                out,
-            );
+            check_address(&component, text, &format!("interfaces[{i}].between[{side}]"), out);
         }
     }
 }
@@ -582,10 +556,9 @@ fn check_selector(
 ) {
     let exists = match selector {
         super::assembly::SurfaceSelector::Index(i) => *i < component.surfaces.len(),
-        super::assembly::SurfaceSelector::Id(id) => component
-            .surfaces
-            .iter()
-            .any(|s| s.id.as_deref() == Some(id.as_str())),
+        super::assembly::SurfaceSelector::Id(id) => {
+            component.surfaces.iter().any(|s| s.id.as_deref() == Some(id.as_str()))
+        }
     };
     if !exists {
         out.push(Diagnostic::error(
@@ -602,17 +575,11 @@ mod tests {
     use super::*;
 
     fn achromat() -> ComponentDocument {
-        serde_json::from_str(include_str!(
-            "../../tests/data/example-achromat.component.json"
-        ))
-        .expect("parses")
+        serde_json::from_str(include_str!("../../tests/data/example-achromat.component.json")).expect("parses")
     }
 
     fn assembly() -> AssemblyDocument {
-        serde_json::from_str(include_str!(
-            "../../tests/data/example-doublet.assembly.json"
-        ))
-        .expect("parses")
+        serde_json::from_str(include_str!("../../tests/data/example-doublet.assembly.json")).expect("parses")
     }
 
     #[test]
@@ -647,16 +614,12 @@ mod tests {
             };
             match path.as_str() {
                 "example-l1.component.json" => Some(
-                    serde_json::from_str(include_str!(
-                        "../../tests/data/example-l1.component.json"
-                    ))
-                    .expect("l1 parses"),
+                    serde_json::from_str(include_str!("../../tests/data/example-l1.component.json"))
+                        .expect("l1 parses"),
                 ),
                 "example-l2.component.json" => Some(
-                    serde_json::from_str(include_str!(
-                        "../../tests/data/example-l2.component.json"
-                    ))
-                    .expect("l2 parses"),
+                    serde_json::from_str(include_str!("../../tests/data/example-l2.component.json"))
+                        .expect("l2 parses"),
                 ),
                 _ => None,
             }
@@ -689,15 +652,13 @@ mod tests {
     #[test]
     fn a_relation_cycle_is_an_error() {
         let mut doc = assembly();
-        doc.instances[0]
-            .relations
-            .push(super::super::assembly::RelationSpec {
-                kind: super::super::assembly::RelationKind::FaceContact,
-                to: "L2/0".to_owned(),
-                self_face: None,
-                gap_mm: None,
-                flip: false,
-            });
+        doc.instances[0].relations.push(super::super::assembly::RelationSpec {
+            kind: super::super::assembly::RelationKind::FaceContact,
+            to: "L2/0".to_owned(),
+            self_face: None,
+            gap_mm: None,
+            flip: false,
+        });
         let diags = validate_assembly(&doc);
         assert!(diags.iter().any(|d| d.code == "E016"), "{diags:?}");
     }
@@ -714,11 +675,9 @@ mod tests {
     fn a_resolver_checks_surface_addresses() {
         let doc = assembly();
         let l1: ComponentDocument =
-            serde_json::from_str(include_str!("../../tests/data/example-l1.component.json"))
-                .expect("parses");
+            serde_json::from_str(include_str!("../../tests/data/example-l1.component.json")).expect("parses");
         let l2: ComponentDocument =
-            serde_json::from_str(include_str!("../../tests/data/example-l2.component.json"))
-                .expect("parses");
+            serde_json::from_str(include_str!("../../tests/data/example-l2.component.json")).expect("parses");
         let resolver = |r: &ComponentRef| match r {
             ComponentRef::Path { path } if path.contains("l1") => Some(l1.clone()),
             ComponentRef::Path { path } if path.contains("l2") => Some(l2.clone()),

@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use pyo3::prelude::*;
 use taffeta::core::material::{Constant, MaterialLibrary as CoreLibrary, Vacuum};
-use taffeta::materials::agf::{AgfCatalog, parse_agf};
 use taffeta::materials::adapter::NavetteMaterial;
+use taffeta::materials::agf::{AgfCatalog, parse_agf};
 use taffeta::materials::model_glass::ModelGlass;
 
 use crate::error;
@@ -28,13 +28,17 @@ impl Material {
     /// An index that does not vary with wavelength, under a display name.
     #[staticmethod]
     fn constant(name: &str, index: f64) -> Self {
-        Self { handle: Arc::new(Constant::real(name, index)) }
+        Self {
+            handle: Arc::new(Constant::real(name, index)),
+        }
     }
 
     /// Vacuum, `n = 1`.
     #[staticmethod]
     fn vacuum() -> Self {
-        Self { handle: Arc::new(Vacuum) }
+        Self {
+            handle: Arc::new(Vacuum),
+        }
     }
 
     /// A Schott-style model glass from its `d`-line index and Abbe number.
@@ -45,7 +49,9 @@ impl Material {
     #[staticmethod]
     fn model_glass(name: &str, nd: f64, vd: f64) -> PyResult<Self> {
         let model = ModelGlass::new(nd, vd).map_err(error::materials)?;
-        Ok(Self { handle: Arc::new(NavetteMaterial::new(name, model)) })
+        Ok(Self {
+            handle: Arc::new(NavetteMaterial::new(name, model)),
+        })
     }
 
     /// The display name.
@@ -96,7 +102,9 @@ impl Library {
     /// The built-in presets: the glasses the reference prescriptions name.
     #[staticmethod]
     fn presets() -> Self {
-        Self { inner: taffeta::materials::presets::presets() }
+        Self {
+            inner: taffeta::materials::presets::presets(),
+        }
     }
 
     /// Inserts a material under its own name, replacing any entry of that name.
@@ -193,7 +201,9 @@ impl Catalogue {
     /// wrong.
     #[staticmethod]
     fn parse(text: &str) -> PyResult<Self> {
-        Ok(Self { inner: parse_agf(text).map_err(error::materials)? })
+        Ok(Self {
+            inner: parse_agf(text).map_err(error::materials)?,
+        })
     }
 
     /// Reads and parses an `.agf` file.
@@ -203,8 +213,7 @@ impl Catalogue {
     /// read or a line is wrong.
     #[staticmethod]
     fn from_file(path: &str) -> PyResult<Self> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| error::materials(format!("{path}: {error}")))?;
+        let text = std::fs::read_to_string(path).map_err(|error| error::materials(format!("{path}: {error}")))?;
         Self::parse(&text)
     }
 

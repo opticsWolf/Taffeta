@@ -6,9 +6,7 @@ use std::fmt::Write as _;
 
 use taffeta_core::aperture::ApertureShape;
 
-use crate::model::{
-    CoordinateBreakOrder, FormatCoordinateBreak, FormatOpticalSystem, FormatSurface, SurfaceType,
-};
+use crate::model::{CoordinateBreakOrder, FormatCoordinateBreak, FormatOpticalSystem, FormatSurface, SurfaceType};
 
 /// Write a system as `.zmx` text, in millimetres.
 ///
@@ -185,8 +183,10 @@ fn write_parameters(out: &mut String, surface: &FormatSurface) {
             written.push(index);
         }
     }
-    let coordinate_break =
-        surface.coordinate_break.map(|c| coordinate_break_parameters(&c)).unwrap_or_default();
+    let coordinate_break = surface
+        .coordinate_break
+        .map(|c| coordinate_break_parameters(&c))
+        .unwrap_or_default();
     for (index, value) in &coordinate_break {
         write_parameter(out, surface, *index, *value);
         written.push(*index);
@@ -242,7 +242,10 @@ fn write_aperture(out: &mut String, surface: &FormatSurface) {
                 let _ = writeln!(out, "  CLAP 0 {radius}");
             }
         }
-        ApertureShape::Annular { inner_radius_mm, outer_radius_mm } => {
+        ApertureShape::Annular {
+            inner_radius_mm,
+            outer_radius_mm,
+        } => {
             let operand = if obscuration { "OBSC" } else { "CLAP" };
             let _ = writeln!(
                 out,
@@ -251,7 +254,10 @@ fn write_aperture(out: &mut String, surface: &FormatSurface) {
                 number(*outer_radius_mm)
             );
         }
-        ApertureShape::Rectangular { half_width_mm, half_height_mm } => {
+        ApertureShape::Rectangular {
+            half_width_mm,
+            half_height_mm,
+        } => {
             let operand = if obscuration { "SQOB" } else { "SQAP" };
             let _ = writeln!(
                 out,
@@ -260,7 +266,10 @@ fn write_aperture(out: &mut String, surface: &FormatSurface) {
                 number(*half_height_mm)
             );
         }
-        ApertureShape::Elliptical { semi_axis_x_mm, semi_axis_y_mm } => {
+        ApertureShape::Elliptical {
+            semi_axis_x_mm,
+            semi_axis_y_mm,
+        } => {
             let operand = if obscuration { "ELOB" } else { "ELAP" };
             let _ = writeln!(
                 out,
@@ -299,5 +308,9 @@ fn write_record_with(out: &mut String, operand: &str, value: &str, solve: &[Stri
 
 /// The shortest decimal that reads back as the same number.
 fn number(value: f64) -> String {
-    if value.is_finite() { format!("{value}") } else { "0".to_string() }
+    if value.is_finite() {
+        format!("{value}")
+    } else {
+        "0".to_string()
+    }
 }

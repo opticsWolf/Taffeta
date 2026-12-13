@@ -11,16 +11,20 @@ use core::f64::consts::TAU;
 use navette::materials::{Dispersion, Model};
 use ndarray::Array1;
 use taffeta_core::fresnel::Index;
-use taffeta_core::material::lines;
 use taffeta_core::material::Material;
+use taffeta_core::material::lines;
 use taffeta_materials::dispersion::{
-    angular_frequency, Cauchy, Conrady, DrudeLorentz, Extended1, Extended2, ExtendedCauchy, Handbook1, Handbook2,
-    Herzberger, PowerSeries, RefindexFormula, Schott, SellmeierN,
+    Cauchy, Conrady, DrudeLorentz, Extended1, Extended2, ExtendedCauchy, Handbook1, Handbook2, Herzberger, PowerSeries,
+    RefindexFormula, Schott, SellmeierN, angular_frequency,
 };
 use taffeta_materials::{BoxedDispersion, NavetteMaterial};
 
 fn nk_at(model: &impl Dispersion, wavelength_nm: f64) -> Index {
-    model.nk(Array1::from_vec(vec![wavelength_nm]).view()).first().copied().unwrap_or(Index::new(f64::NAN, 0.0))
+    model
+        .nk(Array1::from_vec(vec![wavelength_nm]).view())
+        .first()
+        .copied()
+        .unwrap_or(Index::new(f64::NAN, 0.0))
 }
 
 fn n_at(model: &impl Dispersion, wavelength_nm: f64) -> f64 {
@@ -80,7 +84,15 @@ fn sellmeier_offset_matches_refindex_formula_2() {
     // The database's N-BK7 record carries a leading zero.
     let formula = RefindexFormula::new(
         2,
-        &[0.0, 1.039_612_12, 0.006_000_698_67, 0.231_792_344, 0.020_017_914_4, 1.010_469_45, 103.560_653],
+        &[
+            0.0,
+            1.039_612_12,
+            0.006_000_698_67,
+            0.231_792_344,
+            0.020_017_914_4,
+            1.010_469_45,
+            103.560_653,
+        ],
     );
     let Ok(formula) = formula else {
         panic!("formula 2 with seven coefficients must load");
@@ -139,7 +151,11 @@ fn herzberger_reads_the_refindex_coefficient_order() {
         panic!("five coefficients must load");
     };
     // n(10 µm) ≈ 3.42 for silicon.
-    assert!(near(n_at(&silicon, 10_000.0), 3.42, 5e-3), "n = {}", n_at(&silicon, 10_000.0));
+    assert!(
+        near(n_at(&silicon, 10_000.0), 3.42, 5e-3),
+        "n = {}",
+        n_at(&silicon, 10_000.0)
+    );
 }
 
 #[test]
@@ -171,7 +187,10 @@ fn extended_forms_give_a_plausible_index() {
 fn power_series_matches_the_schott_polynomial() {
     // Schott's six coefficients are a formula-3 power series.
     let schott = Schott::new([2.3, 0.01, 0.01, 0.0, 0.0, 0.0]);
-    let series = PowerSeries::new(true).with_constant(2.3).with_term(0.01, 2.0).with_term(0.01, -2.0);
+    let series = PowerSeries::new(true)
+        .with_constant(2.3)
+        .with_term(0.01, 2.0)
+        .with_term(0.01, -2.0);
     assert!(near(n_at(&series, 1000.0), n_at(&schott, 1000.0), 1e-15));
 }
 
@@ -306,7 +325,11 @@ fn a_wrapped_model_reports_its_validity() {
     assert_eq!(material.model().terms(), 3);
     assert!(material.nk_checked(587.56).is_ok());
     assert!(material.nk_checked(3000.0).is_err());
-    assert!(material.nk_checked_env(500.0, &taffeta_core::material::Environment::default()).is_ok());
+    assert!(
+        material
+            .nk_checked_env(500.0, &taffeta_core::material::Environment::default())
+            .is_ok()
+    );
 }
 
 #[test]

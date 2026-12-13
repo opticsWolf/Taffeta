@@ -80,10 +80,7 @@ pub(crate) const FLOOR: f64 = 1e-9;
 /// This is the rigor half of the miss cull — the ray test may only reject a ray
 /// whose line misses the slab, so the slab must never be narrower than the
 /// shape. Returns how many points were inside the disc and defined.
-pub(crate) fn check_slab(
-    slab: &super::bounds::SagSlab,
-    sag: impl Fn(f64, f64) -> Option<f64>,
-) -> usize {
+pub(crate) fn check_slab(slab: &super::bounds::SagSlab, sag: impl Fn(f64, f64) -> Option<f64>) -> usize {
     let mut checked = 0_usize;
     let mut check = |x: f64, y: f64| {
         if x * x + y * y > slab.radius_mm * slab.radius_mm {
@@ -146,7 +143,10 @@ impl Worst {
     /// a slope test states its own floor — a milliradian — and is then held to
     /// `1e-12` above it and `1e-15` below it.
     pub(crate) fn above(floor: f64) -> Self {
-        Self { floor, ..Self::default() }
+        Self {
+            floor,
+            ..Self::default()
+        }
     }
 
     /// Records one pair, returning the relative distance over the floor.

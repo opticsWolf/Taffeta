@@ -36,7 +36,10 @@ impl LinearGrating {
     /// Grating with the vector along local +x.
     #[must_use]
     pub const fn along_x(period_mm: f64) -> Self {
-        Self { period_mm, angle_rad: 0.0 }
+        Self {
+            period_mm,
+            angle_rad: 0.0,
+        }
     }
 
     /// Grating vector magnitude 2π/Λ in rad/mm.
@@ -72,7 +75,10 @@ impl RadialPhase {
     #[must_use]
     pub fn lens(focal_length_mm: f64, design_wavelength_nm: f64) -> Self {
         let lambda_mm = design_wavelength_nm * 1e-6;
-        Self { coefficients: vec![-core::f64::consts::PI / (lambda_mm * focal_length_mm)], norm_radius_mm: 1.0 }
+        Self {
+            coefficients: vec![-core::f64::consts::PI / (lambda_mm * focal_length_mm)],
+            norm_radius_mm: 1.0,
+        }
     }
 
     /// dΦ/d(r²).
@@ -120,14 +126,20 @@ mod tests {
 
     #[test]
     fn grating_gradient_is_constant_k() {
-        let g = LinearGrating { period_mm: 380e-6, angle_rad: core::f64::consts::FRAC_PI_2 };
+        let g = LinearGrating {
+            period_mm: 380e-6,
+            angle_rad: core::f64::consts::FRAC_PI_2,
+        };
         let v = g.phase_gradient(3.0, -2.0, 532.0);
         assert!(v.x.abs() < 1e-6 && (v.y - g.k()).abs() < 1e-9 && v.z == 0.0);
     }
 
     #[test]
     fn radial_gradient_matches_finite_difference() {
-        let p = RadialPhase { coefficients: vec![-120.0, 15.0, -2.0], norm_radius_mm: 5.0 };
+        let p = RadialPhase {
+            coefficients: vec![-120.0, 15.0, -2.0],
+            norm_radius_mm: 5.0,
+        };
         let (x, y, h) = (1.7, -2.3, 1e-6);
         let gx = (p.phase(x + h, y, 550.0) - p.phase(x - h, y, 550.0)) / (2.0 * h);
         let gy = (p.phase(x, y + h, 550.0) - p.phase(x, y - h, 550.0)) / (2.0 * h);

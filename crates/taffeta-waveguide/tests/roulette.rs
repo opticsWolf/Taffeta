@@ -47,14 +47,15 @@ fn fixture() -> core::result::Result<Fixture, Box<dyn std::error::Error>> {
     let (plate, eye) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
     let source = support::expansion_source()?.with_pupil(PupilGrid::square(0.2, 0.2, 5, 5)?)?;
     let rays = source.rays()?.into_iter().map(|ray| ray.ray).collect();
-    Ok(Fixture { scene: plate.scene, eye, rays })
+    Ok(Fixture {
+        scene: plate.scene,
+        eye,
+        rays,
+    })
 }
 
 /// The eyebox map one run of `config` makes, flat, row-major.
-fn map_of(
-    fixture: &Fixture,
-    config: &TraceConfig,
-) -> core::result::Result<Vec<f64>, Box<dyn std::error::Error>> {
+fn map_of(fixture: &Fixture, config: &TraceConfig) -> core::result::Result<Vec<f64>, Box<dyn std::error::Error>> {
     let results = Tracer::new(&fixture.scene, config).trace(&fixture.rays)?;
     let mut eyebox = Eyebox::new(fixture.eye, BINS.0, BINS.1, (0.0, 12.0), (-3.0, 3.0), 1, 1)?;
     for result in &results {
@@ -149,7 +150,11 @@ fn the_importance_draw_is_unbiased_and_quarter_the_variance_of_the_plain_one() -
         Uniformity::of(&plain_mean, BINS.0, BINS.1).nine_point,
         Uniformity::of(&importance_mean, BINS.0, BINS.1).nine_point
     );
-    assert!(ratio <= 0.25, "rays for equal variance is 1/{:.2}: {ratio}", 1.0 / ratio);
+    assert!(
+        ratio <= 0.25,
+        "rays for equal variance is 1/{:.2}: {ratio}",
+        1.0 / ratio
+    );
     Ok(())
 }
 
@@ -162,7 +167,11 @@ fn the_plain_draw_is_unchanged_without_an_eyebox_and_still_unbiased() -> TestRes
     let plain = TraceConfig::roulette(1);
     assert_eq!(plain.eyebox, None);
     assert_eq!(plain.mode, TraceMode::RussianRoulette);
-    assert_eq!(map_of(&fixture, &plain)?, map_of(&fixture, &plain)?, "the same seed is the same trace");
+    assert_eq!(
+        map_of(&fixture, &plain)?,
+        map_of(&fixture, &plain)?,
+        "the same seed is the same trace"
+    );
 
     // Its mean over seeds is still the deterministic map.
     let exact = map_of(&fixture, &TraceConfig::deterministic())?;
@@ -213,6 +222,9 @@ fn cost_of_the_roulette_look_ahead() -> TestResult {
     // The look-ahead is one query per branch, so it cannot be free; it is one
     // extra interaction per delivered branch and one per dead one, and it buys
     // an exact map where the plain draw needs unbounded rays.
-    assert!(timings[2].0 < 2.0 * timings[1].0, "the eyebox draw is not meant to cost triple");
+    assert!(
+        timings[2].0 < 2.0 * timings[1].0,
+        "the eyebox draw is not meant to cost triple"
+    );
     Ok(())
 }

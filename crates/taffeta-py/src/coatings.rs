@@ -12,8 +12,7 @@ use std::sync::Arc;
 use numpy::{PyArray1, PyReadonlyArray1};
 use pyo3::prelude::*;
 use taffeta::coatings::{
-    CoatingLut, CoatingLutBuilder, LayerSpec, LayerStack, MaterialRegistry, NavetteCoating,
-    quarter_wave_nm,
+    CoatingLut, CoatingLutBuilder, LayerSpec, LayerStack, MaterialRegistry, NavetteCoating, quarter_wave_nm,
 };
 use taffeta::core::fresnel::Index;
 
@@ -22,7 +21,12 @@ use crate::error;
 use crate::materials::Material;
 
 /// Four parallel 1-D float arrays handed back to Python as a tuple.
-type FourArrays = (Py<PyArray1<f64>>, Py<PyArray1<f64>>, Py<PyArray1<f64>>, Py<PyArray1<f64>>);
+type FourArrays = (
+    Py<PyArray1<f64>>,
+    Py<PyArray1<f64>>,
+    Py<PyArray1<f64>>,
+    Py<PyArray1<f64>>,
+);
 
 /// One film: a material name, a physical thickness and a coherence flag.
 #[pyclass(module = "taffeta", name = "Layer")]
@@ -36,19 +40,25 @@ pub struct Layer {
 impl Layer {
     #[new]
     fn new(material: &str, thickness_nm: f64) -> Self {
-        Self { inner: LayerSpec::new(material, thickness_nm) }
+        Self {
+            inner: LayerSpec::new(material, thickness_nm),
+        }
     }
 
     /// Treats the film as incoherent: intensities add, phases do not.
     #[must_use]
     fn incoherent(&self) -> Self {
-        Self { inner: self.inner.clone().incoherent() }
+        Self {
+            inner: self.inner.clone().incoherent(),
+        }
     }
 
     /// Névot–Croce roughness `σ` in nm at both interfaces of the film.
     #[must_use]
     fn with_roughness_nm(&self, sigma_nm: f64) -> Self {
-        Self { inner: self.inner.clone().with_roughness_nm(sigma_nm) }
+        Self {
+            inner: self.inner.clone().with_roughness_nm(sigma_nm),
+        }
     }
 
     /// The material name the film was built with.
@@ -88,18 +98,17 @@ impl Stack {
     /// A single quarter-wave anti-reflection film of `material` at `design_nm`.
     #[staticmethod]
     fn quarter_wave_ar(design_nm: f64, material: &Material) -> Self {
-        Self { inner: LayerStack::quarter_wave_ar(design_nm, &*material.handle()) }
+        Self {
+            inner: LayerStack::quarter_wave_ar(design_nm, &*material.handle()),
+        }
     }
 
     /// `pairs` of quarter-wave high/low films, the high one first.
     #[staticmethod]
-    fn bragg_mirror(
-        design_nm: f64,
-        high: &Material,
-        low: &Material,
-        pairs: usize,
-    ) -> Self {
-        Self { inner: LayerStack::bragg_mirror(design_nm, &*high.handle(), &*low.handle(), pairs) }
+    fn bragg_mirror(design_nm: f64, high: &Material, low: &Material, pairs: usize) -> Self {
+        Self {
+            inner: LayerStack::bragg_mirror(design_nm, &*high.handle(), &*low.handle(), pairs),
+        }
     }
 
     /// A detuned partial mirror of `target_r`, tuned by thinning the front film.
@@ -133,7 +142,9 @@ impl Stack {
 
     /// The same stack, read from the other side.
     fn reversed(&self) -> Self {
-        Self { inner: self.inner.reversed() }
+        Self {
+            inner: self.inner.reversed(),
+        }
     }
 
     /// The total physical thickness in nm.
@@ -178,7 +189,16 @@ impl Stack {
         n_substrate: f64,
         front: bool,
     ) -> PyResult<Py<PyArray1<f64>>> {
-        self.power_at(py, cos_theta, wavelength_nm, registry, n_incident, n_substrate, front, false)
+        self.power_at(
+            py,
+            cos_theta,
+            wavelength_nm,
+            registry,
+            n_incident,
+            n_substrate,
+            front,
+            false,
+        )
     }
 
     /// The unpolarized transmittance of this stack, `(t_s + t_p)/2`.
@@ -208,7 +228,16 @@ impl Stack {
         n_substrate: f64,
         front: bool,
     ) -> PyResult<Py<PyArray1<f64>>> {
-        self.power_at(py, cos_theta, wavelength_nm, registry, n_incident, n_substrate, front, true)
+        self.power_at(
+            py,
+            cos_theta,
+            wavelength_nm,
+            registry,
+            n_incident,
+            n_substrate,
+            front,
+            true,
+        )
     }
 
     /// The material names, front first.
@@ -226,7 +255,11 @@ impl Stack {
     }
 
     fn __repr__(&self) -> String {
-        format!("<LayerStack {} films, {:.3} nm>", self.inner.len(), self.inner.thickness_nm())
+        format!(
+            "<LayerStack {} films, {:.3} nm>",
+            self.inner.len(),
+            self.inner.thickness_nm()
+        )
     }
 }
 
@@ -413,7 +446,12 @@ impl Coat {
             )
             .map_err(error::coating)?;
         let power = sample.power();
-        Ok(Sample { rs: power.rs, rp: power.rp, ts: power.ts, tp: power.tp })
+        Ok(Sample {
+            rs: power.rs,
+            rp: power.rp,
+            ts: power.ts,
+            tp: power.tp,
+        })
     }
 
     /// How many solves the cache holds.
@@ -469,24 +507,37 @@ impl LutBuilder {
     /// A uniform wavelength grid.
     #[must_use]
     fn wavelength_range_nm(&self, first_nm: f64, last_nm: f64, step_nm: f64) -> Self {
-        Self { wavelengths: Some((first_nm, last_nm, step_nm)), ..self.clone() }
+        Self {
+            wavelengths: Some((first_nm, last_nm, step_nm)),
+            ..self.clone()
+        }
     }
 
     /// Uniform angle intervals between normal and grazing incidence.
     #[must_use]
     fn angle_intervals(&self, intervals: usize) -> Self {
-        Self { intervals: Some(intervals), cosines: None, ..self.clone() }
+        Self {
+            intervals: Some(intervals),
+            cosines: None,
+            ..self.clone()
+        }
     }
 
     /// An explicit list of incidence cosines.
     fn angles_cos(&self, values: PyReadonlyArray1<'_, f64>) -> PyResult<Self> {
-        Ok(Self { cosines: Some(rows1(&values, "angles_cos")?), ..self.clone() })
+        Ok(Self {
+            cosines: Some(rows1(&values, "angles_cos")?),
+            ..self.clone()
+        })
     }
 
     /// The amplitude error the refinement aims at.
     #[must_use]
     fn target_error(&self, max_amplitude_error: f64) -> Self {
-        Self { target_error: Some(max_amplitude_error), ..self.clone() }
+        Self {
+            target_error: Some(max_amplitude_error),
+            ..self.clone()
+        }
     }
 
     /// Builds the table.
@@ -495,8 +546,12 @@ impl LutBuilder {
     /// [`CoatingError`][crate::error::CoatingError] when the grid is unusable or
     /// the solve fails.
     fn build(&self) -> PyResult<Lut> {
-        let inner: CoatingLutBuilder<'_> =
-            CoatingLut::builder(Arc::clone(&self.stack), Arc::clone(&self.registry), &*self.front, &*self.back);
+        let inner: CoatingLutBuilder<'_> = CoatingLut::builder(
+            Arc::clone(&self.stack),
+            Arc::clone(&self.registry),
+            &*self.front,
+            &*self.back,
+        );
         let mut inner = inner;
         if let Some((first, last, step)) = self.wavelengths {
             inner = inner.wavelength_range_nm(first, last, step);
@@ -533,12 +588,7 @@ pub struct Lut {
 impl Lut {
     /// A builder for `stack` between the media `front` and `back`.
     #[staticmethod]
-    fn builder(
-        stack: &Stack,
-        registry: &Registry,
-        front: &Material,
-        back: &Material,
-    ) -> LutBuilder {
+    fn builder(stack: &Stack, registry: &Registry, front: &Material, back: &Material) -> LutBuilder {
         LutBuilder {
             stack: Arc::new(stack.inner.clone()),
             registry: Arc::new(registry.inner.clone()),
@@ -613,8 +663,7 @@ impl Lut {
                 wavelengths.len()
             )));
         }
-        let requested: Vec<(f64, f64)> =
-            cosines.into_iter().zip(wavelengths).collect();
+        let requested: Vec<(f64, f64)> = cosines.into_iter().zip(wavelengths).collect();
         let mut rs = Vec::with_capacity(requested.len());
         let mut rp = Vec::with_capacity(requested.len());
         let mut ts = Vec::with_capacity(requested.len());
@@ -632,9 +681,7 @@ impl Lut {
                 .collect::<Vec<_>>()
         });
         for answer in answers {
-            let power = answer.ok_or_else(|| {
-                error::coating("cos θ, λ or the media are outside the tabulated grid")
-            })?;
+            let power = answer.ok_or_else(|| error::coating("cos θ, λ or the media are outside the tabulated grid"))?;
             rs.push(power.rs);
             rp.push(power.rp);
             ts.push(power.ts);
@@ -654,15 +701,17 @@ impl Lut {
             .inner
             .lookup(cos_theta, wavelength_nm, n1, n2, front)
             .ok_or_else(|| error::coating("the query is outside the tabulated grid"))?;
-        Ok(Sample { rs: power.rs, rp: power.rp, ts: power.ts, tp: power.tp })
+        Ok(Sample {
+            rs: power.rs,
+            rp: power.rp,
+            ts: power.ts,
+            tp: power.tp,
+        })
     }
 
     fn __repr__(&self) -> String {
         let (first, last) = self.inner.wavelength_range_nm();
-        format!(
-            "<CoatingLut {first}–{last} nm, {} films>",
-            self.inner.stack().len()
-        )
+        format!("<CoatingLut {first}–{last} nm, {} films>", self.inner.stack().len())
     }
 }
 

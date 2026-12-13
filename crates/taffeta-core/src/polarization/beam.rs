@@ -236,7 +236,10 @@ mod tests {
         let normal = Vec3::new(0.02, 0.01, 1.0);
         let facing = if k_in.dot(&normal) > 0.0 { -normal } else { normal };
         for (k_out, side) in [
-            (crate::snell::refract(&k_in, &facing, 1.0, 1.5).unwrap_or(Vec3::z()), Side::Transmit),
+            (
+                crate::snell::refract(&k_in, &facing, 1.0, 1.5).unwrap_or(Vec3::z()),
+                Side::Transmit,
+            ),
             (crate::snell::reflect(&k_in, &facing), Side::Reflect),
         ] {
             let pair = sp_basis(&k_in, &facing);

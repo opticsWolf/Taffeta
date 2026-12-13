@@ -34,10 +34,10 @@
 //! deposited quantity exactly and damps the grid noise of a sparse set of
 //! hits.
 
-use taffeta_core::polarization::Stokes;
 use taffeta_core::Vec3;
+use taffeta_core::polarization::Stokes;
 
-use crate::error::{positive, Error, Result};
+use crate::error::{Error, Result, positive};
 use crate::scene::Scene;
 use crate::source::SourceGrid;
 use crate::trace::TraceResult;
@@ -93,7 +93,11 @@ impl MapError {
             weighted += exact * relative * relative;
             bins += 1;
         }
-        Self { rms: if total > 0.0 { (weighted / total).sqrt() } else { 0.0 }, worst, bins }
+        Self {
+            rms: if total > 0.0 { (weighted / total).sqrt() } else { 0.0 },
+            worst,
+            bins,
+        }
     }
 }
 
@@ -128,7 +132,11 @@ impl MapSpread {
     /// An accumulator for maps of `bins` bins.
     #[must_use]
     pub fn new(bins: usize) -> Self {
-        Self { batches: 0, mean: vec![0.0; bins], m2: vec![0.0; bins] }
+        Self {
+            batches: 0,
+            mean: vec![0.0; bins],
+            m2: vec![0.0; bins],
+        }
     }
 
     /// Folds one more batch in.
@@ -184,9 +192,11 @@ impl MapSpread {
         self.mean
             .iter()
             .enumerate()
-            .map(|(index, mean)| {
-                if *mean > 0.0 { self.error_at(index) / mean } else { 0.0 }
-            })
+            .map(
+                |(index, mean)| {
+                    if *mean > 0.0 { self.error_at(index) / mean } else { 0.0 }
+                },
+            )
             .collect()
     }
 
@@ -199,7 +209,10 @@ impl MapSpread {
             return 0;
         }
         let threshold = REPORT_THRESHOLD * total;
-        self.mean.iter().filter(|mean| **mean > 0.0 && **mean >= threshold).count()
+        self.mean
+            .iter()
+            .filter(|mean| **mean > 0.0 && **mean >= threshold)
+            .count()
     }
 
     /// The estimated relative RMS error of the mean map, over the bins holding
@@ -229,7 +242,11 @@ impl MapSpread {
             weighted += mean * relative * relative;
             bins += 1;
         }
-        if bins == 0 { f64::INFINITY } else { (weighted / total).sqrt() }
+        if bins == 0 {
+            f64::INFINITY
+        } else {
+            (weighted / total).sqrt()
+        }
     }
 
     /// The standard error of one bin, `sqrt(m2 / (B (B − 1)))`.
@@ -324,7 +341,15 @@ impl Uniformity {
         } else {
             0.0
         };
-        Self { min, max, min_over_max, nine_point, cv, occupied, bins: map.len() }
+        Self {
+            min,
+            max,
+            min_over_max,
+            nine_point,
+            cv,
+            occupied,
+            bins: map.len(),
+        }
     }
 }
 
@@ -611,7 +636,9 @@ impl Eyebox {
             return Err(Error::InvalidParameter("eyebox needs at least one bin per axis".into()));
         }
         if n_fields == 0 || n_wavelengths == 0 {
-            return Err(Error::InvalidParameter("eyebox needs at least one field and wavelength".into()));
+            return Err(Error::InvalidParameter(
+                "eyebox needs at least one field and wavelength".into(),
+            ));
         }
         positive(extent_x_mm.1 - extent_x_mm.0, "eyebox x extent")?;
         positive(extent_y_mm.1 - extent_y_mm.0, "eyebox y extent")?;
@@ -714,9 +741,7 @@ impl Eyebox {
         let mut out = Vec::with_capacity(positions_mm.len());
         for &(cx, cy) in positions_mm {
             if !(cx.is_finite() && cy.is_finite()) {
-                return Err(Error::InvalidParameter(
-                    "eye-pupil position must be finite".into(),
-                ));
+                return Err(Error::InvalidParameter("eye-pupil position must be finite".into()));
             }
             out.push(Self::new(
                 detector,
@@ -902,9 +927,17 @@ impl Eyebox {
         if !self.contains(local) {
             return None;
         }
-        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
         let ix = (((local.x - x0) / (x1 - x0) * self.bins_x as f64) as usize).min(self.bins_x - 1);
-        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
         let iy = (((local.y - y0) / (y1 - y0) * self.bins_y as f64) as usize).min(self.bins_y - 1);
         Some((ix, iy))
     }
@@ -1202,7 +1235,8 @@ mod tests {
             .with_fields(FieldGrid::axial())?
             .with_pupil(PupilGrid::point())?;
         let rays = grid.rays()?;
-        let results = Tracer::new(&scene, &TraceConfig::deterministic()).trace(&rays.iter().map(|r| r.ray).collect::<Vec<_>>())?;
+        let results = Tracer::new(&scene, &TraceConfig::deterministic())
+            .trace(&rays.iter().map(|r| r.ray).collect::<Vec<_>>())?;
         let mut eyebox = Eyebox::new(detector, 5, 5, (-5.0, 5.0), (-5.0, 5.0), 1, 1)?;
         eyebox.accumulate_batch(&scene, &rays, &results)?;
         assert!((eyebox.efficiency(0, 0)? - 1.0).abs() < 1e-12);
@@ -1219,7 +1253,8 @@ mod tests {
         let (scene, detector) = scene_with_detector()?;
         let grid = SourceGrid::new(Vec3::new(30.0, 0.0, 0.0), Vec3::z(), vec![532.0])?;
         let rays = grid.rays()?;
-        let results = Tracer::new(&scene, &TraceConfig::deterministic()).trace(&rays.iter().map(|r| r.ray).collect::<Vec<_>>())?;
+        let results = Tracer::new(&scene, &TraceConfig::deterministic())
+            .trace(&rays.iter().map(|r| r.ray).collect::<Vec<_>>())?;
         let mut eyebox = Eyebox::new(detector, 4, 4, (-5.0, 5.0), (-5.0, 5.0), 1, 1)?;
         eyebox.accumulate_batch(&scene, &rays, &results)?;
         assert!((eyebox.outside() - 1.0).abs() < 1e-12);

@@ -23,7 +23,9 @@ pub(crate) fn positive(value: f64, what: &str) -> Result<f64> {
     if value.is_finite() && value > 0.0 {
         Ok(value)
     } else {
-        Err(Error::InvalidParameter(format!("{what} must be positive and finite, got {value}")))
+        Err(Error::InvalidParameter(format!(
+            "{what} must be positive and finite, got {value}"
+        )))
     }
 }
 
@@ -32,6 +34,8 @@ pub(crate) fn non_negative(value: f64, what: &str) -> Result<f64> {
     if value.is_finite() && value >= 0.0 {
         Ok(value)
     } else {
-        Err(Error::InvalidParameter(format!("{what} must be non-negative and finite, got {value}")))
+        Err(Error::InvalidParameter(format!(
+            "{what} must be non-negative and finite, got {value}"
+        )))
     }
 }

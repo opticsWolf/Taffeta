@@ -86,13 +86,23 @@ impl ImportWarning {
     /// A finding about a surface of the model.
     #[must_use]
     pub fn surface(surface: usize, kind: ImportWarningKind, detail: impl Into<String>) -> Self {
-        Self { surface: Some(surface), line: None, kind, detail: detail.into() }
+        Self {
+            surface: Some(surface),
+            line: None,
+            kind,
+            detail: detail.into(),
+        }
     }
 
     /// A finding about the whole system.
     #[must_use]
     pub fn system(kind: ImportWarningKind, detail: impl Into<String>) -> Self {
-        Self { surface: None, line: None, kind, detail: detail.into() }
+        Self {
+            surface: None,
+            line: None,
+            kind,
+            detail: detail.into(),
+        }
     }
 
     /// Translates one of the reader's findings into an import finding.
@@ -105,11 +115,16 @@ impl ImportWarning {
             WarningKind::SolveNotInterpreted => ImportWarningKind::SolveNotApplied,
             WarningKind::PickupNotInterpreted => ImportWarningKind::PickupNotApplied,
             WarningKind::UnmodelledOperand => ImportWarningKind::UnappliedOperand,
-            WarningKind::InactiveDataDropped
-            | WarningKind::IgnoredTokens
-            | WarningKind::DanglingIndex => ImportWarningKind::IgnoredData,
+            WarningKind::InactiveDataDropped | WarningKind::IgnoredTokens | WarningKind::DanglingIndex => {
+                ImportWarningKind::IgnoredData
+            }
         };
-        Self { surface: None, line: Some(warning.line), kind, detail: warning.detail.clone() }
+        Self {
+            surface: None,
+            line: Some(warning.line),
+            kind,
+            detail: warning.detail.clone(),
+        }
     }
 }
 
@@ -172,10 +187,7 @@ impl ImportReport {
     /// The findings about one surface.
     #[must_use]
     pub fn about(&self, surface: usize) -> Vec<&ImportWarning> {
-        self.warnings
-            .iter()
-            .filter(|w| w.surface == Some(surface))
-            .collect()
+        self.warnings.iter().filter(|w| w.surface == Some(surface)).collect()
     }
 }
 

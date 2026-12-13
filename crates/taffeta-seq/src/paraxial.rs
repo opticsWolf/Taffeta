@@ -354,7 +354,11 @@ impl ParaxialSystem {
         let unit = self.trace(1.0, 0.0);
         let y_stop_field = trial.get(stop).map_or(0.0, |s| s.0);
         let y_stop_unit = unit.get(stop).map_or(0.0, |s| s.0);
-        let y0 = if y_stop_unit.abs() > 1e-15 { -y_stop_field / y_stop_unit } else { 0.0 };
+        let y0 = if y_stop_unit.abs() > 1e-15 {
+            -y_stop_field / y_stop_unit
+        } else {
+            0.0
+        };
         Ok(self.trace(y0, u0))
     }
 
@@ -381,25 +385,18 @@ impl ParaxialSystem {
     /// [`SeqError::FieldConjugateMismatch`] for an object at infinity (its
     /// launch is a height, not a slope), and [`SeqError::Analysis`] when the
     /// two planes coincide, so that no slope reaches `target`.
-    pub fn launch_slope_at(
-        &self,
-        index: usize,
-        height: (f64, f64),
-        target: (f64, f64),
-    ) -> Result<(f64, f64)> {
+    pub fn launch_slope_at(&self, index: usize, height: (f64, f64), target: (f64, f64)) -> Result<(f64, f64)> {
         let distance_mm = match self.conjugate {
             Conjugate::Finite { distance_mm } => distance_mm,
             Conjugate::Infinite => {
                 return Err(SeqError::FieldConjugateMismatch {
                     field: "height",
                     conjugate: "infinite",
-                })
+                });
             }
         };
         let count = self.surfaces.len();
-        let at = |states: Vec<(f64, f64)>| {
-            states.get(index).map(|state| state.0)
-        };
+        let at = |states: Vec<(f64, f64)>| states.get(index).map(|state| state.0);
         let a = at(self.trace(1.0, 0.0)).ok_or(SeqError::IndexOutOfRange { index, count })?;
         let b = at(self.trace(0.0, 1.0)).ok_or(SeqError::IndexOutOfRange { index, count })?;
         let denominator = a * distance_mm + b;
@@ -409,7 +406,10 @@ impl ParaxialSystem {
                  it from an object point"
             )));
         }
-        Ok(((target.0 - a * height.0) / denominator, (target.1 - a * height.1) / denominator))
+        Ok((
+            (target.0 - a * height.0) / denominator,
+            (target.1 - a * height.1) / denominator,
+        ))
     }
 
     /// Effective focal length in mm (`−y/u'` for a collimated axial beam);
@@ -447,9 +447,10 @@ impl ParaxialSystem {
     /// [`SeqError::Afocal`] when the marginal ray does not cross the axis.
     pub fn focus_distance_from(&self, index: usize) -> Result<f64> {
         let states = self.marginal_ray();
-        let (y, u) = *states
-            .get(index)
-            .ok_or(SeqError::IndexOutOfRange { index, count: self.surfaces.len() })?;
+        let (y, u) = *states.get(index).ok_or(SeqError::IndexOutOfRange {
+            index,
+            count: self.surfaces.len(),
+        })?;
         if u.abs() < 1e-14 {
             return Err(SeqError::Afocal { what: "focus distance" });
         }
@@ -496,7 +497,10 @@ impl ParaxialSystem {
     pub fn entrance_pupil_position(&self) -> Result<f64> {
         let stop = self.stop_index.ok_or(SeqError::NoStop)?;
         if self.surfaces.get(stop).is_none() {
-            return Err(SeqError::IndexOutOfRange { index: stop, count: self.surfaces.len() });
+            return Err(SeqError::IndexOutOfRange {
+                index: stop,
+                count: self.surfaces.len(),
+            });
         }
         // Reverse ray from the stop centre with unit slope in the medium in
         // front of it: where it crosses the axis is the pupil centre.
@@ -516,10 +520,10 @@ impl ParaxialSystem {
         // Unit parallel ray: its height at the stop scales the stop radius to
         // the launch height, which is the entrance pupil radius.
         let unit = self.trace(1.0, 0.0);
-        let y_stop = unit
-            .get(stop)
-            .map(|s| s.0)
-            .ok_or(SeqError::IndexOutOfRange { index: stop, count: self.surfaces.len() })?;
+        let y_stop = unit.get(stop).map(|s| s.0).ok_or(SeqError::IndexOutOfRange {
+            index: stop,
+            count: self.surfaces.len(),
+        })?;
         if y_stop.abs() < 1e-15 {
             return Err(SeqError::Analysis(format!(
                 "the stop (surface {stop}) is at the paraxial image of the first surface: its \
@@ -552,7 +556,10 @@ impl ParaxialSystem {
     pub fn exit_pupil_position(&self) -> Result<f64> {
         let stop = self.stop_index.ok_or(SeqError::NoStop)?;
         if self.surfaces.get(stop).is_none() {
-            return Err(SeqError::IndexOutOfRange { index: stop, count: self.surfaces.len() });
+            return Err(SeqError::IndexOutOfRange {
+                index: stop,
+                count: self.surfaces.len(),
+            });
         }
         // A ray from the stop centre through the surfaces behind it: where it
         // crosses the axis is the pupil centre, measured from the last vertex.
@@ -628,7 +635,11 @@ impl ParaxialSystem {
             return 1.0;
         };
         let y_stop = self.trace(1.0, 0.0).get(stop).map_or(0.0, |s| s.0);
-        if y_stop.abs() < 1e-15 { 1.0 } else { radius / y_stop.abs() }
+        if y_stop.abs() < 1e-15 {
+            1.0
+        } else {
+            radius / y_stop.abs()
+        }
     }
 
     /// The marginal ray that fills the stop: states after each surface.
@@ -675,9 +686,9 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    use taffeta_core::Surface;
     use taffeta_core::interaction::{PassThrough, Reflective, Refractive};
     use taffeta_core::material::{Constant, Material, Vacuum};
-    use taffeta_core::Surface;
 
     use crate::system::{SeqSurface, SequentialSystem};
 
@@ -841,11 +852,26 @@ mod tests {
 
         // Pupils too: the stop is the first face of both.
         let (pass_entrance, twin_entrance) = (pass.entrance_pupil()?, twin.entrance_pupil()?);
-        assert_close(pass_entrance.position_mm, twin_entrance.position_mm, 1e-12, "entrance pupil");
-        assert_close(pass_entrance.magnification, twin_entrance.magnification, 1e-12, "entrance magn");
+        assert_close(
+            pass_entrance.position_mm,
+            twin_entrance.position_mm,
+            1e-12,
+            "entrance pupil",
+        );
+        assert_close(
+            pass_entrance.magnification,
+            twin_entrance.magnification,
+            1e-12,
+            "entrance magn",
+        );
         let (pass_exit, twin_exit) = (pass.exit_pupil()?, twin.exit_pupil()?);
         assert_close(pass_exit.position_mm, twin_exit.position_mm, 1e-12, "exit pupil");
-        assert_close(pass_exit.semi_diameter_mm, twin_exit.semi_diameter_mm, 1e-12, "exit radius");
+        assert_close(
+            pass_exit.semi_diameter_mm,
+            twin_exit.semi_diameter_mm,
+            1e-12,
+            "exit radius",
+        );
         // And the chief ray of a 2° field lands in the same place.
         assert_close(
             pass.paraxial_image_height(2.0)?,

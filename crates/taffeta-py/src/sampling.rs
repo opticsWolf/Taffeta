@@ -36,7 +36,9 @@ impl Sequence {
     /// Pseudo-random points from the engine's own stream.
     #[staticmethod]
     fn pseudo() -> Self {
-        Self { inner: SeqSequence::Pseudo }
+        Self {
+            inner: SeqSequence::Pseudo,
+        }
     }
 
     /// Owen-scrambled Sobol points, stratified over runs of `2^m` from index 0.
@@ -46,7 +48,9 @@ impl Sequence {
     /// 256 rays a batch for that reason.
     #[staticmethod]
     fn sobol() -> Self {
-        Self { inner: SeqSequence::Sobol }
+        Self {
+            inner: SeqSequence::Sobol,
+        }
     }
 
     /// `"pseudo"` or `"sobol"`.

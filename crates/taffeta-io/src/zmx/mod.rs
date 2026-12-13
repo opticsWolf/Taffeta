@@ -54,17 +54,15 @@ use taffeta_core::Aperture;
 
 use crate::error::FormatParseError;
 use crate::model::{
-    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatDiffractionGrating, FormatField,
-    FormatFieldType, FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit,
-    SurfaceType, Warning, WarningKind,
+    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatDiffractionGrating, FormatField, FormatFieldType,
+    FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit, SurfaceType, Warning, WarningKind,
 };
 
 /// Operands that can change the ray path but that this reader does not apply.
 ///
 /// They are kept verbatim and listed in the warnings, so that nothing about
 /// them is lost and nothing about them is invented.
-const UNMODELLED_GEOMETRY_OPERANDS: &[&str] =
-    &["SCBD", "MIRR", "SLAB", "POPS", "FLOA", "USOL", "TOL"];
+const UNMODELLED_GEOMETRY_OPERANDS: &[&str] = &["SCBD", "MIRR", "SLAB", "POPS", "FLOA", "USOL", "TOL"];
 
 /// Operands that declare a solve for a surface.
 const SOLVE_OPERANDS: &[&str] = &["SOLVE", "SOLVES", "SOLV"];
@@ -182,11 +180,7 @@ impl Reader {
 
     /// The surface block being read, or an error naming the operand that is
     /// out of place.
-    fn surface_mut(
-        &mut self,
-        line: usize,
-        operand: &'static str,
-    ) -> Result<&mut InProgress, FormatParseError> {
+    fn surface_mut(&mut self, line: usize, operand: &'static str) -> Result<&mut InProgress, FormatParseError> {
         self.current.as_mut().ok_or_else(|| FormatParseError::SyntaxError {
             line,
             operand: operand.to_string(),
@@ -199,8 +193,12 @@ impl Reader {
         let Some(block) = self.current.take() else {
             return Ok(());
         };
-        let InProgress { mut surface, parameters, aperture_decenter, aperture_decenter_record } =
-            block;
+        let InProgress {
+            mut surface,
+            parameters,
+            aperture_decenter,
+            aperture_decenter_record,
+        } = block;
         let unit_mm = self.unit.mm_per_unit();
         let mut parameter_solves = std::mem::take(&mut surface.solves.parameters);
         match surface.surface_type {
@@ -450,10 +448,10 @@ impl Reader {
                 self.surface_mut(line_no, "STOP")?.surface.is_stop = true;
             }
             "COAT" => {
-                let token = args
-                    .first()
-                    .copied()
-                    .ok_or(FormatParseError::MissingOperandValue { line: line_no, operand: "COAT" })?;
+                let token = args.first().copied().ok_or(FormatParseError::MissingOperandValue {
+                    line: line_no,
+                    operand: "COAT",
+                })?;
                 let name = unquote(token).to_string();
                 let block = self.surface_mut(line_no, "COAT")?;
                 block.surface.coating = if name.is_empty() { None } else { Some(name) };
@@ -469,10 +467,16 @@ impl Reader {
             "ELOB" => self.read_elliptical_aperture(line_no, &args, true)?,
             "OBDC" => self.read_aperture_decenter(line_no, line, &args)?,
             "SPID" => {
-                return Err(FormatParseError::UnsupportedAperture { line: line_no, operand: "SPID" });
+                return Err(FormatParseError::UnsupportedAperture {
+                    line: line_no,
+                    operand: "SPID",
+                });
             }
             "USAP" => {
-                return Err(FormatParseError::UnsupportedAperture { line: line_no, operand: "USAP" });
+                return Err(FormatParseError::UnsupportedAperture {
+                    line: line_no,
+                    operand: "USAP",
+                });
             }
             "HIDE" => {
                 // The seventh field of HIDE is "Ignore This Surface", which
@@ -532,7 +536,10 @@ impl Reader {
     fn read_mode(&mut self, line: usize, args: &[&str]) -> Result<(), FormatParseError> {
         let mode = args.first().copied().unwrap_or_default();
         if !mode.eq_ignore_ascii_case("SEQ") {
-            return Err(FormatParseError::UnsupportedMode { line, mode: mode.to_string() });
+            return Err(FormatParseError::UnsupportedMode {
+                line,
+                mode: mode.to_string(),
+            });
         }
         Ok(())
     }
@@ -627,13 +634,11 @@ impl Reader {
             }
             let value = parse_f64(args, 1, line, "WAVM")?;
             let weight = match args.get(2) {
-                Some(token) => {
-                    token.parse::<f64>().map_err(|_| FormatParseError::InvalidFloat {
-                        line,
-                        operand: "WAVM",
-                        token: (*token).to_string(),
-                    })?
-                }
+                Some(token) => token.parse::<f64>().map_err(|_| FormatParseError::InvalidFloat {
+                    line,
+                    operand: "WAVM",
+                    token: (*token).to_string(),
+                })?,
                 None => 1.0,
             };
             self.wavm_slots.insert(slot, (value, weight));
@@ -668,7 +673,13 @@ impl Reader {
             }
             None => None,
         };
-        self.current = Some(InProgress { surface: FormatSurface { index, ..FormatSurface::default() }, ..InProgress::default() });
+        self.current = Some(InProgress {
+            surface: FormatSurface {
+                index,
+                ..FormatSurface::default()
+            },
+            ..InProgress::default()
+        });
         Ok(())
     }
 
@@ -678,9 +689,11 @@ impl Reader {
             .first()
             .copied()
             .ok_or(FormatParseError::MissingOperandValue { line, operand: "TYPE" })?;
-        let surface_type = SurfaceType::from_mnemonic(token).ok_or_else(|| {
-            FormatParseError::UnsupportedSurfaceType { line, surface_type: token.to_string() }
-        })?;
+        let surface_type =
+            SurfaceType::from_mnemonic(token).ok_or_else(|| FormatParseError::UnsupportedSurfaceType {
+                line,
+                surface_type: token.to_string(),
+            })?;
         self.surface_mut(line, "TYPE")?.surface.surface_type = surface_type;
         Ok(())
     }
@@ -718,7 +731,12 @@ impl Reader {
         let value = parse_f64(args, 1, line, "PARM")?;
         let solve = solve_fields(&args[2..]);
         self.note_solves(line, "PARM", &solve);
-        self.surface_mut(line, "PARM")?.parameters.push(PendingParameter { line, index, value, solve });
+        self.surface_mut(line, "PARM")?.parameters.push(PendingParameter {
+            line,
+            index,
+            value,
+            solve,
+        });
         Ok(())
     }
 
@@ -799,12 +817,7 @@ impl Reader {
     }
 
     /// `OBDC <x> <y>` moves the clear aperture of the current surface.
-    fn read_aperture_decenter(
-        &mut self,
-        line: usize,
-        raw: &str,
-        args: &[&str],
-    ) -> Result<(), FormatParseError> {
+    fn read_aperture_decenter(&mut self, line: usize, raw: &str, args: &[&str]) -> Result<(), FormatParseError> {
         let x = parse_scaled(args, line, "OBDC", self.unit)?;
         let y = parse_scaled_at(args, 1, line, "OBDC", self.unit)?;
         let block = self.surface_mut(line, "OBDC")?;
@@ -860,7 +873,10 @@ impl Reader {
             if declared.is_some_and(|n| slot > n) {
                 continue;
             }
-            wavelengths.push(FormatWavelength { nanometres: micrometres * 1000.0, weight });
+            wavelengths.push(FormatWavelength {
+                nanometres: micrometres * 1000.0,
+                weight,
+            });
         }
         if wavelengths.len() < total {
             self.warn(
@@ -929,9 +945,7 @@ impl Reader {
 /// rescaling — and `PARM 2` as the diffraction order the design diffracts
 /// into. Both are required: a grating with neither is a plane, and reading one
 /// as a plane would trace another system.
-fn read_grating(
-    parameters: &[PendingParameter],
-) -> Result<FormatDiffractionGrating, FormatParseError> {
+fn read_grating(parameters: &[PendingParameter]) -> Result<FormatDiffractionGrating, FormatParseError> {
     let mut lines_per_um = None;
     let mut order = None;
     for parameter in parameters {
@@ -991,8 +1005,7 @@ fn read_grating(
     let Some(order) = order else {
         return Err(FormatParseError::UnsupportedParameter {
             line: parameters.first().map_or(0, |parameter| parameter.line),
-            message: "a DGRATING surface needs PARM 2, the diffraction order to trace"
-                .to_string(),
+            message: "a DGRATING surface needs PARM 2, the diffraction order to trace".to_string(),
         });
     };
     Ok(FormatDiffractionGrating { lines_per_um, order })
@@ -1005,12 +1018,7 @@ fn unquote(text: &str) -> &str {
 }
 
 /// A finite number at `index`, or an error naming the operand.
-fn parse_f64(
-    args: &[&str],
-    index: usize,
-    line: usize,
-    operand: &'static str,
-) -> Result<f64, FormatParseError> {
+fn parse_f64(args: &[&str], index: usize, line: usize, operand: &'static str) -> Result<f64, FormatParseError> {
     let token = args
         .get(index)
         .ok_or(FormatParseError::MissingOperandValue { line, operand })?;
@@ -1041,22 +1049,12 @@ fn parse_scaled_at(
 }
 
 /// The first argument of a record, converted to mm.
-fn parse_scaled(
-    args: &[&str],
-    line: usize,
-    operand: &'static str,
-    unit: LengthUnit,
-) -> Result<f64, FormatParseError> {
+fn parse_scaled(args: &[&str], line: usize, operand: &'static str, unit: LengthUnit) -> Result<f64, FormatParseError> {
     parse_scaled_at(args, 0, line, operand, unit)
 }
 
 /// A non-negative integer at `index`.
-fn parse_usize(
-    args: &[&str],
-    index: usize,
-    line: usize,
-    operand: &'static str,
-) -> Result<usize, FormatParseError> {
+fn parse_usize(args: &[&str], index: usize, line: usize, operand: &'static str) -> Result<usize, FormatParseError> {
     let token = args
         .get(index)
         .ok_or(FormatParseError::MissingOperandValue { line, operand })?;
@@ -1074,7 +1072,10 @@ fn parse_usize(
 /// there is none, so only the presence of a non-zero or non-numeric field
 /// counts as a solve.
 fn solve_fields(fields: &[&str]) -> Vec<String> {
-    if fields.iter().all(|field| field.parse::<f64>().is_ok_and(|value| value == 0.0)) {
+    if fields
+        .iter()
+        .all(|field| field.parse::<f64>().is_ok_and(|value| value == 0.0))
+    {
         Vec::new()
     } else {
         fields.iter().map(|field| (*field).to_string()).collect()
@@ -1082,11 +1083,7 @@ fn solve_fields(fields: &[&str]) -> Vec<String> {
 }
 
 /// A thickness, which may be the word `INFINITY`, with its solve fields.
-fn parse_thickness(
-    args: &[&str],
-    line: usize,
-    unit_mm: f64,
-) -> Result<(f64, Vec<String>), FormatParseError> {
+fn parse_thickness(args: &[&str], line: usize, unit_mm: f64) -> Result<(f64, Vec<String>), FormatParseError> {
     let token = args
         .first()
         .ok_or(FormatParseError::MissingOperandValue { line, operand: "DISZ" })?;
@@ -1097,21 +1094,13 @@ fn parse_thickness(
 }
 
 /// A value with its solve fields, as one record carries them.
-fn parse_with_solve(
-    args: &[&str],
-    line: usize,
-    operand: &'static str,
-) -> Result<(f64, Vec<String>), FormatParseError> {
+fn parse_with_solve(args: &[&str], line: usize, operand: &'static str) -> Result<(f64, Vec<String>), FormatParseError> {
     let value = parse_f64(args, 0, line, operand)?;
     Ok((value, solve_fields(&args[1..])))
 }
 
 /// A column of numbers, as a field record gives them.
-fn parse_column(
-    args: &[&str],
-    line: usize,
-    operand: &'static str,
-) -> Result<Vec<f64>, FormatParseError> {
+fn parse_column(args: &[&str], line: usize, operand: &'static str) -> Result<Vec<f64>, FormatParseError> {
     if args.is_empty() {
         return Err(FormatParseError::MissingOperandValue { line, operand });
     }
@@ -1127,11 +1116,7 @@ fn parse_column(
 }
 
 /// A count `FTYP` declares, where zero means "not declared".
-fn declared_count(
-    token: Option<&&str>,
-    line: usize,
-    operand: &'static str,
-) -> Result<Option<usize>, FormatParseError> {
+fn declared_count(token: Option<&&str>, line: usize, operand: &'static str) -> Result<Option<usize>, FormatParseError> {
     match token {
         Some(text) => {
             let count: usize = text.parse().map_err(|_| FormatParseError::InvalidInteger {

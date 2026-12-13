@@ -49,14 +49,11 @@ pub mod lenses;
 pub mod projector;
 pub mod waveguides;
 
-pub use document::{
-    AssemblyBuild, ComponentBuild, Finding, FindingKind, assembly_system, component_rows,
-};
+pub use document::{AssemblyBuild, ComponentBuild, Finding, FindingKind, assembly_system, component_rows};
 pub use error::{Error, Result};
-pub use import::{ImportedAperture, ImportedSystem, ImportReport, ImportWarning, ImportWarningKind};
+pub use import::{ImportReport, ImportWarning, ImportWarningKind, ImportedAperture, ImportedSystem};
 pub use lenses::{Achromat, AchromatSpec, Singlet, SingletSpec};
-pub use projector::{projector_source, ProjectorPlacement, ProjectorSource};
+pub use projector::{ProjectorPlacement, ProjectorSource, projector_source};
 pub use waveguides::{
-    diffractive_slab, reflective_slab, CouplerRegion, DiffractiveSlabSpec, MirrorPlane, ReflectiveSlabSpec,
-    SlabMedia,
+    CouplerRegion, DiffractiveSlabSpec, MirrorPlane, ReflectiveSlabSpec, SlabMedia, diffractive_slab, reflective_slab,
 };

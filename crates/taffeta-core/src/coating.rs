@@ -140,14 +140,7 @@ pub trait Coating: Send + Sync + core::fmt::Debug {
     /// [`response`](Self::response)-only model has none either. `Some` is a
     /// promise that all four entries are finite and that `|r|²` and the flux
     /// factor give back [`Self::response`]'s powers.
-    fn amplitudes(
-        &self,
-        cos_i: f64,
-        wavelength_nm: f64,
-        n1: Index,
-        n2: Index,
-        front: bool,
-    ) -> Option<Amplitudes> {
+    fn amplitudes(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Option<Amplitudes> {
         let _ = (cos_i, wavelength_nm, n1, n2, front);
         None
     }
@@ -263,14 +256,22 @@ impl IdealCoating {
     /// A lossless split with reflectance `r`.
     #[must_use]
     pub fn splitter(r: f64) -> Self {
-        Self { reflectance: r, transmittance: 1.0 - r }
+        Self {
+            reflectance: r,
+            transmittance: 1.0 - r,
+        }
     }
 }
 
 impl Coating for IdealCoating {
     fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Power {
         let (r, t) = (self.reflectance, self.transmittance);
-        Power { rs: r, rp: r, ts: t, tp: t }
+        Power {
+            rs: r,
+            rp: r,
+            ts: t,
+            tp: t,
+        }
     }
 }
 
@@ -325,7 +326,14 @@ mod tests {
     fn coating_errors_carry_their_description() {
         let e = CoatingError::out_of_range("λ = 1500 nm is outside 400–700 nm");
         assert!(e.to_string().contains("1500"));
-        assert!(CoatingError::solve_failed("absorbing incident medium").to_string().contains("absorbing"));
-        assert_eq!(CoatingError::solve_failed("x"), CoatingError::SolveFailed { what: "x".to_string() });
+        assert!(
+            CoatingError::solve_failed("absorbing incident medium")
+                .to_string()
+                .contains("absorbing")
+        );
+        assert_eq!(
+            CoatingError::solve_failed("x"),
+            CoatingError::SolveFailed { what: "x".to_string() }
+        );
     }
 }

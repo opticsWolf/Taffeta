@@ -73,7 +73,9 @@ fn relay() -> SequentialSystem {
     SystemBuilder::new()
         // The object at L1's front focal point, which is what makes the pair
         // afocal; the telecentricity itself comes from the stop's position.
-        .with_conjugate(Conjugate::Finite { distance_mm: stop_gap_mm() })
+        .with_conjugate(Conjugate::Finite {
+            distance_mm: stop_gap_mm(),
+        })
         .row(Row::new(50.0, 2.0).index(INDEX).semi_diameter(9.0))
         .row(Row::new(-50.0, stop_gap_mm()).semi_diameter(9.0))
         .row(Row::new(0.0, relay_gap_mm()).semi_diameter(STOP_RADIUS_MM))
@@ -99,14 +101,20 @@ fn the_stop_in_the_back_focal_plane_puts_the_entrance_pupil_at_infinity() {
     // A stop in the back focal plane has no entrance pupil image short of
     // infinity, which is the definition of an object-space telecentric system.
     let pupil = paraxial.entrance_pupil_position().expect("the system declares a stop");
-    assert!(pupil.is_infinite(), "the entrance pupil position must be infinite, got {pupil}");
+    assert!(
+        pupil.is_infinite(),
+        "the entrance pupil position must be infinite, got {pupil}"
+    );
     assert!(
         paraxial.entrance_pupil().is_err(),
         "an entrance pupil at infinity has no size to report"
     );
 
     let launcher = Launcher::new(&resolved, common::D_LINE).expect("the launcher builds");
-    assert!(launcher.is_telecentric_object_space(), "the launch has to see the telecentric case");
+    assert!(
+        launcher.is_telecentric_object_space(),
+        "the launch has to see the telecentric case"
+    );
     assert!(launcher.pupil_position_mm().is_some_and(f64::is_infinite));
     // With no entrance pupil to measure, the stop scales the coordinates.
     common::assert_close(
@@ -124,7 +132,9 @@ fn a_telecentric_chief_ray_leaves_the_object_parallel_to_the_axis() {
         .expect("the launcher builds")
         .with_mode(AimingMode::Paraxial);
     for height in [0.0_f64, 1.0, 2.0, 5.0, -3.0] {
-        let outcome = launcher.aim(Field::height(0.0, height), Pupil::on_axis()).expect("the aim");
+        let outcome = launcher
+            .aim(Field::height(0.0, height), Pupil::on_axis())
+            .expect("the aim");
         assert_eq!(outcome.path, AimPath::Paraxial, "a paraxial launch does not iterate");
         let direction = outcome.ray.direction;
         println!(
@@ -165,10 +175,17 @@ fn the_telecentric_relay_images_at_minus_f2_over_f1() {
 
         // And the real ray of that same launch, which is the number a designer
         // reads: it differs from the paraxial one by the relay's own aberration.
-        let aimed = launcher.aim(Field::height(0.0, height), Pupil::on_axis()).expect("the aim");
+        let aimed = launcher
+            .aim(Field::height(0.0, height), Pupil::on_axis())
+            .expect("the aim");
         let traced = taffeta_seq::trace::trace(&resolved, &aimed.ray).expect("the trace runs");
-        let image = traced.record_at_image(&resolved).expect("the chief ray reaches the image");
-        println!("height {height}: hand {hand:.12} paraxial {model:.12} real {:.12}", image.local.y);
+        let image = traced
+            .record_at_image(&resolved)
+            .expect("the chief ray reaches the image");
+        println!(
+            "height {height}: hand {hand:.12} paraxial {model:.12} real {:.12}",
+            image.local.y
+        );
         assert!(traced.blocked.is_none(), "the chief ray must clear the stack");
         // A part in a thousand: what is left is the relay's own spherical
         // aberration and pupil distortion, which is a ray-trace result and not

@@ -33,16 +33,15 @@ mod support;
 use std::sync::Arc;
 use std::time::Instant;
 
-use support::{air, n_glass, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass};
 
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, OrderEfficiency, TableEfficiency};
 use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    CascadeBuilder, EdgeWalls, Eyebox, Face, GradedEfficiency, GratingSpec, LinearRamp, MirrorSpec,
-    PupilGrid, Scene, SceneSurface, SlabBuilder, SourceGrid, TraceConfig, TraceMode, Tracer,
-    Uniformity,
+    CascadeBuilder, EdgeWalls, Eyebox, Face, GradedEfficiency, GratingSpec, LinearRamp, MirrorSpec, PupilGrid, Scene,
+    SceneSurface, SlabBuilder, SourceGrid, TraceConfig, TraceMode, Tracer, Uniformity,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -127,12 +126,12 @@ fn fixture(ghost: f64, pupil: usize) -> core::result::Result<Fixture, Boxed> {
     // A graded out-coupler: order −1 goes from ETA_NEAR to ETA_FAR along the
     // footprint, and order −2 — guided, so it stays in the plate — is a fixed
     // GHOST of every hit.
-    let base: Arc<dyn OrderEfficiency> =
-        Arc::new(TableEfficiency { orders: vec![(-1, 1.0), (-2, ghost)] });
+    let base: Arc<dyn OrderEfficiency> = Arc::new(TableEfficiency {
+        orders: vec![(-1, 1.0), (-2, ghost)],
+    });
     let grade = Arc::new(LinearRamp::new((OUT_FROM, ETA_NEAR), (OUT_TO, ETA_FAR))?);
     let out_coupler = GratingSpec::new(
-        Aperture::rectangular((OUT_TO - OUT_FROM) / 2.0, 3.0)
-            .decentered((OUT_TO + OUT_FROM) / 2.0, 0.0),
+        Aperture::rectangular((OUT_TO - OUT_FROM) / 2.0, 3.0).decentered((OUT_TO + OUT_FROM) / 2.0, 0.0),
         PERIOD_MM,
         0.0,
         vec![-1, -2],
@@ -149,8 +148,7 @@ fn fixture(ghost: f64, pupil: usize) -> core::result::Result<Fixture, Boxed> {
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
                 .with_frame(Frame::translation(Vec3::new(0.0, 0.0, DETECTOR_Z))?)
                 .with_aperture(
-                    Aperture::rectangular((OUT_TO - OUT_FROM) / 2.0, 3.0)
-                        .decentered((OUT_TO + OUT_FROM) / 2.0, 0.0),
+                    Aperture::rectangular((OUT_TO - OUT_FROM) / 2.0, 3.0).decentered((OUT_TO + OUT_FROM) / 2.0, 0.0),
                 ),
             air(),
             air(),
@@ -179,6 +177,7 @@ fn limits() -> TraceConfig {
 }
 
 /// The three schemes, on the same fixture and the same limits.
+#[rustfmt::skip]
 fn configs(fixture: &Fixture) -> [(&'static str, TraceConfig); 3] {
     let deep = limits();
     let draw = TraceConfig { mode: TraceMode::RussianRoulette, ..deep };
@@ -332,12 +331,7 @@ impl Row {
 
 /// Traces `config` `batches` times over the fixture's rays, timing each run, and
 /// reports the averaged map's error against `reference`.
-fn run(
-    fixture: &Fixture,
-    config: &TraceConfig,
-    reference: &[f64],
-    batches: usize,
-) -> core::result::Result<Row, Boxed> {
+fn run(fixture: &Fixture, config: &TraceConfig, reference: &[f64], batches: usize) -> core::result::Result<Row, Boxed> {
     let mut maps = Vec::with_capacity(batches);
     let mut seconds = f64::INFINITY;
     let mut hits = 0.0;
@@ -355,8 +349,7 @@ fn run(
             eyebox.accumulate(&fixture.scene, result, 0, 0)?;
         }
         maps.push(eyebox.map(0, 0)?.to_vec());
-        hits = results.iter().map(|r| f64::from(r.interactions)).sum::<f64>()
-            / fixture.rays.len() as f64;
+        hits = results.iter().map(|r| f64::from(r.interactions)).sum::<f64>() / fixture.rays.len() as f64;
     }
     let mean = mean_map(&maps);
     let variance = variance_map(&maps, &mean);
@@ -405,8 +398,7 @@ fn print_row(label: &str, fixture: &Fixture, row: &Row) {
 /// The cascade of `mirrors` 45° partial mirrors carrying an eye 50 mm off its
 /// side: the fixture `tests/ledger.rs` traces, with a detector on it.
 fn cascade_fixture(mirrors: usize, rays: usize) -> core::result::Result<(Fixture, Vec<Ray>), Boxed> {
-    let splitter: Arc<dyn taffeta_core::Coating> =
-        Arc::new(taffeta_core::coating::IdealCoating::splitter(0.25));
+    let splitter: Arc<dyn taffeta_core::Coating> = Arc::new(taffeta_core::coating::IdealCoating::splitter(0.25));
     let mut builder = CascadeBuilder::new(n_glass(1.5), air(), 4.0 * mirrors as f64 + 10.0)?
         .size(20.0, 20.0)?
         .coat_faces(Arc::new(taffeta_core::coating::IdealCoating::splitter(0.0)))
@@ -469,8 +461,16 @@ fn the_look_ahead_keeps_a_draw_to_make_and_still_beats_the_plain_one_by_much_mor
 
     // Neither scheme is exact, so both are estimates: their means are the
     // deterministic map within four standard errors of that mean.
-    assert!(plain.bias <= 4.0, "the plain draw is biased: {:.1} standard errors", plain.bias);
-    assert!(aware.bias <= 4.0, "the eyebox draw is biased: {:.1} standard errors", aware.bias);
+    assert!(
+        plain.bias <= 4.0,
+        "the plain draw is biased: {:.1} standard errors",
+        plain.bias
+    );
+    assert!(
+        aware.bias <= 4.0,
+        "the eyebox draw is biased: {:.1} standard errors",
+        aware.bias
+    );
 
     // The look-ahead does not degenerate into the deterministic trace: the
     // deterministic tree is far bigger than either draw.
@@ -531,9 +531,7 @@ fn where_every_branch_is_terminal_the_importance_draw_is_the_deterministic_map()
     // its query instead of tracing the branch that would have died there.
     let tree = Tracer::new(&fixture.scene, &configs[0].1).trace(&fixture.rays)?;
     let drawn = Tracer::new(&fixture.scene, &configs[2].1).trace(&fixture.rays)?;
-    let hits = |results: &[taffeta_waveguide::TraceResult]| -> u32 {
-        results.iter().map(|r| r.interactions).sum()
-    };
+    let hits = |results: &[taffeta_waveguide::TraceResult]| -> u32 { results.iter().map(|r| r.interactions).sum() };
     #[allow(clippy::cast_possible_truncation)]
     let rays = fixture.rays.len() as u32;
     assert_eq!(
@@ -558,7 +556,10 @@ fn on_the_cascade_the_look_ahead_follows_every_branch_too() -> TestResult {
     let configs = configs(&fixture);
     let exact = map_of(&fixture, &configs[0].1)?;
     // Pin the old truncate-identical-to-deterministic behaviour explicitly.
-    let aware_cfg = configs[2].1.clone().with_cutoff_policy(taffeta_waveguide::CutoffPolicy::Truncate);
+    let aware_cfg = configs[2]
+        .1
+        .clone()
+        .with_cutoff_policy(taffeta_waveguide::CutoffPolicy::Truncate);
     let aware = map_of(&fixture, &aware_cfg)?;
     for (drawn, tree) in aware.iter().zip(&exact) {
         assert!((drawn - tree).abs() < 1e-12, "{drawn} against {tree}");
@@ -584,7 +585,10 @@ fn on_the_cascade_the_look_ahead_follows_every_branch_too() -> TestResult {
         fixture.rays.len()
     );
     assert_eq!(drawn, tree);
-    assert!(plain * 4 < tree, "the plain draw is {plain} hits against the tree's {tree}");
+    assert!(
+        plain * 4 < tree,
+        "the plain draw is {plain} hits against the tree's {tree}"
+    );
     Ok(())
 }
 
@@ -616,7 +620,10 @@ fn the_polarized_look_ahead_is_unbiased_in_the_stokes_parameters() -> TestResult
     let state = JonesVector::orthogonal_pair()[0];
     let (exact, exact_stokes) = polarized_map_of(&fixture, &configs[0].1, &state)?;
     let exact_totals = stokes_totals(&exact_stokes);
-    assert!((exact.iter().sum::<f64>() - exact_totals[0]).abs() < 1e-12, "S₀ is the energy map");
+    assert!(
+        (exact.iter().sum::<f64>() - exact_totals[0]).abs() < 1e-12,
+        "S₀ is the energy map"
+    );
     let reference = [
         exact.iter().sum::<f64>(),
         exact_totals[0],
@@ -654,8 +661,7 @@ fn the_polarized_look_ahead_is_unbiased_in_the_stokes_parameters() -> TestResult
     for (label, totals) in [("plain", &plain_totals), ("eyebox-aware", &aware_totals)] {
         for (index, name) in names.iter().enumerate() {
             #[allow(clippy::cast_precision_loss)]
-            let values: Vec<Vec<f64>> =
-                totals.iter().map(|total| vec![total[index]]).collect();
+            let values: Vec<Vec<f64>> = totals.iter().map(|total| vec![total[index]]).collect();
             let mean = mean_map(&values)[0];
             let variance = variance_map(&values, &[mean])[0];
             let standard_error = (variance / seeds).sqrt();

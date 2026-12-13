@@ -102,7 +102,10 @@ impl PolarizedPupilMap {
     ) -> Result<Self> {
         let pupils = pattern.points();
         let launches = launcher.for_field(field)?;
-        let rays = pupils.iter().map(|&pupil| launches.launch(pupil)).collect::<Result<Vec<_>>>()?;
+        let rays = pupils
+            .iter()
+            .map(|&pupil| launches.launch(pupil))
+            .collect::<Result<Vec<_>>>()?;
         let mut traces = Vec::new();
         trace_polarized_bundle(launcher.system(), &rays, &input, launcher.scalar_bundles(), &mut traces)?;
         let mut points = Vec::with_capacity(pupils.len());
@@ -119,7 +122,12 @@ impl PolarizedPupilMap {
                 blocked: traced.summary.blocked,
             });
         }
-        Ok(Self { field, wavelength_nm: launcher.wavelength_nm(), input, points })
+        Ok(Self {
+            field,
+            wavelength_nm: launcher.wavelength_nm(),
+            input,
+            points,
+        })
     }
 
     /// Number of rays that reached a surface.
@@ -158,7 +166,11 @@ impl PolarizedPupilMap {
     #[must_use]
     pub fn min_power(&self) -> f64 {
         let powers = self.powers();
-        if powers.is_empty() { 0.0 } else { powers.into_iter().fold(f64::INFINITY, f64::min) }
+        if powers.is_empty() {
+            0.0
+        } else {
+            powers.into_iter().fold(f64::INFINITY, f64::min)
+        }
     }
 
     /// Largest power of the samples that reached a surface.
@@ -186,7 +198,13 @@ impl PolarizedPupilMap {
     /// to 0 rather than to `δ`. Use [`Self::mean_retardance`] for the size.
     #[must_use]
     pub fn mean_signed_retardance(&self) -> f64 {
-        mean(&self.points.iter().filter_map(|p| p.signed_retardance).collect::<Vec<_>>())
+        mean(
+            &self
+                .points
+                .iter()
+                .filter_map(|p| p.signed_retardance)
+                .collect::<Vec<_>>(),
+        )
     }
 
     /// The signed retardances of the samples that have one, in radians.
@@ -198,13 +216,20 @@ impl PolarizedPupilMap {
     /// The power at the pupil centre (the chief ray), when it reached a surface.
     #[must_use]
     pub fn chief_power(&self) -> Option<f64> {
-        self.points.iter().find(|p| p.pupil == Pupil::on_axis()).and_then(|p| p.power)
+        self.points
+            .iter()
+            .find(|p| p.pupil == Pupil::on_axis())
+            .and_then(|p| p.power)
     }
 }
 
 /// The arithmetic mean of `values`, 0 for an empty set.
 fn mean(values: &[f64]) -> f64 {
-    if values.is_empty() { 0.0 } else { values.iter().sum::<f64>() / values.len() as f64 }
+    if values.is_empty() {
+        0.0
+    } else {
+        values.iter().sum::<f64>() / values.len() as f64
+    }
 }
 
 #[cfg(test)]
@@ -247,7 +272,8 @@ mod tests {
         // A pupil radius inside the stop, so the outer ring is not exactly on
         // the rim of the aperture (that rounding is not the subject here).
         let launcher = Launcher::new(&resolved, 550.0)?.with_pupil_radius(11.0);
-        let map = PolarizedPupilMap::compute_with(&launcher, Field::on_axis(), pattern, JonesVector::linear_horizontal())?;
+        let map =
+            PolarizedPupilMap::compute_with(&launcher, Field::on_axis(), pattern, JonesVector::linear_horizontal())?;
         assert_eq!(map.points.len(), pattern.count());
         assert_eq!(map.points.len(), 1 + 3 * 2 * 3);
         assert_eq!(map.points[0].pupil, Pupil::on_axis());
@@ -265,7 +291,10 @@ mod tests {
         assert!(map.mean_diattenuation() < 1e-12);
         assert!(map.mean_retardance() < 1e-12);
         assert!(map.max_power() >= map.min_power());
-        assert!((map.max_power() - map.min_power()).abs() < 1e-12, "a plate has no field dependence");
+        assert!(
+            (map.max_power() - map.min_power()).abs() < 1e-12,
+            "a plate has no field dependence"
+        );
         Ok(())
     }
 
@@ -301,7 +330,11 @@ mod tests {
         // A tilted plate transmits the two channels by different amounts, so the
         // accumulated matrix is a real diattenuator even without a coating that
         // polarizes: this is the number a coating design is judged on.
-        assert!(horizontal.mean_diattenuation() > 1e-4, "D = {}", horizontal.mean_diattenuation());
+        assert!(
+            horizontal.mean_diattenuation() > 1e-4,
+            "D = {}",
+            horizontal.mean_diattenuation()
+        );
         assert!((horizontal.mean_diattenuation() - vertical.mean_diattenuation()).abs() < 1e-12);
         // With no absorbing layer and no TIR there is no retardance either: the
         // phases of the two channels are equal (0 or π) at every face. The
@@ -310,7 +343,11 @@ mod tests {
         // `acos(1 − x) ≈ √(2x)` — so the magnitude is asserted at that
         // resolution and the *signed* readout, which is an argument difference
         // and is exactly zero here, at the tighter one.
-        assert!(horizontal.mean_retardance() < 1e-7, "R = {}", horizontal.mean_retardance());
+        assert!(
+            horizontal.mean_retardance() < 1e-7,
+            "R = {}",
+            horizontal.mean_retardance()
+        );
         assert!(horizontal.mean_signed_retardance().abs() < 1e-9);
         Ok(())
     }
@@ -320,8 +357,7 @@ mod tests {
     /// channels, which is a retardance with a sign and not only a size.
     fn tir_face(tilt_deg: f64) -> Result<ResolvedSystem> {
         let glass = Arc::new(Constant::real("glass", 1.5)) as Arc<dyn Material>;
-        let mut system =
-            SequentialSystem::new(Arc::new(Vacuum) as Arc<dyn Material>, Conjugate::Infinite);
+        let mut system = SequentialSystem::new(Arc::new(Vacuum) as Arc<dyn Material>, Conjugate::Infinite);
         let stop = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
             .with_aperture(taffeta_core::Aperture::circular(6.0));
         system.push(SeqSurface::new(stop, Arc::clone(&glass), 10.0));
@@ -356,7 +392,11 @@ mod tests {
         let magnitudes = map.points.iter().filter_map(|p| p.retardance).collect::<Vec<_>>();
         let signed = map.signed_retardances();
         assert_eq!(map.used(), map.points.len(), "the whole bundle clears the prism");
-        assert_eq!(signed.len(), magnitudes.len(), "one signed value per sample that has one");
+        assert_eq!(
+            signed.len(),
+            magnitudes.len(),
+            "one signed value per sample that has one"
+        );
         println!(
             "TIR face: {} samples, retardance {:.12}, signed {:.12}",
             magnitudes.len(),
@@ -397,7 +437,12 @@ mod tests {
             other.mean_retardance(),
             other.mean_signed_retardance()
         );
-        assert_near(other.mean_retardance(), map.mean_retardance(), 1e-12, "the same magnitude");
+        assert_near(
+            other.mean_retardance(),
+            map.mean_retardance(),
+            1e-12,
+            "the same magnitude",
+        );
         assert_near(
             other.mean_signed_retardance(),
             map.mean_signed_retardance(),

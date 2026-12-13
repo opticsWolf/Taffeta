@@ -16,7 +16,7 @@ mod support;
 
 use std::sync::Arc;
 
-use support::{air, n_glass, LAMBDA_NM};
+use support::{LAMBDA_NM, air, n_glass};
 
 use taffeta_core::compensated::CompensatedSum;
 use taffeta_core::interaction::Absorbing;
@@ -76,12 +76,7 @@ type TestResult2 = core::result::Result<Scene, Box<dyn std::error::Error>>;
 #[test]
 fn a_six_hundred_bounce_path_is_the_correctly_rounded_sum_of_its_segments() -> TestResult {
     let scene = long_plate()?;
-    let ray = Ray::new(
-        Vec3::new(-499.0, 0.0, 0.75),
-        Vec3::new(1.0, 0.0, 1.0),
-        LAMBDA_NM,
-        1.0,
-    )?;
+    let ray = Ray::new(Vec3::new(-499.0, 0.0, 0.75), Vec3::new(1.0, 0.0, 1.0), LAMBDA_NM, 1.0)?;
     // 666 hops across the plate, so the trace needs a depth limit that reaches
     // the far end.
     let config = TraceConfig::deterministic().recording(1).with_max_depth(2000);
@@ -108,7 +103,11 @@ fn a_six_hundred_bounce_path_is_the_correctly_rounded_sum_of_its_segments() -> T
     // The exact sum of the same terms, and the plain one the walk would have
     // made of them.
     let segments: Vec<f64> = record.steps.iter().map(|step| step.segment_mm).collect();
-    let terms: Vec<f64> = record.steps.iter().map(|step| step.n_before * step.segment_mm).collect();
+    let terms: Vec<f64> = record
+        .steps
+        .iter()
+        .map(|step| step.n_before * step.segment_mm)
+        .collect();
     let exact_path = exact_sum(segments.iter().copied());
     let exact_opl = exact_sum(terms.iter().copied());
     let mut plain_path = 0.0_f64;
@@ -162,12 +161,7 @@ fn the_optical_length_counts_each_segment_in_its_own_medium() -> TestResult {
     // The zig-zag is entirely in glass, so the optical length is the index times
     // the geometric one to within the segments' own rounding.
     let scene = long_plate()?;
-    let ray = Ray::new(
-        Vec3::new(-499.0, 0.0, 0.75),
-        Vec3::new(1.0, 0.0, 1.0),
-        LAMBDA_NM,
-        1.0,
-    )?;
+    let ray = Ray::new(Vec3::new(-499.0, 0.0, 0.75), Vec3::new(1.0, 0.0, 1.0), LAMBDA_NM, 1.0)?;
     let config = TraceConfig::deterministic().recording(1).with_max_depth(2000);
     let result = Tracer::new(&scene, &config).trace_one(&ray, 0)?;
     let record = result.paths.first().ok_or("a recorded path")?;

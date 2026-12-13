@@ -164,7 +164,12 @@ impl<D: Dispersion> Thermal<D> {
     /// The base index at the wavelength, with `Δn` for `delta_t` kelvin.
     fn index_at(&self, wavelength_nm: f64, delta_t: f64) -> Index {
         let grid = [wavelength_nm];
-        let base = self.base.nk(ArrayView1::from(&grid)).first().copied().unwrap_or(Index::new(f64::NAN, 0.0));
+        let base = self
+            .base
+            .nk(ArrayView1::from(&grid))
+            .first()
+            .copied()
+            .unwrap_or(Index::new(f64::NAN, 0.0));
         let shift = self.model.delta_n(base.re, wavelength_nm, delta_t);
         Index::new(base.re + shift, base.im)
     }

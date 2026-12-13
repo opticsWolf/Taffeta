@@ -12,9 +12,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::common::{
-    CoatingRef, Conventions, Datum, Datums, Fabrication, MediumRef, Meta, PlusMinus,
-};
+use super::common::{CoatingRef, Conventions, Datum, Datums, Fabrication, MediumRef, Meta, PlusMinus};
 use super::component::ComponentDocument;
 
 /// The `format` tag of an assembly document.
@@ -335,10 +333,7 @@ mod tests {
         let i = &doc.interfaces[0];
         assert_eq!(i.kind, InterfaceKind::Cemented);
         assert_eq!(i.cement.as_ref().map(MediumRef::name), Some("NOA61"));
-        assert_eq!(
-            i.coatings.as_ref().map(|c| c.mode),
-            Some(CoatingPolicy::Drop)
-        );
+        assert_eq!(i.coatings.as_ref().map(|c| c.mode), Some(CoatingPolicy::Drop));
     }
 
     #[test]
@@ -351,10 +346,7 @@ mod tests {
         );
         assert!(SurfaceAddress::parse("").is_none());
         assert!(SurfaceAddress::parse("L1/").is_none());
-        assert_eq!(
-            SurfaceAddress::parse("L1/2").expect("index").to_string(),
-            "L1/2"
-        );
+        assert_eq!(SurfaceAddress::parse("L1/2").expect("index").to_string(), "L1/2");
     }
 
     #[test]

@@ -40,7 +40,10 @@ pub struct Environment {
 
 impl Environment {
     /// 20 °C and one standard atmosphere, the glass catalog reference.
-    pub const GLASS_REFERENCE: Self = Self { temperature_c: 20.0, pressure_pa: 101_325.0 };
+    pub const GLASS_REFERENCE: Self = Self {
+        temperature_c: 20.0,
+        pressure_pa: 101_325.0,
+    };
 }
 
 impl Default for Environment {
@@ -137,7 +140,10 @@ impl Constant {
     /// A non-absorbing material of index `n`.
     #[must_use]
     pub fn real(name: impl Into<String>, n: f64) -> Self {
-        Self { name: name.into(), index: Index::new(n, 0.0) }
+        Self {
+            name: name.into(),
+            index: Index::new(n, 0.0),
+        }
     }
 
     /// Vacuum, n = 1.
@@ -201,7 +207,10 @@ mod tests {
 
     #[test]
     fn checked_lookup_reports_an_undefined_index() {
-        let m = Constant { name: "bad".into(), index: Index::new(f64::NAN, 0.0) };
+        let m = Constant {
+            name: "bad".into(),
+            index: Index::new(f64::NAN, 0.0),
+        };
         let err = m.nk_checked(500.0).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(err.contains("undefined"), "{err}");
     }

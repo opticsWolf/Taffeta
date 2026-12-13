@@ -159,12 +159,7 @@ fn q_bound(coefficients: &[f64]) -> f64 {
 /// The `z`-slab of a Forbes surface: the base conic over the disc it is defined
 /// on, plus `u(1−u)Σa_mQ_m(u)` bounded by [`q_bound`] (its own factor peaks at
 /// `u = 1/2`, where `u(1−u) = 1/4`).
-fn departure_slab(
-    curvature: f64,
-    conic_constant: f64,
-    r_max_mm: f64,
-    coefficients: &[f64],
-) -> Option<bounds::SagSlab> {
+fn departure_slab(curvature: f64, conic_constant: f64, r_max_mm: f64, coefficients: &[f64]) -> Option<bounds::SagSlab> {
     // The shape is defined over `r <= r_max`, which a base conic's own sheet may
     // cut short (or not: a paraboloid or hyperboloid base is still monotone over
     // the finite disc, so it is bounded there even though its sheet never ends).
@@ -176,7 +171,11 @@ fn departure_slab(
     // and the rim.
     let (rim, _) = conic_sag_slope(curvature, conic_constant, radius)?;
     let departure = 0.25 * q_bound(coefficients);
-    Some(bounds::SagSlab::new(rim.min(0.0) - departure, rim.max(0.0) + departure, radius))
+    Some(bounds::SagSlab::new(
+        rim.min(0.0) - departure,
+        rim.max(0.0) + departure,
+        radius,
+    ))
 }
 
 fn validate(curvature: f64, r_max_mm: f64, coefficients: &[f64]) -> Result<()> {
@@ -213,17 +212,17 @@ impl ForbesQcon {
     /// # Errors
     /// [`Error::InvalidSurface`] if an input is non-finite or `r_max` is not
     /// positive.
-    pub fn from_curvature(
-        curvature: f64,
-        conic_constant: f64,
-        r_max_mm: f64,
-        coefficients: Vec<f64>,
-    ) -> Result<Self> {
+    pub fn from_curvature(curvature: f64, conic_constant: f64, r_max_mm: f64, coefficients: Vec<f64>) -> Result<Self> {
         if !conic_constant.is_finite() {
             return Err(Error::InvalidSurface("the Forbes conic constant must be finite".into()));
         }
         validate(curvature, r_max_mm, &coefficients)?;
-        Ok(Self { curvature, conic_constant, r_max_mm, coefficients })
+        Ok(Self {
+            curvature,
+            conic_constant,
+            r_max_mm,
+            coefficients,
+        })
     }
 
     /// `Q_con` asphere from a radius of curvature in mm
@@ -232,12 +231,7 @@ impl ForbesQcon {
     /// # Errors
     /// See [`ForbesQcon::from_curvature`], and
     /// [`Error::InvalidSurface`] if the radius is zero.
-    pub fn from_radius(
-        radius_mm: f64,
-        conic_constant: f64,
-        r_max_mm: f64,
-        coefficients: Vec<f64>,
-    ) -> Result<Self> {
+    pub fn from_radius(radius_mm: f64, conic_constant: f64, r_max_mm: f64, coefficients: Vec<f64>) -> Result<Self> {
         let base = super::Conic::from_radius(radius_mm, conic_constant)?;
         Self::from_curvature(base.curvature, conic_constant, r_max_mm, coefficients)
     }
@@ -331,7 +325,11 @@ impl ForbesQbfs {
     /// positive.
     pub fn from_curvature(curvature: f64, r_max_mm: f64, coefficients: Vec<f64>) -> Result<Self> {
         validate(curvature, r_max_mm, &coefficients)?;
-        Ok(Self { curvature, r_max_mm, coefficients })
+        Ok(Self {
+            curvature,
+            r_max_mm,
+            coefficients,
+        })
     }
 
     /// `Q_bfs` asphere from a radius of curvature in mm
@@ -429,10 +427,8 @@ mod tests {
 
     fn finite_difference<G: Geometry>(g: &G, x: f64, y: f64) -> (f64, f64) {
         let h = 1e-5;
-        let dx = (g.sag(x + h, y).unwrap_or(f64::NAN) - g.sag(x - h, y).unwrap_or(f64::NAN))
-            / (2.0 * h);
-        let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN))
-            / (2.0 * h);
+        let dx = (g.sag(x + h, y).unwrap_or(f64::NAN) - g.sag(x - h, y).unwrap_or(f64::NAN)) / (2.0 * h);
+        let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN)) / (2.0 * h);
         (dx, dy)
     }
 
@@ -476,8 +472,9 @@ mod tests {
         let (mut value, mut slope) = (Worst::above(1e-6), Worst::above(1e-6));
         for _ in 0..100 {
             let r_max = rng.range(5.0, 40.0);
-            let coefficients: Vec<f64> =
-                (0..(1.0 + rng.unit() * 12.0) as usize).map(|m| rng.coefficient(-(3 + m as i32))).collect();
+            let coefficients: Vec<f64> = (0..(1.0 + rng.unit() * 12.0) as usize)
+                .map(|m| rng.coefficient(-(3 + m as i32)))
+                .collect();
             for _ in 0..20 {
                 let r = rng.range(0.0, r_max);
                 let new = departure(r_max, &coefficients, r);
@@ -528,8 +525,16 @@ mod tests {
         restarted.sort_by(f64::total_cmp);
         let (one, many) = (single[runs / 2], restarted[runs / 2]);
         println!("forbes departure, 12 coefficients, {batch} radii per run, {runs} runs, ns/call:");
-        println!("  one walk of the recurrence {one:8.2}   ({:.2}–{:.2})", single[0], single[runs - 1]);
-        println!("  a restart per term         {many:8.2}   ({:.2}–{:.2})", restarted[0], restarted[runs - 1]);
+        println!(
+            "  one walk of the recurrence {one:8.2}   ({:.2}–{:.2})",
+            single[0],
+            single[runs - 1]
+        );
+        println!(
+            "  a restart per term         {many:8.2}   ({:.2}–{:.2})",
+            restarted[0],
+            restarted[runs - 1]
+        );
         println!("  saved                      {:8.2}   ({:.1}×)", many - one, many / one);
         assert!(one < many, "the single walk must be cheaper");
         Ok(())
@@ -540,8 +545,9 @@ mod tests {
         let mut rng = Rng::new(0x1234_5678);
         for _ in 0..200 {
             let r_max = rng.range(5.0, 40.0);
-            let coefficients: Vec<f64> =
-                (0..(1.0 + rng.unit() * 12.0) as usize).map(|m| rng.coefficient(-(2 + m as i32))).collect();
+            let coefficients: Vec<f64> = (0..(1.0 + rng.unit() * 12.0) as usize)
+                .map(|m| rng.coefficient(-(2 + m as i32)))
+                .collect();
             let bound = 0.25 * q_bound(&coefficients);
             for _ in 0..40 {
                 let r = rng.range(0.0, r_max);
@@ -563,8 +569,7 @@ mod tests {
         for _ in 0..10 {
             let radius = rng.range(20.0, 300.0) * if rng.signed() < 0.0 { -1.0 } else { 1.0 };
             let r_max = rng.range(5.0, 40.0);
-            let coefficients: Vec<f64> =
-                (0..3_i32).map(|m| rng.coefficient(-(3 + m))).collect();
+            let coefficients: Vec<f64> = (0..3_i32).map(|m| rng.coefficient(-(3 + m))).collect();
             let conic = ForbesQcon::from_radius(radius, rng.range(-2.0, 0.5), r_max, coefficients.clone())?;
             let Some(slab) = conic.domain_slab() else { continue };
             bounded += 1;
@@ -650,7 +655,9 @@ mod tests {
         assert!(h.front_face);
 
         let qbfs = ForbesQbfs::from_curvature(1.0 / 150.0, 25.0, vec![-2e-4])?;
-        let h = qbfs.intersect(&ray([6.0, 3.0, -20.0], [0.0, 0.0, 1.0])?, 1e-9, None).ok_or("no hit")?;
+        let h = qbfs
+            .intersect(&ray([6.0, 3.0, -20.0], [0.0, 0.0, 1.0])?, 1e-9, None)
+            .ok_or("no hit")?;
         assert!((h.point.z - qbfs.sag(6.0, 3.0).ok_or("sag")?).abs() < 1e-10);
 
         assert!(ForbesQcon::from_curvature(0.0, 0.0, 0.0, vec![]).is_err());

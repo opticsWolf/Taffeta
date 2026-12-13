@@ -21,9 +21,9 @@ use taffeta_coatings::{CoatingCatalogue, LayerSpec, LayerStack, MaterialRegistry
 use taffeta_core::coating::Coating;
 use taffeta_core::material::{Constant, Material, MaterialLibrary};
 use taffeta_io::document::{
-    ApertureSpec, AssemblyDocument, CoatingLayer, CoatingPolicy, CoatingRef, ComponentDocument,
-    ComponentKind, ComponentRef, FrameSpec, GeometrySpec, GratingSide, InteractionSpec,
-    MediumRef, ShapeSpec, SurfaceAddress, SurfaceSpec, resolve_placements,
+    ApertureSpec, AssemblyDocument, CoatingLayer, CoatingPolicy, CoatingRef, ComponentDocument, ComponentKind,
+    ComponentRef, FrameSpec, GeometrySpec, GratingSide, InteractionSpec, MediumRef, ShapeSpec, SurfaceAddress,
+    SurfaceSpec, resolve_placements,
 };
 use taffeta_materials::{ModelGlass, NavetteMaterial};
 use taffeta_seq::SequentialSystem;
@@ -133,10 +133,7 @@ pub struct AssemblyBuild {
 /// The bridge resolves glass names and models any supplied fallback. Use
 /// [`ComponentBuild::catalogue`] with the builder to carry those models and any scoped aliases.
 /// Use [`component_rows_with_coatings`] to supply named stacks.
-pub fn component_rows(
-    component: &ComponentDocument,
-    catalogue: &MaterialLibrary,
-) -> Result<ComponentBuild> {
+pub fn component_rows(component: &ComponentDocument, catalogue: &MaterialLibrary) -> Result<ComponentBuild> {
     component_rows_with_coatings(component, catalogue, &CoatingCatalogue::new())
 }
 
@@ -147,7 +144,11 @@ pub fn component_rows_with_coatings(
     coatings: &CoatingCatalogue,
 ) -> Result<ComponentBuild> {
     let order = catalogue_order(component.catalogue_order.as_deref());
-    let catalogues = Catalogues { materials: catalogue, coatings, order: &order };
+    let catalogues = Catalogues {
+        materials: catalogue,
+        coatings,
+        order: &order,
+    };
     let mut findings = Vec::new();
     let mut media = Media::default();
     let rows = rows_for(component, &catalogues, &mut findings, &mut media)?;
@@ -175,14 +176,7 @@ fn rows_for(
     let mut rows = Vec::with_capacity(component.surfaces.len());
     for (index, surface) in component.surfaces.iter().enumerate() {
         let path = format!("{name}.surfaces[{index}]");
-        rows.push(surface_row(
-            surface,
-            index,
-            &path,
-            catalogues,
-            findings,
-            media,
-        )?);
+        rows.push(surface_row(surface, index, &path, catalogues, findings, media)?);
     }
     Ok(rows)
 }
@@ -199,9 +193,7 @@ fn surface_row(
     let (radius_mm, conic) = match &surface.geometry {
         GeometrySpec::Plane => (0.0, 0.0),
         GeometrySpec::Conic { radius_mm, conic } => (*radius_mm, *conic),
-        GeometrySpec::Asphere {
-            radius_mm, conic, ..
-        } => (*radius_mm, *conic),
+        GeometrySpec::Asphere { radius_mm, conic, .. } => (*radius_mm, *conic),
         other => {
             return Err(Error::InvalidParameter(format!(
                 "{path}: {} is not a surface a sequential row carries; it is a stack element with \
@@ -309,12 +301,7 @@ fn surface_row(
     })
 }
 
-fn apply_aperture(
-    row: Row,
-    aperture: &ApertureSpec,
-    path: &str,
-    findings: &mut Vec<Finding>,
-) -> Row {
+fn apply_aperture(row: Row, aperture: &ApertureSpec, path: &str, findings: &mut Vec<Finding>) -> Row {
     let exact = aperture.obscurations.is_empty() && aperture.decenter_mm.is_none();
     let (radius, exact) = match &aperture.outer {
         ShapeSpec::Circle { radius_mm } if exact => (*radius_mm, true),
@@ -328,10 +315,7 @@ fn apply_aperture(
             half_height_mm,
         } => (half_width_mm.hypot(*half_height_mm), false),
         ShapeSpec::Polygon { vertices_mm } => (
-            vertices_mm
-                .iter()
-                .map(|[x, y]| x.hypot(*y))
-                .fold(0.0_f64, f64::max),
+            vertices_mm.iter().map(|[x, y]| x.hypot(*y)).fold(0.0_f64, f64::max),
             false,
         ),
         ShapeSpec::HalfPlane { .. } | ShapeSpec::Intersection { .. } => {
@@ -354,11 +338,7 @@ fn apply_aperture(
             ),
         ));
     }
-    if radius > 0.0 {
-        row.semi_diameter(radius)
-    } else {
-        row
-    }
+    if radius > 0.0 { row.semi_diameter(radius) } else { row }
 }
 
 /// The media one document declares that the catalogue does not hold.
@@ -390,9 +370,21 @@ fn medium_spec(
 ) -> Result<MediumSpec> {
     let (name, scope, fallback) = match reference {
         MediumRef::Ref { r#ref, fallback, .. } => (r#ref, None, fallback),
-        MediumRef::ScopedRef { r#ref, catalogue, fallback, .. } => (r#ref, Some(catalogue.as_str()), fallback),
+        MediumRef::ScopedRef {
+            r#ref,
+            catalogue,
+            fallback,
+            ..
+        } => (r#ref, Some(catalogue.as_str()), fallback),
         MediumRef::Inline { inline, .. } => {
-            return Ok(modelled_medium(&inline.name, inline.nd, inline.vd, path, findings, media));
+            return Ok(modelled_medium(
+                &inline.name,
+                inline.nd,
+                inline.vd,
+                path,
+                findings,
+                media,
+            ));
         }
     };
     let restricted = scope.map(|catalogue| [catalogue]);
@@ -402,7 +394,11 @@ fn medium_spec(
             findings.push(Finding::new(FindingKind::GlassAmbiguous, path, detail));
         }
         let winner = resolution.winner;
-        if catalogues.materials.get(name).is_some_and(|legacy| Arc::ptr_eq(&legacy, &winner.value)) {
+        if catalogues
+            .materials
+            .get(name)
+            .is_some_and(|legacy| Arc::ptr_eq(&legacy, &winner.value))
+        {
             return Ok(MediumSpec::Glass(name.clone()));
         }
         let stem = format!("<document glass: {}:{}>", winner.catalogue, winner.name);
@@ -423,11 +419,18 @@ fn medium_spec(
         return Ok(modelled_medium(name, fallback.nd, fallback.vd, path, findings, media));
     }
     let (name, suggestion) = if order.is_empty() {
-        (name.clone(), catalogues.materials.closest_name(name).map(str::to_string))
+        (
+            name.clone(),
+            catalogues.materials.closest_name(name).map(str::to_string),
+        )
     } else {
         (format!("{name} (catalogue search: {})", order.join(", ")), None)
     };
-    Err(Error::UnknownGlass { surface, name, suggestion })
+    Err(Error::UnknownGlass {
+        surface,
+        name,
+        suggestion,
+    })
 }
 
 fn resolve_coating(
@@ -439,9 +442,12 @@ fn resolve_coating(
 ) -> Result<Option<Arc<dyn Coating>>> {
     let (name, scope, fallback, optional) = match reference {
         CoatingRef::Ref { r#ref, fallback } => (r#ref, None, fallback, false),
-        CoatingRef::ExtendedRef { r#ref, catalogue, fallback, optional } => {
-            (r#ref, catalogue.as_deref(), fallback, optional.unwrap_or(false))
-        }
+        CoatingRef::ExtendedRef {
+            r#ref,
+            catalogue,
+            fallback,
+            optional,
+        } => (r#ref, catalogue.as_deref(), fallback, optional.unwrap_or(false)),
         CoatingRef::Stack { layers } => {
             return Ok(Some(explicit_coating(layers, surface, path, catalogues, findings)?));
         }
@@ -456,21 +462,35 @@ fn resolve_coating(
         let mut registry = MaterialRegistry::new();
         for (index, layer) in stack.layers().iter().enumerate() {
             let layer_path = format!("{path}.layers[{index}].material");
-            let reference = MediumRef::Ref { r#ref: layer.material.clone(), fallback: None, tolerances: None };
+            let reference = MediumRef::Ref {
+                r#ref: layer.material.clone(),
+                fallback: None,
+                tolerances: None,
+            };
             let material = layer_material(&reference, surface, &layer_path, catalogues, findings)?;
             registry.insert_as(&layer.material, material);
         }
         return Ok(Some(Arc::new(NavetteCoating::new(stack.clone(), registry))));
     }
     if let Some(fallback) = fallback {
-        return Ok(Some(explicit_coating(&fallback.layers, surface, path, catalogues, findings)?));
+        return Ok(Some(explicit_coating(
+            &fallback.layers,
+            surface,
+            path,
+            catalogues,
+            findings,
+        )?));
     }
     let mut detail = format!("unknown coating `{name}`");
     if !order.is_empty() {
         detail.push_str(&format!(" (catalogue search: {})", order.join(", ")));
     }
     if optional {
-        findings.push(Finding::new(FindingKind::CoatingDropped, path, format!("{detail}; tracing bare")));
+        findings.push(Finding::new(
+            FindingKind::CoatingDropped,
+            path,
+            format!("{detail}; tracing bare"),
+        ));
         return Ok(None);
     }
     Err(Error::InvalidParameter(format!("{path}: {detail}")))
@@ -488,9 +508,17 @@ fn explicit_coating(
     for (index, layer) in layers.iter().enumerate() {
         let layer_path = format!("{path}.layers[{index}]");
         if !layer.thickness_nm.is_finite() || layer.thickness_nm < 0.0 {
-            return Err(Error::InvalidParameter(format!("{layer_path}.thickness_nm must be nonnegative and finite")));
+            return Err(Error::InvalidParameter(format!(
+                "{layer_path}.thickness_nm must be nonnegative and finite"
+            )));
         }
-        let material = layer_material(&layer.material, surface, &format!("{layer_path}.material"), catalogues, findings)?;
+        let material = layer_material(
+            &layer.material,
+            surface,
+            &format!("{layer_path}.material"),
+            catalogues,
+            findings,
+        )?;
         registry.insert_as(&layer_path, material);
         stack.push(LayerSpec::new(layer_path, layer.thickness_nm));
     }
@@ -506,7 +534,10 @@ fn layer_material(
 ) -> Result<Arc<dyn Material>> {
     let mut media = Media::default();
     match medium_spec(reference, surface, path, catalogues, findings, &mut media)? {
-        MediumSpec::Glass(key) => media.materials.remove(&key).or_else(|| catalogues.materials.get(&key))
+        MediumSpec::Glass(key) => media
+            .materials
+            .remove(&key)
+            .or_else(|| catalogues.materials.get(&key))
             .ok_or_else(|| Error::InvalidParameter(format!("{path}: unresolved layer material `{key}`"))),
         MediumSpec::Index(index) => Ok(Arc::new(Constant::real(reference.name(), index))),
         MediumSpec::Air => Ok(Arc::new(taffeta_core::material::Vacuum)),
@@ -543,8 +574,7 @@ fn modelled_medium(
     // The numbers distinguish melts with the same declared name.
     let key = format!("{declared} (nd={nd}, vd={abbe})");
     let material: Arc<dyn Material> = Arc::new(
-        NavetteMaterial::new(key.clone(), model)
-            .with_validity(MODEL_GLASS_RANGE_NM.0, MODEL_GLASS_RANGE_NM.1),
+        NavetteMaterial::new(key.clone(), model).with_validity(MODEL_GLASS_RANGE_NM.0, MODEL_GLASS_RANGE_NM.1),
     );
     media.materials.insert(key.clone(), material);
     findings.push(Finding::new(
@@ -565,9 +595,7 @@ fn constant_reason(nd: f64, vd: Option<f64>) -> String {
         Some(vd) if !(vd.is_finite() && vd > 0.0) => {
             format!("V_d = {vd} is not an Abbe number, so the index is constant")
         }
-        Some(vd) => format!(
-            "no normal-line glass fits n_d = {nd} and V_d = {vd}, so the index is constant"
-        ),
+        Some(vd) => format!("no normal-line glass fits n_d = {nd} and V_d = {vd}, so the index is constant"),
     }
 }
 
@@ -652,19 +680,18 @@ pub fn assembly_system_with_coatings(
     coatings: &CoatingCatalogue,
 ) -> Result<AssemblyBuild> {
     let order = catalogue_order(assembly.catalogue_order.as_deref());
-    let catalogues = Catalogues { materials: catalogue, coatings, order: &order };
+    let catalogues = Catalogues {
+        materials: catalogue,
+        coatings,
+        order: &order,
+    };
     let resolved = resolve_placements(assembly, load);
     let Some(placements) = resolved.placements else {
         let first_error = resolved
             .diagnostics
             .iter()
             .find(|diagnostic| diagnostic.is_error())
-            .map(|diagnostic| {
-                format!(
-                    "{} at {}: {}",
-                    diagnostic.code, diagnostic.path, diagnostic.message
-                )
-            })
+            .map(|diagnostic| format!("{} at {}: {}", diagnostic.code, diagnostic.path, diagnostic.message))
             .unwrap_or_else(|| "the placement resolver refused the assembly".to_owned());
         return Err(Error::InvalidParameter(format!(
             "`{}` does not resolve: {first_error}",
@@ -689,7 +716,10 @@ pub fn assembly_system_with_coatings(
         let replacements = interface_coatings(assembly, &instance.id, &mut component)?;
         let component_order = catalogue_order(component.catalogue_order.as_deref());
         let component_catalogues = Catalogues {
-            order: component.catalogue_order.as_ref().map_or(catalogues.order, |_| component_order.as_slice()),
+            order: component
+                .catalogue_order
+                .as_ref()
+                .map_or(catalogues.order, |_| component_order.as_slice()),
             ..catalogues
         };
         let mut rows = rows_for(&component, &component_catalogues, &mut findings, &mut media)?;
@@ -737,10 +767,7 @@ pub fn assembly_system_with_coatings(
     for index in 0..pieces.len() {
         let origin_mm = starts[index];
         let track_mm = pieces[index].track_mm;
-        let next = starts
-            .get(index + 1)
-            .copied()
-            .map(|next| next - (origin_mm + track_mm));
+        let next = starts.get(index + 1).copied().map(|next| next - (origin_mm + track_mm));
         let joint = match next {
             Some(gap_mm) => {
                 // An unknown cement is an error naming the row the gap follows, which is the row
@@ -823,24 +850,17 @@ fn joint_medium(
     findings: &mut Vec<Finding>,
     media: &mut Media,
 ) -> Result<MediumSpec> {
-    let cement = assembly
-        .interfaces
-        .iter()
-        .enumerate()
-        .find(|(_, interface)| {
-            if !matches!(
-                interface.kind,
-                taffeta_io::document::InterfaceKind::Cemented
-            ) {
-                return false;
-            }
-            let mentions: Vec<&str> = interface
-                .between
-                .iter()
-                .filter_map(|address| address.split('/').next())
-                .collect();
-            mentions.contains(&first_id) && mentions.contains(&second_id)
-        });
+    let cement = assembly.interfaces.iter().enumerate().find(|(_, interface)| {
+        if !matches!(interface.kind, taffeta_io::document::InterfaceKind::Cemented) {
+            return false;
+        }
+        let mentions: Vec<&str> = interface
+            .between
+            .iter()
+            .filter_map(|address| address.split('/').next())
+            .collect();
+        mentions.contains(&first_id) && mentions.contains(&second_id)
+    });
     let Some((interface_index, interface)) = cement else {
         return Ok(MediumSpec::Air);
     };
@@ -869,7 +889,10 @@ fn interface_coatings<'a>(
 ) -> Result<Vec<(usize, String, &'a CoatingRef)>> {
     let mut replacements = Vec::new();
     for (index, interface) in assembly.interfaces.iter().enumerate() {
-        let mode = interface.coatings.as_ref().map(|coatings| coatings.mode)
+        let mode = interface
+            .coatings
+            .as_ref()
+            .map(|coatings| coatings.mode)
             .unwrap_or(match interface.kind {
                 taffeta_io::document::InterfaceKind::Cemented => CoatingPolicy::Drop,
                 _ => CoatingPolicy::Keep,
@@ -883,15 +906,23 @@ fn interface_coatings<'a>(
             };
             let face = address.index.or_else(|| {
                 let id = address.id.as_deref()?;
-                component.surfaces.iter().position(|surface| surface.id.as_deref() == Some(id))
+                component
+                    .surfaces
+                    .iter()
+                    .position(|surface| surface.id.as_deref() == Some(id))
             });
-            let Some((face, surface)) = face.and_then(|face| component.surfaces.get_mut(face).map(|surface| (face, surface))) else {
+            let Some((face, surface)) =
+                face.and_then(|face| component.surfaces.get_mut(face).map(|surface| (face, surface)))
+            else {
                 continue;
             };
             surface.coating = None;
             if mode == CoatingPolicy::Replace && side == 0 {
                 let path = format!("interfaces[{index}].coatings.replace_with");
-                let reference = interface.coatings.as_ref().and_then(|rule| rule.replace_with.as_ref())
+                let reference = interface
+                    .coatings
+                    .as_ref()
+                    .and_then(|rule| rule.replace_with.as_ref())
                     .ok_or_else(|| Error::InvalidParameter(format!("{path}: a replacement coating is required")))?;
                 replacements.push((face, path, reference));
             }
@@ -962,9 +993,17 @@ mod tests {
 
     const WAVELENGTH_NM: f64 = 587.5618;
 
-    fn build_component_system(doc: &ComponentDocument, glass: &MaterialLibrary, coatings: &CoatingCatalogue) -> SequentialSystem {
+    fn build_component_system(
+        doc: &ComponentDocument,
+        glass: &MaterialLibrary,
+        coatings: &CoatingCatalogue,
+    ) -> SequentialSystem {
         let built = component_rows_with_coatings(doc, glass, coatings).expect("component rows");
-        let builder = built.rows.iter().cloned().fold(SystemBuilder::new(), SystemBuilder::row);
+        let builder = built
+            .rows
+            .iter()
+            .cloned()
+            .fold(SystemBuilder::new(), SystemBuilder::row);
         builder.build(&built.catalogue(glass)).expect("component system")
     }
 
@@ -985,15 +1024,24 @@ mod tests {
             let system = build_component_system(&doc, &glass, &empty).resolve().expect("resolve");
             assert!((system.surfaces()[0].medium_after.n(550.0) - expected).abs() < 1e-12);
         }
-        doc.surfaces[0].medium_after = Some(
-            serde_json::from_str(r#"{"ref":"BAF2","catalogue":"missing"}"#).expect("medium ref")
+        doc.surfaces[0].medium_after =
+            Some(serde_json::from_str(r#"{"ref":"BAF2","catalogue":"missing"}"#).expect("medium ref"));
+        assert!(
+            component_rows(&doc, &glass)
+                .expect_err("restricted miss")
+                .to_string()
+                .contains("missing")
         );
-        assert!(component_rows(&doc, &glass).expect_err("restricted miss").to_string().contains("missing"));
 
         doc.surfaces[0].medium_after = Some(serde_json::from_str(r#"{"ref":"baf2"}"#).expect("medium ref"));
         doc.catalogue_order = Some(vec!["SCHOTT".to_owned(), "crystals".to_owned()]);
         let built = component_rows(&doc, &glass).expect("ordered resolution");
-        assert!(built.findings.iter().any(|finding| finding.kind == FindingKind::GlassAmbiguous));
+        assert!(
+            built
+                .findings
+                .iter()
+                .any(|finding| finding.kind == FindingKind::GlassAmbiguous)
+        );
         let system = build_component_system(&doc, &glass, &empty).resolve().expect("resolve");
         assert!((system.surfaces()[0].medium_after.n(550.0) - 1.6).abs() < 1e-12);
     }
@@ -1012,8 +1060,17 @@ mod tests {
             Some(component)
         };
         let overridden = assembly_system(&doc, &load, &glass).expect("component order");
-        assert!((overridden.system.surfaces[0].medium_after.n(550.0)
-            - glass.resolve("N-BK7", &["presets"]).expect("preset").winner.value.n(550.0)).abs() < 1e-12);
+        assert!(
+            (overridden.system.surfaces[0].medium_after.n(550.0)
+                - glass
+                    .resolve("N-BK7", &["presets"])
+                    .expect("preset")
+                    .winner
+                    .value
+                    .n(550.0))
+            .abs()
+                < 1e-12
+        );
     }
 
     #[test]
@@ -1029,29 +1086,38 @@ mod tests {
         let mut doc = component("example-l1.component.json");
         let ray = Ray::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), 550.0, 1.0).expect("ray");
         let throughput = |doc: &ComponentDocument| {
-            let system = build_component_system(doc, &glass, &coatings).resolve().expect("resolve");
+            let system = build_component_system(doc, &glass, &coatings)
+                .resolve()
+                .expect("resolve");
             taffeta_seq::trace::trace(&system, &ray).expect("trace").throughput
         };
         doc.surfaces[0].coating = None;
         let bare = throughput(&doc);
-        doc.surfaces[0].coating = Some(
-            serde_json::from_str(r#"{"ref":"AR","catalogue":"vendor"}"#).expect("named ref")
-        );
+        doc.surfaces[0].coating =
+            Some(serde_json::from_str(r#"{"ref":"AR","catalogue":"vendor"}"#).expect("named ref"));
         let named = throughput(&doc);
         assert!(named > bare + 0.02, "{named} vs {bare}");
 
         doc.catalogue_order = Some(vec!["other".to_owned(), "vendor".to_owned(), "presets".to_owned()]);
         doc.surfaces[0].coating = Some(serde_json::from_str(r#"{"ref":"AR"}"#).expect("bare coating name"));
         let ordered = component_rows_with_coatings(&doc, &glass, &coatings).expect("ordered coating");
-        assert!(ordered.findings.iter().any(|finding| finding.kind == FindingKind::CoatingAmbiguous));
+        assert!(
+            ordered
+                .findings
+                .iter()
+                .any(|finding| finding.kind == FindingKind::CoatingAmbiguous)
+        );
         assert!((throughput(&doc) - bare).abs() < 1e-12);
 
         let thickness = 550.0 / (4.0 * 1.38);
-        doc.surfaces[0].coating = Some(serde_json::from_value(serde_json::json!({
-            "ref": "AR", "catalogue": "missing", "fallback": {
-                "layers": [{"material": {"ref": "MgF2", "catalogue": "presets"}, "thickness_nm": thickness}]
-            }
-        })).expect("fallback ref"));
+        doc.surfaces[0].coating = Some(
+            serde_json::from_value(serde_json::json!({
+                "ref": "AR", "catalogue": "missing", "fallback": {
+                    "layers": [{"material": {"ref": "MgF2", "catalogue": "presets"}, "thickness_nm": thickness}]
+                }
+            }))
+            .expect("fallback ref"),
+        );
         assert!((throughput(&doc) - named).abs() < 1e-12);
 
         doc.surfaces[0].coating = Some(serde_json::from_str(r#"{"ref":"missing"}"#).expect("required ref"));
@@ -1066,9 +1132,10 @@ mod tests {
         let mut coatings = CoatingCatalogue::new();
         coatings.insert("vendor", "AR", LayerStack::new(vec![LayerSpec::new("MgF2", 100.0)]));
         let mut doc = assembly("example-doublet.assembly.json");
-        doc.interfaces[0].coatings = Some(serde_json::from_str(
-            r#"{"mode":"replace","replace_with":{"ref":"AR","catalogue":"vendor"}}"#
-        ).expect("interface coating"));
+        doc.interfaces[0].coatings = Some(
+            serde_json::from_str(r#"{"mode":"replace","replace_with":{"ref":"AR","catalogue":"vendor"}}"#)
+                .expect("interface coating"),
+        );
         let built = assembly_system_with_coatings(&doc, &load_example, &glass, &coatings).expect("assembly system");
         assert!(built.system.surfaces[1].surface.coating.is_some());
         assert!(built.system.surfaces[2].surface.coating.is_none());
@@ -1077,8 +1144,8 @@ mod tests {
     #[test]
     fn a_singlet_becomes_two_rows_with_its_own_numbers() {
         let catalogue = presets();
-        let built = component_rows(&component("example-l1.component.json"), &catalogue)
-            .expect("the front element builds");
+        let built =
+            component_rows(&component("example-l1.component.json"), &catalogue).expect("the front element builds");
         assert_eq!(built.rows.len(), 2);
         assert!((built.rows[0].radius_mm - 61.0).abs() < 1e-12);
         assert!((built.rows[0].thickness_mm - 7.0).abs() < 1e-12);
@@ -1087,10 +1154,7 @@ mod tests {
         assert_eq!(built.rows[1].medium, MediumSpec::Air);
         // The example permits tracing bare when its named coating is unavailable.
         assert!(
-            built
-                .findings
-                .iter()
-                .any(|f| f.kind == FindingKind::CoatingDropped),
+            built.findings.iter().any(|f| f.kind == FindingKind::CoatingDropped),
             "{:?}",
             built.findings
         );
@@ -1099,12 +1163,8 @@ mod tests {
     #[test]
     fn the_air_spaced_pair_builds_with_the_gap_as_a_thickness() {
         let catalogue = presets();
-        let built = assembly_system(
-            &assembly("example-airspace.assembly.json"),
-            &load_example,
-            &catalogue,
-        )
-        .expect("the pair builds");
+        let built = assembly_system(&assembly("example-airspace.assembly.json"), &load_example, &catalogue)
+            .expect("the pair builds");
         let rows: Vec<f64> = built.rows.iter().map(|row| row.thickness_mm).collect();
         assert_eq!(rows.len(), 4, "{rows:?}");
         let expected = [7.0, 7.5, 3.0, 0.0];
@@ -1118,12 +1178,8 @@ mod tests {
         // The example names NOA61, which no glass catalogue holds, so the interface gives it a
         // fallback: the shipped presets are enough to trace the cement.
         let catalogue = presets();
-        let built = assembly_system(
-            &assembly("example-doublet.assembly.json"),
-            &load_example,
-            &catalogue,
-        )
-        .expect("the doublet builds");
+        let built = assembly_system(&assembly("example-doublet.assembly.json"), &load_example, &catalogue)
+            .expect("the doublet builds");
         let thicknesses: Vec<f64> = built.rows.iter().map(|row| row.thickness_mm).collect();
         assert!((thicknesses[1] - 0.005).abs() < 1e-12, "{thicknesses:?}");
         assert_eq!(
@@ -1146,12 +1202,8 @@ mod tests {
     #[test]
     fn the_air_spaced_pair_has_the_efl_an_abcd_product_gives() {
         let catalogue = presets();
-        let built = assembly_system(
-            &assembly("example-airspace.assembly.json"),
-            &load_example,
-            &catalogue,
-        )
-        .expect("the pair builds");
+        let built = assembly_system(&assembly("example-airspace.assembly.json"), &load_example, &catalogue)
+            .expect("the pair builds");
         let resolved = built.system.resolve().expect("the system resolves");
         let paraxial = ParaxialSystem::new(&resolved, WAVELENGTH_NM).expect("paraxial");
 
@@ -1224,10 +1276,7 @@ mod tests {
     }
 
     /// Two singletons side by side, both with their glass written in the assembly.
-    fn two_inline_components(
-        first: (&str, f64, Option<f64>),
-        second: (&str, f64, Option<f64>),
-    ) -> AssemblyDocument {
+    fn two_inline_components(first: (&str, f64, Option<f64>), second: (&str, f64, Option<f64>)) -> AssemblyDocument {
         serde_json::from_value(serde_json::json!({
             "format": "taffeta.assembly/1",
             "name": "two-document-glasses",
@@ -1252,9 +1301,7 @@ mod tests {
         for row in &build.rows {
             builder = builder.row(row.clone());
         }
-        builder
-            .build(&build.catalogue(&presets()))
-            .expect("the rows build")
+        builder.build(&build.catalogue(&presets())).expect("the rows build")
     }
 
     fn efl_at(system: &SequentialSystem, wavelength_nm: f64) -> f64 {
@@ -1275,8 +1322,8 @@ mod tests {
 
     #[test]
     fn a_document_glass_with_an_abbe_number_is_dispersive() {
-        let built = component_rows(&inline_singlet("melt-4711", 1.5168, Some(64.17)), &presets())
-            .expect("the singlet builds");
+        let built =
+            component_rows(&inline_singlet("melt-4711", 1.5168, Some(64.17)), &presets()).expect("the singlet builds");
         assert_eq!(
             built.rows[0].medium,
             MediumSpec::Glass("melt-4711 (nd=1.5168, vd=64.17)".to_owned())
@@ -1300,8 +1347,7 @@ mod tests {
 
     #[test]
     fn a_document_glass_without_an_abbe_number_is_a_constant_index() {
-        let built = component_rows(&inline_singlet("melt-4711", 1.5168, None), &presets())
-            .expect("the singlet builds");
+        let built = component_rows(&inline_singlet("melt-4711", 1.5168, None), &presets()).expect("the singlet builds");
         assert_eq!(built.rows[0].medium, MediumSpec::Index(1.5168));
         assert!(built.materials.is_empty());
         assert_eq!(
@@ -1315,8 +1361,8 @@ mod tests {
 
     #[test]
     fn an_index_a_glass_cannot_have_stays_constant_and_says_why() {
-        let built = component_rows(&inline_singlet("water-like", 0.9, Some(60.0)), &presets())
-            .expect("the singlet builds");
+        let built =
+            component_rows(&inline_singlet("water-like", 0.9, Some(60.0)), &presets()).expect("the singlet builds");
         assert_eq!(built.rows[0].medium, MediumSpec::Index(0.9));
         assert!(built.materials.is_empty());
         let detail = &finding(&built, FindingKind::DispersionModelled).detail;
@@ -1327,8 +1373,8 @@ mod tests {
     #[test]
     fn an_inline_glass_named_like_a_catalogue_glass_leaves_the_catalogue_alone() {
         let catalogue = presets();
-        let inline = component_rows(&inline_singlet("N-BK7", 1.6, Some(50.0)), &catalogue)
-            .expect("the inline singlet builds");
+        let inline =
+            component_rows(&inline_singlet("N-BK7", 1.6, Some(50.0)), &catalogue).expect("the inline singlet builds");
         assert_eq!(
             inline.rows[0].medium,
             MediumSpec::Glass("N-BK7 (nd=1.6, vd=50)".to_owned())
@@ -1341,9 +1387,7 @@ mod tests {
             (still_catalogued.n(lines::D) - catalogued.n(lines::D)).abs() < 1e-12,
             "registering the inline glass replaced the catalogue's own"
         );
-        let modelled = merged
-            .require("N-BK7 (nd=1.6, vd=50)")
-            .expect("the modelled glass");
+        let modelled = merged.require("N-BK7 (nd=1.6, vd=50)").expect("the modelled glass");
         assert!((modelled.n(lines::D) - 1.6).abs() < 1e-9);
     }
 
@@ -1411,9 +1455,7 @@ mod tests {
 
     #[test]
     fn a_cement_declared_in_the_assembly_is_dispersive_in_the_gap() {
-        let doc = doublet_with_cement(
-            "\"cement\": { \"inline\": { \"name\": \"cement\", \"nd\": 1.56, \"vd\": 40 } }",
-        );
+        let doc = doublet_with_cement("\"cement\": { \"inline\": { \"name\": \"cement\", \"nd\": 1.56, \"vd\": 40 } }");
         let built = assembly_system(&doc, &load_example, &presets()).expect("the doublet builds");
         assert_eq!(
             built.rows[1].medium,

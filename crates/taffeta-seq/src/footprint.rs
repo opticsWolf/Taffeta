@@ -47,8 +47,8 @@
 //! [`SemiDiameterSolve::blocked`] — the solve reports the clipping instead of
 //! hiding it.
 
-use taffeta_core::aperture::ApertureShape;
 use taffeta_core::Aperture;
+use taffeta_core::aperture::ApertureShape;
 
 use crate::aiming::{AimingMode, Launcher};
 use crate::error::{Result, SeqError};
@@ -169,11 +169,7 @@ impl SequentialSystem {
             )));
         }
 
-        let solved: Vec<bool> = self
-            .surfaces
-            .iter()
-            .map(|s| s.clear_aperture.is_solved())
-            .collect();
+        let solved: Vec<bool> = self.surfaces.iter().map(|s| s.clear_aperture.is_solved()).collect();
         // The apertures of the surfaces being measured are opened for the
         // measurement (see the module docs); the fixed ones keep theirs, so a
         // ray they stop is reported instead of quietly missing from the
@@ -199,8 +195,7 @@ impl SequentialSystem {
             // The pupil radius comes from the design's own stop, so normalized
             // radius 1 means the stop edge whether or not the working copy
             // differs from it.
-            let entrance_pupil = ParaxialSystem::new(&original_resolved, wavelength_nm)?
-                .entrance_pupil()?;
+            let entrance_pupil = ParaxialSystem::new(&original_resolved, wavelength_nm)?.entrance_pupil()?;
             let launcher = Launcher::new(&working_resolved, wavelength_nm)?
                 .with_mode(AimingMode::RealIterative)
                 .with_pupil_radius(entrance_pupil.semi_diameter_mm);
@@ -241,16 +236,16 @@ impl SequentialSystem {
             report[index] = Some(aperture.max_radial_extent());
             surface.surface = surface.surface.clone().with_aperture(aperture);
         }
-        Ok(SemiDiameterSolve { semi_diameters_mm: report, rays, blocked, elliptical })
+        Ok(SemiDiameterSolve {
+            semi_diameters_mm: report,
+            rays,
+            blocked,
+            elliptical,
+        })
     }
 
     /// Rejects footprint inputs that cannot produce a bundle.
-    fn check_footprint_inputs(
-        &self,
-        fields: &[Field],
-        wavelengths_nm: &[f64],
-        margin: f64,
-    ) -> Result<()> {
+    fn check_footprint_inputs(&self, fields: &[Field], wavelengths_nm: &[f64], margin: f64) -> Result<()> {
         if fields.is_empty() {
             return Err(SeqError::Analysis(
                 "the footprint solve needs at least one field".into(),
@@ -261,10 +256,7 @@ impl SequentialSystem {
                 "the footprint solve needs at least one wavelength".into(),
             ));
         }
-        if let Some(&bad) = wavelengths_nm
-            .iter()
-            .find(|w| !(w.is_finite() && **w > 0.0))
-        {
+        if let Some(&bad) = wavelengths_nm.iter().find(|w| !(w.is_finite() && **w > 0.0)) {
             return Err(SeqError::Analysis(format!(
                 "a wavelength must be finite and positive, got {bad}"
             )));
@@ -334,13 +326,17 @@ fn footprint_aperture(hits: &[(f64, f64)], radius_mm: f64, margin: f64) -> Apert
     if !contained {
         return circular;
     }
-    let (semi_x, semi_y) =
-        if major_is_y { (minor * margin, radius_mm * margin) } else { (radius_mm * margin, minor * margin) };
+    let (semi_x, semi_y) = if major_is_y {
+        (minor * margin, radius_mm * margin)
+    } else {
+        (radius_mm * margin, minor * margin)
+    };
     Aperture::elliptical(semi_x, semi_y)
 }
 
 /// The pupil samples of one field: the chief ray, then the stop edge ring.
-fn footprint_samples() -> Vec<Pupil> {    let mut samples = Vec::with_capacity(1 + FOOTPRINT_RING_SAMPLES);
+fn footprint_samples() -> Vec<Pupil> {
+    let mut samples = Vec::with_capacity(1 + FOOTPRINT_RING_SAMPLES);
     samples.push(Pupil::on_axis());
     let edge = 1.0 - BOUNDARY_INSET;
     for k in 0..FOOTPRINT_RING_SAMPLES {
@@ -463,10 +459,7 @@ mod tests {
             .solve_semi_diameters(&[Field::on_axis(), Field::angle_y(10.0)], &[D_LINE], 1.0)
             .expect("the solve runs");
         let field = report.semi_diameter_mm(1).expect("the back surface is sized");
-        let n_bk7 = catalogue()
-            .get("N-BK7")
-            .expect("the presets hold N-BK7")
-            .n(D_LINE);
+        let n_bk7 = catalogue().get("N-BK7").expect("the presets hold N-BK7").n(D_LINE);
         let refracted = (10.0_f64.to_radians().sin() / n_bk7).asin();
         let hand = 2.0 + 20.0 * refracted.tan();
         assert!(
@@ -507,10 +500,7 @@ mod tests {
     fn the_stop_must_keep_a_fixed_semi_diameter() {
         let mut system = singlet(5.0);
         system.surfaces[0].clear_aperture = ClearAperture::Solved;
-        match system
-            .solve_semi_diameters(&[Field::on_axis()], &[D_LINE], 1.0)
-            .err()
-        {
+        match system.solve_semi_diameters(&[Field::on_axis()], &[D_LINE], 1.0).err() {
             Some(SeqError::Analysis(reason)) => assert!(reason.contains("stop"), "{reason}"),
             other => panic!("expected an analysis error, got {other:?}"),
         }
@@ -525,9 +515,7 @@ mod tests {
             (vec![Field::on_axis()], vec![f64::NAN], 1.0),
             (vec![Field::on_axis()], vec![D_LINE], 0.999),
         ] {
-            let error = system
-                .solve_semi_diameters(&fields, &wavelengths, margin)
-                .err();
+            let error = system.solve_semi_diameters(&fields, &wavelengths, margin).err();
             assert!(
                 matches!(error, Some(SeqError::Analysis(_))),
                 "fields {fields:?}, wavelengths {wavelengths:?}, margin {margin}: {error:?}"
@@ -535,9 +523,7 @@ mod tests {
         }
         // A field for the wrong conjugate is reported, not reinterpreted.
         let mut finite = singlet(5.0).with_conjugate(Conjugate::Finite { distance_mm: 200.0 });
-        let error = finite
-            .solve_semi_diameters(&[Field::on_axis()], &[D_LINE], 1.0)
-            .err();
+        let error = finite.solve_semi_diameters(&[Field::on_axis()], &[D_LINE], 1.0).err();
         assert!(
             matches!(error, Some(SeqError::FieldConjugateMismatch { .. })),
             "{error:?}"

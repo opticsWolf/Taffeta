@@ -47,7 +47,10 @@ pub struct Amplitudes {
 #[must_use]
 #[inline]
 pub fn amplitudes(n1: Index, n2: Index, cos_i: f64) -> Amplitudes {
-    if n1.im == 0.0 && n2.im == 0.0 && let Some(a) = transparent_amplitudes(n1.re, n2.re, cos_i) {
+    if n1.im == 0.0
+        && n2.im == 0.0
+        && let Some(a) = transparent_amplitudes(n1.re, n2.re, cos_i)
+    {
         return a;
     }
     amplitudes_complex(n1, n2, cos_i)
@@ -116,7 +119,13 @@ fn amplitudes_complex(n1: Index, n2: Index, cos_i: f64) -> Amplitudes {
     let rp = (n1 * c2 - n2 * c1) / (n1 * c2 + n2 * c1);
     let ts = (a * 2.0) / (a + b);
     let tp = (a * 2.0) / (n2 * c1 + n1 * c2);
-    Amplitudes { rs, rp, ts, tp, cos_t: c2 }
+    Amplitudes {
+        rs,
+        rp,
+        ts,
+        tp,
+        cos_t: c2,
+    }
 }
 
 /// Power coefficients for one interface.
@@ -158,7 +167,9 @@ impl Power {
 #[must_use]
 #[inline]
 pub fn power(n1: f64, n2: Index, cos_i: f64) -> Power {
-    if n2.im == 0.0 && let Some((_, power)) = transparent_pair(n1, n2.re, cos_i) {
+    if n2.im == 0.0
+        && let Some((_, power)) = transparent_pair(n1, n2.re, cos_i)
+    {
         return power;
     }
     let n1c = Complex::new(n1, 0.0);
@@ -205,7 +216,10 @@ pub fn power_of(n1: f64, n2: Index, cos_i: f64, a: &Amplitudes) -> Power {
 #[must_use]
 #[inline]
 pub fn amplitudes_and_power(n1: Index, n2: Index, cos_i: f64) -> (Amplitudes, Power) {
-    if n1.im == 0.0 && n2.im == 0.0 && let Some(pair) = transparent_pair(n1.re, n2.re, cos_i) {
+    if n1.im == 0.0
+        && n2.im == 0.0
+        && let Some(pair) = transparent_pair(n1.re, n2.re, cos_i)
+    {
         return pair;
     }
     let a = amplitudes(n1, n2, cos_i);
@@ -297,9 +311,8 @@ mod tests {
         // incidence, has no answer in either door — 0/0 — so NaN counts as
         // equal to NaN and nothing else is forgiven.
         let same = |a: f64, b: f64| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
-        let same_complex = |a: Complex<f64>, b: Complex<f64>| {
-            (same(a.re, b.re) && same(a.im, b.im)) || (a.is_nan() && b.is_nan())
-        };
+        let same_complex =
+            |a: Complex<f64>, b: Complex<f64>| (same(a.re, b.re) && same(a.im, b.im)) || (a.is_nan() && b.is_nan());
         let same_amplitudes = |a: &Amplitudes, b: &Amplitudes| {
             same_complex(a.rs, b.rs)
                 && same_complex(a.rp, b.rp)
@@ -322,14 +335,13 @@ mod tests {
                         "{n1} -> {n2} at cos {cos_i}: {got:?} vs {want:?}"
                     );
                     assert!(same_amplitudes(&a, &want), "{n1} -> {n2} at cos {cos_i}");
-                    for (got, want) in [p.rs, p.rp, p.ts, p.tp]
-                        .iter()
-                        .zip([want_power.rs, want_power.rp, want_power.ts, want_power.tp])
-                    {
-                        assert!(
-                            same(*got, want),
-                            "{n1} -> {n2} at cos {cos_i}: {p:?} vs {want_power:?}"
-                        );
+                    for (got, want) in [p.rs, p.rp, p.ts, p.tp].iter().zip([
+                        want_power.rs,
+                        want_power.rp,
+                        want_power.ts,
+                        want_power.tp,
+                    ]) {
+                        assert!(same(*got, want), "{n1} -> {n2} at cos {cos_i}: {p:?} vs {want_power:?}");
                     }
                     let single = power(n1, re(n2), cos_i);
                     let want = [want_power.rs, want_power.rp, want_power.ts, want_power.tp];

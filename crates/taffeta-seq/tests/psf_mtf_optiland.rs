@@ -37,9 +37,7 @@
 mod common;
 
 use taffeta_seq::aiming::{AimingMode, Launcher};
-use taffeta_seq::analysis::{
-    DiffractionPsf, Mtf, MtfKind, PupilFunction, PupilPattern, Wavefront,
-};
+use taffeta_seq::analysis::{DiffractionPsf, Mtf, MtfKind, PupilFunction, PupilPattern, Wavefront};
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::Field;
 use taffeta_seq::system::ResolvedSystem;
@@ -109,7 +107,10 @@ fn cooke_launcher(system: &ResolvedSystem) -> Launcher<'_> {
 
 /// The two pinned fields, with the label the oracle printed.
 fn pinned_fields() -> [(&'static str, Field); 2] {
-    [("on axis 0°", Field::on_axis()), ("full field 20°", Field::angle_y(FULL_FIELD_DEG))]
+    [
+        ("on axis 0°", Field::on_axis()),
+        ("full field 20°", Field::angle_y(FULL_FIELD_DEG)),
+    ]
 }
 
 /// Asserts `|actual − expected| ≤ tolerance · max(1, |expected|)`.
@@ -438,7 +439,11 @@ fn the_cooke_fft_mtf_matches_optiland() {
             (1usize, "sagittal", &mtf.sagittal),
         ] {
             let frequencies = &OPTILAND_FFT_FREQ[index][cut];
-            let wanted = if cut == 0 { &OPTILAND_FFT_TANG[index] } else { &OPTILAND_FFT_SAG[index] };
+            let wanted = if cut == 0 {
+                &OPTILAND_FFT_TANG[index]
+            } else {
+                &OPTILAND_FFT_SAG[index]
+            };
             for (sample, lag) in (0..PUPIL).step_by(4).enumerate() {
                 // Each code calibrates its own frequency axis from its own traced
                 // rim rays, so the axis is pinned on its own.
@@ -545,8 +550,7 @@ fn the_cooke_wavefront_on_the_pupil_grid_is_pinned() {
         .filter_map(|sample| sample.opd_waves)
         .collect();
     let mean = disc.iter().sum::<f64>() / disc.len() as f64;
-    let sigma =
-        (disc.iter().map(|opd| (opd - mean) * (opd - mean)).sum::<f64>() / disc.len() as f64).sqrt();
+    let sigma = (disc.iter().map(|opd| (opd - mean) * (opd - mean)).sum::<f64>() / disc.len() as f64).sqrt();
     println!(
         "  {PUPIL}×{PUPIL} disc: RMS {sigma:.9} waves over {n} samples, PV {:.9}; hexapolar 721 gives 1.483047",
         wavefront.peak_to_valley_waves.unwrap_or(f64::NAN),

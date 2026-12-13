@@ -60,7 +60,12 @@ impl Aperture {
     /// Aperture with the given shape, centered, not inverted.
     #[must_use]
     pub const fn new(shape: ApertureShape) -> Self {
-        Self { shape, decenter_x_mm: 0.0, decenter_y_mm: 0.0, is_obscuration: false }
+        Self {
+            shape,
+            decenter_x_mm: 0.0,
+            decenter_y_mm: 0.0,
+            is_obscuration: false,
+        }
     }
 
     /// Circular aperture.
@@ -72,19 +77,28 @@ impl Aperture {
     /// Annular aperture.
     #[must_use]
     pub const fn annular(inner_radius_mm: f64, outer_radius_mm: f64) -> Self {
-        Self::new(ApertureShape::Annular { inner_radius_mm, outer_radius_mm })
+        Self::new(ApertureShape::Annular {
+            inner_radius_mm,
+            outer_radius_mm,
+        })
     }
 
     /// Rectangular aperture.
     #[must_use]
     pub const fn rectangular(half_width_mm: f64, half_height_mm: f64) -> Self {
-        Self::new(ApertureShape::Rectangular { half_width_mm, half_height_mm })
+        Self::new(ApertureShape::Rectangular {
+            half_width_mm,
+            half_height_mm,
+        })
     }
 
     /// Elliptical aperture.
     #[must_use]
     pub const fn elliptical(semi_axis_x_mm: f64, semi_axis_y_mm: f64) -> Self {
-        Self::new(ApertureShape::Elliptical { semi_axis_x_mm, semi_axis_y_mm })
+        Self::new(ApertureShape::Elliptical {
+            semi_axis_x_mm,
+            semi_axis_y_mm,
+        })
     }
 
     /// Polygonal aperture.
@@ -113,8 +127,14 @@ impl Aperture {
     pub fn max_radial_extent(&self) -> f64 {
         let extent = match &self.shape {
             ApertureShape::Circular { radius_mm } => *radius_mm,
-            ApertureShape::Rectangular { half_width_mm, half_height_mm } => half_width_mm.hypot(*half_height_mm),
-            ApertureShape::Elliptical { semi_axis_x_mm, semi_axis_y_mm } => semi_axis_x_mm.max(*semi_axis_y_mm),
+            ApertureShape::Rectangular {
+                half_width_mm,
+                half_height_mm,
+            } => half_width_mm.hypot(*half_height_mm),
+            ApertureShape::Elliptical {
+                semi_axis_x_mm,
+                semi_axis_y_mm,
+            } => semi_axis_x_mm.max(*semi_axis_y_mm),
             ApertureShape::Annular { outer_radius_mm, .. } => *outer_radius_mm,
             ApertureShape::Polygonal { vertices } => {
                 // Vertices are relative to the decenter, so measure them shifted.
@@ -138,15 +158,22 @@ impl Aperture {
         let ly = y - self.decenter_y_mm;
         let inside = match &self.shape {
             ApertureShape::Circular { radius_mm } => lx * lx + ly * ly <= radius_mm * radius_mm,
-            ApertureShape::Rectangular { half_width_mm, half_height_mm } => {
-                lx.abs() <= *half_width_mm && ly.abs() <= *half_height_mm
-            }
-            ApertureShape::Elliptical { semi_axis_x_mm, semi_axis_y_mm } => {
+            ApertureShape::Rectangular {
+                half_width_mm,
+                half_height_mm,
+            } => lx.abs() <= *half_width_mm && ly.abs() <= *half_height_mm,
+            ApertureShape::Elliptical {
+                semi_axis_x_mm,
+                semi_axis_y_mm,
+            } => {
                 let u = lx / semi_axis_x_mm;
                 let v = ly / semi_axis_y_mm;
                 u * u + v * v <= 1.0
             }
-            ApertureShape::Annular { inner_radius_mm, outer_radius_mm } => {
+            ApertureShape::Annular {
+                inner_radius_mm,
+                outer_radius_mm,
+            } => {
                 let r2 = lx * lx + ly * ly;
                 r2 >= inner_radius_mm * inner_radius_mm && r2 <= outer_radius_mm * outer_radius_mm
             }

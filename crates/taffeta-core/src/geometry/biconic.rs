@@ -88,9 +88,7 @@ impl Biconic {
 
     /// `1 − (1+kx)cx²x² − (1+ky)cy²y²`, non-negative on the sag sheet.
     fn sheet(&self, x: f64, y: f64) -> f64 {
-        1.0
-            - (1.0 + self.kx) * self.cx * self.cx * x * x
-            - (1.0 + self.ky) * self.cy * self.cy * y * y
+        1.0 - (1.0 + self.kx) * self.cx * self.cx * x * x - (1.0 + self.ky) * self.cy * self.cy * y * y
     }
 
     fn base_conic(&self) -> Option<super::Conic> {
@@ -168,7 +166,9 @@ impl Toroidal {
             )));
         }
         if !cy.is_finite() || !ky.is_finite() {
-            return Err(Error::InvalidSurface("toroid base-curve parameters must be finite".into()));
+            return Err(Error::InvalidSurface(
+                "toroid base-curve parameters must be finite".into(),
+            ));
         }
         Ok(Self { rx_mm, cy, ky })
     }
@@ -265,7 +265,11 @@ fn curvature_from_radius(radius_mm: f64, axis: &str) -> Result<f64> {
 }
 
 fn inverse_or_infinite(curvature: f64) -> f64 {
-    if curvature == 0.0 { f64::INFINITY } else { 1.0 / curvature }
+    if curvature == 0.0 {
+        f64::INFINITY
+    } else {
+        1.0 / curvature
+    }
 }
 
 #[cfg(test)]
@@ -282,10 +286,8 @@ mod tests {
     /// Central difference of a sag, in mm per mm.
     fn finite_difference<G: Geometry>(g: &G, x: f64, y: f64) -> (f64, f64) {
         let h = 1e-4;
-        let dx = (g.sag(x + h, y).unwrap_or(f64::NAN) - g.sag(x - h, y).unwrap_or(f64::NAN))
-            / (2.0 * h);
-        let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN))
-            / (2.0 * h);
+        let dx = (g.sag(x + h, y).unwrap_or(f64::NAN) - g.sag(x - h, y).unwrap_or(f64::NAN)) / (2.0 * h);
+        let dy = (g.sag(x, y + h).unwrap_or(f64::NAN) - g.sag(x, y - h).unwrap_or(f64::NAN)) / (2.0 * h);
         (dx, dy)
     }
 
@@ -342,7 +344,9 @@ mod tests {
         // Flat in x, steep in y: the mean-curvature sphere is a poor seed, so
         // the iteration has to walk to the real root.
         let g = Biconic::from_curvature(0.0, 0.0, 1.0 / 40.0, 0.0)?;
-        let h = g.intersect(&ray([0.0, 10.0, -30.0], [0.0, 0.0, 1.0])?, 1e-9, None).ok_or("no hit")?;
+        let h = g
+            .intersect(&ray([0.0, 10.0, -30.0], [0.0, 0.0, 1.0])?, 1e-9, None)
+            .ok_or("no hit")?;
         assert!((h.point.y - 10.0).abs() < 1e-12);
         assert!((h.point.z - g.sag(0.0, 10.0).ok_or("sag")?).abs() < 1e-10);
         assert!((h.normal.norm() - 1.0).abs() < 1e-12 && h.front_face);
@@ -352,8 +356,16 @@ mod tests {
     #[test]
     fn symmetric_biconic_matches_the_conic_intersection() -> TestResult {
         let conic = super::super::Conic::from_radius(70.0, -1.4)?;
-        let g = Biconic::from_curvature(conic.curvature, conic.conic_constant, conic.curvature, conic.conic_constant)?;
-        for (o, d) in [([2.0, 3.0, -30.0], [0.01, 0.0, 1.0]), ([0.0, 0.0, -15.0], [0.0, 0.0, 1.0])] {
+        let g = Biconic::from_curvature(
+            conic.curvature,
+            conic.conic_constant,
+            conic.curvature,
+            conic.conic_constant,
+        )?;
+        for (o, d) in [
+            ([2.0, 3.0, -30.0], [0.01, 0.0, 1.0]),
+            ([0.0, 0.0, -15.0], [0.0, 0.0, 1.0]),
+        ] {
             let r = ray(o, d)?;
             let expected = conic.intersect(&r, 1e-9, None).ok_or("no conic hit")?;
             let h = g.intersect(&r, 1e-9, None).ok_or("no hit")?;

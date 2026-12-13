@@ -200,11 +200,7 @@ impl SeidelSums {
     /// [`SeqError::NoStop`] and friends when the entrance pupil is undefined,
     /// [`SeqError::Analysis`] for a telecentric object space or a degenerate
     /// paraxial model, and whatever [`ParaxialSystem::new`] reports.
-    pub fn compute(
-        system: &ResolvedSystem,
-        field_angle_deg: f64,
-        wavelength_nm: f64,
-    ) -> Result<Self> {
+    pub fn compute(system: &ResolvedSystem, field_angle_deg: f64, wavelength_nm: f64) -> Result<Self> {
         Self::compute_with(system, field_angle_deg, wavelength_nm, SeidelOptions::default())
     }
 
@@ -223,7 +219,10 @@ impl SeidelSums {
             system,
             field_angle_deg,
             wavelength_nm,
-            SeidelOptions { pupil_radius_mm: Some(pupil_radius_mm), chromatic_nm: None },
+            SeidelOptions {
+                pupil_radius_mm: Some(pupil_radius_mm),
+                chromatic_nm: None,
+            },
         )
     }
 
@@ -419,8 +418,7 @@ fn chief_launch(paraxial: &ParaxialSystem, field_angle_deg: f64) -> Result<(f64,
     let pupil = paraxial.entrance_pupil_position()?;
     if !pupil.is_finite() {
         return Err(SeqError::Analysis(
-            "the entrance pupil is at infinity, so the chief ray has no pupil centre to pass through"
-                .into(),
+            "the entrance pupil is at infinity, so the chief ray has no pupil centre to pass through".into(),
         ));
     }
     Ok((pupil * u0, u0))
@@ -471,9 +469,16 @@ mod tests {
         Arc::new(Constant::real("n=1.5", 1.5))
     }
 
-    fn face(radius_mm: f64, medium: Arc<dyn Material>, thickness_mm: f64) -> core::result::Result<SeqSurface, Box<dyn std::error::Error>> {
+    fn face(
+        radius_mm: f64,
+        medium: Arc<dyn Material>,
+        thickness_mm: f64,
+    ) -> core::result::Result<SeqSurface, Box<dyn std::error::Error>> {
         Ok(SeqSurface::new(
-            Surface::new(Arc::new(Conic::from_radius(radius_mm, 0.0)?), Arc::new(Refractive::default())),
+            Surface::new(
+                Arc::new(Conic::from_radius(radius_mm, 0.0)?),
+                Arc::new(Refractive::default()),
+            ),
             medium,
             thickness_mm,
         ))
@@ -554,7 +559,15 @@ mod tests {
 
     #[test]
     fn the_wavefront_coefficients_follow_the_textbook_factors() {
-        let total = SeidelTotal { si: 8.0, sii: 2.0, siii: 6.0, siv: 10.0, sv: 4.0, ci: 1.0, cii: 1.0 };
+        let total = SeidelTotal {
+            si: 8.0,
+            sii: 2.0,
+            siii: 6.0,
+            siv: 10.0,
+            sv: 4.0,
+            ci: 1.0,
+            cii: 1.0,
+        };
         let w = total.wavefront_coefficients();
         assert_eq!(w, [1.0, 1.0, 3.0, 4.0, 2.0]);
     }
@@ -573,22 +586,21 @@ mod tests {
                 )
                 .with_aperture(Aperture::circular(10.0));
                 system.push(
-                    SeqSurface::new(mirror, air(), radius.abs() / 2.0)
-                        .with_role(crate::system::SurfaceRole::Stop),
+                    SeqSurface::new(mirror, air(), radius.abs() / 2.0).with_role(crate::system::SurfaceRole::Stop),
                 );
                 let sums = SeidelSums::compute_with_pupil(&system.resolve()?, 0.0, 587.5618, 5.0)?;
                 let si = sums.total.si;
                 if conic == -1.0 {
-                    assert!(si.abs() < 1e-12 * sums.surfaces[0].marginal_height_mm.powi(4).max(1.0), "parabola S I = {si:e}");
+                    assert!(
+                        si.abs() < 1e-12 * sums.surfaces[0].marginal_height_mm.powi(4).max(1.0),
+                        "parabola S I = {si:e}"
+                    );
                 } else {
                     // A sphere's spherical aberration is
                     // −2n·c³y⁴ for this normalisation, i.e. 2|c|³y⁴ with the
                     // mirror's n = 1: a mirror keeps the index it reflects into.
                     let expected = -2.0 * 1.0 * (1.0 / radius).powi(3) * 5.0_f64.powi(4);
-                    assert!(
-                        (si - expected).abs() < 1e-9 * expected.abs(),
-                        "{si:e} vs {expected:e}"
-                    );
+                    assert!((si - expected).abs() < 1e-9 * expected.abs(), "{si:e} vs {expected:e}");
                 }
             }
         }
@@ -603,7 +615,10 @@ mod tests {
             &resolved,
             0.0,
             587.5618,
-            SeidelOptions { pupil_radius_mm: Some(10.0), chromatic_nm: Some((500.0, 500.0)) },
+            SeidelOptions {
+                pupil_radius_mm: Some(10.0),
+                chromatic_nm: Some((500.0, 500.0)),
+            },
         )?;
         assert!(sums.total.ci.abs() < 1e-15);
         assert!(sums.total.cii.abs() < 1e-15);

@@ -55,7 +55,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use taffeta_core::{fresnel::Index, Geometry, Material, Ray, Surface, SurfaceHit};
+use taffeta_core::{Geometry, Material, Ray, Surface, SurfaceHit, fresnel::Index};
 
 use crate::bvh::{Bvh, DEFAULT_MIN_SURFACES};
 use crate::error::Result;
@@ -151,12 +151,14 @@ pub(crate) fn footprint(aperture: &taffeta_core::Aperture) -> Option<[f64; 4]> {
     use taffeta_core::aperture::ApertureShape;
     let (half_x, half_y) = match &aperture.shape {
         ApertureShape::Circular { radius_mm } => (*radius_mm, *radius_mm),
-        ApertureShape::Rectangular { half_width_mm, half_height_mm } => {
-            (*half_width_mm, *half_height_mm)
-        }
-        ApertureShape::Elliptical { semi_axis_x_mm, semi_axis_y_mm } => {
-            (*semi_axis_x_mm, *semi_axis_y_mm)
-        }
+        ApertureShape::Rectangular {
+            half_width_mm,
+            half_height_mm,
+        } => (*half_width_mm, *half_height_mm),
+        ApertureShape::Elliptical {
+            semi_axis_x_mm,
+            semi_axis_y_mm,
+        } => (*semi_axis_x_mm, *semi_axis_y_mm),
         ApertureShape::Annular { outer_radius_mm, .. } => (*outer_radius_mm, *outer_radius_mm),
         ApertureShape::Polygonal { vertices } => {
             let half_x = vertices.iter().map(|(x, _)| x.abs()).fold(0.0, f64::max);
@@ -216,7 +218,14 @@ impl SceneSurface {
     #[must_use]
     pub fn new(surface: Surface, front: Arc<dyn Material>, back: Arc<dyn Material>) -> Self {
         let rehit = Rehit::of(&surface);
-        Self { surface, front, back, role: SurfaceRole::Optical, name: None, rehit }
+        Self {
+            surface,
+            front,
+            back,
+            role: SurfaceRole::Optical,
+            name: None,
+            rehit,
+        }
     }
 
     /// Declares whether a ray that has left this surface can meet it again.
@@ -271,7 +280,11 @@ impl SceneSurface {
     pub fn media(&self, front_face: bool, wavelength_nm: f64) -> (Index, Index) {
         let n_front = self.front.nk(wavelength_nm);
         let n_back = self.back.nk(wavelength_nm);
-        if front_face { (n_front, n_back) } else { (n_back, n_front) }
+        if front_face {
+            (n_front, n_back)
+        } else {
+            (n_back, n_front)
+        }
     }
 }
 
@@ -398,10 +411,14 @@ pub(crate) fn consider(
     if skip == Some(id) {
         return Ok(());
     }
-    let Some(scene_surface) = surfaces.get(id) else { return Ok(()) };
+    let Some(scene_surface) = surfaces.get(id) else {
+        return Ok(());
+    };
     // A vignetted hit is dropped just below, so the geometry may prove the
     // miss over the aperture alone and skip its solver.
-    let Some(hit) = scene_surface.surface.intersect_in_aperture(ray, t_min)? else { return Ok(()) };
+    let Some(hit) = scene_surface.surface.intersect_in_aperture(ray, t_min)? else {
+        return Ok(());
+    };
     if hit.vignetted || hit.global.t < t_min {
         return Ok(());
     }
@@ -469,7 +486,10 @@ impl Scene {
     /// [`DEFAULT_MIN_SURFACES`] surfaces.
     #[must_use]
     pub fn new() -> Self {
-        Self { surfaces: Vec::new(), search: Search::Auto(OnceLock::new()) }
+        Self {
+            surfaces: Vec::new(),
+            search: Search::Auto(OnceLock::new()),
+        }
     }
 
     /// Adds a surface and returns its id.
@@ -616,7 +636,8 @@ impl Scene {
         skip: Option<usize>,
         scratch: &mut Vec<usize>,
     ) -> Result<Option<(usize, SurfaceHit)>> {
-        self.broad_phase().nearest_avoiding(&self.surfaces, ray, t_min, skip, scratch)
+        self.broad_phase()
+            .nearest_avoiding(&self.surfaces, ray, t_min, skip, scratch)
     }
 
     /// The nearest surface index the ray meets, without the hit.
@@ -653,7 +674,9 @@ mod tests {
         let near = scene.push(SceneSurface::new(plane_at(2.0)?, air(), air()).named("near"));
         let ray = Ray::new(Vec3::zeros(), Vec3::z(), 550.0, 1.0)?;
         let mut scratch = Vec::new();
-        let (id, hit) = scene.nearest(&ray, 1e-9, &mut scratch)?.ok_or(crate::error::Error::InvalidParameter("miss".into()))?;
+        let (id, hit) = scene
+            .nearest(&ray, 1e-9, &mut scratch)?
+            .ok_or(crate::error::Error::InvalidParameter("miss".into()))?;
         assert_eq!(id, near);
         assert_ne!(id, far);
         assert!((hit.global.point.z - 2.0).abs() < 1e-12);
