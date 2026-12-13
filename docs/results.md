@@ -1,7 +1,7 @@
 # Taffeta: results, benchmarks and rejected paths
 
 A reference for every number this project has pinned, measured or failed to
-reach, from the first commit on 2026-12-10 to `af2044c` on 2026-12-13.
+reach, from the first commit on 2026-12-10 to `4b12e94` on 2026-12-13.
 
 ## 1. How to read this document
 
@@ -62,27 +62,29 @@ line.
 
 | Source type | What it contributed | Rows citing it (§2 and §5) |
 |---|---|---|
-| Commit messages on `main` (73 commits, bodies included) | verdicts, headline ratios, corrections; every row carries the commit it belongs to | 231 |
-| Worker reports, `results-data/worker-reports/*.md` (84 files, 204 kB) | full bench tables, profiles, follow-up rounds, reviewer corrections | 57 |
-| `docs/plan-2026-12.md` (targets, review tables, no-go records) | targets, met/missed verdicts, corrected targets | 45 |
-| Test assertions, `crates/*/tests/*.rs` and `#[cfg(test)]` modules | reference values and their tolerances | 31 |
-| Reports inside the crates (`MILESTONE.md`, `milestone-2-report.md`, `step-4b-*`) | quoted where a worker or the plan points at a section | 10 |
+| Commit messages on `main` (79 commits, bodies included) | verdicts, headline ratios, corrections; every row carries the commit it belongs to | 272 |
+| Worker reports, `results-data/worker-reports/*.md` (90 files, 221 kB) | full bench tables, profiles, follow-up rounds, reviewer corrections | 60 |
+| `docs/plan-2026-12.md` (targets, review tables, no-go records) | targets, met/missed verdicts, corrected targets | 48 |
+| Test assertions, `crates/*/tests/*.rs` and `#[cfg(test)]` modules | reference values and their tolerances | 93 |
+| Reports inside the crates (`MILESTONE.md`, `milestone-2-report.md`, `step-4b-*`) | quoted where a worker or the plan points at a section | 5 |
 | Measured 2026-12-13 by me: two ignored benches, four pin test files, the whole suite | fresh M1 and M1b timings, confirmation that the pins still pass | 7 rows, plus the suite count in §6 |
 
-§2 and §5 hold 348 content rows; a row can cite more than one source, which is
-why the column sums past 348. The worker reports are the richest source; the
-plan review tables are the authority where the two disagree, because they were
-re-measured on a quiet machine.
+§2 and §5 hold 452 content rows; a row can cite more than one source, which is
+why the column sums past 452. A row counts for a source when it names it — a
+commit by its hash, a report by its link, a test as `path::test_name` — so the
+numbers can be checked against the file. The worker reports are the richest
+source; the plan review tables are the authority where the two disagree, because
+they were re-measured on a quiet machine.
 
 ### Layout
 
 §2 is a chronological timeline with the decision taken at each step. §3 is the
 impact graph: which change moved which metric. §4 is the solution paths: for
 each problem, the alternatives that were tried and why the winner won. §5 is
-the per-subsystem reference material, three tables each. §6 lists the targets
-still open. §7 collects the contradictions between sources and the sources that
-could not be read. §8 indexes the raw data. §9 records this document's own
-changes.
+the per-subsystem reference material, three tables each, closing with a
+"which method when" table (§5.14). §6 lists the targets still open. §7 collects
+the contradictions between sources and the sources that could not be read. §8
+indexes the raw data. §9 records this document's own changes.
 
 ## 2. Timeline
 
@@ -171,7 +173,7 @@ Gaps recorded on day one, both later closed:
 | 54 | Catalogue-scoped glass lookup and named coatings | a SCHOTT `BAF2` and a crystal `BaF2` no longer collide; ties reported, not silently picked | accepted, additive | `abfe03c` | [`2026-12-12_catalogue-scoped-glass-lookup-and-named-coatings_0dcec0.md`](results-data/worker-reports/2026-12-12_catalogue-scoped-glass-lookup-and-named-coatings_0dcec0.md) |
 | 55 | Format 1 documents (`taffeta.component/1`, `taffeta.assembly/1`) and the bridge into the engine | E001–E025, W001–W009; example documents load and trace | accepted; `docs/format-1.md` is the spec | `82d0140`, `ef15efd` | no separate worker report survives for the bridge; the spec is `docs/format-1.md` |
 
-### 2026-12-13 — licence, Format 1 against ISO 10110, colour, light levels, beams
+### 2026-12-13 — licence, Format 1 against ISO 10110, colour, light levels, beams, control variates, weight windows
 
 | # | What was attempted | Measured result | Decision | Commit | Report |
 |---|---|---|---|---|---|
@@ -185,8 +187,11 @@ Gaps recorded on day one, both later closed:
 | 63 | M1 exact polygon beam tracing | ledgers ≤ 5.6e-16, Stokes < 1e-9, 1.05 M-ray roulette agrees at 1.90σ; 2-D plate 535×, 8-facet 21.8×, 40-facet 12.5×, slab fast path 2.39× | accepted; 100× met on the plate only | `404b4d6` | [`2026-12-13_m1-exact-polygon-beam-tracing-for-planar-waveguides_4ee578.md`](results-data/worker-reports/2026-12-13_m1-exact-polygon-beam-tracing-for-planar-waveguides_4ee578.md) |
 | 64 | Plan review notes for L1, M1, L2 | the M1 "within 1e-9 of the ray grid" target corrected to an edge-quantisation term | target re-stated, test now checks the closed form at every grid size | `eeba19d` | plan §"Review notes (2026-12-13)" |
 | 65 | M1b merging beams into polygon arrangements | 2-D plate 1510× over roulette; **missed** on the facet arrays (8-facet 4.0×, 40-facet 0.7×, 512 657 pieces) because ghost reflections are incommensurate | accepted as a partial result; `Auto` policy requested | `28d4585` | [`2026-12-13_m1b-merge-beams-into-polygon-arrangements_4a99b1.md`](results-data/worker-reports/2026-12-13_m1b-merge-beams-into-polygon-arrangements_4a99b1.md) |
-| 66 | M1b follow-up: `MergePolicy::Auto` with a per-piece cutoff | 2-D plate 1741×; 8-facet 0.88× of unmerged; 40-facet 0.58× (41 ms against 71 ms) with 12 790 pieces against 13 911 beams | `Auto` made the default | `af2044c` | [`2026-12-13_m1b-follow-up-auto-merge-policy-never-slower-than-none_a62572.md`](results-data/worker-reports/2026-12-13_m1b-follow-up-auto-merge-policy-never-slower-than-none_a62572.md) |
-| 67 | L3 waveguide tubes (in progress, `opticsWolf/l3-waveguide-tubes`) | uncommitted: sheet keys from `PathRecord`, `Eyebox::irradiance_map`, `Uniformity::from_irradiance`, exact pupil-disc integration, curved-face and point-source cases M1 refuses | **in progress** — nothing measured or committed yet | — | worktree `C:/Users/Main/orca/workspaces/Taffeta/l3-waveguide-tubes` |
+| 66 | M1b follow-up: `MergePolicy::Auto` with a per-piece cutoff | 2-D plate 1741×; 8-facet 0.88× of unmerged; 40-facet 0.58× (41 ms against 71 ms) with 12 790 pieces against 13 911 beams | `Auto` made the default; the tests that compare against unmerged beams now start from `m1_config()` (`MergePolicy::None`), and `default_config_is_auto_geometry_with_piece_cutoff_and_agrees_with_m1` pins the new default | `af2044c` | [`2026-12-13_m1b-follow-up-auto-merge-policy-never-slower-than-none_a62572.md`](results-data/worker-reports/2026-12-13_m1b-follow-up-auto-merge-policy-never-slower-than-none_a62572.md) |
+| 67 | L3 waveguide ray-tube maps: an incremental path key on every detector hit, sheets per (field, wavelength, detector, path), `Eyebox::irradiance_map`, `Uniformity::from_irradiance`, pupil-disc sweeps | interior cells agree with unmerged M1 beams to 1e-9 on three planar benches; energy closes to 1e-12 (9.99e-16 on the 40-facet cascade, 89 sheets, 9 610 torn tubes); curved plate + point source put 95.31 % of 2 304 interior cells inside the 95 % CI of a 1e7-ray reference; 64×64 map 7.07 % of trace time at 32 threads (1.93 % at 1); bit-identical at 1/4/8 threads; path key 2.42–3.59 % of the trace, then −0.49…+0.68 % after the `is_regional` skip | accepted | `0c3a228`, `971810e` | [`2026-12-13_l3-ray-tube-light-level-maps-for-the-waveguide_9169cd.md`](results-data/worker-reports/2026-12-13_l3-ray-tube-light-level-maps-for-the-waveguide_9169cd.md), [`2026-12-13_l3-follow-up-path-key-hot-path-a-b-ci-coverage-breakdown_b6ed4a.md`](results-data/worker-reports/2026-12-13_l3-follow-up-path-key-hot-path-a-b-ci-coverage-breakdown_b6ed4a.md) |
+| 68 | M2 shared-path polarized-vs-scalar control variates, with common random numbers as a second tier | H2 40-facet: 149.8×/279.3× efficiency variance reduction (s/p), 43.1×/206.5× map RMS, at 0.952× per-ray time; wall clock to 0.2 % RMS 1.47× including the M1 control build and 29.5× excluding it; unbiased over 256 seeds against a 1e7-ray reference; CRN 1.2–2.1× on curved against planar, z = 0.51 | accepted; the bit-for-bit drift guard caught an RNG-order divergence and the variance ratios were re-measured after the fix | `03b6244` | [`2026-12-13_m2-control-variates-for-stochastic-waveguide-runs_086236.md`](results-data/worker-reports/2026-12-13_m2-control-variates-for-stochastic-waveguide-runs_086236.md), [`2026-12-13_m2-follow-up-drift-guard-between-the-cv-loop-and-the-polariz_489a8d.md`](results-data/worker-reports/2026-12-13_m2-follow-up-drift-guard-between-the-cv-loop-and-the-polariz_489a8d.md) |
+| 69 | M3 ADRRS weight windows: roulette and splitting from an adjoint importance, taken exactly from an M1 forward + backprop or learned from a J3 pilot | rays to 1 % against J3 3.97× (40-facet, beam adjoint), >18.7× (2-D facets, efficiency) and 120× (uniformity), 5.91× (2-D plate); M3+M2 39× lower variance per ray than M2 alone; worst 256-seed bias 2.90 SE (2-D plate); splits per path 1.00 mean and 1 maximum on all three scenes | accepted, opt-in through `Tracer::with_weight_window`; `TraceConfig` unchanged and still `Copy` | `1e3dcee` | [`2026-12-13_m3-adrrs-weight-windows-roulette-splitting-from-adjoint-impo_b92694.md`](results-data/worker-reports/2026-12-13_m3-adrrs-weight-windows-roulette-splitting-from-adjoint-impo_b92694.md), [`2026-12-13_m3-send-the-acceptance-tables-regression-a-b-traceconfig-cop_3bf3c6.md`](results-data/worker-reports/2026-12-13_m3-send-the-acceptance-tables-regression-a-b-traceconfig-cop_3bf3c6.md) |
+| 70 | Plan review notes for M1b, L3, M2 and M3, and the "which method when" rule | no measurement of its own; it is the only record of the M2 RNG-order divergence and of the 20-batch confidence-interval lesson | recorded | `4b12e94` | plan §"Review notes (2026-12-13, later)" |
 
 ## 3. Impact graph
 
@@ -247,6 +252,12 @@ Every row is measured; the deltas are the ones the sources quote.
 | K4 (`4343b3c`) | geometric MTF at 1 % | 1 024 Sobol rays against 32 768–131 072 pseudo (32×–128×) | sampled MTF figures |
 | J3 (`cb03ec9`) | honest stop rule | 1.40× / 1.50× inflation of the stopping estimate | conservative rule: ≥ 87.5 % of runs ≤ 1.1 %, ~2.4× rays |
 | J2 (`ce11a85`) | roulette draws | 1.09× / 1.20× / 0.96× — no gain | no-go; effort redirected to K |
+| M2 shared-path CV (`03b6244`) | H2 polarized efficiency variance per ray | 133.8×/150.5× at 0.934× per-ray time → 149.8×/279.3× at 0.952× | M2's ≥ 10× target met with margin |
+| M2 drift guard (`03b6244`) | CV loop against the polarized loop | bit-for-bit over 196 cases; the guard caught an RNG-order divergence, which was fixed in the same commit | the CV loop cannot silently fork the physics |
+| M3 weight windows (`1e3dcee`) | rays to 1 % against J3 | 3.97× / >18.7× / 5.91× (40 facets / 2-D facets / 2-D plate) | M3's ≥ 3× target met on all three |
+| M3 + M2 (`1e3dcee`) | variance per ray, polarized H2 | 38.5× efficiency and 39.7× map RMS lower than M2 alone (2.611e-7 against 1.006e-5; 6.523e-6 against 2.589e-4) | wins in wall clock below about 0.05 % |
+| M3 splitting (`1e3dcee`) | splits per path on the three scenes | 1.00 mean, 1 maximum, 0 cap hits; the adversarial table with `max_splits = 2` is the only place it fires (15.10 mean) | all of the measured gain is roulette |
+| M3 `TraceConfig` (`1e3dcee`) | configuration type | `weight_window` moved to `Tracer::with_weight_window`; `TraceConfig` keeps all-`Copy` fields, three test files reverted to zero diff | no public break for existing callers |
 
 ### 3.5 Light levels and beams
 
@@ -263,6 +274,10 @@ Every row is measured; the deltas are the ones the sources quote.
 | M1 slab fast path (`404b4d6`) | plate propagation | 2.39× (worker) / 1.71–1.75× (measured 2026-12-13) | plate fixtures |
 | M1b `Auto` (`af2044c`) | 40-facet array | 0.7× (Geometry) → 0.57× of unmerged, 41 ms against 71 ms | made `Auto` the default |
 | M1b `Auto` | 2-D plate | 1510× (M1b) → 1741× | the 100× target met on plates |
+| M1b `Auto` default (`af2044c`) | tests that compare against M1 | beam tests start from `m1_config()` (`MergePolicy::None`); L3's interior-cell test does the same (`971810e`) | the default cannot serve as its own reference |
+| L3 path key (`0c3a228`) | waveguide trace cost | +2.42 % (8-facet 64×64 map), +3.59 % (2-D plate 64×64), +0.68 % (8-facet roulette 50 k) → −0.49 % / −0.12 % / +0.68 % after the `SceneSurface::is_regional` skip and `Interaction::interact_with_region` | every deterministic waveguide trace, at no measurable cost |
+| L3 tube map (`0c3a228`) | map cost, 64×64 facet array | 7.07 % of trace at 32 threads; 1.93 % at 1 | L3 accepted; bit-identical across 1/4/8 threads |
+| L3 confidence interval (`0c3a228`, re-measured) | cells inside the 95 % CI, curved plate + point source | 93.8 % at 20 batches with z = 1.96 (theoretical 93.5 %) → 95.31 % at 100 batches (94.92 % on z) | the coverage assertion now uses the t quantile |
 
 ### 3.6 What each block unblocked, and what it blocked
 
@@ -279,15 +294,27 @@ Every row is measured; the deltas are the ones the sources quote.
   a finite source, beams do not apply and the ray path stays.
 - **L1/L2 tubes** replaced binning for deterministic grid sources and, by
   removing sampling noise, removed the batch structure that uniformity needed.
-  They did not solve the stochastic case, which is L4/L5 and not started.
+  L3 carried the same estimator into the waveguide, where the sheets come from
+  the path key; the stochastic case is still L4/L5.
 - **M1b's merging** worked on plates and failed structurally on the reflective
   facet arrays. That failure is what M1c (re-weighting) and M2/M3 (control
-  variates, weight windows) are for; none is implemented.
+  variates, weight windows) were for. M2 and M3 are now built: M2 pays when one
+  control map serves many runs (1.47× faster to 0.2 % RMS including the build,
+  29.5× excluding it) and M3 is the only stochastic method that reaches 1 % on
+  the 2-D facet array within 10⁵ rays. M1c is still not started.
+- **The `Auto` default narrowed what a test may use as its reference.** Merging
+  dissolves the internal edges of overlapping beams, so anything that checks
+  agreement *at* an edge — the M1 comparison tests, and L3's interior-cell
+  selection — has to pin `MergePolicy::None`. `971810e` is that fix for L3.
 - **`codegen-units = 1` and LTO** were both measured and rejected, which closed
   the build-settings line: the remaining wins were PGO and `x86-64-v3`, kept
   out of the default profile so that phase-to-phase numbers stay comparable.
 - **J2's no-go** closed the RQMC-on-roulette line and redirected the same
   generator (K2) to the problems where J2b measured a real gain.
+- **The deterministic tree is still fastest on the planar scenes**, and M3's own
+  acceptance tables say so: 14.0 / 1.6 / 2.4 ms deterministic against 15.7 /
+  54.9 / 13.0 ms for the best stochastic row (40 facets / 2-D facets / 2-D
+  plate). The plan's "which method when" rule follows from that.
 
 ## 4. Solution paths
 
@@ -304,6 +331,7 @@ separated them, and why the winner won.
 | Guided (J3, `cb03ec9`) | learn per-(surface, branch, incidence) survival from a pilot pass, re-weight by the probability used | 40 facets 26.1 ms against deterministic 13.4 ms; 2-D 9 433 rays against the look-ahead's 9 351 (11 % faster in wall time); fold 3 539 against 3 150 | **missed all three targets**; opt-in only |
 | RQMC on the draws (J2, `ce11a85`) | Owen-scrambled Sobol for the first 8 roulette decisions | 1.09× / 1.20× / 0.96× fewer rays against a ≥ 1.5× bar; variance slope still near MC | **no-go**; code kept on `experiment/j2-rqmc` |
 | Sobol on sources and MTF (K2/K3/K4) | scramble the *continuous* dimensions instead | 20.5× fewer rays (source, deterministic), 128× (MTF on axis) | **adopted**: `Sequence::Sobol` defaults for the new source, `PupilPattern::Sobol` for MTF/spots |
+| Weight windows (M3, `1e3dcee`) | keep the expected contribution inside a window: roulette below it, splitting above it, from an adjoint importance | 400–464 rays to 1 % on the 40-facet array against J3's 1 589; see §4.12 | **adopted as a second tier**, opt-in through `Tracer::with_weight_window` |
 
 Why the winner won: the waveguide tree is bounded by the *geometry*, not by the
 cutoff. §16.6 of the waveguide report turns this into one inequality — at a
@@ -352,6 +380,12 @@ coincident footprints without an overlay (5 exact hits at 40 facets) and
 accepts a partial overlay only when it provably does not fragment (51 accepted,
 928 rejected). It never produced more pieces than `None` on any bench except
 the 10-beam partial-mirror cascade, where the fixed worklist cost is 5 µs.
+
+The default costs one thing, and the plan records it: a merged arrangement has
+no per-piece `PathSignature`, so M1c's re-weighting cannot be read off a default
+result. It starts from `Auto { preserve_signature: true }` or `None`, which is
+also why `Signature` stayed in the list despite being slower on the reflective
+arrays, and why the M1 comparison tests pin `m1_config()`.
 
 ### 4.4 The packet kernel: how to vectorise a trait-object tracer
 
@@ -437,7 +471,74 @@ count, power in nm next to radius in mm, mixed test areas) — see §5.6.
 | In-house Sutherland–Hodgman clipping for convex/convex | adopted | a few lines, no dependency |
 | `i_overlay` for arrangements and non-convex grating regions | adopted | needed exactly where the in-house case ends |
 | Full `Geometry` merging everywhere | **rejected** for reflective arrays | fragmentation, 512 657 pieces |
+| `Auto` as the default *and* as a re-weighting source | **not usable together** | a merged arrangement has no per-piece signature; use `Auto { preserve_signature: true }` or `None` for `PathSignature::evaluate_power` |
 | Stochastic roulette on the same plates | kept, and still the answer off the plane | M1 refuses a curved scene by name |
+
+### 4.10 Light levels in the waveguide (L3): sheets from a path key
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| Sheets from a recorded `PathRecord` | exact identity of every branch | recording costs an allocation per branched ray and is off by default (`TraceConfig::max_paths`) | **not used in the map**; kept as the reference the key is tested against |
+| Sheets from an incremental 64-bit path key | one rotate–multiply–xor fold plus a SplitMix64 finaliser per interaction, over (surface, region, interaction, branch) | bijection against the recorded step sequences on the cascade and 8-facet array: no collisions, identical sequences share a key, ≥ 4 distinct paths asserted | **adopted** (`DetectorHit::path_key`) |
+| A second classification pass to resolve the region per hit | simple; costs a lookup on every hit, regional or not | +2.42 % (8-facet 64×64 map) and +3.59 % (2-D plate) of the trace | **replaced** by `SceneSurface::is_regional` plus `Interaction::interact_with_region` in one scan: −0.49 % / −0.12 % |
+| A temporary `cfg` switch for the A/B | how the path-key cost was measured | — | removed before the commit |
+| Tube meshes from the pupil topology | square → rectangular, disc → hexapolar (6·rings² triangles), custom → Delaunay | asserted through `Eyebox::irradiance_map` | **adopted** |
+| A 95 % CI from 20 batches with z = 1.96 | nominal 95 %, actually 93.5 % (df = 19) | measured 93.8 % — the error bar was wrong, not the map | **rejected**; 100 batches of 10⁵ rays and a t quantile give 95.31 % |
+| M1 beams as the answer wherever they apply | exact on the plane | 1e-9 interior agreement with the tubes | kept for planar plates; the tubes carry what M1 refuses |
+
+Why the key won: a detector hit has already walked its path, so sheet identity
+costs one fold per interaction and no allocation, while a `PathRecord` costs an
+allocation per branched ray — which is why recording is off by default. The key
+is only usable if it is injective, which is what the bijection test asserts
+against the recorded sequences, and it is only free if a surface that has no
+sub-regions costs nothing, which is what `is_regional` buys: −0.49 % / −0.12 %
+against +2.42 % / +3.59 %, with the roulette fixture unchanged at +0.68 %.
+The coverage episode is the other half of the lesson: the first curved-plate
+number said 93.8 %, and the map was fine — 20 batches under a normal quantile
+cover 93.5 % by construction.
+
+### 4.11 Control variates (M2): share the path, do not correlate two traces
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| Trace the target and the control separately | the obvious way to form f − β·g | the two traces would not share branch choices, so almost none of the correlation survives | **rejected** |
+| One path carrying both weights (shared-path CV) | polarized target `f` and scalar control `g` on the same intersections, coatings and draws, from one RNG stream | 149.8×/279.3× efficiency variance at equal rays (s/p), 43.1×/206.5× map RMS, 0.952× per-ray time | **adopted** (`trace_one_cv`, `trace_cv`, `trace_to_target_cv`, `trace_to_target_sampled_cv`) |
+| Control expectation from M1 beams | exact per-cell expectation on a planar scene | matches the sampled control, and a mismatch is reported loudly | **adopted** (`ControlMap::from_beam_result`) |
+| Control from L3 tubes or a deterministic trace | the scenes M1 refuses | the curved plate works where M1 errors | **adopted** (`from_irradiance_map`, `from_deterministic_trace`) |
+| β = 1, a fixed β, or a pilot-optimal β per cell | three coefficient policies | pilot-optimal costs 8 batches, discarded before the estimate | all kept (`CvCoefficient`) |
+| Common random numbers for pairs that cannot share a path | identical source points and per-ray seeds in both scenes | 1.2–2.1× on curved against planar, z = 0.51 over 256 seeds | **adopted as the second tier** (`trace_to_target_sampled_crn`) |
+| A 50/50 defensive mixture on every draw | safest, and slower | — | kept only where `f = 0 < g` (Brewster's angle); 0.952× per-ray time overall |
+| Fold the CV path into `trace_polarized_loop` | one loop to maintain | would put the second weight on the polarized hot path | **rejected**: a separate loop plus a bit-for-bit drift guard |
+
+Why it won: the variance of a control variate is the variance of the
+*difference*, and a difference is only small if both terms see the same
+randomness. Sharing the path — one intersection, one coating answer, one
+look-ahead query, one draw — leaves the two weights differing only by what
+polarization changes, which is the 150×/279×. The drift guard is the price:
+two loops that must agree bit for bit, checked over 196 cases, and it earned
+that price by catching an RNG-order divergence. The variance ratios in this
+document are the post-fix ones for that reason.
+
+### 4.12 Weight windows (M3): ADRRS, and where the gain came from
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| J3's learned survival alone, with no splitting | kill below the cutoff, never split | misses 1 % on the 2-D facet array at 99 989 rays (0 of 3 seeds) | the baseline the target is stated against |
+| ADRRS with the exact M1 adjoint | one forward beam trace plus a reverse pass gives eyebox importance per (surface, side, direction class, region) | 3.97× / >18.7× / 5.91× fewer rays than J3 at 1 % | **adopted** (`BeamAdjointImportance`) |
+| ADRRS with a learned J3 pilot | importance from a pilot table, for scenes M1 refuses | 3.42× / >42× / 5.09×, and the cheaper build (4.9 ms against 10.1 ms at 40 facets) | **adopted** (`GuideAdjointImportance`) |
+| Splitting as the source of the gain | the paper's other half | mean and maximum splits per path are 1 on all three scenes; only the adversarial table fires (15.10 mean, 3 780 cap hits at `max_splits = 2`) | kept — it is exact and idle — but no measured gain comes from it |
+| The paper's window size 5.0 | narrower window: more roulette, more root splits | no measurement recorded | 50.0 in code, with the reason in the constant's doc comment |
+| Carrying the window in `TraceConfig` | one config to pass around | would stop `TraceConfig` being `Copy` | **rejected**: `Tracer::with_weight_window`, and the three touched test files reverted to zero diff |
+| A runtime branch in the default loops | one code path | — | **rejected**: the window loops are compiled out behind a const generic and the default path stays bit-identical |
+| Per-copy RNG from one shared stream | simple | results would depend on the split order | **rejected**: `Rng::split_seed(sample id, copy)`, with a thread-count-independence test |
+
+Why it won: a weight window needs an importance. On a planar scene the exact
+forward-plus-backprop adjoint costs 2.1–18.3 ms to build; where M1 refuses the
+scene, or where the pilot is simply cheaper, a 64-ray J3 pilot costs 1.3–4.9 ms.
+The splitting half turned out to be the part these scenes never use — the
+importance is good enough that the guided chain stays inside the window — so the
+measured gain is entirely roulette, and the deterministic tree still wins at a
+loose target (14.0 / 1.6 / 2.4 ms against 15.7 / 54.9 / 13.0 ms).
 
 ## 5. Reference material, by subsystem
 
@@ -918,6 +1019,211 @@ Rejected: a `#[rustfmt::skip]` on candidate-case tables inside `for … in […]
 heads (stable rustc rejects attributes on expressions, E0658), so those two
 tables keep the formatter's layout instead — [`2026-12-13_task-one-shot-rustfmt-adoption-for-taffeta_b9df08.md`](results-data/worker-reports/2026-12-13_task-one-shot-rustfmt-adoption-for-taffeta_b9df08.md).
 
+### 5.11 Light-level maps for the waveguide (L3)
+
+Fixture set: the partial-mirror cascade, the 8-facet array, the 2-D expansion
+grating plate (all planar, where M1 is exact), and a curved plate (R = −40 mm)
+under a finite-distance point source (d = 10 mm), which M1 refuses by name.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Tube map against unmerged M1 beams, interior cells (> 1 tube width from an edge), three planar benches | agree; edge clearances 0.25 / 0.06 / 0.15 mm | 1e-9 relative | `crates/taffeta-waveguide/tests/irradiance_tubes.rs::planar_benches_agree_with_m1_to_1e_9_in_interior_and_conserve_energy` | `0c3a228` |
+| Map + margins + outside + unmeshed against the delivered detector energy | equal (9.99e-16 on the 40-facet cascade) | 1e-12 | same; `…::forty_facet_cascade_reports_sheets_torn_tubes_and_closes_energy` | `0c3a228` |
+| 40-facet cascade sheet bookkeeping | 89 sheets, torn tubes > 0 at the facet cuts | — | `…::forty_facet_cascade_reports_sheets_torn_tubes_and_closes_energy` | `0c3a228` |
+| Pupil-disc sweep from the tube map against the M1 beams, five positions | agree | RMS < 0.08 | `check_planar_against_m1` in the same file | `0c3a228` |
+| Path key against recorded step sequences (partial-mirror cascade, 8-facet array) | no collision, one key per step sequence, ≥ 4 distinct paths | exact | `…::path_key_matches_recorded_step_sequences_on_cascade_and_facet_array` | `0c3a228` |
+| `Square` / `Disc` / custom pupil topologies through `Eyebox::irradiance_map` | rectangular mesh; hexapolar with 6·rings² triangles; Delaunay for a custom set | exact | `…::pupil_topologies_and_binning_work_through_eyebox_irradiance_map` | `0c3a228` |
+| Curved plate + point source against a 1e7-ray roulette reference, interior cells | 2 196 of 2 304 inside the 95 % CI (95.31 %; 94.92 % on z = 1.96), binomial σ = 0.454 % | ≥ 95 % − 2σ (94.09 %) | `…::l3_validation_and_cost_benches` | `0c3a228` |
+| M1 against that scene | refuses, naming the reason | exact | `…::m1_refuses_curved_plate_and_point_source_by_name_while_l3_maps_both` | `0c3a228` |
+| Caustic fold on the curved plate | warned; flipped tubes and flipped energy > 0 | — | `…::curved_plate_caustic_fold_is_detected_and_reported` | `0c3a228` |
+| Tube map at 1, 4 and 8 threads | bit-identical values, energy, sheet count and fold report | exact | `…::tube_map_is_bit_identical_across_1_4_and_8_threads` | `0c3a228` |
+
+#### Benchmarks
+
+Both benches are `#[ignore]`d. Reproduce with
+`cargo test --release -p taffeta-waveguide --test irradiance_tubes l3_validation_and_cost_benches -- --ignored --nocapture --test-threads=1`
+and the same for `path_key_hot_path_bench`.
+
+| Case | Measurement | Baseline | Ratio | Conditions | Source |
+|---|---|---|---|---|---|
+| 64×64 facet-array map cost | 7.07 % of the trace at 32 threads, 1.93 % at 1 | — | — | median of 3, `l3_validation_and_cost_benches` | L3 report |
+| Path-key cost, trace only, 1 thread: 8-facet 64×64 map / 2-D plate 64×64 map / 8-facet roulette 50 k | +2.42 % / +3.59 % / +0.68 % before, −0.49 % / −0.12 % / +0.68 % after | — | — | median of 3 quiet interleaved pairs, `path_key_hot_path_bench` | L3 follow-up report |
+| Curved-plate CI run | 100 batches × 10⁵ rays = 1e7 rays, 2 304 interior cells, 0 edge cells, 0 folds | — | — | release, `--ignored` | L3 follow-up report |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Sheets by recording every `PathRecord` | one allocation per branched ray; recording is off by default (`TraceConfig::max_paths`) | a recording cost on every map | a 64-bit incremental `path_key` on each `DetectorHit` instead | `0c3a228`; `path.rs` |
+| Resolving the surface region in a second classification pass | +2.42 % and +3.59 % of the trace | the key would tax every trace | `SceneSurface::is_regional` skip plus `Interaction::interact_with_region`, one scan | L3 follow-up report |
+| A temporary `cfg` switch used for the A/B | — | not shippable | removed before the commit | L3 follow-up report |
+| A 95 % CI from 20 batches and z = 1.96 | nominal 93.5 % (df = 19), measured 93.8 % | the first coverage figure described the error bar, not the map | 100 batches of 10⁵ rays and a t quantile; the assertion now uses t | L3 reports; plan §"Review notes (2026-12-13, later)" |
+| M1 as the waveguide answer everywhere | refuses a curved face and a finite-distance point source by name | — | tubes cover both; M1 stays the planar reference | `0c3a228` |
+
+### 5.12 Control variates for the stochastic runs (M2)
+
+Fixture: the H2 40-facet polarized array (a reduced copy for the fast tests),
+plus a curved-vs-planar cavity pair for the common-random-numbers tier. The
+control expectation comes from M1 beams, an L3 tube map, or a deterministic
+trace, and must match the stochastic control term exactly in coatings, cutoffs,
+walls, detector grid and the sub-bin rule.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Variance ratio on the H2 array, four metrics (efficiency, map RMS, min/max, CV jackknife) | ≥ 10× on each, for β = 1 and for pilot-optimal β | 10× | `crates/taffeta-waveguide/tests/control_variates.rs::shared_path_cv_reduces_variance_by_at_least_10x_on_h2_facet_array` | `03b6244` |
+| Target equal to control | zero variance | exact | `…::shared_path_cv_has_zero_variance_when_target_equals_control` | `03b6244` |
+| Brewster's angle, where the polarized weight is zero and the scalar one is not | unbiased (defensive 50/50 mixture) | 3 SE | `…::brewster_angle_control_weight_remains_unbiased` | `03b6244` |
+| 256-seed unbiasedness, reduced H2 | within 0.75σ of a 1e7-ray plain reference | 3 SE on efficiency, 3.5 SE per cell | `…::shared_path_cv_is_unbiased_over_256_seeds_on_reduced_h2`; `m2_bench_unbiasedness_256_seeds_vs_10m_reference` | `03b6244` |
+| CV loop against the polarized loop, 196 cases (deterministic + 24 seeds × 2 sampling policies × 2 cutoff policies × 2 fixtures) | bit-for-bit: every ledger bucket, interaction count and detector hit, all four Stokes components | exact | `…::cv_loop_matches_polarized_loop_bit_for_bit` | `03b6244` |
+| Control map against M1 `None` and `Auto` | matches; a mismatch errors loudly | — | `…::control_g_matches_m1_none_and_auto_and_detects_mismatch_loudly` | `03b6244` |
+| L3 tube control map on a curved plate M1 refuses | works, and the variance ratio clears 50× on efficiency and on map RMS | > 50×, plus the M1 refusal | `…::l3_tube_control_map_works_on_curved_plate_m1_refuses` | `03b6244` |
+| CRN curved against planar, 256 seeds | correlates, z = 0.51 | 3.5 SE | `…::crn_curved_vs_planar_correlates_and_stays_unbiased`; `m2_bench_crn_curved_vs_planar_256_seeds` | `03b6244` |
+| Mismatched sub-bin or grid shape | rejected by validation | exact | `…::cv_validates_inputs_and_rejects_mismatched_sub_bin_or_shapes` | `03b6244` |
+
+#### Benchmarks
+
+H2 40-facet polarized array, equal ray count, release, median of 3,
+`--test-threads=1`. Every row is an `#[ignore]`d bench in
+`crates/taffeta-waveguide/tests/control_variates.rs`; reproduce with, for
+example,
+`cargo test --release -p taffeta-waveguide --test control_variates m2_bench_h2_polarized_facet_array_variance_and_overhead -- --ignored --nocapture --test-threads=1`.
+
+| Case | Measurement | Baseline | Ratio | Conditions | Source |
+|---|---|---|---|---|---|
+| Efficiency variance reduction (s/p) | 149.8× / 279.3× | 1× (plain) | — | post-drift-fix | commit `03b6244`; `m2_bench_h2_polarized_facet_array_variance_and_overhead` |
+| Map RMS variance reduction (s/p) | 43.1× / 206.5× | — | — | same | same |
+| Per-ray time | 0.952× | — | — | same | M2 follow-up report |
+| Wall clock to 0.2 % RMS, including the M1 control build | 1.47× faster than plain | — | 1.47× | release | commit `03b6244`; M2 report |
+| Wall clock to 0.2 % RMS, excluding the build | 29.5× faster than plain | — | 29.5× | release | same |
+| First round, before the drift fix: efficiency, map RMS, min/max, nine-point, jackknife | 133.8×/150.5×, 30.8×/53.8×, 45.5×/161.1×, 13.6×/39.1×, 22.3×/54.4× at 0.934× per-ray time | — | — | superseded by the rows above | M2 report |
+| CRN, curved against planar | 1.2–2.1× | — | z = 0.51, 256 seeds | `m2_bench_crn_curved_vs_planar_256_seeds` | M2 report |
+| No regression on the plain paths | within noise | — | median of 3 | `m2_bench_no_regression_throughput` | M2 report |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Tracing the target and the control separately | the two would not share branch choices | little correlation, so little variance reduction | one path carrying both weights | `cv.rs` module docs |
+| The 50/50 defensive mixture on every draw | unbiased but noisier where it is unnecessary | — | only where `f < 1e-12·g` (Brewster's angle) | M2 follow-up report |
+| Pilot-optimal β fitted on the measured batches | biased | an optimistic variance ratio | pilot batches discarded before the estimate | `CvCoefficient::PilotOptimal` docs |
+| Merging the CV loop into `trace_polarized_loop` | would put a second weight on the polarized hot path and risk a silent fork | — | separate loop plus a bit-for-bit drift guard | M2 follow-up report |
+| The drift itself: an RNG-order divergence between the two loops | caught by the guard; the loops were then aligned (draw probabilities and RNG consumption) | the pre-fix variance ratios were re-measured | fixed, and the guard kept | plan §"Review notes (2026-12-13, later)"; M2 follow-up report |
+| Python bindings for the CV entry points | deferred as specified | not reachable from Python | nothing bound | M2 report |
+
+### 5.13 Weight windows (M3)
+
+Fixture set: the 40-facet array, the 2-D facet array, the 2-D expansion plate
+(all scalar), and the polarized H2 40-facet array for the stacking test. All
+M3 rows are opt-in; the default loops are compiled out and bit-identical.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| 256-seed unbiasedness, 40-facet array | scalar 1.39 SE, S0 1.55 SE, S1/S2/S3 0.55/0.45/1.01 SE | 3 SE | `crates/taffeta-waveguide/tests/weight_window.rs::unbiased_256_seeds_scalar_and_stokes_on_40_facet_array` | `1e3dcee` |
+| … 2-D expansion plate | scalar 2.90 SE, S0 2.90 SE, S1/S2/S3 0.06/0.26/0.73 SE | 3 SE | `…::unbiased_256_seeds_scalar_and_stokes_on_2d_plate` | `1e3dcee` |
+| Adversarial importance table with `max_splits = 2` | scalar 1.18 SE; 15.10 mean splits per ray, 15 maximum, 3 780 cap hits recorded | 3 SE, cap enforced | `…::adversarial_importance_stays_unbiased_and_records_split_cap` | `1e3dcee` |
+| M1 adjoint importance against a brute-force forward + backprop reference; refuses a curved scene | launch importance to 1e-10, ≥ 4 per-entry values to 1e-9; the refusal is by name | 1e-10 / 1e-9 | `…::m1_adjoint_importance_matches_bruteforce_and_refuses_curved` | `1e3dcee` |
+| Splitting at different thread counts | identical results | exact | `…::weight_window_splitting_is_thread_count_independent` | `1e3dcee` |
+| CV loop with a window applied | matches the polarized loop, unbiased | 3 SE | `…::cv_loop_matches_polarized_with_weight_window_and_is_unbiased` | `1e3dcee` |
+| Default loops with the window off | ledger digests unchanged | exact | `crates/taffeta-waveguide/tests/ledger.rs::the_scalar_ledgers_are_bit_identical_to_the_recorded_ones`, `…::the_polarized_trace_is_bit_identical_to_the_recorded_one` | `1e3dcee` |
+| `TraceConfig` | unchanged, all fields `Copy`; the window lives on `Tracer::with_weight_window` | — | three test files at zero diff | `1e3dcee` |
+| Window defaults | `DEFAULT_WINDOW_SIZE = 50.0`, `DEFAULT_MAX_SPLITS = 8`, `DEFAULT_MIN_SURVIVAL = 0.1`, target 0.50 × launch importance | — | `crates/taffeta-waveguide/src/weight_window.rs` constants | `1e3dcee` |
+
+#### Benchmarks
+
+Rays to 1 % efficiency / map RMS, batch 25 rays, release, median of 3,
+`--test-threads=1`. "Total" includes the importance build, and the figure in
+parentheses is that build alone. Every row reproduces a row of the M3 acceptance
+report §1a–1c, measured by `…::m3_bench_speed_and_splits`; reproduce with
+`cargo test --release -p taffeta-waveguide --test weight_window m3_bench_speed_and_splits -- --ignored --nocapture --test-threads=1`.
+
+| Scene | Method | Rays (median) | Ratio against J3 | Measured RMS | Total (build) | Source |
+|---|---|---|---|---|---|---|
+| 40 facets | deterministic 1e-7 | 25 | — | 0.580 % | 14.0 ms | acceptance §1a |
+| 40 facets | J3 guided | 1 589 | 1× | 0.895 % | 25.2 ms | same |
+| 40 facets | M3 beam adjoint | 400 | 3.97× | 0.249 % | 21.3 ms (10.1) | same |
+| 40 facets | M3 guide adjoint, pilot 64 | 464 | 3.42× | 0.421 % | 15.7 ms (4.9) | same |
+| 2-D facets | deterministic 1e-7 | 25 | — | 0.112 % | 1.6 ms | acceptance §1b |
+| 2-D facets | J3 guided | 99 989 | 1× | 1.841 % (0 of 3 met) | 458.6 ms | same |
+| 2-D facets | M3 beam adjoint | 5 350 | >18.7× | 0.936 % | 175.1 ms (18.3) | same |
+| 2-D facets | M3 guide adjoint | 2 364 | >42× | 0.943 % | 54.9 ms (1.3) | same |
+| 2-D plate | deterministic 1e-6 | 25 | — | 0.099 % | 2.4 ms | acceptance §1c |
+| 2-D plate | J3 guided | 2 364 | 1× | 0.662 % | 21.2 ms | same |
+| 2-D plate | M3 beam adjoint | 400 | 5.91× | 0.226 % | 13.6 ms (2.1) | same |
+| 2-D plate | M3 guide adjoint | 464 | 5.09× | 0.059 % | 13.0 ms (2.4) | same |
+| 40 facets, uniformity CV | M3 beam adjoint / guide adjoint | 512 / 576 | 4.13× / 3.67× against J3's 2 112 | 0.369 / 0.453 % | 26.6 / 21.3 ms | acceptance §1a |
+| 2-D facets, uniformity CV | M3 beam adjoint / guide adjoint | 512 / 576 | 119.6× / 106.3× against J3's 61 248 | 0.333 / 0.348 % | 37.3 / 21.4 ms | acceptance §1b |
+| 2-D plate, uniformity CV | M3 beam adjoint / guide adjoint | 512 / 576 | 5.75× / 5.11× against J3's 2 944 | 0.245 / 0.225 % | 16.5 / 12.4 ms | acceptance §1c |
+
+Stacking with M2 on the polarized H2 array (`…::m3_bench_stacking_with_m2`),
+Sobol source, batch 64, minimum 8 batches, M1 control build 42.7 ms and M1
+adjoint build 9.6 ms:
+
+| Target | Method | Rays | Total | Map RMS | Variance per ray (map) |
+|---|---|---|---|---|---|
+| 1 % | EyeboxAware (Phase H default) | 1 344 | 27.4 ms | 0.977 % | 1.282e-1 |
+| 1 % | J3 guided | 1 664 | 57.9 ms | 0.980 % | 1.583e-1 |
+| 1 % | M2 CV alone | 512 | 52.6 ms | 0.071 % | 2.589e-4 |
+| 1 % | M3 alone | 512 | 29.7 ms | 0.437 % | 9.799e-3 |
+| 1 % | M3 + M2 | 512 | 72.0 ms | 0.011 % | 6.523e-6 |
+| 0.2 % | EyeboxAware | 37 952 | 756.4 ms | 0.200 % | 1.516e-1 |
+| 0.2 % | M2 CV alone | 512 | 52.5 ms | 0.071 % | 2.589e-4 |
+| 0.2 % | M3 alone | 2 624 | 109.3 ms | 0.199 % | 1.030e-2 |
+| 0.2 % | M3 + M2 | 512 | 71.3 ms | 0.011 % | 6.523e-6 |
+
+Splitting statistics (`--test-threads=1`; peak pending stack is the largest
+worklist seen):
+
+| Scene | Mean splits/ray | Max splits/path | Peak pending stack | Cap hits |
+|---|---|---|---|---|
+| 40-facet array, scalar | 1.00 | 1 | 51 (~8.2 kB) | 0 |
+| 2-D facet array, scalar | 1.00 | 1 | 15 (~2.4 kB) | 0 |
+| 2-D expansion plate, scalar | 1.00 | 1 | 6 (~1.0 kB) | 0 |
+| Polarized H2 40-facet, CV loop | 1.00 | 1 | 71 (~15.9 kB) | 0 |
+| Adversarial 8-facet, `max_splits = 2`, 256 seeds | 15.10 | 15 | 30 (~4.8 kB) | 3 780 |
+
+No regression, A/B against `main` at `03b6244` (release, median of 3):
+
+| Benchmark | `03b6244` | M3 branch | Delta |
+|---|---|---|---|
+| Deterministic scalar, H2 40-facet, 25 rays at 1e-6 | 6.04 ms | 5.89 ms | −2.5 % |
+| Deterministic polarized, same | 10.88 ms | 10.69 ms | −1.7 % |
+| EyeboxAware roulette scalar, 2 048 rays | 24.95 ms | 25.14 ms | +0.8 % |
+| EyeboxAware roulette polarized, 2 048 rays | 31.79 ms | 31.21 ms | −1.8 % |
+| Plain draw, expansion plate | 902.5 k rays/s | 922.5 k rays/s | +2.2 % |
+| EyeboxAware, expansion plate | 735.3 k rays/s | 720.5 k rays/s | −2.0 % |
+| Deterministic, expansion plate | 759.9 k rays/s | 796.2 k rays/s | +4.8 % |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Splitting as the source of the gain | 1.00 mean and 1 maximum splits per path on all three scenes; the adversarial table is the only place it fires | all of the speed-up is roulette | splitting kept (exact, idle) | commit `1e3dcee`; acceptance §3 |
+| Carrying the window in `TraceConfig` | would have stopped `TraceConfig` being `Copy`, and three test files had been edited to accommodate it | a public break | `Tracer::with_weight_window`; all three files reverted to zero diff | acceptance §5 |
+| A runtime branch in the default trace loops | — | would tax every run | const-generic, compiled out; A/B within noise | commit `1e3dcee`; acceptance §4 |
+| Per-copy RNG taken from a shared stream | results would depend on the split order | not reproducible across thread counts | `Rng::split_seed(sample id, copy)` | `weight_window.rs`; acceptance §3 |
+| The 2-D plate's 256-seed bias | 2.90 SE against the 3 SE gate | within the gate, close to it | recorded as a watch item in §6 | acceptance §2 |
+| M3 as the wall-clock winner everywhere | M2 CV alone is faster at 1 % and 0.2 % (52.6 ms against 72.0 ms) because the control build is cheaper than the adjoint build | the two are not interchangeable | M3 + M2 wins on variance per ray (39×) and in wall clock below ~0.05 % | acceptance §1d; commit `1e3dcee` |
+
+### 5.14 Which method when
+
+The plan's rule, with the numbers this document records behind it. "Planar"
+means a plate or facet array whose surfaces the beam tracer accepts.
+
+| Situation | Method | Evidence |
+|---|---|---|
+| Planar plate or facet array, any efficiency or uniformity target | the deterministic tree, or M1 beams where the scene is plane and the source is a grid | 14.0 / 1.6 / 2.4 ms to 1 % against 15.7 / 54.9 / 13.0 ms for the best stochastic row; M1 1048.8× over roulette on the 2-D plate |
+| Polarized, and many runs share one control map | M2 shared-path CV | 149.8×/279.3× variance at 0.952× per-ray time; 29.5× wall clock once the control build is amortised |
+| A target tighter than about 0.05 %, or a tree that explodes | M3 + M2 | 39× lower variance per ray than M2 alone; M3 alone beats EyeboxAware 6.9–7.6× at 0.2 % |
+| One run, a loose target, no control map | M2 alone, or the default look-ahead | M2 alone is fastest in wall clock at 1 % and 0.2 % (52.6 ms against 72.0 ms) |
+| Curved or freeform plate, or a finite-distance source | L3 tubes on a deterministic trace, or the roulette path; never M1 | M1 refuses both by name (`0c3a228`) |
+| A deep tree with no analysis target | eyebox-aware look-ahead over the plain draw | 0.028× the plain draw's time at equal error on the deep plate; 1/78 on the 2-D expander (§4.1) |
+
 ## 6. Open targets
 
 Targets from the plan that are not met, with the best measured value so far and
@@ -926,13 +1232,16 @@ what would move them.
 | Target | Set by | Best measured so far | Status | What would move it |
 |---|---|---|---|---|
 | Seq polarized/scalar ≤ 1.35× on a Fresnel-only design | Phase G, kept in H and J1b | 1.40× (G1, 1.37–1.42, 8 runs); 1.46× in the Phase H session, with an interleaved A/B showing no change from Phase G; packet polarized / packet scalar 1.73× default and 1.46× PGO+v3 | **open** | more packet lanes (AVX2 in the default build), or a cheaper field transport; the H1 door removed what it could (1.05× on real coatings) |
-| M1b ≥ 100× over roulette with < 0.1 % error on the facet arrays | M1 (2026-12-13) | 31.1–39.2× (8-facet, `Auto`), 31.1× (40-facet, `Auto`), 1741× on plates; unmerged M1 gave 12.5× | **met on plates only** | M1c re-weighting (trace once, evaluate region efficiencies as monomials), or a merging scheme that tolerates incommensurate ghost shifts; M2/M3 for the stochastic residue |
-| Tube-map estimate ≤ 10 % of trace time | L1 validation targets | 10.0 % at 32 threads (parallel raster, L2), 15.6 % single-threaded; 25.4 % with the uncertainty estimate | **met at 32 threads, open single-threaded and with uncertainty** | the remaining cost is the raster and the 6×6 LDLᵀ fit per vertex; a fused per-cell kernel would be the next step |
+| M1b ≥ 100× over roulette with < 0.1 % error on the facet arrays | M1 (2026-12-13) | 31.1–39.2× (8-facet, `Auto`), 31.1× (40-facet, `Auto`), 1741× on plates; unmerged M1 gave 12.5× | **met on plates only** | M1c re-weighting (trace once, evaluate region efficiencies as monomials), or a merging scheme that tolerates incommensurate ghost shifts; M2/M3 now carry the stochastic residue (39× lower variance per ray when stacked, but the deterministic tree is still faster at 1 %) |
+| Tube-map estimate ≤ 10 % of trace time | L1 validation targets | 10.0 % at 32 threads (parallel raster, L2), 15.6 % single-threaded; 25.4 % with the uncertainty estimate; in the waveguide L3 reads 7.07 % at 32 threads and 1.93 % at 1 on a 64×64 map | **met at 32 threads (sequential and waveguide), open single-threaded and with uncertainty** | the remaining cost is the raster and the 6×6 LDLᵀ fit per vertex; a fused per-cell kernel would be the next step |
 | Roulette ≥ 10× faster than deterministic at 1 % RMS | Phase F/G, restated by H2 | 1.4× (G2); deterministic still wins on the facet arrays (14.8 ms against 26.1 ms) | **abandoned with a criterion**: needs N ≥ 7.9e5 hits per ray at a 1 % target, where the best measured plate offers 1.15e5 | a real design that needs it; otherwise not worth chasing |
-| M1c: a full uniformity and efficiency evaluation < 1 ms per design | M1c design | not implemented; the `PathSignature` hook reproduces traced power to ≤ 1e-12 | **not started** | the merged monomial table and the fast eyebox evaluator |
-| L3: waveguide tube sheets by path signature | L1–L5 order | in progress, uncommitted (`opticsWolf/l3-waveguide-tubes`); the worktree has `Eyebox::irradiance_map`, `Uniformity::from_irradiance`, exact pupil-disc integration and tests for exact agreement against M1 on planar benches | **in progress** | finish the tests and measure; nothing is claimed yet |
-| L4 ray differentials, L5 adaptive KDE, Python bindings for light levels | L1–L5 | designed only | **not started** | the shape operator per hit; a k-d tree for the KDE bandwidth |
-| M2 control variates ≥ 10× variance reduction; M3 weight windows ≥ 3× fewer rays | M2/M3 | designed only | **not started** | both need a deterministic map (M1 or L3) first |
+| M1c: a full uniformity and efficiency evaluation < 1 ms per design | M1c design | not implemented; the `PathSignature` hook reproduces traced power to ≤ 1e-12, but the `Auto` default cannot be re-weighted | **not started** | the merged monomial table and the fast eyebox evaluator; start from `Auto { preserve_signature: true }` or `None` |
+| L3 waveguide tube maps: what is still missing | L1–L5 order | built and validated on three planar benches (1e-9 interior against M1), one curved plate with a point source (95.31 % CI coverage), sheets, folds and thread independence; the plan's "tube meshing ≤ 10 % of trace" reads 7.07 % | **met for the deterministic waveguide case** | a second curved/freeform bench, scattering and rough surfaces, and the stochastic case (L4) |
+| L4 ray differentials, L5 adaptive KDE, Python bindings for the light-level and M series | L1–L5 | L4 has started on `opticsWolf/l4-differentials` (one file touched, nothing measured or committed); L5 and the bindings are designed only | **L4 in progress; L5 and bindings not started** | the shape operator per hit (12 f64 per ray, 6 for a collimated or point field); a k-d tree for the KDE bandwidth |
+| M2 control variates ≥ 10× variance reduction; M3 weight windows ≥ 3× fewer rays | M2/M3 | M2 149.8×/279.3× on the polarized H2 array at 0.952× per-ray time (1.47× wall clock to 0.2 % RMS including the M1 build, 29.5× excluding); M3 3.97× / >18.7× / 5.91× on 40 facets / 2-D facets / 2-D plate; M3+M2 39× lower variance per ray than M2 alone | **both met, with a wall-clock caveat** | the caveat is the build: M2 alone beats M3+M2 in wall clock at 1 % and 0.2 % (52.6 ms against 72.0 ms); M3+M2 wins below about 0.05 % |
+| Watch: the 2-D plate's 256-seed bias under M3 | M3 acceptance | 2.90 SE on both scalar and S0, against a 3 SE gate | **inside the gate, closest to it** | more seeds or a per-scene gate; record the number every time M3 is touched |
+| Colour per eyebox cell: XYZ through the CIE observers, then u′v′ and ΔE00 maps | plan §"Colour metrics through `taffeta-color`" | `taffeta-color` has `XyzMap`, Δu′v′ and CIEDE2000 and is tested on uniform maps; no eyebox map carries colour yet, and the hero-wavelength source it needs is not built | **not started** | the multi-line spectral source first, then the per-cell XYZ accumulation |
+| M4's deferred dependencies | plan §M4 | not started; today's scenes have 10–100 surfaces, so the wide BVH is not needed yet | **deferred with a trigger** | `obvhs` past ~10³ surfaces, `kiddo` for the KDE, `spade` for Sobol tubes |
 | Monte Carlo manufacturing tolerances (T1–T5) | after Phase K (design) | designed only; the ISO 10110 fields it needs are in place (`d5b2e4c`–`c30a9b2`) | **not started** | T1 perturbation model, then the Sobol sampler already in core |
 | Ghost analysis, multi-line spectral source with hero wavelengths, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | designed only; T7a (the Format 1 gaps) is done | **not started** | — |
 | Laser gain models G1–G4 | deferred stage | designed only | **deferred by the owner** | — |
@@ -941,10 +1250,12 @@ what would move them.
 | `PupilSampling` is a type alias of `PupilPattern` | K4 review nit | could go now that `PupilPattern::Sobol` exists | **nit, open** | — |
 | An 8-lane packet kernel / AVX2 in the default build | not attempted | 4 lanes under `pgo-v3.sh`; the default build has SSE2 (2 lanes) | **not attempted** | lane width is the bound: 3.22× default against 5.47× under AVX2 |
 
-For context on the suite itself: at `af2044c` the whole workspace passes —
-1 079 tests passed, 0 failed, 58 ignored, across 92 test binaries (measured
-2026-12-13 by `cargo test --release --workspace`; raw output not kept, the
-summary line is quoted here).
+For context on the suite itself: the last whole-tree count is the M3 worker's
+gate at `1e3dcee` — 1 101 passed, 0 failed, 66 ignored, quoted from the
+acceptance report. The previous revision of this document measured 1 079
+passed, 0 failed, 58 ignored across 92 test binaries at `af2044c` with
+`cargo test --release --workspace` (raw output not kept). Neither is a
+whole-tree run at `4b12e94`; §7 lists the per-stream counts.
 
 ## 7. Where the sources disagree, and what could not be read
 
@@ -1003,9 +1314,42 @@ Two sources that disagree are both shown, with an explanation where one exists.
 10. **Test counts differ by source.** 894 (I2–I5), 908 (J1a), 910 (J3), 972
     (K1/K2), 976 (K4), 990 (K3), 998 (K5), 1033 (baseline at M1), 1046 (M1),
     1047 (L1), 1059 (L2), 1077 (M1b), 1078 (M1b follow-up), 1079 (my run at
-    `af2044c`). These are not contradictions: most gates were run with one
-    workstream's diff applied alone, so each count is "the suite plus that
-    diff". Only the `af2044c` number is the whole tree.
+    `af2044c`), 1085 (L3), 1094 (M2), 1095 (M2 follow-up), 1101 (M3). These are
+    not contradictions: most gates were run with one workstream's diff applied
+    alone, so each count is "the suite plus that diff". Only the `af2044c`
+    number and the `1e3dcee` number are whole-tree runs.
+11. **M2's variance ratios have two generations.** 133.8×/150.5× efficiency and
+    30.8×/53.8× map RMS in the first report, at 0.934× per-ray time;
+    149.8×/279.3× and 43.1×/206.5× after the drift guard, at 0.952×. Commit
+    `03b6244` quotes the second. The second is authoritative: the first CV loop
+    consumed RNG in a different order from the polarized loop, which the
+    bit-for-bit guard caught, and the plan records the catch. §5.12 keeps both
+    rows so the change is visible.
+12. **L3's curved-plate coverage: 93.8 % or 95.31 %?** Both, on different error
+    bars. 20 batches with z = 1.96 (df = 19) cover 93.5 % by construction and
+    measured 93.8 %; 100 batches of 10⁵ rays with a t quantile measured 2 196 of
+    2 304 = 95.31 % (94.92 % on z). The 95.31 % is authoritative and is what the
+    test asserts; 93.8 % describes the confidence interval, not the map.
+13. **L3's path-key cost: +2.42 % / +3.59 %, or −0.49 % / −0.12 %?** Before and
+    after the `is_regional` skip, not two measurements of one build. The commit
+    message quotes the after figures and the follow-up report quotes both;
+    §4.10 and §5.11 show the pair.
+14. **M3's ">18.7×" is a lower bound on a race J3 lost.** J3 stopped at the
+    100 000-ray ceiling on the 2-D facet efficiency target with 0 of 3 seeds
+    met, so the ratio is at least 99 989/5 350 = 18.69×. The uniformity row is
+    not bounded that way (J3 met it at 61 248 rays) and reads 119.6×, which the
+    commit rounds to 120×. The two figures in the commit are different metrics,
+    not the same one measured twice.
+15. **M3's ray-count ratios depend on which importance source.** The commit's
+    3.97× is the beam adjoint; the guide-adjoint row for the same scene is
+    3.42×. Both pass the ≥ 3× target, and §5.13 names the source on every row.
+16. **M2's 1.47× is not comparable with the 0.2 % rows in §5.13.** The M2 report
+    states 1.47× faster to 0.2 % RMS including the M1 build, but does not
+    tabulate the baseline; the M3 acceptance table's EyeboxAware row at 0.2 %
+    is 756.4 ms, against 52.5 ms for M2 alone, which cannot be a 1.47×. The two
+    stop at different ray counts (37 952 against 512) and measure different
+    actual RMS. Both are reported as their sources state them; this document
+    does not divide one by the other.
 
 ### What could not be read
 
@@ -1018,16 +1362,26 @@ Two sources that disagree are both shown, with an explanation where one exists.
   criterion benchmarks exist to import.
 - **No machine-readable result files exist** beyond JSON Schema files and
   example documents: a search for `*.json`, `*.jsonl`, `*.csv`, `*.log`, `*.txt`
-  across all seven worktrees found only `crates/taffeta-io/schemas/*.json`,
+  across all nine worktrees found only `crates/taffeta-io/schemas/*.json`,
   `crates/taffeta-io/tests/data/*.json` and the licence texts. The benchmark
   tables live in prose, in the crate reports (`mile2-report.md` 216 kB,
   `MILESTONE.md` 193 kB) and in the worker reports.
+- **The four worker worktrees were re-read for this revision** (`l3-waveguide-tubes`,
+  `m2-control-variates`, `m3-adrrs`, `m1b-merge`): all four are clean — no
+  untracked JSON, JSONL, CSV, log or note files, and no criterion output — so
+  nothing was taken from them. `opticsWolf/l3-waveguide-tubes` and
+  `opticsWolf/m1b-merge` hold pre-rebase copies of commits that are on `main`
+  as `0c3a228` and `28d4585`; the M2 and M3 branches are at the commits on
+  `main`, with no extra work.
+- **This revision ran no bench and no test.** Every number here is quoted from a
+  worker report, a commit message, the plan, or checked against the test source
+  for its name and tolerance; nothing was re-measured.
 - **`backup/pre-purge`** is a pre-rewrite snapshot of the 2026-12-10 work
   (73 commits that are not on `main`, 9 missing). Its commit subjects duplicate
   `main`'s under different hashes and it holds no results of its own; it was
   read for its log only.
-- **`okfgraph.toml`** does not exist in this worktree, so there was nothing to
-  leave alone.
+- **`okfgraph.toml` and `literature/`** do not exist in this worktree, so there
+  was nothing to leave alone and nothing to avoid committing.
 - The two crate reports (216 kB and 193 kB) were read through their headline
   sections as quoted by the plan and the worker reports, not line by line; where
   this document quotes a section number (`§16.6`, `§19`, `§20`, `§21`, `§22`,
@@ -1045,17 +1399,25 @@ Everything in `docs/results-data/`:
 
 | Path | What it is | Size |
 |---|---|---|
-| [`worker-reports/`](results-data/worker-reports/) | the 84 exported worker reports, one per task, oldest first by file name | 84 files, 204 kB |
-| [`raw/git-log-main.txt`](results-data/raw/git-log-main.txt) | `git log --format='%h %ad %s%n%b' --date=short main`, 73 commits with bodies | 40 kB |
+| [`worker-reports/`](results-data/worker-reports/) | the 90 exported worker reports, one per task, oldest first by file name; six of them (L3 ×2, M2 ×2, M3 ×2) arrived with this amendment | 90 files, 221 kB |
+| [`raw/git-log-main.txt`](results-data/raw/git-log-main.txt) | `git log --format='%h %ad %s%n%b' --date=short main`, 79 commits with bodies | 43 kB |
 | [`raw/git-log-branches.txt`](results-data/raw/git-log-branches.txt) | logs of `experiment/j2-rqmc`, `backup/pre-purge`, `viewer`, `opticsWolf/c1-colour`, `m1-beams`, `m1b-merge`, `l3-waveguide-tubes` | 4 kB |
 | [`raw/beam-m1-tables-2026-12-13.txt`](results-data/raw/beam-m1-tables-2026-12-13.txt) | my run of `m1_validation_and_speed_tables` at `af2044c` | 52 lines |
 | [`raw/beam-m1b-merge-2026-12-13.txt`](results-data/raw/beam-m1b-merge-2026-12-13.txt) | my run of `m1b_merge_bench_and_profile` at `af2044c` | 21 lines |
 | [`raw/j2-rqmc-report-sections-20-21.md`](results-data/raw/j2-rqmc-report-sections-20-21.md) | report §20 and §21 copied from the experiment branch (they are not on `main`) | 37 kB |
-| [`raw/reference-index.csv`](results-data/raw/reference-index.csv) | every reference value in §5 in machine-readable form: subsystem, quantity, value, tolerance, test, commit | 99 rows, 10.6 kB |
+| [`raw/reference-index.csv`](results-data/raw/reference-index.csv) | every reference value in §5 in machine-readable form: subsystem, quantity, value, tolerance, test, commit; 37 rows (l3, m2, m3) added by this amendment | 136 rows, 15.1 kB |
 
 Nothing here is over 1 MB, so every raw file can be opened directly; no summary
 stub was needed. Nothing was moved out of another worktree — the two files taken
 from other trees (the J2 report sections and the branch logs) are copies.
+
+This amendment added six reports and 37 index rows, and refreshed the commit
+log from 73 to 79 commits. It added no bench output because there was none to
+add: the four worker worktrees are clean, and no `target/criterion` summary or
+untracked JSON/JSONL/CSV exists in any of them. The M3 acceptance tables, which
+are the largest new set of numbers, are in the report at
+[`worker-reports/2026-12-13_m3-send-the-acceptance-tables-regression-a-b-traceconfig-cop_3bf3c6.md`](results-data/worker-reports/2026-12-13_m3-send-the-acceptance-tables-regression-a-b-traceconfig-cop_3bf3c6.md)
+and are quoted, not copied, because the file is 11 kB and not machine-readable.
 
 The main document links to the worker reports by relative path from
 `docs/results.md`, so they read `results-data/worker-reports/…`, and to the raw
@@ -1066,13 +1428,16 @@ files in this table as `results-data/raw/…`.
 | Date | Change |
 |---|---|
 | 2026-12-13 | First version. Written at `af2044c` on branch `opticsWolf/results-doc`. Sources: 73 commits on `main` with bodies, the `experiment/j2-rqmc` log and report §20–21, six other branches and their worktrees, `docs/plan-2026-12.md`, `docs/format-1.md` headings, the test assertions, 84 worker reports, and two ignored benches plus four test files re-run on 2026-12-13. |
+| 2026-12-13 | Amendment for `af2044c`, `0c3a228`, `971810e`, `03b6244`, `1e3dcee` and `4b12e94`, written on branch `opticsWolf/results-amend`. Added timeline rows 67–70, seven impact rows, solution paths 4.10–4.12, reference material 5.11–5.13, six open-target rows and disagreements 11–16; refreshed the commit log to 79 commits, added six worker reports and 37 rows to the reference index. Sources: the commits with bodies, the plan's "Review notes (2026-12-13, later)", six new worker reports, and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 
 Things a later revision should pick up:
 
-- L3 when it lands: it will add waveguide reference values (exact agreement with
-  M1 on planar benches to 1e-9 interior, whole-map convergence, curved-face and
-  point-source cases).
-- M1c, M2, M3, L4, L5 and T1–T5 when they are built; §6 names what each needs.
+- L4 ray differentials when they land; §6 names what it needs.
+- L5, the Python bindings for the light-level and M series, the hero-wavelength
+  source, colour per eyebox cell, M1c and T1–T5; §6 names what each needs.
+- A second curved or freeform bench for L3, which currently rests on one curved
+  plate and one point source.
 - The G2 row-charge ambiguity in §6, which wants one sentence in the plan.
 - Any re-measurement of the M1/M1b ratios on an idle machine, which would settle
-  the §7 rows 1 and 2.
+  the §7 rows 1 and 2, and of M2's 1.47× against a tabulated baseline, which
+  would settle row 16.

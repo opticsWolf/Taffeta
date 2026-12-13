@@ -1,3 +1,79 @@
+4b12e94 2026-12-13 Plan: review notes for M1b, L3, M2 and M3; which method when
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+1e3dcee 2026-12-13 Weight windows M3: ADRRS roulette and splitting from adjoint importance
+Opt-in via Tracer::with_weight_window (TraceConfig unchanged). Importance
+from an exact M1 forward+backprop beam adjoint, or learned from a J3
+pilot. Split copies get reproducible RNG streams from (sample id, copy);
+splits per event are capped and cap hits reported. Scalar, polarized and
+M2 CV loops; default loops are compiled out (const generic) and stay
+bit-identical, A/B within noise against 03b6244.
+
+Rays to 1 % against J3: 40-facet 3.97x (beam adjoint), 2-D facets >18.7x
+(efficiency) and 120x (uniformity), 2-D plate 5.91x. The deterministic
+tree stays fastest overall on the planar scenes. Polarized H2 at 0.2 %:
+M3 beats EyeboxAware 6.9-7.6x; M2 CV alone is still fastest in wall
+clock; M3+M2 has 39x lower variance per ray than M2 alone and overtakes
+it below about 0.05 %. Unbiased over 256 seeds (worst 2.90 SE, 2-D plate
+scalar). On these scenes the gain comes from roulette: mean and maximum
+splits per path are 1; splitting fires only in the adversarial test.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+03b6244 2026-12-13 Control variates M2: shared-path polarized-vs-scalar CV, CRN second tier
+Each sampled path carries the polarized target weight and a scalar
+control weight on the same branch choices; the exact control expectation
+comes from an M1 beam map, an L3 tube map or a deterministic trace
+(ControlMap). Coefficient: unit, fixed, or pilot-optimal from discarded
+pilot batches. Second tier: common random numbers for pairs that cannot
+share paths (curved vs planar twin).
+
+H2 40-facet polarized array, equal ray count: efficiency variance
+149.8x/279.3x lower (s/p), map RMS variance 43.1x/206.5x, at 0.95x per-ray
+time; unbiased over 256 seeds against a 1e7-ray reference. Wall clock to
+0.2 % RMS is 1.47x faster including the M1 build, 29.5x excluding it.
+CRN on curved vs planar: 1.2x-2.1x, unbiased.
+
+The CV loop mirrors the polarized trace loop; a drift-guard test checks
+both agree bit for bit (deterministic and 24 roulette seeds, both
+sampling and cutoff policies, two fixtures).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+971810e 2026-12-13 L3 tests: compare tube maps against unmerged M1 beams
+The interior-cell check selects cells by distance from beam edges. The Auto merge default (af2044c) dissolves internal edges between overlapping beams, so the reference must be MergePolicy::None.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+0c3a228 2026-12-13 Light-level maps L3: ray-tube maps for the waveguide
+Every detector hit carries an incremental 64-bit path key (surface,
+region, interaction and branch kind), so a deterministic SourceGrid trace
+groups into sheets per (field, wavelength, detector, path) without
+recording paths. Tube meshes come from the pupil topology; finite-distance
+point sources are supported (the beam tracer refuses them by name).
+Eyebox::irradiance_map, Uniformity::from_irradiance and pupil-disc sweeps
+work from the tube map.
+
+Planar benches agree with M1 beams to 1e-9 away from edges; energy closes
+to 1e-12 (40-facet: 89 sheets, 9610 torn tubes reported). Curved plate
+with a point source: 95.3 % of 2304 cells inside the 95 % CI of a 1e7-ray
+roulette reference (100 batches). Map cost 7.07 % of trace time at 32
+threads; bit-identical across thread counts. Path-key cost on the trace
+within noise (-0.5 %, -0.1 %, +0.7 %) after skipping non-regional
+surfaces and resolving the region in the same scan as the interaction.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+ee92f78 2026-12-13 docs: results.md, project history, benchmarks, solution paths, rejected work
+An independent view of the project, 2026-12-10 to 2026-12-13: timeline,
+impact graph, solution paths, per-subsystem reference values, benchmarks
+and rejected or missed work, open targets, and the contradictions between
+sources. Every number cites a commit, a worker report, the plan, a test or
+a fresh measurement. docs/results-data/ holds the 84 exported worker
+reports and the raw bench output re-run at af2044c.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
 af2044c 2026-12-13 Beams: default merge policy is Auto (geometry keying) with per-piece cutoff
 Auto never produced more pieces than unmerged M1 on the M1b benches and
 was faster on the plate and both facet arrays. Tests that compare against

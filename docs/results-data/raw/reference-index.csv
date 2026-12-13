@@ -98,3 +98,40 @@ python,wheel ABI,cp310-abi3,-,maturin build,86e7533
 python,pytest count by phase,38/61/65/77/94,all pass,taffeta-py/tests,a5a018e
 python,names in the API reference,127,-,docs/render_api_reference.py,a5a018e
 python,published to PyPI,nothing,-,CI workflow,e63f13f
+l3,interior cells vs unmerged M1 on 3 planar benches,agree,1e-9 relative,taffeta-waveguide/tests/irradiance_tubes.rs::planar_benches_agree_with_m1_to_1e_9_in_interior_and_conserve_energy,0c3a228
+l3,edge clearance of the 3 planar benches,0.25/0.06/0.15 mm,-,same,0c3a228
+l3,map + margins + outside + unmeshed vs delivered energy,equal,1e-12,irradiance_tubes.rs::forty_facet_cascade_reports_sheets_torn_tubes_and_closes_energy,0c3a228
+l3,40-facet cascade sheets and torn tubes,89 sheets; torn tubes > 0,-,same,0c3a228
+l3,pupil-disc sweep from tubes vs M1 beams,agree,RMS < 0.08,check_planar_against_m1 in irradiance_tubes.rs,0c3a228
+l3,path key vs recorded step sequences,no collisions; 1 key per sequence,exact,irradiance_tubes.rs::path_key_matches_recorded_step_sequences_on_cascade_and_facet_array,0c3a228
+l3,pupil topology meshes,rectangular; hexapolar 6*rings^2; Delaunay,exact,irradiance_tubes.rs::pupil_topologies_and_binning_work_through_eyebox_irradiance_map,0c3a228
+l3,curved plate + point source cells inside 95% CI,2196/2304 (95.31%),95% - 2 sigma (94.09%),irradiance_tubes.rs::l3_validation_and_cost_benches,0c3a228
+l3,M1 refusal on curved plate and point source,named errors,exact,irradiance_tubes.rs::m1_refuses_curved_plate_and_point_source_by_name_while_l3_maps_both,0c3a228
+l3,caustic fold report,warn; flipped tubes and energy > 0,-,irradiance_tubes.rs::curved_plate_caustic_fold_is_detected_and_reported,0c3a228
+l3,tube map at 1/4/8 threads,bit-identical,exact,irradiance_tubes.rs::tube_map_is_bit_identical_across_1_4_and_8_threads,0c3a228
+l3,64x64 facet map cost share,7.07% at 32 threads; 1.93% at 1,-,L3 report,0c3a228
+l3,path key trace cost after is_regional skip,-0.49%/-0.12%/+0.68%,-,L3 follow-up report,0c3a228
+m2,H2 variance ratio on 4 metrics,at least 10x each,10x,taffeta-waveguide/tests/control_variates.rs::shared_path_cv_reduces_variance_by_at_least_10x_on_h2_facet_array,03b6244
+m2,target equals control,zero variance,exact,control_variates.rs::shared_path_cv_has_zero_variance_when_target_equals_control,03b6244
+m2,Brewster-angle control weight,unbiased,3 SE,control_variates.rs::brewster_angle_control_weight_remains_unbiased,03b6244
+m2,256-seed unbiasedness on reduced H2,within 0.75 sigma,3 SE,control_variates.rs::shared_path_cv_is_unbiased_over_256_seeds_on_reduced_h2,03b6244
+m2,CV loop vs polarized loop (196 cases),bit-for-bit,exact,control_variates.rs::cv_loop_matches_polarized_loop_bit_for_bit,03b6244
+m2,control map vs M1 None and Auto,matches,-,control_variates.rs::control_g_matches_m1_none_and_auto_and_detects_mismatch_loudly,03b6244
+m2,L3 tube control on a curved plate,works,3 SE,control_variates.rs::l3_tube_control_map_works_on_curved_plate_m1_refuses,03b6244
+m2,CRN curved vs planar z score,z = 0.51,3 SE,control_variates.rs::crn_curved_vs_planar_correlates_and_stays_unbiased,03b6244
+m2,mismatched sub-bin or grid shape,rejected,exact,control_variates.rs::cv_validates_inputs_and_rejects_mismatched_sub_bin_or_shapes,03b6244
+m2,H2 efficiency variance reduction (s/p),149.8x/279.3x,-,m2_bench_h2_polarized_facet_array_variance_and_overhead,03b6244
+m2,H2 map RMS variance reduction (s/p),43.1x/206.5x,-,same,03b6244
+m2,per-ray time 0.952x,-,-,M2 follow-up report,03b6244
+m3,256-seed bias 40-facet scalar/S0,1.39/1.55 SE,3 SE,taffeta-waveguide/tests/weight_window.rs::unbiased_256_seeds_scalar_and_stokes_on_40_facet_array,1e3dcee
+m3,256-seed bias 2-D plate scalar/S0,2.90/2.90 SE,3 SE,weight_window.rs::unbiased_256_seeds_scalar_and_stokes_on_2d_plate,1e3dcee
+m3,adversarial splits and cap hits,15.10 mean; 3780 cap hits,3 SE and cap,weight_window.rs::adversarial_importance_stays_unbiased_and_records_split_cap,1e3dcee
+m3,M1 adjoint vs brute-force backprop,matches,-,weight_window.rs::m1_adjoint_importance_matches_bruteforce_and_refuses_curved,1e3dcee
+m3,splitting across thread counts,identical,exact,weight_window.rs::weight_window_splitting_is_thread_count_independent,1e3dcee
+m3,CV loop with a weight window,matches and unbiased,3 SE,weight_window.rs::cv_loop_matches_polarized_with_weight_window_and_is_unbiased,1e3dcee
+m3,default ledgers with window off,bit-identical,exact,ledger.rs::the_scalar_ledgers_are_bit_identical_to_the_recorded_ones,1e3dcee
+m3,TraceConfig unchanged and Copy,3 test files zero diff,-,M3 acceptance report section 5,1e3dcee
+m3,window defaults (size/max splits/min survival/target),50/8/0.1/0.5,-,taffeta-waveguide/src/weight_window.rs constants,1e3dcee
+m3,rays to 1% vs J3 40-facet/2-D facets/2-D plate,3.97x/>18.7x/5.91x,-,weight_window.rs::m3_bench_speed_and_splits,1e3dcee
+m3,uniformity rays vs J3 (beam adjoint) 40-facet/2-D facets/2-D plate,4.13x/119.6x/5.75x,-,same,1e3dcee
+m3,M3+M2 map variance per ray vs M2 alone,39.7x lower,-,weight_window.rs::m3_bench_stacking_with_m2,1e3dcee
