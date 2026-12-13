@@ -254,14 +254,14 @@ dependencies = [
 
 [[package]]
 name = "navette"
-version = "0.10.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19162c038dfbffbc394cfddd0244bd598019f8c7d9e43177f36475c0d0718b62"
+checksum = "0f5eef0645893c4090cfe2e43764861723f72b838e3018eb998b24258aed1b47"
 dependencies = [
  "ahash",
  "bytemuck",
  "lru",
- "ndarray 0.15.6",
+ "ndarray 0.16.1",
  "ndarray 0.17.2",
  "num-complex",
  "parking_lot",
@@ -277,14 +277,16 @@ dependencies = [
 
 [[package]]
 name = "ndarray"
-version = "0.15.6"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adb12d4e967ec485a5f71c6311fe28158e9d6f4bc4a447b474184d0f91a8fa32"
+checksum = "882ed72dce9365842bf196bdeedf5055305f11fc8c03dee7bb0194a6cad34841"
 dependencies = [
  "matrixmultiply",
  "num-complex",
  "num-integer",
  "num-traits",
+ "portable-atomic",
+ "portable-atomic-util",
  "rawpointer",
 ]
 
@@ -806,7 +808,7 @@ name = "taffeta-materials"
 version = "0.1.0"
 dependencies = [
  "navette",
- "ndarray 0.15.6",
+ "ndarray 0.16.1",
  "serde_yaml_ng",
  "taffeta-core",
  "thiserror",

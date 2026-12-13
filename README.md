@@ -62,9 +62,8 @@ Taffeta adapts code from [OpticsLab](https://github.com/AlexCri5an/optics-lab) a
 material data from [refractiveindex.info](https://refractiveindex.info) (CC0). Each adapted file names its
 source in a header comment. See [NOTICE.md](NOTICE.md) for the sources, revisions and porting rules.
 
-navette, which `taffeta-coatings` and `taffeta-materials` depend on, is licensed LGPL-3.0-or-later. It is a
-dependency, not part of Taffeta's source. If you distribute a binary that statically links it, the LGPL's
-terms for that library apply to it.
+navette, which `taffeta-coatings` and `taffeta-materials` depend on, is licensed MPL-2.0, like Taffeta.
+It is a dependency, not part of Taffeta's source.
 
 ## License
 
