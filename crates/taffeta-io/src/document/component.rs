@@ -31,6 +31,21 @@ pub enum ComponentKind {
     Stack,
 }
 
+/// The part's nominal outer boundary for a drawing.
+///
+/// A drawing shows two diameters: the part diameter Ø, which is this outline and
+/// whose tolerance is [`ComponentTolerances::diameter_mm`](super::tolerances::ComponentTolerances::diameter_mm),
+/// and the effective aperture Ø_e of each surface, which is that surface's
+/// [`aperture`](SurfaceSpec::aperture). The tracer reads the aperture and never
+/// reads the outline, so adding one changes no traced geometry; the loader only
+/// checks that no aperture extends beyond it (`E028`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineSpec {
+    /// The outer boundary: a circle for a round part.
+    pub shape: ShapeSpec,
+}
+
 /// One surface in a component's own frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -342,6 +357,13 @@ pub struct ComponentDocument {
     /// Named datums for centering tolerances.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub datums: Datums,
+    /// The part's nominal outer boundary, when the document states one.
+    ///
+    /// It is the diameter a drawing calls out as the part diameter, and
+    /// `tolerances.diameter_mm` is its tolerance; the tracer never reads it. Each
+    /// surface keeps its own aperture, which stays the effective aperture Ø_e.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<OutlineSpec>,
     /// Surfaces along the axis, in order.
     pub surfaces: Vec<SurfaceSpec>,
     /// Component-level mechanical tolerances.

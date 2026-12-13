@@ -45,11 +45,11 @@ pub use common::{
 };
 pub use component::{
     ApertureSpec, ComponentDocument, ComponentFormat, ComponentKind, GeometrySpec, GratingSide, GratingSpec,
-    InteractionSpec, OrderEfficiency, ShapeSpec, SurfaceSpec, XyTermSpec, ZernikeCoefficient,
+    InteractionSpec, OrderEfficiency, OutlineSpec, ShapeSpec, SurfaceSpec, XyTermSpec, ZernikeCoefficient,
 };
 pub use placement::{Resolved, resolve_placements};
 pub use tolerances::{
-    Centering, ComponentTolerances, FormTolerances, Imperfections, Lidt, LidtMode, LidtUnit, SurfaceTolerances,
-    Texture, TextureGrade, TolerancingStandard,
+    Centering, ComponentTolerances, FormInNanometres, FormTolerances, ImperfectionAllowance, Imperfections, Lidt,
+    LidtMode, LidtUnit, SurfaceTolerances, Texture, TextureGrade, TolerancingStandard, UntolerancedStandard,
 };
 pub use validate::{Diagnostic, Severity, validate_assembly, validate_assembly_with, validate_component};

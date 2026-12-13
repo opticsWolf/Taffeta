@@ -130,39 +130,82 @@ keys inside `geometry`, `interaction`, `shape` and `datum` are caught by the JSO
 ## ISO 10110, stored as numbers
 
 Tolerances are structured fields. A drawing exporter formats callouts from them; a tolerancing
-engine perturbs from them. No field holds a callout string.
+engine perturbs from them. No field holds a callout string. The one exception is the deprecated
+free-text form of `5/C` and `5/L`, which still loads for one release so that documents written
+before the fields were structured keep reading; warning `W012` says so on every file that uses it.
+
+Parts 2, 3 and 4 were merged into **ISO 10110-18:2018**, which kept the codes `0/`, `1/` and `2/`
+unchanged. The rows below still name the part each code came from, because that is what a shop
+drawing and a glass catalogue quote.
 
 | ISO 10110 | Where | Fields |
 |---|---|---|
+| -1 (Ø, Ø_e) | `component.outline` | `shape` (a `circle` for a round part) |
+| -1 (λ) | `conventions` | `reference_wavelength_nm` |
 | -2 (`0/`) | `medium.tolerances` | `stress_birefringence_nm_per_cm` |
 | -3 (`1/`) | `medium.tolerances` | `bubbles: {count, grade_mm}` |
 | -4 (`2/`) | `medium.tolerances` | `inhomogeneity_class`, `striae_class` |
 | 12123 | `medium.tolerances` | `delta_n`, `delta_vd_pct` |
-| -5 (`3/`) | `surfaces[i].tolerances.form` | `power_fringes`, `irregularity_fringes`, `rot_sym_fringes`, `rms_t_nm`, `rms_i_nm`, `rms_a_nm`, `test_wavelength_nm` |
+| -5 (`3/`) | `surfaces[i].tolerances.form` | `power_fringes` / `power_nm`, `irregularity_fringes` / `irregularity_nm`, `rot_sym_fringes` / `rot_sym_nm`, `rms_t_nm`, `rms_i_nm`, `rms_a_nm`, `test_wavelength_nm` |
 | -6 (`4/`) | `surfaces[i].tolerances.centering` | `tilt_arcmin`, `decenter_mm`, `datum_ref` |
-| -7 (`5/`) | `surfaces[i].tolerances.imperfections` | `count`, `grade_mm`, `coating_blemish`, `long_scratches`, `edge_chips_mm` |
+| -7 (`5/`) | `surfaces[i].tolerances.imperfections` | `count`, `grade_mm`, `coating_blemish: {count, grade_mm}`, `long_scratches: {count, grade_mm}`, `edge_chips_mm` |
 | -8 | `surfaces[i].tolerances.texture` | `grade` (`P1`–`P4`, `G`), `rq_nm` |
 | -17 (`6/`) | `surfaces[i].tolerances.lidt` | `mode`, `value`, `unit`, `wavelength_nm`, `pulse_ns` |
-| -11 / 2768 | `component.tolerances` | `general_mechanical`, `diameter_mm`, `center_thickness_mm` |
+| -11 / 2768 | `component.tolerances` | `general_mechanical`, `untoleranced`, `diameter_mm`, `center_thickness_mm` |
 | -6 (`4/t`) | `interfaces[i].tolerances` | `cement_wedge_arcmin`, `bond_thickness_mm` |
 
-### The three traps, closed
+The `5/` grade number A is not a size: A² is the permitted imperfection area in mm², so A is the
+square root of that area. The same holds for the bubble grade in `1/ N × A`. The bubble `count` is
+a number of bubbles per part; a catalogue's per-100 cm³ class is a melt property and a different
+measure.
+
+### Outline versus aperture (Ø and Ø_e)
+
+A drawing shows two diameters, and Format 1 keeps them apart. `component.outline` is the part
+diameter Ø — the outer boundary the shop grinds, with `tolerances.diameter_mm` as its tolerance.
+`surfaces[i].aperture` stays the effective aperture Ø_e of that surface: the clear area the beam may
+use, which may be smaller than the part and may be obscured, decentred or cut. The tracer reads the
+apertures and never the outline, so an outline changes no traced geometry; `validate_component`
+only refuses an aperture that reaches past it (`E028`) and warns when a diameter tolerance has no
+outline to apply to (`W011`).
+
+### The four traps, closed
 
 1. **Test wavelength.** `conventions.test_wavelength_nm` defaults to 546.07 (the mercury
    e-line). A per-surface `form.test_wavelength_nm` overrides it. A file that omits both is
-   interpreted as the ISO default rather than as an unknown.
+   interpreted as the ISO default rather than as an unknown. The design wavelength the drawing
+   also has to state is a separate field, `conventions.reference_wavelength_nm`, and it has *no*
+   default: the wavelength fringes are counted at and the wavelength a design is quoted at are
+   routinely different, and guessing one from the other would invent a number.
 2. **Power fringes versus radius tolerance.** `3/A` and `±ΔR` are mutually exclusive: the schema
    rejects the pair (`allOf`/`not`), and `SurfaceTolerances::double_counts_radius` plus error
-   `E006` catch a document built through the API.
-3. **Datums.** Every `centering` block requires `datum_ref`, and the reference must exist in the
+   `E006` catch a document built through the API. A power stated in nm counts exactly as a fringe
+   count does: `power_nm` next to `radius_mm` is the same double count.
+3. **Fringes versus nanometres.** Each of the three codes A, B and C is stated in one unit, not
+   both: `power_fringes` or `power_nm`, never the pair. The schema rejects it (`not`/`required`)
+   and `E029` catches a document built through the API, naming the code. Nanometres are the
+   preferred unit from ISO 10110-5:2015 on, and a fringe count is admissible only with a stated
+   wavelength. One fringe of surface height is half a wavelength, which is what
+   `FormTolerances::in_nanometres` converts with against the effective test wavelength.
+4. **Datums.** Every `centering` block requires `datum_ref`, and the reference must exist in the
    document's `datums` (`E005`, `E023`). A tilt or decenter without an axis is not a tolerance.
 
 ## Diagnostics
 
 `validate_component` / `validate_assembly_with` return `Diagnostic { severity, code, path,
 message }`. Errors block loading, warnings do not. Codes are stable: `E001`–`E010` component
-structure, `E011`–`E027` assembly structure and placement, `W001`–`W010` warnings (redundant
-frame, unread `replace_with`, unresolved component, unstated standard, frame disagreement).
+structure, `E011`–`E027` assembly structure and placement, `E028`–`E029` component tolerance
+conflicts, `W001`–`W012` warnings (redundant frame, unread `replace_with`, unresolved component,
+unstated standard, frame disagreement, an untoleranced diameter, a deprecated callout).
+
+The codes added for the ISO 10110 additions:
+
+| Code | Meaning |
+|---|---|
+| `E028` | A surface aperture reaches past the component's `outline`. Decided exactly for a circle inside a circle, allowing for `aperture.decenter_mm`; any other pair of shapes is compared by bounding boxes. |
+| `E029` | One ISO 10110-5 code stated both in fringes and in nm, for example `power_fringes` with `power_nm`. The message names the code (A, B or C). |
+| `W011` | `tolerances.diameter_mm` is present but the component states no `outline`, so the tolerance has no nominal value to apply to. |
+| `W012` | A `coating_blemish` or `long_scratches` written as a free-text string. That form is deprecated and will be removed; the message gives the `{count, grade_mm}` replacement. |
 
 The placement codes, added with the resolver:
 

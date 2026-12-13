@@ -23,6 +23,10 @@
     "conventions": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/conventions" },
     "medium": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/medium_ref" },
     "datums": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/datums" },
+    "outline": {
+      "$ref": "#/$defs/outline",
+      "description": "The part's nominal outer boundary, the diameter a drawing calls out as the part diameter. The tracer never reads it."
+    },
     "surfaces": {
       "type": "array",
       "minItems": 1,
@@ -33,6 +37,18 @@
     "meta": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta" }
   },
   "$defs": {
+    "outline": {
+      "type": "object",
+      "description": "The part's nominal outer boundary in the plane perpendicular to the axis: the diameter a drawing calls out as the part diameter, with `tolerances.diameter_mm` as its tolerance. A round part is the circle case. The tracer never reads it, and it changes no traced geometry: each surface keeps its own `aperture`, which is the effective aperture (the clear aperture) of that surface, and a surface's aperture may not extend beyond the outline.",
+      "additionalProperties": false,
+      "required": ["shape"],
+      "properties": {
+        "shape": {
+          "$ref": "#/$defs/shape",
+          "description": "The outer boundary, as a closed 2-D region."
+        }
+      }
+    },
     "surface": {
       "type": "object",
       "description": "One surface in the component's own frame: geometry, physics, optional coating and aperture, and the material between it and the next surface.",

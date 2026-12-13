@@ -3,12 +3,13 @@
   "kind": "stack",
   "name": "example-achromat-100",
   "description": "Illustrative single-unit cemented achromat, f = 100 mm, 25.4 mm diameter. Numbers are representative of a catalog doublet, not a specific part number.",
-  "conventions": { "test_wavelength_nm": 546.07 },
+  "conventions": { "test_wavelength_nm": 546.07, "reference_wavelength_nm": 587.6 },
   "medium": { "ref": "N-BK7", "tolerances": { "delta_n": 0.00002, "delta_vd_pct": 0.2, "bubbles": { "count": 2, "grade_mm": 0.25 }, "stress_birefringence_nm_per_cm": 10 } },
   "datums": {
     "A": { "kind": "surface_axis", "surface": 0 },
     "B": { "kind": "outer_cylinder" }
   },
+  "outline": { "shape": { "type": "circle", "radius_mm": 12.7 } },
   "surfaces": [
     {
       "id": "front",
@@ -23,7 +24,7 @@
         "to_next_mm": { "plus": 0.05, "minus": -0.05 },
         "form": { "power_fringes": 3.0, "irregularity_fringes": 0.5, "test_wavelength_nm": 546.07 },
         "centering": { "tilt_arcmin": 2.0, "datum_ref": "A" },
-        "imperfections": { "count": 3, "grade_mm": 0.16 },
+        "imperfections": { "count": 3, "grade_mm": 0.16, "coating_blemish": { "count": 4, "grade_mm": 0.1 } },
         "texture": { "grade": "P3", "rq_nm": 2.0 }
       }
     },
@@ -59,6 +60,7 @@
   "tolerances": {
     "standard": "ISO 10110",
     "general_mechanical": "ISO 2768-m",
+    "untoleranced": "ISO 10110-11",
     "diameter_mm": { "plus": 0.0, "minus": -0.1 },
     "center_thickness_mm": { "plus": 0.1, "minus": -0.1 }
   },

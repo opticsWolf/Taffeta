@@ -20,7 +20,11 @@
         }
       },
       "to_next_mm": 4.0,
-      "medium_after": { "ref": "N-BK7" }
+      "medium_after": { "ref": "N-BK7" },
+      "tolerances": {
+        "standard": "ISO 10110",
+        "form": { "power_nm": 31.6, "irregularity_nm": 6.3, "rot_sym_nm": 3.2 }
+      }
     },
     {
       "id": "back",

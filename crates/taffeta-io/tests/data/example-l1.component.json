@@ -5,6 +5,7 @@
   "description": "Biconvex front element of a custom cemented doublet; R = 61 / -44.",
   "medium": { "ref": "N-BK7" },
   "datums": { "A": { "kind": "surface_axis", "surface": 0 } },
+  "outline": { "shape": { "type": "circle", "radius_mm": 12.7 } },
   "surfaces": [
     {
       "id": "front",

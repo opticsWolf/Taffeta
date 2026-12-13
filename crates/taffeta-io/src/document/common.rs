@@ -53,6 +53,16 @@ pub struct Conventions {
     /// tests at the HeNe line must say so, or every fringe-to-sag conversion is
     /// wrong by the wavelength ratio.
     pub test_wavelength_nm: f64,
+    /// The design wavelength the drawing states, in nm, when it states one.
+    ///
+    /// ISO 10110-1:2019 requires the drawing to carry it: it is the wavelength
+    /// the document's nominal indices, radii and focal lengths are quoted at.
+    /// It is not the fringe test wavelength — that is [`Self::test_wavelength_nm`],
+    /// and a shop routinely tests figure at another line. Absent means unstated,
+    /// so there is no default: reading an absent field as the e-line would invent
+    /// a design wavelength the drawing never gave.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_wavelength_nm: Option<f64>,
     /// Assembly only: how far a relation may move an instance away from its
     /// authored frame before the loader warns, in mm.
     pub frame_agreement_tolerance_mm: f64,
@@ -67,6 +77,7 @@ impl Default for Conventions {
     fn default() -> Self {
         Self {
             test_wavelength_nm: default_test_wavelength_nm(),
+            reference_wavelength_nm: None,
             frame_agreement_tolerance_mm: default_frame_agreement_mm(),
             frame_agreement_tolerance_arcsec: default_frame_agreement_arcsec(),
             angle_units: AngleUnits::default(),
@@ -180,13 +191,20 @@ pub struct BulkTolerances {
     pub delta_vd_pct: Option<f64>,
 }
 
-/// Bubbles and inclusions class, ISO 10110-3.
+/// Bubbles and inclusions class, ISO 10110-3, code 1/ N × A.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bubbles {
-    /// Maximum permitted count per 100 cm³.
+    /// The number of maximum-grade bubbles permitted in the part, code 1/ N.
+    ///
+    /// A glass catalogue's bubbles-and-inclusions class counts bubbles per
+    /// 100 cm³ of melt; that is a different measure, and it is not this field.
     pub count: u32,
-    /// Maximum bubble diameter in mm.
+    /// The grade number A, code 1/ A.
+    ///
+    /// Its square is the permitted area of one bubble in mm², so A is the square
+    /// root of that area in mm. It is not a bubble diameter and not a maximum
+    /// size: a grade of 0.1 permits 0.01 mm², about a 0.11 mm circle.
     pub grade_mm: f64,
 }
 

@@ -42,6 +42,11 @@
           "default": 546.07,
           "description": "Wavelength that ISO 10110-5 fringe counts refer to. The standard's default is the mercury e-line, 546.07 nm. Shops that test at the HeNe line must set 632.8 here or per surface, or fringe-to-sag conversion is wrong by the wavelength ratio."
         },
+        "reference_wavelength_nm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The design wavelength the drawing must state under ISO 10110-1:2019: the wavelength every nominal index, radius and focal length in the document is quoted at. It is not the fringe test wavelength, which is `test_wavelength_nm`; a shop tests figure at one line and designs at another. No default, because an unstated design wavelength is not the e-line by implication."
+        },
         "frame_agreement_tolerance_mm": {
           "type": "number",
           "minimum": 0,
@@ -195,10 +200,19 @@
         "bubbles": {
           "type": "object",
           "additionalProperties": false,
+          "description": "ISO 10110-3 bubbles and inclusions, code 1/ N x A.",
           "required": ["count", "grade_mm"],
           "properties": {
-            "count": { "type": "integer", "minimum": 0 },
-            "grade_mm": { "type": "number", "minimum": 0 }
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "ISO 10110-3 code 1/ N: the number of maximum-grade bubbles permitted in the part. A glass catalogue's bubbles-and-inclusions class counts bubbles per 100 cm3 of melt, which is a different measure and is not this field."
+            },
+            "grade_mm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "ISO 10110-3 code 1/ A: the grade number A, whose square is the permitted area of one bubble in mm2, so A is the square root of that area in mm. It is not a bubble diameter and not a maximum size."
+            }
           }
         },
         "inhomogeneity_class": { "type": "integer", "minimum": 0, "maximum": 5 },
@@ -226,30 +240,83 @@
         },
         "form": {
           "type": "object",
+          "description": "ISO 10110-5 surface form. Each code is stated either in fringes at a test wavelength or as a peak-to-valley surface height in nm, never both: nanometres are the preferred unit since the 2015 edition, and fringes are admissible only when the wavelength is stated.",
           "additionalProperties": false,
           "properties": {
             "power_fringes": { "type": "number", "minimum": 0, "description": "ISO 10110-5 code A, peak-to-valley power in fringes at test_wavelength_nm." },
-            "irregularity_fringes": { "type": "number", "minimum": 0, "description": "ISO 10110-5 code B." },
-            "rot_sym_fringes": { "type": "number", "minimum": 0, "description": "ISO 10110-5 code C." },
+            "irregularity_fringes": { "type": "number", "minimum": 0, "description": "ISO 10110-5 code B, in fringes." },
+            "rot_sym_fringes": { "type": "number", "minimum": 0, "description": "ISO 10110-5 code C, in fringes." },
+            "power_nm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "ISO 10110-5 code A, peak-to-valley power as a surface height in nm. One fringe of surface height is half a wavelength, so this is the fringe count times test_wavelength_nm/2."
+            },
+            "irregularity_nm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "ISO 10110-5 code B, peak-to-valley irregularity as a surface height in nm."
+            },
+            "rot_sym_nm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "ISO 10110-5 code C, peak-to-valley rotational-symmetric irregularity as a surface height in nm."
+            },
             "rms_t_nm": { "type": "number", "minimum": 0, "description": "ISO 10110-5 RMS total, code 3/ T." },
             "rms_i_nm": { "type": "number", "minimum": 0, "description": "ISO 10110-5 RMS irregularity, code 3/ I." },
             "rms_a_nm": { "type": "number", "minimum": 0, "description": "ISO 10110-5 RMS asymmetry, code 3/ A." },
             "test_wavelength_nm": { "type": "number", "exclusiveMinimum": 0 }
           },
-          "allOf": [{ "$ref": "#/$defs/form_wavelength_nonzero" }]
+          "allOf": [
+            { "$ref": "#/$defs/form_wavelength_nonzero" },
+            {
+              "not": { "required": ["power_fringes", "power_nm"] },
+              "description": "Code A in fringes or in nm, not both."
+            },
+            {
+              "not": { "required": ["irregularity_fringes", "irregularity_nm"] },
+              "description": "Code B in fringes or in nm, not both."
+            },
+            {
+              "not": { "required": ["rot_sym_fringes", "rot_sym_nm"] },
+              "description": "Code C in fringes or in nm, not both."
+            }
+          ]
         },
         "centering": {
           "$ref": "#/$defs/centering"
         },
         "imperfections": {
           "type": "object",
+          "description": "ISO 10110-7 surface imperfections, code 5/.",
           "additionalProperties": false,
           "required": ["count", "grade_mm"],
           "properties": {
             "count": { "type": "integer", "minimum": 0, "description": "ISO 10110-7 code 5/ N." },
-            "grade_mm": { "type": "number", "minimum": 0, "description": "ISO 10110-7 code 5/ grade, the maximum imperfection size in mm." },
-            "coating_blemish": { "type": "string", "description": "ISO 10110-7 code 5/ C." },
-            "long_scratches": { "type": "string", "description": "ISO 10110-7 code 5/ L." },
+            "grade_mm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "ISO 10110-7 code 5/ grade: the grade number A, whose square is the permitted imperfection area in mm2, so A is the square root of that area in mm. It is not a maximum imperfection size and not a diameter."
+            },
+            "coating_blemish": {
+              "description": "ISO 10110-7 code 5/ C coating blemish allowance: a count and a grade, as numbers.",
+              "oneOf": [
+                { "$ref": "#/$defs/imperfection_allowance" },
+                {
+                  "type": "string",
+                  "description": "Deprecated free-text form. Read for one release and reported as warning W012; use the {count, grade_mm} object instead."
+                }
+              ]
+            },
+            "long_scratches": {
+              "description": "ISO 10110-7 code 5/ L long-scratch allowance: a count and a grade, as numbers.",
+              "oneOf": [
+                { "$ref": "#/$defs/imperfection_allowance" },
+                {
+                  "type": "string",
+                  "description": "Deprecated free-text form. Read for one release and reported as warning W012; use the {count, grade_mm} object instead."
+                }
+              ]
+            },
             "edge_chips_mm": { "type": "number", "minimum": 0, "description": "ISO 10110-7 code 5/ E." }
           }
         },
@@ -262,7 +329,11 @@
               "enum": ["P1", "P2", "P3", "P4", "G"],
               "description": "ISO 10110-8 surface texture grade."
             },
-            "rq_nm": { "type": "number", "minimum": 0, "description": "RMS roughness Ra in nm, if the shop states a number instead of a grade." }
+            "rq_nm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "RMS roughness Rq in nm, if the shop states a number instead of a grade. Rq is the root-mean-square surface height; it is not Ra, the arithmetic mean roughness, and the two are not interchangeable."
+            }
           }
         },
         "lidt": {
@@ -295,10 +366,35 @@
           "then": { "not": { "required": ["radius_mm"] } }
         },
         {
+          "if": {
+            "required": ["form"],
+            "properties": { "form": { "required": ["power_nm"] } }
+          },
+          "then": { "not": { "required": ["radius_mm"] } }
+        },
+        {
           "if": { "required": ["radius_mm"] },
           "then": { "properties": { "form": { "not": { "required": ["power_fringes"] } } } }
+        },
+        {
+          "if": { "required": ["radius_mm"] },
+          "then": { "properties": { "form": { "not": { "required": ["power_nm"] } } } }
         }
       ]
+    },
+    "imperfection_allowance": {
+      "type": "object",
+      "description": "A count and a grade for an ISO 10110-7 allowance, code 5/ C or 5/ L.",
+      "additionalProperties": false,
+      "required": ["count", "grade_mm"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0, "description": "ISO 10110-7 count: how many of the maximum grade are permitted." },
+        "grade_mm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Grade in mm: for 5/ C the grade number A, the square root of the permitted blemish area; for 5/ L the maximum scratch width."
+        }
+      }
     },
     "form_wavelength_nonzero": {
       "if": { "required": ["test_wavelength_nm"] },
@@ -315,7 +411,15 @@
           "enum": ["ISO 2768-f", "ISO 2768-m", "ISO 2768-c", "ISO 2768-v"],
           "description": "ISO 2768 general tolerance class for untoleranced mechanical features."
         },
-        "diameter_mm": { "$ref": "#/$defs/plus_minus" },
+        "untoleranced": {
+          "type": "string",
+          "enum": ["ISO 10110-11"],
+          "description": "States that the ISO 10110-11 default tolerances apply to every value this document leaves untoleranced. Absent means they do not apply: since ISO 10110-1:2019 a drawing must invoke the defaults, so a missing value is no requirement rather than the usual table."
+        },
+        "diameter_mm": {
+          "$ref": "#/$defs/plus_minus",
+          "description": "Tolerance on the part diameter: it applies to the component's `outline`, which is the nominal value it tolerances. An aperture is a clear aperture, not a diameter to be toleranced here."
+        },
         "center_thickness_mm": { "$ref": "#/$defs/plus_minus" }
       }
     }

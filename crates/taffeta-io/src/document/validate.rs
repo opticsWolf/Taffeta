@@ -104,6 +104,7 @@ pub fn validate_component(doc: &ComponentDocument) -> Vec<Diagnostic> {
 
     check_unique_surface_ids(doc, &mut out);
     check_component_datums(doc, &mut out);
+    check_outline(doc, &mut out);
     out
 }
 
@@ -129,10 +130,28 @@ fn check_surface_tolerances(
         out.push(Diagnostic::error(
             "E006",
             format!("{path}.tolerances"),
-            "ISO 10110-5 forbids a power fringe count next to a dimensional radius tolerance: the same radius error would be counted twice",
+            "ISO 10110-5 forbids a power tolerance next to a dimensional radius tolerance, in fringes or in nm: the same radius error would be counted twice",
         ));
     }
     if let Some(form) = &tolerances.form {
+        // One code, one unit: a fringe count and a height in nm are two statements of the same
+        // limit, and a reader would have to choose. The schema rejects the pair; this catches a
+        // document built through the API.
+        for (code, fringes, nanometres) in [
+            ("A", form.power_fringes, form.power_nm),
+            ("B", form.irregularity_fringes, form.irregularity_nm),
+            ("C", form.rot_sym_fringes, form.rot_sym_nm),
+        ] {
+            if fringes.is_some() && nanometres.is_some() {
+                out.push(Diagnostic::error(
+                    "E029",
+                    format!("{path}.tolerances.form"),
+                    format!(
+                        "ISO 10110-5 code {code} is stated twice, in fringes and in nm; one code takes one unit, and nanometres are the preferred one"
+                    ),
+                ));
+            }
+        }
         let has_fringes =
             form.power_fringes.is_some() || form.irregularity_fringes.is_some() || form.rot_sym_fringes.is_some();
         if has_fringes && form.test_wavelength_nm.is_none() {
@@ -141,6 +160,22 @@ fn check_surface_tolerances(
                 format!("{path}.tolerances.form.test_wavelength_nm"),
                 "fringe counts inherit the document's test wavelength; say so per surface when the shop tests at another line",
             ));
+        }
+    }
+    if let Some(imperfections) = &tolerances.imperfections {
+        for (name, allowance) in [
+            ("coating_blemish", &imperfections.coating_blemish),
+            ("long_scratches", &imperfections.long_scratches),
+        ] {
+            if let Some(super::tolerances::ImperfectionAllowance::Legacy(text)) = allowance {
+                out.push(Diagnostic::warning(
+                    "W012",
+                    format!("{path}.tolerances.imperfections.{name}"),
+                    format!(
+                        "{name} is a free-text string (\"{text}\"); that form is deprecated and will be removed, so state it as a count and a grade, {{\"count\": N, \"grade_mm\": A}}"
+                    ),
+                ));
+            }
         }
     }
     if let Some(lidt) = &tolerances.lidt {
@@ -218,6 +253,201 @@ fn check_component_datums(doc: &ComponentDocument, out: &mut Vec<Diagnostic>) {
             ));
         }
     }
+}
+
+/// Checks the nominal outline against the surface apertures, and the diameter
+/// tolerance against the outline it tolerances.
+fn check_outline(doc: &ComponentDocument, out: &mut Vec<Diagnostic>) {
+    let has_diameter_tolerance = doc
+        .tolerances
+        .as_ref()
+        .is_some_and(|tolerances| tolerances.diameter_mm.is_some());
+    match &doc.outline {
+        Some(outline) => {
+            for (i, surface) in doc.surfaces.iter().enumerate() {
+                let Some(aperture) = &surface.aperture else {
+                    continue;
+                };
+                if let Some(overhang) = overhang(&aperture.outer, aperture.decenter_mm, &outline.shape) {
+                    out.push(Diagnostic::error(
+                        "E028",
+                        format!("surfaces[{i}].aperture.outer"),
+                        format!(
+                            "the surface's effective aperture extends beyond the part outline: {overhang}; the outline is the part diameter a drawing calls out, and an aperture is the clear area of one surface"
+                        ),
+                    ));
+                }
+            }
+        }
+        None if has_diameter_tolerance => out.push(Diagnostic::warning(
+            "W011",
+            "tolerances.diameter_mm",
+            "a diameter is toleranced but the component states no outline, so the tolerance has no nominal value to apply to",
+        )),
+        None => {}
+    }
+}
+
+/// An axis-aligned box, infinite on the sides that bound nothing.
+#[derive(Debug, Clone, Copy)]
+struct Bounds {
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+}
+
+impl Bounds {
+    /// The whole plane, for a region nothing bounds.
+    const UNBOUNDED: Self = Self {
+        min_x: f64::NEG_INFINITY,
+        max_x: f64::INFINITY,
+        min_y: f64::NEG_INFINITY,
+        max_y: f64::INFINITY,
+    };
+
+    /// The empty box, which widens to the first point folded into it.
+    const EMPTY: Self = Self {
+        min_x: f64::INFINITY,
+        max_x: f64::NEG_INFINITY,
+        min_y: f64::INFINITY,
+        max_y: f64::NEG_INFINITY,
+    };
+
+    /// The common part of two boxes. A region's box is a superset of the region,
+    /// so this stays a superset of the intersection.
+    fn intersect(self, other: Self) -> Self {
+        Self {
+            min_x: self.min_x.max(other.min_x),
+            max_x: self.max_x.min(other.max_x),
+            min_y: self.min_y.max(other.min_y),
+            max_y: self.max_y.min(other.max_y),
+        }
+    }
+
+    /// The same box, moved by an aperture decenter.
+    fn shifted(self, decenter_mm: Option<[f64; 2]>) -> Self {
+        let [dx, dy] = decenter_mm.unwrap_or([0.0, 0.0]);
+        Self {
+            min_x: self.min_x + dx,
+            max_x: self.max_x + dx,
+            min_y: self.min_y + dy,
+            max_y: self.max_y + dy,
+        }
+    }
+}
+
+/// The axis-aligned box a shape occupies.
+fn bounds(shape: &super::component::ShapeSpec) -> Bounds {
+    use super::component::ShapeSpec;
+    match shape {
+        ShapeSpec::Circle { radius_mm } => Bounds {
+            min_x: -radius_mm,
+            max_x: *radius_mm,
+            min_y: -radius_mm,
+            max_y: *radius_mm,
+        },
+        ShapeSpec::Rectangle {
+            half_width_mm,
+            half_height_mm,
+        } => Bounds {
+            min_x: -half_width_mm,
+            max_x: *half_width_mm,
+            min_y: -half_height_mm,
+            max_y: *half_height_mm,
+        },
+        ShapeSpec::Ellipse {
+            semi_axis_x_mm,
+            semi_axis_y_mm,
+        } => Bounds {
+            min_x: -semi_axis_x_mm,
+            max_x: *semi_axis_x_mm,
+            min_y: -semi_axis_y_mm,
+            max_y: *semi_axis_y_mm,
+        },
+        // Start from the empty box (min at +inf, max at -inf) so the vertices set the extent.
+        ShapeSpec::Polygon { vertices_mm } => vertices_mm.iter().fold(Bounds::EMPTY, |mut box_, vertex| {
+            box_.min_x = box_.min_x.min(vertex[0]);
+            box_.max_x = box_.max_x.max(vertex[0]);
+            box_.min_y = box_.min_y.min(vertex[1]);
+            box_.max_y = box_.max_y.max(vertex[1]);
+            box_
+        }),
+        // A half-plane is unbounded unless its normal lies along an axis, so normally it bounds
+        // nothing and the bounded shapes of an intersection carry the extent. Comparing boxes is
+        // a superset test either way: it can miss a corner that pokes out, never invent one, apart
+        // from a rotated cut whose partner is larger than the outline.
+        ShapeSpec::HalfPlane { normal_deg, offset_mm } => {
+            let (sin, cos) = normal_deg.to_radians().sin_cos();
+            let mut box_ = Bounds::UNBOUNDED;
+            // sin and cos of an exact right angle are not exactly zero, so the axis case needs a
+            // tolerance rather than an equality.
+            const ALONG_AN_AXIS: f64 = 1e-12;
+            if cos.abs() <= ALONG_AN_AXIS {
+                let bound = offset_mm / sin;
+                if sin > 0.0 {
+                    box_.max_y = bound;
+                } else {
+                    box_.min_y = bound;
+                }
+            } else if sin.abs() <= ALONG_AN_AXIS {
+                let bound = offset_mm / cos;
+                if cos > 0.0 {
+                    box_.max_x = bound;
+                } else {
+                    box_.min_x = bound;
+                }
+            }
+            box_
+        }
+        ShapeSpec::Intersection { shapes } => shapes
+            .iter()
+            .fold(Bounds::UNBOUNDED, |box_, shape| box_.intersect(bounds(shape))),
+    }
+}
+
+/// Describes how an aperture reaches past the outline, when it does.
+///
+/// A circle inside a circle is decided exactly, because that is the round part
+/// every drawing starts from; any other pair of shapes is decided on their
+/// bounding boxes.
+fn overhang(
+    aperture: &super::component::ShapeSpec,
+    decenter_mm: Option<[f64; 2]>,
+    outline: &super::component::ShapeSpec,
+) -> Option<String> {
+    use super::component::ShapeSpec;
+    if let (ShapeSpec::Circle { radius_mm: aperture_r }, ShapeSpec::Circle { radius_mm: outline_r }) =
+        (aperture, outline)
+    {
+        let [dx, dy] = decenter_mm.unwrap_or([0.0, 0.0]);
+        let offset = dx.hypot(dy);
+        return (offset + aperture_r > *outline_r).then(|| {
+            format!(
+                "the aperture is a circle of radius {aperture_r} mm decentred by {offset} mm, so it reaches {:.4} mm from the axis, and the outline is a circle of radius {outline_r} mm",
+                offset + aperture_r
+            )
+        });
+    }
+    let aperture_box = bounds(aperture).shifted(decenter_mm);
+    let outline_box = bounds(outline);
+    let outside = aperture_box.min_x < outline_box.min_x
+        || aperture_box.max_x > outline_box.max_x
+        || aperture_box.min_y < outline_box.min_y
+        || aperture_box.max_y > outline_box.max_y;
+    outside.then(|| {
+        format!(
+            "the aperture box spans x {:.4} to {:.4} mm and y {:.4} to {:.4} mm, the outline box x {:.4} to {:.4} mm and y {:.4} to {:.4} mm",
+            aperture_box.min_x,
+            aperture_box.max_x,
+            aperture_box.min_y,
+            aperture_box.max_y,
+            outline_box.min_x,
+            outline_box.max_x,
+            outline_box.min_y,
+            outline_box.max_y
+        )
+    })
 }
 
 /// Checks an assembly document without resolving its components.
@@ -647,6 +877,148 @@ mod tests {
         doc.datums.remove("A");
         let diags = validate_component(&doc);
         assert!(diags.iter().any(|d| d.code == "E005"), "{diags:?}");
+    }
+
+    #[test]
+    fn an_aperture_beyond_the_outline_is_an_error() {
+        let doc = achromat();
+        // The example's apertures are circles of radius 12.7 inside a 12.7 outline: flush, not over.
+        assert!(
+            validate_component(&doc).iter().all(|d| d.code != "E028"),
+            "{:?}",
+            validate_component(&doc)
+        );
+
+        let mut tight = achromat();
+        tight.outline = Some(super::super::component::OutlineSpec {
+            shape: super::super::component::ShapeSpec::Circle { radius_mm: 12.0 },
+        });
+        let diags = validate_component(&tight);
+        assert!(diags.iter().any(|d| d.code == "E028"), "{diags:?}");
+
+        // A decenter is allowed for, so a centred-but-offset aperture is caught as well.
+        let mut off_axis = achromat();
+        off_axis.outline = Some(super::super::component::OutlineSpec {
+            shape: super::super::component::ShapeSpec::Circle { radius_mm: 13.0 },
+        });
+        off_axis.surfaces[0].aperture.as_mut().expect("aperture").decenter_mm = Some([0.5, 0.0]);
+        let diags = validate_component(&off_axis);
+        assert!(diags.iter().any(|d| d.code == "E028"), "{diags:?}");
+    }
+
+    #[test]
+    fn shapes_other_than_two_circles_are_compared_by_their_bounding_boxes() {
+        let mut doc = achromat();
+        doc.outline = Some(super::super::component::OutlineSpec {
+            shape: super::super::component::ShapeSpec::Rectangle {
+                half_width_mm: 10.0,
+                half_height_mm: 10.0,
+            },
+        });
+        let diags = validate_component(&doc);
+        assert!(diags.iter().any(|d| d.code == "E028"), "{diags:?}");
+
+        // A D-cut that fits inside a square outline passes, obscured aperture and all.
+        let mut fits = achromat();
+        fits.outline = Some(super::super::component::OutlineSpec {
+            shape: super::super::component::ShapeSpec::Rectangle {
+                half_width_mm: 13.0,
+                half_height_mm: 13.0,
+            },
+        });
+        assert!(
+            validate_component(&fits).iter().all(|d| d.code != "E028"),
+            "{:?}",
+            validate_component(&fits)
+        );
+    }
+
+    #[test]
+    fn a_polygon_aperture_inside_the_outline_passes() {
+        let mut doc = achromat();
+        doc.outline = Some(super::super::component::OutlineSpec {
+            shape: super::super::component::ShapeSpec::Circle { radius_mm: 12.7 },
+        });
+        let square = super::super::component::ShapeSpec::Polygon {
+            vertices_mm: vec![[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]],
+        };
+        for surface in &mut doc.surfaces {
+            if let Some(aperture) = surface.aperture.as_mut() {
+                aperture.outer = square.clone();
+            }
+        }
+        let diags = validate_component(&doc);
+        assert!(diags.iter().all(|d| d.code != "E028"), "{diags:?}");
+    }
+
+    #[test]
+    fn an_unstated_reference_wavelength_is_not_serialized() {
+        let json = serde_json::to_string(&super::super::common::Conventions::default()).expect("serializes");
+        assert!(!json.contains("reference_wavelength_nm"), "{json}");
+    }
+
+    #[test]
+    fn a_diameter_tolerance_without_an_outline_is_a_warning() {
+        let mut doc = achromat();
+        doc.outline = None;
+        let diags = validate_component(&doc);
+        assert!(diags.iter().any(|d| d.code == "W011"), "{diags:?}");
+        assert!(diags.iter().all(|d| !d.is_error()), "{diags:?}");
+    }
+
+    #[test]
+    fn one_form_code_in_fringes_and_in_nm_is_an_error() {
+        let mut doc = achromat();
+        let tolerances = doc.surfaces[0].tolerances.as_mut().expect("tolerances");
+        tolerances.form = Some(super::super::tolerances::FormTolerances {
+            power_fringes: Some(3.0),
+            power_nm: Some(819.0),
+            ..Default::default()
+        });
+        let diags = validate_component(&doc);
+        let found = diags
+            .iter()
+            .find(|d| d.code == "E029")
+            .expect("the doubled code is reported");
+        assert!(found.message.contains("code A"), "{found:?}");
+    }
+
+    #[test]
+    fn a_power_in_nm_next_to_a_radius_tolerance_is_an_error() {
+        let mut doc = achromat();
+        let tolerances = doc.surfaces[3].tolerances.as_mut().expect("tolerances");
+        tolerances.form = Some(super::super::tolerances::FormTolerances {
+            power_nm: Some(819.0),
+            ..Default::default()
+        });
+        let diags = validate_component(&doc);
+        assert!(diags.iter().any(|d| d.code == "E006"), "{diags:?}");
+    }
+
+    #[test]
+    fn a_free_text_imperfection_allowance_is_a_deprecation_warning() {
+        let legacy: ComponentDocument = serde_json::from_str(
+            r#"{"format":"taffeta.component/1","name":"legacy","medium":{"ref":"N-BK7"},
+                "surfaces":[{"geometry":{"type":"plane"},"interaction":{"type":"refractive"},
+                  "tolerances":{"standard":"ISO 10110",
+                    "imperfections":{"count":3,"grade_mm":0.16,"coating_blemish":"4 x 0.1"}}}]}"#,
+        )
+        .expect("the legacy string form parses");
+        let diags = validate_component(&legacy);
+        let found = diags
+            .iter()
+            .find(|d| d.code == "W012")
+            .expect("the string form is deprecated");
+        assert_eq!(found.path, "surfaces[0].tolerances.imperfections.coating_blemish");
+        assert!(diags.iter().all(|d| !d.is_error()), "{diags:?}");
+
+        // The structured form the examples use says nothing.
+        let structured = achromat();
+        assert!(
+            validate_component(&structured).iter().all(|d| d.code != "W012"),
+            "{:?}",
+            validate_component(&structured)
+        );
     }
 
     #[test]

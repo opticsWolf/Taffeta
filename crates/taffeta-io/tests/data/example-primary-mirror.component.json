@@ -19,7 +19,12 @@
         "standard": "ISO 10110",
         "form": { "power_fringes": 2.0, "irregularity_fringes": 0.5 },
         "centering": { "tilt_arcmin": 1.0, "datum_ref": "A" },
-        "imperfections": { "count": 5, "grade_mm": 0.25, "edge_chips_mm": 0.5 }
+        "imperfections": {
+          "count": 5,
+          "grade_mm": 0.25,
+          "long_scratches": { "count": 2, "grade_mm": 0.25 },
+          "edge_chips_mm": 0.5
+        }
       }
     }
   ],
