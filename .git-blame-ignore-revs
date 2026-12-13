@@ -1,0 +1,5 @@
+# Formatting-only commits, skipped by git blame
+# (git config blame.ignoreRevsFile .git-blame-ignore-revs).
+
+# Adopt rustfmt: one-shot repo-wide formatting
+2928962ca1511584854a4add760c9601e66943df
