@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::common::{CoatingRef, Conventions, Datum, Datums, Fabrication, MediumRef, Meta, PlusMinus};
 use super::component::ComponentDocument;
+use super::tolerances::AssemblyTolerances;
 
 /// The `format` tag of an assembly document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -288,6 +289,13 @@ pub struct AssemblyDocument {
     /// Joints between them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interfaces: Vec<InterfaceSpec>,
+    /// Tolerances of the assembled stack as a whole, ISO 10110-14 wavefront.
+    ///
+    /// An assembly has no surfaces of its own, so this is the only place a
+    /// wavefront requirement for the finished assembly can sit. A component's
+    /// equivalent is `component.tolerances.wavefront`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerances: Option<AssemblyTolerances>,
     /// Manufacturing data the tracer ignores.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fabrication: Option<Fabrication>,

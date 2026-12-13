@@ -373,7 +373,8 @@
             "rms_t_nm": { "type": "number", "minimum": 0, "description": "ISO 10110-5 RMS total, code 3/ T." },
             "rms_i_nm": { "type": "number", "minimum": 0, "description": "ISO 10110-5 RMS irregularity, code 3/ I." },
             "rms_a_nm": { "type": "number", "minimum": 0, "description": "ISO 10110-5 RMS asymmetry, code 3/ A." },
-            "test_wavelength_nm": { "type": "number", "exclusiveMinimum": 0 }
+            "test_wavelength_nm": { "type": "number", "exclusiveMinimum": 0 },
+            "area": { "$ref": "#/$defs/test_area" }
           },
           "allOf": [
             { "$ref": "#/$defs/form_wavelength_nonzero" },
@@ -395,39 +396,11 @@
           "$ref": "#/$defs/centering"
         },
         "imperfections": {
-          "type": "object",
-          "description": "ISO 10110-7 surface imperfections, code 5/.",
-          "additionalProperties": false,
-          "required": ["count", "grade_mm"],
-          "properties": {
-            "count": { "type": "integer", "minimum": 0, "description": "ISO 10110-7 code 5/ N." },
-            "grade_mm": {
-              "type": "number",
-              "minimum": 0,
-              "description": "ISO 10110-7 code 5/ grade: the grade number A, whose square is the permitted imperfection area in mm2, so A is the square root of that area in mm. It is not a maximum imperfection size and not a diameter."
-            },
-            "coating_blemish": {
-              "description": "ISO 10110-7 code 5/ C coating blemish allowance: a count and a grade, as numbers.",
-              "oneOf": [
-                { "$ref": "#/$defs/imperfection_allowance" },
-                {
-                  "type": "string",
-                  "description": "Deprecated free-text form. Read for one release and reported as warning W012; use the {count, grade_mm} object instead."
-                }
-              ]
-            },
-            "long_scratches": {
-              "description": "ISO 10110-7 code 5/ L long-scratch allowance: a count and a grade, as numbers.",
-              "oneOf": [
-                { "$ref": "#/$defs/imperfection_allowance" },
-                {
-                  "type": "string",
-                  "description": "Deprecated free-text form. Read for one release and reported as warning W012; use the {count, grade_mm} object instead."
-                }
-              ]
-            },
-            "edge_chips_mm": { "type": "number", "minimum": 0, "description": "ISO 10110-7 code 5/ E." }
-          }
+          "$ref": "#/$defs/surface_imperfections"
+        },
+        "slope": {
+          "$ref": "#/$defs/slope",
+          "description": "ISO 10110-5 slope tolerance: how steeply the surface may deviate from its nominal figure over a stated sampling length. Separate from `form`, which bounds the height error itself."
         },
         "texture": {
           "type": "object",
@@ -616,6 +589,373 @@
         "assembly_material": {
           "$ref": "#/$defs/material_imperfections",
           "description": "The material imperfections of the finished cemented assembly as a whole, ISO 10110-18 codes 10/ 11/ 12/. It is component-level because the codes describe the joint: a cemented component is one part whose imperfections are checked after cementing. An assembly document has no such field in version 1."
+        },
+        "wavefront": {
+          "$ref": "#/$defs/wavefront",
+          "description": "Wavefront deformation of the finished part, ISO 10110-14 code 13/. A window, a doublet or a prism is specified by the wavefront it delivers rather than by the figure of each face, which is why this sits at component level. An assembly document states the same block under its own root `tolerances`."
+        }
+      }
+    },
+    "surface_imperfections": {
+      "type": "object",
+      "description": "ISO 10110-7 surface imperfections, code 5/. One definition, because a surface's imperfections and a coating's (Part 9 6 refers to Part 7) are the same structure.",
+      "additionalProperties": false,
+      "required": ["count", "grade_mm"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0, "description": "ISO 10110-7 code 5/ N." },
+        "grade_mm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "ISO 10110-7 code 5/ grade: the grade number A, whose square is the permitted imperfection area in mm2, so A is the square root of that area in mm. It is not a maximum imperfection size and not a diameter."
+        },
+        "coating_blemish": {
+          "description": "ISO 10110-7 code 5/ C coating blemish allowance: a count and a grade, as numbers.",
+          "oneOf": [
+            { "$ref": "#/$defs/imperfection_allowance" },
+            {
+              "type": "string",
+              "description": "Deprecated free-text form. Read for one release and reported as warning W012; use the {count, grade_mm} object instead."
+            }
+          ]
+        },
+        "long_scratches": {
+          "description": "ISO 10110-7 code 5/ L long-scratch allowance: a count and a grade, as numbers.",
+          "oneOf": [
+            { "$ref": "#/$defs/imperfection_allowance" },
+            {
+              "type": "string",
+              "description": "Deprecated free-text form. Read for one release and reported as warning W012; use the {count, grade_mm} object instead."
+            }
+          ]
+        },
+        "edge_chips_mm": { "type": "number", "minimum": 0, "description": "ISO 10110-7 code 5/ E." },
+        "area": {
+          "$ref": "#/$defs/test_area",
+          "description": "The area the allowance is inspected over, when it is not the surface's clear aperture. ISO 10110-7 states the imperfections of the part, which a shop reads over the area it was asked to check."
+        }
+      }
+    },
+    "xy_mm": {
+      "type": "array",
+      "description": "A point or a size `[x, y]` in mm.",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number" }
+    },
+    "xyz_mm": {
+      "type": "array",
+      "description": "A point `[x, y, z]` in mm.",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "number" }
+    },
+    "test_area": {
+      "description": "The area a tolerance applies over, when that is not the surface's clear aperture. ISO 10110-1 5.6, -5 5.2.6 and 5.2.7, -7, and -14 5.3 and 5.4. A drawing states one of two forms and never both: an explicit region in surface-local x/y, or a circular subaperture of a stated diameter, which either holds in every subaperture of that size inside the clear aperture (\"any 10 mm\") or in one patch. Stating both forms, or neither, is error E036, which this `oneOf` states as well.",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "An explicit region in surface-local x/y.",
+          "additionalProperties": false,
+          "required": ["shape"],
+          "properties": {
+            "shape": {
+              "$ref": "https://taffeta.dev/schema/taffeta.component/1#/$defs/shape",
+              "description": "The region the tolerance holds over, as a closed 2-D shape."
+            },
+            "decenter_mm": {
+              "$ref": "#/$defs/xy_mm",
+              "description": "Where the region sits, in mm. Absent means the surface axis."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "description": "A circular subaperture.",
+          "additionalProperties": false,
+          "required": ["subaperture_diameter_mm"],
+          "properties": {
+            "subaperture_diameter_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "The diameter of one circular patch, in mm."
+            },
+            "all_subapertures": {
+              "type": "boolean",
+              "default": false,
+              "description": "True when the tolerance holds in every subaperture of that size inside the clear aperture (\"any 10 mm\"); false or absent when it holds in one patch."
+            },
+            "decenter_mm": {
+              "$ref": "#/$defs/xy_mm",
+              "description": "Where the single patch sits, in mm. Absent means the surface axis, and meaningless together with all_subapertures, which tests every patch."
+            }
+          }
+        }
+      ]
+    },
+    "slope": {
+      "type": "object",
+      "description": "A slope tolerance, ISO 10110-5: how steeply the surface may deviate from its nominal figure over a stated sampling length, at least one of `peak` and `rms`. It is a separate callout from `form`, not another way of stating one.",
+      "additionalProperties": false,
+      "required": ["unit", "sampling_length_mm"],
+      "properties": {
+        "peak": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Maximum slope deviation, in `unit`."
+        },
+        "rms": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "rms slope deviation, in `unit`."
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["urad", "mrad", "arcmin", "arcsec"],
+          "description": "The unit `peak` and `rms` are stated in: microradians, milliradians, arcminutes or arcseconds."
+        },
+        "sampling_length_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The length one slope value is taken over, in mm."
+        },
+        "sampling_interval_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The spacing between samples in mm, when the drawing states one. It is shorter than `sampling_length_mm`, which the schema cannot compare and error E038 checks."
+        },
+        "evaluation": {
+          "type": "string",
+          "enum": ["1d", "2d"],
+          "default": "1d",
+          "description": "A 1-D profile scan, the form the 2015 edition states, or `2d`, the circular subpupils the 2026 edition adds."
+        },
+        "area": {
+          "$ref": "#/$defs/test_area",
+          "description": "The area the tolerance applies over, when it is not the clear aperture."
+        }
+      },
+      "allOf": [
+        {
+          "anyOf": [{ "required": ["peak"] }, { "required": ["rms"] }],
+          "description": "At least one value (error E037)."
+        }
+      ]
+    },
+    "field_angle": {
+      "type": "object",
+      "description": "A field angle in degrees, for an object point at infinity.",
+      "additionalProperties": false,
+      "required": ["field_angle_deg"],
+      "properties": {
+        "field_angle_deg": {
+          "$ref": "#/$defs/xy_mm",
+          "description": "The field angle [x, y] in degrees."
+        }
+      }
+    },
+    "object_point": {
+      "description": "Where a wavefront test's light comes from, ISO 10110-14 5.3: exactly one of a collimated input, stated as a field angle, and a finite object point in the component or assembly frame.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["at_infinity"],
+          "properties": {
+            "at_infinity": { "$ref": "#/$defs/field_angle" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["position_mm"],
+          "properties": {
+            "position_mm": {
+              "$ref": "#/$defs/xyz_mm",
+              "description": "The object point [x, y, z] in mm, in the component or assembly frame."
+            }
+          }
+        }
+      ]
+    },
+    "image_point": {
+      "type": "object",
+      "description": "Where a wavefront test's light is evaluated, ISO 10110-14 5.3.",
+      "additionalProperties": false,
+      "required": ["position_mm"],
+      "properties": {
+        "position_mm": {
+          "$ref": "#/$defs/xyz_mm",
+          "description": "The image point [x, y, z] in mm, in the component or assembly frame."
+        }
+      }
+    },
+    "target_zernike_nm": {
+      "type": "object",
+      "description": "One target Zernike coefficient, in nm of wavefront: the design's own residual, which a measurement subtracts before the stated limits are compared with it.",
+      "additionalProperties": false,
+      "required": ["noll", "coefficient_nm"],
+      "properties": {
+        "noll": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based Noll index. A repeated index is error E040, which this array's items cannot express."
+        },
+        "coefficient_nm": {
+          "type": "number",
+          "description": "The design coefficient in nm of wavefront."
+        }
+      }
+    },
+    "wavefront": {
+      "type": "object",
+      "description": "Wavefront deformation, ISO 10110-14:2018 code 13/. The values are wavefront, not surface height: one reflection doubles the surface error it sees, so a surface irregularity of 100 nm is 200 nm of wavefront, and `form` is where the surface figure belongs. At least one of the six value codes is required (error E039).",
+      "additionalProperties": false,
+      "required": ["wavelength_nm"],
+      "properties": {
+        "wavelength_nm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The wavelength the wavefront was measured at, in nm."
+        },
+        "pass": {
+          "type": "string",
+          "enum": ["single", "double"],
+          "default": "single",
+          "description": "Single or double pass. A shop often tests a mirror in autocollimation, which passes the light twice; Format 1 stores the value the drawing specifies and never converts it, so `pass` says which one that is."
+        },
+        "power_nm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Code A: peak-to-valley power, in nm of wavefront."
+        },
+        "irregularity_nm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Code B: peak-to-valley irregularity, in nm of wavefront."
+        },
+        "rot_sym_nm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Code C: peak-to-valley rotational-symmetric irregularity, in nm of wavefront."
+        },
+        "rms_t_nm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "RMS total, in nm of wavefront."
+        },
+        "rms_i_nm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "RMS irregularity, in nm of wavefront."
+        },
+        "rms_a_nm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "RMS asymmetry, in nm of wavefront."
+        },
+        "area": {
+          "$ref": "#/$defs/test_area",
+          "description": "The area the requirement holds over, when it is not the clear aperture: \"wavefront over 20 mm\", for example."
+        },
+        "object_point": { "$ref": "#/$defs/object_point" },
+        "image_point": { "$ref": "#/$defs/image_point" },
+        "target_zernike_nm": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/target_zernike_nm" },
+          "description": "The design's Zernike residual, in nm of wavefront, subtracted before the limits above are evaluated."
+        }
+      },
+      "allOf": [
+        {
+          "anyOf": [
+            { "required": ["power_nm"] },
+            { "required": ["irregularity_nm"] },
+            { "required": ["rot_sym_nm"] },
+            { "required": ["rms_t_nm"] },
+            { "required": ["rms_i_nm"] },
+            { "required": ["rms_a_nm"] }
+          ],
+          "description": "At least one value (error E039)."
+        }
+      ]
+    },
+    "coating_requirement": {
+      "type": "object",
+      "description": "One numeric requirement of a coating, ISO 10110-9: a reflectance, transmittance or absorptance limit over a wavelength band at an angle of incidence. A band whose ends are out of order, or a percentage off the scale, is error E041, which this schema states in part and the loader completes.",
+      "additionalProperties": false,
+      "required": ["quantity", "limit", "value_pct", "band_nm"],
+      "properties": {
+        "quantity": {
+          "type": "string",
+          "enum": ["R", "T", "A"],
+          "description": "Reflectance, transmittance or absorptance."
+        },
+        "limit": {
+          "type": "string",
+          "enum": ["max", "min", "average_max", "average_min"],
+          "description": "A maximum or minimum no value in the band may cross, or one of the two on the mean over the band."
+        },
+        "value_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "The limit in percent, which is how a drawing states R < 0.5 %."
+        },
+        "band_nm": {
+          "type": "array",
+          "description": "The wavelength band [min, max] in nm. Both ends are above zero, and equal ends state a single line; the order the schema cannot compare, so error E041 checks it.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "aoi_deg": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 90,
+          "default": 0,
+          "description": "The angle of incidence in degrees, from 0 up to but not including 90."
+        },
+        "polarization": {
+          "type": "string",
+          "enum": ["s", "p", "average"],
+          "default": "average",
+          "description": "The polarization the requirement holds for: perpendicular to the plane of incidence, parallel to it, or the mean of the two."
+        }
+      }
+    },
+    "coating_spec": {
+      "type": "object",
+      "description": "What a drawing requires of a coating, ISO 10110-9:2016. It is not the stack: `coating` names the design that is to be deposited, and this says what the drawing holds it to, so a catalogue stack and a requirement can be checked against each other without either being derived from the other. No code evaluates a stack against this block; the coating LUT is where that check goes.",
+      "additionalProperties": false,
+      "required": ["function", "requirements"],
+      "properties": {
+        "function": {
+          "type": "string",
+          "enum": [
+            "antireflection",
+            "high_reflection",
+            "beam_splitter",
+            "filter",
+            "polarizer",
+            "protective",
+            "other"
+          ],
+          "description": "What the coating is for."
+        },
+        "requirements": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/coating_requirement" },
+          "description": "The numeric requirements, at least one: a coating named with no limit says nothing a shop can hold. Empty is error E042."
+        },
+        "area": {
+          "$ref": "#/$defs/test_area",
+          "description": "The area the coating covers, when it is not all of the clear aperture."
+        },
+        "imperfections": {
+          "$ref": "#/$defs/surface_imperfections",
+          "description": "The coating's own imperfections. Part 9 6 refers to Part 7, so this is the surface imperfection block and not a copy of it."
         }
       }
     }

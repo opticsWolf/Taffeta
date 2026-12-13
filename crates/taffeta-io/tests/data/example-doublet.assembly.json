@@ -40,5 +40,19 @@
   "fabrication": {
     "notes": ["NOA61 fallback values n_d 1.56, V_d 40 are approximate, for loading without a cement catalogue."]
   },
+  "tolerances": {
+    "wavefront": {
+      "wavelength_nm": 632.8,
+      "pass": "double",
+      "irregularity_nm": 126.6,
+      "rms_t_nm": 40.0,
+      "area": { "subaperture_diameter_mm": 20.0 },
+      "object_point": { "position_mm": [0.0, 0.0, -1000.0] },
+      "target_zernike_nm": [
+        { "noll": 4, "coefficient_nm": -35.0 },
+        { "noll": 11, "coefficient_nm": 8.0 }
+      ]
+    }
+  },
   "meta": { "sku": "EXAMPLE-CEMENTED-DOUBLET", "illustrative": true }
 }

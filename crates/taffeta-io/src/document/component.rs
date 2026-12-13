@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::common::{CoatingRef, Conventions, Datum, Datums, Fabrication, MediumRef, Meta};
-use super::tolerances::{ComponentTolerances, SurfaceTolerances};
+use super::tolerances::{CoatingSpec, ComponentTolerances, SurfaceTolerances};
 
 /// The `format` tag of a component document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -60,6 +60,13 @@ pub struct SurfaceSpec {
     /// Coating, by catalog name or explicit stack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coating: Option<CoatingRef>,
+    /// What the drawing requires of that coating, ISO 10110-9.
+    ///
+    /// [`Self::coating`] names the design stack and this states the numbers it
+    /// has to meet, so neither is derived from the other and a shop can be held
+    /// to the requirement without the design being published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coating_spec: Option<CoatingSpec>,
     /// Clear aperture in surface-local x/y.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aperture: Option<ApertureSpec>,

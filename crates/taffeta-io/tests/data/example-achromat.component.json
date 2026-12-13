@@ -36,15 +36,40 @@
       "geometry": { "type": "conic", "radius_mm": 61.0, "conic": 0.0 },
       "interaction": { "type": "refractive" },
       "coating": { "ref": "ar_bbar", "optional": true },
+      "coating_spec": {
+        "function": "antireflection",
+        "requirements": [
+          {
+            "quantity": "R",
+            "limit": "max",
+            "value_pct": 0.5,
+            "band_nm": [450.0, 650.0],
+            "aoi_deg": 0.0,
+            "polarization": "average"
+          },
+          { "quantity": "R", "limit": "average_max", "value_pct": 0.25, "band_nm": [450.0, 650.0] }
+        ],
+        "imperfections": { "count": 4, "grade_mm": 0.1 }
+      },
       "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
       "to_next_mm": 6.5,
       "medium_after": { "ref": "N-BK7" },
       "tolerances": {
         "standard": "ISO 10110",
         "to_next_mm": { "plus": 0.05, "minus": -0.05 },
-        "form": { "power_fringes": 3.0, "irregularity_fringes": 0.5, "test_wavelength_nm": 546.07 },
+        "form": {
+          "power_fringes": 3.0,
+          "irregularity_fringes": 0.5,
+          "test_wavelength_nm": 546.07,
+          "area": { "subaperture_diameter_mm": 10.0, "all_subapertures": true }
+        },
         "centering": { "tilt_arcmin": 2.0, "datum_ref": "A" },
-        "imperfections": { "count": 3, "grade_mm": 0.16, "coating_blemish": { "count": 4, "grade_mm": 0.1 } },
+        "imperfections": {
+          "count": 3,
+          "grade_mm": 0.16,
+          "coating_blemish": { "count": 4, "grade_mm": 0.1 },
+          "area": { "shape": { "type": "circle", "radius_mm": 12.0 } }
+        },
         "texture": { "grade": "P3", "rq_nm": 2.0 }
       }
     },
@@ -76,6 +101,15 @@
       "tolerances": {
         "standard": "ISO 10110",
         "radius_mm": { "plus": 0.5, "minus": -0.5 },
+        "slope": {
+          "peak": 25.0,
+          "rms": 5.0,
+          "unit": "urad",
+          "sampling_length_mm": 1.0,
+          "sampling_interval_mm": 0.1,
+          "evaluation": "2d",
+          "area": { "subaperture_diameter_mm": 8.0 }
+        },
         "centering": { "tilt_arcmin": 2.0, "datum_ref": "B" },
         "texture": {
           "roughness": { "parameter": "Rq", "value_nm": 1.0, "band_per_mm": [2.5, 100.0] },
@@ -92,7 +126,21 @@
     "untoleranced": "ISO 10110-11",
     "diameter_mm": { "plus": 0.0, "minus": -0.1 },
     "center_thickness_mm": { "plus": 0.1, "minus": -0.1 },
-    "assembly_material": { "inhomogeneity_class": 4, "striae_class": 2 }
+    "assembly_material": { "inhomogeneity_class": 4, "striae_class": 2 },
+    "wavefront": {
+      "wavelength_nm": 632.8,
+      "pass": "single",
+      "power_nm": 150.0,
+      "irregularity_nm": 60.0,
+      "rot_sym_nm": 30.0,
+      "rms_t_nm": 20.0,
+      "rms_i_nm": 10.0,
+      "rms_a_nm": 5.0,
+      "area": { "subaperture_diameter_mm": 20.0 },
+      "object_point": { "at_infinity": { "field_angle_deg": [0.0, 0.0] } },
+      "image_point": { "position_mm": [0.0, 0.0, 100.0] },
+      "target_zernike_nm": [{ "noll": 4, "coefficient_nm": 12.0 }]
+    }
   },
   "fabrication": {
     "edge": {

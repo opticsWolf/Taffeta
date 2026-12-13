@@ -63,6 +63,10 @@
         "geometry": { "$ref": "#/$defs/geometry" },
         "interaction": { "$ref": "#/$defs/interaction" },
         "coating": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/coating_ref" },
+        "coating_spec": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/coating_spec",
+          "description": "What the drawing requires of that coating, ISO 10110-9: the band of reflectance or transmittance limits it has to meet, the area it covers and its own imperfections. `coating` names the design stack and this states the numbers, so neither is derived from the other."
+        },
         "aperture": { "$ref": "#/$defs/aperture" },
         "to_next_mm": {
           "type": "number",

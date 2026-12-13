@@ -23,7 +23,12 @@
       "medium_after": { "ref": "N-BK7" },
       "tolerances": {
         "standard": "ISO 10110",
-        "form": { "power_nm": 31.6, "irregularity_nm": 6.3, "rot_sym_nm": 3.2 }
+        "form": {
+          "power_nm": 31.6,
+          "irregularity_nm": 6.3,
+          "rot_sym_nm": 3.2,
+          "area": { "shape": { "type": "circle", "radius_mm": 10.0 }, "decenter_mm": [-1.0, 0.0] }
+        }
       }
     },
     {

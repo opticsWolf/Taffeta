@@ -11,6 +11,15 @@
       "geometry": { "type": "conic", "radius_mm": -400.0, "conic": -1.0 },
       "interaction": { "type": "reflective" },
       "coating": { "ref": "protected_silver", "optional": true },
+      "coating_spec": {
+        "function": "high_reflection",
+        "requirements": [
+          { "quantity": "R", "limit": "min", "value_pct": 96.0, "band_nm": [500.0, 1000.0], "aoi_deg": 0.0 },
+          { "quantity": "A", "limit": "max", "value_pct": 1.0, "band_nm": [500.0, 1000.0] }
+        ],
+        "area": { "shape": { "type": "circle", "radius_mm": 72.0 } },
+        "imperfections": { "count": 5, "grade_mm": 0.4 }
+      },
       "aperture": {
         "outer": { "type": "circle", "radius_mm": 75.0 },
         "obscurations": [{ "type": "circle", "radius_mm": 20.0 }]

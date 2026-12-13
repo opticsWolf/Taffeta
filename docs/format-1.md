@@ -153,11 +153,15 @@ drawing and a glass catalogue quote.
 | -18 (§7.4.3–7.4.5) | `medium.tolerances` | `striae_wavefront_class` (the §7.4.3 class table), `striae_directions` (the §7.4.5 test directions) |
 | -18 (§8) | `medium.tolerances`, `.blank`, `assembly_material` | `no_requirement` |
 | 12123 | `medium.tolerances` | `delta_n`, `delta_vd_pct`, `lot_variation_n`, `lot_variation_vd_pct` |
-| -5 (`3/`) | `surfaces[i].tolerances.form` | `power_fringes` / `power_nm`, `irregularity_fringes` / `irregularity_nm`, `rot_sym_fringes` / `rot_sym_nm`, `rms_t_nm`, `rms_i_nm`, `rms_a_nm`, `test_wavelength_nm` |
+| -5 (`3/`) | `surfaces[i].tolerances.form` | `power_fringes` / `power_nm`, `irregularity_fringes` / `irregularity_nm`, `rot_sym_fringes` / `rot_sym_nm`, `rms_t_nm`, `rms_i_nm`, `rms_a_nm`, `test_wavelength_nm`, `area` |
 | -6 (`4/`) | `surfaces[i].tolerances.centering` | `tilt_arcmin`, `decenter_mm`, `datum_ref` |
-| -7 (`5/`) | `surfaces[i].tolerances.imperfections` | `count`, `grade_mm`, `coating_blemish: {count, grade_mm}`, `long_scratches: {count, grade_mm}`, `edge_chips_mm` |
+| -7 (`5/`) | `surfaces[i].tolerances.imperfections` | `count`, `grade_mm`, `coating_blemish: {count, grade_mm}`, `long_scratches: {count, grade_mm}`, `edge_chips_mm`, `area` |
 | -8 | `surfaces[i].tolerances.texture` | `grade` (`P1`–`P4`, `G`), `roughness: {parameter, value_nm, band_per_mm}`, `waviness: {value_nm, band_per_mm}`, `psd: {kind, a, b, band_per_mm}`, `rms_slope_urad: {value, areal, band_per_mm}`, `lay`, and the deprecated `rq_nm` |
 | -17 (`6/`) | `surfaces[i].tolerances.lidt` | `mode`, `value`, `unit`, `wavelength_nm`, `pulse_ns` |
+| -5 slope | `surfaces[i].tolerances.slope` | `peak`, `rms`, `unit` (`urad`, `mrad`, `arcmin`, `arcsec`), `sampling_length_mm`, `sampling_interval_mm`, `evaluation` (`1d`, `2d`), `area` |
+| -14 (`13/`) | `component.tolerances.wavefront`, `assembly.tolerances.wavefront` | `wavelength_nm`, `pass` (`single`, `double`), `power_nm`, `irregularity_nm`, `rot_sym_nm`, `rms_t_nm`, `rms_i_nm`, `rms_a_nm`, `area`, `object_point`, `image_point`, `target_zernike_nm` |
+| -9 (requirement) | `surfaces[i].coating_spec` | `function`, `requirements: {quantity, limit, value_pct, band_nm, aoi_deg, polarization}`, `area`, `imperfections` |
+| -1, -5, -7, -14 (test areas) | `form.area`, `imperfections.area`, `slope.area`, `wavefront.area`, `coating_spec.area` | `shape` with `decenter_mm`, or `subaperture_diameter_mm` with `all_subapertures` |
 | -11 / 2768 | `component.tolerances` | `general_mechanical`, `untoleranced`, `diameter_mm`, `center_thickness_mm`, `assembly_material` |
 | -6 (`4/t`) | `interfaces[i].tolerances` | `cement_wedge_arcmin`, `bond_thickness_mm` |
 | -1, -9 (edge) | `fabrication.edge` | `thickness_mm`, `texture` (`ground`, `fine_ground`, `polished`), `blackened`, `protective_treatment` |
@@ -250,6 +254,107 @@ There is no new field for a **chamfer per edge**: `fabrication` already exists o
 on each surface, so a specific edge's chamfer is that surface's `fabrication.chamfer`, and the
 component-level one is the general callout.
 
+### Test areas (ISO 10110-1 §5.6, -5 §5.2.6 and §5.2.7, -7, -14 §5.3 and §5.4)
+
+A tolerance holds over the surface's clear aperture Ø_e unless the drawing says otherwise, and those
+"unless" cases are common: "figure in any 10 mm subaperture", "wavefront over Ø 20", a coating that
+stops 3 mm short of the edge. `area` is that statement, one shared definition used by `form`,
+`imperfections`, `slope`, `wavefront` and `coating_spec`, and it is exactly one of two forms:
+
+```json
+{"shape": {"type": "circle", "radius_mm": 10.0}, "decenter_mm": [-1.0, 0.0]}
+{"subaperture_diameter_mm": 10.0, "all_subapertures": true}
+```
+
+- The **shape** form is an explicit region in surface-local x/y, and `decenter_mm` moves it. A
+  D-cut lens uses it to keep the figure callout clear of the flat.
+- The **subaperture** form is a circular patch of `subaperture_diameter_mm`. With
+  `all_subapertures: true` the tolerance holds in *every* patch of that size inside Ø_e — the
+  "any 10 mm" of a shop drawing; false or absent means one patch, centred on the axis unless
+  `decenter_mm` moves it. `all_subapertures` belongs to this form only.
+
+In Rust both forms are fields of one `TestArea` struct rather than variants of an untagged enum, so
+the loader can *report* a document that states both or neither instead of serde failing with no
+code: error `E036` is that report, and `TestArea::states_one_form()` is the rule. The struct keeps
+`deny_unknown_fields`, so a misspelled `decenter_mm` is still an error at the API edge; the schema
+states the same rule with a `oneOf`, so a mixed area never validates either. `TestArea::subaperture()`
+hands a caller `(diameter, centre)` whichever form the document used.
+
+A region that reaches past the surface's aperture is **warning** `W014`, not an error: a shop may
+deliberately test a larger area (a full-part interferogram, a coupon), and the tolerance then has no
+aperture to hold it. The comparison reuses the bounding-box helpers that `E028` uses for an aperture
+against the outline — a circle inside a circle exactly, anything else by bounding box — and it
+allows for the aperture's own `decenter_mm`.
+
+### Slope tolerances (ISO 10110-5)
+
+`tolerances.slope` bounds the gradient of the figure rather than the figure itself, which is why it
+is a callout beside `3/` and not another way of writing it:
+
+```json
+{"peak": 25.0, "rms": 5.0, "unit": "urad", "sampling_length_mm": 1.0,
+ "sampling_interval_mm": 0.1, "evaluation": "2d", "area": {"subaperture_diameter_mm": 8.0}}
+```
+
+At least one of `peak` and `rms` is stated, each greater than zero (`E037`); `sampling_length_mm` is
+required and the interval, when given, is positive and shorter than it (`E038`). `unit` is one of
+`urad`, `mrad`, `arcmin` and `arcsec`, and `SlopeTolerances::in_microradians()` returns both values in
+µrad whatever the drawing states, so an analysis never compares a slope in arcseconds with one in
+radians by accident. `evaluation` is `1d` (a profile scan, the default and the 2015 edition's form)
+or `2d` (the circular subpupils the 2026 edition adds).
+
+### Wavefront deformation, code `13/` (ISO 10110-14:2018)
+
+Windows, doublets and assemblies are usually specified by the wavefront they deliver, not by the
+figure of each face, and that is `tolerances.wavefront`: on a component
+(`component.tolerances.wavefront`) and on an assembly (`assembly.tolerances.wavefront`, the only
+property of the assembly's `tolerances` block for now).
+
+**The values are wavefront, not surface height.** One reflection doubles the surface error it sees,
+so 100 nm of surface irregularity is 200 nm of wavefront. `form` is where the surface figure belongs
+and this block is where the wave that leaves the part belongs; a document that mixes them is wrong by
+a factor of two for a mirror.
+
+- `wavelength_nm` is the test wavelength, and at least one of `power_nm` (A), `irregularity_nm` (B),
+  `rot_sym_nm` (C), `rms_t_nm`, `rms_i_nm` and `rms_a_nm` must be stated (`E039`).
+- `pass` is `single` (default) or `double`. A shop routinely tests a mirror in autocollimation, so
+  the drawing has to say which pass its number is for. Format 1 stores the specified value and never
+  converts: `pass` is a statement about the number, not a factor applied to it.
+- `area` is a test area; `object_point` is exactly one of `{"at_infinity": {"field_angle_deg": [x, y]}}`
+  for a collimated input and `{"position_mm": [x, y, z]}` for a finite one, in the component or
+  assembly frame; `image_point: {"position_mm": [x, y, z]}` is the point it is evaluated at.
+- `target_zernike_nm: [{noll, coefficient_nm}]` is the design's own residual, in nm of wavefront,
+  which a measurement subtracts before the limits are compared. Noll indices count from 1 and each
+  term appears once (`E040`); `uniqueItems` cannot say that — it compares whole objects — so the
+  loader is what checks it.
+
+### Coating requirement (ISO 10110-9:2016)
+
+`coating` names the design stack. `surfaces[i].coating_spec` is what the drawing *requires* of it:
+
+```json
+{"function": "antireflection",
+ "requirements": [
+   {"quantity": "R", "limit": "max", "value_pct": 0.5, "band_nm": [450.0, 650.0],
+    "aoi_deg": 0.0, "polarization": "average"},
+   {"quantity": "R", "limit": "average_max", "value_pct": 0.25, "band_nm": [450.0, 650.0]}],
+ "area": {"shape": {"type": "circle", "radius_mm": 12.0}},
+ "imperfections": {"count": 4, "grade_mm": 0.1}}
+```
+
+`quantity` is `R`, `T` or `A`; `limit` is `max`, `min`, `average_max` or `average_min`; `value_pct`
+is a percentage from 0 to 100; `band_nm` is `0 < min ≤ max` in nm, equal ends meaning a single line;
+`aoi_deg` is the angle of incidence in degrees from 0 up to but not including 90, default 0; and
+`polarization` is `s`, `p` or `average` (default `average`). A requirement outside those ranges is
+`E041`, and a `coating_spec` with no requirement at all is `E042`: a coating named with no number
+says nothing a shop can hold. `imperfections` is the *same* `Imperfections` type the surface uses,
+because Part 9 §6 refers to Part 7 rather than restating it. A requirement on an **absorbing** face
+is warning `W015`: nothing evaluates a stack there, so the requirement has nothing to hold.
+
+No code evaluates a stack against these requirements in version 1. The coating LUT is where that
+check goes: it can compute R, T and A over a band at an angle for a named stack, and comparing those
+numbers with `requirements` is exactly the missing step.
+
 ### Deferred ISO 10110 fields
 
 - **Catalogue tolerance steps.** A drawing may quote a manufacturer's tolerance step or class for
@@ -259,6 +364,18 @@ component-level one is the general callout.
   modelled rather than guessed at. `inhomogeneity_class` stays the class number.
 - **The assembly-document material scope.** `taffeta.assembly/1` has no `assembly_material` field in
   version 1; the codes `10/ 11/ 12/` are stated on the cemented component itself.
+- **Part 5's rare forms.** The Zernike residual form (a simple mid-spatial-frequency spec), the
+  Zernike coefficient table for surface figure, local curvature, and permission for a trimmed PV
+  (`PVr`, `PV%`) are all deferred: each needs the standard's own tables or a trimming rule, and none
+  of them is what a shop writes on a first drawing. Note the difference from
+  `wavefront.target_zernike_nm`, which is Part 14's *target* aberration list in nm of wavefront and
+  is in version 1; Part 5's forms specify the surface.
+- **Separate X and Y slope for cylinders (`AX:AY`).** `slope` is one pair of values over one area.
+  A cylinder that may deviate differently along its two meridians needs the pair split, which is a
+  new shape of field rather than a new value, so it waits for Part 5's full text.
+- **Part 7's rare forms.** The visibility method, scratch-and-dig notation, the maximum-width
+  notation, concentration rules and test-method suffixes are deferred. Version 1 stores the count
+  and the grade, which is what `5/ N × A` states.
 
 ### Outline versus aperture (Ø and Ø_e)
 
@@ -295,10 +412,10 @@ outline to apply to (`W011`).
 
 `validate_component` / `validate_assembly_with` return `Diagnostic { severity, code, path,
 message }`. Errors block loading, warnings do not. Codes are stable: `E001`–`E010` component
-structure, `E011`–`E027` assembly structure and placement, `E028`–`E035` component tolerance,
-texture and fabrication conflicts, `W001`–`W013` warnings (redundant frame, unread `replace_with`,
-unresolved component, unstated standard, frame disagreement, an untoleranced diameter, two
-deprecated forms).
+structure, `E011`–`E027` assembly structure and placement, `E028`–`E042` component tolerance,
+test-area, slope, wavefront and coating conflicts, `W001`–`W015` warnings (redundant frame, unread
+`replace_with`, unresolved component, unstated standard, frame disagreement, an untoleranced
+diameter, two deprecated forms, a test area past the aperture, a requirement on an absorbing face).
 
 The codes added for the ISO 10110 additions:
 
@@ -320,6 +437,20 @@ The codes added for Part 18 material scopes, Part 8 texture and Part 1/-9 fabric
 | `E034` | A chamfer with both widths (`face_width_mm` and `face_width_range_mm`) or with neither. Also in the schema, as a `oneOf`. |
 | `E035` | A chamfer width that is not one: a negative `face_width_mm`, or a `face_width_range_mm` that is not `0 ≤ min ≤ max`. |
 | `W013` | `texture.rq_nm` is used. It is the deprecated alias of the roughness block, and it states no band, so no measurement can be checked against it. |
+
+The codes added for test areas, slope, wavefront and the coating requirement:
+
+| Code | Meaning |
+|---|---|
+| `E036` | A `test_area` that states both forms or neither, or a `shape` form that also carries `all_subapertures`. Exactly one form belongs, and the schema says so with a `oneOf`; this is the report for a document built through the API. |
+| `E037` | A slope tolerance with neither `peak` nor `rms`, or one of them not greater than zero. |
+| `E038` | A slope sampling geometry that is not one: `sampling_length_mm` not greater than zero, or `sampling_interval_mm` not in `(0, sampling_length_mm)`. |
+| `E039` | A wavefront block with no value: none of `power_nm`, `irregularity_nm`, `rot_sym_nm`, `rms_t_nm`, `rms_i_nm`, `rms_a_nm`. The wavelength and the test geometry say how it was measured, not how large it may be. |
+| `E040` | A `target_zernike_nm` term with a Noll index below 1, or a repeated index. `uniqueItems` compares whole objects, so the repeated index is the loader's check. |
+| `E041` | A coating requirement outside its ranges: `value_pct` not in `[0, 100]`, a `band_nm` that is not `0 < min ≤ max`, or `aoi_deg` not in `[0, 90)`. |
+| `E042` | A `coating_spec` with an empty `requirements`: a coating named with no limit says nothing a shop can hold. The schema requires at least one item. |
+| `W014` | A test area that reaches beyond the surface's clear aperture. A shop may deliberately test a larger area, so this is a warning; the comparison is the `E028` bounding-box rule and it allows for the aperture's decenter. |
+| `W015` | A `coating_spec` on a surface whose `interaction` is `absorbing`. Nothing evaluates a stack at a face that ends the ray, so the requirement has nothing to hold. |
 
 The placement codes, added with the resolver:
 

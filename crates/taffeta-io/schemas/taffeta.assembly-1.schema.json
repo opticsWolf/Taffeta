@@ -49,11 +49,25 @@
     "fabrication": {
       "$ref": "https://taffeta.dev/schema/taffeta.fabrication/1"
     },
+    "tolerances": {
+      "$ref": "#/$defs/assembly_tolerances",
+      "description": "Tolerances of the assembled stack as a whole, ISO 10110-14 wavefront. An assembly has no surfaces of its own, so this is the only place a wavefront requirement for the finished assembly can sit; a component's equivalent is `tolerances.wavefront` on the component document."
+    },
     "meta": {
       "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta"
     }
   },
   "$defs": {
+    "assembly_tolerances": {
+      "type": "object",
+      "description": "Tolerances of a whole assembly document. ISO 10110-14 states wavefront deformation for an assembly as it does for a component, so the block is the same definition; this object exists so that later assembly-level tolerances join it instead of the document root.",
+      "additionalProperties": false,
+      "properties": {
+        "wavefront": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/wavefront"
+        }
+      }
+    },
     "surface_ref": {
       "type": "string",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*(/([A-Za-z_][A-Za-z0-9_]*|[0-9]+))?$",

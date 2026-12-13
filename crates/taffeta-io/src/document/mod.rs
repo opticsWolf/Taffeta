@@ -50,8 +50,11 @@ pub use component::{
 };
 pub use placement::{Resolved, resolve_placements};
 pub use tolerances::{
-    BandPerMm, Centering, ComponentTolerances, FormInNanometres, FormTolerances, ImperfectionAllowance, Imperfections,
-    Lay, Lidt, LidtMode, LidtUnit, PsdKind, PsdLimit, RmsSlope, Roughness, RoughnessParameter, SurfaceTolerances,
-    Texture, TextureGrade, TolerancingStandard, UntolerancedStandard, Waviness,
+    AssemblyTolerances, BandPerMm, Centering, CoatingFunction, CoatingLimit, CoatingQuantity, CoatingRequirement,
+    CoatingSpec, ComponentTolerances, FieldAngle, FormInNanometres, FormTolerances, ImagePoint, ImperfectionAllowance,
+    Imperfections, Lay, Lidt, LidtMode, LidtUnit, ObjectPoint, Polarization, PsdKind, PsdLimit, RmsSlope, Roughness,
+    RoughnessParameter, SlopeEvaluation, SlopeInMicroradians, SlopeTolerances, SlopeUnit, SurfaceTolerances,
+    TargetZernikeNm, TestArea, Texture, TextureGrade, TolerancingStandard, UntolerancedStandard, WavefrontPass,
+    WavefrontTolerances, Waviness,
 };
 pub use validate::{Diagnostic, Severity, validate_assembly, validate_assembly_with, validate_component};

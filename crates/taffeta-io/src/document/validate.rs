@@ -11,8 +11,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::assembly::{AssemblyDocument, ComponentRef, InterfaceKind, SurfaceAddress};
-use super::component::ComponentDocument;
-use super::tolerances::SurfaceTolerances;
+use super::component::{ApertureSpec, ComponentDocument, InteractionSpec, ShapeSpec};
+use super::tolerances::{
+    CoatingRequirement, CoatingSpec, Imperfections, SlopeTolerances, SurfaceTolerances, TestArea, WavefrontTolerances,
+};
 
 /// How serious a diagnostic is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +100,22 @@ pub fn validate_component(doc: &ComponentDocument) -> Vec<Diagnostic> {
             _ => {}
         }
         if let Some(tolerances) = &surface.tolerances {
-            check_surface_tolerances(&path, tolerances, &doc.datums, &mut out);
+            check_surface_tolerances(&path, tolerances, &doc.datums, surface.aperture.as_ref(), &mut out);
+        }
+        if let Some(coating_spec) = &surface.coating_spec {
+            if matches!(surface.interaction, InteractionSpec::Absorbing { .. }) {
+                out.push(Diagnostic::warning(
+                    "W015",
+                    format!("{path}.coating_spec"),
+                    "an absorbing surface ends the ray at the face, so no stack is evaluated and a coating requirement on it has nothing to hold; blackening is an interaction, not a coating",
+                ));
+            }
+            check_coating_spec(
+                &format!("{path}.coating_spec"),
+                coating_spec,
+                surface.aperture.as_ref(),
+                &mut out,
+            );
         }
         check_bulk_tolerances(
             &format!("{path}.medium_after.tolerances"),
@@ -118,6 +135,15 @@ pub fn validate_component(doc: &ComponentDocument) -> Vec<Diagnostic> {
         && let Some(material) = &tolerances.assembly_material
     {
         check_material_imperfections("tolerances.assembly_material", material, &mut out);
+    }
+    // A component has no clear aperture of its own, so a wavefront area here is not compared
+    // with one; each surface's aperture binds its own tolerances.
+    if let Some(wavefront) = doc
+        .tolerances
+        .as_ref()
+        .and_then(|tolerances| tolerances.wavefront.as_ref())
+    {
+        check_wavefront("tolerances.wavefront", wavefront, &mut out);
     }
     if let Some(fabrication) = &doc.fabrication {
         check_fabrication("fabrication", fabrication, &mut out);
@@ -252,10 +278,210 @@ fn check_fabrication(path: &str, fabrication: &super::common::Fabrication, out: 
     }
 }
 
+/// Checks an ISO 10110-7 imperfection block: the two allowances that still have
+/// a deprecated free-text form (`W012`), and the area it is inspected over.
+fn check_imperfections(
+    path: &str,
+    imperfections: &Imperfections,
+    aperture: Option<&ApertureSpec>,
+    out: &mut Vec<Diagnostic>,
+) {
+    for (name, allowance) in [
+        ("coating_blemish", &imperfections.coating_blemish),
+        ("long_scratches", &imperfections.long_scratches),
+    ] {
+        if let Some(super::tolerances::ImperfectionAllowance::Legacy(text)) = allowance {
+            out.push(Diagnostic::warning(
+                "W012",
+                format!("{path}.{name}"),
+                format!(
+                    "{name} is a free-text string (\"{text}\"); that form is deprecated and will be removed, so state it as a count and a grade, {{\"count\": N, \"grade_mm\": A}}"
+                ),
+            ));
+        }
+    }
+    if let Some(area) = &imperfections.area {
+        check_test_area(&format!("{path}.area"), area, aperture, out);
+    }
+}
+
+/// Checks a test area: that it states one of its two forms (`E036`), and whether
+/// the region it names fits inside the surface's clear aperture (`W014`).
+fn check_test_area(path: &str, area: &TestArea, aperture: Option<&ApertureSpec>, out: &mut Vec<Diagnostic>) {
+    if !area.states_one_form() {
+        let message = if area.shape.is_some() {
+            "a test area states its region once: this one gives both a shape and a subaperture_diameter_mm, which are two different regions, so keep one"
+        } else {
+            "a test area needs a region: give a shape in surface-local x/y, or a subaperture_diameter_mm for a circular patch inside the aperture"
+        };
+        out.push(Diagnostic::error("E036", path.to_owned(), message));
+    } else if area.all_subapertures && area.subaperture_diameter_mm.is_none() {
+        out.push(Diagnostic::error(
+            "E036",
+            path.to_owned(),
+            "all_subapertures belongs to the subaperture form: it says the tolerance holds in every patch of subaperture_diameter_mm, and this area states a shape instead",
+        ));
+    }
+    let Some(aperture) = aperture else {
+        // No clear aperture is stated, so there is nothing for the area to fit inside.
+        return;
+    };
+    let subaperture_shape;
+    let (region, decenter_mm) = if let Some(shape) = &area.shape {
+        (shape, area.decenter_mm)
+    } else if let Some((diameter, centre)) = area.subaperture() {
+        subaperture_shape = ShapeSpec::Circle {
+            radius_mm: diameter / 2.0,
+        };
+        (&subaperture_shape, Some(centre))
+    } else {
+        return;
+    };
+    // The area is in surface-local x/y and so is the aperture: a region centred on the axis of
+    // an aperture that is itself decentred is off that aperture's centre.
+    let [ax, ay] = aperture.decenter_mm.unwrap_or([0.0, 0.0]);
+    let relative = decenter_mm.map(|[dx, dy]| [dx - ax, dy - ay]);
+    if let Some(overhang) = overhang(region, relative, &aperture.outer, "the test area", "the clear aperture") {
+        out.push(Diagnostic::warning(
+            "W014",
+            path.to_owned(),
+            format!(
+                "the test area reaches beyond the surface's clear aperture: {overhang}; a shop may deliberately test a larger area, which is why this is a warning rather than an error"
+            ),
+        ));
+    }
+}
+
+/// Checks an ISO 10110-5 slope tolerance: that it states a value (`E037`), and
+/// that its sampling geometry is a geometry (`E038`).
+fn check_slope(path: &str, slope: &SlopeTolerances, aperture: Option<&ApertureSpec>, out: &mut Vec<Diagnostic>) {
+    if slope.peak.is_none() && slope.rms.is_none() {
+        out.push(Diagnostic::error(
+            "E037",
+            path.to_owned(),
+            "a slope tolerance states a maximum of peak and rms, or both, each greater than zero; this one states neither",
+        ));
+    }
+    let unit = slope.unit.symbol();
+    for (name, value) in [("peak", slope.peak), ("rms", slope.rms)] {
+        if let Some(value) = value
+            && !(value.is_finite() && value > 0.0)
+        {
+            out.push(Diagnostic::error(
+                "E037",
+                format!("{path}.{name}"),
+                format!("a slope deviation is a positive angle in {unit}, and this {name} is {value}"),
+            ));
+        }
+    }
+    let length = slope.sampling_length_mm;
+    if !(length.is_finite() && length > 0.0) {
+        out.push(Diagnostic::error(
+            "E038",
+            format!("{path}.sampling_length_mm"),
+            format!("a slope value is taken over a sampling length in mm greater than zero; this one is {length}"),
+        ));
+    }
+    if let Some(interval) = slope.sampling_interval_mm
+        && !(interval.is_finite() && interval > 0.0 && interval < length)
+    {
+        out.push(Diagnostic::error(
+            "E038",
+            format!("{path}.sampling_interval_mm"),
+            format!(
+                "the sampling interval is the spacing between samples in mm: it is greater than zero and shorter than the sampling length of {length} mm, and this one is {interval}"
+            ),
+        ));
+    }
+    if let Some(area) = &slope.area {
+        check_test_area(&format!("{path}.area"), area, aperture, out);
+    }
+}
+
+/// Checks an ISO 10110-14 wavefront block: that it states a value (`E039`), and
+/// that its target Zernike table names each term once (`E040`).
+fn check_wavefront(path: &str, wavefront: &WavefrontTolerances, out: &mut Vec<Diagnostic>) {
+    if !wavefront.states_a_value() {
+        out.push(Diagnostic::error(
+            "E039",
+            path.to_owned(),
+            "a wavefront specification states at least one value: power_nm (code A), irregularity_nm (code B), rot_sym_nm (code C), or rms_t_nm, rms_i_nm and rms_a_nm. The wavelength and the test geometry say how it is measured, not how large it may be",
+        ));
+    }
+    for (i, term) in wavefront.target_zernike_nm.iter().enumerate() {
+        if term.noll < 1 {
+            out.push(Diagnostic::error(
+                "E040",
+                format!("{path}.target_zernike_nm[{i}].noll"),
+                "a Noll index counts from 1; 0 names no Zernike term",
+            ));
+        }
+    }
+    if let Some(noll) = wavefront.duplicate_noll() {
+        out.push(Diagnostic::error(
+            "E040",
+            format!("{path}.target_zernike_nm"),
+            format!("Noll index {noll} is stated more than once; one term has one coefficient, so the repeated index is a second value for the same number"),
+        ));
+    }
+}
+
+/// Checks an ISO 10110-9 coating requirement: that it states its numbers
+/// (`E042`) and that each one is in range (`E041`).
+fn check_coating_spec(path: &str, spec: &CoatingSpec, aperture: Option<&ApertureSpec>, out: &mut Vec<Diagnostic>) {
+    if spec.requirements.is_empty() {
+        out.push(Diagnostic::error(
+            "E042",
+            format!("{path}.requirements"),
+            "a coating requirement states at least one limit; with none the drawing names a coating without saying what it must do",
+        ));
+    }
+    for (i, requirement) in spec.requirements.iter().enumerate() {
+        let path = format!("{path}.requirements[{i}]");
+        if !(0.0..=100.0).contains(&requirement.value_pct) {
+            out.push(Diagnostic::error(
+                "E041",
+                format!("{path}.value_pct"),
+                format!(
+                    "a coating limit is a percentage from 0 to 100; this one is {}",
+                    requirement.value_pct
+                ),
+            ));
+        }
+        if !CoatingRequirement::band_is_ordered(requirement.band_nm) {
+            let [min, max] = requirement.band_nm;
+            out.push(Diagnostic::error(
+                "E041",
+                format!("{path}.band_nm"),
+                format!(
+                    "a wavelength band in nm is [min, max] with 0 < min <= max, and equal ends state a single line; this one is [{min}, {max}]"
+                ),
+            ));
+        }
+        if !(requirement.aoi_deg >= 0.0 && requirement.aoi_deg < 90.0) {
+            out.push(Diagnostic::error(
+                "E041",
+                format!("{path}.aoi_deg"),
+                format!(
+                    "an angle of incidence is in degrees from 0 up to but not including 90; this one is {}",
+                    requirement.aoi_deg
+                ),
+            ));
+        }
+    }
+    if let Some(area) = &spec.area {
+        check_test_area(&format!("{path}.area"), area, aperture, out);
+    }
+    if let Some(imperfections) = &spec.imperfections {
+        check_imperfections(&format!("{path}.imperfections"), imperfections, aperture, out);
+    }
+}
+
 fn check_surface_tolerances(
     path: &str,
     tolerances: &SurfaceTolerances,
     datums: &super::common::Datums,
+    aperture: Option<&ApertureSpec>,
     out: &mut Vec<Diagnostic>,
 ) {
     if let Some(centering) = &tolerances.centering
@@ -305,22 +531,21 @@ fn check_surface_tolerances(
                 "fringe counts inherit the document's test wavelength; say so per surface when the shop tests at another line",
             ));
         }
+        if let Some(area) = &form.area {
+            check_test_area(&format!("{path}.tolerances.form.area"), area, aperture, out);
+        }
+    }
+    // Part 5 states slope as a separate callout, and the 2026 edition adds the 2-D form.
+    if let Some(slope) = &tolerances.slope {
+        check_slope(&format!("{path}.tolerances.slope"), slope, aperture, out);
     }
     if let Some(imperfections) = &tolerances.imperfections {
-        for (name, allowance) in [
-            ("coating_blemish", &imperfections.coating_blemish),
-            ("long_scratches", &imperfections.long_scratches),
-        ] {
-            if let Some(super::tolerances::ImperfectionAllowance::Legacy(text)) = allowance {
-                out.push(Diagnostic::warning(
-                    "W012",
-                    format!("{path}.tolerances.imperfections.{name}"),
-                    format!(
-                        "{name} is a free-text string (\"{text}\"); that form is deprecated and will be removed, so state it as a count and a grade, {{\"count\": N, \"grade_mm\": A}}"
-                    ),
-                ));
-            }
-        }
+        check_imperfections(
+            &format!("{path}.tolerances.imperfections"),
+            imperfections,
+            aperture,
+            out,
+        );
     }
     if let Some(texture) = &tolerances.texture {
         check_texture(&format!("{path}.tolerances.texture"), texture, out);
@@ -345,6 +570,7 @@ fn check_surface_tolerances(
     let has_any = tolerances.radius_mm.is_some()
         || tolerances.to_next_mm.is_some()
         || tolerances.form.is_some()
+        || tolerances.slope.is_some()
         || tolerances.imperfections.is_some();
     if !names_standard && has_any {
         out.push(Diagnostic::warning(
@@ -415,7 +641,13 @@ fn check_outline(doc: &ComponentDocument, out: &mut Vec<Diagnostic>) {
                 let Some(aperture) = &surface.aperture else {
                     continue;
                 };
-                if let Some(overhang) = overhang(&aperture.outer, aperture.decenter_mm, &outline.shape) {
+                if let Some(overhang) = overhang(
+                    &aperture.outer,
+                    aperture.decenter_mm,
+                    &outline.shape,
+                    "the surface's effective aperture",
+                    "the outline",
+                ) {
                     out.push(Diagnostic::error(
                         "E028",
                         format!("surfaces[{i}].aperture.outer"),
@@ -557,34 +789,35 @@ fn bounds(shape: &super::component::ShapeSpec) -> Bounds {
 ///
 /// A circle inside a circle is decided exactly, because that is the round part
 /// every drawing starts from; any other pair of shapes is decided on their
-/// bounding boxes.
+/// bounding boxes. `inner` and `outer` name the two regions in the message, so
+/// the same comparison serves the part outline (`E028`) and a test area inside
+/// one surface's clearance (`W014`).
 fn overhang(
-    aperture: &super::component::ShapeSpec,
+    inner: &ShapeSpec,
     decenter_mm: Option<[f64; 2]>,
-    outline: &super::component::ShapeSpec,
+    outer: &ShapeSpec,
+    inner_name: &str,
+    outer_name: &str,
 ) -> Option<String> {
-    use super::component::ShapeSpec;
-    if let (ShapeSpec::Circle { radius_mm: aperture_r }, ShapeSpec::Circle { radius_mm: outline_r }) =
-        (aperture, outline)
-    {
+    if let (ShapeSpec::Circle { radius_mm: aperture_r }, ShapeSpec::Circle { radius_mm: outline_r }) = (inner, outer) {
         let [dx, dy] = decenter_mm.unwrap_or([0.0, 0.0]);
         let offset = dx.hypot(dy);
         return (offset + aperture_r > *outline_r).then(|| {
             format!(
-                "the aperture is a circle of radius {aperture_r} mm decentred by {offset} mm, so it reaches {:.4} mm from the axis, and the outline is a circle of radius {outline_r} mm",
+                "{inner_name} is a circle of radius {aperture_r} mm decentred by {offset} mm, so it reaches {:.4} mm from the axis, and {outer_name} is a circle of radius {outline_r} mm",
                 offset + aperture_r
             )
         });
     }
-    let aperture_box = bounds(aperture).shifted(decenter_mm);
-    let outline_box = bounds(outline);
+    let aperture_box = bounds(inner).shifted(decenter_mm);
+    let outline_box = bounds(outer);
     let outside = aperture_box.min_x < outline_box.min_x
         || aperture_box.max_x > outline_box.max_x
         || aperture_box.min_y < outline_box.min_y
         || aperture_box.max_y > outline_box.max_y;
     outside.then(|| {
         format!(
-            "the aperture box spans x {:.4} to {:.4} mm and y {:.4} to {:.4} mm, the outline box x {:.4} to {:.4} mm and y {:.4} to {:.4} mm",
+            "{inner_name} box spans x {:.4} to {:.4} mm and y {:.4} to {:.4} mm, {outer_name} box x {:.4} to {:.4} mm and y {:.4} to {:.4} mm",
             aperture_box.min_x,
             aperture_box.max_x,
             aperture_box.min_y,
@@ -621,6 +854,13 @@ pub fn validate_assembly_with(
     check_addresses(doc, resolve, &mut out);
     if let Some(fabrication) = &doc.fabrication {
         check_fabrication("fabrication", fabrication, &mut out);
+    }
+    if let Some(wavefront) = doc
+        .tolerances
+        .as_ref()
+        .and_then(|tolerances| tolerances.wavefront.as_ref())
+    {
+        check_wavefront("tolerances.wavefront", wavefront, &mut out);
     }
     for (i, instance) in doc.instances.iter().enumerate() {
         if let Some(fabrication) = &instance.fabrication {
@@ -1458,5 +1698,438 @@ mod tests {
         let diags = validate_component(&negative);
         let found = diags.iter().find(|d| d.code == "E035").expect("a negative width");
         assert_eq!(found.path, "surfaces[3].fabrication.chamfer.face_width_mm");
+    }
+
+    /// A test area with one of the two forms, for the tests below.
+    fn circle_area(radius_mm: f64, decenter_mm: Option<[f64; 2]>) -> TestArea {
+        TestArea {
+            shape: Some(ShapeSpec::Circle { radius_mm }),
+            subaperture_diameter_mm: None,
+            all_subapertures: false,
+            decenter_mm,
+        }
+    }
+
+    fn subaperture_area(diameter_mm: f64, all: bool) -> TestArea {
+        TestArea {
+            shape: None,
+            subaperture_diameter_mm: Some(diameter_mm),
+            all_subapertures: all,
+            decenter_mm: None,
+        }
+    }
+
+    #[test]
+    fn a_test_area_states_one_form_and_one_only() {
+        let mut doc = achromat();
+        // Both forms in one area describe two regions.
+        doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .form
+            .as_mut()
+            .expect("form")
+            .area = Some(TestArea {
+            subaperture_diameter_mm: Some(10.0),
+            ..circle_area(10.0, None)
+        });
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E036").expect("two forms in one area");
+        assert_eq!(found.path, "surfaces[0].tolerances.form.area");
+        assert!(found.message.contains("shape"), "{found:?}");
+
+        // Neither form is no test area at all.
+        doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .form
+            .as_mut()
+            .expect("form")
+            .area = Some(TestArea::default());
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E036").expect("no region");
+        assert!(found.message.contains("subaperture_diameter_mm"), "{found:?}");
+
+        // all_subapertures says "every patch of that size", so it belongs to the subaperture
+        // form and not to a shape.
+        doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .form
+            .as_mut()
+            .expect("form")
+            .area = Some(TestArea {
+            all_subapertures: true,
+            ..circle_area(10.0, None)
+        });
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E036").expect("a stray flag");
+        assert!(found.message.contains("all_subapertures"), "{found:?}");
+
+        // Either form on its own is fine, and it is the examples that prove the loader accepts
+        // an area a shop can actually test.
+        doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .form
+            .as_mut()
+            .expect("form")
+            .area = Some(subaperture_area(10.0, true));
+        assert!(
+            validate_component(&doc).iter().all(|d| d.code != "E036"),
+            "{:?}",
+            validate_component(&doc)
+        );
+    }
+
+    #[test]
+    fn a_test_area_beyond_the_clear_aperture_is_a_warning() {
+        // The achromat's surfaces are circles of radius 12.7 mm, so a 40 mm subaperture cannot
+        // fit inside one. A shop may still test a larger area deliberately, so this warns.
+        let mut doc = achromat();
+        doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .form
+            .as_mut()
+            .expect("form")
+            .area = Some(subaperture_area(40.0, false));
+        let diags = validate_component(&doc);
+        let found = diags
+            .iter()
+            .find(|d| d.code == "W014")
+            .expect("a subaperture past the aperture");
+        assert_eq!(found.path, "surfaces[0].tolerances.form.area");
+        assert!(diags.iter().all(|d| !d.is_error()), "{diags:?}");
+
+        // A region that fits, decentred but still inside, says nothing.
+        doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .form
+            .as_mut()
+            .expect("form")
+            .area = Some(circle_area(10.0, Some([2.0, 0.0])));
+        assert!(
+            validate_component(&doc).iter().all(|d| d.code != "W014"),
+            "{:?}",
+            validate_component(&doc)
+        );
+
+        // A decentred region that runs past the edge on one side is caught, and so is one on an
+        // aperture that is itself decentred.
+        doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .form
+            .as_mut()
+            .expect("form")
+            .area = Some(circle_area(10.0, Some([4.0, 0.0])));
+        assert!(validate_component(&doc).iter().any(|d| d.code == "W014"));
+
+        let mut offset = achromat();
+        offset.surfaces[0].aperture.as_mut().expect("aperture").decenter_mm = Some([-3.0, 0.0]);
+        offset.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .form
+            .as_mut()
+            .expect("form")
+            .area = Some(circle_area(10.0, Some([5.0, 0.0])));
+        let diags = validate_component(&offset);
+        assert!(diags.iter().any(|d| d.code == "W014"), "{diags:?}");
+
+        // A surface with no clear aperture stated has nothing to compare against.
+        let mut bare = achromat();
+        bare.surfaces[0].aperture = None;
+        bare.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .form
+            .as_mut()
+            .expect("form")
+            .area = Some(subaperture_area(400.0, true));
+        assert!(
+            validate_component(&bare).iter().all(|d| d.code != "W014"),
+            "{:?}",
+            validate_component(&bare)
+        );
+    }
+
+    #[test]
+    fn a_slope_tolerance_states_a_value_and_a_sampling_geometry() {
+        let mut doc = achromat();
+        let tolerances = doc.surfaces[0].tolerances.as_mut().expect("tolerances");
+        tolerances.slope = Some(super::super::tolerances::SlopeTolerances {
+            peak: None,
+            rms: None,
+            unit: super::super::tolerances::SlopeUnit::Microradian,
+            sampling_length_mm: 1.0,
+            sampling_interval_mm: None,
+            evaluation: super::super::tolerances::SlopeEvaluation::Profile,
+            area: None,
+        });
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E037").expect("no slope value");
+        assert_eq!(found.path, "surfaces[0].tolerances.slope");
+
+        // A value that is not a deviation is not a tolerance.
+        doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .slope
+            .as_mut()
+            .expect("slope")
+            .peak = Some(-50.0);
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E037").expect("a negative slope");
+        assert_eq!(found.path, "surfaces[0].tolerances.slope.peak");
+
+        // The interval is the sample spacing: positive and shorter than the length.
+        let slope = doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .slope
+            .as_mut()
+            .expect("slope");
+        slope.peak = Some(50.0);
+        slope.sampling_interval_mm = Some(1.0);
+        let diags = validate_component(&doc);
+        let found = diags
+            .iter()
+            .find(|d| d.code == "E038")
+            .expect("an interval that is no interval");
+        assert_eq!(found.path, "surfaces[0].tolerances.slope.sampling_interval_mm");
+
+        let slope = doc.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .slope
+            .as_mut()
+            .expect("slope");
+        slope.sampling_interval_mm = None;
+        slope.sampling_length_mm = 0.0;
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E038").expect("a length of zero");
+        assert_eq!(found.path, "surfaces[0].tolerances.slope.sampling_length_mm");
+        assert!(diags.iter().all(|d| d.code != "E037"), "{diags:?}");
+    }
+
+    #[test]
+    fn a_wavefront_block_states_a_value_and_names_each_term_once() {
+        let mut doc = achromat();
+        let wavefront = super::super::tolerances::WavefrontTolerances {
+            wavelength_nm: 632.8,
+            pass: super::super::tolerances::WavefrontPass::Single,
+            power_nm: None,
+            irregularity_nm: None,
+            rot_sym_nm: None,
+            rms_t_nm: None,
+            rms_i_nm: None,
+            rms_a_nm: None,
+            area: None,
+            object_point: None,
+            image_point: None,
+            target_zernike_nm: Vec::new(),
+        };
+        doc.tolerances.as_mut().expect("tolerances").wavefront = Some(wavefront);
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E039").expect("no value");
+        assert_eq!(found.path, "tolerances.wavefront");
+
+        // One Zernike term, two coefficients is one number with two values, and Noll counts
+        // from 1.
+        let wavefront = doc
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .wavefront
+            .as_mut()
+            .expect("wavefront");
+        wavefront.power_nm = Some(150.0);
+        wavefront.target_zernike_nm = vec![
+            super::super::tolerances::TargetZernikeNm {
+                noll: 4,
+                coefficient_nm: 12.0,
+            },
+            super::super::tolerances::TargetZernikeNm {
+                noll: 4,
+                coefficient_nm: 8.0,
+            },
+        ];
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E040").expect("a repeated term");
+        assert_eq!(found.path, "tolerances.wavefront.target_zernike_nm");
+        assert!(found.message.contains("Noll index 4"), "{found:?}");
+
+        let wavefront = doc
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .wavefront
+            .as_mut()
+            .expect("wavefront");
+        wavefront.target_zernike_nm = vec![super::super::tolerances::TargetZernikeNm {
+            noll: 0,
+            coefficient_nm: 12.0,
+        }];
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E040").expect("Noll counts from 1");
+        assert_eq!(found.path, "tolerances.wavefront.target_zernike_nm[0].noll");
+
+        // The assembly document carries the same block at its root.
+        let mut assembled = assembly();
+        assembled.tolerances = Some(super::super::tolerances::AssemblyTolerances {
+            wavefront: Some(super::super::tolerances::WavefrontTolerances {
+                wavelength_nm: 632.8,
+                pass: super::super::tolerances::WavefrontPass::Double,
+                power_nm: None,
+                irregularity_nm: None,
+                rot_sym_nm: None,
+                rms_t_nm: None,
+                rms_i_nm: None,
+                rms_a_nm: None,
+                area: None,
+                object_point: None,
+                image_point: None,
+                target_zernike_nm: Vec::new(),
+            }),
+        });
+        let diags = validate_assembly(&assembled);
+        let found = diags.iter().find(|d| d.code == "E039").expect("no value");
+        assert_eq!(found.path, "tolerances.wavefront");
+    }
+
+    #[test]
+    fn a_coating_requirement_states_its_numbers_in_range() {
+        let mut doc = achromat();
+        let requirement = super::super::tolerances::CoatingRequirement {
+            quantity: super::super::tolerances::CoatingQuantity::Reflectance,
+            limit: super::super::tolerances::CoatingLimit::Max,
+            value_pct: 120.0,
+            band_nm: [450.0, 650.0],
+            aoi_deg: 0.0,
+            polarization: super::super::tolerances::Polarization::Average,
+        };
+        doc.surfaces[0].coating_spec = Some(super::super::tolerances::CoatingSpec {
+            function: super::super::tolerances::CoatingFunction::Antireflection,
+            requirements: vec![requirement],
+            area: None,
+            imperfections: None,
+        });
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E041").expect("120 percent");
+        assert_eq!(found.path, "surfaces[0].coating_spec.requirements[0].value_pct");
+
+        // A band runs from the shorter wavelength to the longer, and starts above zero.
+        let requirement = &mut doc.surfaces[0]
+            .coating_spec
+            .as_mut()
+            .expect("coating_spec")
+            .requirements[0];
+        requirement.value_pct = 0.5;
+        requirement.band_nm = [650.0, 450.0];
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E041").expect("a reversed band");
+        assert_eq!(found.path, "surfaces[0].coating_spec.requirements[0].band_nm");
+
+        // Grazing incidence is not an angle a stack is specified at.
+        let requirement = &mut doc.surfaces[0]
+            .coating_spec
+            .as_mut()
+            .expect("coating_spec")
+            .requirements[0];
+        requirement.band_nm = [450.0, 450.0];
+        requirement.aoi_deg = 90.0;
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E041").expect("grazing incidence");
+        assert_eq!(found.path, "surfaces[0].coating_spec.requirements[0].aoi_deg");
+
+        // A coating requirement with no requirement is a name without a number.
+        doc.surfaces[0]
+            .coating_spec
+            .as_mut()
+            .expect("coating_spec")
+            .requirements
+            .clear();
+        let diags = validate_component(&doc);
+        let found = diags.iter().find(|d| d.code == "E042").expect("no requirements");
+        assert_eq!(found.path, "surfaces[0].coating_spec.requirements");
+    }
+
+    #[test]
+    fn a_coating_requirement_on_an_absorbing_surface_is_a_warning() {
+        let mut baffle: ComponentDocument =
+            serde_json::from_str(include_str!("../../tests/data/example-baffle.component.json")).expect("parses");
+        let requirement = super::super::tolerances::CoatingRequirement {
+            quantity: super::super::tolerances::CoatingQuantity::Reflectance,
+            limit: super::super::tolerances::CoatingLimit::Max,
+            value_pct: 1.0,
+            band_nm: [1064.0, 1064.0],
+            aoi_deg: 45.0,
+            polarization: super::super::tolerances::Polarization::S,
+        };
+        baffle.surfaces[0].coating_spec = Some(super::super::tolerances::CoatingSpec {
+            function: super::super::tolerances::CoatingFunction::Protective,
+            requirements: vec![requirement],
+            area: None,
+            imperfections: None,
+        });
+        let diags = validate_component(&baffle);
+        let found = diags
+            .iter()
+            .find(|d| d.code == "W015")
+            .expect("a coating on a black face");
+        assert_eq!(found.path, "surfaces[0].coating_spec");
+        // The requirement itself is legal, so nothing else about it is reported. The example's
+        // own E002 is its last surface's trailing distance, which is not this change's business.
+        for code in ["E041", "E042", "W014"] {
+            assert!(diags.iter().all(|d| d.code != code), "{code}: {diags:?}");
+        }
+    }
+
+    #[test]
+    fn the_examples_state_their_areas_slopes_and_wavefronts_legally() {
+        // Every rule in this change is checked against the examples by the schema tests as well,
+        // so a clean result here is the evidence that they exercise each field legally.
+        for name in [
+            "example-achromat.component.json",
+            "example-primary-mirror.component.json",
+            "example-dcut-lens.component.json",
+        ] {
+            let text = std::fs::read_to_string(
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/data")
+                    .join(name),
+            )
+            .expect("the example is readable");
+            let doc: ComponentDocument = serde_json::from_str(&text).expect("the example parses");
+            let diags = validate_component(&doc);
+            for code in ["E036", "E037", "E038", "E039", "E040", "E041", "E042", "W014", "W015"] {
+                assert!(diags.iter().all(|d| d.code != code), "{name} {code}: {diags:?}");
+            }
+        }
+
+        let text = std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/example-doublet.assembly.json"),
+        )
+        .expect("the assembly is readable");
+        let doc: AssemblyDocument = serde_json::from_str(&text).expect("the assembly parses");
+        let diags = validate_assembly(&doc);
+        for code in ["E039", "E040"] {
+            assert!(diags.iter().all(|d| d.code != code), "assembly {code}: {diags:?}");
+        }
     }
 }
