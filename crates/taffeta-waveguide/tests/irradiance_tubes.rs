@@ -43,9 +43,9 @@ use taffeta_core::{Aperture, BranchKind, Coating, Frame, Material, Ray, Surface,
 use taffeta_waveguide::beam::eyebox::{cell_map as beam_cell_map, pupil_sweep as beam_pupil_sweep};
 use taffeta_waveguide::{
     BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, CouplingFace, DetectorBeam, EdgeWalls, Eyebox,
-    FacetArrayBuilder, FacetRow, GratingSpec, MirrorSpec, PupilGrid, PupilTopology, Scene, SceneSurface, SlabBuilder,
-    SourceGrid, TraceConfig, Tracer, Uniformity, equal_output_reflectances, out_coupling_facet, pupil_power_from_map,
-    pupil_sweep_from_map,
+    FacetArrayBuilder, FacetRow, GratingSpec, MergePolicy, MirrorSpec, PupilGrid, PupilTopology, Scene, SceneSurface,
+    SlabBuilder, SourceGrid, TraceConfig, Tracer, Uniformity, equal_output_reflectances, out_coupling_facet,
+    pupil_power_from_map, pupil_sweep_from_map,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -581,9 +581,12 @@ fn check_planar_against_m1(
         (total_accounted - delivered).abs()
     );
 
-    // M1 exact beam reference.
+    // M1 exact beam reference, unmerged: the interior test needs every beam's
+    // own edges, which merging (the default policy) dissolves.
     let launch = BeamLaunch::from_source_grid(source, 0, 0)?;
     let bcfg = BeamConfig::default()
+        .with_merge(MergePolicy::None)
+        .with_piece_cutoff(false)
         .with_energy_cutoff(cutoff)
         .with_max_depth(max_depth);
     let beam_res = BeamTracer::new(scene, &bcfg)?.trace_field(&launch)?;
