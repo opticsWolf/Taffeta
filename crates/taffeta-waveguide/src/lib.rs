@@ -85,7 +85,7 @@ pub mod trace;
 
 pub use beam::{
     Beam, BeamConfig, BeamLaunch, BeamPolarization, BeamResult, BeamTracer, DetectorBeam, EventKey, LaunchPolarization,
-    PathSignature,
+    MergePolicy, PathSignature,
 };
 pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
 pub use error::{Error, Result};

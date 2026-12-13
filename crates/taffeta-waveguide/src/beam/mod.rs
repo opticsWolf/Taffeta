@@ -67,19 +67,28 @@
 
 mod aperture;
 pub mod eyebox;
+mod merge;
 mod poly;
 mod visibility;
 
 use core::cmp::Ordering;
+use core::hash::{Hash, Hasher};
+use std::collections::{BinaryHeap, HashMap};
 
 use taffeta_core::fresnel::Index;
-use taffeta_core::interaction::{Branch, BranchKind, Context};
+use taffeta_core::interaction::{Branch, BranchKind, Context, Diffractive};
 use taffeta_core::polarization::{BeamFrame, ComplexField, JonesVector, Stokes, branch_amplitudes};
 use taffeta_core::snell::Side;
-use taffeta_core::{Hit, Vec3};
+use taffeta_core::{Hit, Surface, Vec3};
 
+use crate::beam::merge::{
+    ArrPiece, Arrangement, DirectionClass, MediumTable, MergeKey, NormalClasses, basis_rotation_2x2, branch_jones_2x2,
+    scale_stokes, transform_stokes,
+};
 use crate::beam::poly::{MIN_AREA, Poly2};
-use crate::beam::visibility::{PlanarSurface, SlabFastPath, cross_section_basis, polygon_plane, propagate_beam};
+use crate::beam::visibility::{
+    ArrangementVisibility, PlanarSurface, SlabFastPath, cross_section_basis, polygon_plane, propagate_beam,
+};
 use crate::error::{Error, Result};
 use crate::scene::{Rehit, Scene, SurfaceRole};
 use crate::source::SourceGrid;
@@ -117,6 +126,86 @@ impl EventKey {
     }
 }
 
+impl Hash for EventKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.sort_tuple().hash(state);
+    }
+}
+
+/// Policy for merging coplanar, co-directional beams into polygon arrangements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MergePolicy {
+    /// Trace every beam independently without merging (M1 behaviour, bit-identical).
+    #[default]
+    None,
+    /// Merge beams that share the same surface, outgoing side, discrete
+    /// direction class, and [`PathSignature`] exponent vector via full polygon
+    /// arrangement overlay. Exact monomial re-weighting via
+    /// [`PathSignature::evaluate_power`] remains valid.
+    Signature,
+    /// Merge beams that share the same surface, outgoing side, and discrete
+    /// direction class via full polygon arrangement overlay regardless of path
+    /// history. Path re-weighting is unavailable, [`DetectorBeam::signature`]
+    /// is empty and non-reweightable, and [`PathSignature::evaluate_power`]
+    /// returns `None`.
+    Geometry,
+    /// Adaptive merging: at each pop, first coalesces beams with identical
+    /// footprints (`1e-12` mm vertex tolerance after canonical rotation) at
+    /// O(1) cost, then attempts polygon overlay on partially overlapping pieces
+    /// only when a bounding-box pre-test shows substantial overlap and keeps
+    /// the overlay only if it does not increase the piece count; otherwise
+    /// propagates the inputs unmerged.
+    ///
+    /// When `preserve_signature` is `true`, beams are keyed by
+    /// [`PathSignature`] exponent vector so monomial re-weighting stays exact;
+    /// when `false`, beams are keyed by geometry/direction only (fastest,
+    /// non-reweightable).
+    Auto {
+        /// Whether to include the [`PathSignature`] exponent vector in the
+        /// merge key (`true`) or merge by geometry/direction only (`false`).
+        preserve_signature: bool,
+    },
+}
+
+impl MergePolicy {
+    /// Convenience constructor for [`MergePolicy::Auto`] keyed by geometry and
+    /// direction only (fastest, non-reweightable).
+    #[must_use]
+    pub const fn auto_geometry() -> Self {
+        Self::Auto {
+            preserve_signature: false,
+        }
+    }
+
+    /// Convenience constructor for [`MergePolicy::Auto`] keyed by
+    /// [`PathSignature`] exponent vector (re-weightable).
+    #[must_use]
+    pub const fn auto_signature() -> Self {
+        Self::Auto {
+            preserve_signature: true,
+        }
+    }
+
+    /// Whether this policy tracks exact [`PathSignature`] exponent vectors.
+    #[must_use]
+    pub const fn tracks_signature(self) -> bool {
+        matches!(
+            self,
+            Self::None
+                | Self::Signature
+                | Self::Auto {
+                    preserve_signature: true
+                }
+        )
+    }
+
+    /// Whether this policy uses adaptive pop-time coincidence/overlay merging.
+    #[must_use]
+    pub const fn is_auto(self) -> bool {
+        matches!(self, Self::Auto { .. })
+    }
+}
+
 /// Re-weightable path signature: a sparse exponent vector over
 /// `(surface, region, branch_kind)` together with the geometric area-split
 /// factor along the path.
@@ -130,7 +219,9 @@ impl EventKey {
 /// ```
 ///
 /// This is the hook for re-weighting detector beams under new coupler
-/// efficiencies without retracing the geometry.
+/// efficiencies without retracing the geometry. Under [`MergePolicy::Geometry`],
+/// beams with distinct histories are merged, so signatures are empty and
+/// non-reweightable and [`Self::evaluate_power`] returns `None`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PathSignature {
     /// Sparse `(event, count)` exponent vector, sorted by [`EventKey`].
@@ -138,6 +229,9 @@ pub struct PathSignature {
     /// Product of geometric area fractions across all aperture and region
     /// splits along this path (independent of interaction efficiencies).
     pub area_factor: f64,
+    /// Whether this signature represents an exact monomial path (`false` when
+    /// beams with distinct histories were merged under [`MergePolicy::Geometry`]).
+    reweightable: bool,
 }
 
 impl Default for PathSignature {
@@ -153,7 +247,27 @@ impl PathSignature {
         Self {
             exponents: Vec::new(),
             area_factor: 1.0,
+            reweightable: true,
         }
+    }
+
+    /// Empty non-reweightable signature produced when beams with distinct path
+    /// histories are merged under [`MergePolicy::Geometry`].
+    #[must_use]
+    pub(crate) fn untracked() -> Self {
+        Self {
+            exponents: Vec::new(),
+            area_factor: 0.0,
+            reweightable: false,
+        }
+    }
+
+    /// Whether [`Self::evaluate_power`] can reconstruct this beam's power from
+    /// its exponent vector (`true` for [`MergePolicy::None`] and
+    /// [`MergePolicy::Signature`]; `false` for [`MergePolicy::Geometry`]).
+    #[must_use]
+    pub fn is_reweightable(&self) -> bool {
+        self.reweightable
     }
 
     /// Multiplies [`Self::area_factor`] by a geometric split fraction.
@@ -172,8 +286,14 @@ impl PathSignature {
     /// Reconstructs the beam's scalar power from `input_power`,
     /// [`Self::area_factor`], and a lookup giving the branch weight of each
     /// [`EventKey`].
+    ///
+    /// Returns `None` when the beam was merged across distinct path histories
+    /// under [`MergePolicy::Geometry`].
     #[must_use]
-    pub fn evaluate_power(&self, input_power: f64, mut weight_of: impl FnMut(&EventKey) -> f64) -> f64 {
+    pub fn evaluate_power(&self, input_power: f64, mut weight_of: impl FnMut(&EventKey) -> f64) -> Option<f64> {
+        if !self.reweightable {
+            return None;
+        }
         let mut power = input_power * self.area_factor;
         for (key, count) in &self.exponents {
             let w = weight_of(key);
@@ -181,7 +301,7 @@ impl PathSignature {
             let exp = *count as i32;
             power *= w.powi(exp);
         }
-        power
+        Some(power)
     }
 }
 
@@ -298,6 +418,15 @@ pub struct BeamConfig {
     /// parallel-face grating slabs with no internal tilted facets. Defaults to
     /// `true`; set to `false` to force the general 3-D visibility engine.
     pub use_slab_fast_path: bool,
+    /// Beam-merging policy. Defaults to [`MergePolicy::None`].
+    pub merge: MergePolicy,
+    /// Whether to union adjacent pieces with equal densities (`1e-12` relative)
+    /// when popping a merged arrangement. Defaults to `true`.
+    pub union_equal_density: bool,
+    /// When `true`, applies `energy_cutoff` per individual piece (matching
+    /// [`MergePolicy::None`]'s per-beam cutoff) instead of only to whole popped
+    /// arrangements. Defaults to `false`.
+    pub piece_cutoff: bool,
 }
 
 impl Default for BeamConfig {
@@ -309,6 +438,9 @@ impl Default for BeamConfig {
             eyebox: None,
             polarized: false,
             use_slab_fast_path: true,
+            merge: MergePolicy::None,
+            union_equal_density: true,
+            piece_cutoff: false,
         }
     }
 }
@@ -353,6 +485,33 @@ impl BeamConfig {
     #[must_use]
     pub fn with_slab_fast_path(mut self, enabled: bool) -> Self {
         self.use_slab_fast_path = enabled;
+        self
+    }
+
+    /// Sets the beam-merging policy.
+    #[must_use]
+    pub fn with_merge(mut self, merge: MergePolicy) -> Self {
+        self.merge = merge;
+        self
+    }
+
+    /// Enables or disables unioning adjacent equal-density pieces in merged
+    /// arrangements (default `true`).
+    #[must_use]
+    pub fn with_merge_union(mut self, enabled: bool) -> Self {
+        self.union_equal_density = enabled;
+        self
+    }
+
+    /// Enables or disables per-piece energy cutoffs in merged modes (default
+    /// `false`, which applies the cutoff to whole popped arrangements).
+    ///
+    /// When `true`, each child or piece below `energy_cutoff * launch.power`
+    /// is booked into [`BeamResult::cutoff`] immediately, matching
+    /// [`MergePolicy::None`]'s per-beam cutoff rule.
+    #[must_use]
+    pub fn with_piece_cutoff(mut self, enabled: bool) -> Self {
+        self.piece_cutoff = enabled;
         self
     }
 }
@@ -530,6 +689,42 @@ pub struct BeamResult {
     pub interactions: usize,
     /// Deepest interaction depth reached.
     pub max_depth: u32,
+    /// Number of merged arrangements popped from the worklist (`0` for
+    /// [`MergePolicy::None`]).
+    pub arrangements_popped: usize,
+    /// Total polygon pieces propagated across all popped arrangements (`0` for
+    /// [`MergePolicy::None`]).
+    pub merged_pieces_popped: usize,
+    /// Peak number of disjoint polygon pieces held in any single pending
+    /// arrangement (`0` for [`MergePolicy::None`]).
+    pub peak_pending_arrangement: usize,
+    /// Total pieces eliminated by unioning adjacent equal-density polygons
+    /// (`0` for [`MergePolicy::None`]).
+    pub union_pieces_saved: usize,
+    /// Number of pieces merged by exact footprint coincidence under
+    /// [`MergePolicy::Auto`] (`0` for other policies).
+    pub exact_coincidence_merges: usize,
+    /// Number of partial-overlap clusters whose trial overlay was accepted
+    /// (did not fragment) under [`MergePolicy::Auto`] (`0` for other policies).
+    pub overlays_accepted: usize,
+    /// Number of partial-overlap clusters whose trial overlay was rejected
+    /// (fragmented) under [`MergePolicy::Auto`] (`0` for other policies).
+    pub overlays_rejected: usize,
+    /// Merged pieces popped at each depth `d` (indexed by `d`; empty for
+    /// [`MergePolicy::None`]).
+    pub pieces_by_depth: Vec<usize>,
+    /// Cumulative nanoseconds spent in arrangement overlay (`deposit`) during a
+    /// merged trace (`0` for [`MergePolicy::None`]).
+    pub overlay_ns: u64,
+    /// Cumulative nanoseconds spent in equal-density polygon unioning during a
+    /// merged trace (`0` for [`MergePolicy::None`]).
+    pub union_ns: u64,
+    /// Cumulative nanoseconds spent in visibility & clipping during a merged
+    /// trace (`0` for [`MergePolicy::None`]).
+    pub visibility_ns: u64,
+    /// Cumulative nanoseconds spent in surface interaction evaluation during a
+    /// merged trace (`0` for [`MergePolicy::None`]).
+    pub interact_ns: u64,
 }
 
 impl BeamResult {
@@ -588,6 +783,7 @@ pub struct BeamTracer<'a> {
     scene: &'a Scene,
     config: &'a BeamConfig,
     planes: Vec<PlanarSurface>,
+    normals: NormalClasses,
     slab_fast: Option<SlabFastPath>,
 }
 
@@ -617,6 +813,7 @@ impl<'a> BeamTracer<'a> {
             )));
         }
         let planes: Vec<PlanarSurface> = scene.surfaces().iter().map(|s| PlanarSurface::of(&s.surface)).collect();
+        let normals = NormalClasses::of(&planes);
         let slab_fast = if config.use_slab_fast_path {
             SlabFastPath::detect(scene, &planes)
         } else {
@@ -626,6 +823,7 @@ impl<'a> BeamTracer<'a> {
             scene,
             config,
             planes,
+            normals,
             slab_fast,
         })
     }
@@ -642,6 +840,9 @@ impl<'a> BeamTracer<'a> {
     /// [`Error::InvalidParameter`] if a material returns a non-finite refractive
     /// index, or if polarized mode is enabled without a launch polarization.
     pub fn trace_field(&self, launch: &BeamLaunch) -> Result<BeamResult> {
+        if self.config.merge != MergePolicy::None {
+            return self.trace_field_merged(launch);
+        }
         let cfg = self.config;
         let abs_cutoff = cfg.energy_cutoff * launch.power;
 
@@ -957,6 +1158,879 @@ impl<'a> BeamTracer<'a> {
         let _ = polygon_plane;
 
         Ok(out)
+    }
+
+    /// Traces a single plane-wave field launch using the M1b arrangement
+    /// transfer worklist (`MergePolicy::Signature`, `MergePolicy::Geometry`,
+    /// or `MergePolicy::Auto`).
+    fn trace_field_merged(&self, launch: &BeamLaunch) -> Result<BeamResult> {
+        let cfg = self.config;
+        let policy = cfg.merge;
+        let track_sig = policy.tracks_signature();
+        let is_auto = policy.is_auto();
+        let abs_cutoff = cfg.energy_cutoff * launch.power;
+
+        let launch_pol = if cfg.polarized {
+            match launch.polarization {
+                Some(pol) => Some(pol),
+                None => {
+                    return Err(Error::InvalidParameter(
+                        "polarized beam trace requires BeamLaunch::polarization to be set".into(),
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+
+        let mut out = BeamResult {
+            input: launch.power,
+            ..BeamResult::default()
+        };
+
+        if launch.power < abs_cutoff || cfg.max_interactions == 0 {
+            out.cutoff += launch.power;
+            out.beams_culled += 1;
+            return Ok(out);
+        }
+
+        let mut media = MediumTable::default();
+        let mut worklist = MergeWorklist::new(is_auto);
+        let mut branches: Vec<Branch> = Vec::with_capacity(8);
+
+        // 1. Propagate the initial launch polygon from the launch plane.
+        out.beams_traced += 1;
+        let launch_prop = propagate_beam(
+            self.scene,
+            &self.planes,
+            &launch.polygon,
+            &launch.holes,
+            launch.direction,
+            None,
+        );
+        if launch_prop.escaped_fraction > 0.0 {
+            out.escaped += launch.power * launch_prop.escaped_fraction;
+        }
+        if launch_prop.edge_fraction > 0.0 {
+            out.edge += launch.power * launch_prop.edge_fraction;
+        }
+        if launch_prop.pieces.len() > 1 {
+            out.beams_split += launch_prop.pieces.len() - 1;
+        }
+
+        let launch_dir_class = DirectionClass::launch();
+        let launch_canon = cross_section_basis(&launch.direction);
+        let launch_field_pow = match launch_pol {
+            Some(LaunchPolarization::Field(ref f)) => field_power(f),
+            _ => 0.0,
+        };
+
+        for hit in launch_prop.pieces {
+            let piece_power = launch.power * hit.area_fraction;
+            if piece_power <= 0.0 {
+                continue;
+            }
+            if out.interactions >= cfg.max_interactions {
+                out.cutoff += piece_power;
+                out.beams_culled += 1;
+                continue;
+            }
+            let piece_stokes_canon = if let Some(pol) = launch_pol {
+                let surface = &self.scene.surfaces()[hit.surface_id].surface;
+                let local_dir = surface.frame.to_local_direction(launch.direction).normalize();
+                let front_face = local_dir.z > 0.0;
+                let local_normal = if front_face {
+                    Vec3::new(0.0, 0.0, -1.0)
+                } else {
+                    Vec3::new(0.0, 0.0, 1.0)
+                };
+                let global_normal = surface.frame.to_global_direction(local_normal).normalize();
+                let basis_in = taffeta_core::polarization::sp_basis_of_unit(&launch.direction, &global_normal);
+                let stokes_in = match pol {
+                    LaunchPolarization::Jones(jones) => scale_stokes(jones.stokes(), piece_power),
+                    LaunchPolarization::Field(field) => {
+                        let raw = Stokes::from_field(&field, &basis_in.0, &basis_in.1);
+                        if launch_field_pow > 0.0 {
+                            scale_stokes(raw, piece_power / launch_field_pow)
+                        } else {
+                            Stokes::default()
+                        }
+                    }
+                };
+                let rot = basis_rotation_2x2(basis_in, launch_canon);
+                Some(transform_stokes(rot, stokes_in))
+            } else {
+                None
+            };
+
+            let hit_af = if track_sig { hit.area_fraction } else { 0.0 };
+            self.process_merged_hit(
+                hit,
+                launch.direction,
+                launch_canon,
+                &launch_dir_class,
+                launch.wavelength_nm,
+                piece_power,
+                piece_stokes_canon,
+                hit_af,
+                if track_sig { Some(&[]) } else { None },
+                0,
+                0,
+                abs_cutoff,
+                &mut media,
+                &mut branches,
+                &mut worklist,
+                &mut out,
+            )?;
+        }
+
+        // 2. Pop the highest-power pending arrangement until all pending power
+        //    falls below the cutoff (or max_interactions is reached).
+        while let Some(key_id) = worklist.pop_largest_valid() {
+            let pending_power = worklist.entries[key_id].arrangement.total_power;
+            if pending_power < abs_cutoff || out.interactions >= cfg.max_interactions {
+                // Cutoff applies to the whole popped arrangement; because the
+                // heap is max-ordered by power, every remaining pending
+                // arrangement is also below cutoff.
+                out.cutoff += pending_power;
+                out.beams_culled += 1;
+                worklist.entries[key_id].arrangement.take();
+                worklist.drain_remaining(&mut out);
+                break;
+            }
+
+            if is_auto && worklist.entries[key_id].arrangement.len() > 1 {
+                let t_ov = std::time::Instant::now();
+                let stats = worklist.entries[key_id]
+                    .arrangement
+                    .auto_merge(track_sig, cfg.union_equal_density);
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    out.overlay_ns += t_ov.elapsed().as_nanos() as u64;
+                }
+                out.exact_coincidence_merges += stats.exact_coincidence_merges;
+                out.overlays_accepted += stats.overlays_accepted;
+                out.overlays_rejected += stats.overlays_rejected;
+                out.union_pieces_saved += stats.union_pieces_saved;
+                if stats.dropped_power > 0.0 {
+                    out.cutoff += stats.dropped_power;
+                }
+            } else if !is_auto && cfg.union_equal_density && worklist.entries[key_id].arrangement.len() > 1 {
+                let t_u = std::time::Instant::now();
+                let saved = worklist.entries[key_id].arrangement.union_equal_density(track_sig);
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    out.union_ns += t_u.elapsed().as_nanos() as u64;
+                }
+                out.union_pieces_saved += saved;
+            }
+
+            if cfg.piece_cutoff && abs_cutoff > 0.0 {
+                let (culled_p, culled_n) = worklist.entries[key_id].arrangement.cull_small_pieces(abs_cutoff);
+                if culled_n > 0 {
+                    out.cutoff += culled_p;
+                    out.beams_culled += culled_n;
+                }
+            }
+
+            let (pieces, _popped_power) = worklist.entries[key_id].arrangement.take();
+            if pieces.is_empty() {
+                continue;
+            }
+
+            let from_id = worklist.entries[key_id].key.surface;
+            let direction = worklist.entries[key_id].direction;
+            let dir_class = worklist.entries[key_id].key.direction_class.clone();
+            let sig_exps = worklist.entries[key_id].key.signature_exponents.clone();
+            let depth = worklist.entries[key_id].min_depth;
+            let tir_count = worklist.entries[key_id].min_tir_count;
+
+            out.arrangements_popped += 1;
+            out.merged_pieces_popped += pieces.len();
+            out.beams_traced += pieces.len();
+            let d_idx = depth as usize;
+            if out.pieces_by_depth.len() <= d_idx {
+                out.pieces_by_depth.resize(d_idx + 1, 0);
+            }
+            out.pieces_by_depth[d_idx] += pieces.len();
+
+            if depth > cfg.max_depth {
+                let culled_p: f64 = pieces.iter().map(ArrPiece::power).sum();
+                out.cutoff += culled_p;
+                out.beams_culled += 1;
+                continue;
+            }
+
+            let in_canon = cross_section_basis(&direction);
+
+            if let Some(fast) = &self.slab_fast {
+                let t_vis = std::time::Instant::now();
+                let mut props: Vec<Option<crate::beam::visibility::Propagation>> = Vec::with_capacity(pieces.len());
+                let mut need_general = false;
+                for p in &pieces {
+                    let prop = fast.try_propagate_local(&self.planes, &p.poly, direction, from_id);
+                    if prop.is_none() {
+                        need_general = true;
+                    }
+                    props.push(prop);
+                }
+                if need_general {
+                    if let Some((vis, uvs)) =
+                        ArrangementVisibility::prepare(self.scene, &self.planes, from_id, direction, &pieces)
+                    {
+                        for (slot, uv_opt) in props.iter_mut().zip(uvs) {
+                            if slot.is_none() {
+                                *slot = Some(match uv_opt {
+                                    Some(uv) => vis.propagate_uv(&uv),
+                                    None => crate::beam::visibility::Propagation {
+                                        pieces: Vec::new(),
+                                        escaped_fraction: 1.0,
+                                        edge_fraction: 0.0,
+                                    },
+                                });
+                            }
+                        }
+                    } else {
+                        for slot in &mut props {
+                            if slot.is_none() {
+                                *slot = Some(crate::beam::visibility::Propagation {
+                                    pieces: Vec::new(),
+                                    escaped_fraction: 1.0,
+                                    edge_fraction: 0.0,
+                                });
+                            }
+                        }
+                    }
+                }
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    out.visibility_ns += t_vis.elapsed().as_nanos() as u64;
+                }
+
+                let t_hits = std::time::Instant::now();
+                for (piece, prop_opt) in pieces.into_iter().zip(props) {
+                    let piece_total_power = piece.power();
+                    let Some(prop) = prop_opt else {
+                        out.escaped += piece_total_power;
+                        continue;
+                    };
+                    if prop.escaped_fraction > 0.0 {
+                        out.escaped += piece_total_power * prop.escaped_fraction;
+                    }
+                    if prop.edge_fraction > 0.0 {
+                        out.edge += piece_total_power * prop.edge_fraction;
+                    }
+                    if prop.pieces.len() > 1 {
+                        out.beams_split += prop.pieces.len() - 1;
+                    }
+                    for hit in prop.pieces {
+                        let hit_power = piece_total_power * hit.area_fraction;
+                        if hit_power <= 0.0 {
+                            continue;
+                        }
+                        if out.interactions >= cfg.max_interactions {
+                            out.cutoff += hit_power;
+                            out.beams_culled += 1;
+                            continue;
+                        }
+                        let hit_stokes = piece
+                            .stokes_density
+                            .map(|sd| scale_stokes(sd, piece.area * hit.area_fraction));
+                        let hit_af = if track_sig {
+                            piece.area_factor_density * piece.area * hit.area_fraction
+                        } else {
+                            0.0
+                        };
+                        self.process_merged_hit(
+                            hit,
+                            direction,
+                            in_canon,
+                            &dir_class,
+                            launch.wavelength_nm,
+                            hit_power,
+                            hit_stokes,
+                            hit_af,
+                            sig_exps.as_deref(),
+                            depth,
+                            tir_count,
+                            abs_cutoff,
+                            &mut media,
+                            &mut branches,
+                            &mut worklist,
+                            &mut out,
+                        )?;
+                    }
+                }
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    out.interact_ns += t_hits.elapsed().as_nanos() as u64;
+                }
+            } else {
+                // General 3-D visibility directly without an intermediate `Vec<Option<Propagation>>`.
+                let t_vis = std::time::Instant::now();
+                let prepared = ArrangementVisibility::prepare(self.scene, &self.planes, from_id, direction, &pieces);
+                let Some((vis, uvs)) = prepared else {
+                    for piece in pieces {
+                        out.escaped += piece.power();
+                    }
+                    continue;
+                };
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    out.visibility_ns += t_vis.elapsed().as_nanos() as u64;
+                }
+
+                for (piece, uv_opt) in pieces.into_iter().zip(uvs) {
+                    let piece_total_power = piece.power();
+                    let Some(uv) = uv_opt else {
+                        out.escaped += piece_total_power;
+                        continue;
+                    };
+                    let t_v = std::time::Instant::now();
+                    let prop = vis.propagate_uv(&uv);
+                    #[allow(clippy::cast_possible_truncation)]
+                    {
+                        out.visibility_ns += t_v.elapsed().as_nanos() as u64;
+                    }
+                    if prop.escaped_fraction > 0.0 {
+                        out.escaped += piece_total_power * prop.escaped_fraction;
+                    }
+                    if prop.edge_fraction > 0.0 {
+                        out.edge += piece_total_power * prop.edge_fraction;
+                    }
+                    if prop.pieces.len() > 1 {
+                        out.beams_split += prop.pieces.len() - 1;
+                    }
+                    let t_h = std::time::Instant::now();
+                    for hit in prop.pieces {
+                        let hit_power = piece_total_power * hit.area_fraction;
+                        if hit_power <= 0.0 {
+                            continue;
+                        }
+                        if out.interactions >= cfg.max_interactions {
+                            out.cutoff += hit_power;
+                            out.beams_culled += 1;
+                            continue;
+                        }
+                        let hit_stokes = piece
+                            .stokes_density
+                            .map(|sd| scale_stokes(sd, piece.area * hit.area_fraction));
+                        let hit_af = if track_sig {
+                            piece.area_factor_density * piece.area * hit.area_fraction
+                        } else {
+                            0.0
+                        };
+                        self.process_merged_hit(
+                            hit,
+                            direction,
+                            in_canon,
+                            &dir_class,
+                            launch.wavelength_nm,
+                            hit_power,
+                            hit_stokes,
+                            hit_af,
+                            sig_exps.as_deref(),
+                            depth,
+                            tir_count,
+                            abs_cutoff,
+                            &mut media,
+                            &mut branches,
+                            &mut worklist,
+                            &mut out,
+                        )?;
+                    }
+                    #[allow(clippy::cast_possible_truncation)]
+                    {
+                        out.interact_ns += t_h.elapsed().as_nanos() as u64;
+                    }
+                }
+            }
+        }
+
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process_merged_hit(
+        &self,
+        hit: crate::beam::visibility::HitPiece,
+        in_dir: Vec3,
+        in_canon: (Vec3, Vec3),
+        in_dir_class: &DirectionClass,
+        wavelength_nm: f64,
+        piece_power: f64,
+        piece_stokes_canon: Option<Stokes>,
+        piece_area_factor: f64,
+        in_sig_exps: Option<&[(EventKey, u32)]>,
+        depth: u32,
+        tir_count: u32,
+        abs_cutoff: f64,
+        media: &mut MediumTable,
+        branches: &mut Vec<Branch>,
+        worklist: &mut MergeWorklist,
+        out: &mut BeamResult,
+    ) -> Result<()> {
+        let cfg = self.config;
+        let id = hit.surface_id;
+        let scene_surface = &self.scene.surfaces()[id];
+        let surface = &scene_surface.surface;
+
+        let Some([px, py]) = hit.local_poly.interior_point() else {
+            out.escaped += piece_power;
+            return Ok(());
+        };
+        let local_dir = surface.frame.to_local_direction(in_dir).normalize();
+        let front_face = local_dir.z > 0.0;
+        let local_normal = if front_face {
+            Vec3::new(0.0, 0.0, -1.0)
+        } else {
+            Vec3::new(0.0, 0.0, 1.0)
+        };
+        let local_hit = Hit {
+            t: 0.0,
+            point: Vec3::new(px, py, 0.0),
+            normal: local_normal,
+            front_face,
+        };
+        let (n1, n2) = scene_surface.media(front_face, wavelength_nm);
+        check_indices(n1, n2)?;
+        let in_med = media.intern(n1);
+        let out_med = media.intern(n2);
+
+        let coating = surface.interaction.coating().or(surface.coating.as_deref());
+        let mut ctx = Context::new(local_dir, &local_hit, n1, n2, wavelength_nm, coating);
+        if cfg.polarized {
+            ctx = ctx.with_amplitudes();
+        }
+
+        branches.clear();
+        surface.interaction.interact(&ctx, branches);
+        out.interactions += 1;
+        out.max_depth = out.max_depth.max(depth + 1);
+
+        let hit_area = hit.local_poly.area();
+        if hit_area <= MIN_AREA {
+            out.escaped += piece_power;
+            return Ok(());
+        }
+        let inv_hit_area = 1.0 / hit_area;
+
+        if branches.len() > 1 {
+            out.beams_split += branches.len() - 1;
+        }
+
+        if cfg.polarized {
+            let global_normal = surface.frame.to_global_direction(local_normal).normalize();
+            let basis_in = taffeta_core::polarization::sp_basis_of_unit(&in_dir, &global_normal);
+            let kind = surface.interaction.kind_at(&local_hit.point);
+            let stokes_in_canon = piece_stokes_canon.unwrap_or_default();
+            let mut carried = 0.0;
+
+            for (branch_idx, branch) in branches.iter().enumerate() {
+                let out_dir = surface.frame.to_global_direction(branch.direction).normalize();
+                let amplitudes = branch_amplitudes(&ctx, branch, kind);
+                let pair_in = taffeta_core::polarization::turning_pair(&basis_in, &out_dir);
+                let p_leave = taffeta_core::polarization::p_out_of_unit(&pair_in.0, &out_dir, amplitudes.side);
+                let out_canon = cross_section_basis(&out_dir);
+                let j = branch_jones_2x2(in_canon, pair_in, p_leave, amplitudes.s, amplitudes.p, out_canon);
+                let child_stokes = transform_stokes(j, stokes_in_canon);
+                let child_power = child_stokes.s0;
+                carried += child_power;
+
+                if child_power <= 0.0 {
+                    continue;
+                }
+                if (cfg.piece_cutoff && child_power < abs_cutoff) || depth + 1 > cfg.max_depth {
+                    out.cutoff += child_power;
+                    out.beams_culled += 1;
+                    continue;
+                }
+
+                let eff_kind = effective_branch_kind(surface, hit.region_index, branch_idx, branch, &ctx);
+                let event = EventKey {
+                    surface: id,
+                    region: hit.region_index,
+                    kind: eff_kind,
+                };
+                let child_dir_class =
+                    in_dir_class.after_branch(&self.normals, id, hit.region_index, eff_kind, in_med, out_med);
+                let outgoing_side = branch.direction.z > 0.0;
+                let child_sig_exps = in_sig_exps.map(|exps| insert_exponent(exps, event));
+                let key = MergeKey {
+                    surface: id,
+                    outgoing_side,
+                    direction_class: child_dir_class,
+                    signature_exponents: child_sig_exps,
+                };
+                let child_stokes_density = scale_stokes(child_stokes, inv_hit_area);
+                let is_tir = branch.kind == BranchKind::TotalInternalReflection;
+                if let Some(arr_piece) = ArrPiece::new(
+                    hit.local_poly.clone(),
+                    child_power * inv_hit_area,
+                    Some(child_stokes_density),
+                    piece_area_factor * inv_hit_area,
+                ) {
+                    worklist.deposit(key, out_dir, arr_piece, depth + 1, tir_count + u32::from(is_tir), out);
+                } else {
+                    out.cutoff += child_power;
+                }
+            }
+
+            let removed = (piece_power - carried).max(0.0);
+            if removed > 0.0 {
+                match scene_surface.role {
+                    SurfaceRole::Detector => {
+                        let rot_det = basis_rotation_2x2(in_canon, basis_in);
+                        let mut det_stokes = transform_stokes(rot_det, stokes_in_canon);
+                        if piece_power > 0.0 && (removed - piece_power).abs() > 1e-15 * piece_power {
+                            det_stokes = scale_stokes(det_stokes, removed / piece_power);
+                        }
+                        let signature = match in_sig_exps {
+                            Some(exps) => PathSignature {
+                                exponents: exps.to_vec(),
+                                area_factor: piece_area_factor,
+                                reweightable: true,
+                            },
+                            None => PathSignature::untracked(),
+                        };
+                        out.delivered += removed;
+                        out.detector_beams.push(DetectorBeam {
+                            surface: id,
+                            polygon: hit.local_poly.outer,
+                            holes: hit.local_poly.holes,
+                            power: removed,
+                            field: None,
+                            stokes: Some(det_stokes),
+                            signature,
+                            depth,
+                            tir_count,
+                        });
+                    }
+                    SurfaceRole::Optical => out.absorbed += removed,
+                    SurfaceRole::Edge => out.edge += removed,
+                }
+            }
+        } else {
+            let mut carried = 0.0;
+            for (branch_idx, branch) in branches.iter().enumerate() {
+                let eff_kind = effective_branch_kind(surface, hit.region_index, branch_idx, branch, &ctx);
+                let event = EventKey {
+                    surface: id,
+                    region: hit.region_index,
+                    kind: eff_kind,
+                };
+                out.record_observed_weight(event, branch.weight);
+                let child_power = piece_power * branch.weight;
+                carried += child_power;
+                if child_power <= 0.0 {
+                    continue;
+                }
+                if (cfg.piece_cutoff && child_power < abs_cutoff) || depth + 1 > cfg.max_depth {
+                    out.cutoff += child_power;
+                    out.beams_culled += 1;
+                    continue;
+                }
+                let out_dir = surface.frame.to_global_direction(branch.direction).normalize();
+                let child_dir_class =
+                    in_dir_class.after_branch(&self.normals, id, hit.region_index, eff_kind, in_med, out_med);
+                let outgoing_side = branch.direction.z > 0.0;
+                let child_sig_exps = in_sig_exps.map(|exps| insert_exponent(exps, event));
+                let key = MergeKey {
+                    surface: id,
+                    outgoing_side,
+                    direction_class: child_dir_class,
+                    signature_exponents: child_sig_exps,
+                };
+                let is_tir = branch.kind == BranchKind::TotalInternalReflection;
+                if let Some(arr_piece) = ArrPiece::new(
+                    hit.local_poly.clone(),
+                    child_power * inv_hit_area,
+                    None,
+                    piece_area_factor * inv_hit_area,
+                ) {
+                    worklist.deposit(key, out_dir, arr_piece, depth + 1, tir_count + u32::from(is_tir), out);
+                } else {
+                    out.cutoff += child_power;
+                }
+            }
+
+            let removed = (piece_power - carried).max(0.0);
+            if removed > 0.0 {
+                match scene_surface.role {
+                    SurfaceRole::Detector => {
+                        let signature = match in_sig_exps {
+                            Some(exps) => PathSignature {
+                                exponents: exps.to_vec(),
+                                area_factor: piece_area_factor,
+                                reweightable: true,
+                            },
+                            None => PathSignature::untracked(),
+                        };
+                        out.delivered += removed;
+                        out.detector_beams.push(DetectorBeam {
+                            surface: id,
+                            polygon: hit.local_poly.outer,
+                            holes: hit.local_poly.holes,
+                            power: removed,
+                            field: None,
+                            stokes: None,
+                            signature,
+                            depth,
+                            tir_count,
+                        });
+                    }
+                    SurfaceRole::Optical => out.absorbed += removed,
+                    SurfaceRole::Edge => out.edge += removed,
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// Inserts or increments `event` in a sorted `(EventKey, u32)` exponent slice.
+fn insert_exponent(exps: &[(EventKey, u32)], event: EventKey) -> Vec<(EventKey, u32)> {
+    let mut next = Vec::with_capacity(exps.len() + 1);
+    next.extend_from_slice(exps);
+    match next.binary_search_by(|(k, _)| k.cmp_key(&event)) {
+        Ok(idx) => next[idx].1 += 1,
+        Err(idx) => next.insert(idx, (event, 1)),
+    }
+    next
+}
+
+/// Returns the [`Diffractive`] interaction active at `(surface, region_index)`,
+/// if any.
+fn diffractive_at(surface: &Surface, region_index: Option<usize>) -> Option<&Diffractive> {
+    match region_index {
+        Some(idx) => surface.interaction.regions().get(idx)?.1.diffractive(),
+        None => surface.interaction.diffractive(),
+    }
+}
+
+/// Recovers the true diffraction order of a [`BranchKind::TotalInternalReflection`]
+/// branch emitted by a [`Diffractive`] grating (such as a 2-D fold grating whose
+/// non-zero order is evanescent in air and reflects into the slab).
+fn effective_branch_kind(
+    surface: &Surface,
+    region_index: Option<usize>,
+    branch_idx: usize,
+    branch: &Branch,
+    ctx: &Context<'_>,
+) -> BranchKind {
+    if branch.kind != BranchKind::TotalInternalReflection {
+        return branch.kind;
+    }
+    let Some(diff) = diffractive_at(surface, region_index) else {
+        return branch.kind;
+    };
+    if diff.guided_order0 && branch_idx == 0 {
+        return BranchKind::TotalInternalReflection;
+    }
+    let n = ctx.hit.normal;
+    let specular = ctx.direction - n * (2.0 * ctx.direction.dot(&n));
+    if (branch.direction - specular).norm() <= 1e-12 {
+        return BranchKind::TotalInternalReflection;
+    }
+    let p = ctx.hit.point;
+    let base_grad = diff.phase.phase_gradient(p.x, p.y, ctx.wavelength_nm);
+    let mut best_order = None;
+    let mut best_err = f64::INFINITY;
+    for order in core::iter::once(diff.design_order).chain(diff.orders.iter().copied()) {
+        if order == 0 {
+            continue;
+        }
+        let grad = base_grad * f64::from(order);
+        if let Some(dir) = taffeta_core::snell::diffract(
+            &ctx.direction,
+            &ctx.hit.normal,
+            ctx.n1.re,
+            ctx.n1.re,
+            ctx.wavelength_nm,
+            &grad,
+            Side::Reflect,
+        ) {
+            let err = (dir - branch.direction).norm();
+            if err < best_err {
+                best_err = err;
+                best_order = Some(order);
+            }
+        }
+    }
+    if let Some(order) = best_order
+        && best_err <= 1e-9
+    {
+        BranchKind::Diffracted {
+            order,
+            side: Side::Reflect,
+        }
+    } else {
+        BranchKind::TotalInternalReflection
+    }
+}
+
+#[derive(Debug)]
+struct PendingEntry {
+    key: MergeKey,
+    direction: Vec3,
+    arrangement: Arrangement,
+    min_depth: u32,
+    min_tir_count: u32,
+    generation: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HeapItem {
+    power: f64,
+    key_id: usize,
+    generation: u64,
+}
+
+impl PartialEq for HeapItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.power.to_bits() == other.power.to_bits()
+            && self.key_id == other.key_id
+            && self.generation == other.generation
+    }
+}
+
+impl Eq for HeapItem {}
+
+impl PartialOrd for HeapItem {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for HeapItem {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.power
+            .total_cmp(&other.power)
+            .then_with(|| other.key_id.cmp(&self.key_id))
+            .then_with(|| self.generation.cmp(&other.generation))
+    }
+}
+
+const WORKLIST_HASH_THRESHOLD: usize = 16;
+
+#[derive(Debug, Default)]
+struct MergeWorklist {
+    is_auto: bool,
+    /// Lazily populated once `entries.len() >= WORKLIST_HASH_THRESHOLD` so small
+    /// scenes avoid `HashMap` allocation and hashing overhead.
+    index: HashMap<MergeKey, usize>,
+    entries: Vec<PendingEntry>,
+    heap: BinaryHeap<HeapItem>,
+}
+
+impl MergeWorklist {
+    fn new(is_auto: bool) -> Self {
+        Self {
+            is_auto,
+            ..Self::default()
+        }
+    }
+
+    fn deposit(
+        &mut self,
+        key: MergeKey,
+        direction: Vec3,
+        piece: ArrPiece,
+        depth: u32,
+        tir_count: u32,
+        out: &mut BeamResult,
+    ) {
+        let existing = if self.index.is_empty() {
+            self.entries.iter().position(|e| e.key == key)
+        } else {
+            self.index.get(&key).copied()
+        };
+
+        let key_id = if let Some(id) = existing {
+            debug_assert!(
+                (self.entries[id].direction - direction).norm() <= 1e-12,
+                "beams with equal discrete MergeKey disagree in direction: {:?} vs {:?} (diff {:.3e})",
+                self.entries[id].direction,
+                direction,
+                (self.entries[id].direction - direction).norm()
+            );
+            id
+        } else {
+            let id = self.entries.len();
+            if !self.index.is_empty() {
+                self.index.insert(key.clone(), id);
+            }
+            self.entries.push(PendingEntry {
+                key,
+                direction,
+                arrangement: Arrangement::default(),
+                min_depth: depth,
+                min_tir_count: tir_count,
+                generation: 0,
+            });
+            if self.index.is_empty() && self.entries.len() >= WORKLIST_HASH_THRESHOLD {
+                self.index.reserve(self.entries.len() * 2);
+                for (i, e) in self.entries.iter().enumerate() {
+                    self.index.insert(e.key.clone(), i);
+                }
+            }
+            id
+        };
+
+        let entry = &mut self.entries[key_id];
+        if entry.arrangement.is_empty() {
+            entry.min_depth = depth;
+            entry.min_tir_count = tir_count;
+        } else {
+            entry.min_depth = entry.min_depth.min(depth);
+            entry.min_tir_count = entry.min_tir_count.min(tir_count);
+        }
+
+        let dropped = if self.is_auto {
+            entry.arrangement.deposit_raw(piece)
+        } else {
+            let t_ov = std::time::Instant::now();
+            let d = entry.arrangement.deposit(piece);
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                out.overlay_ns += t_ov.elapsed().as_nanos() as u64;
+            }
+            d
+        };
+        if dropped > 0.0 {
+            out.cutoff += dropped;
+        }
+        out.peak_pending_arrangement = out.peak_pending_arrangement.max(entry.arrangement.len());
+        entry.generation += 1;
+        if !entry.arrangement.is_empty() {
+            self.heap.push(HeapItem {
+                power: entry.arrangement.total_power,
+                key_id,
+                generation: entry.generation,
+            });
+        }
+    }
+
+    fn pop_largest_valid(&mut self) -> Option<usize> {
+        while let Some(item) = self.heap.pop() {
+            let entry = &self.entries[item.key_id];
+            if entry.generation == item.generation && !entry.arrangement.is_empty() {
+                return Some(item.key_id);
+            }
+        }
+        None
+    }
+
+    fn drain_remaining(&mut self, out: &mut BeamResult) {
+        self.heap.clear();
+        for entry in &mut self.entries {
+            if !entry.arrangement.is_empty() {
+                let (_, p) = entry.arrangement.take();
+                out.cutoff += p;
+                out.beams_culled += 1;
+            }
+        }
     }
 }
 
@@ -1285,6 +2359,123 @@ mod tests {
         let map = cell_map(&res.detector_beams, (-1.0, 1.0), (-1.0, 1.0), 2, 1);
         assert!((map[0] - 0.0).abs() < 1e-12);
         assert!((map[1] - 0.5).abs() < 1e-12);
+        Ok(())
+    }
+
+    #[test]
+    fn arrangement_overlay_and_equal_density_union_conserve_power() -> Result<()> {
+        let mut arr = Arrangement::default();
+        let r1 = Poly2::rect(0.0, 2.0, 0.0, 1.0).ok_or_else(|| Error::InvalidParameter("r1".into()))?;
+        let r2 = Poly2::rect(1.0, 3.0, 0.0, 1.0).ok_or_else(|| Error::InvalidParameter("r2".into()))?;
+        assert_eq!(
+            arr.deposit(ArrPiece::new(r1, 2.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("p1".into()))?),
+            0.0
+        );
+        assert_eq!(
+            arr.deposit(ArrPiece::new(r2, 3.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("p2".into()))?),
+            0.0
+        );
+        // Total power = 2.0 * 2.0 + 3.0 * 2.0 = 10.0 across 3 disjoint strips:
+        // [0,1] density 2, [1,2] density 5, [2,3] density 3.
+        assert_eq!(arr.len(), 3);
+        assert!((arr.total_power - 10.0).abs() < 1e-14);
+        let sum_p: f64 = arr.pieces.iter().map(ArrPiece::power).sum();
+        assert!((sum_p - 10.0).abs() < 1e-14);
+
+        // Two touching rectangles with equal density union into 1 piece.
+        let mut arr2 = Arrangement::default();
+        let a = Poly2::rect(0.0, 1.0, 0.0, 2.0).ok_or_else(|| Error::InvalidParameter("a".into()))?;
+        let b = Poly2::rect(1.0, 2.0, 0.0, 2.0).ok_or_else(|| Error::InvalidParameter("b".into()))?;
+        arr2.deposit(ArrPiece::new(a, 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("pa".into()))?);
+        arr2.deposit(ArrPiece::new(b, 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("pb".into()))?);
+        assert_eq!(arr2.len(), 2);
+        let saved = arr2.union_equal_density(true);
+        assert_eq!(saved, 1);
+        assert_eq!(arr2.len(), 1);
+        assert!((arr2.pieces[0].power() - 6.0).abs() < 1e-14);
+        Ok(())
+    }
+
+    #[test]
+    fn stokes_coherency_transport_matches_jones_prt_to_1e_14() {
+        let in_dir = Vec3::new(0.6, 0.0, 0.8).normalize();
+        let normal = Vec3::new(0.0, 0.0, -1.0);
+        let out_dir = Vec3::new(0.6, 0.0, -0.8).normalize();
+        let basis_in = taffeta_core::polarization::sp_basis_of_unit(&in_dir, &normal);
+        let in_canon = cross_section_basis(&in_dir);
+        let out_canon = cross_section_basis(&out_dir);
+        let amp_s = Index::new(0.5, 0.3);
+        let amp_p = Index::new(-0.4, 0.6);
+        let p_leave = taffeta_core::polarization::p_out_of_unit(&basis_in.0, &out_dir, Side::Reflect);
+
+        let jones_in = JonesVector::circular_right();
+        let e_in = jones_in.to_field(&basis_in.0, &basis_in.1);
+        let prt = taffeta_core::polarization::JonesMatrix::from_amplitudes(amp_s, amp_p).prt_diagonal_with(
+            &basis_in.0,
+            &basis_in.1,
+            &p_leave,
+        );
+        let e_out = prt * e_in;
+        let expected = Stokes::from_field(&e_out, &out_canon.0, &out_canon.1);
+
+        let s_in_canon = Stokes::from_field(&e_in, &in_canon.0, &in_canon.1);
+        let j = branch_jones_2x2(in_canon, basis_in, p_leave, amp_s, amp_p, out_canon);
+        let got = transform_stokes(j, s_in_canon);
+        assert!((got.s0 - expected.s0).abs() < 1e-14);
+        assert!((got.s1 - expected.s1).abs() < 1e-14);
+        assert!((got.s2 - expected.s2).abs() < 1e-14);
+        assert!((got.s3 - expected.s3).abs() < 1e-14);
+    }
+
+    #[test]
+    fn geometry_merged_signature_refuses_evaluate_power() {
+        let sig = PathSignature::untracked();
+        assert!(sig.exponents.is_empty());
+        assert!(!sig.is_reweightable());
+        assert!(sig.evaluate_power(1.0, |_| 0.5).is_none());
+    }
+
+    #[test]
+    fn auto_merge_exact_coincidence_and_reject_fragmentation() -> Result<()> {
+        // 1. Exact coincidence with cyclically rotated vertices within 1e-12.
+        let mut arr = Arrangement::default();
+        let p1 = Poly2::from_outer(vec![[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]])
+            .ok_or_else(|| Error::InvalidParameter("p1".into()))?;
+        let p2 = Poly2::from_outer(vec![[2.0, 1.0], [0.0, 1.0], [0.0, 0.0], [2.0 + 1e-13, 0.0]])
+            .ok_or_else(|| Error::InvalidParameter("p2".into()))?;
+        arr.deposit_raw(ArrPiece::new(p1, 2.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("a1".into()))?);
+        arr.deposit_raw(ArrPiece::new(p2, 3.0, None, 0.25).ok_or_else(|| Error::InvalidParameter("a2".into()))?);
+        let stats = arr.auto_merge(true, true);
+        assert_eq!(stats.exact_coincidence_merges, 1);
+        assert_eq!(stats.overlays_accepted, 0);
+        assert_eq!(stats.overlays_rejected, 0);
+        assert_eq!(arr.len(), 1);
+        assert!((arr.total_power - 10.0).abs() < 1e-12);
+
+        // 2. Partial overlap with different densities (2 inputs -> 3 pieces) is rejected.
+        let mut arr2 = Arrangement::default();
+        let r1 = Poly2::rect(0.0, 2.0, 0.0, 1.0).ok_or_else(|| Error::InvalidParameter("r1".into()))?;
+        let r2 = Poly2::rect(1.0, 3.0, 0.0, 1.0).ok_or_else(|| Error::InvalidParameter("r2".into()))?;
+        arr2.deposit_raw(ArrPiece::new(r1, 2.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("b1".into()))?);
+        arr2.deposit_raw(ArrPiece::new(r2, 5.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("b2".into()))?);
+        let stats2 = arr2.auto_merge(false, true);
+        assert_eq!(stats2.exact_coincidence_merges, 0);
+        assert_eq!(stats2.overlays_accepted, 0);
+        assert_eq!(stats2.overlays_rejected, 1);
+        assert_eq!(arr2.len(), 2);
+        assert!((arr2.total_power - 14.0).abs() < 1e-12);
+
+        // 3. Touching equal-density rectangles (2 inputs -> 1 piece) is accepted.
+        let mut arr3 = Arrangement::default();
+        let t1 = Poly2::rect(0.0, 1.0, 0.0, 2.0).ok_or_else(|| Error::InvalidParameter("t1".into()))?;
+        let t2 = Poly2::rect(1.0, 2.0, 0.0, 2.0).ok_or_else(|| Error::InvalidParameter("t2".into()))?;
+        arr3.deposit_raw(ArrPiece::new(t1, 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("c1".into()))?);
+        arr3.deposit_raw(ArrPiece::new(t2, 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("c2".into()))?);
+        let stats3 = arr3.auto_merge(true, true);
+        assert_eq!(stats3.overlays_accepted, 1);
+        assert_eq!(stats3.overlays_rejected, 0);
+        assert_eq!(arr3.len(), 1);
+        assert!((arr3.total_power - 6.0).abs() < 1e-12);
         Ok(())
     }
 }

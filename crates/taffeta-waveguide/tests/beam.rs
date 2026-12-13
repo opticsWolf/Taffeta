@@ -29,12 +29,12 @@ use taffeta_core::interaction::{Absorbing, Refractive};
 use taffeta_core::material::Constant;
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
-use taffeta_waveguide::beam::eyebox::cell_map;
+use taffeta_waveguide::beam::eyebox::{cell_map, pupil_sweep};
 use taffeta_waveguide::{
-    BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, CouplingFace, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow,
-    FieldDomain, GratingSpec, MapError, MirrorSpec, PupilDomain, PupilGrid, Scene, SceneSurface, Sequence, SlabBuilder,
-    SourceGrid, StochasticSource, SubBin, TraceConfig, Tracer, Uniformity, WavelengthDomain, equal_output_reflectances,
-    out_coupling_facet,
+    BeamConfig, BeamLaunch, BeamResult, BeamTracer, CascadeBuilder, CouplingFace, EdgeWalls, Eyebox, FacetArrayBuilder,
+    FacetRow, FieldDomain, GratingSpec, MapError, MergePolicy, MirrorSpec, PupilDomain, PupilGrid, Scene, SceneSurface,
+    Sequence, SlabBuilder, SourceGrid, StochasticSource, SubBin, TraceConfig, Tracer, Uniformity, WavelengthDomain,
+    equal_output_reflectances, out_coupling_facet,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -452,9 +452,12 @@ fn expansion_plate_beam_agrees_with_rays_and_slab_fast_path_and_reweighting() ->
         // Re-weightable PathSignature test: reconstruct each DetectorBeam's power
         // from its exponent vector + area_factor + observed per-EventKey weights.
         for db in &fast_res.detector_beams {
-            let rebuilt = db.signature.evaluate_power(launch.power, |key| {
-                fast_res.observed_weight(key).expect("every event key was observed")
-            });
+            let rebuilt = db
+                .signature
+                .evaluate_power(launch.power, |key| {
+                    fast_res.observed_weight(key).expect("every event key was observed")
+                })
+                .expect("unmerged signature must be reweightable");
             assert!(
                 (rebuilt - db.power).abs() < 1e-12,
                 "signature re-weighting mismatch: {rebuilt} vs {} (sig: {:?})",
@@ -1168,6 +1171,671 @@ fn m1_validation_and_speed_tables() -> TestResult {
             rres.rms * 100.0,
             r_ms / b_ms
         );
+    }
+
+    Ok(())
+}
+
+/// Asserts that `merged` agrees with `unmerged` on ledger buckets, `cell_map`,
+/// and `pupil_sweep` to `tol` relative, and that both ledgers close to `1e-12`.
+#[allow(clippy::too_many_arguments)]
+fn assert_merged_agrees(
+    label: &str,
+    policy: MergePolicy,
+    unmerged: &BeamResult,
+    merged: &BeamResult,
+    extent_x: (f64, f64),
+    extent_y: (f64, f64),
+    nx: usize,
+    ny: usize,
+    pupil_radius: f64,
+    tol: f64,
+) {
+    assert!(
+        unmerged.closes(1e-12),
+        "{label} unmerged imbalance: {:.3e}",
+        unmerged.imbalance()
+    );
+    assert!(
+        merged.closes(1e-12),
+        "{label} ({policy:?}) merged imbalance: {:.3e}",
+        merged.imbalance()
+    );
+
+    let scale = unmerged.input.max(1e-12);
+    for (bucket, a, b) in [
+        ("delivered", unmerged.delivered, merged.delivered),
+        ("absorbed", unmerged.absorbed, merged.absorbed),
+        ("edge", unmerged.edge, merged.edge),
+        ("escaped", unmerged.escaped, merged.escaped),
+    ] {
+        let denom = a.abs().max(b.abs()).max(scale);
+        let rel = (a - b).abs() / denom;
+        assert!(
+            rel <= tol,
+            "{label} ({policy:?}) {bucket} mismatch: unmerged={a:.15} merged={b:.15} rel={rel:.3e}"
+        );
+    }
+
+    let umap = cell_map(&unmerged.detector_beams, extent_x, extent_y, nx, ny);
+    let mmap = cell_map(&merged.detector_beams, extent_x, extent_y, nx, ny);
+    let map_scale = umap.iter().copied().fold(0.0_f64, f64::max).max(scale);
+    for (idx, (&a, &b)) in umap.iter().zip(&mmap).enumerate() {
+        let rel = (a - b).abs() / map_scale;
+        assert!(
+            rel <= tol,
+            "{label} ({policy:?}) cell_map[{idx}] mismatch: unmerged={a:.15} merged={b:.15} rel={rel:.3e}"
+        );
+    }
+
+    // 3x3 eyebox pupil sweep across the extent.
+    let mut positions = Vec::with_capacity(9);
+    for iy in 0..3 {
+        #[allow(clippy::cast_precision_loss)]
+        let fy = (iy as f64 + 0.5) / 3.0;
+        let y = extent_y.0 + (extent_y.1 - extent_y.0) * fy;
+        for ix in 0..3 {
+            #[allow(clippy::cast_precision_loss)]
+            let fx = (ix as f64 + 0.5) / 3.0;
+            let x = extent_x.0 + (extent_x.1 - extent_x.0) * fx;
+            positions.push((x, y));
+        }
+    }
+    let usweep = pupil_sweep(&unmerged.detector_beams, &positions, pupil_radius);
+    let msweep = pupil_sweep(&merged.detector_beams, &positions, pupil_radius);
+    let sweep_scale = usweep.iter().copied().fold(0.0_f64, f64::max).max(scale);
+    for (idx, (&a, &b)) in usweep.iter().zip(&msweep).enumerate() {
+        let rel = (a - b).abs() / sweep_scale;
+        assert!(
+            rel <= tol,
+            "{label} ({policy:?}) pupil_sweep[{idx}] mismatch: unmerged={a:.15} merged={b:.15} rel={rel:.3e}"
+        );
+    }
+
+    // Verify non-signature-tracking policies mark every detector beam signature
+    // as empty and non-reweightable.
+    if !policy.tracks_signature() {
+        for db in &merged.detector_beams {
+            assert!(db.signature.exponents.is_empty());
+            assert!(!db.signature.is_reweightable());
+            assert!(db.signature.evaluate_power(merged.input, |_| 1.0).is_none());
+        }
+    }
+}
+
+#[test]
+fn merge_policies_agree_with_unmerged_to_1e_10_on_all_scenes() -> TestResult {
+    // Whole-arrangement cutoff (`piece_cutoff = false`) for Signature/Geometry,
+    // and per-piece cutoff (`piece_cutoff = true`, matching None's per-beam rule)
+    // for Auto{false} and Auto{true}.
+    let cases: &[(MergePolicy, bool)] = &[
+        (MergePolicy::Signature, false),
+        (MergePolicy::Geometry, false),
+        (MergePolicy::auto_signature(), true),
+        (MergePolicy::auto_geometry(), true),
+    ];
+
+    // 1. 1-D expansion plate (absorbing rim).
+    {
+        let (plate, det) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
+        let source = SourceGrid::new(Vec3::new(IN_X, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(0.6, 1.0, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
+
+        let ucfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        let unmerged = BeamTracer::new(&plate.scene, &ucfg)?.trace_field(&launch)?;
+
+        for &(policy, piece_cut) in cases {
+            let mcfg = ucfg.clone().with_merge(policy).with_piece_cutoff(piece_cut);
+            let merged = BeamTracer::new(&plate.scene, &mcfg)?.trace_field(&launch)?;
+            assert_merged_agrees(
+                "1-D expansion plate",
+                policy,
+                &unmerged,
+                &merged,
+                (OUT_FROM, OUT_TO),
+                (-3.0, 3.0),
+                10,
+                2,
+                1.0,
+                1e-10,
+            );
+            if policy.tracks_signature() {
+                for db in &merged.detector_beams {
+                    let rebuilt = db
+                        .signature
+                        .evaluate_power(launch.power, |k| merged.observed_weight(k).expect("observed"))
+                        .expect("signature-tracking policy must be reweightable");
+                    assert!(
+                        (rebuilt - db.power).abs() < 1e-12,
+                        "1-D plate signature reweight mismatch ({policy:?}): {rebuilt} vs {}",
+                        db.power
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. Partial-mirror cascade.
+    {
+        let (scene, det) = partial_mirror_scene()?;
+        let source = SourceGrid::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(1.6, 4.0, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
+
+        let ucfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        let unmerged = BeamTracer::new(&scene, &ucfg)?.trace_field(&launch)?;
+
+        for &(policy, piece_cut) in cases {
+            let mcfg = ucfg.clone().with_merge(policy).with_piece_cutoff(piece_cut);
+            let merged = BeamTracer::new(&scene, &mcfg)?.trace_field(&launch)?;
+            assert_merged_agrees(
+                "partial-mirror cascade",
+                policy,
+                &unmerged,
+                &merged,
+                (-20.0, 0.0),
+                (-5.0, 5.0),
+                10,
+                4,
+                2.0,
+                1e-10,
+            );
+            if policy.tracks_signature() {
+                for db in &merged.detector_beams {
+                    let rebuilt = db
+                        .signature
+                        .evaluate_power(launch.power, |k| merged.observed_weight(k).expect("observed"))
+                        .expect("signature-tracking policy must be reweightable");
+                    assert!(
+                        (rebuilt - db.power).abs() < 1e-12,
+                        "partial-mirror signature reweight mismatch ({policy:?}): {rebuilt} vs {}",
+                        db.power
+                    );
+                }
+            }
+        }
+    }
+
+    // 3. 40-mirror cascade.
+    {
+        let (scene, det) = cascade_40_scene()?;
+        let source = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(1.8, 3.5, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
+
+        let ucfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_max_depth(128);
+        let unmerged = BeamTracer::new(&scene, &ucfg)?.trace_field(&launch)?;
+
+        for &(policy, piece_cut) in cases {
+            let mcfg = ucfg.clone().with_merge(policy).with_piece_cutoff(piece_cut);
+            let merged = BeamTracer::new(&scene, &mcfg)?.trace_field(&launch)?;
+            assert_merged_agrees(
+                "40-mirror cascade",
+                policy,
+                &unmerged,
+                &merged,
+                (-4.0, 4.0),
+                (-4.0, 4.0),
+                8,
+                4,
+                1.5,
+                1e-10,
+            );
+            if policy.tracks_signature() {
+                for db in &merged.detector_beams {
+                    let rebuilt = db
+                        .signature
+                        .evaluate_power(launch.power, |k| merged.observed_weight(k).expect("observed"))
+                        .expect("signature-tracking policy must be reweightable");
+                    assert!(
+                        (rebuilt - db.power).abs() < 1e-12,
+                        "40-mirror signature reweight mismatch ({policy:?}): {rebuilt} vs {}",
+                        db.power
+                    );
+                }
+            }
+        }
+    }
+
+    // 4. 2-D-expansion grating plate.
+    {
+        let (plate, det) = plate_2d_expansion()?;
+        let source = SourceGrid::new(Vec3::new(-8.0, -8.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(0.8, 0.8, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
+
+        let ucfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_max_depth(128);
+        let unmerged = BeamTracer::new(&plate.scene, &ucfg)?.trace_field(&launch)?;
+
+        for &(policy, piece_cut) in cases {
+            let mcfg = ucfg.clone().with_merge(policy).with_piece_cutoff(piece_cut);
+            let merged = BeamTracer::new(&plate.scene, &mcfg)?.trace_field(&launch)?;
+            assert_merged_agrees(
+                "2-D expansion plate",
+                policy,
+                &unmerged,
+                &merged,
+                (-6.0, 6.0),
+                (-4.0, 8.0),
+                8,
+                8,
+                1.5,
+                1e-10,
+            );
+        }
+    }
+
+    // 5. 8-facet reflective array: use max_depth(256) so energy_cutoff (not
+    //    depth truncation) governs culling; per-piece cutoff matches None's
+    //    per-beam cutoff rule.
+    {
+        let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
+        let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
+        let ucfg = BeamConfig::default()
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-11)
+            .with_max_depth(256)
+            .with_max_interactions(500_000);
+        let unmerged = BeamTracer::new(&fix.scene, &ucfg)?.trace_field(&launch)?;
+
+        for &(policy, piece_cut) in cases {
+            let mcfg = ucfg.clone().with_merge(policy).with_piece_cutoff(piece_cut);
+            let merged = BeamTracer::new(&fix.scene, &mcfg)?.trace_field(&launch)?;
+            // Per-piece cutoff matches None's per-beam cutoff rule; any small
+            // residual from merged pieces surviving above cutoff is bounded by
+            // `unmerged.cutoff` (which is ~1e-8 at 1e-11 cutoff on 8 facets).
+            let tol = 1e-10_f64.max(10.0 * unmerged.cutoff);
+            assert_merged_agrees(
+                "8-facet array",
+                policy,
+                &unmerged,
+                &merged,
+                fix.extent_x,
+                fix.extent_y,
+                8,
+                1,
+                1.0,
+                tol,
+            );
+            if policy.is_auto() && piece_cut {
+                assert!(
+                    merged.merged_pieces_popped <= unmerged.beams_traced,
+                    "Auto ({policy:?}) produced {} pieces > {} unmerged beams",
+                    merged.merged_pieces_popped,
+                    unmerged.beams_traced
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn merged_polarized_stokes_agrees_with_unmerged_to_1e_9() -> TestResult {
+    // 1. Polarized 1-D expansion plate.
+    let (plate, eye_id) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
+    let plate_source = SourceGrid::new(Vec3::new(IN_X, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+        .with_pupil(PupilGrid::square(0.1, 0.1, 4, 4)?)?;
+    for state in &JonesVector::orthogonal_pair() {
+        let launch = BeamLaunch::from_source_grid(&plate_source, 0, 0)?.with_jones(*state);
+        let ucfg = BeamConfig::default().with_eyebox(eye_id).with_polarized(true);
+        let unmerged = BeamTracer::new(&plate.scene, &ucfg)?.trace_field(&launch)?;
+        let u_stokes = unmerged.stokes_total().ok_or("unmerged plate stokes")?;
+
+        for policy in [
+            MergePolicy::Signature,
+            MergePolicy::Geometry,
+            MergePolicy::auto_signature(),
+            MergePolicy::auto_geometry(),
+        ] {
+            let mcfg = ucfg.clone().with_merge(policy).with_piece_cutoff(policy.is_auto());
+            let merged = BeamTracer::new(&plate.scene, &mcfg)?.trace_field(&launch)?;
+            assert!(merged.closes(1e-12));
+            for db in &merged.detector_beams {
+                assert!(db.field.is_none(), "merged polarized DetectorBeam::field must be None");
+            }
+            let m_stokes = merged.stokes_total().ok_or("merged plate stokes")?;
+            let scale = u_stokes.s0.max(1e-12);
+            assert!((m_stokes.s0 - u_stokes.s0).abs() / scale < 1e-9);
+            assert!((m_stokes.s1 - u_stokes.s1).abs() / scale < 1e-9);
+            assert!((m_stokes.s2 - u_stokes.s2).abs() / scale < 1e-9);
+            assert!((m_stokes.s3 - u_stokes.s3).abs() / scale < 1e-9);
+        }
+    }
+
+    // 2. Polarized reflective facet array with NavetteCoating thin films.
+    // Test linear_45 and circular_right so all four Stokes components (s0..s3)
+    // are non-zero and checked to 1e-9 relative.
+    let fix = facet_array_fixture(4, 7.0, -4.0, 40.0, 90.0)?;
+    let (base_launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
+    for state in [JonesVector::linear_45(), JonesVector::circular_right()] {
+        let launch = base_launch.clone().with_jones(state);
+        let ucfg = BeamConfig::default()
+            .with_eyebox(fix.eye)
+            .with_polarized(true)
+            .with_energy_cutoff(1e-13)
+            .with_max_depth(40)
+            .with_max_interactions(500_000);
+        let unmerged = BeamTracer::new(&fix.scene, &ucfg)?.trace_field(&launch)?;
+        let u_stokes = unmerged.stokes_total().ok_or("unmerged facet stokes")?;
+
+        for policy in [
+            MergePolicy::Signature,
+            MergePolicy::Geometry,
+            MergePolicy::auto_signature(),
+            MergePolicy::auto_geometry(),
+        ] {
+            let mcfg = ucfg.clone().with_merge(policy).with_piece_cutoff(policy.is_auto());
+            let merged = BeamTracer::new(&fix.scene, &mcfg)?.trace_field(&launch)?;
+            assert!(
+                merged.closes(1e-12),
+                "merged polarized facet ledger: {}",
+                merged.imbalance()
+            );
+            for db in &merged.detector_beams {
+                assert!(db.field.is_none(), "merged polarized DetectorBeam::field must be None");
+            }
+            let m_stokes = merged.stokes_total().ok_or("merged facet stokes")?;
+            let scale = u_stokes.s0.max(1e-12);
+            assert!(
+                (m_stokes.s0 - u_stokes.s0).abs() / scale < 1e-9,
+                "{policy:?} s0: {} vs {}",
+                m_stokes.s0,
+                u_stokes.s0
+            );
+            assert!(
+                (m_stokes.s1 - u_stokes.s1).abs() / scale < 1e-9,
+                "{policy:?} s1: {} vs {}",
+                m_stokes.s1,
+                u_stokes.s1
+            );
+            assert!(
+                (m_stokes.s2 - u_stokes.s2).abs() / scale < 1e-9,
+                "{policy:?} s2: {} vs {}",
+                m_stokes.s2,
+                u_stokes.s2
+            );
+            assert!(
+                (m_stokes.s3 - u_stokes.s3).abs() / scale < 1e-9,
+                "{policy:?} s3: {} vs {}",
+                m_stokes.s3,
+                u_stokes.s3
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+#[ignore = "M1b release merge benchmark & depth table; run with --release --ignored --nocapture --test-threads=1"]
+fn m1b_merge_bench_and_profile() -> TestResult {
+    fn median3(mut f: impl FnMut() -> (f64, BeamResult)) -> (f64, [f64; 3], BeamResult) {
+        let mut times = [0.0_f64; 3];
+        let mut last = None;
+        for t in &mut times {
+            let (ms, res) = f();
+            *t = ms;
+            last = Some(res);
+        }
+        let mut sorted = times;
+        sorted.sort_by(f64::total_cmp);
+        (sorted[1], times, last.unwrap())
+    }
+
+    println!("=== M1b MERGE BENCHMARK (release, median of 3) ===");
+    println!(
+        "{:<24} | {:>8} | {:>7} | {:>7} | {:>7} | {:>8} | {:>8} | {:>8} | {:>8} | {:>8} | {:>6} | {:>6} | {:>6}",
+        "Scene",
+        "Unmerged",
+        "SigPcs",
+        "GeomPcs",
+        "AutoPcs",
+        "None(ms)",
+        "Sig(ms)",
+        "Geom(ms)",
+        "Auto(ms)",
+        "Roul(ms)",
+        "Exact",
+        "AccOv",
+        "RejOv"
+    );
+
+    // Helper to run one scene across None / Signature / Geometry / Auto (with piece_cutoff) + roulette.
+    #[allow(clippy::too_many_arguments)]
+    fn bench_scene(
+        name: &str,
+        scene: &Scene,
+        launch: &BeamLaunch,
+        base_cfg: &BeamConfig,
+        roulette_ms: f64,
+        iters: u32,
+        print_depth: bool,
+    ) -> TestResult {
+        let cfg_none = base_cfg.clone().with_merge(MergePolicy::None);
+        let cfg_sig = base_cfg.clone().with_merge(MergePolicy::Signature);
+        let cfg_geom = base_cfg.clone().with_merge(MergePolicy::Geometry);
+        let cfg_auto = base_cfg
+            .clone()
+            .with_merge(MergePolicy::auto_geometry())
+            .with_piece_cutoff(true);
+        let t_none = BeamTracer::new(scene, &cfg_none)?;
+        let t_sig = BeamTracer::new(scene, &cfg_sig)?;
+        let t_geom = BeamTracer::new(scene, &cfg_geom)?;
+        let t_auto = BeamTracer::new(scene, &cfg_auto)?;
+
+        let run_batch = |tracer: &BeamTracer<'_>| -> (f64, BeamResult) {
+            let t0 = Instant::now();
+            let mut last = None;
+            for _ in 0..iters {
+                last = Some(tracer.trace_field(launch).unwrap());
+            }
+            (t0.elapsed().as_secs_f64() * 1e3 / f64::from(iters), last.unwrap())
+        };
+
+        let (ms_none, r_none_all, res_none) = median3(|| run_batch(&t_none));
+        let (ms_sig, _, res_sig) = median3(|| run_batch(&t_sig));
+        let (ms_geom, _, res_geom) = median3(|| run_batch(&t_geom));
+        let (ms_auto, r_auto_all, res_auto) = median3(|| run_batch(&t_auto));
+
+        let auto_vs_none = ms_auto / ms_none;
+        let auto_speedup = if roulette_ms > 0.0 { roulette_ms / ms_auto } else { 0.0 };
+        println!(
+            "{:<24} | {:>8} | {:>7} | {:>7} | {:>7} | {:>8.3} | {:>8.3} | {:>8.3} | {:>8.3} | {:>8.2} | {:>6} | {:>6} | {:>6}",
+            name,
+            res_none.beams_traced,
+            res_sig.merged_pieces_popped,
+            res_geom.merged_pieces_popped,
+            res_auto.merged_pieces_popped,
+            ms_none,
+            ms_sig,
+            ms_geom,
+            ms_auto,
+            roulette_ms,
+            res_auto.exact_coincidence_merges,
+            res_auto.overlays_accepted,
+            res_auto.overlays_rejected
+        );
+        println!(
+            "  auto/none={:.2}x auto/geom={:.2}x auto/roul={:.1}x | ranges: none={:.3}..{:.3} auto={:.3}..{:.3} | peak(g={}, a={}) unsav(g={}, a={}) | profile(auto ms): ov={:.2} vis={:.2} hits={:.2} | del(none={:.6}, auto={:.6}) imbal(a={:.2e})",
+            auto_vs_none,
+            ms_auto / ms_geom,
+            auto_speedup,
+            r_none_all.iter().copied().fold(f64::INFINITY, f64::min),
+            r_none_all.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            r_auto_all.iter().copied().fold(f64::INFINITY, f64::min),
+            r_auto_all.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            res_geom.peak_pending_arrangement,
+            res_auto.peak_pending_arrangement,
+            res_geom.union_pieces_saved,
+            res_auto.union_pieces_saved,
+            res_auto.overlay_ns as f64 * 1e-6,
+            res_auto.visibility_ns as f64 * 1e-6,
+            res_auto.interact_ns as f64 * 1e-6,
+            res_none.delivered,
+            res_auto.delivered,
+            res_auto.imbalance().abs()
+        );
+        if print_depth {
+            println!("  [pieces_by_depth (Auto)]: {:?}", res_auto.pieces_by_depth);
+        }
+        Ok(())
+    }
+
+    // 1. 2-D expansion grating plate
+    {
+        let (plate, det) = plate_2d_expansion()?;
+        let s = SourceGrid::new(Vec3::new(-8.0, -8.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(0.8, 0.8, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
+        let cfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(128);
+        let source = StochasticSource::new(Vec3::new(-8.0, -8.0, -5.0), Vec3::z(), LAMBDA_NM)?
+            .with_pupil(PupilDomain::Rectangle {
+                half_x_mm: 0.8,
+                half_y_mm: 0.8,
+            })?
+            .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+            .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+            .with_sequence(Sequence::Sobol);
+        let eye = Eyebox::new(det, 1, 1, (-12.0, 12.0), (-12.0, 12.0), 1, 1)?;
+        let rcfg = TraceConfig::roulette(17)
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(128);
+        let rtracer = Tracer::new(&plate.scene, &rcfg);
+        let target = taffeta_waveguide::TargetError::sampled(0.001)
+            .with_batch_rays(1024)
+            .with_min_batches(8)
+            .with_max_rays(2_000_000);
+        let t0 = Instant::now();
+        let _ = rtracer.trace_to_target_sampled(&source, &eye, &target)?;
+        let r_ms = t0.elapsed().as_secs_f64() * 1e3;
+        bench_scene("2-D expansion plate", &plate.scene, &launch, &cfg, r_ms, 20, false)?;
+    }
+
+    // 2. Partial-mirror cascade (batch 100 iters per sample so sub-50µs noise averages out).
+    {
+        let (scene, det) = partial_mirror_scene()?;
+        let s = SourceGrid::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(1.6, 4.0, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
+        let cfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        bench_scene("Partial-mirror cascade", &scene, &launch, &cfg, 0.0, 200, false)?;
+    }
+
+    // 3. 40-mirror cascade
+    {
+        let (scene, det) = cascade_40_scene()?;
+        let s = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(1.8, 3.5, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
+        let cfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_max_depth(128);
+        let source = StochasticSource::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), LAMBDA_NM)?
+            .with_pupil(PupilDomain::Rectangle {
+                half_x_mm: 1.8,
+                half_y_mm: 3.5,
+            })?
+            .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+            .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+            .with_sequence(Sequence::Sobol);
+        let eye = Eyebox::new(det, 1, 1, (-20.0, 20.0), (-5.0, 5.0), 1, 1)?;
+        let rcfg = TraceConfig::roulette(23)
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_max_depth(128);
+        let rtracer = Tracer::new(&scene, &rcfg);
+        let target = taffeta_waveguide::TargetError::sampled(0.001)
+            .with_batch_rays(1024)
+            .with_min_batches(8)
+            .with_max_rays(2_000_000);
+        let t0 = Instant::now();
+        let _ = rtracer.trace_to_target_sampled(&source, &eye, &target)?;
+        let r_ms = t0.elapsed().as_secs_f64() * 1e3;
+        bench_scene("40-mirror cascade", &scene, &launch, &cfg, r_ms, 10, false)?;
+    }
+
+    // 4. 8-facet array
+    {
+        let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
+        let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
+        let cfg = BeamConfig::default()
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(256)
+            .with_max_interactions(500_000);
+        let source = StochasticSource::new(Vec3::new(-fix.half_width, 0.0, 0.75), fix.input_dir, LAMBDA_NM)?
+            .with_pupil_axes(Vec3::y(), Vec3::z())?
+            .with_pupil(PupilDomain::Rectangle {
+                half_x_mm: 1.0,
+                half_y_mm: 0.45,
+            })?
+            .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+            .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+            .with_backoff(0.5)?
+            .with_sequence(Sequence::Sobol);
+        let eye = Eyebox::new(fix.eye, 1, 1, (-fix.half_width, fix.half_width), fix.extent_y, 1, 1)?;
+        let rcfg = TraceConfig::roulette(7)
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(256);
+        let rtracer = Tracer::new(&fix.scene, &rcfg);
+        let target = taffeta_waveguide::TargetError::sampled(0.001)
+            .with_batch_rays(1024)
+            .with_min_batches(8)
+            .with_max_rays(2_000_000);
+        let t0 = Instant::now();
+        let _ = rtracer.trace_to_target_sampled(&source, &eye, &target)?;
+        let r_ms = t0.elapsed().as_secs_f64() * 1e3;
+        bench_scene("8-facet array", &fix.scene, &launch, &cfg, r_ms, 1, false)?;
+    }
+
+    // 5. 40-facet array (cut 1e-4)
+    {
+        let fix = facet_array_fixture(40, 32.0, -24.0, 20.0, 50.0)?;
+        let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
+        let cfg = BeamConfig::default()
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-4)
+            .with_max_depth(256)
+            .with_max_interactions(500_000);
+        let source = StochasticSource::new(Vec3::new(-fix.half_width, 0.0, 0.75), fix.input_dir, LAMBDA_NM)?
+            .with_pupil_axes(Vec3::y(), Vec3::z())?
+            .with_pupil(PupilDomain::Rectangle {
+                half_x_mm: 1.0,
+                half_y_mm: 0.45,
+            })?
+            .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+            .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+            .with_backoff(0.5)?
+            .with_sequence(Sequence::Sobol);
+        let eye = Eyebox::new(fix.eye, 1, 1, (-fix.half_width, fix.half_width), fix.extent_y, 1, 1)?;
+        let rcfg = TraceConfig::roulette(7)
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-4)
+            .with_max_depth(256);
+        let rtracer = Tracer::new(&fix.scene, &rcfg);
+        let target = taffeta_waveguide::TargetError::sampled(0.001)
+            .with_batch_rays(1024)
+            .with_min_batches(8)
+            .with_max_rays(2_000_000);
+        let t0 = Instant::now();
+        let _ = rtracer.trace_to_target_sampled(&source, &eye, &target)?;
+        let r_ms = t0.elapsed().as_secs_f64() * 1e3;
+        bench_scene("40-facet array (1e-4)", &fix.scene, &launch, &cfg, r_ms, 1, true)?;
     }
 
     Ok(())

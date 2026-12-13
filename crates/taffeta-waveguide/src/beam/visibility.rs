@@ -258,6 +258,29 @@ impl SlabFastPath {
         })
     }
 
+    /// Attempts a 2-D translate-and-clip hop directly from a local-frame
+    /// [`Poly2`] on one of the two slab faces (avoiding 3-D world round-trips
+    /// for merged arrangements).
+    pub(crate) fn try_propagate_local(
+        &self,
+        planes: &[PlanarSurface],
+        beam_xy: &Poly2,
+        direction: Vec3,
+        from_id: usize,
+    ) -> Option<Propagation> {
+        if from_id != self.bottom_id && from_id != self.top_id {
+            return None;
+        }
+        if direction.z.abs() < 1e-14 {
+            return None;
+        }
+        let beam_area = beam_xy.area();
+        if beam_area <= MIN_AREA {
+            return None;
+        }
+        self.propagate_xy(planes, beam_xy, beam_area, direction, from_id)
+    }
+
     /// Attempts a 2-D translate-and-clip hop for a beam leaving one of the two
     /// slab faces. Returns `None` if the hop should fall back to the general
     /// 3-D visibility engine.
@@ -277,9 +300,6 @@ impl SlabFastPath {
             return None;
         }
 
-        let going_up = direction.z > 0.0;
-        let from_bottom = from_id == self.bottom_id;
-
         // Extract beam polygon in plate (x, y) coordinates.
         let xy_outer: Vec<[f64; 2]> = outer.iter().map(|p| [p.x, p.y]).collect();
         let xy_holes: Vec<Vec<[f64; 2]>> = holes.iter().map(|h| h.iter().map(|p| [p.x, p.y]).collect()).collect();
@@ -288,6 +308,19 @@ impl SlabFastPath {
         if beam_area <= MIN_AREA {
             return None;
         }
+        self.propagate_xy(planes, &beam_xy, beam_area, direction, from_id)
+    }
+
+    fn propagate_xy(
+        &self,
+        planes: &[PlanarSurface],
+        beam_xy: &Poly2,
+        beam_area: f64,
+        direction: Vec3,
+        from_id: usize,
+    ) -> Option<Propagation> {
+        let going_up = direction.z > 0.0;
+        let from_bottom = from_id == self.bottom_id;
 
         // Case 1: Internal guided hop between bottom and top faces.
         if (from_bottom && going_up) || (!from_bottom && !going_up) {
@@ -297,7 +330,7 @@ impl SlabFastPath {
                 (self.bottom_id, self.z_bottom - self.z_top)
             };
             let dt = dz / direction.z;
-            let shifted = translate_poly(&beam_xy, direction.x * dt, direction.y * dt);
+            let shifted = translate_poly(beam_xy, direction.x * dt, direction.y * dt);
             let shifted_bbox = shifted.bbox();
 
             let inside = if shifted_bbox[0] >= self.outline_bbox[0]
@@ -318,7 +351,7 @@ impl SlabFastPath {
                     };
                     if let Some((did, zd)) = det {
                         let dt_det = (zd - if from_bottom { self.z_bottom } else { self.z_top }) / direction.z;
-                        let det_shifted = translate_poly(&beam_xy, direction.x * dt_det, direction.y * dt_det);
+                        let det_shifted = translate_poly(beam_xy, direction.x * dt_det, direction.y * dt_det);
                         let overlaps_det = match &planes[did].local_aperture {
                             Some((ap, false)) => bbox_overlaps(det_shifted.bbox(), ap.bbox()),
                             _ => true,
@@ -384,7 +417,7 @@ impl SlabFastPath {
             });
         };
         let dt = (zd - z_from) / direction.z;
-        let shifted = translate_poly(&beam_xy, direction.x * dt, direction.y * dt);
+        let shifted = translate_poly(beam_xy, direction.x * dt, direction.y * dt);
         let hit_polys = match &planes[did].local_aperture {
             None => vec![shifted],
             Some((ap, false)) => {
@@ -860,7 +893,7 @@ fn split_by_regions(poly: Poly2, regions: &[(Poly2, bool)]) -> Vec<(Option<usize
 }
 
 /// Combined bounding box of a non-empty slice of polygons.
-fn shapes_bbox(polys: &[Poly2]) -> [f64; 4] {
+pub(crate) fn shapes_bbox(polys: &[Poly2]) -> [f64; 4] {
     let mut acc = [f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY];
     for p in polys {
         let b = p.bbox();
@@ -870,4 +903,358 @@ fn shapes_bbox(polys: &[Poly2]) -> [f64; 4] {
         acc[3] = acc[3].max(b[3]);
     }
     acc
+}
+
+/// Pre-projected surface data shared across all pieces of a popped arrangement
+/// leaving the same surface `from_id` in the same unit `direction`.
+struct PreparedSurface {
+    id: usize,
+    affine_t: AffineT,
+    lambda_a: f64,
+    lambda_b: f64,
+    lambda_c: f64,
+    d_dot_n: f64,
+    /// `None` if unbounded; `Some((ap_uv, ap_bbox, is_obscuration))` otherwise.
+    aperture: Option<(Poly2, [f64; 4], bool)>,
+}
+
+/// Shared visibility context for propagating an entire arrangement of disjoint
+/// local polygons leaving `from_id` along `direction`.
+pub(crate) struct ArrangementVisibility<'a> {
+    scene: &'a Scene,
+    planes: &'a [PlanarSurface],
+    p_start: Vec3,
+    u_axis: Vec3,
+    v_axis: Vec3,
+    direction: Vec3,
+    /// Affine projection of `from_id`'s local `(x, y)` axes onto `(u_axis, v_axis)`.
+    lx_u: f64,
+    ly_u: f64,
+    lx_v: f64,
+    ly_v: f64,
+    surfaces: Vec<PreparedSurface>,
+}
+
+impl<'a> ArrangementVisibility<'a> {
+    /// Builds shared cross-section projection and pre-filters scene surfaces
+    /// against the union bounding box of `pieces`.
+    pub(crate) fn prepare(
+        scene: &'a Scene,
+        planes: &'a [PlanarSurface],
+        from_id: usize,
+        direction: Vec3,
+        pieces: &[crate::beam::merge::ArrPiece],
+    ) -> Option<(Self, Vec<Option<Poly2>>)> {
+        let pl_start = planes.get(from_id)?;
+        let p_start = pl_start.origin;
+        let n_start = pl_start.normal;
+        let d_dot_n_start = direction.dot(&n_start);
+        if d_dot_n_start.abs() < 1e-12 {
+            return None;
+        }
+        let (u_axis, v_axis) = cross_section_basis(&direction);
+        let from_frame = &scene.surfaces()[from_id].surface.frame;
+        let ex = from_frame.to_global_direction(Vec3::x());
+        let ey = from_frame.to_global_direction(Vec3::y());
+        let lx_u = ex.dot(&u_axis);
+        let ly_u = ey.dot(&u_axis);
+        let lx_v = ex.dot(&v_axis);
+        let ly_v = ey.dot(&v_axis);
+
+        let proj_pt = |[x, y]: [f64; 2]| -> [f64; 2] { [lx_u * x + ly_u * y, lx_v * x + ly_v * y] };
+
+        let mut projected: Vec<Option<Poly2>> = Vec::with_capacity(pieces.len());
+        let mut union_bbox = [f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY];
+        let mut any_valid = false;
+        for piece in pieces {
+            let lp = &piece.poly;
+            let outer: Vec<[f64; 2]> = lp.outer.iter().copied().map(proj_pt).collect();
+            let holes: Vec<Vec<[f64; 2]>> = lp
+                .holes
+                .iter()
+                .map(|h| h.iter().copied().map(proj_pt).collect())
+                .collect();
+            let uv = Poly2::with_holes(outer, holes);
+            if let Some(ref p) = uv {
+                let b = p.bbox();
+                union_bbox[0] = union_bbox[0].min(b[0]);
+                union_bbox[1] = union_bbox[1].max(b[1]);
+                union_bbox[2] = union_bbox[2].min(b[2]);
+                union_bbox[3] = union_bbox[3].max(b[3]);
+                any_valid = true;
+            }
+            projected.push(uv);
+        }
+        if !any_valid {
+            return None;
+        }
+
+        let u_dot_n_start = u_axis.dot(&n_start);
+        let v_dot_n_start = v_axis.dot(&n_start);
+        let a_start = u_dot_n_start / d_dot_n_start;
+        let b_start = v_dot_n_start / d_dot_n_start;
+
+        let mut surfaces = Vec::new();
+        for (id, pl) in planes.iter().enumerate() {
+            if id == from_id {
+                continue;
+            }
+            let denom = direction.dot(&pl.normal);
+            if denom.abs() < 1e-14 {
+                continue;
+            }
+            let u_dot_ns = u_axis.dot(&pl.normal);
+            let v_dot_ns = v_axis.dot(&pl.normal);
+            let lambda_a = -u_dot_ns / denom;
+            let lambda_b = -v_dot_ns / denom;
+            let lambda_c = (pl.origin - p_start).dot(&pl.normal) / denom;
+            let affine_t = AffineT {
+                a: lambda_a + a_start,
+                b: lambda_b + b_start,
+                c: lambda_c,
+            };
+            let (_, t_hi) = affine_t.range_over_box(union_bbox);
+            if t_hi <= 0.0 {
+                continue;
+            }
+            let aperture = match pl.project_aperture(p_start, u_axis, v_axis) {
+                None => {
+                    if pl.world_aperture.is_some() {
+                        continue;
+                    }
+                    None
+                }
+                Some((ap_uv, is_obsc)) => {
+                    let ap_bbox = ap_uv.bbox();
+                    if !is_obsc && !bbox_overlaps(union_bbox, ap_bbox) {
+                        continue;
+                    }
+                    Some((ap_uv, ap_bbox, is_obsc))
+                }
+            };
+            surfaces.push(PreparedSurface {
+                id,
+                affine_t,
+                lambda_a,
+                lambda_b,
+                lambda_c,
+                d_dot_n: denom,
+                aperture,
+            });
+        }
+
+        Some((
+            Self {
+                scene,
+                planes,
+                p_start,
+                u_axis,
+                v_axis,
+                direction,
+                lx_u,
+                ly_u,
+                lx_v,
+                ly_v,
+                surfaces,
+            },
+            projected,
+        ))
+    }
+
+    /// Propagates one pre-projected `(u, v)` piece through the pre-filtered
+    /// candidate surfaces.
+    pub(crate) fn propagate_uv(&self, beam_uv: &Poly2) -> Propagation {
+        let _ = (self.lx_u, self.ly_u, self.lx_v, self.ly_v);
+        let beam_area_uv = beam_uv.area();
+        if beam_area_uv <= MIN_AREA || self.surfaces.is_empty() {
+            return Propagation {
+                pieces: Vec::new(),
+                escaped_fraction: 1.0,
+                edge_fraction: 0.0,
+            };
+        }
+        let beam_bbox = beam_uv.bbox();
+
+        struct Cand<'b> {
+            surf: &'b PreparedSurface,
+            polys: Vec<Poly2>,
+            bbox: [f64; 4],
+            t_min: f64,
+        }
+
+        let mut candidates: Vec<Cand<'_>> = Vec::new();
+        for surf in &self.surfaces {
+            let (t_lo, t_hi) = surf.affine_t.range_over_box(beam_bbox);
+            if t_hi <= 0.0 {
+                continue;
+            }
+            if let Some((_, ap_bbox, false)) = &surf.aperture
+                && !bbox_overlaps(beam_bbox, *ap_bbox)
+            {
+                continue;
+            }
+            let forward_polys = if t_lo >= 0.0 {
+                vec![beam_uv.clone()]
+            } else {
+                beam_uv.clip_half_plane(surf.affine_t.a, surf.affine_t.b, surf.affine_t.c)
+            };
+            if forward_polys.is_empty() {
+                continue;
+            }
+            let cand_polys = match &surf.aperture {
+                None => forward_polys,
+                Some((ap_uv, ap_bbox, false)) => {
+                    if !bbox_overlaps(beam_bbox, *ap_bbox) {
+                        Vec::new()
+                    } else {
+                        intersect_shapes(&forward_polys, std::slice::from_ref(ap_uv))
+                    }
+                }
+                Some((ap_uv, ap_bbox, true)) => {
+                    if !bbox_overlaps(beam_bbox, *ap_bbox) {
+                        forward_polys
+                    } else {
+                        difference_shapes(&forward_polys, std::slice::from_ref(ap_uv))
+                    }
+                }
+            };
+            if cand_polys.is_empty() {
+                continue;
+            }
+            let bbox = shapes_bbox(&cand_polys);
+            let (t_min, _) = surf.affine_t.range_over_box(bbox);
+            candidates.push(Cand {
+                surf,
+                polys: cand_polys,
+                bbox,
+                t_min,
+            });
+        }
+
+        if candidates.is_empty() {
+            return Propagation {
+                pieces: Vec::new(),
+                escaped_fraction: 1.0,
+                edge_fraction: 0.0,
+            };
+        }
+
+        candidates.sort_by(|a, b| a.t_min.total_cmp(&b.t_min).then_with(|| a.surf.id.cmp(&b.surf.id)));
+
+        let mut pieces: Vec<HitPiece> = Vec::new();
+        let mut hit_area_uv = 0.0;
+
+        for i in 0..candidates.len() {
+            let mut vis = candidates[i].polys.clone();
+            let mut vis_bbox = candidates[i].bbox;
+            let t_s = candidates[i].surf.affine_t;
+            let id_s = candidates[i].surf.id;
+
+            for (j, other) in candidates.iter().enumerate() {
+                if i == j || !bbox_overlaps(vis_bbox, other.bbox) {
+                    continue;
+                }
+                let overlap = [
+                    vis_bbox[0].max(other.bbox[0]),
+                    vis_bbox[1].min(other.bbox[1]),
+                    vis_bbox[2].max(other.bbox[2]),
+                    vis_bbox[3].min(other.bbox[3]),
+                ];
+                let diff = AffineT {
+                    a: t_s.a - other.surf.affine_t.a,
+                    b: t_s.b - other.surf.affine_t.b,
+                    c: t_s.c - other.surf.affine_t.c,
+                };
+                let (d_min, d_max) = diff.range_over_box(overlap);
+                let tol = 1e-12 * (t_s.c.abs().max(other.surf.affine_t.c.abs()).max(1.0));
+                if d_max < -tol || (d_max <= tol && d_min >= -tol && id_s < other.surf.id) {
+                    continue;
+                }
+                if d_min > tol || (d_max <= tol && d_min >= -tol && other.surf.id < id_s) {
+                    vis = difference_shapes(&vis, &other.polys);
+                } else {
+                    let mut occluder = Vec::new();
+                    for p in &other.polys {
+                        occluder.extend(p.clip_half_plane(diff.a, diff.b, diff.c));
+                    }
+                    if !occluder.is_empty() {
+                        vis = difference_shapes(&vis, &occluder);
+                    }
+                }
+                if vis.is_empty() {
+                    break;
+                }
+                vis_bbox = shapes_bbox(&vis);
+            }
+
+            if vis.is_empty() {
+                continue;
+            }
+
+            let surf = candidates[i].surf;
+            let surface = &self.scene.surfaces()[surf.id].surface;
+            let pl = &self.planes[surf.id];
+            let cos_proj = surf.d_dot_n.abs();
+
+            for poly_uv in &vis {
+                let local_outer: Vec<[f64; 2]> = poly_uv
+                    .outer
+                    .iter()
+                    .map(|&[u, v]| {
+                        let lam = surf.lambda_a * u + surf.lambda_b * v + surf.lambda_c;
+                        let world = self.p_start + self.u_axis * u + self.v_axis * v + self.direction * lam;
+                        let loc = surface.frame.to_local_point(world);
+                        [loc.x, loc.y]
+                    })
+                    .collect();
+                let local_holes: Vec<Vec<[f64; 2]>> = poly_uv
+                    .holes
+                    .iter()
+                    .map(|h| {
+                        h.iter()
+                            .map(|&[u, v]| {
+                                let lam = surf.lambda_a * u + surf.lambda_b * v + surf.lambda_c;
+                                let world = self.p_start + self.u_axis * u + self.v_axis * v + self.direction * lam;
+                                let loc = surface.frame.to_local_point(world);
+                                [loc.x, loc.y]
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let Some(local_poly) = Poly2::with_holes(local_outer, local_holes) else {
+                    continue;
+                };
+
+                let sub_pieces = split_by_regions(local_poly, &pl.regions);
+                for (region_index, sub) in sub_pieces {
+                    let piece_uv_area = sub.area() * cos_proj;
+                    if piece_uv_area <= MIN_AREA {
+                        continue;
+                    }
+                    hit_area_uv += piece_uv_area;
+                    pieces.push(HitPiece {
+                        surface_id: surf.id,
+                        region_index,
+                        local_poly: sub,
+                        area_fraction: piece_uv_area / beam_area_uv,
+                    });
+                }
+            }
+        }
+
+        let escaped_fraction = if hit_area_uv >= beam_area_uv {
+            let scale = beam_area_uv / hit_area_uv;
+            for piece in &mut pieces {
+                piece.area_fraction *= scale;
+            }
+            0.0
+        } else {
+            (beam_area_uv - hit_area_uv) / beam_area_uv
+        };
+        Propagation {
+            pieces,
+            escaped_fraction,
+            edge_fraction: 0.0,
+        }
+    }
 }

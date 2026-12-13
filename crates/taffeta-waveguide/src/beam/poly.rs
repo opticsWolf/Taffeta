@@ -86,6 +86,34 @@ impl Poly2 {
         Self::from_outer(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
     }
 
+    /// Returns `Some([x0, x1, y0, y1])` if this polygon is a hole-free
+    /// axis-aligned rectangle (within `1e-13` mm), or `None` otherwise.
+    #[must_use]
+    pub(crate) fn as_rect(&self) -> Option<[f64; 4]> {
+        if !self.holes.is_empty() || self.outer.len() != 4 {
+            return None;
+        }
+        let b = self.bbox();
+        let [x0, x1, y0, y1] = b;
+        if !(x1 > x0 && y1 > y0) {
+            return None;
+        }
+        let tol = 1e-13 * (x1 - x0).max(y1 - y0).max(1.0);
+        for &[x, y] in &self.outer {
+            let on_x = (x - x0).abs() <= tol || (x - x1).abs() <= tol;
+            let on_y = (y - y0).abs() <= tol || (y - y1).abs() <= tol;
+            if !(on_x && on_y) {
+                return None;
+            }
+        }
+        let rect_area = (x1 - x0) * (y1 - y0);
+        if (self.area() - rect_area).abs() <= 1e-12 * rect_area.max(1e-30) {
+            Some(b)
+        } else {
+            None
+        }
+    }
+
     /// Exact area of the polygon (outer minus holes).
     #[must_use]
     pub(crate) fn area(&self) -> f64 {
@@ -421,29 +449,64 @@ pub(crate) fn intersect_shapes(a: &[Poly2], b: &[Poly2]) -> Vec<Poly2> {
     if a.is_empty() || b.is_empty() {
         return Vec::new();
     }
-    if a.len() == 1 && b.len() == 1 && a[0].is_convex() && b[0].is_convex() {
-        if !bbox_overlaps(a[0].bbox(), b[0].bbox()) {
-            return Vec::new();
-        }
-        let mut poly = a[0].outer.clone();
-        let clip = &b[0].outer;
-        let m = clip.len();
-        for i in 0..m {
-            let p = clip[i];
-            let q = clip[(i + 1) % m];
-            // For a CCW clip polygon, interior is to the left of edge p -> q:
-            // (q - p) × (x - p) >= 0  <=>  -(qy - py) * x + (qx - px) * y + (qy - py)*px - (qx - px)*py >= 0
-            let dx = q[0] - p[0];
-            let dy = q[1] - p[1];
-            let ca = -dy;
-            let cb = dx;
-            let cc = dy * p[0] - dx * p[1];
-            poly = clip_contour_half_plane(&poly, ca, cb, cc);
-            if poly.len() < 3 {
-                return Vec::new();
+    if a.len() == 1
+        && let Some(ra) = a[0].as_rect()
+        && b.iter().all(|p| p.as_rect().is_some())
+    {
+        let mut out = Vec::with_capacity(b.len());
+        for p in b {
+            if let Some(rb) = p.as_rect() {
+                let x0 = ra[0].max(rb[0]);
+                let x1 = ra[1].min(rb[1]);
+                let y0 = ra[2].max(rb[2]);
+                let y1 = ra[3].min(rb[3]);
+                if x1 > x0
+                    && y1 > y0
+                    && (x1 - x0) * (y1 - y0) > MIN_AREA
+                    && let Some(r) = Poly2::rect(x0, x1, y0, y1)
+                {
+                    out.push(r);
+                }
             }
         }
-        return Poly2::from_outer(poly).into_iter().collect();
+        return out;
+    }
+    if a.len() == 1 && b.len() == 1 {
+        if let (Some(ra), Some(rb)) = (a[0].as_rect(), b[0].as_rect()) {
+            let x0 = ra[0].max(rb[0]);
+            let x1 = ra[1].min(rb[1]);
+            let y0 = ra[2].max(rb[2]);
+            let y1 = ra[3].min(rb[3]);
+            return if x1 > x0 && y1 > y0 && (x1 - x0) * (y1 - y0) > MIN_AREA {
+                Poly2::rect(x0, x1, y0, y1).into_iter().collect()
+            } else {
+                Vec::new()
+            };
+        }
+        if a[0].is_convex() && b[0].is_convex() {
+            if !bbox_overlaps(a[0].bbox(), b[0].bbox()) {
+                return Vec::new();
+            }
+            let mut poly = a[0].outer.clone();
+            let clip = &b[0].outer;
+            let m = clip.len();
+            for i in 0..m {
+                let p = clip[i];
+                let q = clip[(i + 1) % m];
+                // For a CCW clip polygon, interior is to the left of edge p -> q:
+                // (q - p) × (x - p) >= 0  <=>  -(qy - py) * x + (qx - px) * y + (qy - py)*px - (qx - px)*py >= 0
+                let dx = q[0] - p[0];
+                let dy = q[1] - p[1];
+                let ca = -dy;
+                let cb = dx;
+                let cc = dy * p[0] - dx * p[1];
+                poly = clip_contour_half_plane(&poly, ca, cb, cc);
+                if poly.len() < 3 {
+                    return Vec::new();
+                }
+            }
+            return Poly2::from_outer(poly).into_iter().collect();
+        }
     }
     let subj: Vec<Vec<Vec<[f64; 2]>>> = a.iter().map(Poly2::to_shape).collect();
     let clip: Vec<Vec<Vec<[f64; 2]>>> = b.iter().map(Poly2::to_shape).collect();
@@ -451,7 +514,8 @@ pub(crate) fn intersect_shapes(a: &[Poly2], b: &[Poly2]) -> Vec<Poly2> {
     Poly2::from_shapes(res)
 }
 
-/// Exact boolean difference `subj \ clip` via `i_overlay` (`i64`).
+/// Exact boolean difference `subj \ clip` via fast rectangle subtraction when
+/// both are single axis-aligned rectangles, or `i_overlay` (`i64`) otherwise.
 #[must_use]
 pub(crate) fn difference_shapes(subj: &[Poly2], clip: &[Poly2]) -> Vec<Poly2> {
     if subj.is_empty() {
@@ -460,9 +524,71 @@ pub(crate) fn difference_shapes(subj: &[Poly2], clip: &[Poly2]) -> Vec<Poly2> {
     if clip.is_empty() {
         return subj.to_vec();
     }
+    if clip.len() == 1
+        && let Some(b) = clip[0].as_rect()
+        && subj.iter().all(|p| p.as_rect().is_some())
+    {
+        let mut out = Vec::with_capacity(subj.len() * 2);
+        for p in subj {
+            if let Some(a) = p.as_rect() {
+                out.extend(difference_rect(a, b));
+            }
+        }
+        return out;
+    }
     let s: Vec<Vec<Vec<[f64; 2]>>> = subj.iter().map(Poly2::to_shape).collect();
     let c: Vec<Vec<Vec<[f64; 2]>>> = clip.iter().map(Poly2::to_shape).collect();
     let res = s.overlay_as::<i64>(&c, OverlayRule::Difference, FillRule::NonZero);
+    Poly2::from_shapes(res)
+}
+
+/// Exact difference `a \ b` of two axis-aligned rectangles `[x0, x1, y0, y1]`,
+/// producing at most 4 disjoint rectangles (and at most 2 when `y` extents match).
+fn difference_rect(a: [f64; 4], b: [f64; 4]) -> Vec<Poly2> {
+    let ix0 = a[0].max(b[0]);
+    let ix1 = a[1].min(b[1]);
+    let iy0 = a[2].max(b[2]);
+    let iy1 = a[3].min(b[3]);
+    if !(ix1 > ix0 && iy1 > iy0) {
+        return Poly2::rect(a[0], a[1], a[2], a[3]).into_iter().collect();
+    }
+    let mut out = Vec::with_capacity(4);
+    // Left strip [a.x0, ix0] × [a.y0, a.y1]
+    if ix0 > a[0]
+        && let Some(p) = Poly2::rect(a[0], ix0, a[2], a[3])
+    {
+        out.push(p);
+    }
+    // Right strip [ix1, a.x1] × [a.y0, a.y1]
+    if a[1] > ix1
+        && let Some(p) = Poly2::rect(ix1, a[1], a[2], a[3])
+    {
+        out.push(p);
+    }
+    // Bottom strip [ix0, ix1] × [a.y0, iy0]
+    if iy0 > a[2]
+        && let Some(p) = Poly2::rect(ix0, ix1, a[2], iy0)
+    {
+        out.push(p);
+    }
+    // Top strip [ix0, ix1] × [iy1, a.y1]
+    if a[3] > iy1
+        && let Some(p) = Poly2::rect(ix0, ix1, iy1, a[3])
+    {
+        out.push(p);
+    }
+    out
+}
+
+/// Exact boolean union of a set of polygons via `i_overlay` (`i64`).
+#[must_use]
+pub(crate) fn union_shapes(polys: &[Poly2]) -> Vec<Poly2> {
+    if polys.len() <= 1 {
+        return polys.to_vec();
+    }
+    let subj: Vec<Vec<Vec<[f64; 2]>>> = polys.iter().map(Poly2::to_shape).collect();
+    let empty: Vec<Vec<Vec<[f64; 2]>>> = Vec::new();
+    let res = subj.overlay_as::<i64>(&empty, OverlayRule::Union, FillRule::NonZero);
     Poly2::from_shapes(res)
 }
 
