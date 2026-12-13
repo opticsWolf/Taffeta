@@ -40,8 +40,9 @@ pub use assembly::{
 };
 pub use common::{
     AngleUnits, Bubbles, BulkTolerances, Chamfer, CoatingFallback, CoatingLayer, CoatingRef, Conventions, Datum,
-    Datums, EdgeProfile, Fabrication, GeneralTolerance, HENE_TEST_WAVELENGTH_NM, ISO_TEST_WAVELENGTH_NM, InlineMedium,
-    MediumRef, Meta, PlusMinus, RefractiveFallback,
+    Datums, EdgeProfile, EdgeTexture, Fabrication, GeneralTolerance, HENE_TEST_WAVELENGTH_NM, ISO_TEST_WAVELENGTH_NM,
+    InlineMedium, MaterialImperfections, MediumRef, Meta, NoRequirementCode, PlusMinus, RefractiveFallback,
+    StriaeDirection,
 };
 pub use component::{
     ApertureSpec, ComponentDocument, ComponentFormat, ComponentKind, GeometrySpec, GratingSide, GratingSpec,
@@ -49,7 +50,8 @@ pub use component::{
 };
 pub use placement::{Resolved, resolve_placements};
 pub use tolerances::{
-    Centering, ComponentTolerances, FormInNanometres, FormTolerances, ImperfectionAllowance, Imperfections, Lidt,
-    LidtMode, LidtUnit, SurfaceTolerances, Texture, TextureGrade, TolerancingStandard, UntolerancedStandard,
+    BandPerMm, Centering, ComponentTolerances, FormInNanometres, FormTolerances, ImperfectionAllowance, Imperfections,
+    Lay, Lidt, LidtMode, LidtUnit, PsdKind, PsdLimit, RmsSlope, Roughness, RoughnessParameter, SurfaceTolerances,
+    Texture, TextureGrade, TolerancingStandard, UntolerancedStandard, Waviness,
 };
 pub use validate::{Diagnostic, Severity, validate_assembly, validate_assembly_with, validate_component};

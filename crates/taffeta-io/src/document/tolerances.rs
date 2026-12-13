@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::common::PlusMinus;
+use super::common::{MaterialImperfections, PlusMinus, is_false};
 
 /// The standard a tolerance block follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,19 +187,182 @@ pub enum TextureGrade {
     G,
 }
 
+/// How a roughness value was taken, ISO 10110-8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoughnessParameter {
+    /// Root-mean-square profile height Rq: the default for an optical surface,
+    /// and the quantity the deprecated `texture.rq_nm` aliases.
+    Rq,
+    /// Arithmetic mean profile height Ra.
+    Ra,
+    /// Root-mean-square area height Sq.
+    Sq,
+    /// Arithmetic mean area height Sa.
+    Sa,
+}
+
+/// The spatial-frequency limits a texture value covers, in 1/mm.
+///
+/// `[f_min, f_max]` with `0 ≤ f_min < f_max`; the loader reports anything else
+/// as `E032`. Two roughness values taken over different bands are not
+/// comparable, which is why the band exists and why a value without one is
+/// readable but not checkable.
+pub type BandPerMm = [f64; 2];
+
+/// Whether a band is `0 ≤ f_min < f_max`, as ISO 10110-8 states it, so that
+/// `E032` reports the rest.
+#[must_use]
+pub(crate) fn band_is_ordered(band: BandPerMm) -> bool {
+    band[0] >= 0.0 && band[0] < band[1]
+}
+
+/// A roughness limit, ISO 10110-8.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Roughness {
+    /// Which roughness the value is.
+    pub parameter: RoughnessParameter,
+    /// The limit in nm.
+    pub value_nm: f64,
+    /// The band the limit is measured over, in 1/mm.
+    ///
+    /// Optional, and recommended: a roughness without a band cannot be checked
+    /// against a measurement taken over another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_per_mm: Option<BandPerMm>,
+}
+
+/// An rms waviness limit, ISO 10110-8: the mid-spatial-frequency counterpart of
+/// a roughness, over its own band.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Waviness {
+    /// The rms limit in nm.
+    pub value_nm: f64,
+    /// The band the limit is measured over, in 1/mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_per_mm: Option<BandPerMm>,
+}
+
+/// Whether a PSD limit is for a profile or an area, ISO 10110-8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PsdKind {
+    /// A line profile, whose PSD is in nm²·mm.
+    Line,
+    /// An area, whose PSD is in nm²·mm².
+    Area,
+}
+
+/// A power-spectral-density limit, ISO 10110-8: `PSD(f) < a / f^b` over a band.
+///
+/// `f` is in 1/mm. The PSD is in nm²·mm for a [`PsdKind::Line`] profile and
+/// nm²·mm² for an [`PsdKind::Area`], so the unit of `a` follows from the stated
+/// kind and `b`: it is the PSD's unit times `(1/mm)^b`, which is
+/// `nm²·mm^(1-b)` for a line and `nm²·mm^(2-b)` for an area.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PsdLimit {
+    /// Line profile or area.
+    pub kind: PsdKind,
+    /// The coefficient A of the limit.
+    pub a: f64,
+    /// The exponent B of the limit.
+    pub b: f64,
+    /// The band the limit is stated over, in 1/mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_per_mm: Option<BandPerMm>,
+}
+
+/// An rms slope limit, ISO 10110-8.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RmsSlope {
+    /// The limit in µrad.
+    pub value: f64,
+    /// Whether the limit is the areal SΔq: an area measurement rather than the
+    /// profile Rdq, which is what an absent or `false` flag means.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub areal: bool,
+    /// The band the limit is stated over, in 1/mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_per_mm: Option<BandPerMm>,
+}
+
+/// Lay of the tool marks, ISO 10110-8, which reuses the ISO 1302 symbols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lay {
+    /// Marks parallel to the plane of projection of the surface.
+    Parallel,
+    /// Marks perpendicular to it.
+    Perpendicular,
+    /// Crossed in two directions.
+    Crossed,
+    /// Crossed in several directions.
+    Multidirectional,
+    /// Roughly circular about the surface centre.
+    Circular,
+    /// Roughly radial from the surface centre.
+    Radial,
+    /// Particulate, non-directional.
+    Particulate,
+}
+
 /// Surface texture, ISO 10110-8.
+///
+/// A grade is a callout on its own — `P1`–`P4` for a polished surface, `G` for a
+/// matt one — and a shop that states numbers instead states a
+/// [`Roughness`]. Both may be present: `G` with a roughness is how a ground
+/// surface with a stated limit is drawn.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Texture {
     /// Grade, when the shop states one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<TextureGrade>,
-    /// RMS roughness Rq in nm, when the shop states a number.
+    /// RMS roughness Rq in nm.
     ///
-    /// Rq is the root-mean-square surface height; Ra, the arithmetic mean
-    /// roughness, is a different quantity and the two are not interchangeable.
+    /// Deprecated alias of `roughness: {"parameter": "Rq", "value_nm": …}`, kept
+    /// for one release so documents written before the roughness block keep
+    /// reading. It states no band, which is what makes it weaker than the block
+    /// it aliases. Using it is warning `W013`; using it together with
+    /// [`Self::roughness`] is error `E033`. Rq is the root-mean-square surface
+    /// height, not Ra, the arithmetic mean.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rq_nm: Option<f64>,
+    /// The roughness limit and the band it holds over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roughness: Option<Roughness>,
+    /// The rms waviness limit and its band.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waviness: Option<Waviness>,
+    /// The PSD limit and its band.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psd: Option<PsdLimit>,
+    /// The rms slope limit, profile or areal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rms_slope_urad: Option<RmsSlope>,
+    /// The lay of the tool marks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lay: Option<Lay>,
+}
+
+impl Texture {
+    /// The Rq roughness in nm, from the structured block or from the deprecated
+    /// alias, so a caller need not know which form the document uses.
+    ///
+    /// A `roughness` block that states Ra, Sq or Sa is a different quantity and
+    /// is not returned here: this reads Rq, and `E033` keeps a document from
+    /// stating both forms at once.
+    #[must_use]
+    pub fn roughness_rq_nm(&self) -> Option<f64> {
+        let stated = self
+            .roughness
+            .filter(|roughness| roughness.parameter == RoughnessParameter::Rq)
+            .map(|roughness| roughness.value_nm);
+        stated.or(self.rq_nm)
+    }
 }
 
 /// Laser-induced damage threshold, ISO 10110-17.
@@ -317,6 +480,15 @@ pub struct ComponentTolerances {
     /// Center thickness tolerance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center_thickness_mm: Option<PlusMinus>,
+    /// The material imperfections of the finished cemented assembly, ISO 10110-18
+    /// codes `10/ 11/ 12/`.
+    ///
+    /// It is component-level because the codes describe the joint as a whole:
+    /// the material a cemented component is made of is one thing, and its
+    /// imperfections are checked after cementing. It does not repeat the index
+    /// and dispersion tolerances, which stay in the glass references.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assembly_material: Option<MaterialImperfections>,
 }
 
 #[cfg(test)]
@@ -403,5 +575,50 @@ mod tests {
         let t: ComponentTolerances = serde_json::from_str(r#"{"untoleranced":"ISO 10110-11"}"#).expect("parses");
         assert_eq!(t.untoleranced, Some(UntolerancedStandard::Iso10110Part11));
         assert!(serde_json::from_str::<ComponentTolerances>(r#"{"untoleranced":"ISO 2768-m"}"#).is_err());
+    }
+
+    #[test]
+    fn the_rq_helper_reads_the_block_and_the_alias() {
+        let block: Texture =
+            serde_json::from_str(r#"{"roughness":{"parameter":"Rq","value_nm":2.0,"band_per_mm":[2.5,100.0]}}"#)
+                .expect("parses");
+        assert_eq!(block.roughness_rq_nm(), Some(2.0));
+
+        let alias: Texture = serde_json::from_str(r#"{"rq_nm":3.0}"#).expect("parses");
+        assert_eq!(alias.roughness_rq_nm(), Some(3.0));
+
+        // A stated Ra is a different quantity, so the helper does not return it as Rq.
+        let ra: Texture = serde_json::from_str(r#"{"roughness":{"parameter":"Ra","value_nm":1.0}}"#).expect("parses");
+        assert_eq!(ra.roughness_rq_nm(), None);
+
+        // E033 keeps a document from stating both, so the precedence only matters for one that
+        // was built through the API: the structured block is the current form and wins.
+        let mut both = alias;
+        both.roughness = ra.roughness;
+        assert_eq!(both.roughness_rq_nm(), Some(3.0));
+        assert_eq!(Texture::default().roughness_rq_nm(), None);
+    }
+
+    #[test]
+    fn a_texture_block_round_trips_without_nulls() {
+        let texture: Texture = serde_json::from_str(
+            r#"{"grade":"G",
+                "roughness":{"parameter":"Sq","value_nm":0.3},
+                "waviness":{"value_nm":0.8,"band_per_mm":[0.2,2.5]},
+                "psd":{"kind":"line","a":2.0,"b":2.0,"band_per_mm":[0.5,20.0]},
+                "rms_slope_urad":{"value":1.5,"band_per_mm":[5.0,200.0]},
+                "lay":"crossed"}"#,
+        )
+        .expect("parses");
+        assert_eq!(texture.lay, Some(Lay::Crossed));
+        // An areal flag that is not set is not written, and an absent block is not written as
+        // a null: the schema has no null in either place.
+        let json = serde_json::to_string(&texture).expect("serializes");
+        assert!(!json.contains("null"), "{json}");
+        assert!(!json.contains("areal"), "{json}");
+        assert!(!json.contains("rq_nm"), "{json}");
+        let reparsed: Texture = serde_json::from_str(&json).expect("reparses");
+        assert_eq!(reparsed, texture);
+        assert!(serde_json::from_str::<Texture>(r#"{"roughness":{"parameter":"Rt","value_nm":1.0}}"#).is_err());
     }
 }

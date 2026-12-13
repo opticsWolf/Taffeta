@@ -8,19 +8,57 @@
   "properties": {
     "edge": {
       "type": "object",
+      "description": "The edge the drawing calls out, ISO 10110-1 and -9: its thickness, the finish of the cylindrical surface, and any blackening or protective treatment of it.",
       "additionalProperties": false,
       "properties": {
-        "thickness_mm": { "type": "number", "minimum": 0, "description": "Minimum edge thickness after centering and blocking." }
+        "thickness_mm": { "type": "number", "minimum": 0, "description": "Minimum edge thickness after centering and blocking." },
+        "texture": {
+          "type": "string",
+          "enum": ["ground", "fine_ground", "polished"],
+          "description": "How the cylindrical edge surface is finished. A polished edge is what a drawing calls out when the edge carries light."
+        },
+        "blackened": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the edge is blackened, which absorbs the light an unpolished edge would scatter."
+        },
+        "protective_treatment": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Free-text protective treatment of the edge, for example \"black oxide\" or \"chemically strengthened\". It is a fabrication note, not a tolerance, so free text is right here: no number says the same thing."
+        }
       }
     },
     "chamfer": {
       "type": "object",
+      "description": "A chamfer, ISO 10110-1. The width is stated one way or the other: as the single number `face_width_mm`, or as the range `face_width_range_mm` that a protective chamfer is drawn with. Exactly one of the two belongs here; stating both, or neither, is error E034.",
       "additionalProperties": false,
-      "required": ["face_width_mm"],
       "properties": {
-        "face_width_mm": { "type": "number", "minimum": 0 },
-        "angle_deg": { "type": "number", "exclusiveMinimum": 0, "maximum": 90, "description": "45 when omitted." }
-      }
+        "face_width_mm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Face width in mm."
+        },
+        "face_width_range_mm": {
+          "type": "array",
+          "description": "The face width as [min, max] in mm, with 0 <= min <= max; the loader reports a range that breaks that as error E035. This is how a protective chamfer is drawn: the shop removes at least min and at most max.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0 }
+        },
+        "angle_deg": { "type": "number", "exclusiveMinimum": 0, "maximum": 90, "description": "45 when omitted." },
+        "protective": {
+          "type": "boolean",
+          "default": false,
+          "description": "Marks the chamfer as the protective one, which keeps an edge from chipping, rather than a cosmetic break."
+        }
+      },
+      "allOf": [
+        {
+          "oneOf": [{ "required": ["face_width_mm"] }, { "required": ["face_width_range_mm"] }],
+          "description": "One width, in one of its two forms (error E034)."
+        }
+      ]
     },
     "notes": {
       "type": "array",

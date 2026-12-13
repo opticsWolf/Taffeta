@@ -4,7 +4,27 @@
   "name": "example-achromat-100",
   "description": "Illustrative single-unit cemented achromat, f = 100 mm, 25.4 mm diameter. Numbers are representative of a catalog doublet, not a specific part number.",
   "conventions": { "test_wavelength_nm": 546.07, "reference_wavelength_nm": 587.6 },
-  "medium": { "ref": "N-BK7", "tolerances": { "delta_n": 0.00002, "delta_vd_pct": 0.2, "bubbles": { "count": 2, "grade_mm": 0.25 }, "stress_birefringence_nm_per_cm": 10 } },
+  "medium": {
+    "ref": "N-BK7",
+    "tolerances": {
+      "delta_n": 0.00002,
+      "delta_vd_pct": 0.2,
+      "lot_variation_n": 0.00001,
+      "lot_variation_vd_pct": 0.1,
+      "bubbles": { "count": 2, "grade_mm": 0.25 },
+      "stress_birefringence_nm_per_cm": 10,
+      "inhomogeneity_class": 2,
+      "striae_class": 3,
+      "striae_directions": ["x", "y"],
+      "blank": {
+        "stress_birefringence_nm_per_cm": 20,
+        "bubbles": { "count": 5, "grade_mm": 0.4 },
+        "striae_wavefront_class": 2,
+        "striae_directions": ["z"],
+        "no_requirement": ["inhomogeneity"]
+      }
+    }
+  },
   "datums": {
     "A": { "kind": "surface_axis", "surface": 0 },
     "B": { "kind": "outer_cylinder" }
@@ -42,7 +62,10 @@
       "interaction": { "type": "refractive" },
       "aperture": { "outer": { "type": "circle", "radius_mm": 12.7 } },
       "to_next_mm": 3.5,
-      "medium_after": { "ref": "N-SF5" }
+      "medium_after": {
+        "ref": "N-SF5",
+        "tolerances": { "striae_wavefront_class": 2, "no_requirement": ["bubbles", "stress_birefringence"] }
+      }
     },
     {
       "id": "back",
@@ -53,8 +76,14 @@
       "tolerances": {
         "standard": "ISO 10110",
         "radius_mm": { "plus": 0.5, "minus": -0.5 },
-        "centering": { "tilt_arcmin": 2.0, "datum_ref": "B" }
-      }
+        "centering": { "tilt_arcmin": 2.0, "datum_ref": "B" },
+        "texture": {
+          "roughness": { "parameter": "Rq", "value_nm": 1.0, "band_per_mm": [2.5, 100.0] },
+          "waviness": { "value_nm": 0.8, "band_per_mm": [0.2, 2.5] },
+          "lay": "circular"
+        }
+      },
+      "fabrication": { "chamfer": { "face_width_range_mm": [0.2, 0.5], "protective": true } }
     }
   ],
   "tolerances": {
@@ -62,10 +91,16 @@
     "general_mechanical": "ISO 2768-m",
     "untoleranced": "ISO 10110-11",
     "diameter_mm": { "plus": 0.0, "minus": -0.1 },
-    "center_thickness_mm": { "plus": 0.1, "minus": -0.1 }
+    "center_thickness_mm": { "plus": 0.1, "minus": -0.1 },
+    "assembly_material": { "inhomogeneity_class": 4, "striae_class": 2 }
   },
   "fabrication": {
-    "edge": { "thickness_mm": 2.5 },
+    "edge": {
+      "thickness_mm": 2.5,
+      "texture": "fine_ground",
+      "blackened": true,
+      "protective_treatment": "edge lacquer"
+    },
     "chamfer": { "face_width_mm": 0.3, "angle_deg": 45 },
     "notes": [
       "Cement with NOA61, 5 um nominal bond line.",

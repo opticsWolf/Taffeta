@@ -113,12 +113,15 @@ solids stay out of scope.
 ### 5. Strict, with two named escape hatches
 
 Every plain object has `additionalProperties: false` (JSON) and `deny_unknown_fields` (Rust), so
-`raduis_mm` fails loudly. Two hatches are reserved, and the tracer ignores both:
+`raduis_mm` fails loudly. One object closes with `unevaluatedProperties: false` instead —
+`medium.tolerances` — because half of its fields reach it through a `$ref` to the shared
+imperfection block, and `additionalProperties` cannot see properties a sibling schema evaluates.
+Two hatches are reserved, and the tracer ignores both:
 
 - `meta` on documents, surfaces, instances and interfaces — SKUs, part numbers, inventory keys.
-- `fabrication` — edge thickness, chamfer, drawing notes. Tolerances are *not* here: a diameter
-  tolerance has exactly one home, in `tolerances`, so an importer and a tolerancing script cannot
-  read two different values for the same edge.
+- `fabrication` — edge thickness and finish, chamfer, drawing notes. Tolerances are *not* here: a
+  diameter tolerance has exactly one home, in `tolerances`, so an importer and a tolerancing script
+  cannot read two different values for the same edge.
 
 Neither can change traced geometry. A tool that needs more gets a sub-schema of `fabrication`
 or a key in `meta`; it never forks the format.
@@ -130,9 +133,9 @@ keys inside `geometry`, `interaction`, `shape` and `datum` are caught by the JSO
 ## ISO 10110, stored as numbers
 
 Tolerances are structured fields. A drawing exporter formats callouts from them; a tolerancing
-engine perturbs from them. No field holds a callout string. The one exception is the deprecated
-free-text form of `5/C` and `5/L`, which still loads for one release so that documents written
-before the fields were structured keep reading; warning `W012` says so on every file that uses it.
+engine perturbs from them. No field holds a callout string. Two deprecated forms still load for one
+release, so that documents written before the fields were structured keep reading: the free-text
+`5/C` and `5/L` allowance, which warns `W012`, and `texture.rq_nm`, which warns `W013`.
 
 Parts 2, 3 and 4 were merged into **ISO 10110-18:2018**, which kept the codes `0/`, `1/` and `2/`
 unchanged. The rows below still name the part each code came from, because that is what a shop
@@ -145,19 +148,117 @@ drawing and a glass catalogue quote.
 | -2 (`0/`) | `medium.tolerances` | `stress_birefringence_nm_per_cm` |
 | -3 (`1/`) | `medium.tolerances` | `bubbles: {count, grade_mm}` |
 | -4 (`2/`) | `medium.tolerances` | `inhomogeneity_class`, `striae_class` |
-| 12123 | `medium.tolerances` | `delta_n`, `delta_vd_pct` |
+| -18 (`00/ 01/ 02/`) | `medium.tolerances.blank` | the same imperfection fields, for the raw blank |
+| -18 (`10/ 11/ 12/`) | `component.tolerances.assembly_material` | the same imperfection fields, for the finished cemented assembly |
+| -18 (§7.4.3–7.4.5) | `medium.tolerances` | `striae_wavefront_class` (the §7.4.3 class table), `striae_directions` (the §7.4.5 test directions) |
+| -18 (§8) | `medium.tolerances`, `.blank`, `assembly_material` | `no_requirement` |
+| 12123 | `medium.tolerances` | `delta_n`, `delta_vd_pct`, `lot_variation_n`, `lot_variation_vd_pct` |
 | -5 (`3/`) | `surfaces[i].tolerances.form` | `power_fringes` / `power_nm`, `irregularity_fringes` / `irregularity_nm`, `rot_sym_fringes` / `rot_sym_nm`, `rms_t_nm`, `rms_i_nm`, `rms_a_nm`, `test_wavelength_nm` |
 | -6 (`4/`) | `surfaces[i].tolerances.centering` | `tilt_arcmin`, `decenter_mm`, `datum_ref` |
 | -7 (`5/`) | `surfaces[i].tolerances.imperfections` | `count`, `grade_mm`, `coating_blemish: {count, grade_mm}`, `long_scratches: {count, grade_mm}`, `edge_chips_mm` |
-| -8 | `surfaces[i].tolerances.texture` | `grade` (`P1`–`P4`, `G`), `rq_nm` |
+| -8 | `surfaces[i].tolerances.texture` | `grade` (`P1`–`P4`, `G`), `roughness: {parameter, value_nm, band_per_mm}`, `waviness: {value_nm, band_per_mm}`, `psd: {kind, a, b, band_per_mm}`, `rms_slope_urad: {value, areal, band_per_mm}`, `lay`, and the deprecated `rq_nm` |
 | -17 (`6/`) | `surfaces[i].tolerances.lidt` | `mode`, `value`, `unit`, `wavelength_nm`, `pulse_ns` |
-| -11 / 2768 | `component.tolerances` | `general_mechanical`, `untoleranced`, `diameter_mm`, `center_thickness_mm` |
+| -11 / 2768 | `component.tolerances` | `general_mechanical`, `untoleranced`, `diameter_mm`, `center_thickness_mm`, `assembly_material` |
 | -6 (`4/t`) | `interfaces[i].tolerances` | `cement_wedge_arcmin`, `bond_thickness_mm` |
+| -1, -9 (edge) | `fabrication.edge` | `thickness_mm`, `texture` (`ground`, `fine_ground`, `polished`), `blackened`, `protective_treatment` |
+| -1 (chamfer) | `fabrication.chamfer`, `surfaces[i].fabrication.chamfer` | `face_width_mm` or `face_width_range_mm`, `angle_deg`, `protective` |
 
 The `5/` grade number A is not a size: A² is the permitted imperfection area in mm², so A is the
 square root of that area. The same holds for the bubble grade in `1/ N × A`. The bubble `count` is
 a number of bubbles per part; a catalogue's per-100 cm³ class is a melt property and a different
 measure.
+
+### Material scopes (ISO 10110-18)
+
+Part 18 states the same three codes at three scopes, and Format 1 keeps them apart instead of one
+`scope` field, because a drawing routinely states two of them at once:
+
+- `medium.tolerances` — the **finished part**, codes `0/ 1/ 2/`. Its imperfection fields are
+  flattened into the block, so the JSON keys are where they have always been and a document
+  written before Part 18 support still reads.
+- `medium.tolerances.blank` — the **raw blank**, codes `00/ 01/ 02/`, with the same imperfection
+  fields. The blank is ground into the part, so the two scopes are two statements and neither
+  overrides the other: a bubble the blank may carry may be ground away.
+- `component.tolerances.assembly_material` — the **finished cemented assembly**, codes
+  `10/ 11/ 12/`. It sits on the component because the codes describe the joint as a whole. An
+  **assembly** document (`taffeta.assembly/1`) does not get this field: its material scope is
+  deferred, so the material a multi-part assembly is made of is stated per component for now.
+
+Index and dispersion tolerances (`delta_n`, `delta_vd_pct`) and the delivery-lot variation
+(`lot_variation_n`, `lot_variation_vd_pct`) belong to one melt, not to a scope, so they stay at the
+top of `medium.tolerances` and appear in neither `blank` nor `assembly_material`.
+
+**Striae, one requirement two ways.** `striae_class` is the density class; `striae_wavefront_class`
+is the wavefront-deviation class, whose table is ISO 10110-18 §7.4.3. Format 1 stores the class
+number and never the table's limits, because the table belongs to the standard. Stating both is one
+requirement stated twice, so it is error `E030`. `striae_directions` gives the directions in the
+component frame along which the requirement is tested (§7.4.5): `x` and `y` across the aperture,
+`z` along the optical axis.
+
+**"No requirement" is a statement.** `no_requirement` lists the codes the drawing explicitly
+exempts (`stress_birefringence`, `bubbles`, `inhomogeneity`, `striae`), which differs from leaving a
+field absent: absent says nothing, the list says the shop need not meet the code. Listing a code
+that also carries a value is error `E031`, and the schema states that rule too, so both the JSON
+Schema and the loader reject it. A `striae` exemption covers the class, the wavefront class and the
+directions together, because they state one requirement.
+
+### Surface texture (ISO 10110-8)
+
+A `grade` is a callout on its own — `P1`–`P4` for a polished surface, `G` for a matt one — and both
+may be present: `G` with a `roughness` is how a ground surface with a stated limit is drawn. The
+numeric blocks are:
+
+- `roughness` — `{parameter, value_nm, band_per_mm}`, with `parameter` one of `Rq`, `Ra`, `Sq` or
+  `Sa`. The band is optional and recommended: two roughness values taken over different bands are
+  not comparable, so a figure without a band is one a shop cannot check.
+- `waviness` — the rms waviness `{value_nm, band_per_mm}`, the mid-spatial-frequency counterpart.
+- `psd` — the limit `PSD(f) < a / f^b` over `band_per_mm`, with `f` in 1/mm and `kind` `line` or
+  `area`. The PSD is in nm²·mm for a line profile and nm²·mm² for an area, so the unit of `a`
+  follows from the kind and `b` — the PSD's unit times `(1/mm)^b`, that is nm²·mm^(1−b) for a line
+  and nm²·mm^(2−b) for an area.
+- `rms_slope_urad` — `{value, areal, band_per_mm}` in µrad, where `areal: true` means the areal
+  SΔq and `false` or absent means the profile Rdq.
+- `lay` — the direction of the tool marks, using the ISO 1302 symbols Part 8 reuses: `parallel`,
+  `perpendicular`, `crossed`, `multidirectional`, `circular`, `radial`, `particulate`.
+
+Every `band_per_mm` is `0 ≤ f_min < f_max`; a band that is not is error `E032`. The schema can only
+say that both limits are non-negative — JSON Schema cannot compare two array items — so the order
+is the loader's check.
+
+`rq_nm` is the deprecated alias of `roughness: {parameter: "Rq", value_nm}` with no band. It still
+reads, it warns `W013` (it states no band, so nothing can be checked against it), and it is error
+`E033` next to a `roughness` block, which states the one limit twice.
+`Texture::roughness_rq_nm()` returns the Rq figure from either form, so a caller need not know which
+one the document uses; a stated `Ra`, `Sq` or `Sa` is a different quantity and is not returned.
+
+### Edges and chamfers (ISO 10110-1 and -9)
+
+`fabrication.edge` carries the cylindrical surface: the finish (`texture`: `ground`, `fine_ground`
+or `polished`), `blackened`, and a free-text `protective_treatment`. The last one is a fabrication
+note rather than a tolerance — a shop writes "edge lacquer" — which is why a string is the right
+type there and nowhere else in the tolerance blocks.
+
+`fabrication.chamfer` states its width one way or the other: `face_width_mm` for a plain chamfer, or
+`face_width_range_mm: [min, max]` for the range a protective chamfer is drawn with (`0.2`–`0.5`, for
+example), plus `protective` to mark it as that chamfer. Exactly one of the two widths belongs; both
+or neither is error `E034`, and a range that is not `0 ≤ min ≤ max`, or a negative width, is error
+`E035`. In Rust `face_width_mm` is `Option<f64>`, because a width that may be absent has to be
+representable without a sentinel: `Chamfer::width_mm()` returns the stated width or the low end of
+the range, and `Chamfer::states_one_width()` is the rule above.
+
+There is no new field for a **chamfer per edge**: `fabrication` already exists on the component and
+on each surface, so a specific edge's chamfer is that surface's `fabrication.chamfer`, and the
+component-level one is the general callout.
+
+### Deferred ISO 10110 fields
+
+- **Catalogue tolerance steps.** A drawing may quote a manufacturer's tolerance step or class for
+  `n_d` and `V_d` instead of a signed delta. The step tables are manufacturer-specific and not part
+  of Part 18, so Format 1 stores the signed delta and the delivery-lot variation only.
+- **The homogeneity focus term.** Its exact meaning needs the standard's text, so it is not
+  modelled rather than guessed at. `inhomogeneity_class` stays the class number.
+- **The assembly-document material scope.** `taffeta.assembly/1` has no `assembly_material` field in
+  version 1; the codes `10/ 11/ 12/` are stated on the cemented component itself.
 
 ### Outline versus aperture (Ø and Ø_e)
 
@@ -194,9 +295,10 @@ outline to apply to (`W011`).
 
 `validate_component` / `validate_assembly_with` return `Diagnostic { severity, code, path,
 message }`. Errors block loading, warnings do not. Codes are stable: `E001`–`E010` component
-structure, `E011`–`E027` assembly structure and placement, `E028`–`E029` component tolerance
-conflicts, `W001`–`W012` warnings (redundant frame, unread `replace_with`, unresolved component,
-unstated standard, frame disagreement, an untoleranced diameter, a deprecated callout).
+structure, `E011`–`E027` assembly structure and placement, `E028`–`E035` component tolerance,
+texture and fabrication conflicts, `W001`–`W013` warnings (redundant frame, unread `replace_with`,
+unresolved component, unstated standard, frame disagreement, an untoleranced diameter, two
+deprecated forms).
 
 The codes added for the ISO 10110 additions:
 
@@ -206,6 +308,18 @@ The codes added for the ISO 10110 additions:
 | `E029` | One ISO 10110-5 code stated both in fringes and in nm, for example `power_fringes` with `power_nm`. The message names the code (A, B or C). |
 | `W011` | `tolerances.diameter_mm` is present but the component states no `outline`, so the tolerance has no nominal value to apply to. |
 | `W012` | A `coating_blemish` or `long_scratches` written as a free-text string. That form is deprecated and will be removed; the message gives the `{count, grade_mm}` replacement. |
+
+The codes added for Part 18 material scopes, Part 8 texture and Part 1/-9 fabrication:
+
+| Code | Meaning |
+|---|---|
+| `E030` | One striae requirement stated by both methods: `striae_class` and `striae_wavefront_class`. ISO 10110-18 gives one requirement two ways of saying it, so the pair is a contradiction rather than two limits. Reported at the block: `medium.tolerances`, `medium.tolerances.blank` or `tolerances.assembly_material`. |
+| `E031` | A code in `no_requirement` that the same block also gives a value. §8's statement says the code need not be met, so it cannot also carry a limit. The message names the code, and the schema states the same rule. |
+| `E032` | A spatial-frequency band that is not `0 ≤ f_min < f_max`, in `roughness`, `waviness`, `psd` or `rms_slope_urad`. |
+| `E033` | `texture.rq_nm` together with a `texture.roughness` block: the deprecated alias and the block state the same roughness. |
+| `E034` | A chamfer with both widths (`face_width_mm` and `face_width_range_mm`) or with neither. Also in the schema, as a `oneOf`. |
+| `E035` | A chamfer width that is not one: a negative `face_width_mm`, or a `face_width_range_mm` that is not `0 ≤ min ≤ max`. |
+| `W013` | `texture.rq_nm` is used. It is the deprecated alias of the roughness block, and it states no band, so no measurement can be checked against it. |
 
 The placement codes, added with the resolver:
 

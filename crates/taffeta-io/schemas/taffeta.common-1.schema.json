@@ -191,12 +191,15 @@
         }
       ]
     },
-    "bulk_tolerances": {
+    "material_imperfection_properties": {
       "type": "object",
-      "description": "Material-level tolerances: ISO 10110-2 stress birefringence, -3 bubbles, -4 inhomogeneity and striae, and ISO 12123 / 10110-18 index and dispersion melt tolerances.",
-      "additionalProperties": false,
+      "description": "The imperfection fields, and their conflict rules, that every ISO 10110-18 scope carries: codes 0/, 1/ and 2/ with the striae and \"no requirement\" forms Part 18 gives them. This definition declares them without closing the object, because a scope may have fields of its own: `bulk_tolerances` adds the melt tolerances and the raw blank, and closes itself with `unevaluatedProperties`. `material_imperfections` is the closed form, for the scopes that have nothing else.",
       "properties": {
-        "stress_birefringence_nm_per_cm": { "type": "number", "minimum": 0 },
+        "stress_birefringence_nm_per_cm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "ISO 10110-2 stress birefringence, code 0/, in nm per cm of path."
+        },
         "bubbles": {
           "type": "object",
           "additionalProperties": false,
@@ -215,8 +218,94 @@
             }
           }
         },
-        "inhomogeneity_class": { "type": "integer", "minimum": 0, "maximum": 5 },
-        "striae_class": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "inhomogeneity_class": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "ISO 10110-18 code 2/ inhomogeneity class, 0 to 5."
+        },
+        "striae_class": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5,
+          "description": "Striae density class, 1 to 5: one of the two methods ISO 10110-18 allows for one striae requirement. Stating it next to `striae_wavefront_class` is error E030, because the two are ways of saying one thing."
+        },
+        "striae_wavefront_class": {
+          "type": "integer",
+          "description": "Striae wavefront-deviation class: the second method, for a striae requirement stated as the wavefront it may disturb. The class table is ISO 10110-18 section 7.4.3 and belongs to the standard, so format 1 stores the class number and never its limits, and states no bounds of its own. Stating it next to `striae_class` is error E030."
+        },
+        "striae_directions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["x", "y", "z"] },
+          "description": "The directions in the component frame along which the striae requirement is tested, ISO 10110-18 section 7.4.5: x and y across the aperture, z along the optical axis. One or more; absent means unstated."
+        },
+        "no_requirement": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["stress_birefringence", "bubbles", "inhomogeneity", "striae"] },
+          "description": "Codes this block explicitly exempts, ISO 10110-18 section 8: the drawing states \"no requirement\" for them. That is a statement, and it is not the same as leaving the code's field absent, which says nothing. Naming a code that also carries a value is error E031, which the `allOf` below expresses as well."
+        }
+      },
+      "allOf": [
+        {
+          "not": { "required": ["striae_class", "striae_wavefront_class"] },
+          "description": "One striae requirement, one method (error E030)."
+        },
+        {
+          "if": {
+            "required": ["no_requirement"],
+            "properties": { "no_requirement": { "contains": { "const": "bubbles" } } }
+          },
+          "then": { "not": { "required": ["bubbles"] } },
+          "description": "\"no requirement\" for 1/ beside a stated bubble class (error E031)."
+        },
+        {
+          "if": {
+            "required": ["no_requirement"],
+            "properties": { "no_requirement": { "contains": { "const": "stress_birefringence" } } }
+          },
+          "then": { "not": { "required": ["stress_birefringence_nm_per_cm"] } },
+          "description": "\"no requirement\" for 0/ beside a stated birefringence (error E031)."
+        },
+        {
+          "if": {
+            "required": ["no_requirement"],
+            "properties": { "no_requirement": { "contains": { "const": "inhomogeneity" } } }
+          },
+          "then": { "not": { "required": ["inhomogeneity_class"] } },
+          "description": "\"no requirement\" for 2/ inhomogeneity beside a stated class (error E031)."
+        },
+        {
+          "if": {
+            "required": ["no_requirement"],
+            "properties": { "no_requirement": { "contains": { "const": "striae" } } }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["striae_class"] },
+                { "required": ["striae_wavefront_class"] },
+                { "required": ["striae_directions"] }
+              ]
+            }
+          },
+          "description": "\"no requirement\" for 2/ striae beside any striae statement (error E031)."
+        }
+      ]
+    },
+    "material_imperfections": {
+      "description": "One ISO 10110-18 scope's material imperfections, closed: nothing but the imperfection fields. The raw blank (`bulk_tolerances.blank`, codes 00/ 01/ 02/) and the finished cemented assembly (`component_tolerances.assembly_material`, codes 10/ 11/ 12/) are this block; the finished part (codes 0/ 1/ 2/) carries the same fields at the top of `bulk_tolerances`.",
+      "allOf": [{ "$ref": "#/$defs/material_imperfection_properties" }],
+      "unevaluatedProperties": false
+    },
+    "bulk_tolerances": {
+      "type": "object",
+      "description": "Material-level tolerances: ISO 10110-2 stress birefringence, -3 bubbles, -4 inhomogeneity and striae, and ISO 12123 / 10110-18 index and dispersion melt tolerances. The imperfection fields of this block are the finished part's, codes 0/ 1/ 2/, and they keep that meaning when part 18's other scopes are stated: the raw blank's are `blank`, and the finished assembly's are `component_tolerances.assembly_material`. This object closes with `unevaluatedProperties` rather than `additionalProperties`, because half its fields arrive by reference and `additionalProperties` cannot see those.",
+      "unevaluatedProperties": false,
+      "properties": {
         "delta_n": {
           "type": "number",
           "description": "Signed index melt tolerance, ISO 12123."
@@ -224,8 +313,28 @@
         "delta_vd_pct": {
           "type": "number",
           "description": "Signed Abbe-number melt tolerance in percent, ISO 12123."
+        },
+        "lot_variation_n": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Maximum spread of n_d within one delivery lot, dimensionless. A catalogue tolerance step is another way of stating the same thing and is not modelled: the step tables are manufacturer-specific."
+        },
+        "lot_variation_vd_pct": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The same spread for the Abbe number, in percent."
+        },
+        "blank": {
+          "$ref": "#/$defs/material_imperfections",
+          "description": "The raw blank's imperfections, ISO 10110-18 codes 00/ 01/ 02/. The blank is ground into the finished part, so the two scopes are two statements and neither overrides the other."
         }
-      }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/material_imperfection_properties",
+          "description": "The finished part's codes 0/ 1/ 2/ and their part 18 forms, flattened into this block: the JSON carries them at this level, where they have always been."
+        }
+      ]
     },
     "surface_tolerances": {
       "type": "object",
@@ -322,6 +431,7 @@
         },
         "texture": {
           "type": "object",
+          "description": "ISO 10110-8 surface texture. A grade is a callout on its own (P1 to P4 for a polished surface, G for a matt one), and a shop that states numbers instead states a roughness with the spatial-frequency band it holds over. The two may coexist: G with a roughness is how a ground surface with a stated limit is drawn.",
           "additionalProperties": false,
           "properties": {
             "grade": {
@@ -332,9 +442,84 @@
             "rq_nm": {
               "type": "number",
               "minimum": 0,
-              "description": "RMS roughness Rq in nm, if the shop states a number instead of a grade. Rq is the root-mean-square surface height; it is not Ra, the arithmetic mean roughness, and the two are not interchangeable."
+              "description": "RMS roughness Rq in nm, stated without a spatial-frequency band. Deprecated: it is an alias of `roughness` with a parameter of Rq, it is reported as warning W013, and using it together with `roughness` is error E033. Rq is the root-mean-square surface height; it is not Ra, the arithmetic mean roughness, and the two are not interchangeable."
+            },
+            "roughness": {
+              "type": "object",
+              "description": "The roughness limit and the band it holds over. A roughness without a band cannot be checked against a measurement taken over another, which is why the band is recommended.",
+              "additionalProperties": false,
+              "required": ["parameter", "value_nm"],
+              "properties": {
+                "parameter": {
+                  "type": "string",
+                  "enum": ["Rq", "Ra", "Sq", "Sa"],
+                  "description": "Which roughness the value is: Rq or Ra for a profile, Sq or Sa for an area."
+                },
+                "value_nm": { "type": "number", "exclusiveMinimum": 0, "description": "The limit in nm." },
+                "band_per_mm": { "$ref": "#/$defs/band_per_mm" }
+              }
+            },
+            "waviness": {
+              "type": "object",
+              "description": "The rms waviness limit and the band it holds over: the mid-spatial-frequency counterpart of a roughness.",
+              "additionalProperties": false,
+              "required": ["value_nm"],
+              "properties": {
+                "value_nm": { "type": "number", "exclusiveMinimum": 0, "description": "The rms limit in nm." },
+                "band_per_mm": { "$ref": "#/$defs/band_per_mm" }
+              }
+            },
+            "psd": {
+              "type": "object",
+              "description": "A power-spectral-density limit, PSD(f) < a / f^b over the band, with f in 1/mm. The PSD is in nm2.mm for a line profile and nm2.mm2 for an area, so the unit of `a` follows from the kind and `b`: it is the PSD's unit times (1/mm)^b, that is nm2.mm^(1-b) for a line and nm2.mm^(2-b) for an area.",
+              "additionalProperties": false,
+              "required": ["kind", "a", "b"],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["line", "area"],
+                  "description": "A line profile, whose PSD is in nm2.mm, or an area, whose PSD is in nm2.mm2."
+                },
+                "a": { "type": "number", "exclusiveMinimum": 0, "description": "The coefficient A of the limit." },
+                "b": { "type": "number", "description": "The exponent B of the limit." },
+                "band_per_mm": { "$ref": "#/$defs/band_per_mm" }
+              }
+            },
+            "rms_slope_urad": {
+              "type": "object",
+              "description": "An rms slope limit, profile or areal.",
+              "additionalProperties": false,
+              "required": ["value"],
+              "properties": {
+                "value": { "type": "number", "exclusiveMinimum": 0, "description": "The limit in microradians." },
+                "areal": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "True for the areal S-delta-q; absent or false means the profile Rdq."
+                },
+                "band_per_mm": { "$ref": "#/$defs/band_per_mm" }
+              }
+            },
+            "lay": {
+              "type": "string",
+              "enum": [
+                "parallel",
+                "perpendicular",
+                "crossed",
+                "multidirectional",
+                "circular",
+                "radial",
+                "particulate"
+              ],
+              "description": "The lay of the tool marks: the ISO 1302 symbols, which part 8 reuses."
             }
-          }
+          },
+          "allOf": [
+            {
+              "not": { "required": ["rq_nm", "roughness"] },
+              "description": "The deprecated alias and the block state the same limit (error E033)."
+            }
+          ]
         },
         "lidt": {
           "type": "object",
@@ -400,6 +585,13 @@
       "if": { "required": ["test_wavelength_nm"] },
       "then": { "properties": { "test_wavelength_nm": { "exclusiveMinimum": 0 } } }
     },
+    "band_per_mm": {
+      "type": "array",
+      "description": "The spatial-frequency limits a texture value covers, as [f_min, f_max] in 1/mm. ISO 10110-8 requires 0 <= f_min < f_max; this schema can only say that both limits are non-negative, so the order is checked by the loader and reported as error E032.",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number", "minimum": 0 }
+    },
     "component_tolerances": {
       "type": "object",
       "description": "Component-level mechanical tolerances, ISO 10110-11 for optics and ISO 2768 for the rest.",
@@ -420,7 +612,11 @@
           "$ref": "#/$defs/plus_minus",
           "description": "Tolerance on the part diameter: it applies to the component's `outline`, which is the nominal value it tolerances. An aperture is a clear aperture, not a diameter to be toleranced here."
         },
-        "center_thickness_mm": { "$ref": "#/$defs/plus_minus" }
+        "center_thickness_mm": { "$ref": "#/$defs/plus_minus" },
+        "assembly_material": {
+          "$ref": "#/$defs/material_imperfections",
+          "description": "The material imperfections of the finished cemented assembly as a whole, ISO 10110-18 codes 10/ 11/ 12/. It is component-level because the codes describe the joint: a cemented component is one part whose imperfections are checked after cementing. An assembly document has no such field in version 1."
+        }
       }
     }
   }

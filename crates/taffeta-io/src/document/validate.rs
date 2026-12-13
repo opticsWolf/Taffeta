@@ -100,12 +100,156 @@ pub fn validate_component(doc: &ComponentDocument) -> Vec<Diagnostic> {
         if let Some(tolerances) = &surface.tolerances {
             check_surface_tolerances(&path, tolerances, &doc.datums, &mut out);
         }
+        check_bulk_tolerances(
+            &format!("{path}.medium_after.tolerances"),
+            surface
+                .medium_after
+                .as_ref()
+                .and_then(super::common::MediumRef::tolerances),
+            &mut out,
+        );
+        if let Some(fabrication) = &surface.fabrication {
+            check_fabrication(&format!("{path}.fabrication"), fabrication, &mut out);
+        }
+    }
+
+    check_bulk_tolerances("medium.tolerances", doc.medium.tolerances(), &mut out);
+    if let Some(tolerances) = &doc.tolerances
+        && let Some(material) = &tolerances.assembly_material
+    {
+        check_material_imperfections("tolerances.assembly_material", material, &mut out);
+    }
+    if let Some(fabrication) = &doc.fabrication {
+        check_fabrication("fabrication", fabrication, &mut out);
     }
 
     check_unique_surface_ids(doc, &mut out);
     check_component_datums(doc, &mut out);
     check_outline(doc, &mut out);
     out
+}
+
+/// Checks an ISO 10110-8 texture block: the deprecated alias (`W013`), the two
+/// ways of stating one roughness (`E033`), and every stated band (`E032`).
+fn check_texture(path: &str, texture: &super::tolerances::Texture, out: &mut Vec<Diagnostic>) {
+    if texture.rq_nm.is_some() {
+        out.push(Diagnostic::warning(
+            "W013",
+            format!("{path}.rq_nm"),
+            "rq_nm is a deprecated alias of roughness with a parameter of Rq, and it states no spatial-frequency band, so a measurement cannot be checked against it; it will be removed, so use the roughness block",
+        ));
+    }
+    if texture.rq_nm.is_some() && texture.roughness.is_some() {
+        out.push(Diagnostic::error(
+            "E033",
+            format!("{path}.roughness"),
+            "rq_nm and a roughness block state the same surface's roughness; the alias is the older form of that one limit, so keep the roughness block",
+        ));
+    }
+    let mut bands = Vec::new();
+    if let Some(band) = texture.roughness.and_then(|roughness| roughness.band_per_mm) {
+        bands.push(("roughness", band));
+    }
+    if let Some(band) = texture.waviness.and_then(|waviness| waviness.band_per_mm) {
+        bands.push(("waviness", band));
+    }
+    if let Some(band) = texture.psd.and_then(|psd| psd.band_per_mm) {
+        bands.push(("psd", band));
+    }
+    if let Some(band) = texture.rms_slope_urad.and_then(|slope| slope.band_per_mm) {
+        bands.push(("rms_slope_urad", band));
+    }
+    for (name, [min, max]) in bands {
+        if !super::tolerances::band_is_ordered([min, max]) {
+            out.push(Diagnostic::error(
+                "E032",
+                format!("{path}.{name}.band_per_mm"),
+                format!(
+                    "ISO 10110-8 states a spatial-frequency band in 1/mm as [f_min, f_max] with 0 <= f_min < f_max; this one is [{min}, {max}]"
+                ),
+            ));
+        }
+    }
+}
+
+/// Checks one ISO 10110-18 material block: the finished-part codes it carries
+/// inline, and the raw-blank block beside them.
+fn check_bulk_tolerances(path: &str, tolerances: Option<&super::common::BulkTolerances>, out: &mut Vec<Diagnostic>) {
+    let Some(tolerances) = tolerances else {
+        return;
+    };
+    check_material_imperfections(path, &tolerances.imperfections, out);
+    if let Some(blank) = &tolerances.blank {
+        check_material_imperfections(&format!("{path}.blank"), blank, out);
+    }
+}
+
+/// Checks one scope's material imperfections: the two striae methods (`E030`)
+/// and a code both exempted and stated (`E031`).
+fn check_material_imperfections(
+    path: &str,
+    imperfections: &super::common::MaterialImperfections,
+    out: &mut Vec<Diagnostic>,
+) {
+    if imperfections.states_both_striae_methods() {
+        out.push(Diagnostic::error(
+            "E030",
+            path,
+            "ISO 10110-18 states one striae requirement by one of two methods, a density class in striae_class or a wavefront-deviation class in striae_wavefront_class; both at once states one requirement twice, so keep one",
+        ));
+    }
+    for code in imperfections.exemptions_with_a_value() {
+        out.push(Diagnostic::error(
+            "E031",
+            format!("{path}.no_requirement"),
+            format!(
+                "no_requirement names {}, which this block also gives a value; \"no requirement\" is a positive statement, so a code either carries a value or is exempt, not both",
+                no_requirement_name(code)
+            ),
+        ));
+    }
+}
+
+/// The JSON name of a `no_requirement` code, for a message a drawing reader can
+/// match against the document.
+fn no_requirement_name(code: super::common::NoRequirementCode) -> &'static str {
+    use super::common::NoRequirementCode;
+    match code {
+        NoRequirementCode::StressBirefringence => "stress_birefringence",
+        NoRequirementCode::Bubbles => "bubbles",
+        NoRequirementCode::Inhomogeneity => "inhomogeneity",
+        NoRequirementCode::Striae => "striae",
+    }
+}
+
+/// Checks an ISO 10110-1 chamfer: one width in one of its two forms (`E034`),
+/// and a width that is a width (`E035`).
+fn check_fabrication(path: &str, fabrication: &super::common::Fabrication, out: &mut Vec<Diagnostic>) {
+    let Some(chamfer) = &fabrication.chamfer else {
+        return;
+    };
+    let path = format!("{path}.chamfer");
+    if !chamfer.states_one_width() {
+        let message = if chamfer.face_width_mm.is_some() {
+            "a chamfer states its width once: this one gives face_width_mm and face_width_range_mm, which are two statements of one width, so keep one"
+        } else {
+            "a chamfer needs a width: give face_width_mm, or face_width_range_mm for the range a protective chamfer is drawn with, for example [0.2, 0.5]"
+        };
+        out.push(Diagnostic::error("E034", path.clone(), message));
+    }
+    match (chamfer.face_width_mm, chamfer.face_width_range_mm) {
+        (Some(width), _) if width < 0.0 => out.push(Diagnostic::error(
+            "E035",
+            format!("{path}.face_width_mm"),
+            format!("a face width is a length in mm and cannot be negative; this one is {width}"),
+        )),
+        (_, Some([min, max])) if min < 0.0 || min > max => out.push(Diagnostic::error(
+            "E035",
+            format!("{path}.face_width_range_mm"),
+            format!("a chamfer range is [min, max] in mm with 0 <= min <= max; this one is [{min}, {max}]"),
+        )),
+        _ => {}
+    }
 }
 
 fn check_surface_tolerances(
@@ -177,6 +321,9 @@ fn check_surface_tolerances(
                 ));
             }
         }
+    }
+    if let Some(texture) = &tolerances.texture {
+        check_texture(&format!("{path}.tolerances.texture"), texture, out);
     }
     if let Some(lidt) = &tolerances.lidt {
         let needs_pulse = matches!(lidt.mode, super::tolerances::LidtMode::Pulsed);
@@ -472,6 +619,14 @@ pub fn validate_assembly_with(
     check_interfaces(doc, &mut out);
     check_instance_datums(doc, &mut out);
     check_addresses(doc, resolve, &mut out);
+    if let Some(fabrication) = &doc.fabrication {
+        check_fabrication("fabrication", fabrication, &mut out);
+    }
+    for (i, instance) in doc.instances.iter().enumerate() {
+        if let Some(fabrication) = &instance.fabrication {
+            check_fabrication(&format!("instances[{i}].fabrication"), fabrication, &mut out);
+        }
+    }
     // The resolver is the second opinion: it derives the frames and reports what the structural
     // checks cannot see. A code already reported for the same path is not repeated, because a
     // cycle found by both passes is one finding, not two.
@@ -1070,5 +1225,238 @@ mod tests {
         let diags = validate_assembly(&doc);
         assert!(diags.iter().any(|d| d.code == "W004"), "{diags:?}");
         assert!(diags.iter().all(|d| !d.is_error()), "{diags:?}");
+    }
+
+    /// The example's medium carries a material block, so its finished part's codes are the
+    /// ones a test can change.
+    fn medium_imperfections(doc: &mut ComponentDocument) -> &mut super::super::common::MaterialImperfections {
+        let super::super::common::MediumRef::Ref {
+            tolerances: Some(tolerances),
+            ..
+        } = &mut doc.medium
+        else {
+            panic!("the example's medium carries tolerances");
+        };
+        &mut tolerances.imperfections
+    }
+
+    #[test]
+    fn the_edited_examples_state_no_material_or_chamfer_conflict() {
+        // Every rule below is checked against these two files by the schema tests as well, so
+        // a clean result here is the evidence that the examples state each field legally.
+        let component = achromat();
+        let diags = validate_component(&component);
+        for code in ["E030", "E031", "E032", "E033", "E034", "E035"] {
+            assert!(diags.iter().all(|d| d.code != code), "{code}: {diags:?}");
+        }
+        // The achromat's front surface still states the deprecated alias on purpose: it is the
+        // example that exercises the deprecation warning.
+        let warning = diags
+            .iter()
+            .find(|d| d.code == "W013")
+            .expect("the deprecated roughness alias warns");
+        assert_eq!(warning.path, "surfaces[0].tolerances.texture.rq_nm");
+
+        let mirror: ComponentDocument =
+            serde_json::from_str(include_str!("../../tests/data/example-primary-mirror.component.json"))
+                .expect("parses");
+        let diags = validate_component(&mirror);
+        assert!(diags.iter().all(|d| !d.is_error()), "{diags:?}");
+        assert!(diags.iter().all(|d| d.code != "W013"), "{diags:?}");
+    }
+
+    #[test]
+    fn both_striae_methods_are_an_error() {
+        let mut doc = achromat();
+        // The finished part states the density class, so adding the wavefront class states one
+        // requirement twice.
+        medium_imperfections(&mut doc).striae_wavefront_class = Some(2);
+        let diags = validate_component(&doc);
+        let found = diags
+            .iter()
+            .find(|d| d.code == "E030")
+            .expect("one requirement, two methods");
+        assert_eq!(found.path, "medium.tolerances");
+
+        // The raw blank is a scope of its own, and the rule holds inside it too.
+        let mut blank = achromat();
+        let super::super::common::MediumRef::Ref {
+            tolerances: Some(tolerances),
+            ..
+        } = &mut blank.medium
+        else {
+            panic!("the example's medium carries tolerances");
+        };
+        tolerances.blank.as_mut().expect("the raw blank is stated").striae_class = Some(4);
+        let diags = validate_component(&blank);
+        let found = diags
+            .iter()
+            .find(|d| d.code == "E030")
+            .expect("the blank states both methods");
+        assert_eq!(found.path, "medium.tolerances.blank");
+    }
+
+    #[test]
+    fn a_code_exempted_and_stated_is_an_error() {
+        // The finished part states striae, so exempting striae contradicts itself.
+        let mut doc = achromat();
+        medium_imperfections(&mut doc).no_requirement = vec![super::super::common::NoRequirementCode::Striae];
+        let diags = validate_component(&doc);
+        let found = diags
+            .iter()
+            .find(|d| d.code == "E031")
+            .expect("an exemption for a stated code");
+        assert_eq!(found.path, "medium.tolerances.no_requirement");
+        assert!(found.message.contains("striae"), "{found:?}");
+
+        // The assembly scope is checked the same way.
+        let mut assembled = achromat();
+        assembled
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .assembly_material
+            .as_mut()
+            .expect("the assembly scope is stated")
+            .no_requirement = vec![super::super::common::NoRequirementCode::Inhomogeneity];
+        let diags = validate_component(&assembled);
+        let found = diags
+            .iter()
+            .find(|d| d.code == "E031")
+            .expect("the assembly scope is checked");
+        assert_eq!(found.path, "tolerances.assembly_material.no_requirement");
+
+        // Exempting a code that has no value is what section 8 is for, and the example's blank
+        // states exactly that.
+        let mut exempt = achromat();
+        let imperfections = medium_imperfections(&mut exempt);
+        imperfections.striae_class = None;
+        imperfections.striae_directions.clear();
+        imperfections.no_requirement = vec![super::super::common::NoRequirementCode::Striae];
+        let diags = validate_component(&exempt);
+        assert!(diags.iter().all(|d| d.code != "E031"), "{diags:?}");
+    }
+
+    #[test]
+    fn a_band_that_is_not_ordered_is_an_error() {
+        // Each of the four texture blocks carries a band, and each is checked.
+        for (name, block) in [
+            (
+                "roughness",
+                r#"{"parameter":"Rq","value_nm":1.0,"band_per_mm":[1.0,0.5]}"#,
+            ),
+            ("waviness", r#"{"value_nm":1.0,"band_per_mm":[1.0,0.5]}"#),
+            ("psd", r#"{"kind":"line","a":1.0,"b":2.0,"band_per_mm":[1.0,0.5]}"#),
+            ("rms_slope_urad", r#"{"value":1.0,"band_per_mm":[1.0,0.5]}"#),
+        ] {
+            let mut texture = serde_json::Map::new();
+            texture.insert(name.to_owned(), serde_json::from_str(block).expect("the block is JSON"));
+            let texture: super::super::tolerances::Texture =
+                serde_json::from_value(serde_json::Value::Object(texture)).expect("the texture parses");
+            let mut doc = achromat();
+            doc.surfaces[0].tolerances.as_mut().expect("tolerances").texture = Some(texture);
+            let diags = validate_component(&doc);
+            let found = diags
+                .iter()
+                .find(|d| d.code == "E032")
+                .unwrap_or_else(|| panic!("{name}: a reversed band is reported"));
+            assert_eq!(found.path, format!("surfaces[0].tolerances.texture.{name}.band_per_mm"));
+        }
+
+        // A negative limit breaks the same rule even with the order right.
+        let mut negative = achromat();
+        negative.surfaces[0]
+            .tolerances
+            .as_mut()
+            .expect("tolerances")
+            .texture
+            .as_mut()
+            .expect("texture")
+            .roughness = Some(super::super::tolerances::Roughness {
+            parameter: super::super::tolerances::RoughnessParameter::Rq,
+            value_nm: 1.0,
+            band_per_mm: Some([-0.001, 0.1]),
+        });
+        let diags = validate_component(&negative);
+        assert!(diags.iter().any(|d| d.code == "E032"), "{diags:?}");
+    }
+
+    #[test]
+    fn rq_nm_beside_a_roughness_block_is_an_error() {
+        let both: ComponentDocument = serde_json::from_str(
+            r#"{"format":"taffeta.component/1","name":"both","medium":{"ref":"N-BK7"},
+                "surfaces":[{"geometry":{"type":"plane"},"interaction":{"type":"refractive"},
+                  "tolerances":{"standard":"ISO 10110",
+                    "texture":{"rq_nm":2.0,"roughness":{"parameter":"Rq","value_nm":2.0}}}}]}"#,
+        )
+        .expect("the pair parses; the loader is what reports it");
+        let diags = validate_component(&both);
+        let found = diags.iter().find(|d| d.code == "E033").expect("one limit stated twice");
+        assert_eq!(found.path, "surfaces[0].tolerances.texture.roughness");
+        // The alias is still a deprecation warning as well, so a reader sees both halves.
+        assert!(diags.iter().any(|d| d.code == "W013"), "{diags:?}");
+    }
+
+    #[test]
+    fn a_chamfer_states_one_width_and_a_width_that_is_one() {
+        // The example is clean: a single width on the component and a protective range on a
+        // surface, which is where a per-edge chamfer is written.
+        let clean = achromat();
+        let diags = validate_component(&clean);
+        assert!(diags.iter().all(|d| d.code != "E034" && d.code != "E035"), "{diags:?}");
+
+        let mut both = achromat();
+        both.fabrication
+            .as_mut()
+            .expect("fabrication")
+            .chamfer
+            .as_mut()
+            .expect("chamfer")
+            .face_width_range_mm = Some([0.2, 0.5]);
+        let diags = validate_component(&both);
+        let found = diags.iter().find(|d| d.code == "E034").expect("two widths");
+        assert_eq!(found.path, "fabrication.chamfer");
+
+        let mut neither = achromat();
+        neither
+            .fabrication
+            .as_mut()
+            .expect("fabrication")
+            .chamfer
+            .as_mut()
+            .expect("chamfer")
+            .face_width_mm = None;
+        let diags = validate_component(&neither);
+        let found = diags.iter().find(|d| d.code == "E034").expect("no width");
+        assert!(found.message.contains("face_width_range_mm"), "{found:?}");
+
+        // A range whose ends are the wrong way round is reported where the surface states it.
+        let mut reversed = achromat();
+        reversed.surfaces[3]
+            .fabrication
+            .as_mut()
+            .expect("fabrication")
+            .chamfer
+            .as_mut()
+            .expect("chamfer")
+            .face_width_range_mm = Some([0.5, 0.2]);
+        let diags = validate_component(&reversed);
+        let found = diags.iter().find(|d| d.code == "E035").expect("a reversed range");
+        assert_eq!(found.path, "surfaces[3].fabrication.chamfer.face_width_range_mm");
+
+        // A negative width is no width, and a surface-level chamfer is checked where it sits.
+        let mut negative = achromat();
+        let chamfer = negative.surfaces[3]
+            .fabrication
+            .as_mut()
+            .expect("fabrication")
+            .chamfer
+            .as_mut()
+            .expect("chamfer");
+        chamfer.face_width_range_mm = None;
+        chamfer.face_width_mm = Some(-0.1);
+        let diags = validate_component(&negative);
+        let found = diags.iter().find(|d| d.code == "E035").expect("a negative width");
+        assert_eq!(found.path, "surfaces[3].fabrication.chamfer.face_width_mm");
     }
 }

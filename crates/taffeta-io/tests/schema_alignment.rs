@@ -222,7 +222,6 @@ const UNEXERCISED: &[(&str, &str)] = &[
     ("shape", "semi_axis_x_mm"),
     ("shape", "semi_axis_y_mm"),
     ("shape", "vertices_mm"),
-    ("surface", "fabrication"),
     ("surface_tolerances", "lidt"),
     ("surface_tolerances", "mode"),
     ("surface_tolerances", "pulse_ns"),
@@ -454,4 +453,72 @@ fn every_declared_property_is_exercised_or_listed() {
         "the schema declares properties no example reaches and `UNEXERCISED` does not list: \
          {unexercised:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The output direction: every example's DTO serializes to a document that
+// re-reads, and writes no `null`.
+//
+// A schema declares an optional property as absent-or-present, never as null, so
+// an optional field without `skip_serializing_if` produces output the schema
+// rejects. The two checks above cannot see that: they compare declaration with
+// input. This one compares a DTO with its own output.
+// ---------------------------------------------------------------------------
+
+fn round_trip<T>(name: &str, text: &str) -> Value
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let doc: T = serde_json::from_str(text).unwrap_or_else(|e| panic!("{name} parses: {e}"));
+    let output = serde_json::to_value(&doc).unwrap_or_else(|e| panic!("{name} serializes: {e}"));
+    let again: T = serde_json::from_value(output.clone()).unwrap_or_else(|e| panic!("{name} output reparses: {e}"));
+    assert_eq!(again, doc, "{name} does not survive a round trip");
+    output
+}
+
+fn collect_nulls(value: &Value, path: &str, out: &mut Vec<String>) {
+    match value {
+        Value::Null => out.push(path.to_owned()),
+        Value::Object(map) => {
+            for (key, inner) in map {
+                collect_nulls(inner, &format!("{path}.{key}"), out);
+            }
+        }
+        Value::Array(items) => {
+            for (i, inner) in items.iter().enumerate() {
+                collect_nulls(inner, &format!("{path}[{i}]"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn every_example_serializes_without_nulls_and_reparses() {
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("data");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&data).expect("tests/data exists") {
+        let path = entry.expect("readable").path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("an example has a name");
+        let text = std::fs::read_to_string(&path).expect("example is readable");
+        let value: Value = serde_json::from_str(&text).expect("example is JSON");
+        let is_assembly = value["format"].as_str().unwrap_or_default().contains("assembly");
+        let output = if is_assembly {
+            round_trip::<AssemblyDocument>(name, &text)
+        } else {
+            round_trip::<ComponentDocument>(name, &text)
+        };
+
+        let mut nulls = Vec::new();
+        collect_nulls(&output, "", &mut nulls);
+        assert!(nulls.is_empty(), "{name} writes null at {nulls:?}");
+        checked += 1;
+    }
+    assert!(checked > 0, "no example was found in {}", data.display());
 }

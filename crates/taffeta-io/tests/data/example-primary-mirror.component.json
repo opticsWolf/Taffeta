@@ -24,6 +24,11 @@
           "grade_mm": 0.25,
           "long_scratches": { "count": 2, "grade_mm": 0.25 },
           "edge_chips_mm": 0.5
+        },
+        "texture": {
+          "roughness": { "parameter": "Sq", "value_nm": 0.3 },
+          "psd": { "kind": "area", "a": 2.0, "b": 2.0, "band_per_mm": [0.5, 20.0] },
+          "rms_slope_urad": { "value": 1.5, "areal": true, "band_per_mm": [5.0, 200.0] }
         }
       }
     }
