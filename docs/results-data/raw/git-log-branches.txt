@@ -1,0 +1,85 @@
+# Taffeta branches, log only (no checkout)
+
+## experiment/j2-rqmc (also D:/User/Documents/Rust/Taffeta-rqmc)
+a9a6504 2026-12-12 J2b (experiment): the demanding RQMC check
+Ignored release studies at N = 2^8..2^16 with 32 scrambles:
+A  waveguide roulette: no gain in the target loop (1.0-1.3x); a ~0.5 %
+   cutoff bias floor at 1e-4 (Worth::Split branches dropped) and stride-9
+   Sobol aliasing from batch_of's cycling found along the way.
+B  5-D continuous stochastic source over a 3x3 eyebox: large gain on the
+   deterministic trace (5.5x lower error at equal N on 40 facets, 2-D
+   3.3-4.3x in rays), 5-7x with roulette on 40 facets, none on 2-D.
+C  geometric MTF on the Cooke triplet, 2-D/3-D/5-D: Sobol error slope
+   about -1.2 against -0.5, >100x fewer rays than pseudo at 1 %.
+Report section 21. Prototypes only, no production API.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+c8d4c8f 2026-12-12 Phase J2 (experiment): Owen-scrambled Sobol roulette draws, no-go
+Embedded 32-dimension Joe-Kuo D6 Sobol with Owen scrambling (qmc.rs, no
+dependencies), wired into the scalar and polarized roulette draws behind
+TraceConfig::with_sampling(Sampling::ScrambledSobol { dims }); default
+Pseudo. 256-seed scalar/Stokes unbiasedness, thread independence.
+
+Go/no-go at the Phase H configuration (24 seeds): 1.09x fewer rays on 40
+facets, 1.20x on the 2-D array, 0.96x on the returning fold, against the
+plan's >= 1.5x bar. Kept on this branch by the owner's decision; main
+carries only the report section (milestone-2-report section 20).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+cb03ec9 2026-12-12 Phase J3: guided roulette (opt-in) and an opt-in conservative stop rule
+A pilot pass learns per-(surface, branch, incidence) survival scores and
+freezes them for the main batches; the guided draw re-weights by the
+probability used, so it stays unbiased (256-seed scalar and Stokes tests,
+wrong and random tables, thread independence, ledger closure).
+
+Measured at the Phase H configuration it misses all three plan targets, so
+RouletteSampling::Guided is opt-in and EyeboxAware stays the default.
+TargetError gains StopRule { Estimate (default, Phase H), Conservative }:
+the conservative rule inflates the stopping estimate so >= 87.5 % of runs
+measure <= 1.1 % at a 1 % request, at ~2.4x the rays. Report section 19.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+
+## backup/pre-purge (73 ahead, 9 behind main; pre-rewrite snapshot, no results)
+20f6f7c 2026-12-10 Materials on navette: core Material API, taffeta-materials crate
+c716948 2026-12-10 taffeta-coatings: navette-backed Coating with layer stacks and cache
+f30ca10 2026-12-10 taffeta-core: Material trait; Coating::response learns the incidence side
+00be126 2026-12-10 taffeta-core: Surface composition, interactions, coatings, phase profiles
+54c376e 2026-12-10 taffeta-core: aspheres, freeforms, Newton intersection, frames
+5719c1d 2026-12-10 taffeta-core: rays, Snell/diffraction, Fresnel, apertures, conic geometry
+201f45a 2026-12-10 Stage collected upstream sources for porting
+4631215 2026-12-10 Set up Taffeta workspace; vendor tpt-optics and Optiland as references
+89a6ecb 2026-12-10 Initial commit: taffeta crate with navette, vendored OpticsLab
+
+## viewer (fully merged into main)
+e5a5943 2026-12-11 Viewer: move to viewer/ as a side project with its own workspace
+97e29f3 2026-12-11 Viewer V5: load standard and even-asphere Zemax prescriptions
+8c99f61 2026-12-11 Viewer V4: ship the GPUI panels, optical presets and PNG capture
+2a21b74 2026-12-11 Viewer V3: display sequential ray fans and recorded waveguide paths
+3139e8a 2026-12-11 Viewer V2: shade optical meshes and pick analytic surfaces
+ffa9849 2026-12-11 Viewer V1: tessellate optical surfaces and close lens and plate solids
+b4cbaca 2026-12-11 Viewer V0: open a GPUI window with an off-screen wgpu viewport
+5576f0d 2026-12-11 Viewer plan: gpui-kit shell instead of egui; wgpu off-screen into a GPUI image
+
+## opticsWolf/c1-colour
+ff66477 2026-12-13 Colour C1: taffeta-color on navette 0.12, viewer ray colours
+8c75ee7 2026-12-13 Plan: higher targets (exact beams, control variates, ADRRS weight windows)
+bc49500 2026-12-13 Bump navette to 0.12.0 (MPL-2.0, public CIE colour tables)
+
+## opticsWolf/m1-beams
+7f57e1f 2026-12-13 Exact beams M1: polygon beam tracing for planar waveguides
+8c75ee7 2026-12-13 Plan: higher targets (exact beams, control variates, ADRRS weight windows)
+bc49500 2026-12-13 Bump navette to 0.12.0 (MPL-2.0, public CIE colour tables)
+
+## opticsWolf/m1b-merge
+ad94e61 2026-12-13 Exact beams M1b: merge beams into polygon arrangements
+eeba19d 2026-12-13 Plan: review notes for L1, M1 and L2; exact form of the M1 ray-grid target
+404b4d6 2026-12-13 Exact beams M1: polygon beam tracing for planar waveguides
+
+## opticsWolf/l3-waveguide-tubes (in progress; work is uncommitted in the worktree)
+28d4585 2026-12-13 Exact beams M1b: merge beams into polygon arrangements
+eeba19d 2026-12-13 Plan: review notes for L1, M1 and L2; exact form of the M1 ray-grid target
+404b4d6 2026-12-13 Exact beams M1: polygon beam tracing for planar waveguides

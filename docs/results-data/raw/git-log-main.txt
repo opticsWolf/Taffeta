@@ -1,0 +1,753 @@
+af2044c 2026-12-13 Beams: default merge policy is Auto (geometry keying) with per-piece cutoff
+Auto never produced more pieces than unmerged M1 on the M1b benches and
+was faster on the plate and both facet arrays. Tests that compare against
+unmerged beams or re-weight signatures now start from an explicit
+m1_config() (MergePolicy::None); a new test pins the default and checks it
+against M1 on the 8-facet array.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+28d4585 2026-12-13 Exact beams M1b: merge beams into polygon arrangements
+Beams on the same surface, side and discrete direction class are merged
+on a transfer worklist (i_overlay overlays, equal-density unioning,
+incoherent Stokes). Policies: None (default, bit-identical to M1),
+Signature (M1c re-weighting stays exact), Geometry, and Auto, which adds
+exactly coincident footprints without an overlay and accepts a partial
+overlay only when it does not fragment. Optional per-piece cutoff.
+
+Agreement with unmerged M1 to 1e-10, ledger closure 1e-12. Auto with
+per-piece cutoff: 2-D expansion plate 1741x over roulette; 40-facet
+41 ms vs 71 ms unmerged (12,790 pieces vs 13,911 beams); 8-facet 0.88x
+the unmerged time. Full Geometry merging fragments the reflective
+arrays (incommensurate ghost shifts), which is why Auto exists.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+eeba19d 2026-12-13 Plan: review notes for L1, M1 and L2; exact form of the M1 ray-grid target
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+404b4d6 2026-12-13 Exact beams M1: polygon beam tracing for planar waveguides
+Splits polygon beams exactly at apertures, mirror edges and facets
+(i_overlay booleans), tracks power, polarized fields and re-weightable
+path signatures, and deposits exact footprints on the eyebox detector.
+Ledgers close to 1e-12; 2-D plate 535x faster than roulette, 8-facet
+21.8x, 40-facet 12.5x; slab fast path 2.39x over the general path.
+
+The partial-mirror convergence test asserted only at n == 32, which
+the loop never visited. It now checks the ray-grid ledger error
+against the closed-form edge-quantisation term at every grid size.
+The beam result is exact; 16, 32 and 64 alias to one column beyond
+each mirror edge.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+6ab62ca 2026-12-13 Light-level maps L2: curvature uncertainty, Sobol Delaunay tubes, parallel raster
+Per-vertex weighted quadratic fit (1/2-ring, LDL^T with pivot guard)
+gives a signed second-order error estimate per tube; corrected values
+reproduce exact quadratics to 1e-11. Gaussian convergence slopes: raw
+1.98, corrected 3.18. Sobol pupils build a Delaunay TubeMesh (spade
+2.15) clipped to the pupil disc; 512 Sobol vs 11-ring hexapolar agree
+to 0.02 % RMS. Rasterisation is parallel and bit-identical across
+thread counts: 10.0 % of trace time at 32 threads (L1: 27 %), 15.6 %
+single-threaded; with uncertainty 25 %.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+c7b5261 2026-12-13 Plan: hero wavelengths revised against pbrt-v4 and Mitsuba 3
+Product importance density (source x detector response) instead of the
+fixed visible curve; branch-aware termination so companions survive
+lambda-independent reflections (pbrt terminates before the branch is
+chosen); Terminate/Split policy; inverse-pdf weights as in Mitsuba;
+deterministic spectral quadrature for M1 beams via M1c signatures;
+concrete validation targets.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+91448fd 2026-12-13 Colour C1: taffeta-color on navette 0.12, viewer ray colours
+New crate taffeta-color (no taffeta-core dependency): CIE observers and
+V(lambda) from navette, wavelength and XYZ to display sRGB with
+constant-luminance desaturation toward D65 (no per-channel clipping),
+emissive spectrum and line sets to XYZ, McCamy CCT, photometry (683.002
+lm/W, scotopic and mesopic via navette), lux and cd/m2 helpers, and
+XyzMap colour-uniformity metrics (delta u'v', CIEDE2000, luminance).
+Pinned: D65 xy (0.3127, 0.3290), 1 W at 555 nm = 683 lm, equal-energy
+efficacy 182.458 lm/W. The viewer's hand-made ramp is replaced.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+77bed0a 2026-12-13 Light-level maps L1: Estimator interface, binning behind it, ray tubes
+taffeta-core gains `irradiance`: MapGrid, RaySample, TubeMesh (rectangular
+and hexapolar topology from the source, never from hits), Binning (the
+eyebox's Nearest / CloudInCell kernel, now shared, bit-identical) and
+RayTubes (corner value E/A_src * D_src/D_det, live tubes only, mitred
+half-tube edge margins, fold detection, exact clipped energy report).
+taffeta-seq gains analysis::irradiance at the image or any surface.
+
+Defocused f/40 disc at 397 rays: tubes 0.53 % RMS against the analytic
+value, binning 22 %; tubes agree with 1e5-ray binning to 0.02 % RMS.
+Estimate cost is 28 % of a 3-surface trace (target 10 %), recorded as open.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+904e786 2026-12-13 Plan: M1c, trace once and re-weight without retracing
+From the code of the beam-tracing paper (no licence; ideas only, kept in
+the git-ignored .references/): beams record branch counts per coupler
+region, so new region efficiencies are evaluated without geometry.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+8c75ee7 2026-12-13 Plan: higher targets (exact beams, control variates, ADRRS weight windows)
+M1 traces planar plates as exact polygon beams: no sampling noise, exact
+eye-pupil power, a 100x speed target over roulette. M1b merges beams per
+(face, k-vector) to bound the count. M2 uses the deterministic map as a
+control variate, M3 adds adjoint-driven splitting to J3. L3 and L4 are
+re-scoped against them, and the order is set: L1, M1, L2, M1b, L3, M2, M3.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+bc49500 2026-12-13 Bump navette to 0.12.0 (MPL-2.0, public CIE colour tables)
+navette 0.12 builds on ndarray 0.16, so the workspace ndarray moves with it.
+NOTICE and README now state navette's MPL-2.0 licence.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+c30a9b2 2026-12-13 Format 1: test areas, slope, wavefront 13/, coating requirement (T7a P2b)
+All optional and additive; existing documents load unchanged.
+
+- shared `test_area` (explicit shape with decenter, or a subaperture,
+  optionally "all subapertures") on form, imperfections, slope, wavefront
+  and coating_spec; E036 for a mixed or incomplete area, W014 when it
+  reaches past the clear aperture
+- ISO 10110-5 `slope` (peak/rms, urad/mrad/arcmin/arcsec, sampling
+  length and interval, 1d/2d); E037, E038
+- ISO 10110-14 `wavefront` (13/) on components and a new assembly-level
+  `tolerances`: PV and RMS in nm of wavefront, wavelength, single/double
+  pass, object and image points, target Zernike terms; E039, E040
+- ISO 10110-9 `coating_spec`: function, R/T/A limits over a band at an
+  AOI and polarization, coated area, coating imperfections; E041, E042,
+  W015 on an absorbing face
+- format-1.md: new sections, codes and the P3 deferrals
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+12aceeb 2026-12-13 Format 1: ISO 10110-18 material scopes, Part 8 texture, edges (T7a P2a)
+All optional and additive; existing documents load unchanged.
+
+- material: shared MaterialImperfections (flattened, keys unchanged),
+  raw-blank scope `blank` (00/ 01/ 02/), component `assembly_material`
+  (10/ 11/ 12/), striae wavefront class and directions (E030 for both
+  striae methods), explicit `no_requirement` (E031), lot variation of
+  n_d and V_d
+- texture: roughness Rq/Ra/Sq/Sa with band, waviness, PSD limit, rms
+  slope, lay; bands checked (E032); `rq_nm` deprecated (W013, E033 beside
+  `roughness`)
+- fabrication: edge texture, blackening, protective treatment; chamfer
+  width as a value or a range (E034, E035), protective flag
+- deferred in format-1.md: catalogue steps, homogeneity focus term,
+  material scope on assembly documents
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+d5b2e4c 2026-12-13 Format 1: ISO 10110 additions (T7a P1)
+All optional and additive; existing documents load unchanged.
+
+- component `outline` (part diameter Ø; aperture stays Ø_e), E028 when an
+  aperture reaches past it, W011 for a diameter tolerance without one
+- `conventions.reference_wavelength_nm` (ISO 10110-1:2019 design wavelength)
+- surface form in nm (power_nm, irregularity_nm, rot_sym_nm), E029 for one
+  code in both units, the radius double-count rule covers power_nm,
+  FormTolerances::in_nanometres
+- `tolerances.untoleranced: "ISO 10110-11"`
+- structured 5/C and 5/L allowances; the old string form warns W012
+- docstring fixes: grade numbers, bubble count, Rq
+- format-1.md: Part 18 replaced Parts 2-4, new fields and codes
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+6b2eeee 2026-12-13 Plan: T7a, Format 1 gaps against ISO 10110
+Audit of Format 1 against the current ISO 10110 parts (1:2019, 5:2026,
+6, 7, 8:2019, 9, 11, 12, 14, 17, 18:2018). P1 items block a correct
+basic drawing; P2 and P3 recorded for later.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+f5b5c55 2026-12-13 Relicense Taffeta under MPL-2.0
+Taffeta moves from MIT OR Apache-2.0 to the Mozilla Public License 2.0,
+by its sole author's decision (nothing had been published). Code adapted
+from OpticsLab and tpt-optics (under the MIT option of their dual
+licence) and the Optiland translations (MIT) keep their notices, which
+now ship in licenses/ rather than pointing at the gitignored
+.references folder. The Python wheel carries LICENSE, NOTICE.md and the
+same notices.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+e01066d 2026-12-13 Plan: deferred laser gain models (G1-G4), light-level maps first, export crate confirmed
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+7b169dc 2026-12-13 Plan: light-level maps, lens ghosts, spectral source, export, ISO 10110 sheet
+From the review of .references/opossum (GPL-3.0, ideas only) and
+optics-lab: ray-tube light-level maps with ray differentials and adaptive
+KDE (owner's top priority), ghost analysis for lenses, a multi-line
+spectral source with hero wavelengths and navette colour, GLB-first export
+with permissive crates and STEP later, inverse tolerancing (T6) and the
+ISO 10110 drawing sheet (T7), plus smaller ideas.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+e5c7a93 2026-12-13 Move vendored reference sources under .references/
+The owner moved OpticsLab, Optiland and tpt-optics into .references/
+(also holding opossum and optics-lab) and ignores that folder instead
+of the three root folders. Point the materials database test, the
+workspace exclude list, NOTICE licence paths and doc references at the
+new location; the database test had been skipping since the move.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+e83932e 2026-12-13 Restore .gitignore: an unrelated local edit slipped into the rustfmt commit
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+2ed5312 2026-12-13 List the rustfmt adoption commit in .git-blame-ignore-revs
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+2928962 2026-12-13 Adopt rustfmt: one-shot repo-wide formatting
+Add rustfmt.toml (edition 2024, max_width 120, stable options only) and
+run cargo fmt --all once over the workspace. No other code changes,
+apart from nine targeted #[rustfmt::skip] attributes on hand-aligned
+data tables, and a Formatting section in README.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+a5a018e 2026-12-12 Phase K5: Python bindings for Phase K, with J4
+Binds CutoffPolicy, StochasticSource and its domains, Sequence, Spectrum,
+the sampled target loop with uniformity error bars and stop metrics, the
+multi-position helper, MIN_UNIFORMITY_BATCHES, the sampled geometric MTF
+family and PupilPattern.sobol. J4: RouletteSampling, RouletteGuide,
+StopRule and the Detector tilt. Stubs, pytest tests (94 pass), two
+examples. Nothing published.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+abfe03c 2026-12-12 Catalogue-scoped glass lookup and named coatings
+MaterialLibrary keeps each entry's catalogue and exact spelling; scoped
+resolution searches exact spellings in catalogue order, then case-folded
+ones, and reports ties at the winning rank. Loaders tag their catalogue,
+ZMX import follows GCAT with a fallback finding, and Format 1 gains an
+optional `catalogue` on medium references and `catalogue_order` on
+documents (additive). A named coating catalogue and Row::coating let the
+bridge trace document coatings; an unknown coating without fallback is
+an error unless marked optional. No digest changed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+3511905 2026-12-12 Phase K3: sampled source and uniformity with error bars
+StochasticSource (pupil disk or rectangle, field cone or rectangle,
+optional band or spectrum) draws one K2 Sobol point per ray.
+Tracer::trace_to_target_sampled[_polarized] uses independent scrambles
+per batch, works with the deterministic trace, and can stop on a
+uniformity metric. UniformityEstimate gives pooled min/max, nine-point
+and CV with leave-one-batch-out jackknife errors, which need at least
+MIN_UNIFORMITY_BATCHES = 8. Eyebox::at_positions and
+trace_sampled_positions evaluate many eye positions from one ray set.
+B1 through the public API: 20.5x fewer rays on 40 facets, 2.4x on 2-D.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+ef15efd 2026-12-12 Format 1 bridge: dispersive document glasses, no catalogue shadowing
+An inline medium, or a fallback on a name the catalogue lacks, with nd
+and vd is now a ModelGlass registered in a cloned catalogue, keyed
+"name (nd=…, vd=…)" so it never shadows a catalogue glass. A constant
+index remains only without vd or with nd <= 1. ComponentBuild carries
+the materials and a catalogue() helper; assembly_system registers
+component and cement materials. An unknown cement is now an error
+instead of silent air. MediumConflict reports one name with two sets of
+numbers. The NOA61 examples gain a fallback so they load against
+presets().
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+adf89ad 2026-12-12 Plan: Monte Carlo manufacturing tolerances from ISO 10110
+Design for turning Format 1's ISO 10110 fields (3/ form, 4/ centering,
+thickness, radius) and glass grades (delta_n, delta_vd) into perturbations
+of the sequential system, sampled with K2 Sobol over the tolerance
+dimensions, with compensators, yield and a sensitivity pass. Optiland's
+ISO 10110 tolerancing bridge is the oracle. Owner decisions: irregularity
+B as astigmatism, index shifts per element, catalogue-scoped lookup first.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+4343b3c 2026-12-12 Phase K4: sampled geometric MTF with error bars
+Mtf::geometric_sampled estimates |E[exp(i 2 pi f.x)]| over the pupil with
+Owen-scrambled Sobol points, optionally over a wavelength band or spectrum
+and a field patch, with jackknife standard errors across scrambles and a
+target-error form. PupilPattern::Sobol for spots. On the Cooke triplet,
+1 % needs 1,024 rays: 32x to 128x fewer than pseudo-random, calibration
+0.93 to 0.96.
+
+The plan also records the K4 review and the post-Phase K item on
+catalogue-scoped glass and coating lookup.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+e525c41 2026-12-12 Phase K2 and K1: Sobol sampling in core, an unbiased roulette cutoff
+K2: taffeta_core::sampling with Owen-scrambled Sobol (Joe-Kuo D6, 32
+dimensions), concentric disk, rectangle, field cone, wavelength band and
+spectrum maps, and Sequence { Pseudo, Sobol }.
+
+K1: CutoffPolicy { Truncate, Roulette } on TraceConfig. Roulette, the
+default for roulette mode, survives a below-cutoff branch with
+p = E / cutoff and books the difference into roulette_adjustment. It
+removes the ~0.5 % bias floor at CUTOFF = 1e-4: 0.1 % targets now measure
+0.075 % (40 facets) and 0.078 % (2-D). Deterministic mode always
+truncates; the loops are const-generic so its path is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+82d0140 2026-12-12 Format 1: taffeta.component/1 and taffeta.assembly/1, placement, row bridge
+taffeta-io gains strict JSON documents for optical components (kind
+"stack") and assemblies, with JSON Schema 2020-12 files, serde DTOs
+(deny_unknown_fields), ISO 10110 tolerances as numbers, 2-D apertures,
+absorbing interactions, cemented interfaces, and stable diagnostics
+(E001-E025, W001-W009). resolve_placements derives instance frames from
+relations (on-axis vertex-to-vertex face_contact; coaxial with flip; the
+cement's bond thickness is the single gap source) and cross-checks
+authored frames in position and tilt as warnings. A schema-alignment test
+keeps the schema and the DTOs in step. The taffeta crate's document
+module builds a sequential system from the documents, with a finding for
+everything a row cannot carry. Spec in docs/format-1.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+9431d07 2026-12-12 Plan Phase K: sampled sources, a sampled MTF, an unbiased roulette cutoff
+From J2b (experiment/j2-rqmc, report section 21): scrambled Sobol pays on
+continuous sources and on a geometric MTF, not on roulette decisions. K2
+ports the generator to taffeta-core; K1 makes the roulette cutoff unbiased
+(the ~0.5 % floor at 1e-4, the owner's addition); K3 a sampled source with
+uniformity error bars; K4 a sampled geometric MTF; K5 Python, with J4
+folded in by the owner's decision.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+e69c51f 2026-12-12 Phase J1b: polarized packet trace, field-only path at 1.30x
+PacketProgram::trace_polarized_field_bundle carries the Jones field in the
+local s/p basis with branchless basis selection: 10.5 ms on the Cooke
+triplet, 1.30x the scalar packet trace (1.12x PGO + v3) and 0.22x the full
+scalar polarized tracer. trace_polarized_bundle adds the 2x2 operator
+(1.80x) and PRT expansion (1.88x); those stay open against 1.35x. Both
+packet modes share the lane Fresnel path for bare and explicit
+FresnelCoating (Coating::is_bare_fresnel). 1e-12 against the scalar
+polarized tracer including Navette coatings. Core: additive
+Coating::is_bare_fresnel and BeamFrame::from_transported_pair.
+MILESTONE section 18; plan J1b review.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+ce11a85 2026-12-12 Phase J2: record the no-go; the code stays on experiment/j2-rqmc
+Owen-scrambled Sobol roulette draws reached 1 % with 1.09x / 1.20x / 0.96x
+fewer rays (40 facets / 2-D / returning fold) against the plan's >= 1.5x
+gate. Report section 20 and the plan note land on main; the implementation
+is kept on experiment/j2-rqmc (c8d4c8f) by the owner's decision.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+cb03ec9 2026-12-12 Phase J3: guided roulette (opt-in) and an opt-in conservative stop rule
+A pilot pass learns per-(surface, branch, incidence) survival scores and
+freezes them for the main batches; the guided draw re-weights by the
+probability used, so it stays unbiased (256-seed scalar and Stokes tests,
+wrong and random tables, thread independence, ledger closure).
+
+Measured at the Phase H configuration it misses all three plan targets, so
+RouletteSampling::Guided is opt-in and EyeboxAware stays the default.
+TargetError gains StopRule { Estimate (default, Phase H), Conservative }:
+the conservative rule inflates the stopping estimate so >= 87.5 % of runs
+measure <= 1.1 % at a 1 % request, at ~2.4x the rays. Report section 19.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+b90a244 2026-12-12 viewer: lock file follows taffeta-seq's new wide dependency
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+77a6c82 2026-12-12 Phase J1a: packet sequential kernel
+PacketProgram compiles planes, conics and even/odd aspheres with refractive,
+reflective, pass-through or absorbing interactions (any coating, real
+indices, any frame, any aperture) into a four-lane SoA trace (wide::f64x4):
+vector conic roots, frames, Snell/TIR and Fresnel; per-lane asphere Newton
+with a scalar fallback that resumes at the surface. trace_bundle feeds OPD,
+spot, ray fans and the PSF pupil, so MTF and the Zernike fit inherit it.
+
+Core: Geometry::radial_profile, Interaction::simple_interaction (additive,
+opt-in), Asphere::may_intersect; the compile step re-checks the sag bit for
+bit.
+
+Quiet machine: Cooke bundle 3.22-3.26x (5.47x under PGO + v3), MTF pupil
+2.3-2.6x, Seidel + OPD + Zernike 2.0-2.5x, Forbes refusal 1.00x. Per-ray
+1e-12 gate and identical block reasons; pinned analyses unchanged; A/B
+shows no scalar regression. 908 tests, clippy and doc clean.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+02954a7 2026-12-12 Plan Phase J; J0: the cull cost assertion gets a stated tolerance
+Phase J: J1a packet sequential kernel (compile to a flat program, SoA f64x4,
+scalar fallback queue, 1e-12 gate), J1b polarized packet, J3 learned
+survival probabilities for roulette, J2 RQMC re-scoped behind a go/no-go,
+J4 Python. Agents: Codex gpt-6.2-sol medium for J1a/J1b/J3/J2,
+mistral-vibe for J4.
+
+J0: the_cost_of_a_miss_and_of_the_cull allows 10 % when the cull and the
+solver's early exit are level (PGO and v3 builds, I1).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+8a9cb4b 2026-12-12 gitattributes: keep shell scripts LF so bash can run them
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+1fc8ce5 2026-12-12 scripts/pgo-v3.sh: opt-in local PGO + x86-64-v3 build
+Trains on the normal test suite, retrains when the profiles come from
+another commit, and runs test, bench or any cargo command optimized in
+target/pgo-v3. The default release build and the wheel are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+64f41cc 2026-12-12 Phase I (I1): build settings measured
+codegen-units = 1 rejected (slower). x86-64-v3 +3-14 % on the waveguide,
+neutral elsewhere. PGO (trained on the normal test suite) +5-22 % on any
+x86-64; PGO + v3 +18-34 % on the waveguide and facet array. Default
+release profile unchanged; wheel PGO and a local v3 + PGO recipe left to
+the owner.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+9622248 2026-12-11 Merge branch 'viewer': the Taffeta viewer as a side project in viewer/
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+e5a5943 2026-12-11 Viewer: move to viewer/ as a side project with its own workspace
+The viewer crates leave crates/ and the root workspace. viewer/Cargo.toml
+is a separate workspace and lock file that uses the engine crates by path,
+so gpui-kit and wgpu never enter the engine's build, tests or Cargo.lock.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+97e29f3 2026-12-11 Viewer V5: load standard and even-asphere Zemax prescriptions
+Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>
+
+6c41af4 2026-12-11 Phase I (I2-I5): Horner, miss cull, compensated path length, self-intersection by identity
+- I2: Horner sags and gradients for asphere, polynomial and Forbes shapes;
+  mul_add only with FMA in the target. Within 2 ULP, no digest moved.
+- I5: conservative sag-slab miss cull before Newton, zero false negatives.
+  Split per caller: Geometry/Surface::intersect cull over the domain (the
+  sequential tracers keep BlockReason::Aperture); intersect_in_aperture
+  clips to the aperture and is used by the waveguide scene search, which
+  drops vignetted hits anyway (72-99 % of Newton calls saved there).
+- I3: Neumaier-compensated optical path length in seq and on waveguide
+  path records; chief-relative OPD.
+- I4: self-intersection by surface identity (SceneSurface::rehit) with an
+  eight-ULP origin floor; TraceConfig::t_min kept as the override.
+
+894 tests, clippy and doc clean. I1 (build settings) follows separately.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+8c99f61 2026-12-11 Viewer V4: ship the GPUI panels, optical presets and PNG capture
+Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>
+
+2a21b74 2026-12-11 Viewer V3: display sequential ray fans and recorded waveguide paths
+Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>
+
+3139e8a 2026-12-11 Viewer V2: shade optical meshes and pick analytic surfaces
+Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>
+
+ffa9849 2026-12-11 Viewer V1: tessellate optical surfaces and close lens and plate solids
+Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>
+
+b4cbaca 2026-12-11 Viewer V0: open a GPUI window with an off-screen wgpu viewport
+Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>
+
+5576f0d 2026-12-11 Viewer plan: gpui-kit shell instead of egui; wgpu off-screen into a GPUI image
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+22637ec 2026-12-11 Viewer plan: pure-Rust 3-D viewer for optical elements and assemblies
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+d1f754b 2026-12-11 Phase H: one coating answer per hit, facet-array waveguide, trace to a target error
+- H1: Coating::answer fused door (Fresnel, navette, LUT); the interaction
+  carries coating amplitudes on InterfaceAnswer, so a coated hit is evaluated
+  once in both tracers. Navette uncached polarized/scalar ~2x -> 1.05x.
+- H1b: the amplitude request is an explicit Context field
+  (interaction::Answer, Context::new, with_amplitudes); the thread-local
+  scope is removed.
+- H2: FacetArrayBuilder (TIR slab, 10-40 angle-selective graded facets,
+  2-D turning variant), tree-size and error-against-time benches, two-step
+  eyebox look-ahead. The deterministic trace wins at 1 % on these plates.
+- H2b: TargetError and Tracer::trace_to_target(_polarized), calibrated
+  batch-spread error estimate.
+- H3: Python bindings for the facet array, roulette settings and target
+  error; example and tests (77 pytest).
+- Plan: Phase H review and the speed-up backlog (tiers I, J, deferred).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+e63f13f 2026-12-11 Phase G: polarization invariants, returning-fold roulette, Python release prep
+- G1: taffeta_core::polarization::invariants checks the transverse field,
+  S0 = energy and both-states-equal-scalar over 12 polarized fixtures in
+  both tracers (0 violations; it catches the turning_pair defect if the
+  fix is removed). Seq polarized/scalar 1.45x -> 1.40x.
+- G2: returning-fold plate whose tree the cutoff cannot close. Eyebox-
+  aware roulette beats the deterministic trace for the first time (1.4x
+  at 1 % RMS); 10x is shown to need ~7x more hits per ray.
+- G3: abi3 wheels for Linux/macOS/Windows plus an sdist in the
+  artifacts-only CI, examples, API reference generator, CHANGELOG.
+  Nothing published.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+d0c490d 2026-12-11 Phase F: polarization speed, analysis speed, 2-D expander, Python v0.2
+- F1 (core, polarized paths): 146 -> 76 ns per polarized surface; seq
+  polarized/scalar 1.86x -> 1.45x, waveguide 1.60x -> 1.47x. LTO tried,
+  not adopted (no bench moved beyond noise).
+- F2 (seq): 721-ray Seidel + OPD + Zernike-37 1.21 -> 0.46 ms (cached
+  Zernike basis, parallel OPD bundle), diffraction MTF 7.2 -> 3.9 ms.
+- F3 (waveguide): 2-D expander fixture. Eyebox-aware roulette beats the
+  plain draw 78x at equal error; the deterministic trace still wins at
+  the default cutoff, and the report shows why.
+- F4 (taffeta-py 0.2.0): PSF/MTF, coating reflectance, polarized traces,
+  per-edge walls, eyebox Stokes maps, path records. Nothing published.
+- Review fix: a diffraction order leaving the plane of incidence was
+  given a non-transverse operator, dropping up to 60 % of one state as
+  "absorbed". turning_pair in taffeta-core fixes both tracers; digests
+  re-pinned with reasons, four tests added.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+86e7533 2026-12-11 Phase E/D: core hot path, deep roulette, PSF/MTF, Python wheel
+- E1 (core): seq trace -35 % (1.74 -> 1.12 us/ray), bit-exact.
+- E2 (waveguide): roulette proven on a deep plate; polarized look-ahead;
+  Interaction::kind_at fixes the polarized ledger inventing energy on
+  Regional faces.
+- E3 (seq): geometric and diffraction PSF/MTF, pinned against Optiland.
+- D (taffeta-py): PyO3/maturin abi3 wheel, 38 pytest tests, mypy strict,
+  0.98-1.02x Rust. Workspace member, out of default-members. CI builds
+  artifacts only; nothing is published.
+- Review: clippy fixes in taffeta-py, a stable roulette cost bench,
+  Python ignores, the Phase E/D scorecard and Phase F plan.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+4b848a5 2026-12-11 Phase C: walls off the tree, eyebox roulette, core hot path, seq robustness, Seidel/Zernike
+Scored in docs/plan-2026-12.md (Phase C review: 769 tests, three
+release bench runs, eight for the polarized ratios).
+
+- waveguide (C1): oversized boxes (edge walls) kept off the BVH, walls
+  cost -5 % on the corrected test; DEFAULT_MIN_SURFACES 8 -> 7;
+  TraceConfig::with_eyebox look-ahead for roulette (unbiased; benefit
+  on a deep fixture still to be shown).
+- core (C2): Fresnel split computed once per hit (Branch::interface),
+  prt_with takes the caller's (s, p) pair, BeamFrame carried in the
+  waveguide polarized trace, chain arena for the accumulated 3x3.
+  Polarized/scalar: waveguide 1.71x -> 1.48x, seq 1.63x -> 1.50x.
+- seq (C3): multi-start aiming fallback (80 deg fisheye converges,
+  AimPath reported), telecentric launch, elliptical solved clear
+  apertures, signed retardance in PolarizedPupilMap.
+- seq (C4): Seidel sums (Welford) and Zernike fit (Fringe/Noll, 37
+  terms), pinned to Optiland 0.6.3; OPD sign, off-axis reference tilt
+  and the silent 1e6 mm reference-sphere fallback fixed
+  (exit_pupil_position); 721-ray analysis 2.09 -> 1.69 ms.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+26ce57d 2026-12-11 Phase A: folded polarization, DGRATING, waveguide and LUT speed
+Plan and scorecard in docs/plan-2026-12.md; numbers from the Phase B
+review (three release runs, quiet machine).
+
+- core/seq (W9): BeamFrame carries the (s, p) readout pair along the
+  beam; folded paths read out like their unfolded twin to 1e-12;
+  JonesMatrix::signed_retardance. Seq polarized/scalar 1.63x.
+- io/taffeta (W10): DGRATING parsed and mapped to Row::grating; 18 of 18
+  .zmx fixtures import; grating equation pinned to 1e-12.
+- waveguide (W11): allocation-free tracer loops (bit-identical, digests
+  in tests/ledger.rs), CascadeBuilder::walls, leaf box test, 0 doc
+  warnings. Expansion 1.72 -> 2.36 M rays/s, fresnel slab 2.67 -> 3.32 M,
+  polarized/scalar 2.8x -> 1.71x.
+- coatings (W12): LUT lookup 153 -> 94 ns, bit-identical; grazing band
+  graded, 1e-3 rad phase gate analytically bounded.
+- review: cascade_walls cost test kept the worst run and had the sign
+  reversed; fixed, the walls target (<= 5 %) is missed at 7-17 % and
+  goes to Phase C. Four doc warnings fixed workspace-wide.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+0963484 2026-12-11 Waveguide: the BVH broad phase is the default
+A Scene now searches automatically: the linear scan below
+DEFAULT_MIN_SURFACES (8), a hierarchy built lazily on first query
+(OnceLock) at or above it. Scene::push empties the cell so the next
+query rebuilds over the grown scene, instead of dropping to the scan;
+a detector pushed onto a built Plate or Cascade is indexed with no
+extra call. use_linear_scan pins the reference, build_bvh builds
+eagerly, set_broad_phase installs a custom search (replaced by the
+automatic one on push).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+9211369 2026-12-11 Docs: benchmark baseline at d0fc83c
+Three release runs of every workspace benchmark on a quiet machine,
+recorded as the reference: waveguide throughput and BVH A/B
+(milestone-2 report), polarized vs scalar cost after the Fresnel
+change (step-4b part 2 report), coating LUT lookup (step-4b report).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+d0fc83c 2026-12-11 Cooke off-axis fix, waveguide BVH broad phase, double-pass import
+- taffeta-seq: the launcher placed the entrance pupil at the first
+  vertex when the stop had no clear aperture, shifting off-axis beams
+  by tan(theta) x 9.61 mm. ParaxialSystem::entrance_pupil_position and
+  Launcher::pupil_position_mm place it from the stop index alone; the
+  Optiland Cooke tutorial now reproduces at 0.7/1.0 field (0.022245 /
+  0.047679 mm vs 0.02225 / 0.04768), with the oracle script in docs.
+- taffeta-waveguide: BVH of world-space AABBs behind BroadPhase, linear
+  scan below 8 surfaces; bit-identical to the scan over 40 000 rays,
+  5.8x on a 40-mirror cascade.
+- taffeta-seq / taffeta: signed thicknesses for Zemax double-pass
+  layouts (reversed surfaces, dummy reference planes for breaks with a
+  gap), checked against unfolded twins and hand paraxial traces;
+  17 of 18 .zmx fixtures import.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+7774d0b 2026-12-11 TraceConfig::with_energy_cutoff
+A builder for the branch energy cutoff, matching with_max_depth, with a
+test that a cutoff between the 4 % reflection and the 96 % transmission
+drops the reflection and books it as cutoff.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+0d57f8d 2026-12-11 Benchmark: Fresnel reflections in an uncoated slab
+An ignored cost test that traces 50 000 rays below the critical angle
+in an uncoated slab, so every face hit branches into a Fresnel
+reflection. Checks that all energy leaves the slab and that the
+reflected share is traced, then prints rays/s.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+366b6e6 2026-12-11 Fresnel losses at uncoated refracting surfaces in every mode
+An uncoated Refractive surface is now the bare interface: it splits by
+the Fresnel equations (Context::interface_split) in the scalar and
+polarized modes of both tracers, instead of transmitting everything.
+Waveguide slab faces, cascade faces and polished walls now branch, so
+the reflected share is traced rather than booked as absorbed.
+CascadeBuilder::coat_faces adds ideal AR faces for design studies.
+Uncoated mirrors stay ideal; grating orders keep their efficiencies.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+9e8af25 2026-12-11 Builders, polarization tracing, phase-accurate coating LUT, waveguide walls
+- taffeta: .zmx import into the sequential tracer with an approximation
+  report, singlet/achromat/fold-mirror builders, diffractive and reflective
+  slab builders, projector-to-waveguide source.
+- taffeta-seq: preset glasses in tests, semi-diameter/footprint solve,
+  Optiland Cooke tutorial spot reproduced (0.031203 vs 0.03120 mm),
+  asphere rows, opt-in polarized trace with PRT, diattenuation, retardance
+  and pupil maps.
+- taffeta-coatings: phase-aware LUT angle axis split at the critical angle,
+  log-polar TIR interpolation, per-cell amplitude and phase gates; the
+  Bragg max_error of ~1.2e2 traced to the error measure, not interpolation.
+- taffeta-core: Coating::amplitudes and Coating::try_response (defaulted),
+  per-branch PRT/amplitude helpers, Jones diattenuation/retardance/Stokes.
+- taffeta-waveguide: edge walls (absorbing/polished/coated), 2-D graded
+  profiles, cloud-in-cell eyebox deposition, opt-in polarized mode.
+
+669 tests pass; clippy clean.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+18ae835 2026-12-11 Sequential tracer, waveguide engine, coating LUT + Jones, taffeta-io; dual license
+- taffeta-seq: system model with mirror folds and surface roles, paraxial
+  optics with stop-based pupils, real-ray trace (TIR, diffraction, OPD),
+  fields and real-ray aiming, spot/fan/OPD analysis, builder and presets.
+- taffeta-waveguide: branching tracer (deterministic and Russian roulette,
+  rayon), Regional grating regions, graded out-couplers, slab and
+  partial-mirror cascade builders, sources, eyebox metrics.
+- taffeta-core: InteractionKind, per-interaction coatings, guided order 0
+  in Diffractive, non-finite index guard, polarization module (Jones, s/p
+  basis, 3x3 PRT matrices) in navette's thin-film sign convention.
+- taffeta-coatings: CoatingLut, a navette-solved (cos theta, lambda)
+  amplitude table with bilinear lookup and measured error; navette
+  amplitudes passed through unchanged.
+- taffeta-materials: N-SK16 (SK16), N-SF5, S-LAM3, S-BAH11 presets.
+- taffeta-io: .zmx reader/writer into a format-neutral model, UNIT applied.
+- README, MIT OR Apache-2.0 dual license.
+- Vendored upstream checkouts and collect/ are local only (.gitignore).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+0496f85 2026-12-10 Materials on navette: core Material API, taffeta-materials crate
+- taffeta-core: Material trait, Environment, Constant, Vacuum,
+  MaterialLibrary, spectral lines and Abbe number (no new dependencies)
+- taffeta-materials: NavetteMaterial adapter over navette's Dispersion;
+  navette Models for Sellmeier<=3, Cauchy, Lorentz, Drude, tables;
+  Schott, long Sellmeier, refractiveindex.info 1-9, Herzberger, Conrady,
+  Handbook, Extended, cubic tables, Edlen air and dn/dT as Dispersion
+  impls; refractiveindex.info YAML loader and Zemax AGF parser
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+03219e8 2026-12-10 taffeta-coatings: navette-backed Coating with layer stacks and cache
+- MaterialRegistry: Taffeta materials as a navette MaterialProvider
+- LayerStack: quarter-wave AR, Bragg mirror, partial mirror to a target R
+- NavetteCoating: one solve per (wavelength, angle, side), stack reversed
+  for back-side hits, bounded sample cache, bare-Fresnel fallback on errors
+- amplitudes() for later Jones work; reference TMM oracle in tests
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+aeba12c 2026-12-10 taffeta-core: Material trait; Coating::response learns the incidence side
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+30295e3 2026-12-10 taffeta-core: Surface composition, interactions, coatings, phase profiles
+- Interaction trait returning weighted branches, primary first; Refractive
+  (TIR as a branch), Reflective (partial mirrors), Diffractive (design
+  order plus efficiency-weighted orders), ThinLens, PassThrough, Absorbing
+- Coating trait with FresnelCoating and IdealCoating
+- PhaseProfile trait with LinearGrating and RadialPhase
+- Surface: localize, intersect, aperture check, interact, globalize
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+ba87040 2026-12-10 taffeta-core: aspheres, freeforms, Newton intersection, frames
+- geometry: even/odd asphere, biconic and toroidal, XY polynomial,
+  Zernike (Noll, analytic gradient), Forbes Q-con and Q-bfs, adapted from
+  OpticsLab; generic Newton intersection seeded from the base conic with
+  scale-aware stopping after Optiland
+- frame: Frame (isometry with cached inverse), CoordinateBreak with
+  decenter/tilt order and exact reversal, fold helper for mirrors
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+68f8cb5 2026-12-10 taffeta-core: rays, Snell/diffraction, Fresnel, apertures, conic geometry
+- error, types (Ray, Hit, spectral lines) adapted from OpticsLab
+- snell: reflect, refract, refract_or_reflect (TIR reflects instead of
+  erroring) and the vector grating equation, adapted from tpt-optics
+- fresnel: complex-index amplitudes and power, covering metals and TIR
+- aperture: OpticsLab shapes with decenter and obscuration
+- Geometry trait and Conic: Citardauque roots, Optiland's sag-sheet test
+  and aperture-aware root selection (off-axis mirrors)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+046e7d3 2026-12-10 Set up Taffeta workspace; vendor tpt-optics and Optiland as references
+Turn the single crate into a workspace (taffeta-core, taffeta-seq,
+taffeta-coatings, taffeta-waveguide, taffeta) with navette for coatings.
+OpticsLab, tpt-optics and Optiland are read-only source material:
+code is copied from them, not forked. NOTICE.md records licences,
+revisions, porting rules and known upstream defects.
+
+Vendored:
+- tpt-optics @ 2169dbe7b193d72d5e677fd3c4277e9119b4f05b
+- Optiland   @ 031cca3722b363f90b7180ee9ca71e87716cf5d8
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+a5fa55a 2026-12-10 Initial commit: taffeta crate with navette, vendored OpticsLab
+OpticsLab copied from https://github.com/AlexCri5an/optics-lab
+at c17e08a5a03196e93e16c7f5fcc1893b09e0c93c.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+

@@ -1,0 +1,21 @@
+    Finished `release` profile [optimized] target(s) in 0.16s
+     Running tests\beam.rs (target\release\build\taffeta-waveguide/1ce306e9b50d4e57\out\beam-1ce306e9b50d4e57.exe)
+
+running 1 test
+test m1b_merge_bench_and_profile ... === M1b MERGE BENCHMARK (release, median of 3) ===
+Scene                    | Unmerged |  SigPcs | GeomPcs | AutoPcs | None(ms) |  Sig(ms) | Geom(ms) | Auto(ms) | Roul(ms) |  Exact |  AccOv |  RejOv
+2-D expansion plate      |      458 |     457 |     257 |     257 |    0.383 |    0.900 |    0.321 |    0.331 |   575.64 |      0 |     10 |      0
+  auto/none=0.86x auto/geom=1.03x auto/roul=1741.2x | ranges: none=0.382..0.408 auto=0.326..0.331 | peak(g=30, a=30) unsav(g=10, a=10) | profile(auto ms): ov=0.10 vis=0.09 hits=0.12 | del(none=0.500332, auto=0.500332) imbal(a=0.00e0)
+Partial-mirror cascade   |       11 |      10 |      10 |      10 |    0.024 |    0.030 |    0.028 |    0.029 |     0.00 |      0 |      0 |      0
+  auto/none=1.20x auto/geom=1.01x auto/roul=0.0x | ranges: none=0.024..0.025 auto=0.028..0.029 | peak(g=2, a=2) unsav(g=0, a=0) | profile(auto ms): ov=0.00 vis=0.02 hits=0.00 | del(none=0.883883, auto=0.883883) imbal(a=0.00e0)
+40-mirror cascade        |       85 |      84 |      85 |      84 |    0.824 |    0.945 |    0.842 |    0.828 |    23.43 |      0 |      0 |      0
+  auto/none=1.01x auto/geom=0.98x auto/roul=28.3x | ranges: none=0.813..0.849 auto=0.825..0.833 | peak(g=2, a=2) unsav(g=0, a=0) | profile(auto ms): ov=0.00 vis=0.71 hits=0.05 | del(none=0.215506, auto=0.215506) imbal(a=2.22e-16)
+8-facet array            |     3668 |    6469 |   31583 |    3172 |    9.693 |   28.563 |   87.180 |    8.544 |   334.53 |     45 |     55 |    208
+  auto/none=0.88x auto/geom=0.10x auto/roul=39.2x | ranges: none=9.660..10.252 auto=8.481..8.693 | peak(g=561, a=59) unsav(g=1, a=0) | profile(auto ms): ov=1.91 vis=4.11 hits=1.85 | del(none=0.430377, auto=0.430375) imbal(a=2.22e-16)
+40-facet array (1e-4)    |    13911 |   20705 |  512657 |   12790 |   72.570 |  120.157 | 2061.867 |   41.242 |  1281.47 |      5 |     51 |    928
+  auto/none=0.57x auto/geom=0.02x auto/roul=31.1x | ranges: none=71.341..74.377 auto=40.739..41.356 | peak(g=7944, a=87) unsav(g=366, a=0) | profile(auto ms): ov=6.04 vis=25.22 hits=7.25 | del(none=0.498424, auto=0.498424) imbal(a=5.00e-15)
+  [pieces_by_depth (Auto)]: [0, 2, 1, 1, 1, 1, 3, 20, 33, 122, 168, 319, 450, 569, 623, 616, 528, 497, 651, 549, 571, 750, 886, 549, 550, 687, 625, 508, 420, 370, 309, 268, 200, 203, 145, 106, 100, 80, 56, 46, 48, 34, 22, 20, 18, 16, 15, 4, 4, 4, 2, 3, 1, 1, 1, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1]
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 9.80s
+

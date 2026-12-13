@@ -1,0 +1,9 @@
+# Task: taffeta-waveguide — branching waveguide engine (first milestone)
+
+Task `task_e8e771f77a50`, first message 2026-12-10. Exported from the Orca inbox.
+
+## worker_done: taffeta-waveguide first milestone: engine built, 56 tests green, clippy clean
+
+2026-12-10T22:50:44Z · from `term_7b51a51c-fad0-43cc-ab89-58451887b7c4` to `run:run_50cc0fa66d3a`
+
+I built the taffeta-waveguide engine in crates/taffeta-waveguide only: scene with per-side media and a BroadPhase seam, a branching tracer (exact deterministic plus tpt-style Russian roulette, rayon, per-ray xoshiro streams) with a closed four-bucket energy ledger, Regional grating regions with a GuidedGrating that keeps order 0 guided while other orders diffract out, graded efficiency profiles, slab and partial-mirror-cascade builders, field x pupil x wavelength sources and eyebox accumulation with efficiency and uniformity metrics - 56 tests pass (33 unit, 23 integration) and clippy reports zero warnings from this crate. The measured numbers are as designed: TIR pipe 15 bounces and exit at (20.5, 0, 0.125) mm to 1e-9 with no loss, in-coupler n sin(theta) = 1.4 = lambda/Lambda, out-coupled series 0.3/0.21/0.147/0.1029 with delivered 0.7599 = 1-0.7^4 and ledger closure under 1e-12, graded coupler flat at 0.25 per beam with min/max 1-2e-16, roulette mean 0.7597 vs 0.7599 with 3 SE = 0.0091, symmetric eyebox map matching to below 1e-12, and about 1.8 M rays/s (2.4e7 rays-hits/s) for the 1-D expansion fixture in release on 32 cores. Left open: linear scan only (no BVH), no per-region coating (proposed as a core change, since Context carries one coating per Surface), no 2-D graded profile, no plate side walls, and an eyebox that bins without sub-bin spreading; the full report with the clippy output, adapted-file list and three core change proposals is at crates/taffeta-waveguide/docs/milestone-1-report.md, and nothing was committed.

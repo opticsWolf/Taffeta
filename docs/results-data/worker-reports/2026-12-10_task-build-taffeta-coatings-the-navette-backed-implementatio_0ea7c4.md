@@ -1,0 +1,10 @@
+# Task: build taffeta-coatings, the navette-backed implementation of Taffeta's...
+
+Task `task_03d44a0ea7c4`, first message 2026-12-10. Exported from the Orca inbox.
+
+## worker_done: taffeta-coatings built on navette: 31 tests + 1 doctest pass, clippy clean
+
+2026-12-10T21:59:14Z · from `term_96b7c038-89dc-4578-833c-6ae35ccafb1b` to `run:run_50cc0fa66d3a`
+
+Built taffeta-coatings on navette 0.10: MaterialRegistry as the MaterialProvider, LayerStack with quarter_wave_ar/bragg_mirror/partial_mirror, NavetteCoating implementing taffeta_core::Coating (stack rebuilt per call with the films reversed when front is false, one solve for Rs/Rp/Ts/Tp plus the complex amplitudes, a sample cache keyed by wavelength, sine of the angle, side, n1 and n2), a Jones-ready amplitudes() in taffeta_core::fresnel's convention, and a tpt-ported characteristic-matrix TMM as a test-only oracle; 1714 lines across 7 modules plus Cargo.toml. cargo test -p taffeta-coatings passes 31 tests and 1 doctest and cargo clippy --all-targets is warning-free, with goldens MgF2 quarter-wave on n=1.52 at 1.260079 %, 10-pair TiO2/SiO2 Bragg R = 0.9998069, navette versus the reference TMM within 6e-16 at 0/30/60 deg for both polarizations, a 50 % partial mirror (4 films, front TiO2 thinned from 58.511 to 39.925 nm) splitting a traced Reflective ray into 0.500 and 0.500, and a 46x cache speedup (81.7 ms to 1.8 ms for 8192 solves, release). Three deviations are flagged rather than hidden: the cache stores solved samples instead of navette Solver objects (a cached solver still re-solves, and navette's Structure holds Rc group handles so it is not Send, which taffeta_core::Coating requires), angle and wavelength quantization is opt-in with an exact default so the 1e-10 Fresnel agreement holds, and taffeta_core::Coating::response having no Result channel forces the documented bare-Fresnel fallback (counted, kept in last_error, warned once) - that trait change is reported, not made, and nothing is committed.
+

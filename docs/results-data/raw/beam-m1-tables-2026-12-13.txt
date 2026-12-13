@@ -1,0 +1,52 @@
+   Compiling nalgebra v0.33.3
+   Compiling navette v0.12.0
+   Compiling taffeta-core v0.1.0 (C:\Users\Main\orca\workspaces\Taffeta\results-doc\crates\taffeta-core)
+   Compiling taffeta-waveguide v0.1.0 (C:\Users\Main\orca\workspaces\Taffeta\results-doc\crates\taffeta-waveguide)
+   Compiling taffeta-materials v0.1.0 (C:\Users\Main\orca\workspaces\Taffeta\results-doc\crates\taffeta-materials)
+   Compiling taffeta-coatings v0.1.0 (C:\Users\Main\orca\workspaces\Taffeta\results-doc\crates\taffeta-coatings)
+    Finished `release` profile [optimized] target(s) in 30.59s
+     Running tests\beam.rs (target\release\build\taffeta-waveguide/1ce306e9b50d4e57\out\beam-1ce306e9b50d4e57.exe)
+
+running 1 test
+test m1_validation_and_speed_tables ... === 1. RAY-GRID CONVERGENCE TABLES ===
+
+[Partial-mirror cascade] beam: del=0.883883476 abs=0.000000000 edge=0.000000000 esc=0.116116524 imbal=1.11e-16
+  grid  4x4  (  16 rays): |Δdel|=1.161e-1 |Δesc|=1.161e-1 cell_RMS=1.385e-1
+  grid  8x8  (  64 rays): |Δdel|=1.161e-1 |Δesc|=1.161e-1 cell_RMS=1.257e-1
+  grid 16x16 ( 256 rays): |Δdel|=8.883e-3 |Δesc|=8.883e-3 cell_RMS=1.649e-2
+  grid 32x32 (1024 rays): |Δdel|=8.883e-3 |Δesc|=8.883e-3 cell_RMS=1.649e-2
+  grid 64x64 (4096 rays): |Δdel|=8.883e-3 |Δesc|=8.883e-3 cell_RMS=1.649e-2
+
+[40-mirror cascade] beam: del=0.215506118 edge=0.784493882 esc=0.000000000 imbal=1.11e-16
+  grid  4x4  (  16 rays): |Δdel|=2.140e-1 |Δedge|=2.140e-1 cell_RMS=9.951e-1
+  grid  8x8  (  64 rays): |Δdel|=3.562e-2 |Δedge|=3.562e-2 cell_RMS=8.084e-2
+  grid 16x16 ( 256 rays): |Δdel|=3.562e-2 |Δedge|=3.562e-2 cell_RMS=3.493e-2
+  grid 32x32 (1024 rays): |Δdel|=2.679e-2 |Δedge|=2.679e-2 cell_RMS=2.390e-1
+  grid 64x64 (4096 rays): |Δdel|=4.418e-3 |Δedge|=4.418e-3 cell_RMS=1.061e-1
+
+[8-facet array] beam: del=0.430425200 abs=0.000000000 edge=0.444048405 esc=0.125445816 cut=8.058e-5 imbal=2.22e-16
+  grid  4x4  (  16 rays): |Δdel|=4.286e-2 |Δedge|=4.074e-2 cell_RMS=3.505e-1
+  grid  8x8  (  64 rays): |Δdel|=8.350e-3 |Δedge|=8.238e-3 cell_RMS=2.147e-1
+  grid 16x16 ( 256 rays): |Δdel|=2.703e-3 |Δedge|=2.122e-3 cell_RMS=2.364e-1
+  grid 64x64 (4096 rays): |Δdel|=2.786e-4 |Δedge|=4.662e-3 cell_RMS=2.279e-1
+
+[1-D expansion plate] beam: del=0.639282816 edge=0.194050517 esc=0.166666667 imbal=2.22e-16
+  grid  4x4  (  16 rays): |Δdel|=1.386e-1 |Δedge|=2.804e-2 cell_RMS=2.296e-1
+  grid  8x8  (  64 rays): |Δdel|=6.035e-2 |Δedge|=2.298e-2 cell_RMS=1.622e-1
+  grid 16x16 ( 256 rays): |Δdel|=3.013e-2 |Δedge|=1.154e-2 cell_RMS=1.116e-1
+  grid 32x32 (1024 rays): |Δdel|=1.736e-2 |Δedge|=3.471e-3 cell_RMS=1.101e-1
+  grid 64x64 (4096 rays): |Δdel|=8.636e-3 |Δedge|=1.781e-3 cell_RMS=1.062e-1
+
+=== 2. 10^6-RAY ROULETTE CI ON 8-FACET ARRAY ===
+  1,048,576 rays in 6.883 s: roulette=0.4305863 ± 0.0001504 (95% CI), beam=0.4304405, |diff|=1.458e-4 (1.90σ)
+
+=== 3. SPEED COMPARISON: BEAM vs ROULETTE (< 0.1% REL SE ON EFFICIENCY) ===
+  [8-facet array] beam: 11.19 ms (traced=3668, split=2230, culled=1563, det=223, min/max=0.0025) | roulette (<0.1%): 347.62 ms (52224 rays, rms=0.0994%) | speedup=31.1x
+  [40-facet array, cut 1e-4] beam: 76.18 ms (traced=13911, split=10848, culled=10100, det=163, cut_E=0.0387, min/max=0.3586) | roulette (<0.1%): 1328.53 ms (101376 rays, rms=0.0992%) | speedup=17.4x
+  [1-D expansion plate] slab-fast: 0.0590 ms | general-3d: 0.1034 ms (fast-path speedup 1.75x) | traced=73, det=9
+  [2-D expansion plate] slab-fast: 0.51 ms | general-3d: 0.88 ms (fast-path 1.71x) | traced=458, split=122, culled=0, det=100, del=0.5003, min/max=0.0566 | roulette (<0.1%): 539.92 ms (359424 rays, rms=0.0998%) | speedup=1048.8x
+  [40-mirror cascade] beam: 1.12 ms (traced=85, split=46, culled=4, det=3) | roulette (<0.1%): 23.33 ms (10240 rays, rms=0.0966%) | speedup=20.8x
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 9.45s
+

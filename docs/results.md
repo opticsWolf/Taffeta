@@ -1,0 +1,1078 @@
+# Taffeta: results, benchmarks and rejected paths
+
+A reference for every number this project has pinned, measured or failed to
+reach, from the first commit on 2026-12-10 to `af2044c` on 2026-12-13.
+
+## 1. How to read this document
+
+Three kinds of number appear here, and they are never mixed in one column.
+
+- **Reference**: a value the test suite asserts. Change it and a test fails.
+  These are listed with the test that holds them (`path::test_name`) and the
+  tolerance the test uses, which is often much looser than the accuracy the
+  code actually reaches.
+- **Benchmark**: a wall-clock or throughput measurement. Never an assertion,
+  except where a test deliberately puts a generous bound on a cost ratio (I1
+  found two of those sitting on the edge and J0 gave one a stated tolerance).
+  Benchmarks belong to a machine, a build and a date.
+- **Rejected / missed**: what was tried and did not win, or what was targeted
+  and not reached, with the measured number that decided it.
+
+Targets are always labelled as such. A plan target is what the plan asked for
+before the work; a measured value is what the code did.
+
+### The machine
+
+| Property | Value |
+|---|---|
+| CPU | AMD Ryzen 9 5950X, 16 cores / 32 logical processors |
+| OS | Windows 10.0.26300.9974 |
+| Compiler | rustc 1.100.0 (0ef1bc386 2026-11-09), cargo 1.100.0 |
+| Build for every timing in this document | `cargo test --release`, the default release profile |
+| Threads | rayon over rays/pupil bundles; the count stated per row where it matters |
+
+The default `[profile.release]` in `Cargo.toml` is untouched: no LTO, no
+`codegen-units` override, no `target-cpu`. That is deliberate — the Phase I
+review kept it so that phase-to-phase numbers stay comparable, and the faster
+variants (`x86-64-v3`, PGO) live in `scripts/pgo-v3.sh` and are reported beside
+the default ones, never instead of them.
+
+Two caveats the sources themselves raise, and which this document keeps:
+
+- Many of the 2026-12-11 and 2026-12-12 numbers were taken while several Orca
+  workers shared the machine. Where a worker said so, the range is wider and
+  the number is marked *shared machine*. The coordinator's review numbers
+  (three release runs plus eight runs of each polarized ratio, on a quiet
+  machine) are the ones used for verdicts.
+- Ratios move with the session even when the code does not. Seq
+  polarized/scalar read 1.40x in the Phase G session and 1.46x in the Phase H
+  one; the interleaved A/B against `e63f13f` showed no change at all. Where two
+  sessions disagree the A/B wins, and the disagreement is recorded in §7.
+
+### Measurement protocol
+
+From the plan's bench protocol (`docs/plan-2026-12.md`, "Bench protocol"):
+release builds, at least three complete runs, median quoted with its range,
+runs disagreeing by more than 10 % mean a loaded machine and are rerun, A/B
+numbers are interleaved inside one run and never compared across sessions, and
+every new speed claim gets an `#[ignore]`d cost test that prints one grep-able
+line.
+
+### Sources, and how much of this document comes from each
+
+| Source type | What it contributed | Rows citing it (§2 and §5) |
+|---|---|---|
+| Commit messages on `main` (73 commits, bodies included) | verdicts, headline ratios, corrections; every row carries the commit it belongs to | 231 |
+| Worker reports, `results-data/worker-reports/*.md` (84 files, 204 kB) | full bench tables, profiles, follow-up rounds, reviewer corrections | 57 |
+| `docs/plan-2026-12.md` (targets, review tables, no-go records) | targets, met/missed verdicts, corrected targets | 45 |
+| Test assertions, `crates/*/tests/*.rs` and `#[cfg(test)]` modules | reference values and their tolerances | 31 |
+| Reports inside the crates (`MILESTONE.md`, `milestone-2-report.md`, `step-4b-*`) | quoted where a worker or the plan points at a section | 10 |
+| Measured 2026-12-13 by me: two ignored benches, four pin test files, the whole suite | fresh M1 and M1b timings, confirmation that the pins still pass | 7 rows, plus the suite count in §6 |
+
+§2 and §5 hold 348 content rows; a row can cite more than one source, which is
+why the column sums past 348. The worker reports are the richest source; the
+plan review tables are the authority where the two disagree, because they were
+re-measured on a quiet machine.
+
+### Layout
+
+§2 is a chronological timeline with the decision taken at each step. §3 is the
+impact graph: which change moved which metric. §4 is the solution paths: for
+each problem, the alternatives that were tried and why the winner won. §5 is
+the per-subsystem reference material, three tables each. §6 lists the targets
+still open. §7 collects the contradictions between sources and the sources that
+could not be read. §8 indexes the raw data. §9 records this document's own
+changes.
+
+## 2. Timeline
+
+Each row is one unit of work: what was attempted, the measured result, the
+decision, and where it is recorded. Dates are commit dates. Reports are linked
+by relative path under `results-data/worker-reports/`.
+
+### 2026-12-10 — the ports
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 1 | Workspace, with OpticsLab, tpt-optics and Optiland vendored as read-only source material | 5 crates, `navette` for coatings | accepted | `a5fa55a`, `046e7d3` | — |
+| 2 | Core geometry: conic roots, Newton for aspheres/freeforms, frames, coordinate breaks | 513 tests in core at the end of the day | accepted | `68f8cb5`, `ba87040`, `30295e3` | [`2026-12-10_task-port-the-asphere-freeform-geometries-into-taffeta-core-_81e55c.md`](results-data/worker-reports/2026-12-10_task-port-the-asphere-freeform-geometries-into-taffeta-core-_81e55c.md) |
+| 3 | Materials on navette rather than a second dispersion library | Sellmeier/Cauchy/Herzberger/Conrady + AGF and refractiveindex.info loaders | accepted | `0496f85` | [`2026-12-10_collect-code-materials_0785a8.md`](results-data/worker-reports/2026-12-10_collect-code-materials_0785a8.md) |
+| 4 | Coatings: navette-backed TMM solver, quarter-wave AR, Bragg, partial mirror | MgF2 quarter-wave on n = 1.52: R = 1.260079 %; 10-pair TiO2/SiO2 Bragg R = 0.9998069; navette against the tpt-ported reference TMM within 6e-16 at 0/30/60° | accepted | `03219e8` | [`2026-12-10_task-build-taffeta-coatings-the-navette-backed-implementatio_0ea7c4.md`](results-data/worker-reports/2026-12-10_task-build-taffeta-coatings-the-navette-backed-implementatio_0ea7c4.md) |
+| 5 | Sequential tracer, first milestone | Cooke EFL 50.001378 mm, Double Gauss 100.207237 / 61.420024 mm, paraxial-vs-real 5.6e-12 relative, on-axis Cooke spot RMS 0.010743470 mm | accepted, with two gaps (below) | `18ae835` | [`2026-12-10_task-taffeta-seq-sequential-ray-tracer-first-milestone_9b5527.md`](results-data/worker-reports/2026-12-10_task-taffeta-seq-sequential-ray-tracer-first-milestone_9b5527.md) |
+| 6 | Waveguide engine, first milestone | in-coupler series 0.3 / 0.21 / 0.147 / 0.1029, delivered 0.7599 = 1−0.7⁴, ledger < 1e-12, TIR pipe exit at (20.5, 0, 0.125) mm to 1e-9, ~1.8 M rays/s on 32 cores | accepted; linear scan only, no BVH yet | `18ae835` | [`2026-12-10_task-taffeta-waveguide-branching-waveguide-engine-first-mile_f77a50.md`](results-data/worker-reports/2026-12-10_task-taffeta-waveguide-branching-waveguide-engine-first-mile_f77a50.md) |
+| 7 | Coating LUT (phase-aware, per-cell gates) and the Jones module | lookup 100 ns against 11.1 µs exact (111x); table error 2.5e-5–9.2e-5 at a 1e-4 target | accepted; near-critical *phase* left open | `9e8af25` | [`2026-12-10_task-coating-amplitude-lut-jones-matrices-step-4-part-1_e68fae.md`](results-data/worker-reports/2026-12-10_task-coating-amplitude-lut-jones-matrices-step-4-part-1_e68fae.md) |
+
+Gaps recorded on day one, both later closed:
+
+- The Optiland Cooke tutorial's published 0.03120 mm spot was not reproduced
+  (the ported prescription's guessed 6 mm semi-diameters clipped a beam that
+  fills its own stop). Root cause found on 2026-12-11: the launcher placed the
+  entrance pupil at the first vertex when the stop had no clear aperture
+  (`d0fc83c`).
+- SK16/N-SF5/S-LAM3/S-BAH11 fits were missing from `taffeta-materials`, so the
+  tests carried their own datasheet fits. Closed by the preset glasses task
+  (`fbc194` in its report).
+
+### 2026-12-11 — Phases A to I, and the viewer
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 8 | W9 polarization on folded paths | folded readout equal to the unfolded twin to 1e-12; seq polarized/scalar 1.63x | accepted | `26ce57d` | [`2026-12-11_task-w9-of-docs-plan-2026-12-md-polarization-on-folded-paths_1d5a92.md`](results-data/worker-reports/2026-12-11_task-w9-of-docs-plan-2026-12-md-polarization-on-folded-paths_1d5a92.md) |
+| 9 | W10 `DGRATING` import | 18 of 18 `.zmx` fixtures import; grating equation to 1e-12 | accepted | `26ce57d` | [`2026-12-11_task-w10-of-docs-plan-2026-12-md-import-zemax-dgrating-surfa_f80d02.md`](results-data/worker-reports/2026-12-11_task-w10-of-docs-plan-2026-12-md-import-zemax-dgrating-surfa_f80d02.md) |
+| 10 | W11 waveguide loops without allocation | expansion 1.72 → 2.36 M rays/s, Fresnel slab 2.67 → 3.32 M, polarized/scalar 2.8x → 1.71x; cascade walls +2.1 % (target ≤ 5 %) | accepted except the walls claim | `26ce57d` | [`2026-12-11_task-w11-of-docs-plan-2026-12-md-waveguide-polarized-speed-c_ab11d9.md`](results-data/worker-reports/2026-12-11_task-w11-of-docs-plan-2026-12-md-waveguide-polarized-speed-c_ab11d9.md) |
+| 11 | W12 coating LUT lookup speed | 153.4 → 105.7 ns (target ≤ 130 met, stretch ≤ 100 missed by 2 %); grazing cell error 2.02e-2 → 1.26e-3 | accepted | `26ce57d` | [`2026-12-11_task-w12-of-docs-plan-2026-12-md-coating-lut-lookup-speed-an_16dd48.md`](results-data/worker-reports/2026-12-11_task-w12-of-docs-plan-2026-12-md-coating-lut-lookup-speed-an_16dd48.md) |
+| 12 | Phase B review: three full release runs | 12 targets: 9 met, 1 exceeded twice, 2 missed (cascade walls, LUT grazing cell) | Phase C set from the misses | `26ce57d` (`9211369` records the baseline) | plan §"Scorecard" |
+| 13 | C1 walls off the BVH, threshold 7, eyebox look-ahead | walls cost −2.2 % median (target ≤ 5 % met), full rim +54…+60 % → +12.5 % per ray | accepted | `4b848a5` | [`2026-12-11_task-c1-of-docs-plan-2026-12-md-phase-c-waveguide-walls-in-t_ccdfbb.md`](results-data/worker-reports/2026-12-11_task-c1-of-docs-plan-2026-12-md-phase-c-waveguide-walls-in-t_ccdfbb.md) |
+| 14 | C2 Fresnel split once per hit | waveguide 1.72x → 1.37x, seq 1.58x → 1.43x; scalar unmoved | accepted; one ledger digest word re-pinned with a reason | `4b848a5` | [`2026-12-11_task-c2-of-docs-plan-2026-12-md-phase-c-the-core-physics-hot_ee35a5.md`](results-data/worker-reports/2026-12-11_task-c2-of-docs-plan-2026-12-md-phase-c-the-core-physics-hot_ee35a5.md) |
+| 15 | C3 aiming, telecentric launch, elliptical apertures | 70°/80° converge through multi-start (8e-10 mm); slopes 1e-17; 5 280 footprint points inside | accepted | `4b848a5` | [`2026-12-11_task-c3-of-docs-plan-2026-12-md-phase-c-sequential-robustnes_f2b812.md`](results-data/worker-reports/2026-12-11_task-c3-of-docs-plan-2026-12-md-phase-c-sequential-robustnes_f2b812.md) |
+| 16 | C4 Seidel sums and a 37-term Zernike fit, against Optiland 0.6.3 | per-surface Seidel to 2e-5, on-axis Zernike to 3.8e-4, chromatic 2e-2; 127-ray analysis 0.37 ms, 721-ray 2.0–2.1 ms (missed) | accepted, three OPD defects escalated | `4b848a5` | [`2026-12-11_task-c4-of-docs-plan-2026-12-md-phase-c-seidel-sums-and-a-ze_0eff5c.md`](results-data/worker-reports/2026-12-11_task-c4-of-docs-plan-2026-12-md-phase-c-seidel-sums-and-a-ze_0eff5c.md) |
+| 17 | C4 follow-up: OPD sign, launch-direction tilt, exit-pupil sphere | OPD RMS 1.483047 / 1.836861 waves against Optiland 1.483616 / 1.834063; the 396-wave spurious tilt gone; 721-ray 2.089 → 1.763 ms | accepted | `4b848a5` | [`2026-12-11_c4-follow-up-fix-opd-rs-sign-off-axis-tilt-fallback-and-opd-_2f2825.md`](results-data/worker-reports/2026-12-11_c4-follow-up-fix-opd-rs-sign-off-axis-tilt-fallback-and-opd-_2f2825.md) |
+| 18 | E1 core intersect/interact: inlining, a branch buffer, a transparent-index door | seq trace 1.739 → 1.133 µs/ray (−35 %), 721-ray analysis 1.705 → 1.257 ms, bit-exact | accepted; 1 ms and ≤ 1.4x missed | `86e7533` | [`2026-12-11_task-e1-of-docs-plan-2026-12-md-phase-e-make-core-intersecti_7dec67.md`](results-data/worker-reports/2026-12-11_task-e1-of-docs-plan-2026-12-md-phase-e-make-core-intersecti_7dec67.md) |
+| 19 | E2 roulette on a deep plate, polarized look-ahead | eyebox-aware 0.028× the plain draw's time at equal error; polarized ledger defect fixed (`kind_at`, Σ 94.81 → 60.04) | accepted | `86e7533` | [`2026-12-11_task-e2-of-docs-plan-2026-12-md-phase-e-prove-the-roulette-i_4d052f.md`](results-data/worker-reports/2026-12-11_task-e2-of-docs-plan-2026-12-md-phase-e-prove-the-roulette-i_4d052f.md) |
+| 20 | E3 geometric and diffraction PSF/MTF against Optiland | FFT MTF 1.9e-3, geometric 1.6e-3, Strehl 3.7e-3 relative; 7.2–7.4 ms (≤ 5 ms missed) | accepted | `86e7533` | [`2026-12-11_task-e3-of-docs-plan-2026-12-md-phase-e-psf-and-mtf-analyses_024132.md`](results-data/worker-reports/2026-12-11_task-e3-of-docs-plan-2026-12-md-phase-e-psf-and-mtf-analyses_024132.md) |
+| 21 | D Python wheel (0.1.0) | 38 pytest, `mypy --strict` clean, 0.98–1.02× Rust | accepted; nothing published | `86e7533` | [`2026-12-11_task-d-of-docs-plan-2026-12-md-a-thin-python-layer-pyo3-matu_5309f2.md`](results-data/worker-reports/2026-12-11_task-d-of-docs-plan-2026-12-md-a-thin-python-layer-pyo3-matu_5309f2.md) |
+| 22 | F1 the polarization accumulation | 146 → 76 ns/surface; seq 1.86x → 1.42x, waveguide 1.60x → 1.38x; `lto = "fat"` + `codegen-units = 1` measured | accepted; LTO not adopted | `d0c490d` | [`2026-12-11_task-f1-of-docs-plan-2026-12-md-phase-f-make-the-polarizatio_e3a639.md`](results-data/worker-reports/2026-12-11_task-f1-of-docs-plan-2026-12-md-phase-f-make-the-polarizatio_e3a639.md) |
+| 23 | F2 analysis speed | 721-ray Seidel+OPD+Zernike 1.21 → 0.456 ms, diffraction MTF 7.2 → 4.03 ms, pupil trace 5.04 → 1.5 ms | accepted | `d0c490d` | [`2026-12-11_task-f2-of-docs-plan-2026-12-md-phase-f-make-the-sequential-_67bdab.md`](results-data/worker-reports/2026-12-11_task-f2-of-docs-plan-2026-12-md-phase-f-make-the-sequential-_67bdab.md) |
+| 24 | F3 a 2-D expander where roulette should win | deterministic 4.6× *faster*; eyebox-aware vs plain draw 1/78 at equal error | accepted as a negative result | `d0c490d` | [`2026-12-11_task-f3-of-docs-plan-2026-12-md-phase-f-show-roulette-sampli_6e9745.md`](results-data/worker-reports/2026-12-11_task-f3-of-docs-plan-2026-12-md-phase-f-show-roulette-sampli_6e9745.md) |
+| 25 | F4 Python 0.2.0 | 6 items bound, 61 pytest, overhead 0.87–0.95× | accepted | `d0c490d` | [`2026-12-11_task-f4-of-docs-plan-2026-12-md-phase-f-python-bindings-v0-2_b96dec.md`](results-data/worker-reports/2026-12-11_task-f4-of-docs-plan-2026-12-md-phase-f-python-bindings-v0-2_b96dec.md) |
+| 26 | Review fix: a non-transverse `ŝ` on conical diffraction orders | one input state lost 60 % on the expansion plate; `turning_pair` fixes both tracers; four tests added | defect fixed, digests re-pinned with reasons | `d0c490d` | plan §"Phase F review" |
+| 27 | G1 polarization invariants everywhere | 12 fixtures × 3 invariants, 0 violations; fails when `turning_pair` is neutered | accepted | `e63f13f` | [`2026-12-11_task-g1-of-docs-plan-2026-12-md-phase-g-polarization-invaria_469e79.md`](results-data/worker-reports/2026-12-11_task-g1-of-docs-plan-2026-12-md-phase-g-polarization-invaria_469e79.md) |
+| 28 | G2 a plate whose tree the cutoff cannot close | tree 1 795 / 7 295 / 117 455 / 1 992 417 / 3 219 974 branches per ray at 1e-4…1e-10; eyebox-aware 52.3 ms against deterministic 73.7 ms (1.4×, target 10× missed) | accepted as the first fixture where the draw wins | `e63f13f` | [`2026-12-11_task-g2-of-docs-plan-2026-12-md-phase-g-find-the-regime-wher_7e6471.md`](results-data/worker-reports/2026-12-11_task-g2-of-docs-plan-2026-12-md-phase-g-find-the-regime-wher_7e6471.md) |
+| 29 | G3 Python release readiness (abi3 wheels, sdist, examples, changelog) | Linux x86_64/aarch64, macOS universal2, Windows; actionlint clean | accepted; nothing published | `e63f13f` | [`2026-12-11_task-g3-of-docs-plan-2026-12-md-phase-g-get-the-python-packa_86f9f3.md`](results-data/worker-reports/2026-12-11_task-g3-of-docs-plan-2026-12-md-phase-g-get-the-python-packa_86f9f3.md) |
+| 30 | H1 one coating answer per hit | 1 per hit in both tracers; navette uncached polarized/scalar 2x → 1.05x; Cooke ratio unchanged (1.46x) | accepted, with the seq target missed and explained | `d1f754b` | [`2026-12-11_task-h1-of-docs-plan-2026-12-md-phase-h-one-coating-answer-p_ce61f6.md`](results-data/worker-reports/2026-12-11_task-h1-of-docs-plan-2026-12-md-phase-h-one-coating-answer-p_ce61f6.md) |
+| 31 | H2 the facet-array waveguide | 1.5 mm, n = 1.75, 532 nm, 40 facets at 26.57°, one SiO₂ film graded 20–50 nm; R 1.9–10.8 % out-coupling, 0.4–1.8 % ghost; tree 794 / 6 660 / 102 681 / 924 471 at 1e-4…1e-10 | accepted; the 10x target missed | `d1f754b` | [`2026-12-11_task-h2-of-docs-plan-2026-12-md-phase-h-the-reflective-facet_be2e53.md`](results-data/worker-reports/2026-12-11_task-h2-of-docs-plan-2026-12-md-phase-h-the-reflective-facet_be2e53.md) |
+| 32 | H2b trace to a target error | estimator calibrated (declared/empirical 1.01–1.13); 1 % on 40 facets costs 1 400 rays, 56 batches, 26.1 ms, measured 0.549 % | accepted, and it withdraws H2's "2.8×" | `d1f754b` | [`2026-12-11_h2b-trace-to-a-target-error_c6e5b0.md`](results-data/worker-reports/2026-12-11_h2b-trace-to-a-target-error_c6e5b0.md) |
+| 33 | H3 Python for the facet array | bound; 77 pytest | accepted | `d1f754b` | [`2026-12-11_task-h3-of-docs-plan-2026-12-md-phase-h-python-bindings-for-_ad3711.md`](results-data/worker-reports/2026-12-11_task-h3-of-docs-plan-2026-12-md-phase-h-python-bindings-for-_ad3711.md) |
+| 34 | Viewer V0–V5, then out of the engine workspace | gpui-kit + wgpu viewer for elements, assemblies, ray fans and recorded waveguide paths | accepted, moved to `viewer/` so its dependencies never enter the engine build | `b4cbaca`…`97e29f3`, `e5a5943`, `9622248` | [`2026-12-11_taffeta-viewer-v0-v4_f5c305.md`](results-data/worker-reports/2026-12-11_taffeta-viewer-v0-v4_f5c305.md) |
+| 35 | I2 Horner sags and gradients, mul_add only with FMA | within 2 ULP, no digest moved; Forbes departure 5.0× (138 ns) | accepted | `6c41af4` | [`2026-12-11_task-i-geo-of-docs-plan-2026-12-md-phase-i-items-i2-horner-f_e19612.md`](results-data/worker-reports/2026-12-11_task-i-geo-of-docs-plan-2026-12-md-phase-i-items-i2-horner-f_e19612.md) |
+| 36 | I5 conservative sag-slab miss cull | 0 false negatives in ~510 000 trials; saves 7–51 % of Newton calls over the shape's domain, and 72–74 % (freeform) / 95–99 % (stray rays) in the aperture-clipped waveguide search | accepted, split per caller by the owner | `6c41af4` | same report |
+| 37 | I3 compensated path length, I4 self-intersection by identity | Neumaier OPL; eight-ULP origin floor closes the 1e-10 mm thin-gap failure; waveguide traces 11–14 % faster | accepted | `6c41af4` | [`2026-12-11_task-i-num-of-docs-plan-2026-12-md-phase-i-items-i3-compensa_7a5957.md`](results-data/worker-reports/2026-12-11_task-i-num-of-docs-plan-2026-12-md-phase-i-items-i3-compensa_7a5957.md) |
+| 38 | I1 build settings: `codegen-units = 1`, `x86-64-v3`, PGO | `codegen-units = 1` rejected (−13 % on seq); v3 +3–14 % on the waveguide, neutral elsewhere; PGO +5–22 %; PGO+v3 +18–34 % waveguide/facet | default profile kept; `scripts/pgo-v3.sh` added | `64f41cc`, `1fc8ce5` | no worker report; plan §"Phase I review (I1)" and the table in §5.7 |
+
+### 2026-12-12 — Phases J and K, and the two experiments
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 39 | J0 give the cull cost assertion a stated tolerance | 10 % allowance when the cull and the solver's early exit are level | accepted | `02954a7` | plan §J0 |
+| 40 | J1a the packet sequential kernel | Cooke bundle 3.22–3.26× (5.47× under PGO+v3), MTF pupil 2.52–2.59×, analyses 2.36–2.53×, Forbes refusal 1.00×; per-ray 1e-12 gate | accepted; `wide::f64x4` beat plain `[f64; 4]` by 1.28× | `77a6c82` | [`2026-12-12_taffeta-phase-j1a-the-packet-sequential-kernel_a82c6b.md`](results-data/worker-reports/2026-12-12_taffeta-phase-j1a-the-packet-sequential-kernel_a82c6b.md) |
+| 41 | J1b the polarized packet | 10.5 ms on the Cooke, 1.30× the scalar packet, 0.22× the scalar polarized tracer | accepted; ≤ 1.35× stays open | `e69c51f` | [`2026-12-12_phase-j1b-the-polarized-packet_f539b3.md`](results-data/worker-reports/2026-12-12_phase-j1b-the-polarized-packet_f539b3.md) |
+| 42 | J1b follow-up: fair Fresnel comparison | packet polarized / packet scalar 1.73× (default) and 1.46× (PGO+v3) with the same lane Fresnel path; 16-pair scalar A/B +0.7 % | target remains open | `e69c51f` | [`2026-12-12_j1b-review-fair-ratio-polarized-a-b-regression_29cc97.md`](results-data/worker-reports/2026-12-12_j1b-review-fair-ratio-polarized-a-b-regression_29cc97.md) |
+| 43 | J3 guided roulette | 40 facets 26.1 ms against deterministic 13.4 ms; 2-D 9 433 rays against 9 351; fold 3 539 against 3 150 | opt-in; default stays `EyeboxAware` | `cb03ec9` | [`2026-12-12_taffeta-phase-j3-learned-survival-probabilities-for-roulette_2c2d35.md`](results-data/worker-reports/2026-12-12_taffeta-phase-j3-learned-survival-probabilities-for-roulette_2c2d35.md) |
+| 44 | J3 round 2: cutoff bias and an honest stop rule | guided cutoff bias 2.2 / 28.0 / 2.0 % at 1e-4 fixed; conservative rule puts ≥ 87.5 % of runs ≤ 1.1 % at 1 % for ~2.4× the rays | `StopRule::Conservative` opt-in | `cb03ec9` | [`2026-12-12_taffeta-phase-j3-round-2-phase-h-config-honest-estimate_70652b.md`](results-data/worker-reports/2026-12-12_taffeta-phase-j3-round-2-phase-h-config-honest-estimate_70652b.md) |
+| 45 | J2 scrambled-Sobol roulette draws, go/no-go | 1.09× / 1.20× / 0.96× fewer rays against a ≥ 1.5× bar; variance slope still near −1 | **no-go**; code stays on `experiment/j2-rqmc` (`c8d4c8f`) | `ce11a85` | [`2026-12-12_taffeta-phase-j2-rqmc-roulette-draws-go-no-go_48ff4a.md`](results-data/worker-reports/2026-12-12_taffeta-phase-j2-rqmc-roulette-draws-go-no-go_48ff4a.md) |
+| 46 | J2b where RQMC does pay | 5-D source: 5.5× lower error at equal N (≈31× fewer rays), 3.3–4.3× on 2-D; geometric MTF slopes −1.16…−1.24 against −0.50, > 100× fewer rays | accepted: K2/K3/K4 designed from it | `9431d07` (plan), experiment | [`2026-12-12_taffeta-j2b-demanding-rqmc-check-high-n-uniformity-mtf_56571f.md`](results-data/worker-reports/2026-12-12_taffeta-j2b-demanding-rqmc-check-high-n-uniformity-mtf_56571f.md) |
+| 47 | K2 scrambled Sobol in core | 32-D Joe–Kuo D6, Owen scrambling, five stratification-preserving maps | accepted | `e525c41` | [`2026-12-12_taffeta-phase-k-k2-sobol-in-core-then-k1-unbiased-roulette-c_5b0308.md`](results-data/worker-reports/2026-12-12_taffeta-phase-k-k2-sobol-in-core-then-k1-unbiased-roulette-c_5b0308.md) |
+| 48 | K1 an unbiased roulette cutoff | 0.1 % request: 0.0752 % (40 facets) and 0.0776 % (2-D) where truncation stalled at 0.505 / 0.470 %; 1 % ray count −6.8 % / −5.3 % | owner made `CutoffPolicy::Roulette` the default | `e525c41` | same report |
+| 49 | K1 review: remove a deterministic-path regression | const-generic loops; A/B +0.11 % scalar, +0.36 % polarized, roulette +1.69 / +0.88 % | accepted | `e525c41` | [`2026-12-12_k1-review-roulette-default-deterministic-path-regression_712302.md`](results-data/worker-reports/2026-12-12_k1-review-roulette-default-deterministic-path-regression_712302.md) |
+| 50 | K3 a sampled source with uniformity error bars | B1 through the public API: 20,992 → 1,024 rays (20.5×) on 40 facets, 2.4× on 2-D; calibration 0.871–1.135 | accepted | `4343b3c` | [`2026-12-12_k3-sampled-source-and-uniformity-with-error-bars_60ea39.md`](results-data/worker-reports/2026-12-12_k3-sampled-source-and-uniformity-with-error-bars_60ea39.md) |
+| 51 | K3 review: uniformity calibration | jackknife never understates at B ≥ 8 (min/max 0.830–1.224); per-batch spread 1.28–1.42 with a Jensen bias | `MIN_UNIFORMITY_BATCHES = 8` | `4343b3c` | [`2026-12-12_k3-review-uniformity-error-bar-calibration_0c79ad.md`](results-data/worker-reports/2026-12-12_k3-review-uniformity-error-bar-calibration_0c79ad.md) |
+| 52 | K4 a sampled geometric MTF | 1 % with 1 024 Sobol rays: 128× on axis, 32× off axis (mono), 128× / 64× (band) against pseudo; calibration 0.931–0.963 | accepted | `4343b3c` | [`2026-12-12_k4-a-sampled-geometric-mtf-with-error-bars-taffeta-seq_a65ac0.md`](results-data/worker-reports/2026-12-12_k4-a-sampled-geometric-mtf-with-error-bars-taffeta-seq_a65ac0.md) |
+| 53 | K5 Python for Phase K, with J4 folded in | 94 pytest, `mypy --strict` clean, 127 names in the API reference | accepted; nothing published | `a5a018e` | [`2026-12-12_k5-python-bindings-for-phase-k-with-j4-folded-in-crates-taff_80229e.md`](results-data/worker-reports/2026-12-12_k5-python-bindings-for-phase-k-with-j4-folded-in-crates-taff_80229e.md) |
+| 54 | Catalogue-scoped glass lookup and named coatings | a SCHOTT `BAF2` and a crystal `BaF2` no longer collide; ties reported, not silently picked | accepted, additive | `abfe03c` | [`2026-12-12_catalogue-scoped-glass-lookup-and-named-coatings_0dcec0.md`](results-data/worker-reports/2026-12-12_catalogue-scoped-glass-lookup-and-named-coatings_0dcec0.md) |
+| 55 | Format 1 documents (`taffeta.component/1`, `taffeta.assembly/1`) and the bridge into the engine | E001–E025, W001–W009; example documents load and trace | accepted; `docs/format-1.md` is the spec | `82d0140`, `ef15efd` | no separate worker report survives for the bridge; the spec is `docs/format-1.md` |
+
+### 2026-12-13 — licence, Format 1 against ISO 10110, colour, light levels, beams
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 56 | Relicense under MPL-2.0 | upstream MIT notices moved into `licenses/`; the wheel carries them | accepted by the owner | `f5b5c55` | — |
+| 57 | T7a P1/P2: Format 1 against ISO 10110 | new fields for -18 material scopes, -8 texture, edges, test areas, -5 slope, -14 `13/` wavefront, -9 coating requirement; codes E028–E042, W011–W015 | accepted, additive | `d5b2e4c`, `12aceeb`, `c30a9b2` | [`2026-12-13_task-format-1-additions-for-iso-10110-step-t7a-p1_049cbd.md`](results-data/worker-reports/2026-12-13_task-format-1-additions-for-iso-10110-step-t7a-p1_049cbd.md) (+ p2 first and second chance) |
+| 58 | One-shot rustfmt adoption | `max_width 120`, nine `#[rustfmt::skip]` attributes on hand-aligned data tables | accepted | `2928962`, `2ed5312`, `e83932e` | [`2026-12-13_task-one-shot-rustfmt-adoption-for-taffeta_b9df08.md`](results-data/worker-reports/2026-12-13_task-one-shot-rustfmt-adoption-for-taffeta_b9df08.md) |
+| 59 | navette 0.12.0 (MPL-2.0, public CIE tables) | workspace `ndarray` 0.16 follows | accepted | `bc49500` | — |
+| 60 | C1 `taffeta-color` and viewer ray colours | D65 xy (0.3127, 0.3290) to 1e-4; 683.002 lm/W at 555 nm to 0.1 %; equal-energy efficacy 182.45783605751407 lm/W to 1e-9; CCT 6504 K | accepted; the viewer's hand-made ramp replaced | `91448fd` | [`2026-12-13_c1-taffeta-color-on-navette-0-12-viewer-ray-colours_9bf380.md`](results-data/worker-reports/2026-12-13_c1-taffeta-color-on-navette-0-12-viewer-ray-colours_9bf380.md) |
+| 61 | L1 light-level maps: `Estimator`, binning behind it, ray tubes | defocused f/40 disc, 397 rays: tubes 0.53 % RMS against the analytic value, binning 22.05 %; tubes agree with 1e-5-ray binning to 0.0185 % RMS; estimate 27.7 % of trace time (target 10 % missed) | accepted, cost recorded as open | `77bed0a` | [`2026-12-13_l1-estimator-interface-binning-ray-tubes-seq_a3885a.md`](results-data/worker-reports/2026-12-13_l1-estimator-interface-binning-ray-tubes-seq_a3885a.md) |
+| 62 | L2 curvature uncertainty, Sobol Delaunay tubes, parallel raster | uncertainty closes 86.7 → 99.9 % of the Gaussian peak error as h halves; slopes raw 1.983 → corrected 3.181; exact quadratics to < 1e-11; raster 10.0 % of trace at 32 threads (15.6 % at 1), bit-identical across thread counts | accepted, target met | `6ab62ca` | [`2026-12-13_l2-tube-uncertainty-estimate-accuracy-targets-sobol-tubes-pa_152cc3.md`](results-data/worker-reports/2026-12-13_l2-tube-uncertainty-estimate-accuracy-targets-sobol-tubes-pa_152cc3.md) |
+| 63 | M1 exact polygon beam tracing | ledgers ≤ 5.6e-16, Stokes < 1e-9, 1.05 M-ray roulette agrees at 1.90σ; 2-D plate 535×, 8-facet 21.8×, 40-facet 12.5×, slab fast path 2.39× | accepted; 100× met on the plate only | `404b4d6` | [`2026-12-13_m1-exact-polygon-beam-tracing-for-planar-waveguides_4ee578.md`](results-data/worker-reports/2026-12-13_m1-exact-polygon-beam-tracing-for-planar-waveguides_4ee578.md) |
+| 64 | Plan review notes for L1, M1, L2 | the M1 "within 1e-9 of the ray grid" target corrected to an edge-quantisation term | target re-stated, test now checks the closed form at every grid size | `eeba19d` | plan §"Review notes (2026-12-13)" |
+| 65 | M1b merging beams into polygon arrangements | 2-D plate 1510× over roulette; **missed** on the facet arrays (8-facet 4.0×, 40-facet 0.7×, 512 657 pieces) because ghost reflections are incommensurate | accepted as a partial result; `Auto` policy requested | `28d4585` | [`2026-12-13_m1b-merge-beams-into-polygon-arrangements_4a99b1.md`](results-data/worker-reports/2026-12-13_m1b-merge-beams-into-polygon-arrangements_4a99b1.md) |
+| 66 | M1b follow-up: `MergePolicy::Auto` with a per-piece cutoff | 2-D plate 1741×; 8-facet 0.88× of unmerged; 40-facet 0.58× (41 ms against 71 ms) with 12 790 pieces against 13 911 beams | `Auto` made the default | `af2044c` | [`2026-12-13_m1b-follow-up-auto-merge-policy-never-slower-than-none_a62572.md`](results-data/worker-reports/2026-12-13_m1b-follow-up-auto-merge-policy-never-slower-than-none_a62572.md) |
+| 67 | L3 waveguide tubes (in progress, `opticsWolf/l3-waveguide-tubes`) | uncommitted: sheet keys from `PathRecord`, `Eyebox::irradiance_map`, `Uniformity::from_irradiance`, exact pupil-disc integration, curved-face and point-source cases M1 refuses | **in progress** — nothing measured or committed yet | — | worktree `C:/Users/Main/orca/workspaces/Taffeta/l3-waveguide-tubes` |
+
+## 3. Impact graph
+
+Which change moved which metric, by how much, and what it enabled or blocked.
+Every row is measured; the deltas are the ones the sources quote.
+
+### 3.1 Tracing speed, sequential
+
+| Change | Metric | Before → after | Fed into |
+|---|---|---|---|
+| E1 inlining, branch buffer, transparent-index door (`86e7533`) | seq trace per ray | 1.739 → 1.133 µs (−35 %) | E1's analysis row, F2's floor |
+| C4 follow-up: column-major Zernike fit, `trace_with` (`4b848a5`) | 721-ray Seidel+OPD+Zernike | 2.089 → 1.763 ms | F2 still needed a cache |
+| F2 Zernike basis cache + parallel bundle (`d0c490d`) | 721-ray analysis | 1.21 → 0.456 ms; fit 0.315 → 0.020 ms | made the ≤ 1 ms target reachable (met) |
+| F2 pupil-grid reuse + parallel trace | diffraction MTF, 1 field | 7.19 → 4.03 ms; pupil trace 5.04 → 1.50 ms | K4's fast path |
+| J1a packet kernel (`77a6c82`) | Cooke bundle, 721 rays | 1.11–1.14 → 3.63–3.67 M rays/s (3.22–3.26×) | every analysis that calls `trace_bundle`; K4, K5 |
+| J1a under PGO + v3 (`77a6c82`) | same | 5.49 M rays/s (5.47×) | the local `pgo-v3.sh` recipe |
+| J1a | MTF pupil stage, 1 / 8 threads | 2.52–2.59× / 2.32–2.40× | the diffraction MTF |
+| J1a | Seidel+OPD(721)+Zernike, 1 / 8 threads | 2.36–2.53× / 2.05–2.17× | the analyses |
+| J1b polarized packet (`e69c51f`) | Cooke polarized packet | 10.5 ms, 1.30× the scalar packet, 0.22× the scalar polarized tracer | the polarized analyses; 1.35× still open |
+| I2 Horner + I5 cull (`6c41af4`) | sag+gradient per Newton step | −5…−6 %; Forbes departure 138 ns (5.0×) | every asphere/freeform trace |
+| I4 identity self-intersection (`6c41af4`) | waveguide trace | −11…−14 % | the waveguide, W11→C1 chain |
+
+### 3.2 Tracing speed, waveguide
+
+| Change | Metric | Before → after | Fed into |
+|---|---|---|---|
+| BVH broad phase default (`0963484`) | 40-mirror cascade | 5.8× over the linear scan | C1's threshold study |
+| W11 allocation-free loops (`26ce57d`) | expansion / Fresnel slab | 1.72 → 2.36 M; 2.67 → 3.32 M rays/s | the Phase B scorecard baseline |
+| W11 | allocations per interaction | 1.29 → 0.13 (scalar), 0.35 → 0.16 (polarized); 1371 → 105 B | W11's polarized ratio |
+| C1 walls off the tree (`4b848a5`) | cascade walls cost | +7…+17 % → −2.2 % median | kept walls affordable; full rim +54…60 % → +12.5 % |
+| C1 `DEFAULT_MIN_SURFACES` (`4b848a5`) | first surface count where the tree wins | 8 → 7 | the automatic broad phase |
+| I5 aperture-clipped cull (`6c41af4`) | Newton calls, waveguide search | −72…−74 % (freeform), −95…−99 % (stray) | stray-light scenes |
+| I1 PGO (`64f41cc`) | Fresnel slab, cascade, facet array | 1.17×, 1.10–1.16×, 1.19× | local recipe only |
+| I1 PGO + v3 | facet array deterministic 1e-6 | 1.34× | the largest single build-setting win |
+| K1 cutoff roulette (`e525c41`) | 1 % ray count, 40 facets | −6.8 % with the bias floor removed | J3, J2 and H2b measurements become meaningful |
+
+### 3.3 Polarization
+
+| Change | Metric | Before → after | Fed into |
+|---|---|---|---|
+| Step 4b part 2 (`4a6752`) | seq / waveguide polarized cost | 1.55× / 1.16× scalar at introduction | the whole polarized line |
+| W11 (`26ce57d`) | waveguide polarized/scalar | 2.72–2.99× → 1.71× | Phase B target |
+| C2 Fresnel once per hit + `prt_with` (`4b848a5`) | waveguide / seq | 1.72× → 1.37×; 1.58× → 1.43× | Phase C targets met |
+| F1 accumulation as a 2×2 (`d0c490d`) | ns per polarized surface | 146 → 76 | seq 1.86× → 1.42× |
+| G1 per-thread branch buffer (`e63f13f`) | seq polarized/scalar | 1.45× → 1.40× | boundary of the 1.4× goal |
+| H1 fused `Coating::answer` (`d1f754b`) | navette uncached polarized/scalar | ≈ 2× → 1.05× | real coatings are now nearly free |
+| G1 invariants + F's `turning_pair` (`d0c490d`, `e63f13f`) | energy lost on conical orders | up to 60 % of one state, now 0 | 12 fixtures × 3 invariants pin it |
+
+### 3.4 Sampling and statistics
+
+| Change | Metric | Before → after | Fed into |
+|---|---|---|---|
+| K1 unbiased cutoff (`e525c41`) | 0.1 % request, measured error | 0.505 % / 0.470 % → 0.0752 % / 0.0776 % | any target below 0.5 % |
+| K1 | 1 % ray count | 0 % / −6.8 % (40 facets), −5.3 % / −2.8 % (2-D) | no cost for the fix |
+| K2 Sobol in core (`e525c41`) | source and MTF sampling | 15 unit tests on stratification | K3, K4 |
+| K3 (`4343b3c`) | rays to 1 %, deterministic 5-D source | 20,992 → 1,024 (20.5×) on 40 facets; 2.4× on 2-D | the owner's high-N MTF/uniformity work |
+| K3 | uniformity calibration | jackknife within 0.830–1.224 at B ≥ 8 | `MIN_UNIFORMITY_BATCHES = 8` |
+| K4 (`4343b3c`) | geometric MTF at 1 % | 1 024 Sobol rays against 32 768–131 072 pseudo (32×–128×) | sampled MTF figures |
+| J3 (`cb03ec9`) | honest stop rule | 1.40× / 1.50× inflation of the stopping estimate | conservative rule: ≥ 87.5 % of runs ≤ 1.1 %, ~2.4× rays |
+| J2 (`ce11a85`) | roulette draws | 1.09× / 1.20× / 0.96× — no gain | no-go; effort redirected to K |
+
+### 3.5 Light levels and beams
+
+| Change | Metric | Before → after | Fed into |
+|---|---|---|---|
+| L1 ray tubes (`77bed0a`) | RMS against the analytic f/40 disc | binning 22.05 % → tubes 0.53 % (42× quieter) | L2, L3 |
+| L1 | tube map against a 1e-5-ray binning | 0.0185 % RMS | the tube estimator's floor |
+| L1 | estimate cost | 27.7 % of a 3-surface trace (target ≤ 10 % missed) | L2's parallel raster |
+| L2 parallel raster (`6ab62ca`) | raster share of trace time | 27.1 % → 10.0 % at 32 threads (15.6 % at 1) | target met, bit-identical across threads |
+| L2 uncertainty (`6ab62ca`) | Gaussian convergence slope | raw 1.983 → corrected 3.181 | accuracy target at 70 % closure, met at 86.7 % |
+| L2 | uncertainty cost | +25.4 % of trace time at 32 threads | recorded, opt-in |
+| M1 beams (`404b4d6`) | 2-D plate against roulette | 535× (worker, shared machine) / 1048.8× (measured 2026-12-13) | M1b |
+| M1 | 8-facet / 40-facet / 40-mirror | 21.8× / 12.5× / 9.8× (worker); 31.1× / 17.4× / 20.8× (measured 2026-12-13) | M1b |
+| M1 slab fast path (`404b4d6`) | plate propagation | 2.39× (worker) / 1.71–1.75× (measured 2026-12-13) | plate fixtures |
+| M1b `Auto` (`af2044c`) | 40-facet array | 0.7× (Geometry) → 0.57× of unmerged, 41 ms against 71 ms | made `Auto` the default |
+| M1b `Auto` | 2-D plate | 1510× (M1b) → 1741× | the 100× target met on plates |
+
+### 3.6 What each block unblocked, and what it blocked
+
+- **J1a's packet kernel** is the hinge of the second half of the project. It
+  made the analyses cheap (2.0–2.5×), gave K4 its fast path, and made K5's
+  Python layer a binding exercise rather than a re-implementation. It is also
+  the only route the plan records to seq polarized ≤ 1.35×, and that target is
+  still open.
+- **K1's unbiased cutoff** was a prerequisite for honest verdicts downstream:
+  before it, no roulette target below about 0.5 % could be reached, so J3's and
+  J2's go/no-go rows would have measured the cutoff, not the sampler.
+- **M1's exact beams** made M1b possible and gave L3 a reference to validate
+  against. It did not replace roulette: on curved or freeform plates, and with
+  a finite source, beams do not apply and the ray path stays.
+- **L1/L2 tubes** replaced binning for deterministic grid sources and, by
+  removing sampling noise, removed the batch structure that uniformity needed.
+  They did not solve the stochastic case, which is L4/L5 and not started.
+- **M1b's merging** worked on plates and failed structurally on the reflective
+  facet arrays. That failure is what M1c (re-weighting) and M2/M3 (control
+  variates, weight windows) are for; none is implemented.
+- **`codegen-units = 1` and LTO** were both measured and rejected, which closed
+  the build-settings line: the remaining wins were PGO and `x86-64-v3`, kept
+  out of the default profile so that phase-to-phase numbers stay comparable.
+- **J2's no-go** closed the RQMC-on-roulette line and redirected the same
+  generator (K2) to the problems where J2b measured a real gain.
+
+## 4. Solution paths
+
+For each major problem: the alternatives that were tried, the measurement that
+separated them, and why the winner won.
+
+### 4.1 Roulette sampling: plain draw vs eyebox-aware vs guided vs RQMC
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| Deterministic tree | follow every branch above the cutoff | 40 mirrors: 1 425 interactions/ray, 1.16 ms; 40 facets: 1 % at 1e-7 costs 14.8 ms | the reference; wins wherever the tree stays small |
+| Plain roulette | draw survivors with a fixed probability | 2-D expander: 423 ms for 1 % RMS | idle at shallow depths |
+| Eyebox-aware look-ahead (C1/E2, `4b848a5`) | draw only branches whose contribution is undetermined | 0.028× the plain draw's time at equal error (deep plate); 1/78 on the 2-D expander; on the returning-fold plate 1.4× *faster* than the deterministic trace | **default** (`RouletteSampling::EyeboxAware`) |
+| Guided (J3, `cb03ec9`) | learn per-(surface, branch, incidence) survival from a pilot pass, re-weight by the probability used | 40 facets 26.1 ms against deterministic 13.4 ms; 2-D 9 433 rays against the look-ahead's 9 351 (11 % faster in wall time); fold 3 539 against 3 150 | **missed all three targets**; opt-in only |
+| RQMC on the draws (J2, `ce11a85`) | Owen-scrambled Sobol for the first 8 roulette decisions | 1.09× / 1.20× / 0.96× fewer rays against a ≥ 1.5× bar; variance slope still near MC | **no-go**; code kept on `experiment/j2-rqmc` |
+| Sobol on sources and MTF (K2/K3/K4) | scramble the *continuous* dimensions instead | 20.5× fewer rays (source, deterministic), 128× (MTF on axis) | **adopted**: `Sequence::Sobol` defaults for the new source, `PupilPattern::Sobol` for MTF/spots |
+
+Why the winner won: the waveguide tree is bounded by the *geometry*, not by the
+cutoff. §16.6 of the waveguide report turns this into one inequality — at a
+1 % target, ten-fold needs N(c·) ≥ 7.9e5 hits per ray at 80 mm, where the best
+plate offers 1.15e5. The look-ahead only removes work the tree has already
+decided, so it cannot beat the deterministic trace when the tree is small, and
+it does beat it where the tree explodes. RQMC's advantage fades at this path
+depth, which is what J2 measured and J2b then explained (J2b found the gain
+concentrated in the *continuous* dimensions: 5-D source and geometric MTF).
+
+### 4.2 The light-level estimator: binning vs tubes vs differentials vs KDE
+
+| Alternative | Status | Evidence |
+|---|---|---|
+| Binning (CloudInCell) | kept as the reference and fallback, moved behind `Estimator` | 22.05 % RMS at 397 rays on the f/40 disc; smears a bore to 2.5 % of the flat-top intensity at ~10 rays/cell |
+| Ray tubes from source topology | **default for grid sources** | 0.53 % RMS at 397 rays; 0.0185 % against a 1e-5-ray binning; the bore stays exactly 0.0 |
+| Tubes with a curvature uncertainty (L2) | adopted, opt-in (`compute_uncertainty`) | closes 86.7 / 96.0 / 99.6 / 99.9 % of the Gaussian peak error at h = 0.75 / 0.375 / 0.1875 / 0.09375 mm; slope 1.983 → 3.181 |
+| Ray differentials | designed (L4), not built | needs the shape operator per hit; 12 f64 per ray, or 6 for a collimated/point field |
+| Adaptive KDE | designed (L5), not built | the plan records Opossum's own figures — peak 33 / 17 / 7 % low at 10²/10³/10⁴ rays with one global bandwidth |
+
+Why tubes won: a ray carries no area, but a *source* grid does have topology.
+Taking tubes from the source (never from triangulating hits) is what keeps
+holes, bores and vignetted gaps dark, and it is what lets the estimator be
+linear inside a tube and exactly integrable.
+
+### 4.3 Beam merging (M1b): None vs Signature vs Geometry vs Auto
+
+| Policy | What it does | 2-D plate | 40-mirror | 8-facet | 40-facet | Verdict |
+|---|---|---|---|---|---|---|
+| `None` | no merging, bit-identical to M1 | 0.383 ms (458 pieces) | 0.824 ms (85) | 9.693 ms (3 668) | 72.570 ms (13 911) | the reference, and the default until `af2044c` |
+| `Signature` | merge only beams with the same path signature | 0.900 ms (457) | 0.945 ms (84) | 28.563 ms (6 469) | 120.157 ms (20 705) | keeps M1c re-weighting exact; **more** pieces on the reflective arrays |
+| `Geometry` | full overlay per (surface, side, direction class) | 0.321 ms (257) | 0.842 ms (85) | 87.180 ms (31 583) | 2 061.867 ms (512 657) | fastest on plates, **fragments** the reflective arrays |
+| `Auto` (default) | exact-coincidence hashing plus a non-fragmenting trial overlay, with a per-piece cutoff | 0.331 ms (257), 1741× roulette | 0.828 ms (84) | 8.544 ms (3 172), 0.88× `None` | 41.242 ms (12 790), 0.57× `None` | **default** from `af2044c` |
+
+All rows: measured 2026-12-13 at `af2044c` by running
+`cargo test --release -p taffeta-waveguide --test beam m1b_merge_bench_and_profile`
+with `-- --ignored --nocapture --test-threads=1`; the raw output is
+[`results-data/raw/beam-m1b-merge-2026-12-13.txt`](results-data/raw/beam-m1b-merge-2026-12-13.txt). The peak piece count and the
+fragmentation reason are in §5.4.
+
+Why `Auto` won: `Geometry` merges beams that are merely *close*, and on a
+facet array the ghost reflections are shifted by incommensurate amounts, so the
+overlay shatters each strip into slivers — 512 657 pieces where the unmerged
+count is 13 911, and 2.06 s against 72 ms. `Auto` merges only exactly
+coincident footprints without an overlay (5 exact hits at 40 facets) and
+accepts a partial overlay only when it provably does not fragment (51 accepted,
+928 rejected). It never produced more pieces than `None` on any bench except
+the 10-beam partial-mirror cascade, where the fixed worklist cost is 5 µs.
+
+### 4.4 The packet kernel: how to vectorise a trait-object tracer
+
+| Alternative | Result | Decision |
+|---|---|---|
+| Vectorise the existing loop | impossible: `dyn Geometry` + `dyn Interaction` per surface cannot be vectorised | rejected before building |
+| Compile the system into a flat program, four f64 lanes (`wide::f64x4`) | 3.22–3.26× scalar on the Cooke bundle | **adopted** |
+| Plain `[f64; 4]` loops instead of `wide` | 1.28× slower than `wide::f64x4` | rejected |
+| Fixed 3-step Newton under a convergence mask, scalar fallback for the rest | keeps 1e-12 and identical block reasons | adopted |
+| Compile-refusal when a type reports a partial prescription | Forbes 0.99–1.00× — the refusal costs nothing | adopted as the safety valve |
+| Eight lanes | not built; the default build has SSE2 (2 lanes), `pgo-v3.sh` has AVX2 (4 lanes) | open |
+
+Why it won: the gain is bounded by lane width, and the plan says so — the
+default build is SSE2, so the 3.2× is already close to the ceiling of two
+2-lane halves, and the 5.47× under AVX2 is the four-lane version. Scalar stays
+the reference and is never removed.
+
+### 4.5 Build settings: LTO, `codegen-units`, `x86-64-v3`, PGO
+
+| Alternative | Effect on the benches | Decision |
+|---|---|---|
+| `lto = "fat"` + `codegen-units = 1` (F1) | nothing beyond 2–3 % | **rejected** |
+| `codegen-units = 1` alone (I1) | seq Cooke scalar 0.87× (slower by 13 %) | **rejected** |
+| `x86-64-v3` (AVX2 + FMA) | waveguide +3–14 %, neutral elsewhere, 894/894 tests pass | local and bench builds only, via `scripts/pgo-v3.sh` |
+| PGO trained on the normal test suite | +5–22 % on any x86-64 | the default win; not applied to the published wheel |
+| PGO + v3 | +18–34 % waveguide/facet array; facet array 1.34× | the local recipe |
+| Adopting any of them in `[profile.release]` | would break phase-to-phase comparability | **rejected**: the default profile is untouched |
+
+A side effect worth recording: under the PGO+v3 build the *scalar* Cooke bundle
+runs at 1.00 M rays/s against 1.13 M on the default build, because the profiles
+weight the packet path. A scalar-only benchmark on that build reads low.
+
+### 4.6 Polarization: one answer per hit, and what the ratio actually costs
+
+| Alternative | Result | Decision |
+|---|---|---|
+| Answer the interface twice per hit (Fresnel coating) | 15.1 of the 22 ns in `branch_amplitudes` | measured, then replaced |
+| Fused `Coating::answer` door (H1) | 1 evaluation per coated hit; navette uncached 2× → 1.05× | adopted |
+| Accumulate a 3×3 PRT per surface | 146 ns per surface | replaced by a carried 2×2 expanded once per ray (76 ns) |
+| Accumulate a 2×2 without a matrix (G1) | 0.4 % — noise | rejected |
+| Explicit amplitude request as a `Context` field (H1b) | thread-local scope removed, digests unchanged | adopted |
+| Making the *ratio* the target on a Fresnel-only design | 1.46× in Phase H against a 1.40× Phase G session; interleaved A/B shows no change | the ratio target was the wrong instrument once scalar got faster; still open at ≤ 1.35× |
+
+Why this matters: seq polarized/scalar *rose* in Phases E and F (1.50× →
+1.86×) while both absolute numbers improved (scalar 543 k → 815 k rays/s,
+polarized 361 k → 434 k). The ratio is a poor proxy for polarized cost when
+scalar is being sped up at the same time; the plan records this and the owner
+kept the target anyway, for the wheel's sake.
+
+### 4.7 Materials and coatings architecture
+
+| Alternative | Result | Decision |
+|---|---|---|
+| Own dispersion library | would duplicate a published, tested one | **rejected** |
+| navette as the dispersion and TMM engine | Sellmeier/Cauchy/Herzberger/Conrady + AGF and refractiveindex.info loaders; against the tpt-ported reference TMM within 6e-16 | **adopted** |
+| Layered coating solved exactly per hit | 10.6–12.8 µs per solve | too slow for tracing |
+| Phase-aware LUT over (cos θ, λ) | 100 ns lookup (111×), error 2.5e-5–9.2e-5 at a 1e-4 target; later 105.7 ns after W12 | **adopted**, with the exact solve kept and tested |
+| LUT with a bilinear phase blend at grazing | cannot reach a 1e-3 rad phase gate that includes cos θ = 0 | **bounded analytically** and reported as `target_met = false` |
+| Global case-insensitive material keys | a SCHOTT `BAF2` and a crystal `BaF2` cannot coexist, last insert wins silently | **replaced** by catalogue-scoped lookup with ordered resolution and reported ties |
+
+### 4.8 Format 1: five structural decisions
+
+From `docs/format-1.md`, each of which had an alternative that lost:
+
+| Decision | Alternative rejected | Why |
+|---|---|---|
+| Placement has one source of truth (relations), authored frames cross-checked as warnings | author every frame | two sources of truth drift, and the drift is invisible |
+| A cemented doublet can be authored as two components or as one with a bond thickness, with the cement the single gap source | let the gap come from either | silent 10 µm discrepancies |
+| Absorption is an *interaction*, not a coating property | express it as absorptance on a coating | keeps the ledger closed and the tracer's branch set finite |
+| Apertures are 2-D shapes | CSG of primitives | 2-D is what drawings carry |
+| Strict schemas with two named escape hatches | lenient parsing | a typo becomes a wrong optic, not an error |
+
+Plus four traps closed in the ISO 10110 mapping (units, the radius double
+count, power in nm next to radius in mm, mixed test areas) — see §5.6.
+
+### 4.9 The exact-beam path: rays vs beams
+
+| Alternative | Status | Evidence |
+|---|---|---|
+| Deterministic ray tree (`SourceGrid`) | the reference everywhere | matches beams to the edge-quantisation term, not to 1e-9 (§5.4) |
+| Exact polygon beams (M1) | adopted for planar plates | ledgers ≤ 5.6e-16; 1048.8× roulette on the 2-D plate (measured 2026-12-13) |
+| Beam merging per (face, k-vector) (M1b) | adopted with `Auto` | §4.3 |
+| In-house Sutherland–Hodgman clipping for convex/convex | adopted | a few lines, no dependency |
+| `i_overlay` for arrangements and non-convex grating regions | adopted | needed exactly where the in-house case ends |
+| Full `Geometry` merging everywhere | **rejected** for reflective arrays | fragmentation, 512 657 pieces |
+| Stochastic roulette on the same plates | kept, and still the answer off the plane | M1 refuses a curved scene by name |
+
+## 5. Reference material, by subsystem
+
+Three tables per subsystem: reference values the suite pins, benchmarks, and
+what was rejected or missed. Tolerances are the ones the tests use, which is
+often looser than the accuracy the code actually reaches.
+
+### 5.1 Core: geometry, materials, coatings, polarization
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Air index, 633 nm, 20 °C, 101 325 Pa (Edlén/Birch–Downs) | 1.000271814 | 1e-9 (and 1e-6 against the task's golden 1.000271) | `crates/taffeta-materials/tests/air.rs::golden_air_at_20_c_and_one_atmosphere` | `0496f85` |
+| Air index, 589 nm, 15 °C, one atmosphere | 1.000277152 (n − 1 ≈ 2.7727e-4) | 1e-9 | `…/air.rs::edlen_standard_conditions_at_the_d_line` | `0496f85` |
+| Air above 2 µm, or outside the fit's wavelength range | NaN by design | exact | `…/air.rs::air_is_undefined_outside_its_fit` | `0496f85` |
+| Catalogue glass index against a vacuum index | ≈ 4e-4 lower | 1e-5 | `…/air.rs::catalogue_indices_are_about_4e4_below_vacuum_ones` | `0496f85` |
+| MgF₂ quarter-wave AR on n = 1.52 | R = 1.260079 % | golden, exact digits | `crates/taffeta-coatings/src` tests (`LayerStack` goldens) | `03219e8` |
+| 10-pair TiO₂/SiO₂ Bragg mirror | R = 0.9998069 | golden | same | `03219e8` |
+| navette TMM against the tpt-ported reference TMM, 0/30/60°, both polarizations | agreement | 6e-16 | `crates/taffeta-coatings/src` oracle test | `03219e8` |
+| Coating LUT table error at a 1e-4 target, 1000 random points per side | 2.5e-5 … 9.2e-5 | 1e-4 target | `crates/taffeta-coatings/src/lut.rs` tests | `9e8af25` |
+| LUT at the critical-angle cell, amplitude | 1.17e-12 and 1.40e-4 (two cells, from 1.40e-2 and 8.02e-3) | — | `crates/taffeta-coatings/docs/step-4b-report.md` | `9e8af25` |
+| LUT at the critical-angle cell, phase | 7.3e-5, 3.7e-5 rad | — | same | — |
+| Horner sag/gradient against the direct form, 3 146-value probe | within 4.5e-16 (2 ULP) aspheres, 1.7e-16 Zernike | no digest moved | `crates/taffeta-core/src/geometry/**` | `6c41af4` |
+| Asphere sag against the analytic value | 1e-12 | 1e-12 | `taffeta-core/src/geometry/asphere.rs` | `68f8cb5` |
+| Newton hit point on the analytic sag | 1e-9 mm | 1e-9 | same | `68f8cb5` |
+| Miss cull false negatives | 0 in ≈ 510 000 trials across the shape suite | zero by construction | I-geo report, `scripts`-level probe | `6c41af4` |
+| Polarization invariant: field transverse to its ray after every branch | |E·k|/|E| ≤ 1e-12 | 1e-12 | `crates/taffeta-core/src/polarization/invariants` over 12 fixtures × 3 invariants | `e63f13f` |
+| Polarization invariant: S₀ equals the booked energy | equal | 1e-12 | same | `e63f13f` |
+| Polarization invariant: both orthogonal states book the scalar ledger | equal to 2.6e-10 below critical incidence | 1e-12 where no s/p split | same, 12 fixtures | `e63f13f` |
+| Folded-path readout against the unfolded twin, 1/2/3 folds | equal | 1e-12 | `crates/taffeta/tests/polarized_folds.rs`, `crates/taffeta-seq/tests/polarized.rs` | `26ce57d` |
+| `turning_pair` removed, as a negative control | 7.778e-1 (expansion plate, F3 expander), 2.938e-1 + 8.631e-2 (conical order) | the test must fail | G1 report | `e63f13f` |
+| Grating equation (`DGRATING` import) | pinned | 1e-12 | `crates/taffeta-io/tests/tpt_zmx.rs`, `crates/taffeta/tests/grating.rs` | `26ce57d` |
+| Irradiance mesh area closure (rectangular and hexapolar topology) | closes | 1e-12 relative | `crates/taffeta-core/tests/irradiance.rs` | `77bed0a` |
+| Irradiance identity map and a uniform 2× scaling | energy closes, no folds, nothing outside the grid | 1e-12 relative | same | `77bed0a` |
+| Curvature-uncertainty sign convention on an exact quadratic | `values − uncertainty` reproduces the quadratic | max corrected error < 1e-11 (raw error > 0.1) | `crates/taffeta-core/tests/irradiance.rs`, L2 report | `6ab62ca` |
+
+#### Benchmarks
+
+| Case | Measurement | Baseline | Ratio | Conditions | Source |
+|---|---|---|---|---|---|
+| Coating LUT lookup, one hit | 94.1 ns (91.7–100.3) | exact solve 10.6–12.8 µs | ≈ 111× | release, quiet machine, Phase B review | plan §"Scorecard"; `e68fae` report |
+| Same, after W12 | 105.7 ns (101.7–122.7) | 153.4 ns at `9e8af25` | 0.69× | three interleaved runs in one quiet window | [`2026-12-11_task-w12-of-docs-plan-2026-12-md-coating-lut-lookup-speed-an_16dd48.md`](results-data/worker-reports/2026-12-11_task-w12-of-docs-plan-2026-12-md-coating-lut-lookup-speed-an_16dd48.md) |
+| LUT build | 138.8–151.2 ms | 141.6 ms | 0.98× | target ≤ 1.2× | same |
+| LUT benchmark table's own measured error | 3.79e-2 | 8.26e-2 | 0.46× | after the grazing-cell grading | same |
+| Coating solve, cache hit rate | 81.7 ms → 1.8 ms for 8 192 solves | no cache | 46× | release | `0ea7c4` report |
+| Polarized cost per surface | 76 ns | 146 ns | 0.52× | after C2 + F1 | plan §"Phase F review" |
+| Polarized/scalar on navette (uncached) | 1.05× | ≈ 2× before H1 | — | seq plate, per hit | plan §"Phase H review" |
+| Polarized/scalar on the LUT | 1.50× | — | — | seq plate, per hit | same |
+| Forbes departure with Horner | 138 ns | ≈ 690 ns | 5.0× | release, one shape | I-geo report |
+| Miss cull, Newton calls saved | 7–51 % (freeform shapes, domain), 72–74 % (waveguide, freeform), 95–99 % (stray rays) | — | — | release, ~510 000 trials | I-geo report; plan §"Phase I review" |
+| Miss cull cost on a hit | +8.5 ns | — | — | release | I-geo report |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| A second dispersion library inside Taffeta | would duplicate a published, tested engine | — | navette adopted instead | `0496f85` |
+| Coating solved exactly at every hit | 10.6–12.8 µs per solve | ~100× slower tracing with real coatings | LUT adopted, exact solve kept as the oracle | `e68fae` report |
+| Bilinear phase blend reaching a 1e-3 rad gate that includes cos θ = 0 | unreachable: phase turns over inside the cell; measured 2.51e-3 rad | tracer energy unaffected (R = 1, T = 0 in TIR) | bounded analytically, `target_met = false`, first cell graded | W12 report; `lut.rs` docs |
+| Global case-insensitive material keys | a SCHOTT `BAF2` and a crystal `BaF2` cannot coexist; the last insert wins silently | wrong glass, no warning | catalogue-scoped lookup with ordered resolution and reported ties | `abfe03c` |
+| Fresnel coating answering the same interface twice per hit | 15.1 of 22 ns in `branch_amplitudes` | blocked seq polarized ≤ 1.35× | fused `Coating::answer` door (H1) | G1 report; `d1f754b` |
+| A 2×2 accumulation without a matrix (G1) | 0.4 % — noise | none | rejected | G1 report |
+| `interaction::Answer` as a thread-local scope (H1) | hidden control flow | — | replaced by a `Context` field in H1b, digests unchanged | plan §"Phase H review" |
+
+### 5.2 Sequential tracing and analyses
+
+Fixture: the Optiland Tutorial 3d Cooke triplet — radii 19.2459, −991.597,
+−35.6705, 23.7161, 995.722, −22.5734 mm; thicknesses 4 / 2.48561 / 4 / 1 / 4 mm
+of SK16, air, F2, air, SK16; image distance 39.0944 mm; EPD 10 mm; stop on
+Optiland's surface 4; 0.5876 µm primary; fields 0°, 14°, 20°.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Cooke EFL | 50.002 mm (traced 50.001378) | ±0.01 | `crates/taffeta-seq/tests/paraxial_reference.rs::the_cooke_triplet_has_the_published_focal_length` | `18ae835` |
+| Double Gauss EFL / back focal length | 100.2 / 61.418 mm (traced 100.207237 / 61.420024) | ±0.02 / ±0.01 | `…/paraxial_reference.rs::the_double_gauss_has_the_published_focal_length_and_back_focus` | `18ae835` |
+| Glass indices against their datasheets (n_d) | as tabulated | 2e-5 | `…/paraxial_reference.rs::the_glass_indices_match_their_datasheets` | `18ae835` |
+| Glass Abbe numbers | as tabulated | 0.5 | same | `18ae835` |
+| ABCD matrix against the y-nu trace | agree | 1e-10 (y), 1e-14 (u) | `…/paraxial_reference.rs::the_abcd_matrix_agrees_with_the_y_nu_trace` | `18ae835` |
+| ABCD determinant = n_object / n_last | equality | 1e-12 | same | `18ae835` |
+| Paraxial against the real ray trace (EFL) | 5.6e-12 relative | — | `crates/taffeta-seq/tests/paraxial_vs_real.rs` | `18ae835` |
+| Cooke on-axis spot RMS | 0.010743470 mm, digit-for-digit in an independent from-scratch tracer | exact | `crates/taffeta-seq/tests/spot.rs::the_cooke_triplet_on_axis_spot_radius_is_cross_checked` | `18ae835` |
+| Optiland tutorial RMS spot table, on axis (0.4861 / 0.5876 / 0.6563 µm) | 0.03072 / 0.03120 / 0.03341 mm | 1 % | `crates/taffeta-seq/tests/optiland_cooke.rs::the_tutorial_rms_spot_table_is_reproduced_on_axis` | `d0fc83c` |
+| Optiland tutorial off-axis spots (14°, 20°) | 0.022245 / 0.047679 mm against published 0.02225 / 0.04768 | 1 % | `…/optiland_cooke.rs::the_tutorial_off_axis_spots_are_reproduced` | `d0fc83c` |
+| Chief-ray heights, seven surfaces | match Optiland | 7e-6 mm | same | `d0fc83c` |
+| Cooke OPD RMS, on axis / full field | 1.483047 / 1.836861 waves against Optiland 1.483616 / 1.834063 | — | `crates/taffeta-seq/tests/opd.rs` (Cooke pins), C4 follow-up | `4b848a5` |
+| Fringe Z3 at full field | 0.130817 against Optiland 0.131278 | — | `crates/taffeta-seq/tests/seidel_zernike.rs::the_zernike_fit_matches_optiland` | `4b848a5` |
+| Noll Z3 at full field | 0.065411 against 0.065641 | — | same | `4b848a5` |
+| Seidel sums per surface against Optiland | match, with Optiland = the negative of Welford | 2e-5 (the SK16/F2 Sellmeier fits) | `…/seidel_zernike.rs::the_seidel_sums_are_the_negative_of_optiland` | `4b848a5` |
+| Chromatic Seidel sums | agree in Welford's convention | 2e-2 | `…/seidel_zernike.rs::the_chromatic_sums_are_reported_in_welfords_convention` | `4b848a5` |
+| Marginal heights and slopes, per surface | match Optiland | 1e-6 relative (1e-4 mm at the image) | `…/seidel_zernike.rs::the_paraxial_rays_match_optiland` | `4b848a5` |
+| Lagrange invariant | −1.8198511713310117 | 1e-9 | same | `4b848a5` |
+| Entrance pupil position | −9.60880437 mm | 1e-5 | same | `4b848a5` |
+| Traced ρ⁴ wavefront coefficient | +W040 = 8.156e-2 against 8.144e-2 | — | C4 follow-up | `4b848a5` |
+| Zernike energy identity rms(fit)² + rms(residual)² = rms(OPD)² | equality | 1e-9 | `seidel_zernike.rs` | `4b848a5` |
+| Paraboloid on-axis wavefront | flat | 1e-6 waves (measured 5.75e-12) | `crates/taffeta-seq/tests/opd.rs::a_perfect_paraboloid_has_a_flat_on_axis_wavefront` | `18ae835` |
+| Aberration-free off-axis system, Z2/Z3 | 1e-12 waves (the old expression gave −7.7e3 waves) | 1e-12 | C4 follow-up test | `4b848a5` |
+| Chief ray OPD | 0 | 1e-9 | `…/opd.rs::the_opd_of_an_off_axis_field_is_referred_to_the_chief_ray` | `4b848a5` |
+| Per-surface optical paths summing to the total | equality | 1e-12 | `…/opd.rs::the_per_surface_optical_paths_add_up_to_the_total` | `18ae835` (Neumaier summation added in `6c41af4`) |
+| FFT MTF against Optiland, 128 pinned values | worst absolute difference 1.9e-3 | 2e-3 | `crates/taffeta-seq/tests/psf_mtf_optiland.rs::the_cooke_fft_mtf_matches_optiland` | `86e7533` |
+| Geometric MTF against Optiland, 64 pinned values | worst absolute difference 1.6e-3 | — | `…/psf_mtf_optiland.rs::the_cooke_geometric_mtf_matches_optiland` | `86e7533` |
+| Strehl ratio, on axis | agree | 3.7e-3 relative | `…/psf_mtf_optiland.rs::the_cooke_strehl_ratio_matches_optiland` | `86e7533` |
+| Strehl at 20° | agree | 3.9e-5 | same | `86e7533` |
+| Aberration-free MTF, ideal and traced paraboloid | 2/π(φ − cos φ sin φ) | 3.5e-4 and 8.9e-4 | E3 report | `86e7533` |
+| Defocus 2/4/8 µm against Maréchal | matches | 0.02–0.6 % | E3 report | `86e7533` |
+| PSF transform against its autocorrelation | equality | 4.7e-15 | E3 report | `86e7533` |
+| Packet against scalar, per ray (position, direction, OPL, block reason, stopping surface) | equal | 1e-12 | `crates/taffeta-seq/tests/packet.rs` | `77a6c82` |
+| Irradiance, defocused f/40 disc, 397 rays, analytic 4.693670 | 4.672056 (0.53 % RMS, 0.90 % max) | — | `crates/taffeta-seq/tests/irradiance.rs::defocused_disc_matches_analytic_irradiance_and_beats_binning_noise` | `77bed0a` |
+| … the same map, binning at 397 rays | 22.05 % RMS | — | same | `77bed0a` |
+| Tube map against a 99 919-ray CloudInCell binning, 121 interior cells | 0.0185 % RMS | — | `…/irradiance.rs::tubes_at_400_rays_agree_with_dense_cloud_in_cell_binning` | `77bed0a` |
+| Annular baffle r ∈ [2, 5] mm | shadow strictly 0.0 | exact | `…/irradiance.rs::vignetting_aperture_keeps_clipped_region_dark` | `77bed0a` |
+| Lens energy closure, f/40 disc | 0.175 % | — | L1 report | `77bed0a` |
+
+#### Benchmarks
+
+| Case | Measurement | Baseline | Ratio | Conditions | Source |
+|---|---|---|---|---|---|
+| Seq trace, Cooke, per ray | 1.10–1.15 µs | 1.739 µs | 0.63× | release, quiet, after E1 | plan §"Phase E/D review" |
+| 721-ray Seidel + OPD + Zernike-37 | 0.456 ms (0.454–0.481), OPD 0.40–0.43, fit 0.046–0.050 | 2.09 ms | 0.22× | release, after F2 | F2 report; plan §"Phase F review" |
+| Same, 127 rays | 0.11–0.14 ms | 0.332 ms | ≈ 0.36× | release | plan §"Phase F review" |
+| Diffraction MTF, one field, 64² pupil, 256 padded | 3.80–3.99 ms (pupil trace 1.50–1.61, PSF 1.5–1.6, MTF 0.57) | 7.19–7.25 ms | 0.55× | release | F2 report; plan §"Phase F review" |
+| Packet bundle, Cooke, 721 rays | 3.63–3.67 M rays/s (3.22–3.26×) | 1.11–1.14 M rays/s | 3.22–3.26× | default build, one run A/B in-run | plan §"J1a review" |
+| Same under PGO + v3 | 5.49 M rays/s | — | 5.47× | `scripts/pgo-v3.sh bench` | same |
+| MTF pupil stage, 1 / 8 threads | 2.52–2.59× / 2.32–2.40× | — | — | default build | same |
+| Seidel + OPD(721) + Zernike, 1 / 8 threads | 2.36–2.53× / 2.05–2.17× | — | — | default build | same |
+| Forbes system, compile refusal against forced scalar | 0.99–1.00× | — | ≈ 1.00× | the refusal is one pass per bundle | same |
+| Packet polarized vs packet scalar, Cooke | 1.73× (default), 1.46× (PGO + v3) | — | — | same lane Fresnel path for both modes | J1b review report |
+| Packet polarized vs full scalar polarized | 0.29× (default), 0.18× (PGO + v3) | — | — | shared machine | J1b report |
+| Ray-grid ledger error, M1 beams against the deterministic tree | 1.16e-1 … 8.64e-3 on the 1-D plate, 4×4 → 64×64 | closed-form edge-quantisation term | — | release | `measured 2026-12-13`, [`results-data/raw/beam-m1-tables-2026-12-13.txt`](results-data/raw/beam-m1-tables-2026-12-13.txt) |
+| Tube-map estimate cost | 2.559 ms median (single-threaded) against a 9.241 ms trace | — | 27.7 % of trace (L1) | 10 267 rays, 64² grid, 5 runs, shared machine | L1 report |
+| Tube raster cost after L2 | 0.852 ms at 32 threads, 1.331 ms at 1 | 27.1 % (L1) | 10.0 % / 15.6 % of an 8.388 ms trace | 3 quiet runs, 3-surface singlet | L2 report; plan §"Review notes (2026-12-13)" |
+| Tube uncertainty cost | 2.130 ms at 32 threads, 3.964 ms at 1 | — | 25.4 % / 47.0 % of trace | same | L2 report |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Launcher placing the entrance pupil at the first vertex when the stop has no clear aperture | shifted off-axis beams by tan θ × 9.61 mm (2.40 mm at 14°, 3.50 mm at 20°) | the tutorial's off-axis spots were 2.8–3.4× too large (0.075153 / 0.135608 mm) | pupil position taken from the stop index alone | C4-follow-up and Cooke reports; `d0fc83c` |
+| OPD sign as implemented before C4 | the negative of the standard wavefront | pinned tests stated the negated convention | sign flipped to reference-minus-ray, pins inverted | C4 report; `4b848a5` |
+| Off-axis reference sphere weighed by the exit direction | 396-wave spurious tilt | full-field OPD meaningless | measured along the launch direction | C4 follow-up; `4b848a5` |
+| Silent 1e6 mm reference sphere when the stop has no clear semi-diameter | 1.485089 / 1.857864 waves against Optiland's 1.483616 / 1.834063 | wrong by 5× the real aberration | `ParaxialSystem::exit_pupil_position`; `SeqError::NoStop` if no stop | C4 follow-up |
+| ≤ 1 ms for the 721-ray analysis inside `taffeta-seq` (Phase C target) | 1.69 ms, 81 % of it core intersect + interaction | target deferred to Phase E | met later by F2's cache + parallel bundle (0.456 ms) | plan §"Phase C review", §"Phase F review" |
+| ≤ 5 ms diffraction MTF from inside the analysis files | 7.14–7.34 ms, of which the 4 096-ray pupil trace alone is 5 ms | target deferred | met by F2's pupil-grid reuse and parallel trace (3.80–3.99 ms) | plan §"Phase E/D review" |
+| 80° wide-field aiming without a fallback | 25 iterations, no stop hit | the fisheye case failed | multi-start fallback (`AimPath::MultiStart`) converges to 8.08e-10 mm | C3 report |
+| `lto = "fat"` + `codegen-units = 1` | nothing beyond 2–3 % | no bench moved | not adopted | F1 report |
+| A warm thread pool for the analyses | a cold `std::thread::scope` costs 210–250 µs at eight threads | would land 721 rays near 0.9 ms but double the 127-ray case | not taken; F2's batching won instead | E1 report |
+
+### 5.3 Waveguide: deterministic, roulette, guided roulette, sampled sources
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Out-coupler series, one in-coupled beam | 0.3 / 0.21 / 0.147 / 0.1029; delivered 0.7599 = 1 − 0.7⁴ | analytic | `crates/taffeta-waveguide/tests/eyebox.rs::efficiency_reproduces_the_analytic_out_coupler_series` | `18ae835` |
+| Scalar ledger, five fixtures, every bucket and field as bit patterns | expansion 776 interactions, rimmed expansion 808, Fresnel slab 18 840, cascade 80 050, light pipe 4 988 | bit-identical to digests recorded at `0963484` | `…/ledger.rs::the_scalar_ledgers_are_bit_identical_to_the_recorded_ones` | `26ce57d` |
+| Polarized ledger (fields, 3×3 operators, Stokes words, each detector hit) | bit-identical | digests recorded before the loop was touched | `…/ledger.rs::the_polarized_trace_is_bit_identical_to_the_recorded_one` | `26ce57d` |
+| Both orthogonal states deliver the scalar ledger (expansion plate) | equal | 1e-12 | `…/ledger.rs::both_states_deliver_the_scalar_ledger_on_the_expansion_plate` | `26ce57d` |
+| TIR pipe, 15 bounces | exits at (20.5, 0, 0.125) mm, no loss | 1e-9 | `…/light_pipe.rs`, milestone-1 report §5 | `18ae835` |
+| In-coupler momentum | n sin θ = 1.4 = λ/Λ | analytic | `…/in_coupler.rs::the_in_coupled_beam_carries_the_grating_momentum` | `18ae835` |
+| Symmetric plate → symmetric map | mirror-symmetric | below 1e-12 | `…/eyebox.rs::a_symmetric_system_gives_a_symmetric_map` | `18ae835` |
+| Ideal partial mirrors designed for equal output | 1/n each | analytic | `…/partial_mirror.rs::ideal_mirrors_designed_for_equal_output_deliver_one_over_n_each` | `18ae835` |
+| Flat cascade decay | geometric | analytic | `…/partial_mirror.rs::a_flat_cascade_decays_geometrically` | `18ae835` |
+| navette partial mirrors with absorption | ledger closes, deficit in `absorbed` | 1e-12 | `…/partial_mirror.rs::navette_partial_mirrors_close_the_ledger_with_absorption` | `03219e8` |
+| Graded coupler, per beam | flat at 0.25 | min/max 1e-16…2e-16 | milestone-1 report §6 | `18ae835` |
+| Roulette mean out-coupling | 0.7597 against the analytic 0.7599, 3 SE = 0.0091 | inside 3 SE | milestone-1 report §7 | `18ae835` |
+| 256-seed unbiasedness (J3 guided, scalar and Stokes) | 2.07 / 0.59 SE (scalar / Stokes); 1.86 SE reflection-only; 1.44 SE randomized table | ≤ 3 SE | J3 report; `cb03ec9` | `cb03ec9` |
+| Ledger closure under the roulette cutoff | ≤ 1e-10 per ray | 1e-10 | K1 report | `e525c41` |
+| Bias fixture (cutoff 0.04 against a 1e-12 reference), scalar RMS | truncation 45.73 %, roulette 1.83 % | — | K1 report | `e525c41` |
+| Facet array ledger, scalar and polarized (`af2044c` default) | closes, including `roulette_adjustment` | 1e-10 | `…/facet_array.rs::the_ledger_closes_scalar_and_polarized` | `e525c41` |
+| Sampled source, unbiasedness (fast tests) | 0.36 SE Sobol / 0.88 SE Pseudo; ledger ≤ 1e-10; 1-vs-4-thread bit-identical | — | `…/sampled_source.rs` | `4343b3c` |
+| Multi-position evaluation against separate runs | bit-identical | exact | `…/sampled_source.rs` | `4343b3c` |
+| Uniformity error bars, calibration (32 seeds, 262 144-ray reference) | min/max 0.830–1.224, CV 0.746–1.043 at B ≥ 8 | declared/measured within 0.8–1.25 | K3 review report | `4343b3c` |
+
+#### Benchmarks
+
+| Case | Measurement | Baseline | Ratio | Conditions | Source |
+|---|---|---|---|---|---|
+| 1-D expansion fixture, scalar | 2.36 M rays/s (2.35–2.42) | 1.72 M | +37 % | Phase B review, 3 runs | plan §"Scorecard" |
+| Same, later phases | 2.49 M (C), 2.40–2.54 M (C), 2.34 M (C2) | — | — | quiet machine | plan §"Phase C review"; C2 report |
+| Fresnel slab, scalar | 3.32 M (B) → 3.40 M (C) → 3.78 M (E) → 3.80–4.06 M (F) → 3.81–3.87 M (G) → 3.73–3.84 M (H) | 2.67 M at Phase A | +24 % … +52 % | release, 3 runs each | plan review tables |
+| 40-mirror cascade, default search | 637 k (B) → 693 k (C) → 741 k (E) → 680–732 k (F) → 694–749 k (G) → 706–750 k (H) | 556 k | +15 % … +34 % | release | plan review tables |
+| BVH broad phase against the linear scan | 5.8× on a 40-mirror cascade | linear scan | 5.8× | 40 000 rays, bit-identical | `d0fc83c` |
+| Waveguide polarized/scalar | 2.72–2.99× → 1.71× (B) → 1.48× (C) → 1.37× (C2) → 1.60× (E) → 1.47× (F) → 1.38× (G) → 1.46× region (H) | — | — | 8 runs per phase, medians | plan review tables |
+| Allocation per interaction (scalar / polarized) | 0.13 / 0.16 | 1.29 / 0.35 | 0.10× / 0.46× | release, counting allocator | W11 report |
+| Bytes per polarized interaction | 105 | 1 371 | 0.077× | same | W11 report |
+| Tree size, 40-facet array | 794 / 6 660 / 102 681 / 924 471 branches per ray at 1e-4 / 1e-6 / 1e-8 / 1e-10; 2-D 5.6e6 at 1e-10 | — | — | release | plan §"Phase H review" |
+| Tree size, returning-fold plate | 1 795 / 7 295 / 117 455 / 1 992 417 / 3 219 974 at 1e-4 … 1e-10, deepest branch 314 | — | — | release | G2 report |
+| Roulette vs deterministic, returning fold at 1 % RMS | eyebox-aware 52.3 ms against deterministic 73.7 ms | — | 1.4× | cutoff 1e-7, 1 % | G2 report; plan §"Phase G review" |
+| Eyebox-aware vs plain draw, deep plate (34 hits/ray) | 0.028× the plain draw's time at equal error (3.4 ms at 2.5 % rms against 18 ms at 6.5 %) | — | 36× | 3 release runs | E2 report; plan §"Phase E/D review" |
+| Eyebox-aware vs plain draw, 2-D expander at equal error | 5.4 ms against 423 ms | — | 1/78 | release | F3 report; plan §"Phase F review" |
+| Eyebox-aware vs plain draw, five reruns | 0.73–0.87× the plain draw's rate | — | — | best of 200 passes (was best of 5) | plan §"Phase F review" |
+| 1 % target on 40 facets, Phase H configuration | 1 425 rays, 22.43 ms, measured 0.728 % (K1 default) | 1 575 rays, 1.127 % before K1 | 0.90× rays, 0.65× error | 5 seeds, default batches | K1 review report |
+| 1 % target on 2-D facets | 9 360 rays, 169.33 ms, measured 0.694 % | 9 252 rays, 0.630 % before K1 | — | same | same |
+| Conservative stop rule at 1 % | ≥ 87.5 % of seeds ≤ 1.1 %, medians 0.43–0.79 %, at ≈ 2.4× rays | — | — | 24 seeds | J3 round 2 report |
+| Sampled source B1, 40 facets, deterministic | Pseudo 20 992 rays against Sobol 1 024 | — | 20.5× | 3×3 eyebox, 5-D source, 16 seeds | K3 report |
+| Sampled source B1, 2-D facets, batch 64 | 768 against 320 rays | — | 2.4× | — | same |
+| Guided roulette, 40 facets at 1 % | 26.1 ms / 1 564 rays | deterministic 13.4 ms; eyebox-aware 22.4–24.9 ms | — | Phase H configuration, 5 seeds | J3 report; K1 review |
+| Guided roulette, 2-D at 1 % | 21 961 rays, 355.5 ms | eyebox-aware 21 789 rays, 405.3 ms | 11 % faster in wall time | round 2 | J3 round 2 report |
+| RQMC on the draws (J2), 40 facets / 2-D / fold | 1 350 vs 1 475; 7 803 vs 9 351; 3 275 vs 3 150 rays | — | 1.09× / 1.20× / 0.96× | 24 seeds, Phase H configuration | J2 report; plan §"J2 review" |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Cascade walls cost ≤ 5 % (Phase A) | +7 to +17 % with the corrected test; the shipped test kept the worst of five runs and printed the cost with the wrong sign | the only missed target of Phase B | fixed, then met in C1 (−2.2 % median; full rim +54…60 % → +12.5 %) | plan §"Scorecard"; W11 report |
+| Roulette ≥ 10× faster than deterministic at 1 % (F3, G2, H2) | F3: deterministic 4.6× *faster*; G2: 1.4×; H2: 2.8× extrapolated, then withdrawn to 26.1 ms against 14.8 ms | the target is only reachable on a plate with ≈ 7× more hits per ray than any measured (N ≥ 7.9e5 at 80 mm against 1.15e5) | not chased further without a real design that needs it | plan §"Phase F review", §"Phase G review", §"Phase H review" |
+| Eyebox look-ahead as a general win (C1) | exact on the expansion fixture, which *is* the deterministic trace (335 vs 335 hits) | unproven where it mattered | carried to E2/F3/G2, where it wins only when the tree explodes | plan §"Phase C review" |
+| Guided roulette (J3) | misses all three targets (40 facets 26.1 vs 13.4 ms; 2-D 9 433 vs 9 351 rays; fold 3 539 vs 3 150) | no default change | opt-in; `EyeboxAware` stays the default | plan §"J3 review" |
+| Guided cutoff applied to unweighted power | bias 2.2 / 28.0 / 2.0 % at 1e-4 | would have made every guided row optimistic | `1/p` folded into the transported weight | J3 round 2 report |
+| First-crossing stop rule | single runs reach 1.4–1.8 % at a 1 % request | over-optimistic error bars | `StopRule::Conservative` (opt-in) or honest inflation | J3 round 2 report |
+| RQMC on roulette draws (J2) | 1.09× / 1.20× / 0.96× against a ≥ 1.5× bar; variance slope still ≈ −1 | the line was closed | no-go; code kept on `experiment/j2-rqmc` | plan §"J2 review" |
+| Optional stochastic source in J2 | the sources are discrete grids, so there was nothing to scramble | part of J2 was not buildable as written | dropped, then built properly in K3 | J2 report |
+| A 0.5 % bias floor at the default cutoff 1e-4 | below-cutoff `Worth::Split` branches were dropped without re-weighting | no roulette target below 0.5 % was reachable | K1 unbiased cutoff, default in roulette mode | plan §"Phase K" |
+| `batch_of` cycling `rays[i % len]` with a Sobol stream | stride-9 aliasing: the 2-D fixed-N row regresses to 0.26×, flipping to 4.03× when grouped at 1e-6 | — | avoided by construction in K3 | J2b report |
+| Polarized ledger inventing energy on `Regional` faces | summed to 94.81 or 60.04 where scalar sums to 151.98 (35 % invented) | a wrong number in every polarized waveguide report | `Interaction::kind_at`, digest re-pinned | E2 report; plan §"Phase E/D review" |
+| Roulette look-ahead timing test keeping the best of 5 | swung ≈ 3× between runs, failed its assertion once | a flaky bench claim | best of 200; 0.73–0.87× in five reruns | plan §"Phase F review" |
+| Culling a non-transverse `ŝ` on conical diffraction orders | up to 60 % of one input state booked as absorbed | wrong polarized results on gratings and at normal incidence | `turning_pair`, four tests, digests re-pinned | plan §"Phase F review"; G1 report |
+
+### 5.4 Exact beams: M1 and M1b
+
+Fixture set: partial-mirror cascade, 40-mirror cascade, 8-facet array, 40-facet
+array, 1-D expansion plate, 2-D expansion grating plate (1.5 mm, n = 1.75,
+532 nm, 40 facets at 26.57°).
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Beam energy ledger closure | ≤ 5.6e-16 (worst row); 2.22e-16–5e-15 in the fresh run | 1e-12 target | `crates/taffeta-waveguide/tests/beam.rs::m1_validation_and_speed_tables` | `404b4d6` |
+| Polarized beam Stokes against `Tracer::trace_polarized` (30° Fresnel split, 1-D plate) | matches | < 1e-9 relative | `…/beam.rs` | `404b4d6` |
+| Beam efficiency against 1 048 576 roulette rays, 8-facet array | beam 0.4304405, roulette 0.4305863 ± 0.0001504 (95 % CI), \|diff\| 1.458e-4 | 1.90σ, inside the CI | `…/beam.rs` | `404b4d6` |
+| Slab fast path against the general 3-D path | agrees (open and absorbing rims) | < 1e-12 | `…/beam.rs` | `404b4d6` |
+| `PathSignature` re-weighting reproduces `DetectorBeam::power` | exact | < 1e-12 (M1), ≤ 1e-12 (M1b `Signature`) | `…/beam.rs` | `404b4d6`, `28d4585` |
+| M1b merging against unmerged M1 | agrees | 1e-10 | `…/beam.rs::m1b_merge_bench_and_profile` | `28d4585` |
+| M1b ledger closure, all policies | closes | 1e-12 (measured 0–5e-15) | same | `28d4585` |
+| Default merge policy is `Auto` with a per-piece cutoff | pinned on the 8-facet array against M1 | — | `…/beam.rs` (default-policy test) | `af2044c` |
+| Ray-grid error against the closed-form edge-quantisation term, 4×4 … 64×64 | 1.16e-1 / 1.16e-1 / 8.88e-3 / 8.88e-3 / 8.88e-3 (partial-mirror cascade) | the closed form, to 1e-9, at every grid size | `…/beam.rs` | `404b4d6` |
+| … 1-D expansion plate | 1.39e-1 / 6.04e-2 / 3.01e-2 / 1.74e-2 / 8.64e-3 | same | same | `404b4d6` |
+| … 8-facet array | 4.29e-2 / 8.35e-3 / 2.70e-3 / 2.79e-4 | same | same | `404b4d6` |
+| … 40-mirror cascade | 2.14e-1 / 3.56e-2 / 2.68e-2 (32×32) / 4.42e-3 | same | same | `404b4d6` |
+
+#### Benchmarks
+
+Fresh run, `measured 2026-12-13` at `af2044c` on the machine in §1, single
+release run, `--test-threads=1`; raw output in
+[`results-data/raw/beam-m1-tables-2026-12-13.txt`](results-data/raw/beam-m1-tables-2026-12-13.txt) and
+[`results-data/raw/beam-m1b-merge-2026-12-13.txt`](results-data/raw/beam-m1b-merge-2026-12-13.txt).
+
+| Case | Measurement | Baseline (roulette < 0.1 % rel SE) | Ratio | Conditions | Source |
+|---|---|---|---|---|---|
+| 2-D expansion plate, slab fast path | 0.51 ms | 539.92 ms (359 424 rays) | 1048.8× | release, one run | measured 2026-12-13 |
+| 2-D expansion plate, M1 report | 1.17 ms | 628.35 ms | 535.5× | worker's shared machine | [`2026-12-13_m1-exact-polygon-beam-tracing-for-planar-waveguides_4ee578.md`](results-data/worker-reports/2026-12-13_m1-exact-polygon-beam-tracing-for-planar-waveguides_4ee578.md) |
+| 8-facet array (cut 1e-6) | 11.19 ms | 347.62 ms (52 224 rays) | 31.1× | release | measured 2026-12-13 |
+| 8-facet array, M1 report | 17.23 ms | 376.15 ms | 21.8× | shared machine | M1 report |
+| 40-facet array (cut 1e-4) | 76.18 ms (13 911 beams) | 1 328.53 ms (101 376 rays) | 17.4× | release | measured 2026-12-13 |
+| 40-facet array, M1 report | 119.03 ms | 1 487.09 ms | 12.5× | shared machine | M1 report |
+| 40-mirror cascade | 1.12 ms | 23.33 ms (10 240 rays) | 20.8× | release | measured 2026-12-13 |
+| 40-mirror cascade, M1 report | 2.78 ms | 27.15 ms | 9.8× | shared machine | M1 report |
+| Slab fast path against the general 3-D path | 0.059 vs 0.103 ms (1-D), 0.51 vs 0.88 ms (2-D) | — | 1.75× / 1.71× | release | measured 2026-12-13 |
+| Same, M1 report | 2.39× (2-D), 1.73× (1-D) | — | — | shared machine | M1 report |
+| M1b `Auto` on the 2-D plate | 0.331 ms (257 pieces) | `None` 0.383 ms; roulette 575.64 ms | 1741.2× | median of 3 | measured 2026-12-13 |
+| M1b `Auto` on the 8-facet array | 8.544 ms (3 172 pieces) | `None` 9.693 ms; `Geometry` 87.18 ms | 0.88× `None`, 31.1–39.2× roulette | median of 3 | same |
+| M1b `Auto` on the 40-facet array | 41.242 ms (12 790 pieces) | `None` 72.570 ms; `Geometry` 2 061.867 ms | 0.57× `None`, 31.1× roulette | median of 3 | same |
+| M1b `Auto` on the 40-mirror cascade | 0.828 ms (84 pieces) | `None` 0.824 ms | 1.01× | median of 3 | same |
+| M1b `Auto` on the partial-mirror cascade | 0.029 ms (10 pieces) | `None` 0.024 ms | 1.20× (fixed worklist cost) | median of 3 | same |
+| M1b `Geometry` on the 40-facet array | 2 061.867 ms (512 657 pieces, peak 7 944) | — | 28× *slower* than `None` | median of 3 | same |
+| M1b stage profile, `Auto` at 40 facets | overlay 6.04 ms (14.6 %), visibility 25.22 ms (61.1 %), hits 7.25 ms (17.6 %) of 41.24 ms | — | median of 3 | same | same |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| ≥ 100× over roulette on the facet arrays (M1 target) | 535× on the plate, but 21.8× (8-facet) and 12.5× (40-facet) unmerged | M1b was supposed to close the gap | M1b closed it only on plates | plan §"Review notes (2026-12-13)" |
+| Full `Geometry` merging on reflective arrays | 512 657 pieces against 13 911 unmerged beams; 2.06 s against 72 ms | fragmentation, not merging | `Auto` policy with exact-coincidence hashing and a non-fragmenting trial overlay | M1b report; `28d4585`, `af2044c` |
+| `Signature` merging as the cheap compromise | more pieces than `None` on both reflective arrays (6 469 vs 3 668; 20 705 vs 13 911) | slower and no bound | kept only because it makes M1c re-weighting exact | M1b report |
+| M1's original ray-grid agreement target ("within 1e-9 of the deterministic tree") | cannot hold: a cell-centre grid places each beam edge to one column, and 16/32/64 alias to the same value on the partial-mirror cascade | the target was wrong, not the code | target restated as the closed-form edge-quantisation term, checked at every grid size | `eeba19d`; plan §"Review notes" |
+| M1c trace-once-re-weight and finite-pixel Gauss–Legendre quadrature | not built; the `PathSignature` hook exists and is tested to ≤ 1e-12 | the optimizer case is unproven | left as the next stage | plan §"M1c"; M1 addendum report |
+| M1b worker's 2-D plate figure as the headline | 1510× at that commit, 1741× after `Auto` | headline moved | quote the current policy and the date | M1b report; `af2044c` |
+
+### 5.5 Colour (C1)
+
+`crates/taffeta-color` has no dependency on `taffeta-core`: CIE observers,
+V(λ) and the photometric constants come from navette 0.12, and everything is
+computed from them.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Colour-matching functions outside 360–830 nm | exactly [0, 0, 0] | exact | `crates/taffeta-color/tests/color_tests.rs::cmf_observers_and_bounds` | `91448fd` |
+| ȳ(555 nm), both observers | > 0.9 | — | same | `91448fd` |
+| Display white (equal-energy through the CIE observer) | r = g = b = 1 | 1e-3 | `…/color_tests.rs::wavelength_display_rgb_spectrum_progression_and_bounds` | `91448fd` |
+| D65 chromaticity (x, y) | (0.3127, 0.3290) | 1e-4 each | `…/color_tests.rs::equal_energy_and_d65_chromaticity` | `91448fd` |
+| D65 correlated colour temperature (McCamy) | 6504 K | ±50 K | same | `91448fd` |
+| D65 u′v′ | (0.1978, 0.4683) | 1e-4 each | same | `91448fd` |
+| A line set of weight 2.5 through the CMF table | 2.5 × the tabulated CMF | 1e-12 | same | `91448fd` |
+| 1 W at 555 nm | 683 lm (683.002 lm/W) | 0.1 % | `…/color_tests.rs::photometry_peak_and_flat_efficacy` | `91448fd` |
+| `luminous_efficacy(555 nm)` against the flux of a 1 W monochromatic source | equal | 1e-12 | same | `91448fd` |
+| Equal-energy white flat-efficacy | 182.45783605751407 lm/W | 1e-9 | same | `91448fd` |
+| Scotopic > photopic, mesopic strictly between | ordering | — | same | `91448fd` |
+| Lux from a 555 nm 1 W source; luminance from 1 000 cd over 0.1 m² | equal to the flux; 10 000 cd/m² | 1e-9 each | same | `91448fd` |
+| `XyzMap` on a uniform map | no excluded cells; Δu′v′ = 0; luminance min/max = 1 | 1e-12 | `…/color_tests.rs::xyz_map_uniformity_and_dark_exclusion` | `91448fd` |
+| Δu′v′ on a hand-computed two-cell map | the hand value | 1e-12 | same | `91448fd` |
+| CIEDE2000 on a uniform map | 0 | 1e-12 | same | `91448fd` |
+
+#### Benchmarks
+
+None. The crate is closed-form arithmetic on small tables; no cost test was
+written and none is claimed.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| The viewer's hand-made wavelength-to-RGB ramp | not colour-managed, no constant-luminance desaturation | ray colours outside sRGB clipped per channel | replaced by navette CMF + constant-luminance desaturation toward D65 | `91448fd`; `9bf380` report |
+| Porting colour-science's conversions | a licence and a dependency for arithmetic | — | re-derived; McCamy CCT and trapezoidal flux checked against `.references/colour` | C1 report |
+| A per-channel clipping path for out-of-gamut colours | hue shifts and a luminance drop | — | desaturate toward white, never clip | C1 report |
+
+### 5.6 Format 1 and ISO 10110
+
+The document format (`taffeta.component/1`, `taffeta.assembly/1`) is spec'd in
+`docs/format-1.md`. Its "reference values" are not physical constants but
+pinned structural invariants, which is what makes them checkable.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| `.zmx` fixtures that import | 18 of 18 | — | `crates/taffeta-io/tests/tpt_zmx.rs`, `crates/taffeta/tests/import.rs` | `26ce57d` |
+| Example documents validating against the JSON Schema 2020-12 files | 8 of 8, plus their DTO serializations | — | `crates/taffeta-io/tests/round_trip.rs`, `schema_alignment.rs` | `82d0140` |
+| Negative mutations rejected by the schema | 37 of 37 | — | T7a P2b tests | `c30a9b2` |
+| Codes emitted by the strict loader | E001–E025, W001–W009 (documents); E028–E042, W011–W015 (ISO 10110 additions) | exact code, exact path | `crates/taffeta-io/tests/errors.rs` | `82d0140`, `d5b2e4c`, `12aceeb`, `c30a9b2` |
+| One code stated in both units (`power_fringes` and `power_nm`, `power_mm` and `radius_mm`) | rejected | exact | `schema_alignment.rs`, `d5b2e4c` | `d5b2e4c` |
+| Mixed or incomplete `test_area` | E036; W014 past the clear aperture | exact | `c30a9b2` | `c30a9b2` |
+| Slope in `urad/mrad/arcmin/arcsec`, 1d/2d, with a sampling length and interval | E037, E038 on a violation | exact | `c30a9b2` | `c30a9b2` |
+| Wavefront `13/` (ISO 10110-14) PV/RMS in nm, single/double pass, target Zernike terms | E039, E040 | exact | `c30a9b2` | `c30a9b2` |
+| Coating requirement (ISO 10110-9) R/T/A over a band at an AOI and polarization | E041, E042; W015 on an absorbing face | exact | `c30a9b2` | `c30a9b2` |
+| Material scopes (ISO 10110-18): raw blank `00/ 01/ 02/`, assembly `10/ 11/ 12/` | E030 for both striae methods, E031 for `no_requirement` | exact | `12aceeb` | `12aceeb` |
+| Texture bands (ISO 10110-8), deprecated `rq_nm` beside `roughness` | E032; W013 and E033 | exact | `12aceeb` | `12aceeb` |
+| Chamfer width as a value or a range; protective flag | E034, E035 | exact | `12aceeb` | `12aceeb` |
+| Catalogue-scoped glass resolution | exact spelling wins, then case-folded, ties reported at the winning rank | — | `crates/taffeta-io/tests/presets.rs`, `library.rs` | `abfe03c` |
+| Cement gap | the bond thickness is the single gap source | — | `crates/taffeta-io/tests/placement.rs` | `82d0140` |
+| Authored frames against resolved placement | warning, in position and tilt | — | same | `82d0140` |
+| Adding the ISO 10110 fields | existing documents load unchanged; no digest moved | — | all Format 1 tests | `d5b2e4c`, `12aceeb`, `c30a9b2` |
+
+#### Benchmarks
+
+Load cost is not benchmarked; the loaders are not on any measured hot path.
+The one cost number in the Format 1 line is scope: `resolve_placements` and the
+schema-alignment test run inside the normal suite.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Lenient JSON parsing | a typo becomes a wrong optic, not an error | silent wrong designs | `deny_unknown_fields` with two named escape hatches | `82d0140`, `format-1.md` |
+| CSG apertures | drawings carry 2-D shapes | — | 2-D apertures with decenter and obscuration | `format-1.md` §4 |
+| Authoring every instance frame | two sources of truth drift invisibly | — | relations resolve placement; authored frames warn | `format-1.md` §1 |
+| Absorptance as a coating property | the branch set stops being finite | — | absorption is an interaction | `format-1.md` §3 |
+| Parts 2–4 of ISO 10110 (now superseded by Part 18) | would encode withdrawn codes | — | Part 18 scope, recorded in `format-1.md` | `d5b2e4c` |
+| Catalogue steps, homogeneity focus term, material scope on assembly documents | deferred (P3) | not loadable yet | recorded as deferred with the reason | `12aceeb`, `c30a9b2` |
+| The old string form of the 5/C and 5/L allowances | ambiguous parsing | — | structured form adopted, string form warns W012 | `d5b2e4c` |
+
+### 5.7 Build settings (I1) and PGO
+
+The I1 review ran the whole ignored bench suite in release, with a separate
+target directory per variant, two sessions of three interleaved rounds each,
+medians per variant, and its own baseline in each session. PGO via `cargo-pgo`
+0.3.0, trained on the **normal** test suite (894 tests), never on the benches
+it is measured with.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Every pinned result under `x86-64-v3` | all 894 tests pass; FMA rounding moves nothing | exact | whole suite | `64f41cc` |
+| Every pinned result under PGO + v3 | all 894 tests pass | exact | whole suite | `64f41cc` |
+| Cull cost assertion | cull no dearer than the solver + 10 % | 10 % | `cull_tests::the_cost_of_a_miss_and_of_the_cull` | `02954a7` |
+| Roulette look-ahead target-table assertion | keeps its claim; the PGO counter-example is recorded in the report | — | `roulette::the_target_table` | `02954a7` |
+
+#### Benchmarks
+
+Speed against the default release build; above 1 is faster.
+
+| Bench | `codegen-units = 1` | `x86-64-v3` | PGO | PGO + v3 |
+|---|---|---|---|---|
+| seq Cooke, scalar | 0.87× | 1.01–1.02× | 1.06× | 1.06× |
+| seq Cooke, polarized | 0.97× | 0.98–0.99× | 1.09× | 1.04× |
+| waveguide polarized pair, scalar | 0.95× | 0.81–1.00× (noisy) | 1.22× | 1.18× |
+| waveguide polarized pair, polarized | 0.96× | 1.03–1.04× | 1.14× | 1.21× |
+| Fresnel slab | 0.98× | 1.03–1.05× | 1.17× | 1.20× |
+| cascade, default search | 1.01× | 1.12× | 1.10× | 1.26× |
+| 40-mirror cascade, tree | 1.03× | 1.13–1.14× | 1.16× | 1.25× |
+| facet array, deterministic 1e-6 | 0.96× | 1.06–1.10× | 1.19× | **1.34×** |
+| roulette, deterministic | 0.99× | 1.02–1.06× | 1.05× | 1.02× |
+| Cooke MTF; Seidel + OPD + Zernike | 1.03×; 1.00× | 0.97–1.06×; 0.96–1.00× | 1.03×; 1.00× | 0.99×; 1.00× |
+
+Source for every row: plan §"Phase I review (I1: build settings)", measured
+2026-12-12, commit `64f41cc`.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| `codegen-units = 1` | 0.87× on the seq trace (−13 %); slows v3 when combined | a loss | **rejected** | plan §"Phase I review (I1)" |
+| `lto = "fat"` + `codegen-units = 1` (Phase F) | nothing beyond 2–3 % | a loss | **rejected**; not retried | F1 report |
+| `x86-64-v3` in the default profile | needs an AVX2/FMA CPU | would break the baseline wheel and phase comparability | local and bench builds only, `scripts/pgo-v3.sh` | `64f41cc`, `1fc8ce5` |
+| PGO for the published wheel | works on baseline x86-64 (+5–22 %) | an unreleased decision | left to the owner | plan §"Phase I review (I1)" |
+| Two timing assertions on the edge under faster builds | the far-miss cull cost drops to 19–22 ns, level with the solver; the look-ahead check failed once in six PGO runs | flaky bench claims, not correctness | given stated tolerances (J0) | `02954a7` |
+| A scalar-only benchmark under PGO + v3 | 1.00 M rays/s against 1.13 M on the default build, because the profiles weight the packet path | reads as a regression that is not one | documented | plan §"J1a review" |
+
+### 5.8 Python bindings (D, F4, G3, H3, K5/J4)
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Wheel ABI | `cp310-abi3` (one wheel per platform, not per version) | — | `maturin` build in CI (artifacts only) | `86e7533` |
+| pytest count, by phase | 38 (D) → 61 (F4) → 65 (G3) → 77 (H3) → 94 (K5) | all pass | `crates/taffeta-py/tests/` | `86e7533`, `d0c490d`, `e63f13f`, `d1f754b`, `a5a018e` |
+| `mypy --strict` on the tests and the stub | clean | — | CI and review | same |
+| Names in the generated API reference | 127 | — | `docs/render_api_reference.py` | `a5a018e` |
+| Python numerical results against the Rust fixtures | equal (the packet kernel is called, not re-implemented) | — | `tests/test_sampled_eyebox.py`, `test_sampled_mtf.py` | `a5a018e` |
+| Platforms with a wheel | Linux x86_64, Linux aarch64, macOS universal2, Windows | — | artifacts-only CI | `e63f13f` |
+| Publishing | nothing published; no token, no `id-token`, no environment in the workflow | — | workflow file | `e63f13f` |
+
+#### Benchmarks
+
+| Case | Measurement | Baseline | Ratio | Conditions | Source |
+|---|---|---|---|---|---|
+| Python against Rust, wheel 0.1.0 | 0.98–1.02× | Rust | ≈ 1.0 | release wheel, clean venv | `86e7533`; plan §"Phase E/D review" |
+| Python overhead, wheel 0.2.0 | 0.87–0.95× | Rust | < 1.0 (measurement noise) | idle machine | plan §"Phase F review" |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Re-implementing estimators in the Python layer | the packet kernel was already reachable through `Launcher::trace_pupils` and `Mtf::geometric_sampled` | would duplicate physics | binding only | K5 report |
+| Publishing to PyPI | the name `taffeta` was unclaimed at the Phase D check | an owner decision | nothing published | plan §"Phase E/D review" |
+| The `Detector` tilt in H3 | open since Phase H; H3's 2-D test binned one axis instead | — | closed in K5 (J4 folded in) | plan §"Phase H review"; K5 report |
+| `PupilSampling` as a type alias of `PupilPattern` | a nit once `PupilPattern` gained `Sobol` | none | left as is | K4 report |
+| Binding J2 | J2 is not on `main` | — | nothing to bind | K5 report |
+
+### 5.9 The viewer (V0–V5)
+
+A side project with its own workspace. It carries no benchmark, and no
+performance claim is made for it in this document.
+
+| Item | Result | Decision | Commit |
+|---|---|---|---|
+| V0 window + off-screen wgpu viewport | builds and opens | accepted | `b4cbaca` |
+| V1 tessellation of optical surfaces into closed lens and plate solids | 5 presets render | accepted | `ffa9849` |
+| V2 shading and analytic-surface picking | — | accepted | `3139e8a` |
+| V3 sequential ray fans and recorded waveguide paths | — | accepted | `2a21b74` |
+| V4 GPUI panels, optical presets, PNG capture | — | accepted | `8c99f61` |
+| V5 Zemax standard and even-asphere prescriptions load | — | accepted | `97e29f3` |
+| Move to `viewer/` with its own workspace and lock file | `gpui-kit` and `wgpu` never enter the engine build, tests or `Cargo.lock` | accepted | `e5a5943`, `9622248` |
+| Ray colours | replaced the hand-made ramp with `taffeta-color` | accepted | `91448fd` |
+
+Rejected: an `egui` shell (the plan records `gpui-kit` chosen instead, and the
+window/render split that follows from it), and keeping the viewer crates in
+`crates/` (it pulled `gpui-kit` and `wgpu` into the engine's dependency graph
+and lock file).
+
+### 5.10 Repository tooling and documentation
+
+| Item | Result | Decision | Commit |
+|---|---|---|---|
+| Rustfmt adoption | `rustfmt.toml` (edition 2024, `max_width = 120`, stable options only), one repo-wide run, nine `#[rustfmt::skip]` attributes on hand-aligned data tables | accepted; listed in `.git-blame-ignore-revs` | `2928962`, `2ed5312` |
+| `.gitignore` restored | an unrelated local edit had slipped into the rustfmt commit | fixed | `e83932e` |
+| Vendored references moved to `.references/` | the materials database test had been skipping silently since the move; it now runs | fixed | `e5c7a93` |
+| `.gitattributes`: shell scripts LF | CRLF breaks bash | fixed | `8a9cb4b` |
+| Licence change to MPL-2.0 | upstream MIT notices shipped in `licenses/`; the wheel carries them | accepted by the owner | `f5b5c55` |
+| `scripts/pgo-v3.sh` | trains on the normal test suite, retrains when profiles come from another commit, builds into `target/pgo-v3` | accepted | `1fc8ce5` |
+
+Rejected: a `#[rustfmt::skip]` on candidate-case tables inside `for … in […]`
+heads (stable rustc rejects attributes on expressions, E0658), so those two
+tables keep the formatter's layout instead — [`2026-12-13_task-one-shot-rustfmt-adoption-for-taffeta_b9df08.md`](results-data/worker-reports/2026-12-13_task-one-shot-rustfmt-adoption-for-taffeta_b9df08.md).
+
+## 6. Open targets
+
+Targets from the plan that are not met, with the best measured value so far and
+what would move them.
+
+| Target | Set by | Best measured so far | Status | What would move it |
+|---|---|---|---|---|
+| Seq polarized/scalar ≤ 1.35× on a Fresnel-only design | Phase G, kept in H and J1b | 1.40× (G1, 1.37–1.42, 8 runs); 1.46× in the Phase H session, with an interleaved A/B showing no change from Phase G; packet polarized / packet scalar 1.73× default and 1.46× PGO+v3 | **open** | more packet lanes (AVX2 in the default build), or a cheaper field transport; the H1 door removed what it could (1.05× on real coatings) |
+| M1b ≥ 100× over roulette with < 0.1 % error on the facet arrays | M1 (2026-12-13) | 31.1–39.2× (8-facet, `Auto`), 31.1× (40-facet, `Auto`), 1741× on plates; unmerged M1 gave 12.5× | **met on plates only** | M1c re-weighting (trace once, evaluate region efficiencies as monomials), or a merging scheme that tolerates incommensurate ghost shifts; M2/M3 for the stochastic residue |
+| Tube-map estimate ≤ 10 % of trace time | L1 validation targets | 10.0 % at 32 threads (parallel raster, L2), 15.6 % single-threaded; 25.4 % with the uncertainty estimate | **met at 32 threads, open single-threaded and with uncertainty** | the remaining cost is the raster and the 6×6 LDLᵀ fit per vertex; a fused per-cell kernel would be the next step |
+| Roulette ≥ 10× faster than deterministic at 1 % RMS | Phase F/G, restated by H2 | 1.4× (G2); deterministic still wins on the facet arrays (14.8 ms against 26.1 ms) | **abandoned with a criterion**: needs N ≥ 7.9e5 hits per ray at a 1 % target, where the best measured plate offers 1.15e5 | a real design that needs it; otherwise not worth chasing |
+| M1c: a full uniformity and efficiency evaluation < 1 ms per design | M1c design | not implemented; the `PathSignature` hook reproduces traced power to ≤ 1e-12 | **not started** | the merged monomial table and the fast eyebox evaluator |
+| L3: waveguide tube sheets by path signature | L1–L5 order | in progress, uncommitted (`opticsWolf/l3-waveguide-tubes`); the worktree has `Eyebox::irradiance_map`, `Uniformity::from_irradiance`, exact pupil-disc integration and tests for exact agreement against M1 on planar benches | **in progress** | finish the tests and measure; nothing is claimed yet |
+| L4 ray differentials, L5 adaptive KDE, Python bindings for light levels | L1–L5 | designed only | **not started** | the shape operator per hit; a k-d tree for the KDE bandwidth |
+| M2 control variates ≥ 10× variance reduction; M3 weight windows ≥ 3× fewer rays | M2/M3 | designed only | **not started** | both need a deterministic map (M1 or L3) first |
+| Monte Carlo manufacturing tolerances (T1–T5) | after Phase K (design) | designed only; the ISO 10110 fields it needs are in place (`d5b2e4c`–`c30a9b2`) | **not started** | T1 perturbation model, then the Sobol sampler already in core |
+| Ghost analysis, multi-line spectral source with hero wavelengths, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | designed only; T7a (the Format 1 gaps) is done | **not started** | — |
+| Laser gain models G1–G4 | deferred stage | designed only | **deferred by the owner** | — |
+| Publish the Python wheel to PyPI | owner's decision | nothing published; no token in the workflow | **owner's call** | — |
+| G2's 10× verdict: which deterministic row to charge against | G2 report asks the plan to record it | 7× against the 1 % cutoff row, 2.6× against the 0.1 %-converged row (`2e-9`, 310 610 hits/ray, 204 ms, 0.029 %) | **ambiguous** | one sentence in the plan; the choice moves the verdict between 7× and 2.6× |
+| `PupilSampling` is a type alias of `PupilPattern` | K4 review nit | could go now that `PupilPattern::Sobol` exists | **nit, open** | — |
+| An 8-lane packet kernel / AVX2 in the default build | not attempted | 4 lanes under `pgo-v3.sh`; the default build has SSE2 (2 lanes) | **not attempted** | lane width is the bound: 3.22× default against 5.47× under AVX2 |
+
+For context on the suite itself: at `af2044c` the whole workspace passes —
+1 079 tests passed, 0 failed, 58 ignored, across 92 test binaries (measured
+2026-12-13 by `cargo test --release --workspace`; raw output not kept, the
+summary line is quoted here).
+
+## 7. Where the sources disagree, and what could not be read
+
+Two sources that disagree are both shown, with an explanation where one exists.
+
+1. **M1's speed-up over roulette.** 535.5× (2-D plate, M1 report and commit
+   `404b4d6`), 1048.8× (my run of the same test at `af2044c`, `MergePolicy::None`),
+   1741× (M1b `Auto`, `af2044c`). Three things differ at once: the merge policy
+   in effect, the machine, and the parallelism. The beam tracer is
+   single-threaded while the roulette baseline runs over rays with rayon, so a
+   loaded machine depresses the *beam* time relatively more and *raises* the
+   ratio — yet the worker's ratio is the *lower* one, and its absolute beam
+   times are 2× mine (1.17 ms against 0.51 ms on the plate, 119 ms against
+   76 ms at 40 facets) while its roulette times are similar (628 ms against
+   540 ms). The likeliest reading is a slower single-threaded beam path on the
+   shared machine. **Use the ratio only with its absolute times**, as the table
+   in §5.4 does.
+2. **The slab fast path.** 2.39× (M1 report) against 1.71–1.75× (my run). Both
+   are the same test; the difference is measurement, not code, and it moves in
+   the opposite direction to row 1, which is what suggests noise rather than a
+   consistent machine effect.
+3. **The J1b polarized ratio has three values.** Commit `e69c51f` says 1.30×
+   the scalar packet (1.12× PGO+v3) and 0.22× the full scalar polarized tracer;
+   the worker's completion message says 1.16× and 0.85× packet scalar on a
+   shared machine (0.29× and 0.18× scalar polarized); the J1b review says 1.73×
+   default and 1.46× PGO+v3 for the *explicit-Fresnel* Cooke, with both packet
+   modes on the same lane Fresnel path. The review is the fair comparison — it
+   removed the path asymmetry that made the earlier ratios flattering — and it
+   is the one the open target refers to.
+4. **Seq polarized/scalar across sessions.** 1.40× (Phase G), 1.45× (E/D),
+   1.46× (Phase H). The Phase H review ran an interleaved A/B against
+   `e63f13f` (six pairs) and found no change at all: polarized 45.1–47.9 ms
+   before against 45.9–47.8 ms after, scalar unchanged. The 1.40× was a quieter
+   session, not a faster build. Both numbers are shown in §5.2 and §5.3.
+5. **The LUT lookup baseline.** The plan's scorecard quotes "190–300 ns
+   (load) / 153 ns (quiet)" against 94.1 ns after W12, but W12 re-measured
+   `9e8af25` itself and found 150–171 ns for identical code and an identical
+   test. So the 190–300 ns was a loaded machine, not a regression, and the
+   "130 ns of section 3" is not reproducible at any commit. The 94.1 → 105.7 ns
+   spread of the reported numbers is session noise around ~100 ns.
+6. **L1's cost share.** 27.7 % (L1 report), 28 % (commit `77bed0a`), 27.1 %
+   (L2's re-measure of the L1 state), 27 % (plan). All the same measurement to
+   rounding, against different trace baselines (9.241 ms in L1, 8.388 ms in L2).
+7. **M1b at 40 facets.** 0.7× of unmerged (M1b report, `Geometry` policy) against
+   0.57× (follow-up and my run, `Auto`). Different policies, not different
+   measurements; both are in §5.4 and §4.3.
+8. **H2's "2.8× faster than deterministic".** Withdrawn by H2b: the same
+   request costs 1 400 rays, 56 batches and 26.1 ms at a measured 0.549 %, not
+   the 5.2 ms that was extrapolated from a lucky one-batch error. The plan
+   records the withdrawal; this document does not use the 2.8×.
+9. **K3's first calibration.** Round 1 reported Sobol calibration up to 1.25;
+   the K3 review showed the excess was the finite 32 768/16 384-ray reference
+   (SE 0.14 % / 0.12 %) plus B = 4 scatter, and re-measured against a 262 144-ray
+   leave-one-seed-out reference as 0.830–1.224. The round-1 figures are
+   superseded; §5.3 quotes the second.
+10. **Test counts differ by source.** 894 (I2–I5), 908 (J1a), 910 (J3), 972
+    (K1/K2), 976 (K4), 990 (K3), 998 (K5), 1033 (baseline at M1), 1046 (M1),
+    1047 (L1), 1059 (L2), 1077 (M1b), 1078 (M1b follow-up), 1079 (my run at
+    `af2044c`). These are not contradictions: most gates were run with one
+    workstream's diff applied alone, so each count is "the suite plus that
+    diff". Only the `af2044c` number is the whole tree.
+
+### What could not be read
+
+- **`.references/`** (Opossum, optics-lab, the beam-tracing paper's code,
+  colour-science) is git-ignored and is *not present* in this worktree. Every
+  statement about those references here comes from the plan, the commits or a
+  worker report, never from the sources.
+- **`target/`** build artifacts in the other worktrees were skipped as
+  instructed. There is no `target/criterion` directory anywhere, so no
+  criterion benchmarks exist to import.
+- **No machine-readable result files exist** beyond JSON Schema files and
+  example documents: a search for `*.json`, `*.jsonl`, `*.csv`, `*.log`, `*.txt`
+  across all seven worktrees found only `crates/taffeta-io/schemas/*.json`,
+  `crates/taffeta-io/tests/data/*.json` and the licence texts. The benchmark
+  tables live in prose, in the crate reports (`mile2-report.md` 216 kB,
+  `MILESTONE.md` 193 kB) and in the worker reports.
+- **`backup/pre-purge`** is a pre-rewrite snapshot of the 2026-12-10 work
+  (73 commits that are not on `main`, 9 missing). Its commit subjects duplicate
+  `main`'s under different hashes and it holds no results of its own; it was
+  read for its log only.
+- **`okfgraph.toml`** does not exist in this worktree, so there was nothing to
+  leave alone.
+- The two crate reports (216 kB and 193 kB) were read through their headline
+  sections as quoted by the plan and the worker reports, not line by line; where
+  this document quotes a section number (`§16.6`, `§19`, `§20`, `§21`, `§22`,
+  `§23`) the number comes from the plan or a worker report that cites it.
+- The J2/J2b report sections 20 and 21 exist only on `experiment/j2-rqmc`, so
+  they were copied read-only into [`results-data/raw/j2-rqmc-report-sections-20-21.md`](results-data/raw/j2-rqmc-report-sections-20-21.md)
+  rather than linked.
+- The Python wheel was not rebuilt here; the pytest counts and the Python/Rust
+  overhead ratios are quoted from the reports and the plan, and are not
+  re-measured in this document.
+
+## 8. Raw data
+
+Everything in `docs/results-data/`:
+
+| Path | What it is | Size |
+|---|---|---|
+| [`worker-reports/`](results-data/worker-reports/) | the 84 exported worker reports, one per task, oldest first by file name | 84 files, 204 kB |
+| [`raw/git-log-main.txt`](results-data/raw/git-log-main.txt) | `git log --format='%h %ad %s%n%b' --date=short main`, 73 commits with bodies | 40 kB |
+| [`raw/git-log-branches.txt`](results-data/raw/git-log-branches.txt) | logs of `experiment/j2-rqmc`, `backup/pre-purge`, `viewer`, `opticsWolf/c1-colour`, `m1-beams`, `m1b-merge`, `l3-waveguide-tubes` | 4 kB |
+| [`raw/beam-m1-tables-2026-12-13.txt`](results-data/raw/beam-m1-tables-2026-12-13.txt) | my run of `m1_validation_and_speed_tables` at `af2044c` | 52 lines |
+| [`raw/beam-m1b-merge-2026-12-13.txt`](results-data/raw/beam-m1b-merge-2026-12-13.txt) | my run of `m1b_merge_bench_and_profile` at `af2044c` | 21 lines |
+| [`raw/j2-rqmc-report-sections-20-21.md`](results-data/raw/j2-rqmc-report-sections-20-21.md) | report §20 and §21 copied from the experiment branch (they are not on `main`) | 37 kB |
+| [`raw/reference-index.csv`](results-data/raw/reference-index.csv) | every reference value in §5 in machine-readable form: subsystem, quantity, value, tolerance, test, commit | 99 rows, 10.6 kB |
+
+Nothing here is over 1 MB, so every raw file can be opened directly; no summary
+stub was needed. Nothing was moved out of another worktree — the two files taken
+from other trees (the J2 report sections and the branch logs) are copies.
+
+The main document links to the worker reports by relative path from
+`docs/results.md`, so they read `results-data/worker-reports/…`, and to the raw
+files in this table as `results-data/raw/…`.
+
+## 9. Change log of this document
+
+| Date | Change |
+|---|---|
+| 2026-12-13 | First version. Written at `af2044c` on branch `opticsWolf/results-doc`. Sources: 73 commits on `main` with bodies, the `experiment/j2-rqmc` log and report §20–21, six other branches and their worktrees, `docs/plan-2026-12.md`, `docs/format-1.md` headings, the test assertions, 84 worker reports, and two ignored benches plus four test files re-run on 2026-12-13. |
+
+Things a later revision should pick up:
+
+- L3 when it lands: it will add waveguide reference values (exact agreement with
+  M1 on planar benches to 1e-9 interior, whole-map convergence, curved-face and
+  point-source cases).
+- M1c, M2, M3, L4, L5 and T1–T5 when they are built; §6 names what each needs.
+- The G2 row-charge ambiguity in §6, which wants one sentence in the plan.
+- Any re-measurement of the M1/M1b ratios on an idle machine, which would settle
+  the §7 rows 1 and 2.

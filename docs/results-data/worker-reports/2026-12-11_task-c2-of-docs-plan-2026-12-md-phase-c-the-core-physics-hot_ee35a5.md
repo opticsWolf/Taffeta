@@ -1,0 +1,9 @@
+# Task C2 of docs/plan-2026-12.md (Phase C): the core physics hot path, and the...
+
+Task `task_8ec894ee35a5`, first message 2026-12-11. Exported from the Orca inbox.
+
+## worker_done: C2 done: Fresnel once per hit, prt_with, waveguide beam frame; both polarized ratios met
+
+2026-12-11T12:50:51Z · from `term_83da63f0-b73d-4ad5-a693-33a477f03459` to `run:run_50cc0fa66d3a`
+
+Landed C2 in the files I own: the Fresnel split is now computed once per hit and carried on Branch::interface (fresnel::power_of/amplitudes_and_power, InterfaceAnswer, branch_amplitudes reading it), JonesMatrix::prt_matrix_with and BranchAmplitudes::prt_with take the (s,p) pair the tracer holds, W9's BeamFrame is carried through the waveguide polarized trace, and the accumulated 3x3 is multiplied out once per trace from a chain arena; waveguide polarized/scalar went 1.72x -> 1.37x (1.33-1.37) and seq 1.58x -> 1.43x (1.42-1.46), both inside the 1.5x goal, with scalar unmoved (2.34M expansion, 3.29M slab) -- the full before/after, targets and digests are in crates/taffeta-seq/docs/step-4b-part2-report.md section 9. The polarized ledger digest moved exactly one word of five (word 1, 0x075b631b788130e5 -> 0x1e8eb9452869b625, the readout pair): with the per-hit pair temporarily restored the test passes against the old word while both new frame tests fail with the pi of basis, so fields, operators, Stokes, hit energies and points, the five ledger buckets and both scalar digests are bit-identical and the re-record is for the intended frame change alone. Nothing of mine is left open -- workspace tests 751 then 766 passed / 0 failed, clippy and cargo doc clean; the only failures seen were other workers' concurrent-rebuild races (broad_phase and two doctests reporting a stale crate artifact) which pass on rerun, and I did not commit.

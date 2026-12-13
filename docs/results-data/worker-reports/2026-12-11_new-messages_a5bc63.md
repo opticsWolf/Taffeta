@@ -1,0 +1,9 @@
+# New messages
+
+Task `task_0c3cb1a5bc63`, first message 2026-12-11. Exported from the Orca inbox.
+
+## worker_done: H3 done: H2b's trace-to-target bound, example and tests
+
+2026-12-11T20:38:57Z · from `term_bcda4e5a-5a65-46e1-8f13-d544e54f752e` to `run:run_50cc0fa66d3a`
+
+Bound H2b's target-error option in crates/taffeta-py: Tracer.trace_to_target and trace_to_target_polarized take target_rms with batch_rays, min_batches, max_rays and max_time in seconds, and return a new TargetedTrace whose map, error and relative are (bins_y, bins_x) numpy arrays beside rms, reported_bins, rays, batches, outcome, met and seconds; the eyebox argument is a definition only and is refused unless it is empty with one field and one wavelength, a setting out of range or a non-draw configuration is a ValueError through one shared InvalidParameter to ValueError mapping, and both are covered by two new tests and by examples/facet_waveguide.py. Found the loop behaves as H2b's Rust calibration says once the definition and the per-ray energy are handled: a 5 % request on the reduced facet fixture reports met after 8 batches of 3 rays with an estimated 1.93 % RMS, the bench's 5 % request stops at its 16-batch minimum at 1.93 % estimated against 1.57 % measured from the deterministic map, and the caps report their own outcome (ray_cap after 2 batches, time_cap after 1); a silently offset mean is what a non-empty accumulator produces, which is why it is refused rather than accepted. Nothing is left pending — H2b had landed in crates/taffeta-waveguide/src/lib.rs when this dispatch started — and every gate passes: cargo clippy -p taffeta-py --all-targets clean, 77 pytest (the 65 that existed plus 11 facet tests and the fourth example case), mypy --strict clean on 12 files, and the API reference at 103 names against 103 stub definitions.

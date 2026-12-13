@@ -1,0 +1,9 @@
+# Task H3 of docs/plan-2026-12.md (Phase H): Python bindings for the facet-arra...
+
+Task `task_80b30fad3711`, first message 2026-12-11. Exported from the Orca inbox.
+
+## worker_done: H3 done: facet-array Python bindings, example and tests
+
+2026-12-11T20:31:16Z · from `term_bcda4e5a-5a65-46e1-8f13-d544e54f752e` to `run:run_50cc0fa66d3a`
+
+Bound H2's facet array in crates/taffeta-py (new src/facets.rs: FacetSpec, FacetRow, CouplingFace, FacetArrayBuilder, FacetArray, OutCouplingFacet, out_coupling_facet, turning_normal, equal_output_reflectances; a FacetArray is a scene owner so Tracer/Eyebox take it), exposed the roulette settings (TraceConfig.draw(seed), eyebox_aware(seed, detector), with_seed, with_max_interactions, and the eyebox/max_interactions/look_ahead readouts) and added Eyebox.accumulate_rays / accumulate_polarized_rays so an eyebox can bin explicitly launched rays and return the map and the four Stokes arrays; added examples/facet_waveguide.py and tests/test_facets.py (9 tests) and extended test_examples.py, the stubs, the README and the CHANGELOG. Found the binding reproduces the Rust fixture exactly: delivered 0.496964, edge 0.291155, escaped 0.178462, cutoff 3.342e-2, 836.2 interactions per ray at 1e-4, min/max 0.3584 and nine-point 0.4643 on 8 of 8 bins, the ungraded control at 0.0880/0.3230, the 2-D array at 0.2128 delivered and 23031 interactions per ray at 1e-6, and the draws unbiased (worst 1.51 standard errors scalar, 1.31 Stokes over 256/64 seeds). All gates pass: cargo clippy -p taffeta-py --all-targets clean, 75 pytest (the 65 that existed plus 9 facet tests and the new example case), mypy --strict clean on tests and the package stubs, and the API-reference generator reports 102 names against 102 stub definitions; left undone: nothing in scope, but Python's Detector has no tilt, so the 2-D test bins the y axis with bins=(1, 8) instead of rotating the eye as the Rust fixture does.

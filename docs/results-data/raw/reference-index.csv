@@ -1,0 +1,100 @@
+subsystem,quantity,value,tolerance,test_or_source,commit
+core,air index 633 nm 20 C 101325 Pa,1.000271814,1e-9,taffeta-materials/tests/air.rs::golden_air_at_20_c_and_one_atmosphere,0496f85
+core,air index 589 nm 15 C 1 atm,1.000277152,1e-9,taffeta-materials/tests/air.rs::edlen_standard_conditions_at_the_d_line,0496f85
+core,catalogue index vs vacuum index,about 4e-4 lower,1e-5,taffeta-materials/tests/air.rs::catalogue_indices_are_about_4e4_below_vacuum_ones,0496f85
+core,MgF2 quarter-wave AR on n=1.52 R (percent),1.260079,exact golden,taffeta-coatings/src LayerStack goldens,03219e8
+core,10-pair TiO2/SiO2 Bragg R,0.9998069,exact golden,taffeta-coatings/src LayerStack goldens,03219e8
+core,navette TMM vs reference TMM 0/30/60 deg both polarizations,agreement,6e-16,taffeta-coatings/src oracle test,03219e8
+core,coating LUT error at 1e-4 target,2.5e-5 to 9.2e-5,1e-4 target,taffeta-coatings/src/lut.rs tests,9e8af25
+core,LUT critical-cell amplitude,1.17e-12 and 1.40e-4,-,step-4b-part1 report,-
+core,LUT critical-cell phase rad,7.3e-5 and 3.7e-5,-,step-4b-part1 report,-
+core,Horner sag/gradient vs direct form (3146 values),4.5e-16 asphere and 1.7e-16 Zernike,no digest moved,taffeta-core/src/geometry,6c41af4
+core,asphere sag vs analytic,1e-12,1e-12,taffeta-core/src/geometry/asphere.rs,68f8cb5
+core,Newton hit point vs analytic sag mm,1e-9,1e-9,taffeta-core/src/geometry/asphere.rs,68f8cb5
+core,miss cull false negatives,0,zero,about 510000 trials I-geo report,6c41af4
+polarization,field transverse to ray |E.k|/|E|,1e-12,1e-12,taffeta-core polarization invariants 12 fixtures,e63f13f
+polarization,S0 equals booked energy,equal,1e-12,taffeta-core polarization invariants,e63f13f
+polarization,both orthogonal states book the scalar ledger,2.6e-10 below critical,1e-12 where no s/p split,taffeta-core polarization invariants,e63f13f
+polarization,folded readout vs unfolded twin,equal,1e-12,taffeta/tests/polarized_folds.rs,26ce57d
+polarization,turning_pair removed negative control,7.778e-1 and 2.938e-1,must fail,G1 report,e63f13f
+sequential,Cooke EFL mm,50.002,0.01,taffeta-seq/tests/paraxial_reference.rs::the_cooke_triplet_has_the_published_focal_length,18ae835
+sequential,Double Gauss EFL mm,100.2,0.02,taffeta-seq/tests/paraxial_reference.rs::the_double_gauss_has_the_published_focal_length_and_back_focus,18ae835
+sequential,Double Gauss BFL mm,61.418,0.01,same,18ae835
+sequential,glass n_d vs datasheet,-,2e-5,taffeta-seq/tests/paraxial_reference.rs::the_glass_indices_match_their_datasheets,18ae835
+sequential,glass Abbe number,-,0.5,same,18ae835
+sequential,ABCD y and u vs y-nu trace,-,1e-10 and 1e-14,taffeta-seq/tests/paraxial_reference.rs::the_abcd_matrix_agrees_with_the_y_nu_trace,18ae835
+sequential,ABCD determinant vs n_object/n_last,equal,1e-12,same,18ae835
+sequential,paraxial vs real EFL relative,5.6e-12,-,taffeta-seq/tests/paraxial_vs_real.rs,18ae835
+sequential,Cooke on-axis spot RMS mm,0.010743470,exact,taffeta-seq/tests/spot.rs::the_cooke_triplet_on_axis_spot_radius_is_cross_checked,18ae835
+sequential,Optiland tutorial on-axis spot table mm,0.03072/0.03120/0.03341,1%,taffeta-seq/tests/optiland_cooke.rs::the_tutorial_rms_spot_table_is_reproduced_on_axis,d0fc83c
+sequential,Optiland tutorial off-axis spots mm,0.022245/0.047679 vs 0.02225/0.04768,1%,taffeta-seq/tests/optiland_cooke.rs::the_tutorial_off_axis_spots_are_reproduced,d0fc83c
+sequential,chief-ray heights mm,match Optiland,7e-6,same,d0fc83c
+sequential,Cooke OPD RMS waves,1.483047/1.836861 vs Optiland 1.483616/1.834063,-,taffeta-seq/tests/opd.rs,4b848a5
+sequential,Fringe Z3 full field,0.130817 vs 0.131278,-,taffeta-seq/tests/seidel_zernike.rs::the_zernike_fit_matches_optiland,4b848a5
+sequential,Noll Z3 full field,0.065411 vs 0.065641,-,same,4b848a5
+sequential,Seidel sums per surface vs Optiland,-,2e-5,taffeta-seq/tests/seidel_zernike.rs::the_seidel_sums_are_the_negative_of_optiland,4b848a5
+sequential,chromatic Seidel sums,-,2e-2,taffeta-seq/tests/seidel_zernike.rs::the_chromatic_sums_are_reported_in_welfords_convention,4b848a5
+sequential,marginal heights and slopes,-,1e-6 relative,taffeta-seq/tests/seidel_zernike.rs::the_paraxial_rays_match_optiland,4b848a5
+sequential,Lagrange invariant,-1.8198511713310117,1e-9,same,4b848a5
+sequential,entrance pupil position mm,-9.60880437,1e-5,same,4b848a5
+sequential,traced rho^4 coefficient,8.156e-2 vs 8.144e-2,-,C4 follow-up,4b848a5
+sequential,Zernike energy identity,equality,1e-9,taffeta-seq/tests/seidel_zernike.rs,4b848a5
+sequential,paraboloid on-axis wavefront waves,5.75e-12,1e-6,taffeta-seq/tests/opd.rs::a_perfect_paraboloid_has_a_flat_on_axis_wavefront,18ae835
+sequential,aberration-free off-axis Z2/Z3 waves,1e-12,1e-12,C4 follow-up test,4b848a5
+sequential,chief-ray OPD,0,1e-9,taffeta-seq/tests/opd.rs::the_opd_of_an_off_axis_field_is_referred_to_the_chief_ray,4b848a5
+sequential,FFT MTF vs Optiland 128 values,1.9e-3 worst absolute,2e-3,taffeta-seq/tests/psf_mtf_optiland.rs::the_cooke_fft_mtf_matches_optiland,86e7533
+sequential,geometric MTF vs Optiland 64 values,1.6e-3 worst absolute,-,taffeta-seq/tests/psf_mtf_optiland.rs::the_cooke_geometric_mtf_matches_optiland,86e7533
+sequential,Strehl vs Optiland on axis,agreement,3.7e-3 relative,taffeta-seq/tests/psf_mtf_optiland.rs::the_cooke_strehl_ratio_matches_optiland,86e7533
+sequential,aberration-free MTF,2/pi(phi-cos phi sin phi),3.5e-4 and 8.9e-4,E3 report,86e7533
+sequential,packet vs scalar per ray,equal,1e-12,taffeta-seq/tests/packet.rs,77a6c82
+irradiance,f/40 disc analytic value at 397 rays,4.693670,-,taffeta-seq/tests/irradiance.rs::defocused_disc_matches_analytic_irradiance_and_beats_binning_noise,77bed0a
+irradiance,tube RMS error at 397 rays,0.53%,-,same,77bed0a
+irradiance,binning RMS error at 397 rays,22.05%,-,same,77bed0a
+irradiance,tube vs 99919-ray binning,0.0185% RMS,-,taffeta-seq/tests/irradiance.rs::tubes_at_400_rays_agree_with_dense_cloud_in_cell_binning,77bed0a
+irradiance,annular baffle shadow,0.0,exact,taffeta-seq/tests/irradiance.rs::vignetting_aperture_keeps_clipped_region_dark,77bed0a
+irradiance,mesh area closure,closes,1e-12 relative,taffeta-core/tests/irradiance.rs,77bed0a
+irradiance,curvature uncertainty on an exact quadratic,1e-11 corrected error,1e-11,taffeta-core/tests/irradiance.rs,6ab62ca
+irradiance,Gaussian slopes raw and corrected,1.983 and 3.181,-,L2 report,6ab62ca
+waveguide,out-coupler series,0.3/0.21/0.147/0.1029,analytic,taffeta-waveguide/tests/eyebox.rs::efficiency_reproduces_the_analytic_out_coupler_series,18ae835
+waveguide,delivered energy,0.7599 = 1-0.7^4,analytic,same,18ae835
+waveguide,scalar ledger interaction counts,776/808/18840/80050/4988,bit-identical,taffeta-waveguide/tests/ledger.rs::the_scalar_ledgers_are_bit_identical_to_the_recorded_ones,26ce57d
+waveguide,polarized ledger,bit-identical,digests,taffeta-waveguide/tests/ledger.rs::the_polarized_trace_is_bit_identical_to_the_recorded_one,26ce57d
+waveguide,both states book the scalar ledger,equal,1e-12,taffeta-waveguide/tests/ledger.rs::both_states_deliver_the_scalar_ledger_on_the_expansion_plate,26ce57d
+waveguide,TIR pipe exit mm,(20.5 0 0.125),1e-9,taffeta-waveguide/tests/light_pipe.rs,18ae835
+waveguide,in-coupler momentum,n sin theta = 1.4 = lambda/Lambda,analytic,taffeta-waveguide/tests/in_coupler.rs::the_in_coupled_beam_carries_the_grating_momentum,18ae835
+waveguide,symmetric plate symmetric map,equal,1e-12,taffeta-waveguide/tests/eyebox.rs::a_symmetric_system_gives_a_symmetric_map,18ae835
+waveguide,ideal partial mirrors 1/n,analytic,-,taffeta-waveguide/tests/partial_mirror.rs::ideal_mirrors_designed_for_equal_output_deliver_one_over_n_each,18ae835
+waveguide,graded coupler per beam,0.25,1e-16 to 2e-16,milestone-1 report,18ae835
+waveguide,roulette mean vs analytic,0.7597 vs 0.7599,3 SE = 0.0091,milestone-1 report,18ae835
+waveguide,guided roulette 256-seed deviations,2.07/0.59/1.86/1.44 SE,3 SE,J3 report,cb03ec9
+waveguide,ledger closure under roulette cutoff,1e-10,1e-10,K1 report,e525c41
+waveguide,bias fixture truncation RMS,45.73%,-,K1 report,e525c41
+waveguide,bias fixture roulette RMS,1.83%,-,K1 report,e525c41
+waveguide,uniformity calibration min/max,0.830-1.224,0.8-1.25,K3 review report,4343b3c
+beams,beam ledger closure,5.6e-16 worst,1e-12,taffeta-waveguide/tests/beam.rs::m1_validation_and_speed_tables,404b4d6
+beams,polarized Stokes vs tracer,1e-9 relative,1e-9,taffeta-waveguide/tests/beam.rs,404b4d6
+beams,roulette CI comparison 8-facet,0.4304405 vs 0.4305863 +- 0.0001504,1.90 sigma,taffeta-waveguide/tests/beam.rs,404b4d6
+beams,slab fast path vs general 3-D,equal,1e-12,taffeta-waveguide/tests/beam.rs,404b4d6
+beams,PathSignature re-weighting,equal,1e-12,taffeta-waveguide/tests/beam.rs,404b4d6
+beams,M1b agreement with unmerged M1,equal,1e-10,taffeta-waveguide/tests/beam.rs::m1b_merge_bench_and_profile,28d4585
+beams,M1b ledger closure,closes,1e-12,same,28d4585
+beams,default merge policy,Auto with per-piece cutoff,-,taffeta-waveguide/tests/beam.rs default-policy test,af2044c
+colour,colour-matching functions outside 360-830 nm,0,exact,taffeta-color/tests/color_tests.rs::cmf_observers_and_bounds,91448fd
+colour,white r=g=b,1,1e-3,taffeta-color/tests/color_tests.rs::wavelength_display_rgb_spectrum_progression_and_bounds,91448fd
+colour,D65 xy,0.3127 0.3290,1e-4,taffeta-color/tests/color_tests.rs::equal_energy_and_d65_chromaticity,91448fd
+colour,D65 CCT K,6504,50,same,91448fd
+colour,D65 u'v',0.1978 0.4683,1e-4,same,91448fd
+colour,1 W at 555 nm lm,683,0.1%,taffeta-color/tests/color_tests.rs::photometry_peak_and_flat_efficacy,91448fd
+colour,equal-energy efficacy lm/W,182.45783605751407,1e-9,same,91448fd
+colour,luminance from 1000 cd over 0.1 m2,10000,1e-9,same,91448fd
+colour,XyzMap uniform delta u'v',0,1e-12,taffeta-color/tests/color_tests.rs::xyz_map_uniformity_and_dark_exclusion,91448fd
+format1,zmx fixtures importing,18 of 18,-,taffeta-io/tests/tpt_zmx.rs,26ce57d
+format1,example documents against JSON Schema,8 of 8,-,taffeta-io/tests/round_trip.rs,82d0140
+format1,negative mutations rejected,37 of 37,-,T7a P2b tests,c30a9b2
+build,all pinned results under x86-64-v3,894 tests pass,exact,whole suite,64f41cc
+build,all pinned results under PGO+v3,894 tests pass,exact,whole suite,64f41cc
+build,cull cost assertion,cull no dearer than solver +10%,10%,cull_tests::the_cost_of_a_miss_and_of_the_cull,02954a7
+python,wheel ABI,cp310-abi3,-,maturin build,86e7533
+python,pytest count by phase,38/61/65/77/94,all pass,taffeta-py/tests,a5a018e
+python,names in the API reference,127,-,docs/render_api_reference.py,a5a018e
+python,published to PyPI,nothing,-,CI workflow,e63f13f

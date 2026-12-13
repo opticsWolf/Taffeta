@@ -1,0 +1,9 @@
+# Task F3 of docs/plan-2026-12.md (Phase F): show roulette sampling winning whe...
+
+Task `task_b2d66b6e9745`, first message 2026-12-11. Exported from the Orca inbox.
+
+## worker_done: F3: 2-D expander fixture built; roulette target missed by 46x, provably unreachable at 1e-4
+
+2026-12-11T14:05:33Z · from `term_2a6f61cc-a5c8-4bad-b425-a20b1ace4f2c` to `run:run_50cc0fa66d3a`
+
+Built the F3 fold-grating 2-D expander fixture and its measurement (crates/taffeta-waveguide/tests/roulette_expander.rs: 3 fast tests plus 3 ignored benches), ran the release bench three times and wrote the dated milestone-2-report section 13. Found that the workstream's first target is missed and provably unreachable at the default cutoff: the deterministic trace is 1425 interactions per ray and 1.16 ms for the 25-ray map where the eyebox-aware draw needs 29 batches (5.4 ms) to reach 1 percent RMS, 4.6x the wrong way, because the 1e-4 cutoff bounds the tree at 1/cutoff = 1e4 branches per ray (measured: it saturates at 8114 per ray by 1e-8) while an 8-bin map built from 21.6 deposits per ray is a ~5 percent estimate per batch; the look-ahead does beat the plain draw by 78x at equal error (5.4 against 423 ms) and both draws are unbiased scalar and in S0..S3, and a six-configuration sweep shows stronger folds only widen the deterministic lead. Left: cargo test --workspace and clippy --workspace --all-targets are blocked by another worker's in-flight edit (crates/taffeta-seq/tests/polarized_stages.rs needs tafteta-core helpers not yet in the tree: p_out_of_unit, sp_basis_of_unit, prt_diagonal_with, apply_with, carry_with_basis) and cargo doc --workspace has one warning in taffeta-py; per crate everything is verified (taffeta-waveguide 129 tests pass, clippy and doc clean, fresnel_slab 3.81 M rays/s, expansion fixture 3.06 M rays/s, 40-mirror cascade 714 k rays/s, ledger digests unchanged) and nothing in src/ was touched.

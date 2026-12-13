@@ -1,0 +1,9 @@
+# H2b: trace to a target error
+
+Task `task_768dbdc6e5b0`, first message 2026-12-11. Exported from the Orca inbox.
+
+## worker_done: H2b done: trace_to_target, calibrated, 1 % costs 26 ms not 5.2
+
+2026-12-11T20:52:59Z · from `term_fa655cad-bc84-479c-89c8-4d3ddeaad9bc` to `run:run_50cc0fa66d3a`
+
+Added TargetError { rms, batch_rays, min_batches, max_rays, max_time }, Tracer::trace_to_target and trace_to_target_polarized (S0), TargetedTrace { map, error, relative, rms, bins, rays, batches, outcome, seconds } with TargetOutcome { Met, RayCap, TimeCap }, the MapSpread/MapError estimators in eyebox.rs on the same 1 % bin rule as the 17.x tables, lib.rs exports, three fast tests plus two ignored benches in tests/facet_array.rs, and report 17.9 (the old what-is-left is now 17.10); min_batches defaults to 16 because a B-batch spread estimate has a relative 1 sigma of 1/sqrt(2(B-1)) (27 % at 8, 18 % at 16, 13 % at 32). Found: the estimator calibrates (reduced fixture, 64 seeds: estimated 6.96 % against measured 6.15 %, per-bin declared/empirical 1.01-1.13, polarized S0 7.28 against 6.94; plate 16 seeds: 2.549 against 2.440 at 8 batches, 1.986 against 2.086 at 16, pooled 12800-ray map 2.3 se from the reference) but the 1 % request on the 40-facet plate costs 1400 rays, 56 batches and 26.1 ms (25.8-30.8) at a measured 0.549 %, not the 5.2 ms 17.4 extrapolated: the plate's per-batch error is 7.7 %, not 3.94 %, so 1 % needs 56 batches, and in the same session the deterministic 1e-7 row is 14.8 ms, i.e. the deterministic trace is 1.8x cheaper at a measured 1 % target; a request set at the achievable error is met by the estimate on 128/128 seeds but by the map on 59-80 of 128. Left: nothing committed; cargo test --workspace 850 passed 0 failed 37 ignored, clippy --workspace --all-targets 0 warnings, cargo doc clean for this crate (H3's in-flight taffeta-py/src/facets.rs has three unresolved intra-doc links, not mine); the printing API is frozen for H3.

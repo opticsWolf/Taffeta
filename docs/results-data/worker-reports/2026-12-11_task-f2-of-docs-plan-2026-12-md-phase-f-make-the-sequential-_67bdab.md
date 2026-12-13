@@ -1,0 +1,9 @@
+# Task F2 of docs/plan-2026-12.md (Phase F): make the sequential analyses fast....
+
+Task `task_f050e467bdab`, first message 2026-12-11. Exported from the Orca inbox.
+
+## worker_done: F2 done: 721-ray analysis 1.21 to 0.456 ms, diffraction MTF 7.2 to 4.03 ms
+
+2026-12-11T14:07:34Z · from `term_609723f6-4ec0-4868-8556-326f00c48cc2` to `run:run_50cc0fa66d3a`
+
+Made the sequential analyses fast: a per-pupil-grid cache of the Zernike design matrix and its Cholesky factor (0.315 to 0.020 ms), a TraceBuffers trace loop with an image-record-only path and a hoisted per-field launch geometry, and a rayon-parallel sample bundle above a measured 64-ray threshold, with the profile written up as crates/taffeta-seq/MILESTONE.md section 11 and four new ignored cost tests plus two bit-identity tests in tests/analysis_speed.rs. Results against the goals: Seidel + OPD + Zernike-37 at 721 rays 1.21 to 0.456 ms (median of five, 0.454-0.481; opd 0.401-0.426, fit 0.046-0.050), at 127 rays 0.245 to 0.141 ms (0.138-0.148), diffraction MTF 64x64 pupil 256 padded 7.19-7.25 to 4.034 ms (3.802-4.041) of which the 4096-ray pupil trace fell 5.04 to 1.50-1.61; every pinned number is unchanged (the OPD RMS still reads 1.483047232 and 1.836861117 waves digit for digit) and no floating-point sum was reordered, which the two new tests pin bit for bit; taffeta-seq is 177 passing and 0 failed with clippy and doc clean. Left over and reported rather than taken: cargo test --workspace --release and clippy --workspace --all-targets stop on F1's in-flight tests/polarized_stages.rs (unresolved taffeta-core polarization items) and on taffeta-py's four warnings (F4), and the remaining speed factors (a twiddle table for the PSF FFT, a row-slice MTF autocorrelation, spot diagrams still evaluating indices per ray) are written up in section 11.6 as not needed for the targets.

@@ -1,0 +1,9 @@
+# Task: port coordinate frames and coordinate breaks into taffeta-core (Rust wo...
+
+Task `task_1e212cc6dbff`, first message 2026-12-10. Exported from the Orca inbox.
+
+## worker_done: Frames and coordinate breaks ported; tests and clippy green
+
+2026-12-10T21:36:42Z · from `term_95c5b74e-db18-4590-8624-a95101b58919` to `run:run_50cc0fa66d3a`
+
+Wrote crates/taffeta-core/src/frame.rs (669 lines, 14 tests) holding Frame on nalgebra Isometry3 with a cached exact inverse (point/direction/ray to_local and to_global, Hit to_global, then/*, inverse, translation, from_tilts_rad/_deg, from_rotation, looking_along, and folded for sequential folding) plus CoordinateBreak (decenter, tilt, order flag, to_frame, reversed), and touched lib.rs only for pub mod frame; and the re-export. cargo test -p taffeta-core passes (70 tests, 0 failed, 14 new: ported OpticsLab round-trip and tpt translation/norm/axis tests, plus point-direction-ray identity to 1e-12, break-then-reversed identity including gimbal lock, 45 degree fold about x giving +y, and associativity), and cargo clippy -p taffeta-core --all-targets reports no warnings in frame.rs. Conventions: R = Rz*Ry*Rx (extrinsic x-y-z, radians internally, degrees at the API), right-handed, so a positive x tilt sends local +z toward -y and a +45 degree x tilt folds it to +y, while the order flag puts the new origin at the decenter or at R*decenter; I avoided tpt's angle storage whose rotation Vec3 packed (z,y,x) angles and recomputed trig per point, OpticsLab's split naming between CoordinateBreak rotation and SurfaceTransform rotation with no cached inverse, and deriving the return break by negating tilts, so reversed() is exact for multi-axis and gimbal-lock breaks; nothing is left on my side and nothing was committed, though the concurrent geometry worker's files still emit 8 clippy warnings and briefly broke the build mid-run.
