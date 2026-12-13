@@ -14,6 +14,7 @@ starts with a header comment naming the source repository, commit and path
 | [ndarray](https://crates.io/crates/ndarray) | MIT OR Apache-2.0 | ndarray developers | crates.io 0.16 | Dependency (navette's grid type, taffeta-materials) |
 | [serde_yaml_ng](https://crates.io/crates/serde_yaml_ng) | MIT | acatton and contributors | crates.io 0.10 | Dependency (taffeta-materials YAML loader) |
 | [spade](https://crates.io/crates/spade) | MIT OR Apache-2.0 | Stefan Altmayer (Stoeoef) and contributors | crates.io 2.15 | Dependency (Delaunay source triangulation for Sobol ray tubes in taffeta-core) |
+| [i_overlay](https://crates.io/crates/i_overlay) | MIT OR Apache-2.0 (deps i_float, i_shape, i_tree, i_key_sort: MIT) | Nail Sharipov (iShape-Rust) | crates.io 9.3 | Dependency (2-D polygon booleans in taffeta-waveguide beam tracer) |
 
 Taffeta itself is licensed under the Mozilla Public License 2.0 (`LICENSE`).
 The code adapted from OpticsLab and tpt-optics is used under the MIT option of

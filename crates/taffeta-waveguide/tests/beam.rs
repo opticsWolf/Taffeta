@@ -1,0 +1,1174 @@
+//! Validation and benchmarks for M1 exact polygon beam tracing.
+//!
+//! Covers:
+//! - Deterministic ray-grid convergence toward the exact beam result on:
+//!   1. the partial-mirror cascade (`partial_mirror.rs` geometry);
+//!   2. a 40-mirror cascade with absorbing edge walls (`cascade_walls.rs` geometry);
+//!   3. the reflective facet array (`facet_array.rs` geometry);
+//!   4. the 1-D pupil-expansion grating plate (`pupil_expansion.rs` geometry).
+//! - Exact `cell_map` vs `Eyebox` (`SubBin::CloudInCell`) RMS convergence.
+//! - Slab 2-D fast path vs general 3-D visibility agreement to `1e-12`.
+//! - Re-weightable `PathSignature` power reconstruction to `1e-12`.
+//! - Roulette agreement within the 95 % confidence interval on the facet array.
+//! - Polarized Stokes totals matching `Tracer::trace_polarized` to `1e-9` relative.
+//! - `#[ignore]` release-mode speed and 10⁶-ray roulette benchmarks.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use support::{DETECTOR_Z, IN_X, LAMBDA_NM, N_PLATE, OUT_FROM, OUT_TO, PERIOD_MM, THICKNESS, air, n_glass, table};
+
+use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
+use taffeta_core::coating::{FresnelCoating, IdealCoating};
+use taffeta_core::geometry::Conic;
+use taffeta_core::interaction::{Absorbing, Refractive};
+use taffeta_core::material::Constant;
+use taffeta_core::polarization::JonesVector;
+use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
+use taffeta_waveguide::beam::eyebox::cell_map;
+use taffeta_waveguide::{
+    BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, CouplingFace, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow,
+    FieldDomain, GratingSpec, MapError, MirrorSpec, PupilDomain, PupilGrid, Scene, SceneSurface, Sequence, SlabBuilder,
+    SourceGrid, StochasticSource, SubBin, TraceConfig, Tracer, Uniformity, WavelengthDomain, equal_output_reflectances,
+    out_coupling_facet,
+};
+
+type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
+
+/// Helper: sums a batch of deterministic `TraceResult`s into
+/// `(input, delivered, absorbed, edge, cutoff, escaped)`.
+fn sum_ledger(results: &[taffeta_waveguide::TraceResult]) -> [f64; 6] {
+    let mut s = [0.0; 6];
+    for r in results {
+        s[0] += r.input;
+        s[1] += r.delivered;
+        s[2] += r.absorbed;
+        s[3] += r.edge;
+        s[4] += r.cutoff;
+        s[5] += r.escaped;
+    }
+    s
+}
+
+/// Builds a 4-mirror partial-mirror cascade with a side detector (as in
+/// `tests/partial_mirror.rs`).
+fn partial_mirror_scene() -> core::result::Result<(Scene, usize), taffeta_waveguide::Error> {
+    let n = 4;
+    let reflectances = equal_output_reflectances(n);
+    let mut builder = CascadeBuilder::new(n_glass(1.5), air(), 20.0)?
+        .size(20.0, 20.0)?
+        .coat_faces(Arc::new(IdealCoating::splitter(0.0)));
+    for (k, &r) in reflectances.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)]
+        let z = 2.0 + 4.0 * k as f64;
+        builder = builder.mirror(MirrorSpec::new(
+            Vec3::new(0.0, 0.0, z),
+            2.0,
+            8.0,
+            (0.0, 45.0, 0.0),
+            Arc::new(IdealCoating::splitter(r)),
+        )?);
+    }
+    let mut cascade = builder.build()?;
+    let detector = cascade.scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::from_tilts_deg(Vec3::new(-50.0, 0.0, 0.0), 0.0, 90.0, 0.0)?)
+                .with_aperture(Aperture::rectangular(40.0, 40.0)),
+            air(),
+            air(),
+        )
+        .detector()
+        .named("eye"),
+    );
+    Ok((cascade.scene, detector))
+}
+
+/// Builds a 40-mirror cascade with absorbing walls and a side detector (as in
+/// `tests/cascade_walls.rs`).
+fn cascade_40_scene() -> core::result::Result<(Scene, usize), taffeta_waveguide::Error> {
+    let mirrors = 40;
+    let splitter: Arc<dyn Coating> = Arc::new(IdealCoating::splitter(0.15));
+    #[allow(clippy::cast_precision_loss)]
+    let thickness = 4.0 * mirrors as f64 + 10.0;
+    let mut builder = CascadeBuilder::new(n_glass(1.5), air(), thickness)?
+        .size(20.0, 5.0)?
+        .coat_faces(Arc::new(IdealCoating::splitter(0.0)))
+        .walls(EdgeWalls::absorbing());
+    for k in 0..mirrors {
+        #[allow(clippy::cast_precision_loss)]
+        let z = 2.0 + 4.0 * k as f64;
+        builder = builder.mirror(MirrorSpec::new(
+            Vec3::new(0.0, 0.0, z),
+            2.0,
+            4.0,
+            (0.0, 45.0, 0.0),
+            splitter.clone(),
+        )?);
+    }
+    let mut cascade = builder.build()?;
+    // Detector above the top face catches what passes through all 40 mirrors;
+    // reflected light hits the absorbing -x edge wall.
+    let detector = cascade.scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, thickness + 5.0))?)
+                .with_aperture(Aperture::rectangular(20.0, 5.0)),
+            air(),
+            air(),
+        )
+        .detector()
+        .named("top_det"),
+    );
+    Ok((cascade.scene, detector))
+}
+
+/// Builds a reflective facet-array fixture (as in `tests/facet_array.rs`).
+struct FacetFixture {
+    scene: Scene,
+    eye: usize,
+    input_dir: Vec3,
+    half_width: f64,
+    extent_x: (f64, f64),
+    extent_y: (f64, f64),
+}
+
+fn facet_array_fixture(
+    facets: usize,
+    half_width: f64,
+    first_x: f64,
+    film_near_nm: f64,
+    film_far_nm: f64,
+) -> core::result::Result<FacetFixture, Box<dyn std::error::Error>> {
+    const N_PLATE_F: f64 = 1.75;
+    const N_PRISM_F: f64 = 1.70;
+    const N_FILM_F: f64 = 1.46;
+    const MOMENTUM_F: f64 = 1.40;
+    const THICK_F: f64 = 1.5;
+    const HALF_H: f64 = 8.0;
+    const PITCH_F: f64 = 1.2;
+    const EYE_RELIEF_F: f64 = 8.0;
+
+    let glass: Arc<dyn Material> = Arc::new(Constant::real("plate", N_PLATE_F));
+    let prism: Arc<dyn Material> = Arc::new(Constant::real("prism", N_PRISM_F));
+    let low: Arc<dyn Material> = Arc::new(Constant::real("SiO2", N_FILM_F));
+    let registry = Arc::new(MaterialRegistry::new().with(low).with(glass.clone()));
+
+    let sin_guided = MOMENTUM_F / N_PLATE_F;
+    let facet = out_coupling_facet(sin_guided)?;
+    let last = facets.saturating_sub(1).max(1);
+    let coatings: Vec<Arc<dyn Coating>> = (0..facets)
+        .map(|k| {
+            #[allow(clippy::cast_precision_loss)]
+            let t = k as f64 / last as f64;
+            let thick_nm = film_near_nm + (film_far_nm - film_near_nm) * t;
+            Arc::new(NavetteCoating::new(
+                LayerStack::new(vec![LayerSpec::new("SiO2", thick_nm)]),
+                registry.clone(),
+            )) as Arc<dyn Coating>
+        })
+        .collect();
+    let row = FacetRow::new(
+        Vec3::new(first_x, 0.0, THICK_F / 2.0),
+        Vec3::x(),
+        PITCH_F,
+        facets,
+        facet.normal,
+        HALF_H,
+        coatings,
+    )?;
+    let mut array = FacetArrayBuilder::new(glass, air(), THICK_F)?
+        .size(half_width, HALF_H)?
+        .named("array")
+        .row(row)?
+        .coupler(CouplingFace {
+            prism,
+            tilt_deg: 0.0,
+            guided_momentum: MOMENTUM_F,
+            wavelength_nm: LAMBDA_NM,
+        })
+        .walls(EdgeWalls::absorbing())
+        .build()?;
+    let eye = array.scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, THICK_F + EYE_RELIEF_F))?)
+                .with_aperture(Aperture::rectangular(half_width, HALF_H)),
+            air(),
+            air(),
+        )
+        .detector()
+        .named("eye"),
+    );
+    let input_dir = array.input_direction.ok_or("missing input direction")?;
+    #[allow(clippy::cast_precision_loss)]
+    let span = PITCH_F * (facets.saturating_sub(1)) as f64;
+    Ok(FacetFixture {
+        scene: array.scene,
+        eye,
+        input_dir,
+        half_width,
+        extent_x: (first_x, first_x + span),
+        extent_y: (-HALF_H, HALF_H),
+    })
+}
+
+/// Builds the launch polygon and matching regular grid of rays on the facet
+/// array's coupling face (`y ∈ [-1, 1], z ∈ [0.30, 1.20]`, backed off by 0.5 mm).
+fn facet_launch_and_rays(
+    fix: &FacetFixture,
+    nz: usize,
+    ny: usize,
+) -> core::result::Result<(BeamLaunch, Vec<Ray>), Box<dyn std::error::Error>> {
+    let x = -fix.half_width;
+    let backoff = fix.input_dir * 0.5;
+    let polygon = vec![
+        Vec3::new(x, -1.0, 0.30) - backoff,
+        Vec3::new(x, 1.0, 0.30) - backoff,
+        Vec3::new(x, 1.0, 1.20) - backoff,
+        Vec3::new(x, -1.0, 1.20) - backoff,
+    ];
+    let launch = BeamLaunch::new(polygon, fix.input_dir, LAMBDA_NM, 1.0)?;
+
+    #[allow(clippy::cast_precision_loss)]
+    let energy = 1.0 / (nz * ny) as f64;
+    let mut rays = Vec::with_capacity(nz * ny);
+    for iz in 0..nz {
+        for iy in 0..ny {
+            #[allow(clippy::cast_precision_loss)]
+            let z = 0.30 + 0.90 * (iz as f64 + 0.5) / nz as f64;
+            #[allow(clippy::cast_precision_loss)]
+            let y = -1.0 + 2.0 * (iy as f64 + 0.5) / ny as f64;
+            rays.push(Ray::new(
+                Vec3::new(x, y, z) - backoff,
+                fix.input_dir,
+                LAMBDA_NM,
+                energy,
+            )?);
+        }
+    }
+    Ok((launch, rays))
+}
+
+#[test]
+fn partial_mirror_beam_agrees_with_deterministic_ray_grid() -> TestResult {
+    let (scene, det) = partial_mirror_scene()?;
+    // Launch spanning [-1.6, 1.6] x [-4, 4] partially clips mirror edges
+    // (mirrors have half_width 2 at 45 deg -> projected x half-width = sqrt(2) ≈ 1.414),
+    // exercising exact geometric splitting and ray-grid convergence.
+    let beam_cfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+    let beam_tracer = BeamTracer::new(&scene, &beam_cfg)?;
+
+    let ray_cfg = TraceConfig::deterministic().with_energy_cutoff(1e-12);
+    let ray_tracer = Tracer::new(&scene, &ray_cfg);
+
+    // A cell-centre grid resolves each mirror edge (x = ±√2) only to one
+    // column, so the ledger error is a quantisation term bounded by
+    // `4/n` (two edges, each moving at most one column of flux between
+    // two buckets), not a monotone sequence: 16 and 64 alias to the same
+    // 1-in-16 column fraction beyond the edge and give the same error.
+    let mut errs = Vec::new();
+    let mut rms = Vec::new();
+    let mut beam_delivered = 0.0;
+    for &n in &[4_usize, 8, 16, 32, 64, 128] {
+        let source = SourceGrid::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(1.6, 4.0, n, n)?)?;
+        let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
+        let bres = beam_tracer.trace_field(&launch)?;
+        assert!(bres.closes(1e-12), "ledger imbalance: {}", bres.imbalance());
+        beam_delivered = bres.delivered;
+        let bmap = cell_map(&bres.detector_beams, (-20.0, 0.0), (-5.0, 5.0), 10, 4);
+
+        let srays = source.rays()?;
+        let rays: Vec<Ray> = srays.iter().map(|r| r.ray).collect();
+        let rres = ray_tracer.trace(&rays)?;
+        let rl = sum_ledger(&rres);
+        let err = (rl[1] - bres.delivered).abs()
+            + (rl[2] - bres.absorbed).abs()
+            + (rl[3] - bres.edge).abs()
+            + (rl[5] - bres.escaped).abs();
+
+        let mut eye = Eyebox::new(det, 10, 4, (-20.0, 0.0), (-5.0, 5.0), 1, 1)?.with_sub_bin(SubBin::CloudInCell);
+        eye.accumulate_batch(&scene, &srays, &rres)?;
+        let map_err = MapError::of(eye.map(0, 0)?, &bmap).rms;
+        #[allow(clippy::cast_precision_loss)]
+        let bound = 4.0 / n as f64;
+        assert!(
+            err <= bound,
+            "{n}x{n}: ledger error {err} above quantisation bound {bound}"
+        );
+        // Closed form: the beam is exact, so the whole error is the column
+        // quantisation at the two edges, each moving flux between two buckets.
+        let beyond_exact = (1.6 - 2.0_f64.sqrt()) / 3.2;
+        #[allow(clippy::cast_precision_loss)]
+        let beyond_grid = {
+            let edge_col = (2.0_f64.sqrt() + 1.6) / 3.2 * n as f64;
+            (0..n).filter(|&k| k as f64 + 0.5 > edge_col).count() as f64 / n as f64
+        };
+        let predicted = 4.0 * (beyond_grid - beyond_exact).abs();
+        assert!(
+            (err - predicted).abs() < 1e-9,
+            "{n}x{n}: ledger error {err} differs from edge quantisation {predicted}"
+        );
+        errs.push(err);
+        rms.push(map_err);
+    }
+    assert!(
+        errs[5] < errs[0],
+        "ledger error must fall from 4x4 to 128x128: {errs:?}"
+    );
+    assert!(rms[5] < rms[0], "map RMS must fall from 4x4 to 128x128: {rms:?}");
+    assert!(beam_delivered > 0.5);
+    Ok(())
+}
+
+#[test]
+fn cascade_40_beam_agrees_with_deterministic_ray_grid() -> TestResult {
+    let (scene, det) = cascade_40_scene()?;
+    let beam_cfg = BeamConfig::default()
+        .with_eyebox(det)
+        .with_energy_cutoff(1e-12)
+        .with_max_depth(128);
+    let beam_tracer = BeamTracer::new(&scene, &beam_cfg)?;
+    let ray_cfg = TraceConfig::deterministic()
+        .with_energy_cutoff(1e-12)
+        .with_max_depth(128);
+    let ray_tracer = Tracer::new(&scene, &ray_cfg);
+
+    let mut errs = Vec::new();
+    for &n in &[4_usize, 8, 16, 64] {
+        let source = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(1.8, 3.5, n, n)?)?;
+        let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
+        let bres = beam_tracer.trace_field(&launch)?;
+        assert!(bres.closes(1e-12), "ledger: {bres:?}");
+
+        let srays = source.rays()?;
+        let rays: Vec<Ray> = srays.iter().map(|r| r.ray).collect();
+        let rres = ray_tracer.trace(&rays)?;
+        let rl = sum_ledger(&rres);
+        let err = (rl[1] - bres.delivered).abs()
+            + (rl[2] - bres.absorbed).abs()
+            + (rl[3] - bres.edge).abs()
+            + (rl[5] - bres.escaped).abs();
+        errs.push(err);
+    }
+    assert!(errs[3] < errs[0], "40-mirror cascade error must fall: {errs:?}");
+    assert!(errs[3] < 0.05, "dense grid error {errs:?}");
+    Ok(())
+}
+
+#[test]
+fn facet_array_beam_agrees_with_deterministic_ray_grid() -> TestResult {
+    let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
+    let beam_cfg = BeamConfig::default()
+        .with_eyebox(fix.eye)
+        .with_energy_cutoff(1e-6)
+        .with_max_depth(256)
+        .with_max_interactions(500_000);
+    let beam_tracer = BeamTracer::new(&fix.scene, &beam_cfg)?;
+    let ray_cfg = TraceConfig::deterministic()
+        .with_energy_cutoff(1e-6)
+        .with_max_depth(256);
+    let ray_tracer = Tracer::new(&fix.scene, &ray_cfg);
+
+    let (launch, _) = facet_launch_and_rays(&fix, 4, 4)?;
+    let bres = beam_tracer.trace_field(&launch)?;
+    assert!(bres.closes(1e-12), "facet array ledger: {}", bres.imbalance());
+    let bmap = cell_map(&bres.detector_beams, fix.extent_x, fix.extent_y, 8, 1);
+
+    let mut rms_list = Vec::new();
+    let mut del_errs = Vec::new();
+    for &n in &[4_usize, 8, 16] {
+        let (_, rays) = facet_launch_and_rays(&fix, n, n)?;
+        let rres = ray_tracer.trace(&rays)?;
+        let rl = sum_ledger(&rres);
+        del_errs.push((rl[1] - bres.delivered).abs());
+        let mut eye = Eyebox::new(fix.eye, 8, 1, fix.extent_x, fix.extent_y, 1, 1)?.with_sub_bin(SubBin::CloudInCell);
+        for r in &rres {
+            eye.accumulate(&fix.scene, r, 0, 0)?;
+        }
+        rms_list.push(MapError::of(eye.map(0, 0)?, &bmap).rms);
+    }
+    assert!(
+        del_errs[2] < 1e-2,
+        "facet array delivered error should be small at 16x16: {del_errs:?}"
+    );
+    assert!(
+        rms_list[2] < rms_list[0] + 0.05,
+        "facet array cell map RMS: {rms_list:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn expansion_plate_beam_agrees_with_rays_and_slab_fast_path_and_reweighting() -> TestResult {
+    let eta = 0.3;
+    for walls in [EdgeWalls::open(), EdgeWalls::absorbing()] {
+        let (plate, det) = support::expansion_plate_with_rim(table(vec![(-1, eta)]), walls)?;
+        // Pupil spanning [-0.6, 0.6] around IN_X = 1.0 slightly overhangs the
+        // in-coupler [0.5, 1.5], exercising exact region splitting + slab fast path.
+        let source = SourceGrid::new(Vec3::new(IN_X, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(0.6, 1.0, 16, 8)?)?;
+        let launch = BeamLaunch::from_source_grid(&source, 0, 0)?;
+
+        let fast_cfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_slab_fast_path(true);
+        let gen_cfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_slab_fast_path(false);
+
+        let fast_tracer = BeamTracer::new(&plate.scene, &fast_cfg)?;
+        let gen_tracer = BeamTracer::new(&plate.scene, &gen_cfg)?;
+        assert!(fast_tracer.uses_slab_fast_path());
+        assert!(!gen_tracer.uses_slab_fast_path());
+
+        let fast_res = fast_tracer.trace_field(&launch)?;
+        let gen_res = gen_tracer.trace_field(&launch)?;
+
+        // Ledger closure and fast-vs-general agreement to 1e-12.
+        assert!(fast_res.closes(1e-12));
+        assert!(gen_res.closes(1e-12));
+        assert!((fast_res.delivered - gen_res.delivered).abs() < 1e-12);
+        assert!((fast_res.absorbed - gen_res.absorbed).abs() < 1e-12);
+        assert!((fast_res.edge - gen_res.edge).abs() < 1e-12);
+        assert!((fast_res.cutoff - gen_res.cutoff).abs() < 1e-12);
+        assert!((fast_res.escaped - gen_res.escaped).abs() < 1e-12);
+        assert_eq!(fast_res.detector_beams.len(), gen_res.detector_beams.len());
+
+        let fast_map = cell_map(&fast_res.detector_beams, (OUT_FROM, OUT_TO), (-3.0, 3.0), 10, 2);
+        let gen_map = cell_map(&gen_res.detector_beams, (OUT_FROM, OUT_TO), (-3.0, 3.0), 10, 2);
+        for (a, b) in fast_map.iter().zip(&gen_map) {
+            assert!((a - b).abs() < 1e-12, "cell map mismatch: {a} vs {b}");
+        }
+
+        // Re-weightable PathSignature test: reconstruct each DetectorBeam's power
+        // from its exponent vector + area_factor + observed per-EventKey weights.
+        for db in &fast_res.detector_beams {
+            let rebuilt = db.signature.evaluate_power(launch.power, |key| {
+                fast_res.observed_weight(key).expect("every event key was observed")
+            });
+            assert!(
+                (rebuilt - db.power).abs() < 1e-12,
+                "signature re-weighting mismatch: {rebuilt} vs {} (sig: {:?})",
+                db.power,
+                db.signature
+            );
+        }
+
+        // Ray-grid convergence on the same plate.
+        let ray_cfg = TraceConfig::deterministic().with_energy_cutoff(1e-12);
+        let ray_tracer = Tracer::new(&plate.scene, &ray_cfg);
+        let mut prev_err = f64::INFINITY;
+        for &n in &[4_usize, 16, 64] {
+            let g = SourceGrid::new(Vec3::new(IN_X, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+                .with_pupil(PupilGrid::square(0.6, 1.0, n, 4)?)?;
+            let srays = g.rays()?;
+            let rays: Vec<Ray> = srays.iter().map(|r| r.ray).collect();
+            let rres = ray_tracer.trace(&rays)?;
+            let rl = sum_ledger(&rres);
+            let err =
+                (rl[1] - fast_res.delivered).abs() + (rl[3] - fast_res.edge).abs() + (rl[5] - fast_res.escaped).abs();
+            if n == 64 {
+                assert!(err < prev_err, "error should decrease: {err} vs {prev_err}");
+                assert!(err < 0.03, "dense ray error {err}");
+            }
+            prev_err = err;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn polarized_beam_matches_polarized_ray_tracer_stokes_to_1e_9() -> TestResult {
+    // 1. Single Fresnel split at 30° (as in tests/polarized.rs).
+    let mut scene = Scene::new();
+    let face = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
+        .with_coating(Arc::new(FresnelCoating))
+        .with_aperture(Aperture::rectangular(20.0, 20.0))
+        .with_frame(Frame::translation(Vec3::zeros())?);
+    scene.push(SceneSurface::new(face, air(), n_glass(1.5)));
+    let det_surf = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 3.0))?)
+        .with_aperture(Aperture::rectangular(20.0, 20.0));
+    let det = scene.push(SceneSurface::new(det_surf, air(), air()).detector());
+
+    let theta = 30.0_f64.to_radians();
+    let dir = Vec3::new(theta.sin(), 0.0, theta.cos());
+    let source = SourceGrid::new(Vec3::new(0.0, 0.0, -1.0), dir, vec![LAMBDA_NM])?
+        .with_pupil(PupilGrid::square(0.5, 0.5, 4, 4)?)?;
+    let rays: Vec<Ray> = source.rays()?.iter().map(|r| r.ray).collect();
+
+    let ray_cfg = TraceConfig::deterministic();
+    let ray_tracer = Tracer::new(&scene, &ray_cfg);
+    let beam_cfg = BeamConfig::default().with_eyebox(det).with_polarized(true);
+    let beam_tracer = BeamTracer::new(&scene, &beam_cfg)?;
+
+    for state in &JonesVector::orthogonal_pair() {
+        let launch = BeamLaunch::from_source_grid(&source, 0, 0)?.with_jones(*state);
+        let bres = beam_tracer.trace_field(&launch)?;
+        assert!(bres.closes(1e-12), "polarized ledger: {bres:?}");
+        let b_stokes = bres.stokes_total().ok_or("beam stokes total")?;
+
+        let rres = ray_tracer.trace_polarized(&rays, state)?;
+        let mut eye = Eyebox::new(det, 4, 4, (-10.0, 10.0), (-10.0, 10.0), 1, 1)?.with_stokes();
+        for r in &rres {
+            eye.accumulate(&scene, &r.trace, 0, 0)?;
+        }
+        let r_stokes = eye.stokes_total(0, 0)?.ok_or("ray stokes total")?;
+        let scale = r_stokes.s0.max(1e-12);
+        assert!((b_stokes.s0 - r_stokes.s0).abs() / scale < 1e-9);
+        assert!((b_stokes.s1 - r_stokes.s1).abs() / scale < 1e-9);
+        assert!((b_stokes.s2 - r_stokes.s2).abs() / scale < 1e-9);
+        assert!((b_stokes.s3 - r_stokes.s3).abs() / scale < 1e-9);
+    }
+
+    // 2. Polarized expansion plate (as in tests/polarized.rs).
+    let (plate, eye_id) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
+    let plate_source = SourceGrid::new(Vec3::new(IN_X, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+        .with_pupil(PupilGrid::square(0.1, 0.1, 4, 4)?)?;
+    let plate_rays: Vec<Ray> = plate_source.rays()?.iter().map(|r| r.ray).collect();
+    let plate_ray_tracer = Tracer::new(&plate.scene, &ray_cfg);
+    let plate_beam_cfg = BeamConfig::default().with_eyebox(eye_id).with_polarized(true);
+    let plate_beam_tracer = BeamTracer::new(&plate.scene, &plate_beam_cfg)?;
+
+    for state in &JonesVector::orthogonal_pair() {
+        let launch = BeamLaunch::from_source_grid(&plate_source, 0, 0)?.with_jones(*state);
+        let bres = plate_beam_tracer.trace_field(&launch)?;
+        assert!(bres.closes(1e-12));
+        let b_stokes = bres.stokes_total().ok_or("plate beam stokes")?;
+
+        let rres = plate_ray_tracer.trace_polarized(&plate_rays, state)?;
+        let mut eye = Eyebox::new(eye_id, 12, 3, (0.0, 12.0), (-3.0, 3.0), 1, 1)?.with_stokes();
+        for r in &rres {
+            eye.accumulate(&plate.scene, &r.trace, 0, 0)?;
+        }
+        let r_stokes = eye.stokes_total(0, 0)?.ok_or("plate ray stokes")?;
+        let scale = r_stokes.s0.max(1e-12);
+        assert!(
+            (b_stokes.s0 - r_stokes.s0).abs() / scale < 1e-9,
+            "s0: {} vs {}",
+            b_stokes.s0,
+            r_stokes.s0
+        );
+        assert!(
+            (b_stokes.s1 - r_stokes.s1).abs() / scale < 1e-9,
+            "s1: {} vs {}",
+            b_stokes.s1,
+            r_stokes.s1
+        );
+        assert!(
+            (b_stokes.s2 - r_stokes.s2).abs() / scale < 1e-9,
+            "s2: {} vs {}",
+            b_stokes.s2,
+            r_stokes.s2
+        );
+        assert!(
+            (b_stokes.s3 - r_stokes.s3).abs() / scale < 1e-9,
+            "s3: {} vs {}",
+            b_stokes.s3,
+            r_stokes.s3
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn facet_array_roulette_agrees_within_95_percent_ci() -> TestResult {
+    let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
+    let beam_cfg = BeamConfig::default()
+        .with_eyebox(fix.eye)
+        .with_energy_cutoff(1e-9)
+        .with_max_depth(256)
+        .with_max_interactions(500_000);
+    let beam_tracer = BeamTracer::new(&fix.scene, &beam_cfg)?;
+    let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
+    let bres = beam_tracer.trace_field(&launch)?;
+    assert!(bres.closes(1e-12));
+    let beam_eff = bres.delivered;
+
+    // Continuous stochastic source matching the exact rectangular launch aperture
+    // on the coupling face: y in [-1, 1], z in [0.30, 1.20], backoff 0.5 mm.
+    let source = StochasticSource::new(Vec3::new(-fix.half_width, 0.0, 0.75), fix.input_dir, LAMBDA_NM)?
+        .with_pupil_axes(Vec3::y(), Vec3::z())?
+        .with_pupil(PupilDomain::Rectangle {
+            half_x_mm: 1.0,
+            half_y_mm: 0.45,
+        })?
+        .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+        .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+        .with_backoff(0.5)?
+        .with_sequence(Sequence::Sobol);
+
+    let eye = Eyebox::new(fix.eye, 1, 1, (-fix.half_width, fix.half_width), fix.extent_y, 1, 1)?;
+    let roulette_cfg = TraceConfig::roulette(42)
+        .with_eyebox(fix.eye)
+        .with_energy_cutoff(1e-6)
+        .with_max_depth(256);
+    let tracer = Tracer::new(&fix.scene, &roulette_cfg);
+
+    let batches = 16;
+    let batch_rays = 256;
+    let sampled = tracer.trace_sampled_positions(&source, &[eye], batch_rays, batches)?;
+    let pos = &sampled[0];
+    let mean = pos.efficiency;
+    let se = pos.error[0];
+    let ci95 = 1.96 * se;
+    assert!(
+        (mean - beam_eff).abs() <= ci95.max(1e-4),
+        "roulette efficiency {mean:.6} ± {ci95:.6} (95% CI) vs beam {beam_eff:.6}"
+    );
+    Ok(())
+}
+
+/// Builds a 2-D pupil-expansion grating plate: in-coupler on bottom, 45° fold
+/// grating on top, out-coupler on top, and parallel detector above.
+fn plate_2d_expansion() -> core::result::Result<(taffeta_waveguide::Plate, usize), Box<dyn std::error::Error>> {
+    let in_coupler = GratingSpec::with_table(
+        Aperture::rectangular(1.0, 1.0).decentered(-8.0, -8.0),
+        PERIOD_MM,
+        0.0,
+        vec![(1, 1.0)],
+    )?;
+    // Fold grating with grating vector at 135° (turns +x guided wave to +y).
+    let fold_period = PERIOD_MM / core::f64::consts::SQRT_2;
+    let fold = GratingSpec::with_table(
+        Aperture::rectangular(6.0, 2.0).decentered(0.0, -8.0),
+        fold_period,
+        135.0_f64.to_radians(),
+        vec![(1, 0.25)],
+    )?;
+    // Out-coupler along y (grating vector at 90°).
+    let out_coupler = GratingSpec::with_table(
+        Aperture::rectangular(6.0, 6.0).decentered(0.0, 2.0),
+        PERIOD_MM,
+        90.0_f64.to_radians(),
+        vec![(-1, 0.20)],
+    )?;
+    let mut plate = SlabBuilder::new(n_glass(N_PLATE), air(), THICKNESS)?
+        .size(12.0, 12.0)?
+        .region(taffeta_waveguide::Face::Bottom, in_coupler)
+        .region(taffeta_waveguide::Face::Top, fold)
+        .region(taffeta_waveguide::Face::Top, out_coupler)
+        .walls(EdgeWalls::absorbing())
+        .build()?;
+    let det = plate.scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, DETECTOR_Z))?)
+                .with_aperture(Aperture::rectangular(12.0, 12.0)),
+            air(),
+            air(),
+        )
+        .detector()
+        .named("eye_2d"),
+    );
+    Ok((plate, det))
+}
+
+#[test]
+#[ignore = "release validation & timing tables; run with --release --ignored --nocapture --test-threads=1"]
+fn m1_validation_and_speed_tables() -> TestResult {
+    println!("=== 1. RAY-GRID CONVERGENCE TABLES ===");
+
+    // Case A: Partial-mirror cascade
+    {
+        let (scene, det) = partial_mirror_scene()?;
+        let bcfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        let btracer = BeamTracer::new(&scene, &bcfg)?;
+        let rcfg = TraceConfig::deterministic().with_energy_cutoff(1e-12);
+        let rtracer = Tracer::new(&scene, &rcfg);
+        let s0 = SourceGrid::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(1.6, 4.0, 4, 4)?)?;
+        let bres = btracer.trace_field(&BeamLaunch::from_source_grid(&s0, 0, 0)?)?;
+        let bmap = cell_map(&bres.detector_beams, (-20.0, 0.0), (-5.0, 5.0), 10, 4);
+        println!(
+            "\n[Partial-mirror cascade] beam: del={:.9} abs={:.9} edge={:.9} esc={:.9} imbal={:.2e}",
+            bres.delivered,
+            bres.absorbed,
+            bres.edge,
+            bres.escaped,
+            bres.imbalance().abs()
+        );
+        for &n in &[4_usize, 8, 16, 32, 64] {
+            let s = SourceGrid::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+                .with_pupil(PupilGrid::square(1.6, 4.0, n, n)?)?;
+            let sr = s.rays()?;
+            let rays: Vec<Ray> = sr.iter().map(|r| r.ray).collect();
+            let rr = rtracer.trace(&rays)?;
+            let rl = sum_ledger(&rr);
+            let mut eye = Eyebox::new(det, 10, 4, (-20.0, 0.0), (-5.0, 5.0), 1, 1)?.with_sub_bin(SubBin::CloudInCell);
+            eye.accumulate_batch(&scene, &sr, &rr)?;
+            let rms = MapError::of(eye.map(0, 0)?, &bmap).rms;
+            println!(
+                "  grid {:>2}x{:<2} ({:>4} rays): |Δdel|={:.3e} |Δesc|={:.3e} cell_RMS={:.3e}",
+                n,
+                n,
+                rays.len(),
+                (rl[1] - bres.delivered).abs(),
+                (rl[5] - bres.escaped).abs(),
+                rms
+            );
+        }
+    }
+
+    // Case B: 40-mirror cascade
+    {
+        let (scene, det) = cascade_40_scene()?;
+        let bcfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_max_depth(128);
+        let btracer = BeamTracer::new(&scene, &bcfg)?;
+        let rcfg = TraceConfig::deterministic()
+            .with_energy_cutoff(1e-12)
+            .with_max_depth(128);
+        let rtracer = Tracer::new(&scene, &rcfg);
+        let s0 = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(1.8, 3.5, 4, 4)?)?;
+        let bres = btracer.trace_field(&BeamLaunch::from_source_grid(&s0, 0, 0)?)?;
+        let bmap = cell_map(&bres.detector_beams, (-4.0, 4.0), (-4.0, 4.0), 8, 4);
+        println!(
+            "\n[40-mirror cascade] beam: del={:.9} edge={:.9} esc={:.9} imbal={:.2e}",
+            bres.delivered,
+            bres.edge,
+            bres.escaped,
+            bres.imbalance().abs()
+        );
+        for &n in &[4_usize, 8, 16, 32, 64] {
+            let s = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
+                .with_pupil(PupilGrid::square(1.8, 3.5, n, n)?)?;
+            let sr = s.rays()?;
+            let rays: Vec<Ray> = sr.iter().map(|r| r.ray).collect();
+            let rr = rtracer.trace(&rays)?;
+            let rl = sum_ledger(&rr);
+            let mut eye = Eyebox::new(det, 8, 4, (-4.0, 4.0), (-4.0, 4.0), 1, 1)?.with_sub_bin(SubBin::CloudInCell);
+            eye.accumulate_batch(&scene, &sr, &rr)?;
+            let rms = MapError::of(eye.map(0, 0)?, &bmap).rms;
+            println!(
+                "  grid {:>2}x{:<2} ({:>4} rays): |Δdel|={:.3e} |Δedge|={:.3e} cell_RMS={:.3e}",
+                n,
+                n,
+                rays.len(),
+                (rl[1] - bres.delivered).abs(),
+                (rl[3] - bres.edge).abs(),
+                rms
+            );
+        }
+    }
+
+    // Case C: 8-facet reflective array
+    {
+        let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
+        let bcfg = BeamConfig::default()
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-7)
+            .with_max_depth(256)
+            .with_max_interactions(500_000);
+        let btracer = BeamTracer::new(&fix.scene, &bcfg)?;
+        let rcfg = TraceConfig::deterministic()
+            .with_energy_cutoff(1e-7)
+            .with_max_depth(256);
+        let rtracer = Tracer::new(&fix.scene, &rcfg);
+        let (launch, _) = facet_launch_and_rays(&fix, 4, 4)?;
+        let bres = btracer.trace_field(&launch)?;
+        let bmap = cell_map(&bres.detector_beams, fix.extent_x, fix.extent_y, 8, 1);
+        println!(
+            "\n[8-facet array] beam: del={:.9} abs={:.9} edge={:.9} esc={:.9} cut={:.3e} imbal={:.2e}",
+            bres.delivered,
+            bres.absorbed,
+            bres.edge,
+            bres.escaped,
+            bres.cutoff,
+            bres.imbalance().abs()
+        );
+        for &n in &[4_usize, 8, 16, 64] {
+            let (_, rays) = facet_launch_and_rays(&fix, n, n)?;
+            let rr = rtracer.trace(&rays)?;
+            let rl = sum_ledger(&rr);
+            let mut eye =
+                Eyebox::new(fix.eye, 8, 1, fix.extent_x, fix.extent_y, 1, 1)?.with_sub_bin(SubBin::CloudInCell);
+            for r in &rr {
+                eye.accumulate(&fix.scene, r, 0, 0)?;
+            }
+            let rms = MapError::of(eye.map(0, 0)?, &bmap).rms;
+            println!(
+                "  grid {:>2}x{:<2} ({:>4} rays): |Δdel|={:.3e} |Δedge|={:.3e} cell_RMS={:.3e}",
+                n,
+                n,
+                rays.len(),
+                (rl[1] - bres.delivered).abs(),
+                (rl[3] - bres.edge).abs(),
+                rms
+            );
+        }
+    }
+
+    // Case D: 1-D pupil-expansion grating plate
+    {
+        let (plate, det) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
+        let bcfg = BeamConfig::default().with_eyebox(det).with_energy_cutoff(1e-12);
+        let btracer = BeamTracer::new(&plate.scene, &bcfg)?;
+        let rcfg = TraceConfig::deterministic().with_energy_cutoff(1e-12);
+        let rtracer = Tracer::new(&plate.scene, &rcfg);
+        let s0 = SourceGrid::new(Vec3::new(IN_X, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(0.6, 1.0, 4, 4)?)?;
+        let bres = btracer.trace_field(&BeamLaunch::from_source_grid(&s0, 0, 0)?)?;
+        let bmap = cell_map(&bres.detector_beams, (OUT_FROM, OUT_TO), (-3.0, 3.0), 10, 2);
+        println!(
+            "\n[1-D expansion plate] beam: del={:.9} edge={:.9} esc={:.9} imbal={:.2e}",
+            bres.delivered,
+            bres.edge,
+            bres.escaped,
+            bres.imbalance().abs()
+        );
+        for &n in &[4_usize, 8, 16, 32, 64] {
+            let s = SourceGrid::new(Vec3::new(IN_X, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+                .with_pupil(PupilGrid::square(0.6, 1.0, n, n)?)?;
+            let sr = s.rays()?;
+            let rays: Vec<Ray> = sr.iter().map(|r| r.ray).collect();
+            let rr = rtracer.trace(&rays)?;
+            let rl = sum_ledger(&rr);
+            let mut eye =
+                Eyebox::new(det, 10, 2, (OUT_FROM, OUT_TO), (-3.0, 3.0), 1, 1)?.with_sub_bin(SubBin::CloudInCell);
+            eye.accumulate_batch(&plate.scene, &sr, &rr)?;
+            let rms = MapError::of(eye.map(0, 0)?, &bmap).rms;
+            println!(
+                "  grid {:>2}x{:<2} ({:>4} rays): |Δdel|={:.3e} |Δedge|={:.3e} cell_RMS={:.3e}",
+                n,
+                n,
+                rays.len(),
+                (rl[1] - bres.delivered).abs(),
+                (rl[3] - bres.edge).abs(),
+                rms
+            );
+        }
+    }
+
+    println!("\n=== 2. 10^6-RAY ROULETTE CI ON 8-FACET ARRAY ===");
+    {
+        let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
+        let bcfg = BeamConfig::default()
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-9)
+            .with_max_depth(256)
+            .with_max_interactions(500_000);
+        let btracer = BeamTracer::new(&fix.scene, &bcfg)?;
+        let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
+        let bres = btracer.trace_field(&launch)?;
+        let source = StochasticSource::new(Vec3::new(-fix.half_width, 0.0, 0.75), fix.input_dir, LAMBDA_NM)?
+            .with_pupil_axes(Vec3::y(), Vec3::z())?
+            .with_pupil(PupilDomain::Rectangle {
+                half_x_mm: 1.0,
+                half_y_mm: 0.45,
+            })?
+            .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+            .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+            .with_backoff(0.5)?
+            .with_sequence(Sequence::Sobol);
+        let eye = Eyebox::new(fix.eye, 1, 1, (-fix.half_width, fix.half_width), fix.extent_y, 1, 1)?;
+        let rcfg = TraceConfig::roulette(101)
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(256);
+        let rtracer = Tracer::new(&fix.scene, &rcfg);
+        // 16 batches * 65536 rays = 1,048,576 rays.
+        let t0 = Instant::now();
+        let sampled = rtracer.trace_sampled_positions(&source, &[eye], 65_536, 16)?;
+        let dt = t0.elapsed().as_secs_f64();
+        let pos = &sampled[0];
+        let ci95 = 1.96 * pos.error[0];
+        let diff = (pos.efficiency - bres.delivered).abs();
+        println!(
+            "  1,048,576 rays in {dt:.3} s: roulette={:.7} ± {:.7} (95% CI), beam={:.7}, |diff|={:.3e} ({:.2}σ)",
+            pos.efficiency,
+            ci95,
+            bres.delivered,
+            diff,
+            diff / pos.error[0].max(1e-15)
+        );
+        assert!(diff <= ci95, "10^6-ray roulette must agree within 95% CI");
+    }
+
+    println!("\n=== 3. SPEED COMPARISON: BEAM vs ROULETTE (< 0.1% REL SE ON EFFICIENCY) ===");
+
+    // Speed 1: 8-facet array
+    {
+        let fix = facet_array_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
+        let bcfg = BeamConfig::default()
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(256)
+            .with_max_interactions(500_000);
+        let btracer = BeamTracer::new(&fix.scene, &bcfg)?;
+        let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
+        let t0 = Instant::now();
+        let bres = btracer.trace_field(&launch)?;
+        let bmap = cell_map(&bres.detector_beams, fix.extent_x, fix.extent_y, 8, 1);
+        let bu = Uniformity::of(&bmap, 8, 1);
+        let b_ms = t0.elapsed().as_secs_f64() * 1e3;
+
+        let source = StochasticSource::new(Vec3::new(-fix.half_width, 0.0, 0.75), fix.input_dir, LAMBDA_NM)?
+            .with_pupil_axes(Vec3::y(), Vec3::z())?
+            .with_pupil(PupilDomain::Rectangle {
+                half_x_mm: 1.0,
+                half_y_mm: 0.45,
+            })?
+            .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+            .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+            .with_backoff(0.5)?
+            .with_sequence(Sequence::Sobol);
+        let eye = Eyebox::new(fix.eye, 1, 1, (-fix.half_width, fix.half_width), fix.extent_y, 1, 1)?;
+        let rcfg = TraceConfig::roulette(7)
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(256);
+        let rtracer = Tracer::new(&fix.scene, &rcfg);
+        let target = taffeta_waveguide::TargetError::sampled(0.001)
+            .with_batch_rays(1024)
+            .with_min_batches(8)
+            .with_max_rays(2_000_000);
+        let t1 = Instant::now();
+        let rres = rtracer.trace_to_target_sampled(&source, &eye, &target)?;
+        let r_ms = t1.elapsed().as_secs_f64() * 1e3;
+        println!(
+            "  [8-facet array] beam: {b_ms:.2} ms (traced={}, split={}, culled={}, det={}, min/max={:.4}) | roulette (<0.1%): {r_ms:.2} ms ({} rays, rms={:.4}%) | speedup={:.1}x",
+            bres.beams_traced,
+            bres.beams_split,
+            bres.beams_culled,
+            bres.detector_beams.len(),
+            bu.min_over_max,
+            rres.rays,
+            rres.rms * 100.0,
+            r_ms / b_ms
+        );
+    }
+
+    // Speed 2: 40-facet array (cutoff 1e-4, matching facet_array.rs design cutoff)
+    {
+        let fix = facet_array_fixture(40, 32.0, -24.0, 20.0, 50.0)?;
+        let bcfg = BeamConfig::default()
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-4)
+            .with_max_depth(256)
+            .with_max_interactions(500_000);
+        let btracer = BeamTracer::new(&fix.scene, &bcfg)?;
+        let (launch, _) = facet_launch_and_rays(&fix, 2, 2)?;
+        let t0 = Instant::now();
+        let bres = btracer.trace_field(&launch)?;
+        let bmap = cell_map(&bres.detector_beams, fix.extent_x, fix.extent_y, 8, 1);
+        let bu = Uniformity::of(&bmap, 8, 1);
+        let b_ms = t0.elapsed().as_secs_f64() * 1e3;
+
+        let source = StochasticSource::new(Vec3::new(-fix.half_width, 0.0, 0.75), fix.input_dir, LAMBDA_NM)?
+            .with_pupil_axes(Vec3::y(), Vec3::z())?
+            .with_pupil(PupilDomain::Rectangle {
+                half_x_mm: 1.0,
+                half_y_mm: 0.45,
+            })?
+            .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+            .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+            .with_backoff(0.5)?
+            .with_sequence(Sequence::Sobol);
+        let eye = Eyebox::new(fix.eye, 1, 1, (-fix.half_width, fix.half_width), fix.extent_y, 1, 1)?;
+        let rcfg = TraceConfig::roulette(7)
+            .with_eyebox(fix.eye)
+            .with_energy_cutoff(1e-4)
+            .with_max_depth(256);
+        let rtracer = Tracer::new(&fix.scene, &rcfg);
+        let target = taffeta_waveguide::TargetError::sampled(0.001)
+            .with_batch_rays(1024)
+            .with_min_batches(8)
+            .with_max_rays(2_000_000);
+        let t1 = Instant::now();
+        let rres = rtracer.trace_to_target_sampled(&source, &eye, &target)?;
+        let r_ms = t1.elapsed().as_secs_f64() * 1e3;
+        println!(
+            "  [40-facet array, cut 1e-4] beam: {b_ms:.2} ms (traced={}, split={}, culled={}, det={}, cut_E={:.4}, min/max={:.4}) | roulette (<0.1%): {r_ms:.2} ms ({} rays, rms={:.4}%) | speedup={:.1}x",
+            bres.beams_traced,
+            bres.beams_split,
+            bres.beams_culled,
+            bres.detector_beams.len(),
+            bres.cutoff,
+            bu.min_over_max,
+            rres.rays,
+            rres.rms * 100.0,
+            r_ms / b_ms
+        );
+    }
+
+    // Speed 3: 1-D expansion plate (slab fast path vs general 3-D path vs roulette)
+    {
+        let (plate, det) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
+        let s = SourceGrid::new(Vec3::new(IN_X, 0.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(0.6, 1.0, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
+
+        let fast_cfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_slab_fast_path(true);
+        let gen_cfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_slab_fast_path(false);
+        let fast_tracer = BeamTracer::new(&plate.scene, &fast_cfg)?;
+        let gen_tracer = BeamTracer::new(&plate.scene, &gen_cfg)?;
+
+        let iters = 200;
+        let t0 = Instant::now();
+        let mut last_fast = None;
+        for _ in 0..iters {
+            let r = fast_tracer.trace_field(&launch)?;
+            let m = cell_map(&r.detector_beams, (OUT_FROM, OUT_TO), (-3.0, 3.0), 10, 2);
+            let _ = Uniformity::of(&m, 10, 2);
+            last_fast = Some(r);
+        }
+        let fast_ms = t0.elapsed().as_secs_f64() * 1e3 / f64::from(iters);
+
+        let t1 = Instant::now();
+        for _ in 0..iters {
+            let r = gen_tracer.trace_field(&launch)?;
+            let m = cell_map(&r.detector_beams, (OUT_FROM, OUT_TO), (-3.0, 3.0), 10, 2);
+            let _ = Uniformity::of(&m, 10, 2);
+        }
+        let gen_ms = t1.elapsed().as_secs_f64() * 1e3 / f64::from(iters);
+
+        let bres = last_fast.unwrap();
+        println!(
+            "  [1-D expansion plate] slab-fast: {fast_ms:.4} ms | general-3d: {gen_ms:.4} ms (fast-path speedup {:.2}x) | traced={}, det={}",
+            gen_ms / fast_ms,
+            bres.beams_traced,
+            bres.detector_beams.len()
+        );
+    }
+
+    // Speed 4: 2-D expansion grating plate (slab fast path vs general 3-D vs roulette)
+    {
+        let (plate, det) = plate_2d_expansion()?;
+        let s = SourceGrid::new(Vec3::new(-8.0, -8.0, -5.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(0.8, 0.8, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
+
+        let fast_cfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(128)
+            .with_slab_fast_path(true);
+        let gen_cfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(128)
+            .with_slab_fast_path(false);
+        let fast_tracer = BeamTracer::new(&plate.scene, &fast_cfg)?;
+        let gen_tracer = BeamTracer::new(&plate.scene, &gen_cfg)?;
+
+        let t0 = Instant::now();
+        let bres_fast = fast_tracer.trace_field(&launch)?;
+        let bmap = cell_map(&bres_fast.detector_beams, (-6.0, 6.0), (-4.0, 8.0), 8, 8);
+        let bu = Uniformity::of(&bmap, 8, 8);
+        let fast_ms = t0.elapsed().as_secs_f64() * 1e3;
+
+        let t1 = Instant::now();
+        let bres_gen = gen_tracer.trace_field(&launch)?;
+        let gen_ms = t1.elapsed().as_secs_f64() * 1e3;
+        assert!((bres_fast.delivered - bres_gen.delivered).abs() < 1e-12);
+        assert!(bres_fast.closes(1e-12));
+
+        let source = StochasticSource::new(Vec3::new(-8.0, -8.0, -5.0), Vec3::z(), LAMBDA_NM)?
+            .with_pupil(PupilDomain::Rectangle {
+                half_x_mm: 0.8,
+                half_y_mm: 0.8,
+            })?
+            .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+            .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+            .with_sequence(Sequence::Sobol);
+        let eye = Eyebox::new(det, 1, 1, (-12.0, 12.0), (-12.0, 12.0), 1, 1)?;
+        let rcfg = TraceConfig::roulette(17)
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-6)
+            .with_max_depth(128);
+        let rtracer = Tracer::new(&plate.scene, &rcfg);
+        let target = taffeta_waveguide::TargetError::sampled(0.001)
+            .with_batch_rays(1024)
+            .with_min_batches(8)
+            .with_max_rays(2_000_000);
+        let t2 = Instant::now();
+        let rres = rtracer.trace_to_target_sampled(&source, &eye, &target)?;
+        let r_ms = t2.elapsed().as_secs_f64() * 1e3;
+
+        println!(
+            "  [2-D expansion plate] slab-fast: {fast_ms:.2} ms | general-3d: {gen_ms:.2} ms (fast-path {:.2}x) | traced={}, split={}, culled={}, det={}, del={:.4}, min/max={:.4} | roulette (<0.1%): {r_ms:.2} ms ({} rays, rms={:.4}%) | speedup={:.1}x",
+            gen_ms / fast_ms,
+            bres_fast.beams_traced,
+            bres_fast.beams_split,
+            bres_fast.beams_culled,
+            bres_fast.detector_beams.len(),
+            bres_fast.delivered,
+            bu.min_over_max,
+            rres.rays,
+            rres.rms * 100.0,
+            r_ms / fast_ms
+        );
+    }
+
+    // Speed 5: 40-mirror cascade
+    {
+        let (scene, det) = cascade_40_scene()?;
+        let bcfg = BeamConfig::default()
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_max_depth(128);
+        let btracer = BeamTracer::new(&scene, &bcfg)?;
+        let s = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
+            .with_pupil(PupilGrid::square(1.8, 3.5, 4, 4)?)?;
+        let launch = BeamLaunch::from_source_grid(&s, 0, 0)?;
+
+        let t0 = Instant::now();
+        let bres = btracer.trace_field(&launch)?;
+        let bmap = cell_map(&bres.detector_beams, (-4.0, 4.0), (-4.0, 4.0), 8, 4);
+        let _ = Uniformity::of(&bmap, 8, 4);
+        let b_ms = t0.elapsed().as_secs_f64() * 1e3;
+
+        let source = StochasticSource::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), LAMBDA_NM)?
+            .with_pupil(PupilDomain::Rectangle {
+                half_x_mm: 1.8,
+                half_y_mm: 3.5,
+            })?
+            .with_field(FieldDomain::Cone { half_angle_rad: 0.0 })?
+            .with_wavelength(WavelengthDomain::Fixed(LAMBDA_NM))?
+            .with_sequence(Sequence::Sobol);
+        let eye = Eyebox::new(det, 1, 1, (-20.0, 20.0), (-5.0, 5.0), 1, 1)?;
+        let rcfg = TraceConfig::roulette(23)
+            .with_eyebox(det)
+            .with_energy_cutoff(1e-12)
+            .with_max_depth(128);
+        let rtracer = Tracer::new(&scene, &rcfg);
+        let target = taffeta_waveguide::TargetError::sampled(0.001)
+            .with_batch_rays(1024)
+            .with_min_batches(8)
+            .with_max_rays(2_000_000);
+        let t1 = Instant::now();
+        let rres = rtracer.trace_to_target_sampled(&source, &eye, &target)?;
+        let r_ms = t1.elapsed().as_secs_f64() * 1e3;
+        println!(
+            "  [40-mirror cascade] beam: {b_ms:.2} ms (traced={}, split={}, culled={}, det={}) | roulette (<0.1%): {r_ms:.2} ms ({} rays, rms={:.4}%) | speedup={:.1}x",
+            bres.beams_traced,
+            bres.beams_split,
+            bres.beams_culled,
+            bres.detector_beams.len(),
+            rres.rays,
+            rres.rms * 100.0,
+            r_ms / b_ms
+        );
+    }
+
+    Ok(())
+}

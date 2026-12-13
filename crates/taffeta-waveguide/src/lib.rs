@@ -70,6 +70,7 @@
 
 #![warn(missing_docs)]
 
+pub mod beam;
 pub mod bvh;
 pub mod error;
 pub mod eyebox;
@@ -82,6 +83,10 @@ pub mod scene;
 pub mod source;
 pub mod trace;
 
+pub use beam::{
+    Beam, BeamConfig, BeamLaunch, BeamPolarization, BeamResult, BeamTracer, DetectorBeam, EventKey, LaunchPolarization,
+    PathSignature,
+};
 pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
 pub use error::{Error, Result};
 pub use eyebox::{
