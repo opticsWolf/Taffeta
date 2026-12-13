@@ -91,14 +91,14 @@ pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_
 pub use error::{Error, Result};
 pub use eyebox::{
     Eyebox, MIN_UNIFORMITY_BATCHES, MapError, MapSpread, REPORT_THRESHOLD, SubBin, Uniformity, UniformityEstimate,
-    UniformityMetric, UniformitySpread,
+    UniformityMetric, UniformitySpread, pupil_power_from_map, pupil_sweep_from_map,
 };
 pub use grating::{
     GradeMode, GradedEfficiency, GradedProfile, GuidedGrating, LinearRamp, Regional, SeparableProfile, Table1D,
     Table2D, UniformProfile,
 };
 pub use guide::RouletteGuide;
-pub use path::{PathRecord, PathStep};
+pub use path::{PATH_KEY_SEED, PathRecord, PathStep, mix_path_key, mix_path_key_with_region};
 pub use plate::{
     Cascade, CascadeBuilder, CouplingFace, Edge, EdgeWalls, FACET_EDGE_MARGIN_MM, Face, FacetArray, FacetArrayBuilder,
     FacetRow, FacetSpec, GratingSpec, MirrorSpec, OutCouplingFacet, Plate, SlabBuilder, WallBehaviour,
@@ -107,7 +107,8 @@ pub use plate::{
 pub use rng::Rng;
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
 pub use source::{
-    FieldDomain, FieldGrid, PupilDomain, PupilGrid, SourceGrid, SourceRay, StochasticSource, WavelengthDomain,
+    FieldDomain, FieldGrid, PupilDomain, PupilGrid, PupilTopology, SourceGrid, SourceRay, StochasticSource,
+    WavelengthDomain,
 };
 pub use taffeta_core::sampling::{Sequence, Spectrum};
 pub use trace::{

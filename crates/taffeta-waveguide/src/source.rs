@@ -12,6 +12,7 @@
 //! efficiency is a ratio of fluxes, so the choice of total only sets the
 //! scale.
 
+use taffeta_core::irradiance::TubeMesh;
 use taffeta_core::sampling::{Sequence, Spectrum, concentric_disk, field_cone, rectangle, wavelength_band};
 use taffeta_core::{Ray, Vec2, Vec3};
 
@@ -105,11 +106,34 @@ impl FieldGrid {
     }
 }
 
+/// Source-plane topology of a [`PupilGrid`], used to construct a [`TubeMesh`]
+/// directly from the launch grid without triangulating detector hits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PupilTopology {
+    /// Row-major `nx × ny` rectangular grid (from [`PupilGrid::square`]).
+    Rectangular {
+        /// Columns along pupil x.
+        nx: usize,
+        /// Rows along pupil y.
+        ny: usize,
+    },
+    /// Concentric hexapolar rings around a centre point (from [`PupilGrid::disc`]).
+    Hexapolar {
+        /// Number of concentric rings.
+        rings: usize,
+    },
+    /// Arbitrary 2-D point set, meshed on the source plane via Delaunay
+    /// triangulation.
+    Unstructured,
+}
+
 /// The pupil positions a source launches from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PupilGrid {
     /// Sample offsets in the launch plane, mm.
     pub points: Vec<Vec2>,
+    /// Source-plane topology used by [`PupilGrid::tube_mesh`].
+    topology: PupilTopology,
 }
 
 impl PupilGrid {
@@ -118,7 +142,27 @@ impl PupilGrid {
     pub fn point() -> Self {
         Self {
             points: vec![Vec2::zeros()],
+            topology: PupilTopology::Unstructured,
         }
+    }
+
+    /// A custom pupil point set, triangulated via Delaunay when meshed for ray
+    /// tubes.
+    ///
+    /// # Errors
+    /// [`Error::ShapeMismatch`] if `points` is empty;
+    /// [`Error::InvalidParameter`] if any coordinate is non-finite.
+    pub fn from_points(points: Vec<Vec2>) -> Result<Self> {
+        if points.is_empty() {
+            return Err(Error::ShapeMismatch("empty pupil grid".into()));
+        }
+        if !points.iter().all(|p| p.x.is_finite() && p.y.is_finite()) {
+            return Err(Error::InvalidParameter("pupil points must be finite".into()));
+        }
+        Ok(Self {
+            points,
+            topology: PupilTopology::Unstructured,
+        })
     }
 
     /// A rectangular grid of cell centres over `±half_width × ±half_height`.
@@ -139,7 +183,10 @@ impl PupilGrid {
                 points.push(Vec2::new(px, py));
             }
         }
-        Ok(Self { points })
+        Ok(Self {
+            points,
+            topology: PupilTopology::Rectangular { nx, ny },
+        })
     }
 
     /// A disc of `rings` concentric rings, the innermost a single point.
@@ -163,7 +210,30 @@ impl PupilGrid {
                 points.push(Vec2::new(r * phi.cos(), r * phi.sin()));
             }
         }
-        Ok(Self { points })
+        Ok(Self {
+            points,
+            topology: PupilTopology::Hexapolar { rings },
+        })
+    }
+
+    /// Source-plane topology of this pupil grid.
+    #[must_use]
+    pub fn topology(&self) -> PupilTopology {
+        self.topology
+    }
+
+    /// Builds the source-plane [`TubeMesh`] from this pupil grid's topology:
+    /// rectangular for [`PupilGrid::square`], hexapolar for [`PupilGrid::disc`],
+    /// and Delaunay triangulation otherwise.
+    ///
+    /// # Errors
+    /// Propagates [`TubeMesh::delaunay`] errors for unstructured grids.
+    pub fn tube_mesh(&self) -> Result<TubeMesh> {
+        match self.topology {
+            PupilTopology::Rectangular { nx, ny } => Ok(TubeMesh::rectangular(nx, ny)),
+            PupilTopology::Hexapolar { rings } => Ok(TubeMesh::hexapolar(rings)),
+            PupilTopology::Unstructured => Ok(TubeMesh::delaunay(&self.points)?),
+        }
     }
 
     /// Number of pupil samples.
@@ -203,7 +273,11 @@ pub struct SourceRay {
     pub wavelength: usize,
 }
 
-/// A collimated field times a pupil footprint times a wavelength list.
+/// A field grid times a pupil footprint times a wavelength list.
+///
+/// Collimated (plane-wave) by default; call [`SourceGrid::with_point_source`]
+/// to launch a diverging spherical wavefront from a finite distance behind the
+/// pupil plane.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceGrid {
     /// Chief-ray launch point in global mm.
@@ -212,6 +286,15 @@ pub struct SourceGrid {
     pub forward: Vec3,
     /// The source's up axis, orthogonalised against `forward`.
     pub up: Vec3,
+    /// Optional explicit orthonormal `(u_axis, v_axis)` spanning the pupil
+    /// plane (for example an oblique coupling face). When `None`, the pupil
+    /// lies in the plane perpendicular to `forward`, spanned by `(right, up)`.
+    pub pupil_axes: Option<(Vec3, Vec3)>,
+    /// Optional back-off distance along `-direction` from each pupil point, mm.
+    pub backoff_mm: f64,
+    /// Optional finite point-source distance behind [`Self::origin`] along
+    /// `-chief_direction`, in mm. When `None`, rays launch collimated.
+    pub source_distance_mm: Option<f64>,
     /// Field angles.
     pub fields: FieldGrid,
     /// Pupil offsets.
@@ -265,11 +348,50 @@ impl SourceGrid {
             origin,
             forward,
             up,
+            pupil_axes: None,
+            backoff_mm: 0.0,
+            source_distance_mm: None,
             fields: FieldGrid::axial(),
             pupil: PupilGrid::point(),
             wavelengths_nm,
             total_flux: 1.0,
         })
+    }
+
+    /// Sets explicit axes `(u_axis, v_axis)` spanning the pupil plane (for
+    /// example an oblique coupling face). Both vectors are orthonormalized.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if either axis is degenerate or parallel.
+    pub fn with_pupil_axes(mut self, u_axis: Vec3, v_axis: Vec3) -> Result<Self> {
+        let u = unit(u_axis, "pupil u axis")?;
+        let v = unit(v_axis, "pupil v axis")?;
+        let v_orth = v - u * v.dot(&u);
+        if v_orth.norm() < 1e-9 {
+            return Err(Error::InvalidParameter("pupil axes must not be parallel".into()));
+        }
+        self.pupil_axes = Some((u, v_orth / v_orth.norm()));
+        Ok(self)
+    }
+
+    /// Sets a back-off distance along `-direction` from each pupil point, mm.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `backoff_mm` is negative or non-finite.
+    pub fn with_backoff(mut self, backoff_mm: f64) -> Result<Self> {
+        self.backoff_mm = non_negative(backoff_mm, "source backoff")?;
+        Ok(self)
+    }
+
+    /// Sets a finite-distance point source `distance_mm` behind [`Self::origin`]
+    /// along each field's chief direction, so rays diverge from that point
+    /// through the pupil plane.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `distance_mm` is not positive and finite.
+    pub fn with_point_source(mut self, distance_mm: f64) -> Result<Self> {
+        self.source_distance_mm = Some(positive(distance_mm, "point source distance")?);
+        Ok(self)
     }
 
     /// Replaces the field grid, keeping every other setting.
@@ -361,17 +483,29 @@ impl SourceGrid {
     /// Propagates [`Ray::new`] errors for a non-finite result.
     pub fn rays(&self) -> Result<Vec<SourceRay>> {
         let right = self.right();
+        let (pu, pv) = self.pupil_axes.unwrap_or((right, self.up));
         let angles = self.field_angles();
         let weight = self.weight();
         let mut out = Vec::with_capacity(self.n_fields() * self.n_pupil() * self.n_wavelengths());
         for (wavelength, &wavelength_nm) in self.wavelengths_nm.iter().enumerate() {
             for (field, &(theta_x, theta_y)) in angles.iter().enumerate() {
-                let direction = (self.forward * ((theta_x.cos()) * theta_y.cos())
+                let chief_dir = (self.forward * ((theta_x.cos()) * theta_y.cos())
                     + right * theta_x.sin()
                     + self.up * (theta_y.sin() * theta_x.cos()))
                 .normalize();
                 for point in &self.pupil.points {
-                    let origin = self.origin + right * point.x + self.up * point.y;
+                    let face_pt = self.origin + pu * point.x + pv * point.y;
+                    let direction = if let Some(distance) = self.source_distance_mm {
+                        let focus = self.origin - chief_dir * distance;
+                        (face_pt - focus).normalize()
+                    } else {
+                        chief_dir
+                    };
+                    let origin = if self.backoff_mm > 0.0 {
+                        face_pt - direction * self.backoff_mm
+                    } else {
+                        face_pt
+                    };
                     let ray = Ray::new(origin, direction, wavelength_nm, weight)?;
                     out.push(SourceRay { ray, field, wavelength });
                 }

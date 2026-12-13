@@ -107,6 +107,10 @@ pub struct TubeMesh {
     /// Precomputed undirected boundary edges `(u, v, opposite_w)` with `u < v`,
     /// sorted by `(u, v)`.
     boundary_edges: Vec<(u32, u32, u32)>,
+    /// Grid dimensions `(nx, ny)` when built by [`Self::rectangular`] and not
+    /// clipped by [`Self::retain`], so uniform rectangular grids use their exact
+    /// Voronoi cell area `|u × v|` at every vertex (including the four corners).
+    rect_dims: Option<(usize, usize)>,
 }
 
 impl TubeMesh {
@@ -124,6 +128,7 @@ impl TubeMesh {
                 n_vertices,
                 triangles: Vec::new(),
                 boundary_edges: Vec::new(),
+                rect_dims: None,
             };
         }
         let mut triangles = Vec::with_capacity(2 * (nx - 1) * (ny - 1));
@@ -159,6 +164,7 @@ impl TubeMesh {
             n_vertices,
             triangles,
             boundary_edges,
+            rect_dims: Some((nx, ny)),
         }
     }
 
@@ -178,6 +184,7 @@ impl TubeMesh {
                 n_vertices,
                 triangles: Vec::new(),
                 boundary_edges: Vec::new(),
+                rect_dims: None,
             };
         }
         // Centre fan: 6 triangles; ring r -> r+1: 6r + 6(r+1) = 12r + 6 triangles.
@@ -260,6 +267,7 @@ impl TubeMesh {
             n_vertices,
             triangles,
             boundary_edges,
+            rect_dims: None,
         }
     }
 
@@ -283,6 +291,7 @@ impl TubeMesh {
             n_vertices,
             triangles,
             boundary_edges,
+            rect_dims: None,
         })
     }
 
@@ -345,6 +354,7 @@ impl TubeMesh {
                 n_vertices,
                 triangles: Vec::new(),
                 boundary_edges: Vec::new(),
+                rect_dims: None,
             });
         }
 
@@ -390,6 +400,7 @@ impl TubeMesh {
             n_vertices,
             triangles,
             boundary_edges,
+            rect_dims: None,
         })
     }
 
@@ -428,6 +439,7 @@ impl TubeMesh {
         });
         self.boundary_edges = find_boundary_edges(&self.triangles, self.n_vertices);
         self.boundary_edges.sort_unstable_by_key(|&(u, v, _)| (u, v));
+        self.rect_dims = None;
     }
 
     /// Consuming form of [`Self::retain`].
@@ -437,28 +449,57 @@ impl TubeMesh {
         self
     }
 
+    /// Exact Voronoi cell area `|u × v|` if this mesh is an unclipped
+    /// [`Self::rectangular`] grid and `source_points` form a uniform
+    /// parallelogram lattice, or `None` otherwise.
+    #[must_use]
+    pub(crate) fn uniform_rect_cell_area(&self, source_points: &[Vec2]) -> Option<f64> {
+        let (nx, ny) = self.rect_dims?;
+        if nx < 2 || ny < 2 || source_points.len() < nx * ny {
+            return None;
+        }
+        let p00 = source_points[0];
+        let u = source_points[1] - p00;
+        let v = source_points[nx] - p00;
+        let area = (u.x * v.y - u.y * v.x).abs();
+        if !(area.is_finite() && area > 0.0) {
+            return None;
+        }
+        let scale = u.norm().max(v.norm()).max(1.0);
+        let tol = 1e-11 * scale;
+        for j in 0..ny {
+            #[allow(clippy::cast_precision_loss)]
+            let jf = j as f64;
+            let row_base = p00 + v * jf;
+            for i in 0..nx {
+                #[allow(clippy::cast_precision_loss)]
+                let expected = row_base + u * i as f64;
+                let actual = source_points[j * nx + i];
+                if (actual.x - expected.x).abs() > tol || (actual.y - expected.y).abs() > tol {
+                    return None;
+                }
+            }
+        }
+        Some(area)
+    }
+
     /// Computes each vertex's source cell area `A_src` in mm².
     ///
-    /// Each triangle contributes `1/3` of its source area to each of its three
-    /// corners, and each boundary edge's mitred half-tube margin strip
-    /// contributes `1/2` of its source area to each of its two endpoints.
-    /// Vertices with no incident triangles receive `0.0`.
-    ///
-    /// # Panics
-    /// Does not panic: if `source_points.len() < self.n_vertices()`, triangles
-    /// referencing out-of-range vertices are ignored.
-    /// Computes each vertex's source cell area `A_src` in mm².
-    ///
-    /// Each triangle contributes `1/3` of its source area to each of its three
-    /// corners, and each boundary edge's mitred half-tube margin strip
-    /// contributes `1/2` of its source area to each of its two endpoints.
-    /// Vertices with no incident triangles receive `0.0`.
+    /// For an unclipped uniform [`Self::rectangular`] grid, every vertex gets
+    /// its exact Voronoi cell area `|u × v|`. For general meshes, each triangle
+    /// contributes `1/3` of its source area to each of its three corners, and
+    /// each boundary edge's mitred half-tube margin strip contributes `1/2` of
+    /// its source area to each of its two endpoints. Vertices with no incident
+    /// triangles receive `0.0`.
     ///
     /// # Panics
     /// Does not panic: if `source_points.len() < self.n_vertices()`, triangles
     /// referencing out-of-range vertices are ignored.
     #[must_use]
     pub fn source_areas(&self, source_points: &[Vec2]) -> Vec<f64> {
+        if let Some(cell_area) = self.uniform_rect_cell_area(source_points) {
+            return vec![cell_area; self.n_vertices];
+        }
         let mut areas = vec![0.0_f64; self.n_vertices];
         if source_points.len() < self.n_vertices || self.triangles.is_empty() {
             return areas;

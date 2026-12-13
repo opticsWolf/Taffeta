@@ -423,6 +423,32 @@ pub trait Interaction: Send + Sync + core::fmt::Debug {
         self.kind()
     }
 
+    /// Region identifier at `point` in the surface's local frame.
+    ///
+    /// Returns `0` for non-regional interactions and for hits outside every
+    /// sub-region of a [`Composite`](InteractionKind::Composite) interaction;
+    /// returns `1 + region_index` inside a sub-region so path keys distinguish
+    /// hits on different regions of the same surface.
+    fn region_at(&self, _point: &Vec3) -> usize {
+        0
+    }
+
+    /// Fused [`Interaction::kind_at`] and [`Interaction::region_at`] in a
+    /// single lookup at `point`.
+    fn kind_and_region_at(&self, point: &Vec3) -> (InteractionKind, usize) {
+        (self.kind_at(point), self.region_at(point))
+    }
+
+    /// Evaluates [`Interaction::interact`] and returns the resolved
+    /// `(InteractionKind, region_id)` at `ctx.hit.point` in a single lookup.
+    ///
+    /// Composite interactions such as `Regional` override this to avoid
+    /// scanning their region list twice per hit.
+    fn interact_with_region(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) -> (InteractionKind, usize) {
+        self.interact(ctx, out);
+        (self.kind_at(&ctx.hit.point), self.region_at(&ctx.hit.point))
+    }
+
     /// The coating this interaction uses instead of the surface's, if any.
     ///
     /// [`Surface::interact`](crate::surface::Surface::interact) installs
@@ -504,6 +530,22 @@ impl Interaction for Coated {
 
     fn kind_at(&self, point: &Vec3) -> InteractionKind {
         self.interaction.kind_at(point)
+    }
+
+    fn region_at(&self, point: &Vec3) -> usize {
+        self.interaction.region_at(point)
+    }
+
+    fn kind_and_region_at(&self, point: &Vec3) -> (InteractionKind, usize) {
+        self.interaction.kind_and_region_at(point)
+    }
+
+    fn interact_with_region(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) -> (InteractionKind, usize) {
+        let with_coating = Context {
+            coating: Some(&*self.coating),
+            ..*ctx
+        };
+        self.interaction.interact_with_region(&with_coating, out)
     }
 
     fn coating(&self) -> Option<&dyn Coating> {

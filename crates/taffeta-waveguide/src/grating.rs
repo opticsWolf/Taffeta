@@ -135,6 +135,36 @@ impl Interaction for Regional {
         self.resolve(point.x, point.y).kind()
     }
 
+    fn region_at(&self, point: &Vec3) -> usize {
+        self.regions
+            .iter()
+            .position(|(aperture, _)| aperture.contains(point.x, point.y))
+            .map_or(0, |idx| idx + 1)
+    }
+
+    fn kind_and_region_at(&self, point: &Vec3) -> (InteractionKind, usize) {
+        for (idx, (aperture, interaction)) in self.regions.iter().enumerate() {
+            if aperture.contains(point.x, point.y) {
+                return (interaction.kind(), idx + 1);
+            }
+        }
+        (self.default.kind(), 0)
+    }
+
+    fn interact_with_region(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) -> (InteractionKind, usize) {
+        let p = ctx.hit.point;
+        for (idx, (aperture, interaction)) in self.regions.iter().enumerate() {
+            if aperture.contains(p.x, p.y) {
+                let coating = interaction.coating().or(ctx.coating);
+                interaction.interact(&Context { coating, ..*ctx }, out);
+                return (interaction.kind(), idx + 1);
+            }
+        }
+        let coating = self.default.coating().or(ctx.coating);
+        self.default.interact(&Context { coating, ..*ctx }, out);
+        (self.default.kind(), 0)
+    }
+
     /// Whether the default folds the axis; a paraxial model needs one answer,
     /// and the default is the interaction outside every region.
     fn is_reflective(&self) -> bool {

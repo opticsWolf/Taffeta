@@ -55,6 +55,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use taffeta_core::interaction::InteractionKind;
 use taffeta_core::{Geometry, Material, Ray, Surface, SurfaceHit, fresnel::Index};
 
 use crate::bvh::{Bvh, DEFAULT_MIN_SURFACES};
@@ -211,6 +212,10 @@ pub struct SceneSurface {
     /// Decided from the shape when the surface is built
     /// ([`Rehit::of`]), and overridable with [`SceneSurface::with_rehit`].
     pub rehit: Rehit,
+    /// Cached surface-wide interaction kind (`InteractionKind::Composite` for
+    /// regional faces) so the tracer skips per-hit region lookups on
+    /// non-regional surfaces.
+    pub(crate) interaction_kind: InteractionKind,
 }
 
 impl SceneSurface {
@@ -218,6 +223,7 @@ impl SceneSurface {
     #[must_use]
     pub fn new(surface: Surface, front: Arc<dyn Material>, back: Arc<dyn Material>) -> Self {
         let rehit = Rehit::of(&surface);
+        let interaction_kind = surface.interaction.kind();
         Self {
             surface,
             front,
@@ -225,7 +231,16 @@ impl SceneSurface {
             role: SurfaceRole::Optical,
             name: None,
             rehit,
+            interaction_kind,
         }
+    }
+
+    /// Whether this surface's interaction is regional/composite (depends on
+    /// local hit coordinates).
+    #[must_use]
+    #[inline]
+    pub fn is_regional(&self) -> bool {
+        self.interaction_kind == InteractionKind::Composite
     }
 
     /// Declares whether a ray that has left this surface can meet it again.

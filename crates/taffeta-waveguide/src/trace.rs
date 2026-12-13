@@ -138,7 +138,7 @@ use crate::eyebox::{
     Eyebox, MIN_UNIFORMITY_BATCHES, MapSpread, Uniformity, UniformityEstimate, UniformityMetric, UniformitySpread,
 };
 use crate::guide::{HitKey, Pilot, RouletteGuide, Sample, Sampling};
-use crate::path::{PathRecord, PathStep};
+use crate::path::{PATH_KEY_SEED, PathRecord, PathStep, mix_path_key_with_region};
 use crate::rng::Rng;
 use crate::scene::{Scene, SurfaceRole};
 use crate::source::StochasticSource;
@@ -702,6 +702,13 @@ pub struct DetectorHit {
     /// The Stokes parameters of that field in the hit's `(ŝ, p̂)` pair, when the
     /// trace was polarized.
     pub stokes: Option<Stokes>,
+    /// Incremental 64-bit path key mixed from `(surface, interaction kind,
+    /// branch kind, diffraction order)` at every interaction along the branch.
+    ///
+    /// Always populated even when [`TraceConfig::max_paths`] is `0`, so
+    /// [`crate::Eyebox::irradiance_map`] can group hits into ray-tube sheets
+    /// without allocating [`PathRecord`]s.
+    pub path_key: u64,
 }
 
 /// What one input ray became.
@@ -933,6 +940,8 @@ struct Pending {
     tir: u32,
     /// The last step of its path, or [`PathLink::NONE`] unless recording.
     path: PathLink,
+    /// Incremental 64-bit path key mixed at every interaction.
+    path_key: u64,
     /// The surface it has just left, if any: the one the next search keeps out
     /// unless it can be met again (see [`Forward`]).
     from: Option<usize>,
@@ -1101,6 +1110,7 @@ impl<'a> Tracer<'a> {
             depth: 0,
             tir: 0,
             path: PathLink::NONE,
+            path_key: PATH_KEY_SEED,
             from: None,
             sample: Sample::ROOT,
         });
@@ -1162,7 +1172,12 @@ impl<'a> Tracer<'a> {
                 surface.interaction.coating().or(surface.coating.as_deref()),
             );
             branches.clear();
-            surface.interaction.interact(&ctx, branches);
+            let (interaction_kind, region) = if scene_surface.is_regional() {
+                surface.interaction.interact_with_region(&ctx, branches)
+            } else {
+                surface.interaction.interact(&ctx, branches);
+                (scene_surface.interaction_kind, 0)
+            };
             outgoing.clear();
             for branch in branches.iter() {
                 let direction = surface.frame.to_global_direction(branch.direction);
@@ -1202,6 +1217,7 @@ impl<'a> Tracer<'a> {
                             depth: item.depth,
                             field: None,
                             stokes: None,
+                            path_key: item.path_key,
                         });
                         if record && out.paths.len() < cfg.max_paths {
                             out.paths.push(recorded(paths, item.path));
@@ -1362,6 +1378,7 @@ impl<'a> Tracer<'a> {
                     depth: item.depth + 1,
                     tir: item.tir + u32::from(is_tir),
                     path,
+                    path_key: mix_path_key_with_region(item.path_key, id, region, interaction_kind, branch.kind),
                     from: Some(id),
                     sample,
                 });
@@ -2208,6 +2225,8 @@ struct PolarizedPending {
     tir: u32,
     /// The last step of its path, or [`PathLink::NONE`] unless recording.
     path: PathLink,
+    /// Incremental 64-bit path key mixed at every interaction.
+    path_key: u64,
     /// The surface it has just left, if any; see [`Forward`].
     from: Option<usize>,
     /// Likelihood and pilot history of this branch.
@@ -2438,6 +2457,7 @@ impl Tracer<'_> {
             depth: 0,
             tir: 0,
             path: PathLink::NONE,
+            path_key: PATH_KEY_SEED,
             from: None,
             sample: Sample::ROOT,
         });
@@ -2496,11 +2516,6 @@ impl Tracer<'_> {
             let (n1, n2) = scene_surface.media(hit.global.front_face, item.ray.wavelength_nm);
             let surface = &scene_surface.surface;
             let coating = surface.interaction.coating().or(surface.coating.as_deref());
-            // The kind of the interaction *at this hit*, not of the face as a
-            // whole: a regional face is a grating over its footprint, and the
-            // amplitudes behind a grating's order are the order's efficiency,
-            // not the Fresnel reflectivity of the face it rides.
-            let kind = surface.interaction.kind_at(&hit.local.point);
             // One coating answer per hit: this trace reads the amplitudes, so
             // the interaction asks the coating for them in the same evaluation
             // that gives the branch weights.
@@ -2514,7 +2529,15 @@ impl Tracer<'_> {
             )
             .with_amplitudes();
             branches.clear();
-            surface.interaction.interact(&ctx, branches);
+            // The kind and region of the interaction *at this hit*: a regional
+            // face resolves its sub-region once inside `interact_with_region`;
+            // non-regional faces use the cached surface-wide kind directly.
+            let (kind, region) = if scene_surface.is_regional() {
+                surface.interaction.interact_with_region(&ctx, branches)
+            } else {
+                surface.interaction.interact(&ctx, branches);
+                (scene_surface.interaction_kind, 0)
+            };
             out.interactions += 1;
             out.max_depth = out.max_depth.max(item.depth + 1);
 
@@ -2584,6 +2607,7 @@ impl Tracer<'_> {
                             depth: item.depth + 1,
                             tir: item.tir + u32::from(is_tir),
                             path,
+                            path_key: mix_path_key_with_region(item.path_key, id, region, kind, branch.kind),
                             from: Some(id),
                             sample: Sample::ROOT,
                         });
@@ -2642,6 +2666,7 @@ impl Tracer<'_> {
                             depth: item.depth,
                             field: Some(incident),
                             stokes,
+                            path_key: item.path_key,
                         });
                         if record && out.paths.len() < cfg.max_paths {
                             out.paths.push(recorded(paths, item.path));
@@ -2775,6 +2800,7 @@ impl Tracer<'_> {
                     depth: item.depth + 1,
                     tir: item.tir + u32::from(is_tir),
                     path,
+                    path_key: mix_path_key_with_region(item.path_key, id, region, kind, branch.kind),
                     from: Some(id),
                     sample,
                 });

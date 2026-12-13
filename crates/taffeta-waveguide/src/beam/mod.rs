@@ -607,6 +607,11 @@ impl BeamLaunch {
     /// [`Error::InvalidParameter`] if `field` or `wavelength` is out of range,
     /// or if the pupil grid has zero spatial extent (e.g. a single point).
     pub fn from_source_grid(grid: &SourceGrid, field: usize, wavelength: usize) -> Result<Self> {
+        if let Some(distance) = grid.source_distance_mm {
+            return Err(Error::InvalidParameter(format!(
+                "beam tracer requires a collimated (plane-wave) source, but SourceGrid has a finite-distance point source ({distance} mm)"
+            )));
+        }
         let angles = grid.field_angles();
         let &(theta_x, theta_y) = angles
             .get(field)
@@ -620,15 +625,17 @@ impl BeamLaunch {
         let (x0, x1, y0, y1) = pupil_extent(&grid.pupil.points)?;
         let right = grid.right();
         let up = grid.up;
+        let (pu, pv) = grid.pupil_axes.unwrap_or((right, up));
         let direction = (grid.forward * (theta_x.cos() * theta_y.cos())
             + right * theta_x.sin()
             + up * (theta_y.sin() * theta_x.cos()))
         .normalize();
+        let backoff = direction * grid.backoff_mm;
         let polygon = vec![
-            grid.origin + right * x0 + up * y0,
-            grid.origin + right * x1 + up * y0,
-            grid.origin + right * x1 + up * y1,
-            grid.origin + right * x0 + up * y1,
+            grid.origin + pu * x0 + pv * y0 - backoff,
+            grid.origin + pu * x1 + pv * y0 - backoff,
+            grid.origin + pu * x1 + pv * y1 - backoff,
+            grid.origin + pu * x0 + pv * y1 - backoff,
         ];
         #[allow(clippy::cast_precision_loss)]
         let power = grid.total_flux / (grid.n_fields() * grid.n_wavelengths()) as f64;

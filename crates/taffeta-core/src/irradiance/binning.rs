@@ -14,7 +14,7 @@
 use crate::error::Result;
 use crate::types::Vec2;
 
-use super::{EnergyReport, Estimator, FoldReport, IrradianceMap, MapGrid, RaySample, TubeMesh};
+use super::{EnergyReport, Estimator, FoldReport, IrradianceMap, MapGrid, RaySample, SheetHit, SheetReport, TubeMesh};
 
 /// How a detector hit is deposited into grid cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -214,6 +214,56 @@ impl Estimator for Binning {
                 outside_energy,
             },
             folds: FoldReport::default(),
+            sheets: SheetReport::default(),
+            warnings: Vec::new(),
+            integrated_energy: in_grid_energy,
+        })
+    }
+
+    fn estimate_sheets(
+        &self,
+        grid: &MapGrid,
+        _source_points: &[Vec2],
+        sheets: &[(u64, &[SheetHit])],
+        _mesh: Option<&TubeMesh>,
+    ) -> Result<IrradianceMap> {
+        grid.validate()?;
+        let mut bins = vec![0.0_f64; grid.len()];
+        let mut hit_energy = 0.0_f64;
+        let mut in_grid_energy = 0.0_f64;
+        let mut outside_energy = 0.0_f64;
+
+        for &(_, hits) in sheets {
+            for h in hits {
+                hit_energy += h.energy;
+                if deposit_energy(grid, self.mode, h.hit, h.energy, &mut bins) {
+                    in_grid_energy += h.energy;
+                } else {
+                    outside_energy += h.energy;
+                }
+            }
+        }
+
+        let inv_area = 1.0 / grid.cell_area();
+        for cell in &mut bins {
+            *cell *= inv_area;
+        }
+
+        Ok(IrradianceMap {
+            grid: *grid,
+            values: bins,
+            uncertainty: None,
+            peak_uncertainty: None,
+            energy_report: EnergyReport {
+                hit_energy,
+                tube_energy: 0.0,
+                margin_energy: 0.0,
+                unmeshed_energy: 0.0,
+                unmeshed_rays: 0,
+                outside_energy,
+            },
+            folds: FoldReport::default(),
+            sheets: SheetReport::default(),
             warnings: Vec::new(),
             integrated_energy: in_grid_energy,
         })

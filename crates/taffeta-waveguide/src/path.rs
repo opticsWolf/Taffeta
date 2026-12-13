@@ -17,8 +17,77 @@
 //! its two fields per step and the trace pays nothing when recording is off.
 
 use taffeta_core::compensated::CompensatedSum;
+use taffeta_core::interaction::InteractionKind;
 use taffeta_core::polarization::ComplexField;
+use taffeta_core::snell::Side;
 use taffeta_core::{BranchKind, Vec3};
+
+/// Initial 64-bit path key for a launched ray before any surface interaction.
+///
+/// The golden-ratio fractional constant (`⌊2⁶⁴ / φ⌋`), matching the SplitMix64
+/// state increment.
+pub const PATH_KEY_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// SplitMix64 (`fmix64`) bijective 64-bit avalanche finaliser.
+#[must_use]
+#[inline]
+const fn splitmix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Mixes one interaction step into an incremental 64-bit path key.
+///
+/// Each step folds `(surface, interaction, branch_kind, diffraction_order, side)`
+/// into the running key via a fixed, platform-independent SplitMix64 avalanche
+/// step with no external hashing dependency. The left rotation of `key` breaks
+/// commutativity and prevents repeated identical steps from cancelling.
+#[must_use]
+#[inline]
+pub fn mix_path_key(key: u64, surface: usize, interaction: InteractionKind, branch: BranchKind) -> u64 {
+    mix_path_key_with_region(key, surface, 0, interaction, branch)
+}
+
+/// Mixes one interaction step — including the sub-region identifier on a
+/// composite ([`crate::Regional`]) surface — into an incremental 64-bit path
+/// key.
+#[must_use]
+#[inline]
+pub fn mix_path_key_with_region(
+    key: u64,
+    surface: usize,
+    region: usize,
+    interaction: InteractionKind,
+    branch: BranchKind,
+) -> u64 {
+    let ik: u64 = match interaction {
+        InteractionKind::Refract => 1,
+        InteractionKind::Reflect => 2,
+        InteractionKind::Diffract => 3,
+        InteractionKind::ThinLens => 4,
+        InteractionKind::PassThrough => 5,
+        InteractionKind::Absorb => 6,
+        InteractionKind::Composite => 7,
+    };
+    let (bk, order_bits): (u64, u64) = match branch {
+        BranchKind::Refracted => (1, 0),
+        BranchKind::Reflected => (2, 0),
+        BranchKind::TotalInternalReflection => (3, 0),
+        BranchKind::Transmitted => (4, 0),
+        BranchKind::Diffracted { order, side } => {
+            let s = match side {
+                Side::Transmit => 5,
+                Side::Reflect => 6,
+            };
+            (s, u64::from(order.cast_unsigned()))
+        }
+    };
+    let tag = (ik << 36) | (bk << 32) | order_bits;
+    let reg_mix = (region as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    let mixed = key.rotate_left(13) ^ (surface as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ reg_mix ^ tag;
+    splitmix64(mixed)
+}
 
 /// One interaction of a traced branch.
 #[derive(Debug, Clone, PartialEq)]

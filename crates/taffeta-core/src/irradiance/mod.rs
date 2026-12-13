@@ -51,6 +51,36 @@ pub struct RaySample {
     pub sheet: u64,
 }
 
+/// One detector hit on a single path-signature sheet, referencing a vertex in
+/// the source [`TubeMesh`].
+///
+/// Used by [`Estimator::estimate_sheets`] when a branching tracer (such as
+/// `taffeta-waveguide`) produces multiple detector hits per source ray across
+/// different optical paths.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SheetHit {
+    /// Index of the source ray in the [`TubeMesh`] (`0..mesh.n_vertices()`).
+    pub vertex: u32,
+    /// Hit position on the detector plane in detector-local mm.
+    pub hit: Vec2,
+    /// Power/energy carried by this hit at the detector.
+    pub energy: f64,
+}
+
+/// Summary of ray-tube sheet and tearing statistics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SheetReport {
+    /// Number of distinct path-signature sheets that had at least one detector
+    /// hit.
+    pub sheet_count: usize,
+    /// Total number of non-degenerate live ray tubes drawn across all sheets.
+    pub live_tubes: usize,
+    /// Total number of source tubes that tore across all sheets (triangles
+    /// where 1 or 2 corners hit a sheet, or where all 3 hit but collapsed to
+    /// degenerate detector area).
+    pub torn_tubes: usize,
+}
+
 /// Energy accounting for an [`IrradianceMap`].
 ///
 /// The buckets are disjoint so no energy is double-counted:
@@ -129,6 +159,8 @@ pub struct IrradianceMap {
     pub energy_report: EnergyReport,
     /// Caustic/fold detection summary.
     pub folds: FoldReport,
+    /// Sheet and torn-tube bookkeeping summary.
+    pub sheets: SheetReport,
     /// Diagnostic warnings (e.g. caustic fold or large boundary margin share).
     pub warnings: Vec<String>,
     /// Exact integrated map energy inside the grid.
@@ -194,4 +226,49 @@ pub trait Estimator {
     /// [`crate::Error::InvalidParameter`] if the grid is invalid, a required
     /// mesh is missing, or the mesh vertex count does not match `samples.len()`.
     fn estimate(&self, grid: &MapGrid, samples: &[RaySample], mesh: Option<&TubeMesh>) -> Result<IrradianceMap>;
+
+    /// Estimates an irradiance map when each source ray may contribute hits
+    /// across multiple path-signature sheets (for example a branching
+    /// waveguide).
+    ///
+    /// `sheets` is a slice of `(sheet_key, hits)` where each
+    /// [`SheetHit::vertex`] indexes into `source_points` and `mesh`.
+    ///
+    /// The default implementation flattens every hit into [`RaySample`]s and
+    /// calls [`Self::estimate`] (valid for hit-based estimators such as
+    /// [`Binning`]; topology-based estimators such as [`RayTubes`] override
+    /// this to share source-plane precomputation and rasterise sheets in
+    /// parallel).
+    ///
+    /// # Errors
+    /// [`crate::Error::InvalidParameter`] if the grid is invalid, a required
+    /// mesh is missing, `source_points.len()` does not match
+    /// `mesh.n_vertices()`, or any hit vertex is out of range.
+    fn estimate_sheets(
+        &self,
+        grid: &MapGrid,
+        source_points: &[Vec2],
+        sheets: &[(u64, &[SheetHit])],
+        mesh: Option<&TubeMesh>,
+    ) -> Result<IrradianceMap> {
+        let mut samples = Vec::new();
+        for &(sheet_key, hits) in sheets {
+            for h in hits {
+                let &source = source_points.get(h.vertex as usize).ok_or_else(|| {
+                    crate::error::Error::InvalidParameter(format!(
+                        "sheet hit vertex {} out of range ({})",
+                        h.vertex,
+                        source_points.len()
+                    ))
+                })?;
+                samples.push(RaySample {
+                    source,
+                    hit: Some(h.hit),
+                    energy: h.energy,
+                    sheet: sheet_key,
+                });
+            }
+        }
+        self.estimate(grid, &samples, mesh)
+    }
 }

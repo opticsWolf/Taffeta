@@ -34,8 +34,9 @@
 //! deposited quantity exactly and damps the grid noise of a sparse set of
 //! hits.
 
+use rayon::prelude::*;
 pub use taffeta_core::irradiance::SubBin;
-use taffeta_core::irradiance::{MapGrid, deposit_with};
+use taffeta_core::irradiance::{Estimator, IrradianceMap, MapGrid, SheetHit, TubeMesh, deposit_with};
 use taffeta_core::polarization::Stokes;
 use taffeta_core::{Vec2, Vec3};
 
@@ -338,6 +339,165 @@ impl Uniformity {
             bins: map.len(),
         }
     }
+
+    /// Computes uniformity directly from a reconstructed [`IrradianceMap`].
+    ///
+    /// For a deterministic [`RayTubes`](taffeta_core::irradiance::RayTubes)
+    /// map there is no sampling noise, so no batches are needed.
+    #[must_use]
+    pub fn from_irradiance(map: &IrradianceMap) -> Self {
+        Self::of(&map.values, map.grid.nx, map.grid.ny)
+    }
+}
+
+/// Exact power collected by a circular eye pupil of `radius` (mm) centred at
+/// `centre = (cx, cy)` (mm) in detector-local coordinates, integrated over an
+/// [`IrradianceMap`].
+///
+/// Each grid cell contributes `values[iy * nx + ix] * area(cell ∩ disc)`,
+/// using the exact closed-form circle–rectangle intersection area so there is
+/// no stair-step aliasing as the pupil moves across cells.
+#[must_use]
+pub fn pupil_power_from_map(map: &IrradianceMap, centre: (f64, f64), radius: f64) -> f64 {
+    let (cx, cy) = centre;
+    if !(radius > 0.0 && radius.is_finite() && cx.is_finite() && cy.is_finite()) {
+        return 0.0;
+    }
+    let grid = &map.grid;
+    if grid.is_empty() || map.values.len() < grid.len() {
+        return 0.0;
+    }
+    let dx = grid.dx();
+    let dy = grid.dy();
+    let inv_dx = 1.0 / dx;
+    let inv_dy = 1.0 / dy;
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ix_start = (((cx - radius - grid.x_mm.0) * inv_dx).floor().max(0.0) as usize).min(grid.nx);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ix_end = (((cx + radius - grid.x_mm.0) * inv_dx).ceil().max(0.0) as usize).min(grid.nx);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let iy_start = (((cy - radius - grid.y_mm.0) * inv_dy).floor().max(0.0) as usize).min(grid.ny);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let iy_end = (((cy + radius - grid.y_mm.0) * inv_dy).ceil().max(0.0) as usize).min(grid.ny);
+
+    let r2 = radius * radius;
+    let cell_area = dx * dy;
+    let mut total = 0.0_f64;
+
+    for iy in iy_start..iy_end {
+        #[allow(clippy::cast_precision_loss)]
+        let y0 = grid.y_mm.0 + iy as f64 * dy;
+        let y1 = y0 + dy;
+        let row = iy * grid.nx;
+        for ix in ix_start..ix_end {
+            let val = map.values[row + ix];
+            if val == 0.0 {
+                continue;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let x0 = grid.x_mm.0 + ix as f64 * dx;
+            let x1 = x0 + dx;
+            let overlap = rect_circle_overlap_area(x0 - cx, x1 - cx, y0 - cy, y1 - cy, radius, r2, cell_area);
+            if overlap > 0.0 {
+                total += val * overlap;
+            }
+        }
+    }
+    total
+}
+
+/// Evaluates [`pupil_power_from_map`] at every eye-pupil position in
+/// `positions` in parallel using `rayon`, preserving input order.
+#[must_use]
+pub fn pupil_sweep_from_map(map: &IrradianceMap, positions: &[(f64, f64)], radius: f64) -> Vec<f64> {
+    positions
+        .par_iter()
+        .map(|&pos| pupil_power_from_map(map, pos, radius))
+        .collect()
+}
+
+/// Exact area of `[ax, bx] × [ay, by]` intersected with the origin-centred disc
+/// of radius `r` (`r2 = r * r`).
+#[inline]
+fn rect_circle_overlap_area(ax: f64, bx: f64, ay: f64, by: f64, r: f64, r2: f64, full_area: f64) -> f64 {
+    // Fast-path: nearest point outside or farthest corner inside.
+    let near_x = 0.0_f64.clamp(ax, bx);
+    let near_y = 0.0_f64.clamp(ay, by);
+    if near_x * near_x + near_y * near_y >= r2 {
+        return 0.0;
+    }
+    let far_x = ax.abs().max(bx.abs());
+    let far_y = ay.abs().max(by.abs());
+    if far_x * far_x + far_y * far_y <= r2 {
+        return full_area;
+    }
+
+    // Split along x = 0 and y = 0 into up to 4 single-quadrant rectangles and
+    // fold each into the first quadrant [x0, x1] × [y0, y1] (0 <= x0 < x1).
+    let mut area = 0.0_f64;
+    let x_parts = split_at_zero(ax, bx);
+    let y_parts = split_at_zero(ay, by);
+    for &(x0, x1) in &x_parts {
+        if x1 <= x0 {
+            continue;
+        }
+        for &(y0, y1) in &y_parts {
+            if y1 <= y0 {
+                continue;
+            }
+            area += first_quadrant_rect_circle_area(x0, x1, y0, y1, r, r2);
+        }
+    }
+    area
+}
+
+/// Splits `[a, b]` at `0.0` into up to two non-negative intervals `(lo, hi)`
+/// after reflection into `[0, ∞)`.
+#[inline]
+fn split_at_zero(a: f64, b: f64) -> [(f64, f64); 2] {
+    if b <= 0.0 {
+        [(-b, -a), (0.0, 0.0)]
+    } else if a >= 0.0 {
+        [(a, b), (0.0, 0.0)]
+    } else {
+        [(0.0, -a), (0.0, b)]
+    }
+}
+
+/// Exact intersection area of `[x0, x1] × [y0, y1]` (with `0 <= x0 < x1` and
+/// `0 <= y0 < y1`) with the origin-centred disc of radius `r`.
+#[inline]
+fn first_quadrant_rect_circle_area(x0: f64, x1: f64, y0: f64, y1: f64, r: f64, r2: f64) -> f64 {
+    if x0 * x0 + y0 * y0 >= r2 {
+        return 0.0;
+    }
+    if x1 * x1 + y1 * y1 <= r2 {
+        return (x1 - x0) * (y1 - y0);
+    }
+    let x_top = if y1 < r {
+        (r2 - y1 * y1).max(0.0).sqrt().clamp(x0, x1)
+    } else {
+        x0
+    };
+    let x_bot = if y0 < r {
+        (r2 - y0 * y0).max(0.0).sqrt().clamp(x0, x1)
+    } else {
+        x0
+    };
+    let mut area = (x_top - x0) * (y1 - y0);
+    if x_bot > x_top {
+        area += circle_integral(x_bot, r, r2) - circle_integral(x_top, r, r2) - y0 * (x_bot - x_top);
+    }
+    area.max(0.0)
+}
+
+/// Antiderivative `∫ sqrt(r² - x²) dx = 0.5 * (x * sqrt(r² - x²) + r² * asin(x / r))`.
+#[inline]
+fn circle_integral(x: f64, r: f64, r2: f64) -> f64 {
+    let s = (r2 - x * x).max(0.0).sqrt();
+    let ratio = (x / r).clamp(-1.0, 1.0);
+    0.5 * (x * s + r2 * ratio.asin())
 }
 
 /// Which uniformity metric a stopping rule or error-bar query selects.
@@ -815,6 +975,13 @@ impl Eyebox {
     }
 
     /// The detector grid descriptor shared with `taffeta_core::irradiance`.
+    #[must_use]
+    #[inline]
+    pub fn grid(&self) -> MapGrid {
+        self.map_grid()
+    }
+
+    /// The detector grid descriptor shared with `taffeta_core::irradiance`.
     #[inline]
     fn map_grid(&self) -> MapGrid {
         MapGrid {
@@ -823,6 +990,149 @@ impl Eyebox {
             nx: self.bins_x,
             ny: self.bins_y,
         }
+    }
+
+    /// Reconstructs an [`IrradianceMap`] for `(field, wavelength)` from a
+    /// [`SourceGrid`] trace using `estimator` (such as
+    /// [`RayTubes`](taffeta_core::irradiance::RayTubes) or
+    /// [`Binning`](taffeta_core::irradiance::Binning)).
+    ///
+    /// Detector hits on [`Self::detector`] are grouped by
+    /// [`DetectorHit::path_key`](crate::trace::DetectorHit::path_key) into
+    /// path-signature sheets, paired with the source-plane [`TubeMesh`] built
+    /// from [`SourceGrid::pupil`] topology (never from the hits), and passed to
+    /// [`Estimator::estimate_sheets`].
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `(field, wavelength)` is out of range or
+    /// the detector surface is not in `scene`; [`Error::ShapeMismatch`] if
+    /// `results.len()` does not match `source`'s ray count; or any error from
+    /// [`PupilGrid::tube_mesh`](crate::PupilGrid::tube_mesh) or `estimator`.
+    pub fn irradiance_map(
+        &self,
+        estimator: &dyn Estimator,
+        scene: &Scene,
+        source: &SourceGrid,
+        results: &[TraceResult],
+        field: usize,
+        wavelength: usize,
+    ) -> Result<IrradianceMap> {
+        let mesh = source.pupil.tube_mesh()?;
+        self.irradiance_map_with_mesh(estimator, scene, source, results, &mesh, field, wavelength)
+    }
+
+    /// Reconstructs one [`IrradianceMap`] per `(field, wavelength)` in
+    /// `[field * n_wavelengths + wavelength]` order, sharing the source-plane
+    /// [`TubeMesh`] across every slot.
+    ///
+    /// # Errors
+    /// See [`Self::irradiance_map`].
+    pub fn irradiance_maps(
+        &self,
+        estimator: &dyn Estimator,
+        scene: &Scene,
+        source: &SourceGrid,
+        results: &[TraceResult],
+    ) -> Result<Vec<IrradianceMap>> {
+        let mesh = source.pupil.tube_mesh()?;
+        let mut out = Vec::with_capacity(self.n_fields * self.n_wavelengths);
+        for field in 0..self.n_fields {
+            for wavelength in 0..self.n_wavelengths {
+                out.push(self.irradiance_map_with_mesh(estimator, scene, source, results, &mesh, field, wavelength)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Shared implementation of [`Self::irradiance_map`] reusing a prebuilt
+    /// source-plane [`TubeMesh`].
+    #[allow(clippy::too_many_arguments)]
+    fn irradiance_map_with_mesh(
+        &self,
+        estimator: &dyn Estimator,
+        scene: &Scene,
+        source: &SourceGrid,
+        results: &[TraceResult],
+        mesh: &TubeMesh,
+        field: usize,
+        wavelength: usize,
+    ) -> Result<IrradianceMap> {
+        if self.slot(field, wavelength).is_none() {
+            return Err(Error::InvalidParameter(format!(
+                "field {field} or wavelength {wavelength} is outside the eyebox grid"
+            )));
+        }
+        if field >= source.n_fields() || wavelength >= source.n_wavelengths() {
+            return Err(Error::InvalidParameter(format!(
+                "field {field} or wavelength {wavelength} is outside the source grid ({} × {})",
+                source.n_fields(),
+                source.n_wavelengths()
+            )));
+        }
+        let expected_rays = source.n_fields() * source.n_pupil() * source.n_wavelengths();
+        if results.len() != expected_rays {
+            return Err(Error::ShapeMismatch(format!(
+                "{expected_rays} source rays against {} results",
+                results.len()
+            )));
+        }
+        let Some(det_surface) = scene.surface(self.detector) else {
+            return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
+        };
+        let frame = &det_surface.surface.frame;
+        let n_pupil = source.n_pupil();
+        // `SourceGrid::rays()` iterates wavelength (outer), field (middle), pupil (inner).
+        let start = (wavelength * source.n_fields() + field) * n_pupil;
+        let slot_results = &results[start..start + n_pupil];
+
+        // Group detector hits into a single flat buffer sorted by `(path_key, vertex)`
+        // to avoid per-sheet heap allocations and guarantee deterministic order.
+        let mut total_hits = 0_usize;
+        for r in slot_results {
+            total_hits += r.detector_hits.len();
+        }
+        let mut keyed: Vec<(u64, SheetHit)> = Vec::with_capacity(total_hits);
+        for (pupil_idx, res) in slot_results.iter().enumerate() {
+            #[allow(clippy::cast_possible_truncation)]
+            let vertex = pupil_idx as u32;
+            for hit in &res.detector_hits {
+                if hit.surface != self.detector {
+                    continue;
+                }
+                let local = frame.to_local_point(hit.point);
+                keyed.push((
+                    hit.path_key,
+                    SheetHit {
+                        vertex,
+                        hit: Vec2::new(local.x, local.y),
+                        energy: hit.energy,
+                    },
+                ));
+            }
+        }
+        if keyed.len() >= 4096 {
+            keyed.par_sort_unstable_by_key(|&(k, h)| (k, h.vertex));
+        } else {
+            keyed.sort_unstable_by_key(|&(k, h)| (k, h.vertex));
+        }
+
+        let mut hits_buf: Vec<SheetHit> = Vec::with_capacity(keyed.len());
+        let mut ranges: Vec<(u64, usize, usize)> = Vec::new();
+        let mut i = 0_usize;
+        while i < keyed.len() {
+            let key = keyed[i].0;
+            let seg_start = hits_buf.len();
+            while i < keyed.len() && keyed[i].0 == key {
+                hits_buf.push(keyed[i].1);
+                i += 1;
+            }
+            ranges.push((key, seg_start, hits_buf.len()));
+        }
+
+        let sheets: Vec<(u64, &[SheetHit])> = ranges.iter().map(|&(k, s, e)| (k, &hits_buf[s..e])).collect();
+
+        let grid = self.map_grid();
+        Ok(estimator.estimate_sheets(&grid, &source.pupil.points, &sheets, Some(mesh))?)
     }
 
     /// Deposits `energy` — and the Stokes vector that came with it — at `local`

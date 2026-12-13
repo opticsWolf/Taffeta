@@ -57,7 +57,7 @@ use crate::error::{Error, Result};
 use crate::types::Vec2;
 
 use super::mesh::{boundary_margin_strips, find_boundary_edges_iter, margin_strips_from_edges, signed_area};
-use super::{EnergyReport, Estimator, FoldReport, IrradianceMap, MapGrid, RaySample, TubeMesh};
+use super::{EnergyReport, Estimator, FoldReport, IrradianceMap, MapGrid, RaySample, SheetHit, SheetReport, TubeMesh};
 
 /// Default threshold for the edge-margin energy warning: 10 % of reconstructed
 /// (tube + margin) energy.
@@ -91,6 +91,10 @@ const MIN_ONE_RING_NEIGHBOURS: usize = 6;
 /// Fixed number of chunks for parallel live-tube integration and rasterization
 /// so floating-point reduction order is bit-identical regardless of thread count.
 const FIXED_RASTER_CHUNKS: usize = 4;
+
+/// Fixed maximum number of sheet chunks for parallel multi-sheet estimation so
+/// floating-point reduction order is bit-identical regardless of thread count.
+const FIXED_SHEET_CHUNKS: usize = 8;
 
 /// Triangle-count threshold above which parallel stages run on rayon.
 const PARALLEL_TRI_THRESHOLD: usize = 1024;
@@ -255,6 +259,7 @@ impl Estimator for RayTubes {
         // 60k-edge CSR table.
         let mut dead_verts = vec![false; n];
         let mut dead_tri_count = 0_usize;
+        let mut torn_tubes = 0_usize;
 
         for &[a, b, c] in mesh.triangles() {
             let ai = a as usize;
@@ -335,33 +340,43 @@ impl Estimator for RayTubes {
                 dead_verts[bi] = true;
                 dead_verts[ci] = true;
                 dead_tri_count += 1;
+                if !(det_points[ai].x.is_nan() && det_points[bi].x.is_nan() && det_points[ci].x.is_nan()) {
+                    torn_tubes += 1;
+                }
             }
         }
 
-        // Add source boundary margin shares to `a_src`.
-        let src_strips = if all_src_valid {
-            margin_strips_from_edges(mesh.boundary_edges(), &source_points)
+        // Add source boundary margin shares to `a_src` (or use exact Voronoi
+        // cell area on a uniform rectangular grid).
+        if let Some(cell_area) = mesh.uniform_rect_cell_area(&source_points) {
+            for va in &mut vert_areas {
+                va[0] = cell_area;
+            }
         } else {
-            let valid_tris: Vec<[u32; 3]> = mesh
-                .triangles()
-                .iter()
-                .copied()
-                .filter(|&[a, b, c]| {
-                    signed_area(
-                        source_points[a as usize],
-                        source_points[b as usize],
-                        source_points[c as usize],
-                    )
-                    .abs()
-                        > 0.0
-                })
-                .collect();
-            boundary_margin_strips(&valid_tris, &source_points)
-        };
-        for strip in &src_strips {
-            let half = 0.5 * strip.area();
-            vert_areas[strip.u as usize][0] += half;
-            vert_areas[strip.v as usize][0] += half;
+            let src_strips = if all_src_valid {
+                margin_strips_from_edges(mesh.boundary_edges(), &source_points)
+            } else {
+                let valid_tris: Vec<[u32; 3]> = mesh
+                    .triangles()
+                    .iter()
+                    .copied()
+                    .filter(|&[a, b, c]| {
+                        signed_area(
+                            source_points[a as usize],
+                            source_points[b as usize],
+                            source_points[c as usize],
+                        )
+                        .abs()
+                            > 0.0
+                    })
+                    .collect();
+                boundary_margin_strips(&valid_tris, &source_points)
+            };
+            for strip in &src_strips {
+                let half = 0.5 * strip.area();
+                vert_areas[strip.u as usize][0] += half;
+                vert_areas[strip.v as usize][0] += half;
+            }
         }
 
         let single_full_sheet =
@@ -390,13 +405,17 @@ impl Estimator for RayTubes {
         let mut total_margin_all = 0.0_f64;
         let mut flipped_tubes = 0_usize;
         let mut flipped_energy = 0.0_f64;
+        let mut sheet_count = 0_usize;
+        let mut live_tube_count = 0_usize;
 
         let all_sheets = std::iter::once(&first_data)
             .filter(|s| !s.tubes.is_empty())
             .chain(extra_sheets.values());
 
         for sheet in all_sheets {
+            sheet_count += 1;
             let live_tubes = sheet.tubes.as_slice();
+            live_tube_count += live_tubes.len();
             let majority_pos = sheet.area_pos >= sheet.area_neg;
 
             // Optional per-vertex quadratic Hessian fits (non-fold live tubes only).
@@ -565,10 +584,572 @@ impl Estimator for RayTubes {
                 flipped_energy,
                 warn: fold_warn,
             },
+            sheets: SheetReport {
+                sheet_count,
+                live_tubes: live_tube_count,
+                torn_tubes,
+            },
             warnings,
             integrated_energy: tube_energy + margin_energy,
         })
     }
+
+    fn estimate_sheets(
+        &self,
+        grid: &MapGrid,
+        source_points: &[Vec2],
+        sheets: &[(u64, &[SheetHit])],
+        mesh: Option<&TubeMesh>,
+    ) -> Result<IrradianceMap> {
+        grid.validate()?;
+        let mesh = mesh.ok_or_else(|| Error::InvalidParameter("RayTubes estimator requires a TubeMesh".into()))?;
+        let n = source_points.len();
+        if n != mesh.n_vertices() {
+            return Err(Error::InvalidParameter(format!(
+                "RayTubes source point count ({n}) does not match TubeMesh vertex count ({})",
+                mesh.n_vertices()
+            )));
+        }
+
+        let mut non_empty_sheets = 0_usize;
+        for &(_, hits) in sheets {
+            if !hits.is_empty() {
+                non_empty_sheets += 1;
+            }
+            for h in hits {
+                if h.vertex as usize >= n {
+                    return Err(Error::InvalidParameter(format!(
+                        "sheet hit vertex {} out of range ({n})",
+                        h.vertex
+                    )));
+                }
+            }
+        }
+
+        if non_empty_sheets == 0 {
+            return Ok(IrradianceMap {
+                grid: *grid,
+                values: vec![0.0_f64; grid.len()],
+                uncertainty: self.compute_uncertainty.then(|| vec![0.0_f64; grid.len()]),
+                peak_uncertainty: self.compute_uncertainty.then_some(0.0),
+                energy_report: EnergyReport::default(),
+                folds: FoldReport::default(),
+                sheets: SheetReport::default(),
+                warnings: Vec::new(),
+                integrated_energy: 0.0,
+            });
+        }
+
+        // Single-sheet fast path: delegate to `estimate` so large single sheets
+        // reuse the per-tube parallel rasteriser directly.
+        if non_empty_sheets == 1
+            && let Some(&(sheet_key, hits)) = sheets.iter().find(|(_, h)| !h.is_empty())
+        {
+            let mut samples: Vec<RaySample> = source_points
+                .iter()
+                .map(|&source| RaySample {
+                    source,
+                    hit: None,
+                    energy: 0.0,
+                    sheet: sheet_key,
+                })
+                .collect();
+            for h in hits {
+                let slot = &mut samples[h.vertex as usize];
+                slot.hit = Some(h.hit);
+                slot.energy += h.energy;
+            }
+            let mut map = self.estimate(grid, &samples, Some(mesh))?;
+            if map.sheets.sheet_count == 0 {
+                map.sheets.sheet_count = 1;
+            }
+            return Ok(map);
+        }
+
+        // Precompute source-plane geometry once across all sheets.
+        let tris = mesh.triangles();
+        let a_src = mesh.source_areas(source_points);
+        let mut tri_s_src = Vec::with_capacity(tris.len());
+        let mut all_src_valid = true;
+        for &[a, b, c] in tris {
+            let s = signed_area(
+                source_points[a as usize],
+                source_points[b as usize],
+                source_points[c as usize],
+            );
+            if s.abs() <= DEGENERATE_AREA_ABS_EPS {
+                all_src_valid = false;
+            }
+            tri_s_src.push(s);
+        }
+
+        // Build vertex -> triangle CSR only if at least one sheet is sparse
+        // enough to use it (`hits.len() * 4 < n`).
+        let has_sparse = sheets.iter().any(|&(_, h)| !h.is_empty() && h.len() * 4 < n);
+        let (v2t_offsets, v2t_tris) = if has_sparse {
+            let mut offsets = vec![0_u32; n + 1];
+            for &[a, b, c] in tris {
+                offsets[a as usize + 1] += 1;
+                offsets[b as usize + 1] += 1;
+                offsets[c as usize + 1] += 1;
+            }
+            let mut running = 0_u32;
+            for slot in &mut offsets[1..] {
+                running += *slot;
+                *slot = running;
+            }
+            let mut cursor = offsets[..n].to_vec();
+            let mut vtris = vec![0_u32; running as usize];
+            for (ti, &[a, b, c]) in tris.iter().enumerate() {
+                #[allow(clippy::cast_possible_truncation)]
+                let t_u32 = ti as u32;
+                for v in [a, b, c] {
+                    let slot = &mut cursor[v as usize];
+                    vtris[*slot as usize] = t_u32;
+                    *slot += 1;
+                }
+            }
+            (offsets, vtris)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+        let shared = SharedMeshData {
+            grid,
+            mesh,
+            n,
+            a_src: &a_src,
+            tri_s_src: &tri_s_src,
+            all_src_valid,
+            v2t_offsets: &v2t_offsets,
+            v2t_tris: &v2t_tris,
+            compute_uncertainty: self.compute_uncertainty,
+        };
+
+        let n_chunks = sheets.len().min(FIXED_SHEET_CHUNKS);
+        let chunk_results: Vec<SheetChunkResult> = (0..n_chunks)
+            .into_par_iter()
+            .map(|chunk_idx| rasterize_sheet_chunk(&shared, sheets, chunk_idx, n_chunks))
+            .collect();
+
+        // Deterministic fixed-order reduction across chunks.
+        let mut values = vec![0.0_f64; grid.len()];
+        let mut uncertainty = self.compute_uncertainty.then(|| vec![0.0_f64; grid.len()]);
+        let mut hit_energy = 0.0_f64;
+        let mut tube_energy = 0.0_f64;
+        let mut margin_energy = 0.0_f64;
+        let mut unmeshed_energy = 0.0_f64;
+        let mut unmeshed_rays = 0_usize;
+        let mut outside_energy = 0.0_f64;
+        let mut total_tube_all = 0.0_f64;
+        let mut total_margin_all = 0.0_f64;
+        let mut flipped_tubes = 0_usize;
+        let mut flipped_energy = 0.0_f64;
+        let mut sheet_count = 0_usize;
+        let mut live_tubes = 0_usize;
+        let mut torn_tubes = 0_usize;
+
+        for chunk in chunk_results {
+            for (dst, src) in values.iter_mut().zip(&chunk.values) {
+                *dst += *src;
+            }
+            if let (Some(dst_u), Some(src_u)) = (uncertainty.as_mut(), chunk.uncertainty.as_ref()) {
+                for (d, s) in dst_u.iter_mut().zip(src_u) {
+                    *d += *s;
+                }
+            }
+            hit_energy += chunk.hit_energy;
+            tube_energy += chunk.tube_energy;
+            margin_energy += chunk.margin_energy;
+            unmeshed_energy += chunk.unmeshed_energy;
+            unmeshed_rays += chunk.unmeshed_rays;
+            outside_energy += chunk.outside_energy;
+            total_tube_all += chunk.total_tube_all;
+            total_margin_all += chunk.total_margin_all;
+            flipped_tubes += chunk.flipped_tubes;
+            flipped_energy += chunk.flipped_energy;
+            sheet_count += chunk.sheet_count;
+            live_tubes += chunk.live_tubes;
+            torn_tubes += chunk.torn_tubes;
+        }
+
+        let peak_uncertainty = uncertainty.as_ref().map(|u| {
+            let mut best_idx = 0_usize;
+            let mut best_val = f64::NEG_INFINITY;
+            for (i, &v) in values.iter().enumerate() {
+                if v > best_val {
+                    best_val = v;
+                    best_idx = i;
+                }
+            }
+            if values.is_empty() { 0.0 } else { u[best_idx] }
+        });
+
+        let fold_warn = flipped_tubes > 0;
+        let mut warnings = Vec::new();
+        if fold_warn {
+            warnings.push(format!(
+                "light folds over itself (caustic): {flipped_tubes} flipped tube(s); irradiance near the fold is unreliable"
+            ));
+        }
+        let total_reconstructed = total_tube_all + total_margin_all;
+        if total_reconstructed > 0.0 {
+            let margin_share = total_margin_all / total_reconstructed;
+            if margin_share > self.margin_warning_threshold {
+                warnings.push(format!(
+                    "edge margin energy is {:.1}% of total reconstructed energy (threshold {:.1}%): ray density may be too coarse for beam edges",
+                    margin_share * 100.0,
+                    self.margin_warning_threshold * 100.0,
+                ));
+            }
+        }
+
+        Ok(IrradianceMap {
+            grid: *grid,
+            values,
+            uncertainty,
+            peak_uncertainty,
+            energy_report: EnergyReport {
+                hit_energy,
+                tube_energy,
+                margin_energy,
+                unmeshed_energy,
+                unmeshed_rays,
+                outside_energy,
+            },
+            folds: FoldReport {
+                flipped_tubes,
+                flipped_energy,
+                warn: fold_warn,
+            },
+            sheets: SheetReport {
+                sheet_count,
+                live_tubes,
+                torn_tubes,
+            },
+            warnings,
+            integrated_energy: tube_energy + margin_energy,
+        })
+    }
+}
+
+/// Read-only source-mesh precomputation shared across all sheet worker chunks.
+struct SharedMeshData<'a> {
+    grid: &'a MapGrid,
+    mesh: &'a TubeMesh,
+    n: usize,
+    a_src: &'a [f64],
+    tri_s_src: &'a [f64],
+    all_src_valid: bool,
+    v2t_offsets: &'a [u32],
+    v2t_tris: &'a [u32],
+    compute_uncertainty: bool,
+}
+
+/// Accumulated map and bookkeeping for one fixed parallel sheet chunk.
+struct SheetChunkResult {
+    values: Vec<f64>,
+    uncertainty: Option<Vec<f64>>,
+    hit_energy: f64,
+    tube_energy: f64,
+    margin_energy: f64,
+    unmeshed_energy: f64,
+    unmeshed_rays: usize,
+    outside_energy: f64,
+    total_tube_all: f64,
+    total_margin_all: f64,
+    flipped_tubes: usize,
+    flipped_energy: f64,
+    sheet_count: usize,
+    live_tubes: usize,
+    torn_tubes: usize,
+}
+
+/// Processes every sheet `chunk_idx, chunk_idx + stride, ...` into one private
+/// buffer, reusing all per-sheet scratch arrays across sheets.
+fn rasterize_sheet_chunk(
+    shared: &SharedMeshData<'_>,
+    sheets: &[(u64, &[SheetHit])],
+    chunk_idx: usize,
+    stride: usize,
+) -> SheetChunkResult {
+    let n = shared.n;
+    let tris = shared.mesh.triangles();
+    let grid = shared.grid;
+    let rg = RasterGrid::from_map_grid(grid);
+
+    let mut out = SheetChunkResult {
+        values: vec![0.0_f64; grid.len()],
+        uncertainty: shared.compute_uncertainty.then(|| vec![0.0_f64; grid.len()]),
+        hit_energy: 0.0,
+        tube_energy: 0.0,
+        margin_energy: 0.0,
+        unmeshed_energy: 0.0,
+        unmeshed_rays: 0,
+        outside_energy: 0.0,
+        total_tube_all: 0.0,
+        total_margin_all: 0.0,
+        flipped_tubes: 0,
+        flipped_energy: 0.0,
+        sheet_count: 0,
+        live_tubes: 0,
+        torn_tubes: 0,
+    };
+
+    // Reusable per-chunk scratch buffers (zero per-sheet O(n) allocations).
+    let mut stamp = vec![0_u32; n];
+    let mut tri_stamp = vec![0_u32; tris.len()];
+    let mut epoch = 0_u32;
+    let mut det_points = vec![Vec2::zeros(); n];
+    let mut hit_energy_v = vec![0.0_f64; n];
+    let mut d_src = vec![0.0_f64; n];
+    let mut d_det = vec![0.0_f64; n];
+    let mut corner_f = vec![0.0_f64; n];
+    let mut active_verts: Vec<u32> = Vec::new();
+    let mut live_tubes: Vec<LiveTube> = Vec::new();
+    let mut half_edges: Vec<(u32, u32, u32)> = Vec::new();
+    let mut boundary_edges: Vec<(u32, u32, u32)> = Vec::new();
+
+    for sheet_idx in (chunk_idx..sheets.len()).step_by(stride) {
+        let (_, hits) = sheets[sheet_idx];
+        if hits.is_empty() {
+            continue;
+        }
+        out.sheet_count += 1;
+
+        epoch = epoch.wrapping_add(1);
+        if epoch == 0 {
+            stamp.fill(0);
+            tri_stamp.fill(0);
+            epoch = 1;
+        }
+
+        active_verts.clear();
+        for h in hits {
+            let vi = h.vertex as usize;
+            out.hit_energy += h.energy;
+            if stamp[vi] != epoch {
+                stamp[vi] = epoch;
+                det_points[vi] = h.hit;
+                hit_energy_v[vi] = h.energy;
+                d_src[vi] = 0.0;
+                d_det[vi] = 0.0;
+                active_verts.push(h.vertex);
+            } else {
+                hit_energy_v[vi] += h.energy;
+            }
+        }
+
+        live_tubes.clear();
+        let mut area_pos = 0.0_f64;
+        let mut area_neg = 0.0_f64;
+
+        let mut eval_tri = |ti: usize| {
+            let [a, b, c] = tris[ti];
+            let ai = a as usize;
+            let bi = b as usize;
+            let ci = c as usize;
+            let ha = stamp[ai] == epoch;
+            let hb = stamp[bi] == epoch;
+            let hc = stamp[ci] == epoch;
+            if !(ha && hb && hc) {
+                if ha || hb || hc {
+                    out.torn_tubes += 1;
+                }
+                return;
+            }
+            let s_src = shared.tri_s_src[ti];
+            let abs_src = s_src.abs();
+            if abs_src <= DEGENERATE_AREA_ABS_EPS {
+                out.torn_tubes += 1;
+                return;
+            }
+            let s_det = signed_area(det_points[ai], det_points[bi], det_points[ci]);
+            let abs_det = s_det.abs();
+            if abs_det <= DEGENERATE_AREA_ABS_EPS || abs_det <= DEGENERATE_AREA_REL_EPS * abs_src {
+                out.torn_tubes += 1;
+                return;
+            }
+            d_src[ai] += abs_src;
+            d_det[ai] += abs_det;
+            d_src[bi] += abs_src;
+            d_det[bi] += abs_det;
+            d_src[ci] += abs_src;
+            d_det[ci] += abs_det;
+
+            let rel_positive = (s_src * s_det) > 0.0;
+            if rel_positive {
+                area_pos += abs_src;
+            } else {
+                area_neg += abs_src;
+            }
+            live_tubes.push(LiveTube {
+                tri: [a, b, c],
+                rel_positive,
+            });
+        };
+
+        if !shared.v2t_offsets.is_empty() && active_verts.len() * 4 < n {
+            for &v in &active_verts {
+                let start = shared.v2t_offsets[v as usize] as usize;
+                let end = shared.v2t_offsets[v as usize + 1] as usize;
+                for &ti in &shared.v2t_tris[start..end] {
+                    let ti_usize = ti as usize;
+                    if tri_stamp[ti_usize] == epoch {
+                        continue;
+                    }
+                    tri_stamp[ti_usize] = epoch;
+                    eval_tri(ti_usize);
+                }
+            }
+        } else {
+            for ti in 0..tris.len() {
+                eval_tri(ti);
+            }
+        }
+
+        for &v in &active_verts {
+            let vi = v as usize;
+            let a_s = shared.a_src[vi];
+            let d_d = d_det[vi];
+            if a_s > 0.0 && d_d > 0.0 {
+                corner_f[vi] = (hit_energy_v[vi] / a_s) * (d_src[vi] / d_d);
+            } else {
+                corner_f[vi] = 0.0;
+                out.unmeshed_rays += 1;
+                out.unmeshed_energy += hit_energy_v[vi];
+            }
+        }
+
+        if live_tubes.is_empty() {
+            continue;
+        }
+        out.live_tubes += live_tubes.len();
+
+        let majority_pos = area_pos >= area_neg;
+        let hessians = if shared.compute_uncertainty {
+            Some(fit_sheet_hessians(&live_tubes, majority_pos, &det_points, &corner_f))
+        } else {
+            None
+        };
+
+        let mut tallies = ChunkTallies::default();
+        for tube in &live_tubes {
+            let [a, b, c] = tube.tri;
+            let ai = a as usize;
+            let bi = b as usize;
+            let ci = c as usize;
+            let is_fold = tube.rel_positive != majority_pos;
+            let tri_h = if !is_fold
+                && let Some(hs) = hessians.as_deref()
+                && let (Some(ha), Some(hb), Some(hc)) = (hs[ai], hs[bi], hs[ci])
+            {
+                Some([ha, hb, hc])
+            } else {
+                None
+            };
+            let (in_e, out_e) = integrate_and_rasterize_triangle(
+                grid,
+                &rg,
+                &mut out.values,
+                out.uncertainty.as_deref_mut(),
+                det_points[ai],
+                corner_f[ai],
+                det_points[bi],
+                corner_f[bi],
+                det_points[ci],
+                corner_f[ci],
+                tri_h,
+            );
+            tallies.tube_energy += in_e;
+            tallies.outside_energy += out_e;
+            tallies.total_tube_all += in_e + out_e;
+            if is_fold {
+                tallies.flipped_tubes += 1;
+                tallies.flipped_energy += in_e + out_e;
+            }
+        }
+        out.tube_energy += tallies.tube_energy;
+        out.outside_energy += tallies.outside_energy;
+        out.total_tube_all += tallies.total_tube_all;
+        out.flipped_tubes += tallies.flipped_tubes;
+        out.flipped_energy += tallies.flipped_energy;
+
+        // Extract boundary edges of `live_tubes` without per-sheet O(n) allocation.
+        let edges_slice: &[(u32, u32, u32)] = if shared.all_src_valid && live_tubes.len() == tris.len() {
+            shared.mesh.boundary_edges()
+        } else {
+            half_edges.clear();
+            half_edges.reserve(live_tubes.len() * 3);
+            for t in &live_tubes {
+                let [a, b, c] = t.tri;
+                let (u0, v0) = if a < b { (a, b) } else { (b, a) };
+                half_edges.push((u0, v0, c));
+                let (u1, v1) = if b < c { (b, c) } else { (c, b) };
+                half_edges.push((u1, v1, a));
+                let (u2, v2) = if c < a { (c, a) } else { (a, c) };
+                half_edges.push((u2, v2, b));
+            }
+            half_edges.sort_unstable_by_key(|&(u, v, _)| (u, v));
+            boundary_edges.clear();
+            let mut i = 0_usize;
+            while i < half_edges.len() {
+                let mut j = i + 1;
+                while j < half_edges.len() && half_edges[j].0 == half_edges[i].0 && half_edges[j].1 == half_edges[i].1 {
+                    j += 1;
+                }
+                if j - i == 1 {
+                    boundary_edges.push(half_edges[i]);
+                }
+                i = j;
+            }
+            &boundary_edges
+        };
+
+        let strips = margin_strips_from_edges(edges_slice, &det_points);
+        for strip in &strips {
+            let fu = corner_f[strip.u as usize];
+            let fv = corner_f[strip.v as usize];
+
+            let (in1, out1) = integrate_triangle_on_grid(grid, strip.p_u, fu, strip.p_v, fv, strip.q_v, fv);
+            out.margin_energy += in1;
+            out.outside_energy += out1;
+            out.total_margin_all += in1 + out1;
+            rasterize_triangle_direct(
+                grid,
+                &mut out.values,
+                None,
+                strip.p_u,
+                fu,
+                strip.p_v,
+                fv,
+                strip.q_v,
+                fv,
+                None,
+            );
+
+            if signed_area(strip.p_u, strip.q_v, strip.q_u).abs() > DEGENERATE_AREA_ABS_EPS {
+                let (in2, out2) = integrate_triangle_on_grid(grid, strip.p_u, fu, strip.q_v, fv, strip.q_u, fu);
+                out.margin_energy += in2;
+                out.outside_energy += out2;
+                out.total_margin_all += in2 + out2;
+                rasterize_triangle_direct(
+                    grid,
+                    &mut out.values,
+                    None,
+                    strip.p_u,
+                    fu,
+                    strip.q_v,
+                    fv,
+                    strip.q_u,
+                    fu,
+                    None,
+                );
+            }
+        }
+    }
+
+    out
 }
 
 /// Computes the exact boundary edges of `live_tubes` (a subset of `mesh`)
