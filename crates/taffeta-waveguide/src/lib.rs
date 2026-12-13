@@ -49,6 +49,10 @@
 //!   partial-mirror builder, which takes the same rim ([`CascadeBuilder::walls`]),
 //!   and the reflective facet array ([`FacetArrayBuilder`]): tilted embedded
 //!   partial mirrors a guided beam crosses from both sides.
+//! - [`prism`] — classical prisms as closed solids of plane facets:
+//!   [`PrismSection`] (equilateral, right-angle, Dove, or any counter-clockwise
+//!   polygon) extruded along z, with real Snell refraction and total internal
+//!   reflection at every face ([`PrismBuilder`]).
 //! - [`source`] — collimated field × pupil × wavelength grids with radiometric
 //!   flux weights.
 //!
@@ -79,6 +83,7 @@ pub mod grating;
 pub mod guide;
 pub mod path;
 pub mod plate;
+pub mod prism;
 pub mod rng;
 pub mod scene;
 pub mod source;
@@ -107,6 +112,7 @@ pub use plate::{
     FacetRow, FacetSpec, GratingSpec, MirrorSpec, OutCouplingFacet, Plate, SlabBuilder, WallBehaviour,
     equal_output_reflectances, out_coupling_facet, turning_normal,
 };
+pub use prism::{Prism, PrismBuilder, PrismSection};
 pub use rng::Rng;
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
 pub use source::{

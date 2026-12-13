@@ -122,7 +122,7 @@ pub enum WallBehaviour {
 
 impl WallBehaviour {
     /// The interaction this behaviour installs.
-    fn interaction(&self) -> Arc<dyn Interaction> {
+    pub(crate) fn interaction(&self) -> Arc<dyn Interaction> {
         match self {
             // No branches at all, which is how an interaction says "absorbed".
             Self::Absorbing => Arc::new(Absorbing),
@@ -132,7 +132,7 @@ impl WallBehaviour {
     }
 
     /// What energy removed here means for the ledger.
-    fn role(&self) -> SurfaceRole {
+    pub(crate) fn role(&self) -> SurfaceRole {
         match self {
             Self::Absorbing => SurfaceRole::Edge,
             Self::Polished | Self::Coated(_) => SurfaceRole::Optical,
@@ -140,7 +140,7 @@ impl WallBehaviour {
     }
 
     /// The word used in a wall surface's label.
-    const fn label(&self) -> &'static str {
+    pub(crate) const fn label(&self) -> &'static str {
         match self {
             Self::Absorbing => "absorbing",
             Self::Polished => "polished",
