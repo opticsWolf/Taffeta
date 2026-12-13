@@ -44,6 +44,20 @@ impl Rng {
         mix(seed ^ mix(index.wrapping_add(0x51ED_270B_9A3E_5F11)))
     }
 
+    /// A deterministic, decorrelated stream seed for copy `copy` of outgoing
+    /// `branch` at splitting `event` from a parent ray carrying `parent_seed`.
+    ///
+    /// Because every split copy derives its own stream purely from its parent's
+    /// sample id and the local `(event, branch, copy)` coordinates, traces with
+    /// splitting stay bit-identical for a given seed and any thread count.
+    #[must_use]
+    pub const fn split_seed(parent_seed: u64, event: u64, branch: u64, copy: u64) -> u64 {
+        let a = mix(parent_seed ^ mix(event.wrapping_add(0x2545_F491_4F6C_DD1D)));
+        let b = mix(branch.wrapping_add(0x9E37_79B9_7F4A_7C15));
+        let c = mix(copy.wrapping_add(0xBF58_476D_1CE4_E5B9));
+        mix(a ^ b ^ c.rotate_left(29))
+    }
+
     /// Next raw 64-bit value.
     pub fn next_u64(&mut self) -> u64 {
         let result = self.s[1].wrapping_mul(5).rotate_left(7).wrapping_mul(9);

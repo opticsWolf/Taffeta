@@ -83,6 +83,7 @@ pub mod rng;
 pub mod scene;
 pub mod source;
 pub mod trace;
+pub mod weight_window;
 
 pub use beam::{
     Beam, BeamConfig, BeamLaunch, BeamPolarization, BeamResult, BeamTracer, DetectorBeam, EventKey, LaunchPolarization,
@@ -116,4 +117,9 @@ pub use taffeta_core::sampling::{Sequence, Spectrum};
 pub use trace::{
     CutoffPolicy, DetectorHit, PolarizedTraceResult, RouletteSampling, SampledPosition, SampledTrace, StopMetric,
     StopRule, TargetError, TargetOutcome, TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
+};
+pub use weight_window::{
+    AdjointImportance, BeamAdjointImportance, BeamImportanceEntry, DEFAULT_DIRECTION_COS_TOL, DEFAULT_MAX_SPLITS,
+    DEFAULT_MIN_SURVIVAL, DEFAULT_TARGET_FRACTION, DEFAULT_WINDOW_SIZE, GuideAdjointImportance, ImportanceQuery,
+    SplitStats, WeightWindowConfig,
 };

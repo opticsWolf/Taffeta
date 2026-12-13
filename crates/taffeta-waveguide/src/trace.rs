@@ -142,6 +142,7 @@ use crate::path::{PATH_KEY_SEED, PathRecord, PathStep, mix_path_key_with_region}
 use crate::rng::Rng;
 use crate::scene::{Scene, SurfaceRole};
 use crate::source::StochasticSource;
+use crate::weight_window::{ImportanceQuery, SplitStats, WeightWindowConfig, WindowDecision};
 
 /// How much branching the tracer performs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -746,6 +747,9 @@ pub struct TraceResult {
     pub interactions: u32,
     /// Deepest interaction of the trace.
     pub max_depth: u32,
+    /// Splitting and weight-window diagnostics (all zeros unless
+    /// [`Tracer::with_weight_window`] is enabled).
+    pub split_stats: SplitStats,
 }
 
 impl TraceResult {
@@ -790,6 +794,15 @@ struct PathNode {
     parent: PathLink,
 }
 
+/// Per-branch RNG stream and split depth carried in parallel with the pending
+/// stack when [`Tracer::with_weight_window`] is active.
+#[derive(Debug, Clone)]
+pub(crate) struct WwState {
+    pub(crate) sample_id: u64,
+    pub(crate) rng: Rng,
+    pub(crate) path_splits: u32,
+}
+
 /// The buffers one trace reuses across the rays it traces.
 ///
 /// Every ray of a batch runs the same loop, so the pending stack, the branch
@@ -814,6 +827,9 @@ struct LoopScratch {
     pending: Vec<Pending>,
     /// The polarized pending stack.
     polarized: Vec<PolarizedPending>,
+    /// Parallel per-branch weight-window RNG state (unused unless weight windows
+    /// are enabled).
+    pending_ww: Vec<WwState>,
     /// Path nodes, linked into the recorded chains.
     paths: Vec<PathNode>,
     /// Operators of the polarized trace, linked into per-state chains.
@@ -1012,6 +1028,8 @@ pub struct Tracer<'a> {
     /// Limits and mode.
     pub(crate) config: &'a TraceConfig,
     guide: Option<&'a RouletteGuide>,
+    /// Optional opt-in ADRRS weight-window configuration (M3).
+    pub(crate) weight_window: Option<&'a WeightWindowConfig>,
 }
 
 impl<'a> Tracer<'a> {
@@ -1022,6 +1040,7 @@ impl<'a> Tracer<'a> {
             scene,
             config,
             guide: None,
+            weight_window: None,
         }
     }
 
@@ -1031,6 +1050,30 @@ impl<'a> Tracer<'a> {
     pub fn with_guide(mut self, guide: &'a RouletteGuide) -> Self {
         self.guide = Some(guide);
         self
+    }
+
+    /// Enables opt-in ADRRS weight windows (Russian roulette + splitting) in
+    /// [`TraceMode::RussianRoulette`].
+    ///
+    /// Held on [`Tracer`] (like [`Self::with_guide`]) rather than on
+    /// [`TraceConfig`] so [`TraceConfig`] keeps all-`Copy` fields and zero
+    /// breaking API changes.
+    #[must_use]
+    pub fn with_weight_window(mut self, window: &'a WeightWindowConfig) -> Self {
+        self.weight_window = Some(window);
+        self
+    }
+
+    /// Internal helper to forward an optional weight-window reference across
+    /// per-batch sub-tracers.
+    #[must_use]
+    pub(crate) fn with_weight_window_opt(mut self, window: Option<&'a WeightWindowConfig>) -> Self {
+        self.weight_window = window;
+        self
+    }
+
+    pub(crate) fn has_weight_window(&self) -> bool {
+        self.config.mode == TraceMode::RussianRoulette && self.weight_window.is_some()
     }
 
     fn guided(&self) -> bool {
@@ -1069,14 +1112,15 @@ impl<'a> Tracer<'a> {
         sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<TraceResult> {
-        if self.config.roulette_cutoff() {
-            self.trace_one_loop::<true>(scratch, ray, seed, sampling, eyebox)
-        } else {
-            self.trace_one_loop::<false>(scratch, ray, seed, sampling, eyebox)
+        match (self.config.roulette_cutoff(), self.has_weight_window()) {
+            (true, false) => self.trace_one_loop::<true, false>(scratch, ray, seed, sampling, eyebox),
+            (false, false) => self.trace_one_loop::<false, false>(scratch, ray, seed, sampling, eyebox),
+            (true, true) => self.trace_one_loop::<true, true>(scratch, ray, seed, sampling, eyebox),
+            (false, true) => self.trace_one_loop::<false, true>(scratch, ray, seed, sampling, eyebox),
         }
     }
 
-    fn trace_one_loop<const ROULETTE_CUTOFF: bool>(
+    fn trace_one_loop<const ROULETTE_CUTOFF: bool, const WEIGHT_WINDOW: bool>(
         &self,
         scratch: &mut LoopScratch,
         ray: &Ray,
@@ -1085,6 +1129,7 @@ impl<'a> Tracer<'a> {
         eyebox: Option<&Eyebox>,
     ) -> Result<TraceResult> {
         let cfg = self.config;
+        let ww_cfg = if WEIGHT_WINDOW { self.weight_window } else { None };
         let record = cfg.max_paths > 0;
         let mut rng = Rng::new(seed);
         let LoopScratch {
@@ -1092,17 +1137,26 @@ impl<'a> Tracer<'a> {
             branches,
             outgoing,
             pending,
+            pending_ww,
             paths,
             plans,
             planned_hits,
             pending_hits,
             ..
         } = scratch;
-        let cache_hits = sampling.weighted() && cfg.look_ahead();
+        let cache_hits = !WEIGHT_WINDOW && sampling.weighted() && cfg.look_ahead();
         pending.clear();
         pending_hits.clear();
         if cache_hits {
             pending_hits.push(None);
+        }
+        if WEIGHT_WINDOW {
+            pending_ww.clear();
+            pending_ww.push(WwState {
+                sample_id: seed,
+                rng: Rng::new(seed),
+                path_splits: 0,
+            });
         }
         paths.clear();
         pending.push(Pending {
@@ -1118,15 +1172,30 @@ impl<'a> Tracer<'a> {
             input: ray.energy,
             ..TraceResult::default()
         };
+        if WEIGHT_WINDOW {
+            out.split_stats.peak_pending = 1;
+        }
 
         while let Some(item) = pending.pop() {
             let cached = if cache_hits { pending_hits.pop().flatten() } else { None };
+            let mut item_ww = if WEIGHT_WINDOW { pending_ww.pop() } else { None };
+            let parent_sample_id = item_ww.as_ref().map_or(seed, |st| st.sample_id);
+            let parent_path_splits = item_ww.as_ref().map_or(0, |st| st.path_splits);
+            let active_rng: &mut Rng = if WEIGHT_WINDOW {
+                if let Some(ref mut st) = item_ww {
+                    &mut st.rng
+                } else {
+                    &mut rng
+                }
+            } else {
+                &mut rng
+            };
             let mut energy = item.ray.energy;
             if energy < cfg.energy_cutoff {
                 if ROULETTE_CUTOFF {
                     if item.depth > cfg.max_depth
                         || out.interactions as usize >= cfg.max_interactions
-                        || !cutoff_survives(&mut rng, energy, cfg.energy_cutoff)
+                        || !cutoff_survives(active_rng, energy, cfg.energy_cutoff)
                     {
                         out.cutoff += energy;
                         continue;
@@ -1199,7 +1268,7 @@ impl<'a> Tracer<'a> {
             // a coating's absorption, an absorbing interaction, a blocked ray.
             let carried: f64 = outgoing.iter().map(|b| b.ray.energy).sum();
             let removed = (energy - carried).max(0.0);
-            if sampling.weighted() {
+            if sampling.weighted() || WEIGHT_WINDOW {
                 out.roulette_adjustment += (energy - carried).min(0.0);
             }
             if removed > 0.0 {
@@ -1265,8 +1334,8 @@ impl<'a> Tracer<'a> {
                                 Worth::Draw => drawable += branch.ray.energy,
                             }
                         }
-                        if drawable > 0.0 {
-                            let u = rng.next_f64();
+                        if !WEIGHT_WINDOW && drawable > 0.0 {
+                            let u = active_rng.next_f64();
                             match &sampling {
                                 Sampling::Guided(guide) => guide.pick(
                                     || HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
@@ -1308,7 +1377,7 @@ impl<'a> Tracer<'a> {
                     if item.depth >= cfg.max_depth || capped {
                         out.cutoff += waste;
                     } else if waste < cfg.energy_cutoff {
-                        if ROULETTE_CUTOFF && cutoff_survives(&mut rng, waste, cfg.energy_cutoff) {
+                        if ROULETTE_CUTOFF && cutoff_survives(active_rng, waste, cfg.energy_cutoff) {
                             out.roulette_adjustment += waste - cfg.energy_cutoff;
                             if plan == Worth::Edge {
                                 out.edge += cfg.energy_cutoff;
@@ -1323,6 +1392,101 @@ impl<'a> Tracer<'a> {
                     } else {
                         out.escaped += waste;
                     }
+                    continue;
+                }
+                if WEIGHT_WINDOW && let Some(ww) = ww_cfg {
+                    let mut child = branch.ray;
+                    let mut copies = 1_usize;
+                    let mut next_path_splits = parent_path_splits;
+                    if plan == Worth::Draw && branches.len() > 1 {
+                        let query = ImportanceQuery {
+                            surface: id,
+                            front_face: hit.global.front_face,
+                            outgoing_front: branches.get(i).is_none_or(|b| b.direction.z >= 0.0),
+                            incident_cos: ctx.direction.dot(&hit.local.normal),
+                            direction: child.direction,
+                            kind: branch.kind,
+                            region,
+                        };
+                        match ww.decide(child.energy, out.input, &query, active_rng) {
+                            WindowDecision::Keep => {}
+                            WindowDecision::Kill => {
+                                out.roulette_adjustment += child.energy;
+                                continue;
+                            }
+                            WindowDecision::Survive { inv_p } => {
+                                let weighted = child.energy * inv_p;
+                                out.roulette_adjustment += child.energy - weighted;
+                                child.energy = weighted;
+                            }
+                            WindowDecision::Split {
+                                copies: n,
+                                capped: hit_cap,
+                            } => {
+                                copies = n;
+                                out.split_stats.split_events += 1;
+                                #[allow(clippy::cast_possible_truncation)]
+                                {
+                                    out.split_stats.copies_spawned += (n - 1) as u32;
+                                }
+                                if hit_cap {
+                                    out.split_stats.cap_hits += 1;
+                                }
+                                next_path_splits = parent_path_splits.saturating_add(1);
+                                out.split_stats.max_splits_on_path =
+                                    out.split_stats.max_splits_on_path.max(next_path_splits);
+                                #[allow(clippy::cast_precision_loss)]
+                                {
+                                    child.energy /= n as f64;
+                                }
+                            }
+                        }
+                    }
+                    let is_tir = branch.kind == BranchKind::TotalInternalReflection;
+                    if is_tir {
+                        out.tir_count += 1;
+                    }
+                    let path = if record {
+                        push_path(
+                            paths,
+                            item.path,
+                            PathStep {
+                                surface: id,
+                                kind: branch.kind,
+                                energy: child.energy,
+                                point: hit.global.point,
+                                direction: child.direction,
+                                segment_mm: (hit.global.point - item.ray.origin).norm(),
+                                n_before: n1.re,
+                                field: None,
+                            },
+                        )
+                    } else {
+                        PathLink::NONE
+                    };
+                    let path_key = mix_path_key_with_region(item.path_key, id, region, interaction_kind, branch.kind);
+                    let event_id = u64::from(item.depth);
+                    #[allow(clippy::cast_possible_truncation)]
+                    let branch_idx = i as u64;
+                    for copy_idx in 0..copies {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let copy_id = Rng::split_seed(parent_sample_id, event_id, branch_idx, copy_idx as u64);
+                        pending.push(Pending {
+                            ray: child,
+                            depth: item.depth + 1,
+                            tir: item.tir + u32::from(is_tir),
+                            path,
+                            path_key,
+                            from: Some(id),
+                            sample: item.sample,
+                        });
+                        pending_ww.push(WwState {
+                            sample_id: copy_id,
+                            rng: Rng::new(copy_id),
+                            path_splits: next_path_splits,
+                        });
+                    }
+                    out.split_stats.peak_pending = out.split_stats.peak_pending.max(pending.len());
                     continue;
                 }
                 // Only the drawn set is reduced to one branch: a split branch is
@@ -1425,6 +1589,34 @@ impl<'a> Tracer<'a> {
         self.train_guide(rays, None, state, count, None).map(|(guide, _)| guide)
     }
 
+    /// Trains a frozen [`RouletteGuide`] from `count` pilot rays sampled evenly
+    /// from `rays`.
+    ///
+    /// Useful for building a [`GuideAdjointImportance`](crate::GuideAdjointImportance)
+    /// on curved or non-planar scenes that M1 beam tracing refuses.
+    ///
+    /// # Errors
+    /// Propagates any tracing error from the pilot rays.
+    pub fn train_roulette_guide(
+        &self,
+        rays: &[Ray],
+        eyebox: Option<&Eyebox>,
+        state: Option<JonesVector>,
+        count: usize,
+    ) -> Result<RouletteGuide> {
+        if rays.is_empty() || count == 0 {
+            return Ok(RouletteGuide::new(self.scene.surfaces().len()));
+        }
+        let mut pilot_cfg = self.config.clone();
+        pilot_cfg.mode = TraceMode::RussianRoulette;
+        if let Some(eye) = eyebox {
+            pilot_cfg.eyebox = Some(eye.detector);
+        }
+        Tracer::new(self.scene, &pilot_cfg)
+            .train_guide(rays, eyebox, state, count, None)
+            .map(|(guide, _)| guide)
+    }
+
     fn train_guide(
         &self,
         rays: &[Ray],
@@ -1456,7 +1648,7 @@ impl<'a> Tracer<'a> {
                 } else {
                     self.trace_one_with(scratch, &rays[source], seed, sampling, eyebox)?;
                 }
-                pilot.finish_ray();
+                pilot.finish_ray_with_input(rays[source].energy);
                 traced += 1;
             }
             Ok((pilot.freeze(), traced))
@@ -1527,6 +1719,9 @@ impl<'a> Tracer<'a> {
         state: Option<JonesVector>,
     ) -> Result<TargetedTrace> {
         target.validate()?;
+        if let Some(ww) = self.weight_window {
+            ww.validate()?;
+        }
         if self.config.mode != TraceMode::RussianRoulette {
             return Err(Error::InvalidParameter(format!(
                 "a target error is a roulette option, but the mode is {:?}",
@@ -1582,7 +1777,9 @@ impl<'a> Tracer<'a> {
             #[allow(clippy::cast_possible_truncation)]
             let seed = Rng::stream_seed(self.config.seed, batches as u64);
             config.seed = seed;
-            let tracer = Tracer::new(self.scene, &config).with_guide(guide);
+            let tracer = Tracer::new(self.scene, &config)
+                .with_guide(guide)
+                .with_weight_window_opt(self.weight_window);
             accumulator.clear();
             if let Some(state) = state {
                 for result in tracer.trace_polarized(&batch, &state)? {
@@ -1684,6 +1881,9 @@ impl<'a> Tracer<'a> {
         state: Option<JonesVector>,
     ) -> Result<SampledTrace> {
         target.validate()?;
+        if let Some(ww) = self.weight_window {
+            ww.validate()?;
+        }
         if source.sequence == taffeta_core::sampling::Sequence::Sobol && !target.batch_rays.is_power_of_two() {
             return Err(Error::InvalidParameter(format!(
                 "sampled Sobol trace requires power-of-two batch_rays, got {} (use TargetError::sampled)",
@@ -1752,7 +1952,9 @@ impl<'a> Tracer<'a> {
             let trace_seed = Rng::stream_seed(self.config.seed ^ 0xA5A5_5A5A_D3C3_B2A1, batch_idx);
             let batch_rays_vec = source.sample_batch_with_energy(target.batch_rays, src_seed, source.total_flux)?;
             config.seed = trace_seed;
-            let tracer = Tracer::new(self.scene, &config).with_guide(guide);
+            let tracer = Tracer::new(self.scene, &config)
+                .with_guide(guide)
+                .with_weight_window_opt(self.weight_window);
             accumulator.clear();
             if let Some(st) = state {
                 for result in tracer.trace_polarized(&batch_rays_vec, &st)? {
@@ -1910,7 +2112,7 @@ impl<'a> Tracer<'a> {
             let trace_seed = Rng::stream_seed(self.config.seed ^ 0xA5A5_5A5A_D3C3_B2A1, batch_idx);
             let rays = source.sample_batch_with_energy(batch_rays, src_seed, source.total_flux)?;
             config.seed = trace_seed;
-            let tracer = Tracer::new(self.scene, &config);
+            let tracer = Tracer::new(self.scene, &config).with_weight_window_opt(self.weight_window);
 
             for acc in &mut accs {
                 acc.clear();
@@ -2407,10 +2609,17 @@ impl Tracer<'_> {
         sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<PolarizedTraceResult> {
-        if self.config.roulette_cutoff() {
-            self.trace_polarized_loop::<true>(scratch, ray, state, field, seed, sampling, eyebox)
-        } else {
-            self.trace_polarized_loop::<false>(scratch, ray, state, field, seed, sampling, eyebox)
+        match (self.config.roulette_cutoff(), self.has_weight_window()) {
+            (true, false) => {
+                self.trace_polarized_loop::<true, false>(scratch, ray, state, field, seed, sampling, eyebox)
+            }
+            (false, false) => {
+                self.trace_polarized_loop::<false, false>(scratch, ray, state, field, seed, sampling, eyebox)
+            }
+            (true, true) => self.trace_polarized_loop::<true, true>(scratch, ray, state, field, seed, sampling, eyebox),
+            (false, true) => {
+                self.trace_polarized_loop::<false, true>(scratch, ray, state, field, seed, sampling, eyebox)
+            }
         }
     }
 
@@ -2419,7 +2628,7 @@ impl Tracer<'_> {
     // `tests/control_variates.rs::cv_loop_matches_polarized_loop_bit_for_bit`
     // pins both loops to bit-for-bit equality. Update both loops together.
     #[allow(clippy::too_many_arguments)]
-    fn trace_polarized_loop<const ROULETTE_CUTOFF: bool>(
+    fn trace_polarized_loop<const ROULETTE_CUTOFF: bool, const WEIGHT_WINDOW: bool>(
         &self,
         scratch: &mut LoopScratch,
         ray: &Ray,
@@ -2430,6 +2639,7 @@ impl Tracer<'_> {
         eyebox: Option<&Eyebox>,
     ) -> Result<PolarizedTraceResult> {
         let cfg = self.config;
+        let ww_cfg = if WEIGHT_WINDOW { self.weight_window } else { None };
         let record = cfg.max_paths > 0;
         let mut rng = Rng::new(seed);
         let given = field.unwrap_or_else(ComplexField::zeros);
@@ -2445,12 +2655,21 @@ impl Tracer<'_> {
             children,
             plans,
             polarized,
+            pending_ww,
             paths,
             prt_nodes,
             prt_walk,
             ..
         } = scratch;
         polarized.clear();
+        if WEIGHT_WINDOW {
+            pending_ww.clear();
+            pending_ww.push(WwState {
+                sample_id: seed,
+                rng: Rng::new(seed),
+                path_splits: 0,
+            });
+        }
         paths.clear();
         prt_nodes.clear();
         polarized.push(PolarizedPending {
@@ -2469,6 +2688,9 @@ impl Tracer<'_> {
             input: root.energy,
             ..TraceResult::default()
         };
+        if WEIGHT_WINDOW {
+            out.split_stats.peak_pending = 1;
+        }
         let mut input_basis: Option<(Vec3, Vec3)> = None;
         let mut resolved: Option<ResolvedState> = None;
         // The launched state is the one item that still has to be written in a
@@ -2476,6 +2698,18 @@ impl Tracer<'_> {
         let mut launched = state;
 
         while let Some(item) = polarized.pop() {
+            let mut item_ww = if WEIGHT_WINDOW { pending_ww.pop() } else { None };
+            let parent_sample_id = item_ww.as_ref().map_or(seed, |st| st.sample_id);
+            let parent_path_splits = item_ww.as_ref().map_or(0, |st| st.path_splits);
+            let active_rng: &mut Rng = if WEIGHT_WINDOW {
+                if let Some(ref mut st) = item_ww {
+                    &mut st.rng
+                } else {
+                    &mut rng
+                }
+            } else {
+                &mut rng
+            };
             let mut energy = item.ray.energy;
             let mut field = item.field;
             // The stack is LIFO, so the state popped last is the one the tracer
@@ -2485,7 +2719,7 @@ impl Tracer<'_> {
                 if ROULETTE_CUTOFF {
                     if item.depth > cfg.max_depth
                         || out.interactions as usize >= cfg.max_interactions
-                        || !cutoff_survives(&mut rng, energy, cfg.energy_cutoff)
+                        || !cutoff_survives(active_rng, energy, cfg.energy_cutoff)
                     {
                         out.cutoff += energy;
                         continue;
@@ -2651,7 +2885,7 @@ impl Tracer<'_> {
 
             // Whatever the branches do not carry was removed at this surface.
             let removed = (energy - carried).max(0.0);
-            if sampling.weighted() {
+            if sampling.weighted() || WEIGHT_WINDOW {
                 out.roulette_adjustment += (energy - carried).min(0.0);
             }
             if removed > 0.0 {
@@ -2688,25 +2922,31 @@ impl Tracer<'_> {
             // One draw per hit, over the children the look-ahead left
             // undetermined; without an eyebox that is all of them, so the draw is
             // the weight-proportional one it always was.
-            let u = rng.next_f64();
-            let chosen = match &sampling {
-                Sampling::Guided(guide) => guide.pick(
-                    || HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
-                    u,
-                    children
-                        .iter()
-                        .enumerate()
-                        .zip(plans.iter())
-                        .filter_map(|((index, child), plan)| {
-                            let power = child.power();
-                            (*plan == Worth::Draw && power > 0.0).then_some((index, branches[index].kind, power))
-                        }),
-                ),
-                Sampling::Training(_) if drawable > 0.0 => roulette_pick_child(children, plans, u, drawable)
-                    .map(|index| (index, children[index].power() / drawable)),
-                Sampling::Training(_) => None,
-                Sampling::Legacy => roulette_pick_child(children, plans, u, carried - split_energy - dropped_energy)
-                    .map(|index| (index, 1.0)),
+            let chosen = if !WEIGHT_WINDOW {
+                let u = active_rng.next_f64();
+                match &sampling {
+                    Sampling::Guided(guide) => guide.pick(
+                        || HitKey::of(id, hit.global.front_face, &ctx.direction, &hit.local.normal),
+                        u,
+                        children
+                            .iter()
+                            .enumerate()
+                            .zip(plans.iter())
+                            .filter_map(|((index, child), plan)| {
+                                let power = child.power();
+                                (*plan == Worth::Draw && power > 0.0).then_some((index, branches[index].kind, power))
+                            }),
+                    ),
+                    Sampling::Training(_) if drawable > 0.0 => roulette_pick_child(children, plans, u, drawable)
+                        .map(|index| (index, children[index].power() / drawable)),
+                    Sampling::Training(_) => None,
+                    Sampling::Legacy => {
+                        roulette_pick_child(children, plans, u, carried - split_energy - dropped_energy)
+                            .map(|index| (index, 1.0))
+                    }
+                }
+            } else {
+                None
             };
             // What the drawn set was collectively worth: the branches it stands
             // for carry the non-absorbed energy the followed and booked ones
@@ -2722,7 +2962,7 @@ impl Tracer<'_> {
                     if item.depth >= cfg.max_depth || capped {
                         out.cutoff += power;
                     } else if power < cfg.energy_cutoff {
-                        if ROULETTE_CUTOFF && cutoff_survives(&mut rng, power, cfg.energy_cutoff) {
+                        if ROULETTE_CUTOFF && cutoff_survives(active_rng, power, cfg.energy_cutoff) {
                             out.roulette_adjustment += power - cfg.energy_cutoff;
                             if plan == Worth::Edge {
                                 out.edge += cfg.energy_cutoff;
@@ -2737,6 +2977,115 @@ impl Tracer<'_> {
                     } else {
                         out.escaped += power;
                     }
+                    continue;
+                }
+                if WEIGHT_WINDOW && let Some(ww) = ww_cfg {
+                    let mut child_field = child.field;
+                    let mut child_power = power;
+                    let mut copies = 1_usize;
+                    let mut next_path_splits = parent_path_splits;
+                    if plan == Worth::Draw && branches.len() > 1 {
+                        let query = ImportanceQuery {
+                            surface: id,
+                            front_face: hit.global.front_face,
+                            outgoing_front: branch.direction.z >= 0.0,
+                            incident_cos: ctx.direction.dot(&hit.local.normal),
+                            direction: child.direction,
+                            kind: branch.kind,
+                            region,
+                        };
+                        match ww.decide(child_power, out.input, &query, active_rng) {
+                            WindowDecision::Keep => {}
+                            WindowDecision::Kill => {
+                                out.roulette_adjustment += child_power;
+                                continue;
+                            }
+                            WindowDecision::Survive { inv_p } => {
+                                let scale = inv_p.sqrt();
+                                for z in child_field.iter_mut() {
+                                    *z *= scale;
+                                }
+                                let weighted = child_power * inv_p;
+                                out.roulette_adjustment += child_power - weighted;
+                                child_power = weighted;
+                            }
+                            WindowDecision::Split {
+                                copies: n,
+                                capped: hit_cap,
+                            } => {
+                                copies = n;
+                                out.split_stats.split_events += 1;
+                                #[allow(clippy::cast_possible_truncation)]
+                                {
+                                    out.split_stats.copies_spawned += (n - 1) as u32;
+                                }
+                                if hit_cap {
+                                    out.split_stats.cap_hits += 1;
+                                }
+                                next_path_splits = parent_path_splits.saturating_add(1);
+                                out.split_stats.max_splits_on_path =
+                                    out.split_stats.max_splits_on_path.max(next_path_splits);
+                                #[allow(clippy::cast_precision_loss)]
+                                let inv_n = 1.0 / n as f64;
+                                let amp_scale = inv_n.sqrt();
+                                for z in child_field.iter_mut() {
+                                    *z *= amp_scale;
+                                }
+                                child_power *= inv_n;
+                            }
+                        }
+                    }
+                    let is_tir = branch.kind == BranchKind::TotalInternalReflection;
+                    if is_tir {
+                        out.tir_count += 1;
+                    }
+                    let path = if record {
+                        push_path(
+                            paths,
+                            item.path,
+                            PathStep {
+                                surface: id,
+                                kind: branch.kind,
+                                energy: child_power,
+                                point: hit.global.point,
+                                direction: child.direction,
+                                segment_mm: (hit.global.point - item.ray.origin).norm(),
+                                n_before: n1.re,
+                                field: Some(child_field),
+                            },
+                        )
+                    } else {
+                        PathLink::NONE
+                    };
+                    let prt = push_prt(prt_nodes, item.prt, child.matrix);
+                    let path_key = mix_path_key_with_region(item.path_key, id, region, kind, branch.kind);
+                    let mut next = Ray::new(hit.global.point, child.direction, item.ray.wavelength_nm, child_power)?;
+                    next.energy = child_power;
+                    let event_id = u64::from(item.depth);
+                    #[allow(clippy::cast_possible_truncation)]
+                    let branch_idx = index as u64;
+                    for copy_idx in 0..copies {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let copy_id = Rng::split_seed(parent_sample_id, event_id, branch_idx, copy_idx as u64);
+                        polarized.push(PolarizedPending {
+                            ray: next,
+                            field: child_field,
+                            prt,
+                            beam: Some(child.beam),
+                            depth: item.depth + 1,
+                            tir: item.tir + u32::from(is_tir),
+                            path,
+                            path_key,
+                            from: Some(id),
+                            sample: item.sample,
+                        });
+                        pending_ww.push(WwState {
+                            sample_id: copy_id,
+                            rng: Rng::new(copy_id),
+                            path_splits: next_path_splits,
+                        });
+                    }
+                    out.split_stats.peak_pending = out.split_stats.peak_pending.max(polarized.len());
                     continue;
                 }
                 let mut child_field = child.field;

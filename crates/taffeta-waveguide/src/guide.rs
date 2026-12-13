@@ -57,6 +57,14 @@ impl HitKey {
 pub struct RouletteGuide {
     dense: Vec<f32>,
     orders: BTreeMap<(HitKey, bool, i32), f32>,
+    /// Mean eyebox return per unit branch power (`E[delivered / power]`) for
+    /// ADRRS weight windows. Populated by [`Pilot::freeze`]; falls back to
+    /// [`Self::dense`] / [`Self::orders`] when entries were set manually via
+    /// [`Self::set_score`].
+    mean_dense: Vec<f32>,
+    mean_orders: BTreeMap<(HitKey, bool, i32), f32>,
+    /// Mean eyebox power per unit input power observed during pilot training.
+    launch_return: Option<f64>,
 }
 
 impl RouletteGuide {
@@ -66,6 +74,9 @@ impl RouletteGuide {
         Self {
             dense: vec![f32::NAN; surfaces * STRIDE],
             orders: BTreeMap::new(),
+            mean_dense: vec![f32::NAN; surfaces * STRIDE],
+            mean_orders: BTreeMap::new(),
+            launch_return: None,
         }
     }
 
@@ -82,9 +93,35 @@ impl RouletteGuide {
             if let Some(cell) = self.dense.get_mut(index) {
                 *cell = score;
             }
+            if let Some(cell) = self.mean_dense.get_mut(index) {
+                *cell = score;
+            }
         } else if let BranchKind::Diffracted { order, .. } = kind {
             self.orders.insert((hit, kind.crosses(), order), score);
+            self.mean_orders.insert((hit, kind.crosses(), order), score);
         }
+    }
+
+    /// Mean eyebox return per unit branch power (`E[delivered / power]`) at
+    /// `(surface, kind, front_face, cosine)`, or `None` if unknown.
+    #[must_use]
+    pub fn expected_return(&self, surface: usize, kind: BranchKind, front_face: bool, cosine: f64) -> Option<f64> {
+        let hit = HitKey::new(surface, front_face, cosine);
+        let value = if let Some(index) = hit.dense_index(kind) {
+            *self.mean_dense.get(index)?
+        } else if let BranchKind::Diffracted { order, .. } = kind {
+            *self.mean_orders.get(&(hit, kind.crosses(), order))?
+        } else {
+            return None;
+        };
+        (value.is_finite() && value >= 0.0).then(|| f64::from(value))
+    }
+
+    /// Mean eyebox power per unit input power observed during pilot training,
+    /// if trained with at least one ray.
+    #[must_use]
+    pub fn launch_return(&self) -> Option<f64> {
+        self.launch_return
     }
 
     fn score(&self, hit: HitKey, kind: BranchKind) -> Option<f64> {
@@ -173,10 +210,14 @@ pub(crate) struct Pilot {
     dense: Vec<ReturnMoment>,
     orders: BTreeMap<(HitKey, bool, i32), ReturnMoment>,
     path: Vec<Decision>,
+    total_delivered: f64,
+    total_input: f64,
+    ray_delivered: f64,
 }
 
 #[derive(Clone, Default)]
 struct ReturnMoment {
+    sum: f64,
     squared_sum: f64,
     count: u32,
 }
@@ -189,6 +230,14 @@ impl ReturnMoment {
         }
         (self.squared_sum / f64::from(self.count)).sqrt() as f32
     }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn mean(&self) -> f32 {
+        if self.count < MIN_PILOT_SAMPLES {
+            return f32::NAN;
+        }
+        (self.sum / f64::from(self.count)) as f32
+    }
 }
 
 impl Pilot {
@@ -197,6 +246,9 @@ impl Pilot {
             dense: vec![ReturnMoment::default(); surfaces * STRIDE],
             orders: BTreeMap::new(),
             path: Vec::new(),
+            total_delivered: 0.0,
+            total_input: 0.0,
+            ray_delivered: 0.0,
         }
     }
 
@@ -212,7 +264,10 @@ impl Pilot {
         link
     }
 
-    pub(crate) fn finish_ray(&mut self) {
+    pub(crate) fn finish_ray_with_input(&mut self, input_energy: f64) {
+        self.total_input += input_energy;
+        self.total_delivered += self.ray_delivered;
+        self.ray_delivered = 0.0;
         while let Some(node) = self.path.pop() {
             if let Some(parent) = self.path.get_mut(node.parent) {
                 parent.delivered += node.delivered;
@@ -228,19 +283,28 @@ impl Pilot {
             } else {
                 continue;
             };
+            moment.sum += returned;
             moment.squared_sum += returned * returned;
             moment.count += 1;
         }
     }
 
     pub(crate) fn freeze(self) -> RouletteGuide {
+        let launch_return = (self.total_input > 0.0).then_some(self.total_delivered / self.total_input);
+        let mean_dense = self.dense.iter().map(ReturnMoment::mean).collect();
+        let dense = self.dense.iter().map(ReturnMoment::score).collect();
+        let mut orders = BTreeMap::new();
+        let mut mean_orders = BTreeMap::new();
+        for (key, moment) in self.orders {
+            orders.insert(key, moment.score());
+            mean_orders.insert(key, moment.mean());
+        }
         RouletteGuide {
-            dense: self.dense.iter().map(ReturnMoment::score).collect(),
-            orders: self
-                .orders
-                .into_iter()
-                .map(|(key, moment)| (key, moment.score()))
-                .collect(),
+            dense,
+            orders,
+            mean_dense,
+            mean_orders,
+            launch_return,
         }
     }
 }
@@ -268,10 +332,11 @@ impl Sampling<'_> {
     }
 
     pub(crate) fn deliver(&mut self, sample: Sample, energy: f64) {
-        if let Self::Training(pilot) = self
-            && let Some(node) = pilot.path.get_mut(sample.link)
-        {
-            node.delivered += energy;
+        if let Self::Training(pilot) = self {
+            pilot.ray_delivered += energy;
+            if let Some(node) = pilot.path.get_mut(sample.link) {
+                node.delivered += energy;
+            }
         }
     }
 }

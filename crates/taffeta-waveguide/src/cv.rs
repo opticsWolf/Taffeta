@@ -58,8 +58,9 @@ use crate::scene::{Scene, SurfaceRole};
 use crate::source::StochasticSource;
 use crate::trace::{
     ChildState, Forward, Handed, StopMetric, StopRule, TargetError, TargetOutcome, TraceConfig, TraceMode, Tracer,
-    Worth, batch_of, check_indices, cutoff_survives, plan_roulette, roulette_pick_child, stopping_rms,
+    Worth, WwState, batch_of, check_indices, cutoff_survives, plan_roulette, roulette_pick_child, stopping_rms,
 };
+use crate::weight_window::{ImportanceQuery, SplitStats, WindowDecision};
 
 /// Domain separator for decorrelated per-ray roulette seeds in sampled runs.
 const TRACE_SEED_DOMAIN: u64 = 0xA5A5_5A5A_D3C3_B2A1;
@@ -341,6 +342,9 @@ pub struct CvRayResult {
     pub detector_hits: Vec<CvDetectorHit>,
     /// Total surface interactions performed.
     pub interactions: u32,
+    /// Splitting and weight-window diagnostics (all zeros unless
+    /// [`Tracer::with_weight_window`] is enabled).
+    pub split_stats: SplitStats,
 }
 
 impl CvRayResult {
@@ -468,6 +472,7 @@ struct CvScratch {
     plans: Vec<Worth>,
     probs: Vec<f64>,
     pending: Vec<CvPending>,
+    pending_ww: Vec<WwState>,
 }
 
 thread_local! {
@@ -805,13 +810,14 @@ impl Tracer<'_> {
     /// Propagates surface intersection, interaction, and ray construction
     /// errors from `taffeta-core`.
     pub fn trace_one_cv(&self, ray: &Ray, input: &JonesVector, seed: u64) -> Result<CvRayResult> {
-        with_cv_scratch(|scratch| {
-            if self.config.roulette_cutoff() {
-                self.trace_one_cv_loop::<true>(scratch, ray, input, seed)
-            } else {
-                self.trace_one_cv_loop::<false>(scratch, ray, input, seed)
-            }
-        })
+        with_cv_scratch(
+            |scratch| match (self.config.roulette_cutoff(), self.has_weight_window()) {
+                (true, false) => self.trace_one_cv_loop::<true, false>(scratch, ray, input, seed),
+                (false, false) => self.trace_one_cv_loop::<false, false>(scratch, ray, input, seed),
+                (true, true) => self.trace_one_cv_loop::<true, true>(scratch, ray, input, seed),
+                (false, true) => self.trace_one_cv_loop::<false, true>(scratch, ray, input, seed),
+            },
+        )
     }
 
     /// Traces a batch of rays in parallel with shared-path polarized target
@@ -834,7 +840,7 @@ impl Tracer<'_> {
     // weight matches `trace_one_polarized` bit-for-bit (pinned by
     // `tests/control_variates.rs::cv_loop_matches_polarized_loop_bit_for_bit`).
     // Keep both loops in sync when editing ray-tracing physics or roulette logic.
-    fn trace_one_cv_loop<const ROULETTE_CUTOFF: bool>(
+    fn trace_one_cv_loop<const ROULETTE_CUTOFF: bool, const WEIGHT_WINDOW: bool>(
         &self,
         scratch: &mut CvScratch,
         ray: &Ray,
@@ -842,6 +848,7 @@ impl Tracer<'_> {
         seed: u64,
     ) -> Result<CvRayResult> {
         let cfg = self.config;
+        let ww_cfg = if WEIGHT_WINDOW { self.weight_window } else { None };
         let mut rng = Rng::new(seed);
         let CvScratch {
             candidates,
@@ -851,8 +858,17 @@ impl Tracer<'_> {
             plans,
             probs,
             pending,
+            pending_ww,
         } = scratch;
         pending.clear();
+        if WEIGHT_WINDOW {
+            pending_ww.clear();
+            pending_ww.push(WwState {
+                sample_id: seed,
+                rng: Rng::new(seed),
+                path_splits: 0,
+            });
+        }
         pending.push(CvPending {
             ray: *ray,
             field: ComplexField::zeros(),
@@ -865,9 +881,24 @@ impl Tracer<'_> {
             input: ray.energy,
             ..CvRayResult::default()
         };
+        if WEIGHT_WINDOW {
+            out.split_stats.peak_pending = 1;
+        }
         let mut launched = Some(*input);
 
         while let Some(item) = pending.pop() {
+            let mut item_ww = if WEIGHT_WINDOW { pending_ww.pop() } else { None };
+            let parent_sample_id = item_ww.as_ref().map_or(seed, |st| st.sample_id);
+            let parent_path_splits = item_ww.as_ref().map_or(0, |st| st.path_splits);
+            let active_rng: &mut Rng = if WEIGHT_WINDOW {
+                if let Some(ref mut st) = item_ww {
+                    &mut st.rng
+                } else {
+                    &mut rng
+                }
+            } else {
+                &mut rng
+            };
             let mut f_energy = item.ray.energy;
             let mut g_energy = item.control_energy;
             let mut field = item.field;
@@ -877,7 +908,7 @@ impl Tracer<'_> {
                     if ROULETTE_CUTOFF {
                         if item.depth > cfg.max_depth
                             || out.interactions as usize >= cfg.max_interactions
-                            || !cutoff_survives(&mut rng, f_energy, cfg.energy_cutoff)
+                            || !cutoff_survives(active_rng, f_energy, cfg.energy_cutoff)
                         {
                             out.target_cutoff += f_energy;
                             continue;
@@ -898,7 +929,7 @@ impl Tracer<'_> {
                     if ROULETTE_CUTOFF {
                         if item.depth > cfg.max_depth
                             || out.interactions as usize >= cfg.max_interactions
-                            || !cutoff_survives(&mut rng, g_energy, cfg.energy_cutoff)
+                            || !cutoff_survives(active_rng, g_energy, cfg.energy_cutoff)
                         {
                             out.target_cutoff += f_energy;
                             continue;
@@ -948,11 +979,11 @@ impl Tracer<'_> {
             )
             .with_amplitudes();
             branches.clear();
-            let kind = if scene_surface.is_regional() {
-                surface.interaction.interact_with_region(&ctx, branches).0
+            let (kind, region) = if scene_surface.is_regional() {
+                surface.interaction.interact_with_region(&ctx, branches)
             } else {
                 surface.interaction.interact(&ctx, branches);
-                scene_surface.interaction_kind
+                (scene_surface.interaction_kind, 0)
             };
             out.interactions += 1;
 
@@ -1037,6 +1068,9 @@ impl Tracer<'_> {
 
             let removed_f = (f_energy - carried_f).max(0.0);
             let removed_g = (g_energy - carried_g).max(0.0);
+            if WEIGHT_WINDOW {
+                out.target_roulette_adjustment += (f_energy - carried_f).min(0.0);
+            }
             if removed_f > 0.0 || (scene_surface.role == SurfaceRole::Detector && removed_g > 0.0) {
                 match scene_surface.role {
                     SurfaceRole::Detector => {
@@ -1061,8 +1095,125 @@ impl Tracer<'_> {
             }
 
             let full_f = f_energy - removed_f;
+
+            if WEIGHT_WINDOW && let Some(ww) = ww_cfg {
+                for (index, (child, &pg)) in children.iter().zip(control_powers.iter()).enumerate() {
+                    let plan = plans[index];
+                    let power = child.power();
+                    if matches!(plan, Worth::Edge | Worth::Escape) {
+                        if item.depth >= cfg.max_depth || capped {
+                            out.target_cutoff += power;
+                        } else if power < cfg.energy_cutoff {
+                            if ROULETTE_CUTOFF && cutoff_survives(active_rng, power, cfg.energy_cutoff) {
+                                out.target_roulette_adjustment += power - cfg.energy_cutoff;
+                                if plan == Worth::Edge {
+                                    out.target_edge += cfg.energy_cutoff;
+                                } else {
+                                    out.target_escaped += cfg.energy_cutoff;
+                                }
+                            } else {
+                                out.target_cutoff += power;
+                            }
+                        } else if plan == Worth::Edge {
+                            out.target_edge += power;
+                        } else {
+                            out.target_escaped += power;
+                        }
+                        continue;
+                    }
+                    let branch = &branches[index];
+                    let mut child_field = child.field;
+                    let mut child_f = power;
+                    let mut child_g = pg;
+                    let mut copies = 1_usize;
+                    let mut next_path_splits = parent_path_splits;
+                    if plan == Worth::Draw && branches.len() > 1 {
+                        let query = ImportanceQuery {
+                            surface: id,
+                            front_face: hit.global.front_face,
+                            outgoing_front: branch.direction.z >= 0.0,
+                            incident_cos: ctx.direction.dot(&hit.local.normal),
+                            direction: child.direction,
+                            kind: branch.kind,
+                            region,
+                        };
+                        let ww_weight = if child_f < 1e-12 * child_g && child_g > 0.0 {
+                            child_g
+                        } else {
+                            child_f
+                        };
+                        match ww.decide(ww_weight, out.input, &query, active_rng) {
+                            WindowDecision::Keep => {}
+                            WindowDecision::Kill => {
+                                out.target_roulette_adjustment += child_f;
+                                continue;
+                            }
+                            WindowDecision::Survive { inv_p } => {
+                                let scale = inv_p.sqrt();
+                                for z in child_field.iter_mut() {
+                                    *z *= scale;
+                                }
+                                let weighted_f = child_f * inv_p;
+                                out.target_roulette_adjustment += child_f - weighted_f;
+                                child_f = weighted_f;
+                                child_g *= inv_p;
+                            }
+                            WindowDecision::Split {
+                                copies: n,
+                                capped: hit_cap,
+                            } => {
+                                copies = n;
+                                out.split_stats.split_events += 1;
+                                #[allow(clippy::cast_possible_truncation)]
+                                {
+                                    out.split_stats.copies_spawned += (n - 1) as u32;
+                                }
+                                if hit_cap {
+                                    out.split_stats.cap_hits += 1;
+                                }
+                                next_path_splits = parent_path_splits.saturating_add(1);
+                                out.split_stats.max_splits_on_path =
+                                    out.split_stats.max_splits_on_path.max(next_path_splits);
+                                #[allow(clippy::cast_precision_loss)]
+                                let inv_n = 1.0 / n as f64;
+                                let amp_scale = inv_n.sqrt();
+                                for z in child_field.iter_mut() {
+                                    *z *= amp_scale;
+                                }
+                                child_f *= inv_n;
+                                child_g *= inv_n;
+                            }
+                        }
+                    }
+                    let mut next = Ray::new(hit.global.point, child.direction, item.ray.wavelength_nm, child_f)?;
+                    next.energy = child_f;
+                    let event_id = u64::from(item.depth);
+                    #[allow(clippy::cast_possible_truncation)]
+                    let branch_idx = index as u64;
+                    for copy_idx in 0..copies {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let copy_id = Rng::split_seed(parent_sample_id, event_id, branch_idx, copy_idx as u64);
+                        pending.push(CvPending {
+                            ray: next,
+                            field: child_field,
+                            beam: Some(child.beam),
+                            control_energy: child_g,
+                            depth: item.depth + 1,
+                            from: Some(id),
+                        });
+                        pending_ww.push(WwState {
+                            sample_id: copy_id,
+                            rng: Rng::new(copy_id),
+                            path_splits: next_path_splits,
+                        });
+                    }
+                    out.split_stats.peak_pending = out.split_stats.peak_pending.max(pending.len());
+                }
+                continue;
+            }
+
             // Consume RNG identically to `trace_polarized_loop`.
-            let u = rng.next_f64();
+            let u = active_rng.next_f64();
             let needs_defensive = children
                 .iter()
                 .zip(control_powers.iter())
@@ -1218,6 +1369,9 @@ impl Tracer<'_> {
         coeff: CvCoefficient,
     ) -> Result<CvTrace> {
         target.validate()?;
+        if let Some(ww) = self.weight_window {
+            ww.validate()?;
+        }
         control.validate_against(eyebox)?;
         coeff.validate()?;
         if self.config.mode != TraceMode::RussianRoulette {
@@ -1254,7 +1408,9 @@ impl Tracer<'_> {
                     #[allow(clippy::cast_possible_truncation)]
                     let seed = Rng::stream_seed(self.config.seed ^ PILOT_SEED_DOMAIN, pb as u64);
                     config.seed = seed;
-                    let res = Tracer::new(self.scene, &config).trace_cv(&batch, state)?;
+                    let res = Tracer::new(self.scene, &config)
+                        .with_weight_window_opt(self.weight_window)
+                        .trace_cv(&batch, state)?;
                     accumulate_cv_results(self.scene, eyebox, &res, batch_scale, &mut f_buf, &mut g_buf)?;
                     pilot.push(&f_buf, &g_buf);
                 }
@@ -1286,7 +1442,9 @@ impl Tracer<'_> {
             #[allow(clippy::cast_possible_truncation)]
             let seed = Rng::stream_seed(self.config.seed, batches as u64);
             config.seed = seed;
-            let res = Tracer::new(self.scene, &config).trace_cv(&batch, state)?;
+            let res = Tracer::new(self.scene, &config)
+                .with_weight_window_opt(self.weight_window)
+                .trace_cv(&batch, state)?;
             accumulate_cv_results(self.scene, eyebox, &res, batch_scale, &mut f_buf, &mut g_buf)?;
             stats.push(&f_buf, &g_buf)?;
             batches += 1;
@@ -1330,6 +1488,9 @@ impl Tracer<'_> {
         coeff: CvCoefficient,
     ) -> Result<CvTrace> {
         target.validate()?;
+        if let Some(ww) = self.weight_window {
+            ww.validate()?;
+        }
         control.validate_against(eyebox)?;
         coeff.validate()?;
         if source.sequence == taffeta_core::sampling::Sequence::Sobol && !target.batch_rays.is_power_of_two() {
@@ -1366,7 +1527,9 @@ impl Tracer<'_> {
                     let trace_seed = Rng::stream_seed(self.config.seed ^ PILOT_SEED_DOMAIN ^ TRACE_SEED_DOMAIN, idx);
                     let batch_rays = source.sample_batch_with_energy(target.batch_rays, src_seed, source.total_flux)?;
                     config.seed = trace_seed;
-                    let res = Tracer::new(self.scene, &config).trace_cv(&batch_rays, state)?;
+                    let res = Tracer::new(self.scene, &config)
+                        .with_weight_window_opt(self.weight_window)
+                        .trace_cv(&batch_rays, state)?;
                     accumulate_cv_results(self.scene, eyebox, &res, inv_batch, &mut f_buf, &mut g_buf)?;
                     pilot.push(&f_buf, &g_buf);
                 }
@@ -1401,7 +1564,9 @@ impl Tracer<'_> {
             let trace_seed = Rng::stream_seed(self.config.seed ^ TRACE_SEED_DOMAIN, idx);
             let batch_rays = source.sample_batch_with_energy(target.batch_rays, src_seed, source.total_flux)?;
             config.seed = trace_seed;
-            let res = Tracer::new(self.scene, &config).trace_cv(&batch_rays, state)?;
+            let res = Tracer::new(self.scene, &config)
+                .with_weight_window_opt(self.weight_window)
+                .trace_cv(&batch_rays, state)?;
             accumulate_cv_results(self.scene, eyebox, &res, inv_batch, &mut f_buf, &mut g_buf)?;
             stats.push(&f_buf, &g_buf)?;
             batches += 1;

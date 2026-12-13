@@ -92,6 +92,7 @@ use crate::beam::visibility::{
 use crate::error::{Error, Result};
 use crate::scene::{Rehit, Scene, SurfaceRole};
 use crate::source::SourceGrid;
+use crate::weight_window::{BeamAdjointImportance, BeamImportanceEntry};
 
 /// One interaction event class `(surface_id, region_index, branch_kind)` in a
 /// re-weightable [`PathSignature`].
@@ -1175,6 +1176,247 @@ impl<'a> BeamTracer<'a> {
         let _ = polygon_plane;
 
         Ok(out)
+    }
+
+    /// Computes exact adjoint eyebox importance `I(surface, side, direction_class, region)`
+    /// by tracing `launches` forward through this planar scene and
+    /// back-propagating delivered eyebox power from leaves to parents in one
+    /// linear reverse pass.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if a material returns a non-finite
+    /// refractive index.
+    pub fn adjoint_importance(&self, launches: &[BeamLaunch], eyebox_detector: usize) -> Result<BeamAdjointImportance> {
+        struct AdjointBeam {
+            polygon: Vec<Vec3>,
+            holes: Vec<Vec<Vec3>>,
+            direction: Vec3,
+            wavelength_nm: f64,
+            power: f64,
+            depth: u32,
+            from: Option<usize>,
+            node: Option<usize>,
+        }
+
+        struct AdjointNode {
+            parent: Option<usize>,
+            surface: usize,
+            outgoing_front: bool,
+            direction: Vec3,
+            region: usize,
+            power: f64,
+            delivered: f64,
+        }
+
+        struct Bucket {
+            region: usize,
+            direction: Vec3,
+            sum_delivered: f64,
+            sum_power: f64,
+        }
+
+        let cfg = self.config;
+        let num_surfaces = self.scene.surfaces().len();
+        let mut buckets: Vec<Vec<Bucket>> = (0..num_surfaces * 2).map(|_| Vec::new()).collect();
+        let mut total_launch_power = 0.0_f64;
+        let mut total_eyebox_delivered = 0.0_f64;
+        let mut branches: Vec<Branch> = Vec::with_capacity(8);
+
+        for launch in launches {
+            total_launch_power += launch.power;
+            let abs_cutoff = cfg.energy_cutoff * launch.power;
+            let mut nodes: Vec<AdjointNode> = Vec::new();
+            let mut stack: Vec<AdjointBeam> = vec![AdjointBeam {
+                polygon: launch.polygon.clone(),
+                holes: launch.holes.clone(),
+                direction: launch.direction,
+                wavelength_nm: launch.wavelength_nm,
+                power: launch.power,
+                depth: 0,
+                from: None,
+                node: None,
+            }];
+            let mut interactions = 0_usize;
+
+            while let Some(beam) = stack.pop() {
+                if beam.power < abs_cutoff || beam.depth > cfg.max_depth || interactions >= cfg.max_interactions {
+                    continue;
+                }
+                let prop = self
+                    .slab_fast
+                    .as_ref()
+                    .and_then(|fast| {
+                        fast.try_propagate(&self.planes, &beam.polygon, &beam.holes, beam.direction, beam.from)
+                    })
+                    .unwrap_or_else(|| {
+                        propagate_beam(
+                            self.scene,
+                            &self.planes,
+                            &beam.polygon,
+                            &beam.holes,
+                            beam.direction,
+                            beam.from,
+                        )
+                    });
+
+                for piece in prop.pieces {
+                    let piece_power = beam.power * piece.area_fraction;
+                    if piece_power <= 0.0 || interactions >= cfg.max_interactions {
+                        continue;
+                    }
+                    let id = piece.surface_id;
+                    let scene_surface = &self.scene.surfaces()[id];
+                    let surface = &scene_surface.surface;
+
+                    let Some([px, py]) = piece.local_poly.interior_point() else {
+                        continue;
+                    };
+                    let local_dir = surface.frame.to_local_direction(beam.direction).normalize();
+                    let front_face = local_dir.z > 0.0;
+                    let local_normal = if front_face {
+                        Vec3::new(0.0, 0.0, -1.0)
+                    } else {
+                        Vec3::new(0.0, 0.0, 1.0)
+                    };
+                    let local_hit = Hit {
+                        t: 0.0,
+                        point: Vec3::new(px, py, 0.0),
+                        normal: local_normal,
+                        front_face,
+                    };
+                    let (n1, n2) = scene_surface.media(front_face, beam.wavelength_nm);
+                    check_indices(n1, n2)?;
+
+                    let coating = surface.interaction.coating().or(surface.coating.as_deref());
+                    let ctx = Context::new(local_dir, &local_hit, n1, n2, beam.wavelength_nm, coating);
+
+                    branches.clear();
+                    surface.interaction.interact(&ctx, &mut branches);
+                    interactions += 1;
+
+                    let region = piece.region_index.map_or(0, |r| r + 1);
+                    let mut carried = 0.0_f64;
+
+                    let world_outer: Vec<Vec3> = if branches.is_empty() {
+                        Vec::new()
+                    } else {
+                        piece
+                            .local_poly
+                            .outer
+                            .iter()
+                            .map(|&[x, y]| surface.frame.to_global_point(Vec3::new(x, y, 0.0)))
+                            .collect()
+                    };
+                    let world_holes: Vec<Vec<Vec3>> = if branches.is_empty() {
+                        Vec::new()
+                    } else {
+                        piece
+                            .local_poly
+                            .holes
+                            .iter()
+                            .map(|h| {
+                                h.iter()
+                                    .map(|&[x, y]| surface.frame.to_global_point(Vec3::new(x, y, 0.0)))
+                                    .collect()
+                            })
+                            .collect()
+                    };
+
+                    for branch in &branches {
+                        let child_power = piece_power * branch.weight;
+                        carried += child_power;
+                        if child_power <= 0.0 || child_power < abs_cutoff || beam.depth + 1 > cfg.max_depth {
+                            continue;
+                        }
+                        let out_dir = surface.frame.to_global_direction(branch.direction).normalize();
+                        let outgoing_front = branch.direction.z >= 0.0;
+                        let child_node = nodes.len();
+                        nodes.push(AdjointNode {
+                            parent: beam.node,
+                            surface: id,
+                            outgoing_front,
+                            direction: out_dir,
+                            region,
+                            power: child_power,
+                            delivered: 0.0,
+                        });
+                        stack.push(AdjointBeam {
+                            polygon: world_outer.clone(),
+                            holes: world_holes.clone(),
+                            direction: out_dir,
+                            wavelength_nm: beam.wavelength_nm,
+                            power: child_power,
+                            depth: beam.depth + 1,
+                            from: Some(id),
+                            node: Some(child_node),
+                        });
+                    }
+
+                    let removed = (piece_power - carried).max(0.0);
+                    if removed > 0.0 && scene_surface.role == SurfaceRole::Detector && id == eyebox_detector {
+                        total_eyebox_delivered += removed;
+                        if let Some(p_idx) = beam.node
+                            && let Some(parent_node) = nodes.get_mut(p_idx)
+                        {
+                            parent_node.delivered += removed;
+                        }
+                    }
+                }
+            }
+
+            // Linear reverse back-propagation from leaves to root.
+            for idx in (0..nodes.len()).rev() {
+                let del = nodes[idx].delivered;
+                if del > 0.0
+                    && let Some(parent_idx) = nodes[idx].parent
+                    && let Some(parent_node) = nodes.get_mut(parent_idx)
+                {
+                    parent_node.delivered += del;
+                }
+            }
+
+            // Aggregate per (surface, outgoing_front, region, direction_class).
+            for node in &nodes {
+                let slot_idx = node.surface * 2 + usize::from(node.outgoing_front);
+                if let Some(slot) = buckets.get_mut(slot_idx) {
+                    if let Some(existing) = slot
+                        .iter_mut()
+                        .find(|b| b.region == node.region && b.direction.dot(&node.direction) > 1.0 - 1e-6)
+                    {
+                        existing.sum_delivered += node.delivered;
+                        existing.sum_power += node.power;
+                    } else {
+                        slot.push(Bucket {
+                            region: node.region,
+                            direction: node.direction,
+                            sum_delivered: node.delivered,
+                            sum_power: node.power,
+                        });
+                    }
+                }
+            }
+        }
+
+        let slots: Vec<Vec<BeamImportanceEntry>> = buckets
+            .into_iter()
+            .map(|slot| {
+                slot.into_iter()
+                    .map(|b| BeamImportanceEntry {
+                        region: b.region,
+                        direction: b.direction,
+                        importance: if b.sum_power > 0.0 {
+                            b.sum_delivered / b.sum_power
+                        } else {
+                            0.0
+                        },
+                        total_power: b.sum_power,
+                    })
+                    .collect()
+            })
+            .collect();
+
+        let launch_imp = (total_launch_power > 0.0).then_some(total_eyebox_delivered / total_launch_power);
+        Ok(BeamAdjointImportance::from_slots(slots, launch_imp))
     }
 
     /// Traces a single plane-wave field launch using the M1b arrangement
