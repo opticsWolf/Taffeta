@@ -1,0 +1,9 @@
+# Review of cc08c4e: four items before it lands
+
+Task `task_f5040a1dc088`, first message 2026-12-14. Exported from the Orca inbox.
+
+## worker_done: cc08c4e review fixed on opticWolf/roof-penta: bdc9b71 + 42c5261, not pushed
+
+2026-12-14T16:12:51Z · from `term_94052647-2876-4965-ae61-b8a77d08aa15` to `run:run_50cc0fa66d3a`
+
+All four review items are fixed and committed on opticsWolf/roof-penta as 42c5261 (a taffeta-core fix found on the way) and bdc9b71 (the review itself); nothing is pushed. The composite is a closed form in the 3-D field, so the tracer's exit field now matches an independent Jones oracle component by component to 1.2e-15 over five states and both roof orders (Stokes in the exit pair to 8.9e-16, no phase left free; the roof pentaprism's pair to 1.4e-15), the 6nε comparison is gone with the closed form derived from the dihedral (trace within 6.5e-8 relative), the roof pentaprism's 3x3 map is measured out of plane for both orders (|map - oracle| 3.7e-14, det -1, equals R(90)·S), and the TIR field turned out not to be a bug: a new test pins it as the reflected field, transverse and r_s/r_p times the input to 1e-12, with the doc comment now saying what 'last resolved' means. On the way I found and fixed a real defect in taffeta-core: an uncoated ideal mirror between two different media was given Fresnel's window amplitudes (2% of the power at 22.5 deg), fixed in its own commit with a test; also corrected the roof pentaprism's doc comment (its roof pair is polished and TIRs, as built) and widened Tracer.trace's stub to Pentaprism/RoofPrism, which is what makes mypy --strict clean. The full gate is green: fmt, cargo test --workspace (106 test binaries), clippy -D warnings, doc -D warnings, check -p taffeta-py, the abi3 wheel, 129 pytest, mypy --strict clean on 18 files, 188/188 API names; left open deliberately is the same equal-index mirror guard in taffeta-waveguide/src/beam/reweight.rs, flagged in the report as a follow-up.

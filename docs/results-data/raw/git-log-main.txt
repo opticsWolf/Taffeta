@@ -1,3 +1,178 @@
+11f7ac2 2026-12-14 Plan: P1-P4 after the roof prisms, all opt-in
+P1 the roof's pupil split and ridge width through a Jones pupil fed to
+the existing PSF/MTF; P2 optional phase-correcting roof coatings and
+real mirror coatings, with a P-coating design helper (TIR-side thin
+films checked first); P3 compound prisms of convex parts, cemented or
+air-spaced; P4 general concave solids only if a need appears. Also
+corrects the roof entry's dropped 6n-epsilon reference.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+2bd2ae7 2026-12-14 Roof prisms and the pentaprism: constant deviation, erected images
+taffeta-waveguide gains the classical reflecting prisms that the extruded
+section could not express. Each one is pinned against an independent
+vector-Snell, Householder and 3-D field oracle written in the tests, not
+against the builder.
+
+- PrismSection::pentaprism and Pentaprism: 90 deg / 112.5 deg x4
+  section with named face roles. The reflectors are a new
+  WallBehaviour::Mirror, because 22.5 deg is below the critical angle.
+  The exit direction is exactly R(90 deg)·input for 24 directions in
+  and out of the section (<= 2.9e-16); det +1. Polished reflectors
+  leak at the closed-form Fresnel rate.
+- solid.rs: Polyhedron and PolyhedronBuilder, a convex solid of plane
+  facets (from_half_spaces). It is watertight: every edge is on two
+  faces, Euler closes, the divergence-theorem volume equals the closed
+  form, and 1e5 interior rays each meet exactly one face.
+- roof.rs: RoofPrismBuilder::roof with a settable ridge angle,
+  amici_roof and roof_pentaprism.
+  - Amici on N-BK7: turns the beam 90 deg by two TIRs at 60 deg
+    (18.8 deg past critical); det +1 against -1 for the plain prism;
+    3x3 map vs oracle <= 6.7e-16.
+  - Roof pentaprism: quarter turn and det -1, measured out of plane for
+    both roof orders (3.7e-14).
+  - A ridge error eps splits the two orders by n·sqrt(2)·sin(2 eps)
+    (derived from the dihedral, trace within 6.5e-8 relative).
+- Polarization: the traced exit field equals the 3-D field oracle to
+  1.2e-15 for s, p, +45 deg and both circular states, in both roof
+  orders (roof pentaprism: 1.4e-15). Each roof face retards by 139 deg;
+  an uncoated roof leaves a linear image elliptical, which is why roofs
+  need P-coatings.
+- Fix in taffeta-core: an uncoated ideal mirror between two different
+  media was given a glass-air window's Fresnel amplitudes (2 % of the
+  power at 22.5 deg). It now answers with its own weight.
+- The same fix in the M1c re-weighting table, which now also refuses a
+  coating design aimed at an uncoated mirror. Re-weighting the mirrored
+  and roof pentaprisms matches a full polarized retrace to 1e-15 (it
+  was 0.9996 relative error before the fix). Existing M1c numbers are
+  unchanged.
+- Python: Pentaprism, RoofPrism, PrismSection.pentaprism, amici_roof,
+  roof_pentaprism, stubs and tests (129 pytest, mypy --strict,
+  188/188 API names).
+
+Out of scope: ridge-edge diffraction; concave solids; binding a
+P-coating stack to a roof face automatically.
+
+Report: docs/roof-pentaprism-report.md
+
+Co-Authored-By: Mistral Vibe <vibe@mistral.ai>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+a754dce 2026-12-14 Re-weighting M1c: trace once, evaluate scalar, polarized and spectral coating designs
+Trace the beam tree once, then evaluate new coating designs without
+retracing. Polarized sources are first class: Jones matrices are
+propagated through a prefix trie and applied to the source coherency
+matrix (C' = J C J^dagger).
+
+- ScalarReweightTable: CSR monomials over (surface, region, branch)
+  event keys with exact polygon-cell overlap weights.
+- PolarizedReweightTable: interned coating queries
+  (surface, region, cos theta, front face, n1, n2), a pruned prefix trie
+  of 2x2 Jones matrices, and a reusable PolarizedReweightWorkspace
+  (thread-local scratch inside evaluate).
+- SpectralPolarizedReweightTable: one shared trace for non-dispersive
+  scenes and one trace per wavelength for dispersive ones. Output is
+  XyzMap, ColourMap, du'v' and chroma-only dE00, deterministic across
+  thread counts.
+- Symmetric topology checks: a design that adds transmission or
+  reflection where no such branch was traced is refused. The scalar
+  table refuses a non-zero weight on an event key it does not hold.
+- Culled-tail accounting: paths cut by energy_cutoff, max_depth or
+  max_interactions are kept as terminal cut leaves. Every evaluation
+  reports culled_power_bound, an upper bound on the power those paths
+  can contribute under the new design.
+- CoatingDesign::from_scene_diff refuses changes to geometry, index or
+  interaction kind. Interaction::coating_arc is added in taffeta-core.
+- Python bindings and stubs; examples/reweight_optimize.py watches the
+  bound and confirms the optimum by full retrace.
+
+Results (40-facet array, 40x4 eyebox; each time is the median of 15
+release runs):
+- scalar: 0.0051 ms per design (target < 1 ms)
+- polarized: 0.086 ms at cutoff 1e-4 and 0.47 ms at cutoff 1e-6
+  (target < 10 ms)
+- the prefix cache is 14.5x / 15.7x faster than an uncached walk;
+  2x2 coherency is 3.0-3.2x faster than 4x4 Mueller
+- spectral, 64 wavelengths: 0.71 ms
+- matches a full retrace to < 1e-12 relative on the 8- and 40-facet
+  arrays and the 40-mirror cascade (s, p, +/-45 deg, circular,
+  unpolarized, partially polarized; 3 designs each)
+- culled_power_bound >= |reweight - retrace(cutoff 0)| on all
+  designs tested at 1e-4 and 1e-6
+- optimisation demo: 2.48x uniformity gain in 101 evaluations
+  (15.5 ms), confirmed by retrace
+
+Limitation: when max_depth cuts the main guided beam, the bound counts
+that whole beam and becomes loose. Use a max_depth large enough for the
+guided beam to exit.
+
+Report: docs/m1c-reweighting-report.md
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+a272d66 2026-12-14 Viewer: spectral colour dashboard on gpui-px and gpui-d3rs
+The waveguide presets get a colour dashboard. A hero-wavelength trace runs
+in the background and can be cancelled. Sources are D65, an RGB LED
+triplet and an RGB laser triplet. The panels are:
+- the source spectrum, filled in its display colour;
+- the eyebox true-colour image, with exposure;
+- heatmaps of Delta u'v', DeltaE00, relative luminance and CCT, with
+  JND contours, colour bars and the standard error on hover;
+- the CIE 1976 u'v' diagram (spectral locus, sRGB triangle, white), with
+  a white-centred inset of +-2 JND that shows the cell scatter;
+- the summary with 95 % confidence intervals.
+The map can be built by Nearest, CIC, shared-bandwidth KDE or M1.
+
+DeltaE00 defaults to chroma only: each cell is compared with the white
+scaled to its own Y, with a jackknife SE. The full DeltaE00 (lightness
+included) is a toggle. On the cascade the cells span about 40x in Y, so
+the full value (max 48.7) only repeated the luminance map. Chroma-only
+reads 3.89, beside a max Delta u'v' of 0.0031.
+
+All display colour goes through taffeta-color and navette, with
+constant-luminance desaturation toward D65. The 380-780 nm ray legend
+samples the same function. Colour data preparation is UI-free in
+taffeta-view and tested there: D65 to white within 1/255, monochromatic
+desaturation, the legend endpoints, cancellation.
+
+Shell: gpui-px and gpui-d3rs 0.5.10 (ISC) need upstream gpui 0.2, which
+gpui-kit 0.13 (gpui-pre 0.3.16) cannot share. With the owner's approval
+the viewer moves to gpui 0.2.2 with gpui-component 0.5.1 and
+gpui-component-assets 0.5.1 (Apache-2.0). xcap 0.10.1 captures the
+dashboard window. Engine crates and the root lockfile are unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+717cdb4 2026-12-14 Docs: amend results.md for hero wavelengths and colour per eyebox cell
+Adds the two 2026-12-14 items that landed since the L4/L5 amendment: the
+multi-line spectral source with hero-wavelength tracing (092b8c5) and the
+per-cell colour map with error bars (5980505), with the corrections each
+review folded in.
+
+- Section 2 gains rows 82-87, section 3.8 seven first-version defects,
+  sections 4.16 and 4.17 the two solution paths, sections 5.18 and 5.19 the
+  reference material, and the "which method when" table moves to 5.20 with
+  six rows for the hero density, Split against Terminate, M1 at 64
+  wavelengths, Nearest against CIC at an edge, the shared-bandwidth KDE and
+  the untouched monochromatic path.
+- Section 6 closes the colour-per-cell and multi-line-source rows and opens
+  four: hero refuses L4 differentials, a KDE blurs a sharp colour edge, the
+  Color density ignores UV and IR, and order-statistic CIs need B >= 8.
+- Section 7 gains items 23-28: the pseudo-random baseline behind "beats
+  uniform by >256x", 13.17x -> 9.32x after the colour-error metric was
+  fixed, the dispersive case that was missing, the +10 % A/B against
+  +1.82 % / -1.05 % over 15 pairs, Nearest's 0.0054 against 0.106 by grid
+  alignment, and CIC's variance-against-RMS range.
+- Section 8 takes the two worker reports, 41 index rows (21 spectral, 18
+  colour, 2 python) and a refreshed commit log at 88 commits; section 9
+  records the amendment, and section 1's source counts are recounted by the
+  rule it states.
+
+Every number cites the crate report, the commit body or the test it comes
+from; no bench and no test was run for this amendment.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
 5980505 2026-12-14 Colour per eyebox cell: ColourMap with error bars and smooth estimators
 Eyebox::colour_map_from_hero (scalar, polarized, batches) and
 colour_map_from_beam (M1) build a ColourMap: per-cell XYZ in W x CMF,

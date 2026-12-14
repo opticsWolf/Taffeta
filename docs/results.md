@@ -1,7 +1,7 @@
 # Taffeta: results, benchmarks and rejected paths
 
 A reference for every number this project has pinned, measured or failed to
-reach, from the first commit on 2026-12-10 to `5980505` on 2026-12-14.
+reach, from the first commit on 2026-12-10 to `11f7ac2` on 2026-12-14.
 
 ## 1. How to read this document
 
@@ -62,14 +62,14 @@ line.
 
 | Source type | What it contributed | Rows citing it (§2 and §5) |
 |---|---|---|
-| Commit messages on `main` (88 commits, bodies included) | verdicts, headline ratios, corrections; every row carries the commit it belongs to | 350 |
-| Worker reports, `results-data/worker-reports/*.md` (97 files, 231 kB) | full bench tables, profiles, follow-up rounds, reviewer corrections | 66 |
-| `docs/plan-2026-12.md` (targets, review tables, no-go records) | targets, met/missed verdicts, corrected targets | 78 |
-| Test assertions, `crates/*/tests/*.rs` and `#[cfg(test)]` modules | reference values and their tolerances | 161 |
-| Crate reports on `main` (`docs/l4-differentials-report.md`, `docs/l5-kde-report.md`, `docs/hero-wavelengths-report.md`, `docs/colour-eyebox-report.md`) and the older ones inside the crates (`MILESTONE.md`, `milestone-2-report.md`, `step-4b-*`) | quoted where a worker or the plan points at a section, and the L4/L5 tables in §5.15 and §5.16 and the hero/colour tables in §5.18 and §5.19; counted by a `report §n` citation | 40 |
+| Commit messages on `main` (93 commits, bodies included) | verdicts, headline ratios, corrections; every row carries the commit it belongs to | 404 |
+| Worker reports, `results-data/worker-reports/*.md` (104 files, 245 kB) | full bench tables, profiles, follow-up rounds, reviewer corrections | 73 |
+| `docs/plan-2026-12.md` (targets, review tables, no-go records) | targets, met/missed verdicts, corrected targets | 82 |
+| Test assertions, `crates/*/tests/*.rs` and `#[cfg(test)]` modules | reference values and their tolerances | 201 |
+| Crate reports on `main` (`docs/l4-differentials-report.md`, `docs/l5-kde-report.md`, `docs/hero-wavelengths-report.md`, `docs/colour-eyebox-report.md`, `docs/m1c-reweighting-report.md`, `docs/roof-pentaprism-report.md`, `viewer/taffeta-viewer/colour-report.md`) and the older ones inside the crates (`MILESTONE.md`, `milestone-2-report.md`, `step-4b-*`) | quoted where a worker or the plan points at a section, and the L4/L5 tables in §5.15 and §5.16, the hero/colour tables in §5.18 and §5.19, the M1c table in §5.20, the roof table in §5.21 and the viewer captures in §5.22; counted by a `report §n` citation | 55 |
 | Measured 2026-12-13 by me: two ignored benches, four pin test files, the whole suite | fresh M1 and M1b timings, confirmation that the pins still pass | 7 rows, plus the suite count in §6 |
 
-§2 and §5 hold 626 content rows; a row can cite more than one source, which is
+§2 and §5 hold 722 content rows; a row can cite more than one source, which is
 why the column sums past that. A row counts for a source when it names it — a
 commit by its hash, a report by its link or, for a crate report, a `report §n`
 citation, a test as `path::test_name`, the plan by the word — so the numbers can
@@ -84,7 +84,7 @@ they were re-measured on a quiet machine.
 impact graph: which change moved which metric. §4 is the solution paths: for
 each problem, the alternatives that were tried and why the winner won. §5 is
 the per-subsystem reference material, three tables each, closing with a
-"which method when" table (§5.20). §6 lists the targets still open. §7 collects
+"which method when" table (§5.23). §6 lists the targets still open. §7 collects
 the contradictions between sources and the sources that could not be read. §8
 indexes the raw data. §9 records this document's own changes.
 
@@ -241,6 +241,24 @@ those corrections. The trace loops are 0 lines changed on both branches.
 | 86 | C: colour per eyebox cell — `ColourMap` with per-cell XYZ, xy, u′v′, McCamy CCT and a validity flag, Δu′v′ and ΔE00 against four whites, luminance uniformity, the display summaries, and error bars from `B` batches | lossless D65 `ΔE00 ≤ 0.1` and `Δu′v′ ≤ 1e-4`; 95 % intervals cover a 10⁷-ray reference in `93.41–94.78 %` across X, Y, Z, u′, v′ and ΔE00 (3 200 observations); one shared KDE bandwidth set keeps a pure luminance edge at `Δu′v′ ≤ 1e-3`; `1/4/8` threads bit-identical; 118 pytest | accepted; `trace.rs` and `hero.rs` 0 lines changed | `e649dcc` (branch), landed as `5980505` | [`2026-12-14_c-review-circular-edge-bias-reference_0e09bb.md`](results-data/worker-reports/2026-12-14_c-review-circular-edge-bias-reference_0e09bb.md) |
 | 87 | C review: the sharp-edge bias table had a circular reference | `Binned (Nearest)` scored `0.0000` because the reference was the same estimator on the same `65,536×4` rays. A closed-form reference (exact coated/uncoated cell area fractions × `S_D65 · T_coated · CMF`) and both grid alignments give Nearest's true MC floor (`0.0054` with the edge on a cell wall, `0.1061` mid-cell) and `CloudInCell`'s alignment-dependent bias (`2.10` on a wall against `0.024` mid-cell) | tables replaced; `0.106` on 15 columns is the realistic figure | `1f9d49d` (branch), landed as `5980505` | same, §3.3 and §4 |
 
+### 2026-12-14 — the viewer colour dashboard, M1c re-weighting, the roof prisms, and the plan after them
+
+The three items the plan had queued behind the colour map, each landed on `main`
+with its review already folded in, and the plan entry that follows them. The
+engine trace loops stay 0 lines changed on the M1c branch; the viewer colour work
+touches only `viewer/`.
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 88 | V: a spectral colour dashboard in the viewer on `gpui-px`/`gpui-d3rs` — a cancellable hero trace on the background executor, D65, LED-triplet and laser-triplet sources, the source spectrum, the true-colour eyebox image with exposure, Δu′v′/ΔE00/luminance/CCT heatmaps with JND contours, the u′v′ diagram with a white-centred inset, and the summary with 95 % intervals | the cascade's first D65 map 869 ms from preset load for a 55.5 ms colour job; 192 lit cells all within 0.004 Δu′v′ of D65; viewer render mean 0.17 ms of CPU during the job | accepted on the branch; the native shell moved to `gpui` 0.2.2 with `gpui-component` 0.5.1, because `gpui-px` 0.5.10 needs upstream `gpui` 0.2 and `gpui-kit` 0.13 could not share it — the owner's decision, not a defect | `daf7f3a` (branch), landed as `a272d66` | [`2026-12-14_v-display-colour-through-navette-in-the-viewer-with-gpui-px-_ad27e7.md`](results-data/worker-reports/2026-12-14_v-display-colour-through-navette-in-the-viewer-with-gpui-px-_ad27e7.md) |
+| 89 | Viewer colour review: ΔE00 had read as a luminance map | full ΔE00 peaked at 48.7 on a cascade whose Δu′v′ peak is 0.0031, because every cell was compared with the white at the scene's luminance and the cells span about 40× in Y; comparing each cell with the white scaled to that cell's own Y, chroma only, reads 3.89 | accepted as the default, with the full ΔE00 kept as a toggle; `chroma_delta_e_is_independent_of_lightness` pins chroma-only at `< 1e-9` across two cells of different Y while the full value there is `> 1` | `d9b663c`, landed as `a272d66` | [`2026-12-14_viewer-colour-review-chroma-only-deltae00-u-v-zoom-tick-form_69c3ff.md`](results-data/worker-reports/2026-12-14_viewer-colour-review-chroma-only-deltae00-u-v-zoom-tick-form_69c3ff.md) |
+| 90 | M1c, first version: `ScalarReweightTable` over sparse `(surface, region, branch)` monomials, `PolarizedReweightTable` over a prefix trie of 2×2 Jones matrices, `SpectralPolarizedReweightTable`, and the Python bindings | 0.0037 ms per scalar design; 0.0618 ms polarized at `1e-4` and 0.1322 ms at `1e-6`; 0.54 ms spectral at 16 λ and 1.11 ms at 64 λ; agreement with a full retrace `< 1e-12` on the 8-facet array and the 40-mirror cascade | accepted on the branch; the four review items below followed | `b245a6a`, `92c3513` | [`2026-12-14_m1c-trace-once-re-weight-scalar-and-polarized_d1fcf1.md`](results-data/worker-reports/2026-12-14_m1c-trace-once-re-weight-scalar-and-polarized_d1fcf1.md) |
+| 91 | M1c review: the topology check both ways, cut leaves with `culled_power_bound` on every evaluation, exactness proven where the speed was quoted (the 40-facet array), and a reusable evaluator workspace | 0.0051 ms scalar `[0.0050..0.0054]`; Jones 0.0858 ms at `1e-4` `[0.0853..0.0865]` and 0.4691 ms at `1e-6`; prefix cache 14.48× / 15.74× over the uncached walk; 2×2 coherency 3.04–3.19× over 4×4 Mueller; 64 λ in 0.7097 ms; 40-facet exactness `< 1e-12` for 6 states × 3 designs; the bound covered `\|reweight − retrace(0)\|` on every design at `1e-4` and `1e-6` | accepted; the merged table needs a signature-preserving trace, which `trace_scalar_reweight` does by default (`MergePolicy::Signature`) | `a754dce` | [`docs/m1c-reweighting-report.md`](m1c-reweighting-report.md), same worker report |
+| 92 | The pentaprism and the roof prisms as closed solids: `WallBehaviour::Mirror` (an ideal reflector), `PrismSection::pentaprism`, `solid.rs` (`Polyhedron`, `from_half_spaces`), `roof.rs` (`amici_roof`, `roof_pentaprism`, a settable ridge angle), and the Python classes | quarter turn `≤ 2.9e-16` for 24 directions in and out of the section; the Amici's 90° by two TIRs at 60°, 18.8° inside the critical angle; `det +1` where the plain prism reads `−1`; ridge error against `n·√2·sin(2ε)` within `6.5e-8` relative; watertight with Euler, volume by divergence `3.3e-16` relative, `10⁵` interior rays each meeting exactly one face | accepted on the branch `cc08c4e`; the review below followed | `cc08c4e`, landed as `2bd2ae7` | [`2026-12-14_roof-prisms-and-pentaprism_7685e3.md`](results-data/worker-reports/2026-12-14_roof-prisms-and-pentaprism_7685e3.md), [`docs/roof-pentaprism-report.md`](roof-pentaprism-report.md) |
+| 93 | Roof review: a 3-D field oracle instead of a Stokes pair, the ridge's closed form instead of a textbook figure, the roof pentaprism measured out of plane, the suspected TIR-field bug, and the ideal-mirror amplitude bug the oracle exposed in core | exit field equal to the oracle component by component to `1.2e-15` over five states and both roof orders (`1.4e-15` on the roof pentaprism's roof pair); out-of-plane map `3.7e-14` with `det = −1`; the TIR field is the reflected one to `1e-16`, not a bug; an uncoated ideal mirror between two media had a glass–air window's amplitudes, about 2 % of the power at 22.5°, and now answers its own `√weight` | accepted; the TIR field is documented and pinned rather than changed | `bdc9b71`, `42c5261`, landed as `2bd2ae7` | [`2026-12-14_review-of-cc08c4e-four-items-before-it-lands_1dc088.md`](results-data/worker-reports/2026-12-14_review-of-cc08c4e-four-items-before-it-lands_1dc088.md) |
+| 94 | The same mirror guard in M1c's estimator, `normalize_channel_pair`, left open by the roof review and sent back | re-weighting the mirrored pentaprism was out by `0.9996` relative — the delivered map `2.6e-4` of the retrace's, `2.4e3` low, and `2.7e-2` on the roofed part — and now matches a full polarized retrace to `3.5e-16` and `1.0e-15` for five input states; a design aimed at an uncoated ideal mirror is refused by name; existing M1c numbers are bit-for-bit unchanged | accepted | `707f6e6`, landed as `2bd2ae7` | [`2026-12-14_close-the-reweight-mirror-guard-now_d2a419.md`](results-data/worker-reports/2026-12-14_close-the-reweight-mirror-guard-now_d2a419.md) |
+| 95 | Plan: P1–P4 after the roof prisms, every one opt-in | no measurement of its own: the roof's pupil split and ridge width through a Jones pupil into the existing PSF/MTF (P1), phase-correcting roof coatings and a P-coating design helper, after checking thin films past the critical angle (P2), compound prisms of convex parts, cemented or air-spaced (P3), and concave solids only if a need appears (P4) | recorded; the default stays the bare TIR roof, ideal mirrors, convex solids and no diffraction | `11f7ac2` | plan §"After the roof prisms: pupil splitting, roof coatings, compound solids" |
+
 ## 3. Impact graph
 
 Which change moved which metric, by how much, and what it enabled or blocked.
@@ -337,6 +355,11 @@ Every row is measured; the deltas are the ones the sources quote.
 | L5 progressive (`e69cf62`) | peak bias as passes accumulate | −9.89 % ± 0.25 % at 1 pass → −1.97 % ± 0.08 % at 1 024, against −1.93 % predicted from the shrink sequence | the asymptotic rate is the predicted one |
 | L5 sharp edges (`e69cf62`) | flat-top bore leakage, L2 fixture | 43.3 % peak / 26.7 % mean (Abramson), 57.0 / 46.0 % (k-NN), against 0.0 % for tubes and 7.8 % peak / 0.49 % mean for differentials | a KDE cannot close a bore it has no topology for; route those scenes elsewhere |
 | L5 cost (`e69cf62`) | map at 10⁵ hits | binning 1.30 ms, differentials 2.73, tubes 5.13, Abramson 13.83, k-NN 24.10 | the price of an estimator that needs nothing from the trace |
+| M1c re-weighting (`a754dce`) | one design's evaluation after the trace, 40-facet array | `29.4 ms` for a retrace → `0.0051 ms` scalar and `0.0858 ms` polarized (`1e-4`) | the design-search case M1b's merging could not reach |
+| M1c transport (`a754dce`) | 2×2 coherency against 4×4 Mueller on the same trie | 3.04× / 3.19× faster at `1e-4` / `1e-6` with bit-identical Stokes | the transport choice inside the estimator |
+| M1c prefix cache (`a754dce`) | cached pruned trie against an uncached per-leaf walk | 14.48× at `1e-4` and 15.74× at `1e-6`, once the per-call `j_mats` allocation was removed | what the reusable workspace bought — and the first version lost without it |
+| M1c spectral (`a754dce`) | 64 `EqualPower` wavelengths on a non-dispersive scene | one shared `29.43 ms` trace serves all 64 wavelengths, evaluated in `0.7097 ms`; a per-wavelength rule traces 64 times, and that cost is not measured | colour queries inside a design search |
+| M1c mirror guard (`707f6e6`) | re-weighting the mirrored and roof pentaprisms against a full polarized retrace | `0.9996` relative wrong → `3.5e-16` and `1.0e-15`; every existing M1c number bit-for-bit unchanged | any pentaprism or roof scene fed to the estimator |
 
 ### 3.6 What each block unblocked, and what it blocked
 
@@ -367,7 +390,25 @@ Every row is measured; the deltas are the ones the sources quote.
   variates, weight windows) were for. M2 and M3 are now built: M2 pays when one
   control map serves many runs (1.47× faster to 0.2 % RMS including the build,
   29.5× excluding it) and M3 is the only stochastic method that reaches 1 % on
-  the 2-D facet array within 10⁵ rays. M1c is still not started.
+  the 2-D facet array within 10⁵ rays. M1c is built too (`a754dce`): one trace,
+  then 0.0051 ms per scalar design and 0.0858 ms per polarized one on the
+  40-facet array, both exact against a retrace to `< 1e-12`. What it does not do
+  is make a default `Auto` result re-weightable — that is a merge-policy choice
+  (`Signature`, or `Auto { preserve_signature: true }`), not a gap.
+- **The roof prisms fed back into the transport**, which is where their value
+  beyond the geometry is. A pentaprism needs a mirror wall, so `WallBehaviour`
+  grew one (`plate.rs`), and writing the wall exposed a real defect in
+  `taffeta-core`: an uncoated ideal mirror between two different media was given
+  a glass–air window's Fresnel amplitudes, about 2 % of the power at 22.5°
+  (`42c5261`). M1c's estimator carried the same guard, and fixing it there
+  (`707f6e6`) moved re-weighting the mirrored pentaprism from `0.9996` relative
+  wrong to `3.5e-16` — while every existing M1c number stayed bit-for-bit what
+  it was. A feature that has to name a mirror is what made both visible.
+- **The roof prisms are what P1–P4 now measure.** The pupil split, the ridge
+  width, a P-coating stack and the compound solids are all specified against the
+  solids this branch built, and none of them is started; §§6 and the plan's
+  "After the roof prisms" section carry them. Ridge-edge diffraction stays out of
+  scope by construction: a plane-facet solid does not diffract.
 - **The `Auto` default narrowed what a test may use as its reference.** Merging
   dissolves the internal edges of overlapping beams, so anything that checks
   agreement *at* an edge — the M1 comparison tests, and L3's interior-cell
@@ -405,7 +446,12 @@ ledger was out of balance. The hero and colour branches added seven more, and
 the shape of the failure was the same: five were silent, and none of the seven
 was found by a test that was already in place. What found them was a drift
 guard, a comparison against a reference independent of the code under test, or
-a review asking what a number measured.
+a review asking what a number measured. The viewer-colour, M1c and roof branches
+added ten more rows below: seven of those were silent, and again none of the ten
+was found by a test already in place — what found them was a 3-D field oracle
+written against the solid's own planes, a review doing the arithmetic on a
+textbook ratio, an ablation table whose two rows contradicted each other, and the
+owner reading a colour map that was really a luminance map.
 
 | Defect | Metric it corrupted | Before → after | Caught by |
 |---|---|---|---|
@@ -420,6 +466,16 @@ a review asking what a number measured.
 | The Jones launch basis taken at launch (`092b8c5`) | the field of every polarized hero hit | `trace.rs` resolves `JonesVector::to_field` in the first hit's own `(ŝ, p̂_in)` plane of incidence; the hero loop resolved it in `launch_basis(&ray.direction)` before the first hit, reading `0.04778` against `0.04125` on the oblique `facet_array` launch → `<1e-12` on all four fixtures once deferred | the monochromatic drift guard, which is the only test that compares the hero loop against `Tracer::trace` |
 | A reference of Nearest on Nearest's own rays (`5980505`) | the whole sharp-edge bias table | `0.0000` by construction → `0.0054` on a cell wall and `0.1061` mid-cell for Nearest, and `2.10` of CIC edge bias on a wall against `0.024` mid-cell | the review noticing that the reference was the estimator under test |
 | Benchmark pupil axes `half_x 1.5 / half_y 0.4` with `dir = +x, up = +y` (`5980505`) | every number in the cascade table | `axis_u = dir × up = +z` put `±1.5 mm` across the `2.0 mm` slab thickness, reading a `55.6` ΔE00 mismatch against `BeamLaunch` → `0.4 / 1.5` aligns the geometries and reads `0.1400` CIC and `0.0123` M1 | the `55.6` ΔE00 mismatch itself, which was the benchmark's geometry and not the engine's |
+| One-sided topology check in M1c (`a754dce`) | the delivered map of a design that adds a branch nothing traced | transmission added to a TIR or an opaque query was refused, but reflection added where no reflected branch existed — the cascade's `R = 0` slab faces — was not, so those paths silently vanished, and the scalar table ignored event keys it did not hold → both directions refused in both modes, above `1e-12` | the review asking which direction the check covered |
+| Culled paths dropped with no accounting (`a754dce`) | the confidence in every re-weighted design | paths cut by `energy_cutoff`, `max_depth` or `max_interactions` were discarded, so a design that amplified a culled ghost had nothing between it and the answer → every cut point kept as a terminal `CutLeaf` and `culled_power_bound` reported on every evaluation, which covered the difference from a cutoff-0 retrace on every design tested at `1e-4` and `1e-6` | the review noting that the discarded paths are exactly the ones a new coating can amplify |
+| Exactness proven on the 8-facet array, the speed quoted on the 40-facet array (`a754dce`) | the scope of the `< 1e-12` claim | the agreement table described one scene and the timing table another → `< 1e-12` on the 40-facet array for 6 states × 3 designs | the review reading the two tables against each other |
+| A fresh `j_mats` allocation on every `evaluate` call (`a754dce`) | the prefix cache's reason to exist | the cached path read 0.0618 ms against 0.0517 ms for the uncached walk, so the cache lost → a reusable `PolarizedReweightWorkspace`, thread-local inside `evaluate` and `evaluate_mueller`, and the cache now wins by 14.48× at `1e-4` and 15.74× at `1e-6` (median of 15 runs) | the ablation table, whose two rows were in the wrong order |
+| The roof's polarization checked by loss and DOP only (`2bd2ae7`) | every polarization claim about a roof | a test of loss and degree of polarization passes for a field with the wrong phase, and "no closed form" was a statement about face pairs → the exit **field** compared with a 3-D Jones oracle component by component: `1.2e-15` over five states and both roof orders, `1.4e-15` on the roof pentaprism's pair, Stokes in the exit pair to `8.9e-16`, no global phase left free | the review asking what the field does, not what the Stokes pair does |
+| A test pinning `√2/3` against an unverified textbook `6nε` (`2bd2ae7`) | the ridge-angle error claim | the reconciliation did not hold arithmetically: `4√2 ≈ 5.657` against `6` → the comparison was dropped and the oracle-derived `n·√2·sin(2ε)` kept, which the trace follows to `6.5e-8` relative at 1′, 10″ and 30″ | the review doing the arithmetic |
+| The roof pentaprism's `det = −1` exercised only in the section plane (`2bd2ae7`) | the flip the roof exists for | in-section directions see `diag(1, 1, −1)` as the identity, so the test could not fail → the full 3×3 map measured out of plane for both roof orders: `3.7e-14` against the oracle, `det = −1` to `4e-14`, the map equal to `R(90°)·S` | the review noting where the probe directions lay |
+| An uncoated ideal mirror between two different media given a window's amplitudes (`42c5261`) | every polarized trace through a mirrored prism face | Fresnel's `r` for a glass–air window instead of the mirror's own weight — 2 % of the power at 22.5°, `0.0199` delivered of a `0.9578` beam → the branch's own `√weight`, pinned to `1e-16`; the existing test used equal indices, where `r = 0` and a zero-power guard returned the ideal answer | the 3-D oracle, which disagreed on the one face no test covered |
+| The same defect in M1c's `normalize_channel_pair` (`707f6e6`) | every re-weighted design on a mirrored face | the mirrored pentaprism `0.9996` relative out — its delivered map `2.6e-4` of the retrace's (`2.4e3` low, two mirrors each given a window's reflection) and the roofed part `2.7e-2` of it → `3.5e-16` and `1.0e-15` against a full polarized retrace, and a design aimed at an uncoated mirror refused by name | the roof review's follow-up list; the first pass left it open on purpose and the coordinator sent it back, the only row here caught by a person rather than by a test or a table |
+| The first ΔE00 view dominated by lightness (`a272d66`) | the chroma the colour dashboard exists to show | every cell compared with the white at the scene's luminance, so a cascade spanning about 40× in Y read 48.7 of full ΔE00 against a 0.0031 Δu′v′ → the default compares each cell with the white scaled to that cell's Y, chroma only, reading 3.89 with the lightness difference zero by construction | the owner's read of the first dashboard: the map was the luminance map again |
 
 The thread is the one §3.7 records too: the gates were green. L4's Coddington
 check, its finite-difference table and its tube comparison all passed with the
@@ -504,9 +560,10 @@ the 10-beam partial-mirror cascade, where the fixed worklist cost is 5 µs.
 
 The default costs one thing, and the plan records it: a merged arrangement has
 no per-piece `PathSignature`, so M1c's re-weighting cannot be read off a default
-result. It starts from `Auto { preserve_signature: true }` or `None`, which is
-also why `Signature` stayed in the list despite being slower on the reflective
-arrays, and why the M1 comparison tests pin `m1_config()`.
+result. It starts from `Auto { preserve_signature: true }` or `None`, and
+`BeamTracer::trace_scalar_reweight` uses `MergePolicy::Signature` by default —
+which is also why `Signature` stayed in the list despite being slower on the
+reflective arrays, and why the M1 comparison tests pin `m1_config()`.
 
 ### 4.4 The packet kernel: how to vectorise a trait-object tracer
 
@@ -804,6 +861,89 @@ the shared bandwidth is the choice that made a colour KDE possible: a KDE that
 smooths each channel by its own rule turns a luminance edge into a chromatic one,
 which is precisely the artefact a colour map exists to detect.
 
+### 4.18 Viewer colour: which white, and what ΔE00 compares
+
+Every number in this table is §5.22's or §5.19's, which carry the table it comes
+from and the commit it belongs to.
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| Full ΔE00 against one fixed white at the scene's luminance | CIEDE2000 with lightness, one reference for every cell | `48.7` maximum on the D65 cascade against a `0.0031` Δu′v′ maximum, because the lit cells span about 40× in Y | **rejected as the default**: the map repeated the luminance map |
+| Chroma-only ΔE00, the white scaled to each cell's Y | fixes the comparison white per cell, so the lightness difference is zero by construction and the reference is that same matched white | `3.89` maximum on the same cascade; `de_chroma < 1e-9` across two cells of different Y while the full value there is `> 1` | **adopted** as the default, with the full ΔE00 kept as a toggle |
+| Reference white: the source, D65, or the eyebox mean | one choice per map, a UI control | no separate measurement — **a gap**: only the D65 cascade is recorded with a threshold (all 192 lit cells within `0.004` Δu′v′) and the RGB-laser capture states none | all three available; the D65 cascade is the only one measured |
+| Estimator per preset: `Nearest` for the reflective presets, the shared-bandwidth KDE for the dispersive slab, with CIC and 64-λ M1 offered on all four planar presets | §4.17's estimators, chosen by whether the colour has a step or a gradient | §5.19's numbers: Nearest `0.0058` ΔE00 with the step on a cell wall against `0.0628` mid-cell, CIC `0.0237` mid-cell, the KDE `1.58–4.72` across a step | **adopted** as the per-preset default |
+| Hero on the UI thread, or on the background executor with cancellation | six scrambled Sobol batches of 1,024 launches, four wavelengths each, cancellation checked between 128-launch chunks | the cancellation test's run returns `None`; a completed run reports cell and summary uncertainties, and the window renders in `0.17` ms of mean CPU while it runs | **adopted**: the dashboard stays live during a trace |
+| A hand-made ray-colour ramp, or `taffeta_color::wavelength_display_rgb` | constant-luminance desaturation toward D65, then the mode's peak normalization | D65 displays white within `1/255`; a 520 nm sample keeps Y to `1e-5` and moves toward white on the same u′v′ line to `1e-5` | replaced; the 380–780 nm legend samples the same function |
+| Stay on `gpui-kit` 0.13, or move the native shell to `gpui` 0.2.2 with `gpui-component` 0.5.1 | `gpui-px` and `gpui-d3rs` 0.5.10 both need upstream `gpui` 0.2, and `gpui-kit` uses `gpui-pre` 0.3.16, whose element and window types are incompatible | `cargo tree -i gpui` shows one shared GPUI package for every widget and chart | the move, **by the owner's decision**; a decision, not a defect |
+| A stock-GPUI window capture, or `xcap` 0.10.1 | `gpui-px`'s chart modules import GPUI unconditionally, so a GPUI-disabled build does not compile, and invalidation outside a rendered view failed | — | `xcap` captures the whole dashboard after it renders; the viewport readback still serves the layout screenshots |
+
+Why it won: the dashboard's job is chroma, and the first version measured
+brightness instead. A cascade's lit cells carry the same chromaticity over a
+40× range of Y, so a ΔE00 that includes lightness is dominated by the range the
+luminance map already shows; matched-white chroma-only reads `3.89` on a map
+whose Δu′v′ maximum is `0.0031`, and the toggle keeps the full value for the case
+where a cell's brightness is the question. The estimator choice then comes from
+§4.17 unchanged, and the shell decision is the owner's: the charts want upstream
+`gpui` 0.2, and agreeing to that costs the viewer its old shell, not the engine
+anything.
+
+### 4.19 M1c: trace once or retrace, and which table to build
+
+Every number in this table is §5.20's, which carries the 15-run table it comes
+from and the commit it belongs to.
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| Retrace every design (`BeamTracer::trace`) | no new estimator; each design gets a fresh tree | `29.4 ms` to build the 40-facet table's geometry, against `0.0858 ms` to evaluate one design from it | the reference, and what the bound is checked against |
+| Scalar monomial table (`ScalarReweightTable`) | beams merged by their sparse `(surface, region, branch)` exponent vector; a design is then a monomial per beam | `0.0051 ms` `[0.0050..0.0054]`, exact to `< 1e-12` against a retrace | **adopted** for scalar or power-only work, `196×` under the `< 1 ms` target |
+| Polarized prefix trie on 2×2 coherency (`PolarizedReweightTable`) | ordered `(surface, region, cos θ, R_k)` prefixes, `J_i = diag(amp_s, amp_p)·R_i·J_parent`, then `C' = J C J†` | `0.0858 ms` at `1e-4` and `0.4691 ms` at `1e-6`; `< 1e-12` on 6 states × 3 designs | **adopted**: the polarized table is the default answer |
+| 4×4 Mueller transport through the same trie | full Mueller matrices instead of the coherency matrix | `0.2513 ms` and `1.4538 ms` — **3.04× and 3.19× slower** with no accuracy gain | rejected |
+| An uncached per-leaf walk instead of the prefix cache | every detector leaf walks its own path again | `1.2427 ms` and `7.3843 ms`; the cache is **14.48×** at `1e-4` and **15.74×** at `1e-6` faster | rejected; the first version lost this comparison, `0.0618` against `0.0517 ms`, to an allocation |
+| One trace per wavelength whether the scene disperses or not | the simple spectral rule: N traces for N wavelengths | 64 λ: `222.34 ms` of building against `0.7097 ms` of evaluation | **rejected for a non-dispersive scene**: one shared trace (`traced_per_wavelength == false`), per-λ only where a grating or a dispersive glass separates the wavelengths |
+| A default `Auto` merge result as the table's source | no second trace; the default result already exists | a merged arrangement has no per-piece `PathSignature`, so the table cannot be built at all | rejected: `MergePolicy::Signature` — which `trace_scalar_reweight` uses by default — `Auto { preserve_signature: true }`, or `None` |
+| The re-weighted estimate as the final answer, with no bound | whatever the cutoff dropped is simply not counted | a design that amplifies a culled ghost reads low with nothing to show it; the depth-cut case carries a bound of `0.90` for a `7.6e-6` delivered difference | rejected: every evaluation reports `culled_power_bound`, and a bound above tolerance means retrace (§5.23) |
+
+Why it won: a design search is one geometry and hundreds of coating sets, so the
+trace is the expensive part and the answer is a function of amplitudes alone.
+Splitting it that way is what buys the `0.0051` and `0.0858 ms` evaluations, and
+the polarized half is what makes it usable at all: a real waveguide display is
+polarized, and a monomial table cannot carry a Jones phase. The two structural
+decisions inside the polarized table are the prefix cache — sharing the prefix of
+every path instead of re-walking each leaf, `14.5–15.7×` once the allocation was
+gone — and 2×2 coherency over 4×4 Mueller, `3.0–3.2×` faster with identical
+Stokes. What the estimator refuses is as much a part of the method: a design that
+adds a branch the trace did not take, a face with no stack to vary, and a bound
+above tolerance all send the caller back to a retrace instead of returning a
+plausible number.
+
+### 4.20 Roof prisms and the pentaprism: a solid, a mirror, and an oracle
+
+Every number in this table is §5.21's, which carries the test names and the
+commit it belongs to.
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| A row stack of tilted plates, in the sequential builder | §4.13's alternative: each surface in row order | a prism's 45° face reflects by TIR and the beam then leaves through a *third* face, so the folded path has no row order, and the multiple bounces the faces really produce are branches | rejected for a prism; the sequential dispersing-wedge presets stay deferred, as complements rather than alternatives |
+| The prism builder's extruded section, unchanged | one section extruded along the extrusion axis | the pentaprism's five faces need a truncation that closure gives (`0.648848·L`), and a roof's ridge has to lie *in the section*, which an extrusion cannot hold | rejected for both; replaced by a convex solid of plane facets and `roof(face, ridge_angle_deg)` on it |
+| `HalfSpace` intersection (`from_half_spaces`) | build the solid from its facets rather than from hand-computed corners | watertight shared vertices, per-face outward `+z`, Euler closes, volume by divergence `3.3e-16` relative, `10⁵` interior rays each meeting exactly one face | **adopted**; convex solids only, which is what every classical prism and every roof is |
+| An ideal splitter coating (`IdealCoating::splitter(1.0)`) as the mirror | coatings already existed, and core documents a coating-free mirror as ideal | it leaves a zero-weight refracted branch and no amplitudes, and at 22.5° the face is far below the critical angle, so a polished face passes the beam instead of turning it | rejected: `WallBehaviour::Mirror`, an ideal reflector with no loss and a `√weight` polarization fallback |
+| A 2×2 per-face Jones product, checked by loss and DOP | the cheap composition, in each face's own `(ŝ, p̂)` pair | the roof's two halves have antiparallel `ŝ`, so a pair of 2×2s does not compose; and a loss/DOP test passes for a field with the wrong phase | rejected: a 3-D field oracle with vector Snell and Householder reflections, matching the tracer's exit field component by component to `1.2e-15` |
+| The textbook `6nε` ridge formula | a quoted small-angle figure, cheap to pin | it cannot say whether `ε` is the dihedral's or each face's, or which plane the split is measured in; the worker's `√2/3` reconciliation did not hold arithmetically (`4√2 ≈ 5.657` against `6`) | rejected; the derived `n·√2·sin(2ε)`, from the dihedral, which the trace follows to `6.5e-8` relative |
+| A direction map from three nearly parallel probes | three probes within 1.1° of the axis, `B⁻¹C` | the map failed its orthonormality assertion for conditioning reasons, not physical ones | rejected: centred differences whose norm correction is exact for a linear map, measured over the whole cone |
+| The roof pentaprism with its roof pair mirrored too | one builder rule for both reflector groups | the pair sits at 49.21°, 8° inside the critical angle, and reflects losslessly by TIR; the code mirrored only the flat reflector and the doc comment was wrong | **the code kept**: a mixed part as built, one silvered reflector at 22.5° and a polished roof pair, recorded as a limitation rather than smoothed over |
+| Concave solids, built from vertices plus face loops | the general case, for a stepped or grooved solid | — **not built**: `from_half_spaces` is an intersection of half-spaces | deferred to P4 in the plan, with the validation scheme written down and no need yet |
+
+Why it won: a reflecting prism is a solid whose faces are the optical surfaces, so
+the model is the part. Once it is a watertight convex solid with a
+`WallBehaviour` per face, the pentaprism's deviation comes out exact rather than
+paraxial — the exit face is the entrance face carried by the same `R(90°)` the
+two mirrors compose — and the roof becomes one builder call on a face. The oracle
+is the other half of the decision: every closed form here is checked against a
+walk of the solid's own planes, which is how a phase error that loss and DOP
+could not see, and a mirror that had been given a window's amplitudes, both
+surfaced. The textbook ratio lost to arithmetic, and that is the rule: a number
+that cannot state its own geometry is not a reference.
+
 ## 5. Reference material, by subsystem
 
 Three tables per subsystem: reference values the suite pins, benchmarks, and
@@ -1087,7 +1227,7 @@ release run, `--test-threads=1`; raw output in
 | Full `Geometry` merging on reflective arrays | 512 657 pieces against 13 911 unmerged beams; 2.06 s against 72 ms | fragmentation, not merging | `Auto` policy with exact-coincidence hashing and a non-fragmenting trial overlay | M1b report; `28d4585`, `af2044c` |
 | `Signature` merging as the cheap compromise | more pieces than `None` on both reflective arrays (6 469 vs 3 668; 20 705 vs 13 911) | slower and no bound | kept only because it makes M1c re-weighting exact | M1b report |
 | M1's original ray-grid agreement target ("within 1e-9 of the deterministic tree") | cannot hold: a cell-centre grid places each beam edge to one column, and 16/32/64 alias to the same value on the partial-mirror cascade | the target was wrong, not the code | target restated as the closed-form edge-quantisation term, checked at every grid size | `eeba19d`; plan §"Review notes" |
-| M1c trace-once-re-weight and finite-pixel Gauss–Legendre quadrature | not built; the `PathSignature` hook exists and is tested to ≤ 1e-12 | the optimizer case is unproven | left as the next stage | plan §"M1c"; M1 addendum report |
+| M1c trace-once re-weighting, and finite-pixel Gauss–Legendre quadrature | the re-weighting is built (`a754dce`, §5.20); the quadrature was not, because the monomial table carries exact precomputed polygon–cell overlap weights instead | no remeasurement of the M1 addendum's quadrature case, and no source says whether it is still wanted | re-weighting adopted; the quadrature is an open gap, not a rejected path | `a754dce`; plan §"M1c"; M1 addendum report |
 | M1b worker's 2-D plate figure as the headline | 1510× at that commit, 1741× after `Auto` | headline moved | quote the current policy and the date | M1b report; `af2044c` |
 
 ### 5.5 Colour (C1)
@@ -1258,8 +1398,9 @@ Source for every row: plan §"Phase I review (I1: build settings)", measured
 
 ### 5.9 The viewer (V0–V5)
 
-A side project with its own workspace. It carries no benchmark, and no
-performance claim is made for it in this document.
+A side project with its own workspace. It carries no engine benchmark and no
+performance claim is made for the engine from it; the colour dashboard's own
+captures are the viewer's numbers and are in §5.22.
 
 | Item | Result | Decision | Commit |
 |---|---|---|---|
@@ -1271,11 +1412,14 @@ performance claim is made for it in this document.
 | V5 Zemax standard and even-asphere prescriptions load | — | accepted | `97e29f3` |
 | Move to `viewer/` with its own workspace and lock file | `gpui-kit` and `wgpu` never enter the engine build, tests or `Cargo.lock` | accepted | `e5a5943`, `9622248` |
 | Ray colours | replaced the hand-made ramp with `taffeta-color` | accepted | `91448fd` |
+| V colour dashboard: spectral display through navette, a cancellable hero trace, the heatmaps, u′v′ diagram and summary | the cascade's chroma-only ΔE00 maximum `3.89` against `48.7` full; §5.22 carries the reference values and captures | accepted; the native shell moved to `gpui` 0.2.2 + `gpui-component` 0.5.1 by the owner's decision | `a272d66` |
 
 Rejected: an `egui` shell (the plan records `gpui-kit` chosen instead, and the
-window/render split that follows from it), and keeping the viewer crates in
+window/render split that follows from it), keeping the viewer crates in
 `crates/` (it pulled `gpui-kit` and `wgpu` into the engine's dependency graph
-and lock file).
+and lock file), and `gpui-kit` 0.13 as the shell once `gpui-px`/`gpui-d3rs`
+0.5.10 arrived (they need upstream `gpui` 0.2, which `gpui-pre` 0.3.16 cannot
+share; §4.18 has the decision).
 
 ### 5.10 Repository tooling and documentation
 
@@ -1784,7 +1928,185 @@ is alignment-dependent and Nearest's is not.
 | A shared-bandwidth KDE on a sharp colour edge | `1.58–4.72` ΔE00 RMS of smoothing bias | a step becomes a ramp | route a step to `Nearest` (wall) or `CloudInCell` (mid-cell), or to M1 | §4.17; §6 |
 | Photopic `V(λ)` as an observer-independent luminance | exact only for `Cie1931_2deg`, where `ȳ ≡ V` | a lux figure that moves with the observer | documented; other observers' luminance channel is what `Y` is | report §6 |
 
-### 5.20 Which method when
+### 5.20 M1c: trace once, re-weight scalar, polarized and spectral
+
+Fixture set: the 40-facet array (`40 × 4` eyebox, used for every timing),
+the 8-facet array, the 40-mirror cascade, the partial-mirror cascade (whose slab
+faces are `IdealCoating::splitter(0.0)`, the `R = 0` case the topology check is
+about), the mirrored pentaprism and the roof pentaprism. Report:
+[`docs/m1c-reweighting-report.md`](m1c-reweighting-report.md).
+
+The estimator splits a design search in two: trace the beam tree once with a
+signature-preserving merge policy, then evaluate any per-region coating design
+without retracing. `ScalarReweightTable` evaluates scalar monomials;
+`PolarizedReweightTable` walks a pruned prefix trie of 2×2 Jones matrices and
+applies it to the source coherency matrix; `SpectralPolarizedReweightTable` adds
+wavelengths. Every evaluation reports `culled_power_bound`, an upper bound on the
+power the cutoff, depth or interaction limit removed.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Scalar re-weighting against a full retrace, 40-mirror cascade and 8-facet array | `< 1e-12` relative on the delivered map and on every cell | 1e-12 | `crates/taffeta-waveguide/tests/beam_reweight.rs::scalar_reweight_matches_full_retrace_to_1e_12_on_cascade_and_facets` | `a754dce` |
+| Polarized re-weighting against a full polarized M1 retrace, 8-facet array and 40-mirror cascade x 3 coating designs x six inputs (`s`, `p`, ±45°, both circulars, unpolarized) plus partially polarized | `< 1e-12` per Stokes component on all 36 scene x design x state pairs; the 4×4 Mueller path and the uncached walk also `< 1e-12` | 1e-12 | `…/beam_reweight.rs::polarized_reweight_matches_full_retrace_to_1e_12_on_facet_array_and_cascade` | `a754dce` |
+| Exactness on the **40-facet array**, 6 inputs x 3 designs, at cutoff 0 with `max_depth = 14` | `< 1e-12` on every cell across all 18 design x state pairs, and the bound covers the full-depth (`1e-6`) difference on all 18 | 1e-12 | `…/beam_reweight.rs::polarized_reweight_exactness_on_40_facet_array_all_six_states_and_three_designs` | `a754dce` |
+| `culled_power_bound` covers the cutoff-0 difference, 40-facet array, at `1e-4` and `1e-6` | holds on the base, the steep-ramp and the ghost-amplifying 65 nm uniform design at both cutoffs | `culled_power_bound ≥ \|reweight − retrace(0)\|` | `…/beam_reweight.rs::culled_tail_bound_covers_retrace_difference_on_40_facet_array` | `a754dce` |
+| Spectral re-weighting against an independent `trace_spectral_xyz`, non-dispersive single trace and dispersive N-BK7 per-λ | `< 1e-11` relative XYZ; `traced_per_wavelength` reads `false` for the non-dispersive scene and `true` for the dispersive one | 1e-11 | `…/beam_reweight.rs::spectral_reweight_non_dispersive_and_dispersive_and_thread_determinism` | `a754dce` |
+| Determinism across thread counts | `to_bits()` equality at 1, 4 and 8 threads | exact | same test | `a754dce` |
+| Validity refusals: a geometry, index or interaction-kind change; a detector coating; an out-of-range surface; a TIR turned into a transmission; reflection added on a `R = 0` slab face (polarized **and** scalar); an untraced diffraction order; a design aimed at an uncoated ideal mirror | every case returns a named `Err` | — | `…/beam_reweight.rs::validity_checks_refuse_geometry_changes_and_tir_to_transmission`, `…::a_coating_design_cannot_target_a_pentaprisms_mirror_faces` | `a754dce`, `707f6e6` |
+| Coordinate search over per-facet SiO₂ thicknesses, s-polarized, confirmed by a full retrace | `2.48×` uniformity (`0.0983 → 0.2439`) in `15.47 ms` over 101 evaluations; the delivered difference from the retrace `7.60e-6`, inside the bound the run reported | — | `…/beam_reweight.rs::coordinate_search_improves_polarized_eyebox_uniformity_and_matches_retrace`, `crates/taffeta-py/examples/reweight_optimize.py` | `a754dce` |
+| A pentaprism's mirror faces keep their own weight under a design that varies only the entrance and exit coatings | `3.5e-16` (mirrored pentaprism) and `1.0e-15` (roof pentaprism) against a full polarized retrace, five input states each | 1e-12 | `…/beam_reweight.rs::a_pentaprisms_mirror_faces_keep_their_weight_under_a_coating_design` | `707f6e6` |
+| The wheel's counts | 122 pytest and 184/184 stub names at the M1c branch; 129 pytest and 188/188 names at `2bd2ae7` | all pass, `mypy --strict` clean | `crates/taffeta-py/tests/test_reweight.py`, `render_api_reference.py` | `a754dce`, `2bd2ae7` |
+
+#### Benchmarks
+
+Measured in release with
+`cargo test --release -p taffeta-waveguide --test beam_reweight m1c_speed_and_ablation_benchmarks -- --ignored --nocapture --test-threads=1`,
+**15 independent runs per row** after warmup, quoting **median `[min..max]`**. The
+40-facet array with a `40 × 4` eyebox; the quoted target is `< 1 ms` scalar and
+`< 10 ms` polarized.
+
+| Mode / workload | Trace-once build | Evaluation time, median `[min..max]` | Structure counts | Note |
+|---|---|---|---|---|
+| Scalar monomial, `1e-4` | `29.39 ms` | **`0.0051 ms`** `[0.0050..0.0054]` | 127 beams → 33 monomials, 62 events | `196×` under the `< 1 ms` target |
+| Polarized Jones, `1e-4`, reusable workspace | `29.43 ms` | **`0.0858 ms`** `[0.0853..0.0865]` | 8 886 trie nodes, 127 leaves, 3 755 cut leaves, 172 coating queries | `116×` under the `< 10 ms` target |
+| Polarized unpolarized input, `1e-4`, `0.5 · J J†` | `29.43 ms` | **`0.0827 ms`** `[0.0824..0.0838]` | same | the fast coherency path |
+| Polarized 4×4 Mueller, `1e-4`, unpolarized | `29.43 ms` | `0.2513 ms` `[0.2492..0.2550]` | same | `3.04×` slower than 2×2 coherency |
+| Polarized without the prefix cache, `1e-4` | `29.43 ms` | `1.2427 ms` `[1.2359..1.2850]` | same leaves and cut leaves walked unshared | the cache is `14.48×` faster |
+| Polarized Jones, `1e-6`, reusable workspace | `222.34 ms` | **`0.4691 ms`** `[0.4618..0.4816]` | 54 098 trie nodes, 324 leaves, 21 262 cut leaves, 331 queries | `21×` under the `< 10 ms` target |
+| Polarized unpolarized input, `1e-6` | `222.34 ms` | **`0.4563 ms`** `[0.4492..0.4622]` | same | the fast coherency path |
+| Polarized 4×4 Mueller, `1e-6`, unpolarized | `222.34 ms` | `1.4538 ms` `[1.4365..1.5005]` | same | `3.19×` slower than 2×2 coherency |
+| Polarized without the prefix cache, `1e-6` | `222.34 ms` | `7.3843 ms` `[7.3461..7.4573]` | same | the cache is `15.74×` faster |
+| Spectral polarized, 16 `EqualPower` λ, `1e-4` | `29.43 ms` (once) | **`0.3600 ms`** `[0.3281..0.4340]` | non-dispersive single trace, rayon over λ | full XYZ, `ColourMap` and chroma-only ΔE00 |
+| Spectral polarized, 64 `EqualPower` λ, `1e-4` | `29.43 ms` (once) | **`0.7097 ms`** `[0.6446..0.7537]` | same | `0.71 ms` for all 64 wavelengths |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| 4×4 Mueller transport instead of 2×2 coherency | `0.2513` and `1.4538 ms` against `0.0858` and `0.4691 ms` | `3.04–3.19×` slower, bit-identical Stokes | rejected | `report §3` |
+| An uncached per-leaf path walk instead of the prefix cache | `1.2427` and `7.3843 ms` | the cache is `14.48×` / `15.74×` faster, and the first version lost to it (`0.0618` against `0.0517 ms`) until the allocation was removed | rejected | `report §3`, §4 |
+| Monomials only, polarized left out (the plan's original scope) | overruled by the owner before review: every real waveguide projector is polarized | the scalar table cannot carry a Jones phase, so the polarized trie is what the estimator is | scope changed in `docs/plan-2026-12.md` §"M1c" | plan §"M1c" |
+| Re-weighting a default `Auto` merge result | a merged arrangement has no per-piece `PathSignature` | the table needs `Signature` (the default in `trace_scalar_reweight`), `Auto { preserve_signature: true }` or `None` | refused by construction, documented | M1b follow-up, `af2044c`; plan §"M1b" |
+| Cold-cache `NavetteCoating` on a brand-new stack | `~1–2 µs` per unique query, `~0.3 ms` for 172 queries | still far below the `< 10 ms` target; a `CoatingLut` removes the TMM solves entirely | accepted with the note | `report §6` |
+| A tight bound when `max_depth` cuts the guided beam | `0.90` at a cut where `7.6e-6` is delivered to the eyebox | the bound is conservative by construction, not wrong; a `max_depth` that lets the guided beam exit keeps it tight | accepted, documented, §5.23 | `report §6` |
+| The first version's speeds | `0.0037 ms` scalar; `0.0618` and `0.1322 ms` polarized; `0.54` and `1.11 ms` spectral at 16 and 64 λ | superseded by `0.0051`; `0.0858` and `0.4691`; `0.3600` and `0.7097` — the cut leaves cost the polarized rows, the reusable workspace saved the spectral ones | the landed numbers are these, and §7 item 29 keeps the pair | [`2026-12-14_m1c-trace-once-re-weight-scalar-and-polarized_d1fcf1.md`](results-data/worker-reports/2026-12-14_m1c-trace-once-re-weight-scalar-and-polarized_d1fcf1.md) |
+
+### 5.21 Roof prisms and the pentaprism
+
+`PrismSection::pentaprism` with `Pentaprism`, the general convex solid
+(`solid.rs`: `Polyhedron`, `PolyhedronBuilder`, `HalfSpace`, `from_half_spaces`),
+and `roof.rs` (`RoofPrismBuilder::roof`, `amici_roof`, `roof_pentaprism`). Tests
+are in `crates/taffeta-waveguide/tests/{pentaprism,roof_prism,roof_polarization}.rs`,
+the oracle they are checked against is `tests/support/{oracle,planes}.rs`, and the
+wheel's are in `crates/taffeta-py/tests/test_roof_pentaprism.py`. Every threshold
+below is `1e-12` unless the row says otherwise. Report:
+[`docs/roof-pentaprism-report.md`](roof-pentaprism-report.md).
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Pentaprism section: five faces, the five angles, area and perimeter that close | exact | 1e-12 | `…/pentaprism.rs::the_section_is_the_five_angled_pentagon_it_claims_to_be` | `2bd2ae7` |
+| Pentaprism roles are the five distinct faces the section orders | exact | exact | `…/pentaprism.rs::the_roles_are_the_faces_the_section_orders_them_in` | `2bd2ae7` |
+| Pentaprism deviation is `R(90°)` about the mirror-line, 24 directions in and out of the section | `≤ 2.9e-16` | 1e-12 | `…/pentaprism.rs::the_deviation_is_a_quarter_turn_for_every_direction_in_the_cone` | `2bd2ae7` |
+| Pentaprism direction map is a proper rotation (`det = +1`, `MᵀM = I`) | `≤ 4.4e-16` | 1e-12 | `…/pentaprism.rs::the_direction_map_is_a_proper_rotation` | `2bd2ae7` |
+| A polished pentaprism leaks at its reflectors, by the closed-form Fresnel at 22.5° | matches | closed form | `…/pentaprism.rs::a_polished_pentaprism_leaks_the_beam_at_its_reflectors` | `2bd2ae7` |
+| Pentaprism ledger closes, mirrored reflectors cost nothing | `≤ 1.1e-16` | 1e-12 | `…/pentaprism.rs::the_energy_ledger_closes_for_a_mirrored_pentaprism` | `2bd2ae7` |
+| A `Mirror` wall is an ideal reflector | exact | 1e-12 | `…/pentaprism.rs::a_mirror_wall_is_an_ideal_reflector` | `2bd2ae7` |
+| Amici: 90° deviation by two TIRs at 60°, 18.8° inside the critical angle | `≤ 1.8e-15` | 1e-12 against the oracle and the half turn | `…/roof_prism.rs::an_amici_roof_prism_turns_the_beam_ninety_degrees_by_two_tir` | `2bd2ae7` |
+| Roof erects the image where the plain prism inverts it (`det +1` against `−1`), full 3×3 map against the oracle | `≤ 6.7e-16` | 1e-12 | `…/roof_prism.rs::the_roof_erects_the_image_where_the_plain_prism_inverts_it`, `…::the_plain_right_angle_prism_has_determinant_minus_one` | `2bd2ae7` |
+| Ridge-angle error `ε`: the two orders part by `n·√2·sin(2ε)`, across the section, along `z` | ratio `1.000000065` (1′), `0.999999999` (10″), `1.000000016` (30″); `≤ 6.5e-8` relative | `1e-6` relative to the closed form | `…/roof_prism.rs::a_ridge_angle_error_separates_the_two_orders_into_two_beams` | `2bd2ae7` |
+| Watertight: every edge on exactly two faces, `V − E + F = 2`, per-solid corner counts | exact | `1e-9` mm shared corners | `…/roof_prism.rs::the_solids_are_watertight_and_euler_closes` | `2bd2ae7` |
+| Volume by the divergence theorem against the closed form | `≤ 3.3e-16` relative | 1e-12 relative | `…/roof_prism.rs::the_amici_volume_by_the_divergence_theorem_is_the_closed_form` | `2bd2ae7` |
+| `10⁵` rays from random interior points each meet exactly one face | exactly 1 | exactly 1 | `…/roof_prism.rs::a_hundred_thousand_rays_from_inside_each_meet_exactly_one_face` | `2bd2ae7` |
+| Ledger closes for both roofed solids | `≤ 1.1e-16` | 1e-12 | `…/roof_prism.rs::the_energy_ledger_closes_for_both_roof_prisms` | `2bd2ae7` |
+| One roof face is the Fresnel retarder at 60°: unit modulus, 139° of phase | `≤ 1.1e-16` | 1e-12 against `r_s`, `r_p` | `…/roof_polarization.rs::a_roof_face_is_the_fresnel_retarder_it_is_made_of` | `2bd2ae7` |
+| The Amici's exit field equals the 3-D Jones oracle's, five states x both roof orders | `≤ 1.2e-15` per component | 1e-12 | `…/roof_polarization.rs::the_amici_roof_is_the_four_face_jones_chain_the_oracle_walks` | `2bd2ae7` |
+| The output Stokes vector, in the exit face's own pair, matches the oracle's | `≤ 8.9e-16` per parameter | 1e-12 | same test | `2bd2ae7` |
+| The composite retardance is the oracle's, and it is a retarder: `72.761227°` | `0` | 1e-12 | same test | `2bd2ae7` |
+| The roof pentaprism's roof pair carries the same 3-D chain | `≤ 1.4e-15` per component and per Stokes parameter | 1e-12 | `…/roof_polarization.rs::the_roof_pentaprisms_roof_pair_is_the_same_jones_chain` | `2bd2ae7` |
+| Roofed chain: no loss in either channel, no diattenuation, `T⁴` out | exact | 1e-12 | `…/roof_polarization.rs::the_amici_roof_is_two_roof_reflections_and_two_windows` | `2bd2ae7` |
+| An uncoated roof leaves a linear image elliptical, `S₃/S₀ = 0.352472110744` | the oracle's exact value | exact | `…/roof_polarization.rs::an_uncoated_roof_leaves_the_image_elliptical` | `2bd2ae7` |
+| A TIR's reported field is the reflected one, transverse and `r_s`, `r_p` times the input | `≤ 1e-16` | 1e-12 | `…/polarized.rs::a_total_internal_reflection_reports_the_reflected_field` | `2bd2ae7` |
+| Roof pentaprism: full 3×3 direction map out of the section, both roof orders, `det = −1`, equal to `R(90°)·S` | `≤ 3.7e-14` (`det` to `4e-14`, `MᵀM` to `6.8e-14`) | 1e-12 | `…/roof_prism.rs::the_roof_pentaprism_keeps_a_quarter_turn_and_three_reflections` | `2bd2ae7` |
+| An ideal reflector between two **different** media is an ideal reflector | `≤ 1e-16` | 1e-12 | `crates/taffeta-core/src/polarization/transfer.rs::tests::an_ideal_mirror_between_two_media_is_an_ideal_mirror` | `42c5261` |
+| Wheel: deviation, roles, watertightness, ledger through the binding | as above | as above | `crates/taffeta-py/tests/test_roof_pentaprism.py` (7 tests) | `2bd2ae7` |
+| Stubs, `mypy --strict`, API reference | `188/188` names, 0 errors | — | `render_api_reference.py`, `mypy --strict` | `2bd2ae7` |
+
+#### Benchmarks
+
+None, and that is a gap rather than a zero: the roof work quotes no wall-clock
+number at all. No test in the three files is a timing test, and neither
+`docs/roof-pentaprism-report.md` nor `2bd2ae7` states a cost. A cost row would be
+a fresh `#[ignore]`d bench on the Amici and the pentaprism, and none exists yet.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| The textbook `6nε` ridge formula, pinned to `√2/3` | the reconciliation did not hold: `4√2 ≈ 5.657` against `6` | the comparison was dropped; `n·√2·sin(2ε)` is derived from the dihedral and the trace follows it to `6.5e-8` relative | rejected | `report §2` |
+| Loss and DOP as the roof's polarization check | a field with the wrong phase passes it | the 3-D field oracle replaced it, `1.2e-15` per component | rejected | `report §2`, §4 |
+| Three nearly parallel probes for the direction map | within 1.1° of the axis, the map failed orthonormality for conditioning reasons | rebuilt on centred differences exact for a linear map | rejected | `report §3` |
+| 60° of incidence asserted per trial | with a 1° acceptance cone the incidence sweeps 58.3–61.7° | the exact 60° is asserted from the face's direction (`cos 60° = cos 45°·cos 45°`), and the per-ray assertion is the TIR margin | rejected as a false gate | `report §3` |
+| The roof pentaprism's roof pair mirrored | 49.21° is 8° inside the critical angle, so TIR is lossless; the code mirrored only the flat reflector | the doc comment and the fixture were corrected to the code, and the mixed part is a stated limitation | the code kept | `report §3`, §4 |
+| `det = −1` measured only on in-section directions | `diag(1, 1, −1)` is the identity there, so the flip was untested | the map is now measured out of plane for both orders | rejected | `report §3` |
+| The TIR field treated as a bug | a state whose last resolved face is a TIR carries the reflected field by design; the earlier reading was of a ghost leaf | a test pins it (`≤ 1e-16`) and the doc comment says what "last resolved" means | not a bug, documented | `report §3` |
+| Ridge-edge diffraction, concave solids, automatic P-coatings | the ridge is a line and a plane-facet solid does not diffract; `from_half_spaces` is an intersection; nothing binds a stack to a roof face | out of scope, stated | deferred: P1/P2/P4 in the plan | `report §4`; plan §"After the roof prisms" |
+| An out-of-plane deviation of exactly 90° everywhere | the Amici's map is a half turn out of the section: `acos(2(k·ê)² − 1)` | the closed form is stated instead of "90° everywhere" | accepted as stated | `report §4` |
+
+### 5.22 The viewer's spectral colour dashboard
+
+A separate workspace (`viewer/`), and no engine number depends on it. The report
+is [`viewer/taffeta-viewer/colour-report.md`](../viewer/taffeta-viewer/colour-report.md),
+the colour preparation is UI-free in `viewer/taffeta-view/src/colour.rs` and its
+tests are `viewer/taffeta-view/tests/colour.rs`. Commit `a272d66`, with the
+review's fixes folded in.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Integrated D65 displays white | each channel `\|1 − rgb\| ≤ 1/255` | `1/255` | `viewer/taffeta-view/tests/colour.rs::integrated_d65_displays_white` | `a272d66` |
+| A monochromatic out-of-gamut colour keeps its luminance and moves toward white on the same u′v′ line | Y preserved to `1e-5`; collinearity to `1e-5` | `1e-5` on both | `…/tests/colour.rs::monochromatic_gamut_mapping_preserves_y_and_moves_towards_white` | `a272d66` |
+| The 380–780 nm legend samples the same display function at both ends, and the spectral locus closes | exact | exact | `…/tests/colour.rs::legend_and_locus_follow_the_visible_cmf_range` | `a272d66` |
+| A running hero analysis can be cancelled, and a completed one reports cell and summary uncertainties | cancelled run returns `None`; completed run has `summary_uncertainty`, per-cell u′v′ SE and a positive chroma-ΔE00 SE | — | `…/tests/colour.rs::cascade_analysis_can_be_cancelled_and_reports_cell_and_summary_uncertainties` | `a272d66` |
+| Every planar preset delivers lit cells in ray and beam modes, and M1 reports no Monte Carlo interval | 6 preset x estimator pairs, all with lit cells | — | `…/tests/colour.rs::planar_presets_deliver_colour_in_both_ray_and_beam_modes` | `a272d66` |
+| Chroma-only ΔE00 is independent of lightness | two cells of the same chromaticity at different Y read `< 1e-9` chroma-only (value and SE) while the full ΔE00 there is `> 1` | `1e-9` on chroma-only, `> 1` on the full value | `viewer/taffeta-view/src/colour.rs::tests::chroma_delta_e_is_independent_of_lightness` | `a272d66` |
+
+#### Benchmarks
+
+Captured with the release build on Windows, the machine of §1 plus an RTX 3090,
+from `viewer/taffeta-viewer/colour-report.md`. "Load to first map" starts before
+preset construction and includes window and GPU initialization; the colour job
+starts when the request is submitted and ends when the UI-free report is ready;
+viewer render time is CPU time inside `Viewer::render` while the job runs.
+
+| Preset and source | Load to first map | Colour job | Viewer render, mean / max | Animation-frame interval |
+|---|---:|---:|---:|---:|
+| Cascade, D65 | 869 ms | 55.5 ms | 0.17 / 0.29 ms, 2 samples | no complete interval |
+| Cascade, RGB laser | 791 ms | 51.7 ms | 0.10 / 0.14 ms, 2 samples | no complete interval |
+| Facets, D65 (initial verification) | 1 064 ms | 375.5 ms | 0.07 / 0.15 ms, 4 samples | 139.4 ms mean, 2 intervals |
+
+The report's own caveat, kept: the short cascade jobs finished before a full
+animation-frame interval could be observed, and the facets sample measures
+startup cadence and is too small to characterize sustained frame pacing. The
+`3.89` chroma-only maximum and the `0.004` Δu′v′ threshold on the 192 lit cells
+are read off the D65 capture, not asserted by a test.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Full ΔE00 against one fixed white as the default | `48.7` maximum on a map whose Δu′v′ maximum is `0.0031`, because the cells span about 40× in Y | the map repeated the luminance map | replaced by matched-white chroma-only (`3.89`), full value kept as a toggle | `a272d66`; `report` §"Display and analysis" |
+| The first capture's layout | overlapping spectrum ticks, dense heatmap labels, a cropped summary | — | compact formatter on both detector axes, full CIE horseshoe, a white-centred inset at equal u′ and v′ scales (±2 JND for D65, ±7 JND for the laser) | `report` §"Captures and measurements" |
+| Keep `gpui-kit` 0.13 as the shell | `gpui-px`/`gpui-d3rs` 0.5.10 need upstream `gpui` 0.2; `gpui-kit` uses `gpui-pre` 0.3.16 | incompatible element and window types | moved to `gpui` 0.2.2 with `gpui-component` 0.5.1 by the owner's approval | `report` §"Dependencies" |
+| A GPUI-disabled build of the published `gpui-px` | its chart modules import GPUI unconditionally | the build fails | not worked around; the viewer builds with stock GPUI | `report` §"Verification and limitations" |
+| Invalidation requested outside a rendered view, and a viewport-only capture | the stock-GPUI capture failed | — | the shared native configuration with a window refresh callback, and `xcap` 0.10.1 for the whole window | same |
+| Frame-cadence measurement | no complete interval on either cascade capture, 2 intervals on the facets | **a gap**: too few to characterize pacing | no claim made | `report` §"Captures and measurements" |
+
+### 5.23 Which method when
 
 The plan's rule, with the numbers this document records behind it. "Planar"
 means a plate or facet array whose surfaces the beam tracer accepts.
@@ -1808,6 +2130,15 @@ means a plate or facet array whose surfaces the beam tracer accepts.
 | A smooth stochastic colour map with more than about 10 hits per cell | `CloudInCell`, or the shared-bandwidth `KDE (Abramson)` where the colour is a continuous dispersive gradient | CIC 2.4–2.8× below Nearest on RMS error (`0.1400` against `0.3866`, and `0.0237` against `0.0628` mid-cell); Abramson `1.8245` against `2.0489` and `4.8684` on the plate, but `1.58–4.72` ΔE00 of blur at a step (§5.19) |
 | Which importance density a hero trace draws from | `Color { observer }` = `S·(x̄ + ȳ + z̄)` for chromaticity, `Photometry` = `S·V` for luminance, `Radiometry` = `S` for UV or IR flux, `Response` for a camera or filter, `VisibleFallback` when the source is not known | the product density is `1.39×` of the coated cascade's `9.32×` and the four-wavelength rotation the other `6.71×`; `Color` samples only where `x̄ + ȳ + z̄ > 0` (360–830 nm), so a UV or IR budget needs `Radiometry` (§5.18) |
 | Nothing about colour: a monochromatic trace | the default loops; hero is a separate module in its own CGU | `trace.rs` 0 lines changed; the off path reads `+1.82 %` scalar and `−1.05 %` polarized over 15 single-thread pairs, ranges overlapping (§5.18) |
+| One geometry, many coating or region-efficiency designs | trace once and re-weight: `ScalarReweightTable` for power or scalar work, `PolarizedReweightTable` when the source is polarized, `SpectralPolarizedReweightTable` when the answer is colour | the trace is the expensive part — `29.4 ms` to build against `0.0051 ms` (scalar) and `0.0858 ms` (polarized) per design on the 40-facet array, exact to `< 1e-12` (§5.20) |
+| A result the re-weighting table can be read from | a signature-preserving trace: `MergePolicy::Signature` (the default of `trace_scalar_reweight`), `Auto { preserve_signature: true }`, or `None` — never a default `Auto` result | a merged arrangement has no per-piece `PathSignature`, so a default result cannot be re-weighted at all (§4.19) |
+| Which table: scalar, polarized or spectral | scalar when only power or an efficiency map is asked for; polarized whenever the source has a polarization (the trace is unpolarized so both channels survive, then `C' = J C J†`); spectral when the answer is colour and the scene may disperse | `< 1e-12` against a full retrace on all three; 2×2 coherency `3.04–3.19×` faster than 4×4 Mueller; a non-dispersive scene shares one trace across 64 λ for `0.7097 ms` (§5.20) |
+| A design whose `culled_power_bound` exceeds your tolerance | retrace: the bound is a bound, not an estimate | it covered the cutoff-0 difference on every design tested at `1e-4` and `1e-6`, and the optimisation example retraces its optimum for exactly this reason (§5.20) |
+| A `max_depth` that cuts the guided beam | retrace, or raise `max_depth` until the guided beam exits or meets the end wall — the bound is loose there by construction | `0.90` reported at a depth cut where only `7.6e-6` reaches the eyebox; from `max_depth = 64` the bound is back on the `energy_cutoff` ghost tail (§5.20, `report §6`) |
+| A prism, a roof, or a pentaprism | a convex solid of plane facets (`Polyhedron`, `roof.rs`) — not a row stack, and not an extruded section | a folded path has no row order and a ridge cannot live in an extrusion; the pentaprism's deviation is exactly `R(90°)` and the roof erects the image (§5.21) |
+| A reflecting face that polishing cannot turn | `WallBehaviour::Mirror` for an ideal reflector, or `WallBehaviour::Coated` with a real stack where a partial mirror is wanted | 22.5° is far below the critical angle, so a polished face passes the beam; an uncoated ideal mirror books no loss and is not a design variable (§5.21) |
+| A roof's polarization or image quality | the 3-D field oracle in `tests/support/oracle.rs` as the reference, and P1/P2 before any image budget is claimed | a loss/DOP test passes for a field with the wrong phase; an uncoated roof retards 139° per face and leaves a linear image at `S₃/S₀ = 0.352` (§5.21, `report §4`) |
+| A colour map in the viewer | chroma-only ΔE00 by default (the white matched to each cell's Y), full ΔE00 when brightness is the question; `Nearest` at a step, CIC or the shared-bandwidth KDE on a gradient | `48.7` full against `3.89` chroma-only on the same cascade; `0.0058` against `0.0628` for Nearest on a wall and mid-cell (§4.18, §5.22) |
 
 ## 6. Open targets
 
@@ -1817,10 +2148,10 @@ what would move them.
 | Target | Set by | Best measured so far | Status | What would move it |
 |---|---|---|---|---|
 | Seq polarized/scalar ≤ 1.35× on a Fresnel-only design | Phase G, kept in H and J1b | 1.40× (G1, 1.37–1.42, 8 runs); 1.46× in the Phase H session, with an interleaved A/B showing no change from Phase G; packet polarized / packet scalar 1.73× default and 1.46× PGO+v3 | **open** | more packet lanes (AVX2 in the default build), or a cheaper field transport; the H1 door removed what it could (1.05× on real coatings) |
-| M1b ≥ 100× over roulette with < 0.1 % error on the facet arrays | M1 (2026-12-13) | 31.1–39.2× (8-facet, `Auto`), 31.1× (40-facet, `Auto`), 1741× on plates; unmerged M1 gave 12.5× | **met on plates only** | M1c re-weighting (trace once, evaluate region efficiencies as monomials), or a merging scheme that tolerates incommensurate ghost shifts; M2/M3 now carry the stochastic residue (39× lower variance per ray when stacked, but the deterministic tree is still faster at 1 %) |
+| M1b ≥ 100× over roulette with < 0.1 % error on the facet arrays | M1 (2026-12-13) | 31.1–39.2× (8-facet, `Auto`), 31.1× (40-facet, `Auto`), 1741× on plates; unmerged M1 gave 12.5× | **met on plates only** | M1c is built (`a754dce`) and does not move this row: it makes the evaluation after one trace cheap, not the trace. A merging scheme that tolerates incommensurate ghost shifts would; M2/M3 carry the stochastic residue (39× lower variance per ray when stacked, though the deterministic tree is still faster at 1 %) |
 | Tube-map estimate ≤ 10 % of trace time | L1 validation targets | 10.0 % at 32 threads (parallel raster, L2), 15.6 % single-threaded; 25.4 % with the uncertainty estimate; in the waveguide L3 reads 7.07 % at 32 threads and 1.93 % at 1 on a 64×64 map | **met at 32 threads (sequential and waveguide), open single-threaded and with uncertainty** | the remaining cost is the raster and the 6×6 LDLᵀ fit per vertex; a fused per-cell kernel would be the next step |
 | Roulette ≥ 10× faster than deterministic at 1 % RMS | Phase F/G, restated by H2 | 1.4× (G2); deterministic still wins on the facet arrays (14.8 ms against 26.1 ms) | **abandoned with a criterion**: needs N ≥ 7.9e5 hits per ray at a 1 % target, where the best measured plate offers 1.15e5 | a real design that needs it; otherwise not worth chasing |
-| M1c: a full uniformity and efficiency evaluation < 1 ms per design | M1c design | not implemented; the `PathSignature` hook reproduces traced power to ≤ 1e-12, but the `Auto` default cannot be re-weighted | **not started** | the merged monomial table and the fast eyebox evaluator; start from `Auto { preserve_signature: true }` or `None` |
+| M1c: a full uniformity and efficiency evaluation < 1 ms per design | M1c design | landed as `a754dce`: `0.0051 ms` scalar `[0.0050..0.0054]` and `0.0858 ms` polarized at `1e-4` (`0.4691 ms` at `1e-6`) on the 40-facet array, exact to `< 1e-12` for 6 states × 3 designs, with `culled_power_bound` on every evaluation | **met**, on both tables | nothing on the target; P1/P2 are what consume it next, and a re-weightable default `Auto` result stays a merge-policy choice |
 | L3 waveguide tube maps: what is still missing | L1–L5 order | built and validated on three planar benches (1e-9 interior against M1), one curved plate with a point source (95.31 % CI coverage), sheets, folds and thread independence; the plan's "tube meshing ≤ 10 % of trace" reads 7.07 % | **met for the deterministic waveguide case** | a second curved/freeform bench, scattering and rough surfaces, and the stochastic case (L4) |
 | L4 ray differentials, L5 adaptive KDE, Python bindings for the light-level and M series | L1–L5 | landed as `11c9f60` and `e69cf62`: L4 0.0884 % RMS against tubes, 0.0000 % against M1 on the plane, 96.0 / 94.0 % CI coverage; L5 2.1–2.7× better peak than one global bandwidth; 111 pytest and 152 exported names | **all three met** | nothing for the L-series itself; the three rows below are what it leaves behind |
 | A differential for every direction-changing `Transmitted` interaction | L4 review | `ThinLens` is exact (`< 1e-9` on `dp` against whole-ray differences, plus the closed-form focus); every other deflector is refused with `valid = false` and counted in `invalid_rays` / `invalid_energy` | **open by design, and correct as it stands** | the transport for each new interaction as it lands; until then the refusal is the answer, not a gap to be filled by passing the old differential through |
@@ -1842,10 +2173,21 @@ what would move them.
 | G2's 10× verdict: which deterministic row to charge against | G2 report asks the plan to record it | 7× against the 1 % cutoff row, 2.6× against the 0.1 %-converged row (`2e-9`, 310 610 hits/ray, 204 ms, 0.029 %) | **ambiguous** | one sentence in the plan; the choice moves the verdict between 7× and 2.6× |
 | `PupilSampling` is a type alias of `PupilPattern` | K4 review nit | could go now that `PupilPattern::Sobol` exists | **nit, open** | — |
 | An 8-lane packet kernel / AVX2 in the default build | not attempted | 4 lanes under `pgo-v3.sh`; the default build has SSE2 (2 lanes) | **not attempted** | lane width is the bound: 3.22× default against 5.47× under AVX2 |
+| Display colour through the viewer (the spectral colour dashboard) | plan §"Display colour through navette" | landed as `a272d66`: D65, LED-triplet and laser-triplet sources, the source spectrum, the true-colour eyebox image with exposure, Δu′v′/ΔE00/luminance/CCT heatmaps with JND contours, the u′v′ diagram with a white-centred inset, and the summary with 95 % intervals; hero runs on the background executor and can be cancelled; chroma-only ΔE00 reads `3.89` against `48.7` for the full value | **met**, with the review folded in | the captures' frame cadence is a two-interval sample, and the plan's own section is not marked done — `viewer/taffeta-viewer/colour-report.md` is the record |
+| Roof prisms and the pentaprism | plan §"Roof prisms and the pentaprism" | landed as `2bd2ae7`: the pentaprism's exact `R(90°)` deviation (`≤ 2.9e-16`), the Amici's half turn by two TIRs at 60°, `det +1` against `−1`, the ridge's `n·√2·sin(2ε)` to `6.5e-8`, watertight convex solids, and the 3-D field oracle at `1.2e-15`; two ideal-mirror defects fixed on the way (`42c5261`, `707f6e6`) | **met** | the five rows below; ridge-edge diffraction and a P-coating stack bound to a roof face stay out of scope as stated |
+| P1: the roof's pupil split and the ridge's width | plan §"After the roof prisms" (added 2026-12-14) | not started: a Jones pupil from a non-sequential scene, fed to the existing `psf.rs`/`mtf.rs` through an adapter, plus an optional strip mask for a chipped or bevelled ridge of 5–20 µm | **open** | the adapter and the two closed forms — an uncoated roof against two half-pupils with a phase step, and an `IdealPhaseCorrected` roof against the Airy pattern |
+| P2: phase-correcting roof coatings, and real mirror coatings (opt-in) | plan §"After the roof prisms" | not started: `None` / `IdealPhaseCorrected` / `Stack(design)` / `Metal(Ag \| Al)` on the roof builders and the pentaprism's reflectors, plus a P-coating design helper; the plan asks for the TIR thin-film case to be checked first | **open** | the check that `NavetteCoating`/`CoatingLut` are right past the critical angle (frustrated TIR, complex `cos θ`), then the residual retardance over band and cone, and the MTF recovery P1 would measure |
+| P3: compound prisms, convex parts cemented or air-spaced | plan §"After the roof prisms" | not started: an assembly of convex `Polyhedron`s with shared internal faces — one surface with two glasses, a cement layer or a thin air gap, never two coincident surfaces | **open** | Schmidt–Pechan and Abbe–König presets, a ledger that closes at every joint, an equal-index cement that is invisible, and an air gap that shows TIR at the closed-form critical angle |
+| P4: general (concave) solids | plan §"After the roof prisms" | not started, and deliberately last: vertices plus face loops, non-convex planar polygons, manifold checks and a signed-volume orientation test | **open, waiting for a need** | a real part that needs a step or a groove; every classical prism and every roof is convex |
+| Sequential dispersing-wedge presets reusing `PrismSection` vertices | prism-builder deferral, 2026-12-14 | designed only: the section carries the geometry and no scene, so a sequential builder can take the same vertices and derive its coordinate breaks from them instead of defining each prism twice | **not started** | a sequential element refracts through each surface in row order, so an internal TIR and the bounces a classical prism is defined by have no row to go in — a complement to §4.13's solid, not a replacement |
 
 For context on the suite itself: the last whole-tree count with a number in it is
-the prism builder's gate at `ceb5945` on its branch — 1 112 passed, 0 failed,
-66 ignored, and 105 pytest on the rebuilt wheel. The L4 and L5 reviews both ran
+the roof branch's gate at `2bd2ae7` — `cargo test --workspace` over 106 test
+binaries, 1 189 tests, 0 failed, with `clippy -D warnings`, rustdoc `-D warnings`,
+`cargo check -p taffeta-py`, `fmt --check`, the abi3 wheel, 129 pytest,
+`mypy --strict` clean on 18 files and 188/188 API names. Before that, the prism
+builder's gate at `ceb5945` on its branch read 1 112 passed, 0 failed, 66 ignored,
+and 105 pytest on the rebuilt wheel. The L4 and L5 reviews both ran
 the whole workspace suite (`cargo test --workspace`, `clippy -D warnings`,
 rustdoc `-D warnings`, `cargo check -p taffeta-py`, `fmt --check`) after their
 own changes and quote no count; the Python side reads 111 pytest at `e69cf62`.
@@ -1853,7 +2195,7 @@ The hero and colour branches pass the same five gates and also quote no count �
 115 pytest at `092b8c5` and 118 at `5980505` are the only numbers they state.
 Earlier revisions of this document measured 1 079 passed, 0 failed, 58 ignored
 across 92 test binaries at `af2044c` with `cargo test --release --workspace`
-(raw output not kept). None of these is a whole-tree run at `5980505`; §7 lists
+(raw output not kept). The M1c branch's own count is not quoted; §7 lists
 the per-stream counts.
 
 ## 7. Where the sources disagree, and what could not be read
@@ -2056,6 +2398,74 @@ Two sources that disagree are both shown, with an explanation where one exists.
     `2.4–3.3×` over those three pairs. §4.17 and §5.19 quote the RMS ratios,
     which are the ones the tables support, and say which quantity they are.
 
+29. **M1c's first-version speeds against the landed ones.** The completion
+    message quotes `0.0037 ms` scalar, `0.0618` / `0.1322 ms` polarized at
+    `1e-4` / `1e-6`, and `0.54` / `1.11 ms` spectral at 16 / 64 λ; the landed
+    table reads `0.0051`, `0.0858` / `0.4691`, `0.3600` / `0.7097` (`a754dce`,
+    §5.20), each the median of 15 release runs. The difference is the code the
+    review added, not a re-measurement of one binary: the cut leaves cost the
+    scalar and polarized rows (`0.0037 → 0.0051`, `0.0618 → 0.0858`), and the
+    reusable workspace saved the spectral ones (`0.54 → 0.3600` and
+    `1.11 → 0.7097`). Quote the landed table; the first set is why §5.20's
+    ablation table exists.
+30. **M1c's exactness was pinned on one scene and its speed measured on
+    another.** The first report proved `< 1e-12` on the 8-facet array and quoted
+    `0.0618 ms` on the 40-facet array, and the completion message says "across
+    8-facet array and 40-mirror cascade", which is true and is not the scene the
+    timing is about. The landed tree pins the 40-facet array as well (§5.20).
+    A scope disagreement between a claim and its evidence, closed in review.
+31. **The viewer colour timings: `728 ms` and `0.10 ms`, or `869 ms` and
+    `0.17 ms`?** The completion message says the cascade's first D65 map took
+    728 ms from preset load with 0.10 ms of mean CPU render time;
+    `viewer/taffeta-viewer/colour-report.md`'s capture table reads 869 ms and
+    0.17 ms for the D65 cascade, and 0.10 ms is the RGB-laser row's render mean
+    (791 ms load). Both pairs come from the same dispatch. The report is the
+    later, inspected record and §5.22 quotes it; the completion message's pair
+    reads like two rows taken across.
+32. **Full ΔE00 at `48.7` was not a wrong number, and chroma-only at `3.89` is
+    not a smaller version of it.** The first dashboard compared every cell with
+    the white at the scene's luminance, so a cascade spanning about 40× in Y
+    made the full value a luminance map. §3.8 carries it as a defect because the
+    default misread; the quantity itself is the engine's and stays available as
+    the toggle.
+33. **"The composite has no closed form" was a bookkeeping claim.** The roof
+    report's first version said so and pinned per-face numbers plus an
+    ellipticity bound. A field is a 3-vector and the rule that carries it
+    through a hit is unambiguous in whatever pair the amplitudes were written,
+    so the composite *is* a closed form in the field: the oracle now matches the
+    traced exit field to `1.2e-15`. The retraction is the report's own (§5.21).
+34. **`6nε` against `n·√2·sin(2ε)`.** A small-angle roof formula quoted
+    second-hand was pinned as `√2/3` of the traced separation. The
+    reconciliation does not hold arithmetically (`4√2 ≈ 5.657` against `6`), and
+    the figure cannot state whether `ε` is the dihedral's or each face's, or
+    which plane the split is measured in. The comparison is dropped; the derived
+    closed form, which the trace follows to `6.5e-8` relative, is what the test
+    asserts, and §5.21 keeps the printed ratios.
+35. **The suspected TIR field bug was not a bug.** `PolarizedTraceResult::field`
+    reports the last state the depth-first walk resolved, which in a branching
+    scene need not be the delivered beam; a state whose last face is a TIR
+    carries the *reflected* field, and the evanescent side enters only through
+    the two Fresnel phases. The test pins that field to `1e-16` and the doc
+    comment now says what "last resolved" means. The worker called it a quirk
+    rather than a defect, and §5.21 records it as documented behaviour.
+36. **The ideal-mirror defect was invisible to the test that covered it.**
+    `branch_amplitudes` gave an uncoated `Reflect` branch Fresnel's window
+    amplitudes. The existing core test used equal indices on both sides, where
+    `r = 0` and a zero-power guard returns the ideal answer, so it passed; what
+    found the defect was the 3-D oracle on a mirrored pentaprism face, where the
+    mirror delivered `0.0199` of a `0.9578` beam. M1c's estimator carried the
+    same guard. The roof review left it open on purpose and the coordinator sent
+    it back (`707f6e6`); §5.20 and §5.21 both pin it now.
+37. **The roof report and the plan entry were dated 2026-12-15 while the work
+    landed on 2026-12-14.** Both were corrected at landing. §2's dates are
+    commit dates, so the row is 2026-12-14.
+38. **The plan's "Display colour through navette" section is still written as a
+    plan although the dashboard landed.** `a272d66` delivers what it asks — ray
+    colour through navette, spectrum colour, the gamut clip by desaturation —
+    and adds the dashboard around it. The record is
+    `viewer/taffeta-viewer/colour-report.md`; §6 marks the item met and says
+    where the record lives. A gap in the sources, not a contradiction.
+
 ### What could not be read
 
 - **`.references/`** (Opossum, optics-lab, the beam-tracing paper's code,
@@ -2109,6 +2519,22 @@ Two sources that disagree are both shown, with an explanation where one exists.
   and the plan. The 2026-12-14 revision rebuilt it from the head of
   `opticsWolf/prism-py` and §5.8 carries that count, which was measured; the
   overhead ratios are still quoted.
+- **This revision ran no bench and no test.** The M1c, roof and viewer numbers
+  are quoted from `docs/m1c-reweighting-report.md`,
+  `docs/roof-pentaprism-report.md`, `viewer/taffeta-viewer/colour-report.md`, the
+  four commit bodies and the seven worker reports copied into §8, and every test
+  name was checked against the source at `11f7ac2`:
+  `crates/taffeta-waveguide/tests/{beam_reweight,pentaprism,roof_prism,roof_polarization,polarized}.rs`,
+  `crates/taffeta-core/src/polarization/transfer.rs` and
+  `viewer/taffeta-view/{src,tests}/colour.rs`. The viewer's numbers are its own
+  workspace's quick-look captures, not engine benchmarks, and the M1c table's
+  `[min..max]` ranges are the report's 15-run ablation, not a re-run here.
+- One of the seven copied reports,
+  [`2026-12-13_scope-expansion-all-branches-worker-reports-timeline-solutio_4236e4.md`](results-data/worker-reports/2026-12-13_scope-expansion-all-branches-worker-reports-timeline-solutio_4236e4.md),
+  is not a worker's completion message: it is the owner's scope-expansion brief
+  for the document's second version, kept for the record and cited for no
+  number. The other six are the M1c, roof, roof-review, reweight-guard and
+  viewer-colour pair.
 
 ## 8. Raw data
 
@@ -2116,13 +2542,13 @@ Everything in `docs/results-data/`:
 
 | Path | What it is | Size |
 |---|---|---|
-| [`worker-reports/`](results-data/worker-reports/) | the 97 exported worker reports, one per task, oldest first by file name; thirteen of them arrived with the 2026-12-14 amendments (L3 ×2, M2 ×2, M3 ×2, the prism bindings, L4 ×2, L5 ×2, the hero source and the colour review) | 97 files, 231 kB |
-| [`raw/git-log-main.txt`](results-data/raw/git-log-main.txt) | `git log --format='%h %ad %s%n%b' --date=short main`, 88 commits with bodies | 57 kB |
+| [`worker-reports/`](results-data/worker-reports/) | the 104 exported worker reports, one per task, oldest first by file name; thirteen of them arrived with the 2026-12-14 amendments (L3 ×2, M2 ×2, M3 ×2, the prism bindings, L4 ×2, L5 ×2, the hero source and the colour review) and seven more with this one (the M1c report, the reweight guard, the roof pair, the viewer-colour pair and the 2026-12-13 scope brief) | 104 files, 245 kB |
+| [`raw/git-log-main.txt`](results-data/raw/git-log-main.txt) | `git log --format='%h %ad %s%n%b' --date=short main`, 93 commits with bodies | 66 kB |
 | [`raw/git-log-branches.txt`](results-data/raw/git-log-branches.txt) | logs of `experiment/j2-rqmc`, `backup/pre-purge`, `viewer`, `opticsWolf/c1-colour`, `m1-beams`, `m1b-merge`, `l3-waveguide-tubes` | 4 kB |
 | [`raw/beam-m1-tables-2026-12-13.txt`](results-data/raw/beam-m1-tables-2026-12-13.txt) | my run of `m1_validation_and_speed_tables` at `af2044c` | 52 lines |
 | [`raw/beam-m1b-merge-2026-12-13.txt`](results-data/raw/beam-m1b-merge-2026-12-13.txt) | my run of `m1b_merge_bench_and_profile` at `af2044c` | 21 lines |
 | [`raw/j2-rqmc-report-sections-20-21.md`](results-data/raw/j2-rqmc-report-sections-20-21.md) | report §20 and §21 copied from the experiment branch (they are not on `main`) | 37 kB |
-| [`raw/reference-index.csv`](results-data/raw/reference-index.csv) | every reference value in §5 in machine-readable form: subsystem, quantity, value, tolerance, test, commit; 37 rows (l3, m2, m3) added by the second amendment, 41 (l4, l5, python) by the third and 41 (spectral, colour, python) by this one | 223 rows, 29 kB |
+| [`raw/reference-index.csv`](results-data/raw/reference-index.csv) | every reference value in §5 in machine-readable form: subsystem, quantity, value, tolerance, test, commit; 37 rows (l3, m2, m3) added by the second amendment, 41 (l4, l5, python) by the third, 41 (spectral, colour, python) by the fourth and 53 (m1c, roof, viewer) by this one | 276 rows, 39 kB |
 
 Nothing here is over 1 MB, so every raw file can be opened directly; no summary
 stub was needed. Nothing was moved out of another worktree — the two files taken
@@ -2153,10 +2579,24 @@ The main document links to the worker reports by relative path from
 `docs/results.md`, so they read `results-data/worker-reports/…`, and to the raw
 files in this table as `results-data/raw/…`.
 
+This amendment added seven reports and 53 index rows, and refreshed the commit
+log from 88 to 93 commits. Six of the seven are the work's own record — the M1c
+report, the reweight guard, the roof report with its review, and the viewer's
+dashboard report with its review — and the seventh is the owner's 2026-12-13
+scope brief for this document, copied for the record and cited for no number
+(§7, "What could not be read"). No bench output was added: the M1c numbers are
+the `#[ignore]`d 15-run ablation's printed table in
+`docs/m1c-reweighting-report.md`, the roof's are test assertions in the three new
+test files, and the viewer's captures are in
+`viewer/taffeta-viewer/colour-report.md` — all on `main`. The 53 index rows are
+the 17 `m1c`, 24 `roof` and 12 `viewer` rows that §5.20, §5.21 and §5.22
+tabulate.
+
 ## 9. Change log of this document
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | The viewer's colour dashboard (`a272d66`), M1c re-weighting (`a754dce`), the roof prisms and the pentaprism (`2bd2ae7`), and the plan after them (`11f7ac2`), with each review folded in: §2 gains rows 88–95 in a new 2026-12-14 subsection, §3.6 the M1c entry that replaces "M1c is still not started" plus two rows on what the roof work fed back and unblocked, §3.8 ten more first-version defects, §4.18–§4.20 the three solution paths, §5.20–§5.22 the reference material (three tables each) with "which method when" renumbered from §5.20 to §5.23 and nine rows added for re-weighting, the merge policy the table needs, the three tables, the culled bound, the depth caveat, the prisms, the mirror wall, the roof oracle and the viewer's ΔE00, §6 the M1c, viewer-colour and roof rows closed and P1–P4 plus the sequential dispersing-wedge presets opened, §7 items 29–38, and §8 seven reports, 53 index rows and the commit log refreshed from 88 to 93 commits, with §1's source counts recounted by its own rule. Sources: `docs/m1c-reweighting-report.md`, `docs/roof-pentaprism-report.md`, `viewer/taffeta-viewer/colour-report.md`, four commit bodies, seven worker reports, and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 | 2026-12-14 | Hero wavelengths (`092b8c5`) and colour per eyebox cell (`5980505`), with the corrections each review folded in: §2 gains rows 82–87 in a new 2026-12-14 subsection, §3.8 seven first-version defects, §4.16 and §4.17 the two solution paths, §5.18 and §5.19 the reference material (three tables each), §5.20 (the "which method when" table, renumbered from §5.17, with six rows added for the hero density and Split against Terminate, M1 at 64 λ, Nearest against CIC at an edge, the shared-bandwidth KDE and the monochromatic path), §6 the colour-per-cell row closed and four rows opened, §7 items 23–28 plus the Python counts in item 10, and §8 two reports, 41 index rows and the commit log refreshed from 85 to 88 commits, with §1's source counts recounted by its own rule. Sources: `docs/hero-wavelengths-report.md` and `docs/colour-eyebox-report.md` on `main`, the two worker reports, the two commit bodies, the plan's "After Phase K: multi-line spectral source and hero wavelengths", and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 | 2026-12-14 | L4 ray differentials (`11c9f60`) and L5 adaptive KDE (`e69cf62`), with the reviews that followed each: §2 gains rows 74–81, §3.1 and §3.2 the differentials-on costs and the off-path A/B rows, §3.5 seven estimator rows, §3.8 the four first-version defects, §4.2 the two rows that read "designed, not built", §4.14 and §4.15 the solution paths, §5.15 and §5.16 the reference material, §5.8 the wheel's counts (111 pytest, 152 names), §5.17 (renumbered from §5.14, with six estimator rows added) the decision table, §6 the L-series row closed plus three new rows, §7 items 18–22, and §8 five reports and 41 index rows with the commit log refreshed to 85 commits. Sources: the two crate reports on `main`, the four L4 and L5 worker reports, two commit messages with bodies, and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 | 2026-12-14 | The prism builder, at the head of `opticsWolf/prism-py` when it was written (now `ed2cc73`, `d1523b9`, `c021995` on `main`): §2 gains rows 71–73, §3.7 the `Frame` bug's impact, §4.13 the solid-versus-row-stack path, §5.3 the prisms' reference values, §5.8 the wheel's new counts (105 pytest, 130 names), and §7 item 17 corrects the affected-population claim. The wheel was built in that revision, so those counts are measured rather than quoted. |
@@ -2165,9 +2605,10 @@ files in this table as `results-data/raw/…`.
 
 Things a later revision should pick up:
 
-- M1c and T1–T5; §6 names what each needs. The hero-wavelength source and colour
-  per eyebox cell are done (`092b8c5`, `5980505`), and what they leave is the
-  list below.
+- M1c is done (`a754dce`), so T1–T5 is what §6 now names by itself. The
+  hero-wavelength source, colour per eyebox cell and the viewer's colour
+  dashboard are done (`092b8c5`, `5980505`, `a272d66`), and what they leave is
+  the list below.
 - A second bench for L4 on a curved or freeform scene, where the footprint and
   the L3 tube mesh have to agree away from the edge; today it rests on one
   singlet and the plane.
@@ -2181,6 +2622,7 @@ Things a later revision should pick up:
 - Any re-measurement of the M1/M1b ratios on an idle machine, which would settle
   the §7 rows 1 and 2, and of M2's 1.47× against a tabulated baseline, which
   would settle row 16.
-- The roof and pentaprism prisms with per-face coated mirrors, and the sequential
-  dispersing-wedge presets, which the plan records as deferred after the prism
-  builder; neither is started.
+- The roof prisms are built (`2bd2ae7`); what they leave is P1–P4 and the
+  sequential dispersing-wedge presets in §6, none of which is started. P2 holds
+  the per-face coated mirrors the plan deferred after the prism builder, and P1
+  is what would make a roof's optical quality measurable at all.

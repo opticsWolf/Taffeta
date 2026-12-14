@@ -222,3 +222,56 @@ colour,edge mid-cell 15x4 DeltaE00 RMS Nearest / CIC / Abramson / k-NN,0.1061 / 
 colour,CloudInCell edge-cell bias on a cell wall vs mid-cell,2.0991 vs 0.0237,-,same,5980505
 python,pytest count at 092b8c5 then 5980505,115 then 118,all pass,taffeta-py/tests,5980505
 python,API reference names against stub definitions at 092b8c5 then 5980505,163 then 171,-,taffeta-py render_api_reference.py,5980505
+m1c,scalar reweight against a full retrace (40-mirror cascade and 8-facet array),<1e-12 relative,1e-12,taffeta-waveguide/tests/beam_reweight.rs::scalar_reweight_matches_full_retrace_to_1e_12_on_cascade_and_facets,a754dce
+m1c,polarized reweight against a full retrace (8-facet array and 40-mirror cascade x 3 designs x 6 states plus partially polarized),<1e-12 per Stokes component on 36 pairs,1e-12,taffeta-waveguide/tests/beam_reweight.rs::polarized_reweight_matches_full_retrace_to_1e_12_on_facet_array_and_cascade,a754dce
+m1c,polarized exactness on the 40-facet array (6 states x 3 designs at cutoff 0),<1e-12 on every cell,1e-12,taffeta-waveguide/tests/beam_reweight.rs::polarized_reweight_exactness_on_40_facet_array_all_six_states_and_three_designs,a754dce
+m1c,culled_power_bound covers the cutoff-0 retrace difference at 1e-4 and 1e-6 (base / steep ramp / 65 nm uniform designs),holds on every design,bound >= abs(reweight - retrace(0)),taffeta-waveguide/tests/beam_reweight.rs::culled_tail_bound_covers_retrace_difference_on_40_facet_array,a754dce
+m1c,spectral reweight against an independent trace_spectral_xyz (non-dispersive and dispersive N-BK7),<1e-11 relative XYZ,1e-11,taffeta-waveguide/tests/beam_reweight.rs::spectral_reweight_non_dispersive_and_dispersive_and_thread_determinism,a754dce
+m1c,bit-identical results across thread counts,to_bits equal at 1/4/8 threads,exact,taffeta-waveguide/tests/beam_reweight.rs::spectral_reweight_non_dispersive_and_dispersive_and_thread_determinism,a754dce
+m1c,validity refusals (geometry / index / interaction changes and TIR to transmission and R=0 to reflection and untraced order and uncoated mirror target),all refused by name,-,taffeta-waveguide/tests/beam_reweight.rs::validity_checks_refuse_geometry_changes_and_tir_to_transmission,a754dce
+m1c,coating design aimed at an uncoated ideal mirror is refused,refused,-,taffeta-waveguide/tests/beam_reweight.rs::a_coating_design_cannot_target_a_pentaprisms_mirror_faces,707f6e6
+m1c,pentaprism mirror faces keep their weight under an entrance and exit coating design,3.5e-16 mirrored and 1.0e-15 roofed,1e-12,taffeta-waveguide/tests/beam_reweight.rs::a_pentaprisms_mirror_faces_keep_their_weight_under_a_coating_design,707f6e6
+m1c,coordinate search uniformity gain and cost,2.48x (0.0983 to 0.2439) in 15.47 ms over 101 evals,-,taffeta-waveguide/tests/beam_reweight.rs::coordinate_search_improves_polarized_eyebox_uniformity_and_matches_retrace,a754dce
+m1c,coordinate search difference from a full retrace,7.60e-6 within the reported bound,bound,taffeta-py/examples/reweight_optimize.py,a754dce
+m1c,scalar evaluation on the 40-facet array (median of 15 runs),0.0051 ms [0.0050..0.0054],< 1 ms target,taffeta-waveguide/tests/beam_reweight.rs::m1c_speed_and_ablation_benchmarks,a754dce
+m1c,polarized Jones evaluation at 1e-4 and 1e-6 (median of 15 runs),0.0858 ms [0.0853..0.0865] and 0.4691 ms [0.4618..0.4816],< 10 ms target,taffeta-waveguide/tests/beam_reweight.rs::m1c_speed_and_ablation_benchmarks,a754dce
+m1c,2x2 coherency against 4x4 Mueller on the same trie,0.0858 vs 0.2513 ms and 0.4691 vs 1.4538 ms (3.04x / 3.19x),same Stokes,taffeta-waveguide/tests/beam_reweight.rs::m1c_speed_and_ablation_benchmarks,a754dce
+m1c,prefix cache against an uncached per-leaf walk,14.48x at 1e-4 and 15.74x at 1e-6,median of 15 runs,taffeta-waveguide/tests/beam_reweight.rs::m1c_speed_and_ablation_benchmarks,a754dce
+m1c,spectral evaluation at 16 and 64 EqualPower wavelengths (median of 15 runs),0.3600 ms [0.3281..0.4340] and 0.7097 ms [0.6446..0.7537],-,taffeta-waveguide/tests/beam_reweight.rs::m1c_speed_and_ablation_benchmarks,a754dce
+m1c,pytest and stub names at the M1c branch and at 2bd2ae7,122 then 129 pytest and 184 then 188 names,all pass,taffeta-py/tests/test_reweight.py,a754dce
+roof,pentaprism section (five faces / five angles / area / perimeter) and the roles,exact,1e-12,taffeta-waveguide/tests/pentaprism.rs::the_section_is_the_five_angled_pentagon_it_claims_to_be / the_roles_are_the_faces_the_section_orders_them_in,2bd2ae7
+roof,pentaprism deviation is R(90) over 24 directions in and out of the section,<=2.9e-16,1e-12,taffeta-waveguide/tests/pentaprism.rs::the_deviation_is_a_quarter_turn_for_every_direction_in_the_cone,2bd2ae7
+roof,pentaprism direction map is a proper rotation (det +1 and M^T M = I),<=4.4e-16,1e-12,taffeta-waveguide/tests/pentaprism.rs::the_direction_map_is_a_proper_rotation,2bd2ae7
+roof,polished pentaprism leaks at 22.5 deg,matches closed-form Fresnel,closed form,taffeta-waveguide/tests/pentaprism.rs::a_polished_pentaprism_leaks_the_beam_at_its_reflectors,2bd2ae7
+roof,pentaprism ledger closure (mirrored reflectors cost nothing),<=1.1e-16,1e-12,taffeta-waveguide/tests/pentaprism.rs::the_energy_ledger_closes_for_a_mirrored_pentaprism,2bd2ae7
+roof,a Mirror wall is an ideal reflector,exact,1e-12,taffeta-waveguide/tests/pentaprism.rs::a_mirror_wall_is_an_ideal_reflector,2bd2ae7
+roof,Amici 90 deg deviation by two TIRs at 60 deg (18.8 deg inside critical),<=1.8e-15,1e-12,taffeta-waveguide/tests/roof_prism.rs::an_amici_roof_prism_turns_the_beam_ninety_degrees_by_two_tir,2bd2ae7
+roof,roof erects the image (det +1 against -1) and the full 3x3 map against the oracle,<=6.7e-16,1e-12,taffeta-waveguide/tests/roof_prism.rs::the_roof_erects_the_image_where_the_plain_prism_inverts_it / the_plain_right_angle_prism_has_determinant_minus_one,2bd2ae7
+roof,ridge error separation against n*sqrt(2)*sin(2eps) at 1 arcmin and 10 and 30 arcsec,1.000000065 / 0.999999999 / 1.000000016,1e-6 relative,taffeta-waveguide/tests/roof_prism.rs::a_ridge_angle_error_separates_the_two_orders_into_two_beams,2bd2ae7
+roof,watertight solids with Euler closure and per-solid corner counts,exact,1e-9 mm,taffeta-waveguide/tests/roof_prism.rs::the_solids_are_watertight_and_euler_closes,2bd2ae7
+roof,Amici volume by the divergence theorem against the closed form,<=3.3e-16 relative,1e-12 relative,taffeta-waveguide/tests/roof_prism.rs::the_amici_volume_by_the_divergence_theorem_is_the_closed_form,2bd2ae7
+roof,1e5 rays from random interior points each meet exactly one face,exactly 1,exactly 1,taffeta-waveguide/tests/roof_prism.rs::a_hundred_thousand_rays_from_inside_each_meet_exactly_one_face,2bd2ae7
+roof,ledger closes for both roofed solids,<=1.1e-16,1e-12,taffeta-waveguide/tests/roof_prism.rs::the_energy_ledger_closes_for_both_roof_prisms,2bd2ae7
+roof,one roof face as the Fresnel retarder at 60 deg (139 deg of phase),<=1.1e-16 against r_s and r_p,1e-12,taffeta-waveguide/tests/roof_polarization.rs::a_roof_face_is_the_fresnel_retarder_it_is_made_of,2bd2ae7
+roof,Amici exit field against the 3-D Jones oracle (five states x both roof orders),<=1.2e-15 per component,1e-12,taffeta-waveguide/tests/roof_polarization.rs::the_amici_roof_is_the_four_face_jones_chain_the_oracle_walks,2bd2ae7
+roof,Amici output Stokes in the exit face pair against the oracle,<=8.9e-16 per parameter,1e-12,taffeta-waveguide/tests/roof_polarization.rs::the_amici_roof_is_the_four_face_jones_chain_the_oracle_walks,2bd2ae7
+roof,Amici composite retardance is a retarder,72.761227 deg,1e-12,taffeta-waveguide/tests/roof_polarization.rs::the_amici_roof_is_the_four_face_jones_chain_the_oracle_walks,2bd2ae7
+roof,roof pentaprism roof pair against the 3-D Jones chain,<=1.4e-15 per component and per Stokes parameter,1e-12,taffeta-waveguide/tests/roof_polarization.rs::the_roof_pentaprisms_roof_pair_is_the_same_jones_chain,2bd2ae7
+roof,roofed chain lossless in both channels with no diattenuation,exact,1e-12,taffeta-waveguide/tests/roof_polarization.rs::the_amici_roof_is_two_roof_reflections_and_two_windows,2bd2ae7
+roof,uncoated roof leaves a linear image elliptical (S3/S0),0.352472110744,the oracle's exact value,taffeta-waveguide/tests/roof_polarization.rs::an_uncoated_roof_leaves_the_image_elliptical,2bd2ae7
+roof,a TIR's reported field is the reflected one (transverse and r_s / r_p times the input),<=1e-16,1e-12,taffeta-waveguide/tests/polarized.rs::a_total_internal_reflection_reports_the_reflected_field,2bd2ae7
+roof,roof pentaprism 3x3 map out of plane for both roof orders (det -1 and equal to R(90)*S),<=3.7e-14 (det to 4e-14 / M^T M to 6.8e-14),1e-12,taffeta-waveguide/tests/roof_prism.rs::the_roof_pentaprism_keeps_a_quarter_turn_and_three_reflections,2bd2ae7
+roof,an ideal reflector between two different media is an ideal reflector,<=1e-16,1e-12,taffeta-core/src/polarization/transfer.rs::tests::an_ideal_mirror_between_two_media_is_an_ideal_mirror,42c5261
+roof,wheel tests and API reference names,7 pytest and 188/188 names,all pass,taffeta-py/tests/test_roof_pentaprism.py,2bd2ae7
+viewer,integrated D65 displays white,<=1/255 per channel,1/255,viewer/taffeta-view/tests/colour.rs::integrated_d65_displays_white,a272d66
+viewer,monochromatic out-of-gamut colour keeps Y and moves towards white,Y to 1e-5 and collinear to 1e-5,1e-5,viewer/taffeta-view/tests/colour.rs::monochromatic_gamut_mapping_preserves_y_and_moves_towards_white,a272d66
+viewer,legend endpoints and spectral-locus closure,380 nm and 780 nm exact,exact,viewer/taffeta-view/tests/colour.rs::legend_and_locus_follow_the_visible_cmf_range,a272d66
+viewer,hero analysis cancellation and cell plus summary uncertainties,cancelled returns None and completed run has both,-,viewer/taffeta-view/tests/colour.rs::cascade_analysis_can_be_cancelled_and_reports_cell_and_summary_uncertainties,a272d66
+viewer,every planar preset delivers lit cells in ray and beam modes,6 preset x estimator pairs,-,viewer/taffeta-view/tests/colour.rs::planar_presets_deliver_colour_in_both_ray_and_beam_modes,a272d66
+viewer,chroma-only dE00 is independent of lightness,<1e-9 chroma-only against > 1 full,1e-9,viewer/taffeta-view/src/colour.rs::tests::chroma_delta_e_is_independent_of_lightness,a272d66
+viewer,D65 cascade chroma-only dE00 maximum and du'v' maximum,3.89 and 0.0031,-,viewer/taffeta-viewer/colour-report.md,a272d66
+viewer,D65 cascade full dE00 maximum,48.7,-,viewer/taffeta-viewer/colour-report.md,a272d66
+viewer,D65 cascade lit cells within 0.004 du'v' of D65,192 lit cells,0.004,viewer/taffeta-viewer/colour-report.md,a272d66
+viewer,cascade D65 load to first map / colour job / render mean,869 ms / 55.5 ms / 0.17 ms,-,viewer/taffeta-viewer/colour-report.md,a272d66
+viewer,cascade RGB laser load to first map / colour job / render mean,791 ms / 51.7 ms / 0.10 ms,-,viewer/taffeta-viewer/colour-report.md,a272d66
+viewer,facets D65 load to first map / colour job / render mean,1064 ms / 375.5 ms / 0.07 ms,-,viewer/taffeta-viewer/colour-report.md,a272d66
