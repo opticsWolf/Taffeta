@@ -2497,6 +2497,23 @@ pub struct PolarizedTraceResult {
     pub trace: TraceResult,
     /// The field of the last state the tracer resolved, in world coordinates.
     /// Every detector hit carries its own in [`DetectorHit::field`].
+    ///
+    /// "Last resolved" is the last state of the depth-first walk, which in a trace
+    /// that branches the way a scene with ghosts and a detector does is *a* state
+    /// and not necessarily a delivered one: a stray ray that ended at the energy
+    /// cutoff, at the depth cap or by escaping the scene can be the one reported.
+    /// A caller that wants the beam that arrived reads [`DetectorHit::field`] or a
+    /// recorded path's [`PathRecord::final_field`](crate::PathRecord::final_field);
+    /// this field is for a scene with one state in it, and for answering "where did
+    /// the light the tracer last had go".
+    ///
+    /// What it never is, is a state the tracer does not carry: a total internal
+    /// reflection's *other* side, whose wave decays and carries no flux, is not a
+    /// branch. A ray whose last face is a TIR therefore reports the reflected
+    /// field — transverse to the reflected direction, and `r_s`, `r_p` times the
+    /// field that reached the face, with the complex amplitudes of the evanescent
+    /// branch folded into those two phases and nothing else
+    /// (`tests/polarized.rs::a_total_internal_reflection_reports_the_reflected_field`).
     pub field: ComplexField,
     /// The accumulated 3×3 polarization ray-tracing matrix of that state.
     pub prt: Matrix3<Index>,

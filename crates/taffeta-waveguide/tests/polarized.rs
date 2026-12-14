@@ -19,10 +19,11 @@ use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::{Amplitudes, Index, Power};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, Refractive};
-use taffeta_core::polarization::JonesVector;
+use taffeta_core::polarization::{ComplexField, JonesVector, dot_real, sp_basis};
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    EdgeWalls, Error, Eyebox, Plate, PolarizedTraceResult, SceneSurface, SlabBuilder, SourceGrid, TraceConfig, Tracer,
+    EdgeWalls, Error, Eyebox, Plate, PolarizedTraceResult, Scene, SceneSurface, SlabBuilder, SourceGrid, TraceConfig,
+    Tracer,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -407,6 +408,113 @@ fn a_polarized_path_records_its_fields() -> TestResult {
             .iter()
             .all(|h| h.field.is_none() && h.stokes.is_none())
     );
+    Ok(())
+}
+
+/// The two amplitudes of one total internal reflection, in this crate's
+/// convention: unit modulus on both channels, s and p out of phase by one
+/// Fresnel number (`cos θ₂ = iκ`).
+fn tir_amplitudes(n1: f64, n2: f64, cos_1: f64) -> (Index, Index) {
+    let sin_1 = (1.0 - cos_1 * cos_1).max(0.0).sqrt();
+    let kappa = (n1 * n1 * sin_1 * sin_1 / (n2 * n2) - 1.0).sqrt();
+    let c1 = cos_1;
+    (
+        Index::new(n1 * c1, -n2 * kappa) / Index::new(n1 * c1, n2 * kappa),
+        Index::new(-n2 * c1, n1 * kappa) / Index::new(n2 * c1, n1 * kappa),
+    )
+}
+
+/// A real axis scaled by a complex amplitude, i.e. a field along that axis.
+fn along(axis: Vec3, z: Index) -> ComplexField {
+    ComplexField::new(axis.x * z, axis.y * z, axis.z * z)
+}
+
+#[test]
+fn a_total_internal_reflection_reports_the_reflected_field() -> TestResult {
+    // What `PolarizedTraceResult::field` is when the last face a beam met is a total
+    // internal reflection: the **reflected** field. A TIR has no transmitted state to
+    // report — the wave outside decays and carries no flux — so the branch the tracer
+    // resolves past that face is the reflected one, and the field it reports is
+    // transverse to the reflected direction and equal to `r_s`, `r_p` times the field
+    // that reached the face, to the last digit. One TIR face and a detector is the
+    // whole scene.
+    let n = 1.5168;
+    let direction = Vec3::y();
+    // `cos 60° = 0.5`: the incidence the roof's own halves are met at.
+    let normal = Vec3::new(0.0, 0.5, 3.0_f64.sqrt() / 2.0).normalize();
+    let reflected = (direction - normal * (2.0 * direction.dot(&normal))).normalize();
+    let hit = Vec3::new(0.0, 6.0, 0.0);
+    let mut scene = Scene::new();
+    scene.push(SceneSurface::new(
+        Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
+            .with_frame(Frame::looking_along(Vec3::zeros(), normal).expect("a TIR face"))
+            .with_aperture(Aperture::circular(30.0)),
+        n_glass(n),
+        Arc::clone(&air()),
+    ));
+    scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::looking_along(hit + reflected * 10.0, -reflected).expect("a detector"))
+                .with_aperture(Aperture::circular(30.0)),
+            Arc::clone(&air()),
+            Arc::clone(&air()),
+        )
+        .detector()
+        .named("detector"),
+    );
+    let config = TraceConfig::deterministic();
+    // A field in world coordinates, so what the trace is given is a fact about the
+    // light rather than about a pair of axes: `+x` and `+z` are the two transverse
+    // directions of a beam along `+y`.
+    let h = core::f64::consts::FRAC_1_SQRT_2;
+    let input = ComplexField::new(Index::new(h, 0.0), Index::new(0.0, 0.0), Index::new(0.0, h));
+    let ray = Ray::new(Vec3::new(0.0, -4.0, 0.0), direction, LAMBDA_NM, 1.0)?;
+    let traced = Tracer::new(&scene, &config).trace_one_polarized_field(&ray, &input, 1)?;
+    // The oracle: the hit's own pair, the closed-form amplitudes at that angle.
+    let (s_hat, p_in) = sp_basis(&direction, &normal);
+    let p_out = reflected.cross(&s_hat).normalize();
+    let (rs, rp) = tir_amplitudes(n, 1.0, 0.5);
+    let oracle = along(s_hat, rs * dot_real(&input, &s_hat)) + along(p_out, rp * dot_real(&input, &p_in));
+    // The reported field is transverse to the reflected direction, not to the
+    // incident one and not to nothing.
+    let along = dot_real(&traced.field, &reflected);
+    assert!(
+        along.norm() <= 1e-12,
+        "the reported field is not transverse to the reflected direction: E·k' = {along:?}"
+    );
+    for (index, (got, want)) in traced.field.iter().zip(oracle.iter()).enumerate() {
+        assert!(
+            (got - want).norm() <= 1e-12,
+            "component {index} is {got:?}, the closed forms say {want:?}"
+        );
+    }
+    // It is the delivered field, and a TIR costs nothing: the flux is the input's.
+    let delivered = traced
+        .trace
+        .detector_hits
+        .first()
+        .ok_or("the beam reached the detector")?;
+    let carried = delivered.field.ok_or("a detector hit carries its field")?;
+    for (got, want) in carried.iter().zip(traced.field.iter()) {
+        assert!(
+            (got - want).norm() <= 1e-15,
+            "the detector's field and the result's differ"
+        );
+    }
+    assert!(
+        (traced.power() - 1.0).abs() <= 1e-12,
+        "a TIR lost {}",
+        1.0 - traced.power()
+    );
+    // And the pair the result reads out in is transverse too.
+    let (s_read, p_read) = traced.basis.ok_or("a state that met a surface has a basis")?;
+    for (axis, name) in [(s_read, "ŝ"), (p_read, "p̂")] {
+        assert!(
+            axis.dot(&reflected).abs() <= 1e-12,
+            "{name} is not transverse to the reflected direction"
+        );
+    }
     Ok(())
 }
 

@@ -322,6 +322,18 @@ pub fn branch_amplitudes(ctx: &Context<'_>, branch: &Branch, interaction: Intera
     if !is_interface_branch(branch, interaction) {
         return scalar();
     }
+    // An ideal reflector's branch is its own weight and no interface's phase:
+    // `Reflective` answers `1` on both channels whatever the media are, so the
+    // bare interface's Fresnel amplitude is *not* its amplitude — that is a
+    // window's, and two different media do not make the mirror a window. The
+    // same medium both sides only looked right before because Fresnel then says
+    // `r = 0` and the zero-power guard below caught it; a mirror between glass
+    // and air is where the two answers part, and the weight is the one the
+    // interaction gave. A mirror that *has* a coating is answered by it above,
+    // which is where a partial mirror's non-unit reflectivity comes from.
+    if ctx.coating.is_none() && matches!(interaction, InteractionKind::Reflect) {
+        return scalar();
+    }
 
     let cos_i = ctx.cos_i();
     // The interaction that made the branch has usually answered the interface
@@ -838,6 +850,43 @@ mod tests {
             let power = power_out(&a, &c, &out[0], state);
             assert!((power - 1.0).abs() < 1e-12, "power {power}");
         }
+    }
+
+    #[test]
+    fn an_ideal_mirror_between_two_media_is_an_ideal_mirror() {
+        // The case the equal-index one cannot see: a mirror wall on the *back* of a
+        // glass face, so the two media differ. `Reflective` still answers weight 1 —
+        // it has no media to ask — and Fresnel's `r = 0.14` there is the answer for a
+        // *window*, which is not what a mirror is. While the interface's amplitudes
+        // were read before the mirror's own weight, a polarized trace through a
+        // pentaprism's reflected wall delivered 2 % of the beam's power.
+        let direction = Vec3::new(0.4, 0.0, -1.0).normalize();
+        let h = hit_axis(direction);
+        let c = context(direction, &h, re(1.5168), re(1.0), None);
+        let out = branches(&Reflective::default(), &c);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].weight, 1.0);
+        assert_eq!(out[0].kind, BranchKind::Reflected);
+        let a = branch_amplitudes(&c, &out[0], InteractionKind::Reflect);
+        assert_eq!(a.source, AmplitudeSource::Scalar);
+        assert!(!a.is_polarizing());
+        for state in [
+            JonesVector::from_sp(re(1.0), re(0.0)),
+            JonesVector::from_sp(re(0.0), re(1.0)),
+            JonesVector::linear_45(),
+            JonesVector::circular_right(),
+        ] {
+            let power = power_out(&a, &c, &out[0], state);
+            assert!((power - 1.0).abs() < 1e-12, "the mirror delivered {power} of 1");
+        }
+        // A *coated* mirror between the same two media is not this case: its
+        // amplitudes are the coating's, which is where a partial mirror's
+        // reflectivity comes from.
+        let partial = IdealCoating::splitter(0.25);
+        let coated = context(direction, &h, re(1.5168), re(1.0), Some(&partial));
+        let out = branches(&Reflective::default(), &coated);
+        let a = branch_amplitudes(&coated, &out[0], InteractionKind::Reflect);
+        assert!((power_out(&a, &coated, &out[0], JonesVector::linear_45()) - out[0].weight).abs() < 1e-12);
     }
 
     #[test]

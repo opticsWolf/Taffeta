@@ -6,6 +6,9 @@
 
 #![allow(dead_code)]
 
+pub mod oracle;
+pub mod planes;
+
 use std::sync::Arc;
 
 use taffeta_core::geometry::Conic;

@@ -118,6 +118,22 @@ pub enum WallBehaviour {
     /// A coated rim: the split between reflection and transmission is the
     /// coating's, and the light it reflects stays in the plate.
     Coated(Arc<dyn Coating>),
+    /// A mirrored face: an **ideal** reflector, `R = 1` for every angle,
+    /// wavelength and polarization, so the ray leaves by specular reflection and
+    /// nothing is lost here.
+    ///
+    /// This is [`Reflective`] with no coating, which
+    /// `taffeta_core::interaction` documents as an ideal mirror: a mirror
+    /// between equal media has no Fresnel answer, so the surfaces A mirror is
+    /// the modelling choice rather than a physical interface. A reflector with
+    /// a real stack on it is [`WallBehaviour::Coated`] with a
+    /// [`Reflective`]-based interaction instead.
+    ///
+    /// It exists because a pentaprism's two reflecting faces are met at 22.5° —
+    /// far below the critical angle — so leaving them polished sends most of the
+    /// beam straight through. A polarized trace sees no phase and no
+    /// diattenuation here, which is what an ideal mirror is.
+    Mirror,
 }
 
 impl WallBehaviour {
@@ -128,6 +144,7 @@ impl WallBehaviour {
             Self::Absorbing => Arc::new(Absorbing),
             Self::Polished => Arc::new(Refractive { branching: true }),
             Self::Coated(coating) => Arc::new(Coated::new(Arc::new(Refractive { branching: true }), coating.clone())),
+            Self::Mirror => Arc::new(Reflective { branching: false }),
         }
     }
 
@@ -135,7 +152,7 @@ impl WallBehaviour {
     pub(crate) fn role(&self) -> SurfaceRole {
         match self {
             Self::Absorbing => SurfaceRole::Edge,
-            Self::Polished | Self::Coated(_) => SurfaceRole::Optical,
+            Self::Polished | Self::Coated(_) | Self::Mirror => SurfaceRole::Optical,
         }
     }
 
@@ -145,6 +162,7 @@ impl WallBehaviour {
             Self::Absorbing => "absorbing",
             Self::Polished => "polished",
             Self::Coated(_) => "coated",
+            Self::Mirror => "mirror",
         }
     }
 }

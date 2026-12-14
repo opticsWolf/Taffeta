@@ -181,6 +181,69 @@ impl PrismSection {
         ])
     }
 
+    /// The pentaprism section: the five-sided section that turns a beam through
+    /// exactly 90° at constant deviation.
+    ///
+    /// The interior angles are `90°, 112.5°, 112.5°, 112.5°, 112.5°`: the one
+    /// right angle is the corner where the **entrance** and the **exit** faces
+    /// meet, so those two faces are perpendicular to each other, and the two
+    /// faces at 45° to one another are the **reflecting** pair. The fifth face,
+    /// between the two reflectors, is the **truncation** — the flat that cuts
+    /// off the corner where the two reflector planes meet, and the reason the
+    /// section has five sides instead of four. [`PentaprismFace`] names them.
+    ///
+    /// `face_mm` is the length of the entrance, exit and both reflecting faces;
+    /// the truncation's length then follows from closure and is
+    /// `√2·(1 + sin 22.5° − cos 22.5°)·face_mm = 0.648 848…·face_mm`. The
+    /// vertices, with `s = sin 22.5°` and `c = cos 22.5°`, are
+    ///
+    /// ```text
+    /// v0 = (0, 0)                 the right angle, entrance ∩ exit
+    /// v1 = (L, 0)                 the far end of the entrance face
+    /// v2 = (L(1 + s), L·c)        the far end of reflecting face A
+    /// v3 = (L·c, L(1 + s))        the far end of reflecting face B
+    /// v4 = (0, L)                 the far end of the exit face
+    /// ```
+    ///
+    /// which are symmetric about `y = x` — the section's own axis of symmetry,
+    /// the bisector of the right angle, along which the truncation's outward
+    /// normal points. Reflecting face A runs `v1 → v2` (outward normal at
+    /// −22.5° to the `x` axis) and reflecting face B runs `v3 → v4` (outward
+    /// normal at 112.5°); the two reflector planes meet at 45°, so a beam inside
+    /// the glass meets each of them at 22.5°.
+    ///
+    /// # Why the deviation is exactly constant
+    ///
+    /// Both reflector planes contain the extrusion axis, so they meet along a
+    /// line parallel to `z`, and the composition of the two reflections is a
+    /// rotation by `2 × 45° = 90°` about that line — for **every** input
+    /// direction, not just for the design ray. Refraction at the two refracting
+    /// faces then cancels exactly, and the reason is geometric: the exit face is
+    /// the entrance face *carried by the same rotation*. Rotating the entrance
+    /// plane by the reflectors' own rotation gives the exit plane, and rotating
+    /// the beam that leaves the entrance face by it gives the beam that arrives
+    /// at the exit face — at the same angle of incidence, with the two media
+    /// exchanged. Refraction is reversible, so the exit refraction undoes exactly
+    /// what the entrance refraction did, in the rotated frame, and the beam
+    /// leaves along `R(90°)·k` for any `k` inside the acceptance cone. That is
+    /// what "constant deviation" means here, and `tests/pentaprism.rs` measures
+    /// it to `1e-12` in and out of the section plane.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the face is not positive and finite.
+    pub fn pentaprism(face_mm: f64) -> Result<Self> {
+        let face = positive(face_mm, "pentaprism face")?;
+        let turn = core::f64::consts::FRAC_PI_8;
+        let (s, c) = (turn.sin(), turn.cos());
+        Self::new(vec![
+            (0.0, 0.0),
+            (face, 0.0),
+            (face * (1.0 + s), face * c),
+            (face * c, face * (1.0 + s)),
+            (0.0, face),
+        ])
+    }
+
     /// The vertices, in order.
     #[must_use]
     pub fn vertices(&self) -> &[(f64, f64)] {
@@ -207,7 +270,7 @@ impl PrismSection {
     }
 
     /// One edge of the section, closing from the last vertex to the first.
-    fn edge(&self, index: usize) -> Edge {
+    pub(crate) fn edge(&self, index: usize) -> Edge {
         let count = self.vertices.len();
         let (x0, y0) = self.vertices[index];
         let (x1, y1) = self.vertices[(index + 1) % count];
@@ -232,15 +295,15 @@ impl PrismSection {
 
 /// One edge of a section, placed in the section's plane.
 #[derive(Debug, Clone, Copy)]
-struct Edge {
+pub(crate) struct Edge {
     /// Midpoint of the edge at the extrusion's own mid-plane.
-    origin: Vec3,
+    pub(crate) origin: Vec3,
     /// Unit direction along the edge.
-    along: Vec3,
+    pub(crate) along: Vec3,
     /// Unit outward normal, in the section's plane.
-    outward: Vec3,
+    pub(crate) outward: Vec3,
     /// Length of the edge in mm.
-    length_mm: f64,
+    pub(crate) length_mm: f64,
 }
 
 impl Edge {
@@ -264,6 +327,31 @@ fn signed_area(vertices: &[(f64, f64)]) -> f64 {
         sum += x0 * y1 - x1 * y0;
     }
     sum / 2.0
+}
+
+/// The interior angle of a polygon at vertex `index`, in radians, in `(0, π)`.
+///
+/// A section is convex, so the angle between the two edges that meet at the
+/// vertex, measured inside, is `π` minus the turn they make: the turn is the
+/// signed angle from the incoming edge to the outgoing one, which is positive
+/// for a counter-clockwise outline.
+fn interior_angle(vertices: &[(f64, f64)], index: usize) -> f64 {
+    let count = vertices.len();
+    let unit = |from: (f64, f64), to: (f64, f64)| {
+        let length = (to.0 - from.0).hypot(to.1 - from.1);
+        ((to.0 - from.0) / length, (to.1 - from.1) / length)
+    };
+    let (previous, here, next) = (
+        vertices[(index + count - 1) % count],
+        vertices[index],
+        vertices[(index + 1) % count],
+    );
+    let incoming = unit(previous, here);
+    let outgoing = unit(here, next);
+    let cross = incoming.0 * outgoing.1 - incoming.1 * outgoing.0;
+    let dot = incoming.0 * outgoing.0 + incoming.1 * outgoing.1;
+    // `atan2` of the turn, then `π` minus it: the inside is on the left.
+    core::f64::consts::PI - cross.atan2(dot)
 }
 
 /// The first pair of non-adjacent edges that cross, if any.
@@ -492,6 +580,198 @@ impl PrismBuilder {
             section: self.section,
             half_length_mm: self.length_mm / 2.0,
         })
+    }
+
+    /// A pentaprism of `face_mm`, with its two reflecting faces already mirrored.
+    ///
+    /// A pentaprism's reflectors are met at 22.5° — far below the 41.8° critical
+    /// angle of an n = 1.5 glass, and below N-BK7's 41.1° too — so a
+    /// [`WallBehaviour::Polished`] reflector would send most of the beam
+    /// straight out of the part. Real pentaprisms are silvered or dielectrically
+    /// coated instead, and this constructor installs the ideal reflector
+    /// ([`WallBehaviour::Mirror`]) as the modelling default: `R = 1` at every
+    /// angle, so what the section is defined by is what the fixture measures.
+    /// [`PrismBuilder::face`] replaces any of them, which is how a fixture
+    /// measures the leakage of a polished one.
+    ///
+    /// The surfaces are named `pentaprism.face.N.*`, and [`PentaprismFace`] maps
+    /// the roles onto `N`.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the face is not positive and finite.
+    pub fn pentaprism(prism_material: Arc<dyn Material>, ambient: Arc<dyn Material>, face_mm: f64) -> Result<Self> {
+        let mut builder = Self::new(prism_material, ambient, PrismSection::pentaprism(face_mm)?);
+        for role in [PentaprismFace::ReflectingA, PentaprismFace::ReflectingB] {
+            builder = builder.face(role.index(), WallBehaviour::Mirror)?;
+        }
+        Ok(builder.named("pentaprism"))
+    }
+}
+
+/// Which working face of a pentaprism a role names.
+///
+/// The index is the section edge the face spans, so it is also the index
+/// [`PrismBuilder::face`] takes and the position of the face in
+/// [`Prism::faces`]. The order around the section is entrance, reflecting A,
+/// truncation, reflecting B, exit: the beam enters the **entrance** face, meets
+/// reflecting **B** first and then reflecting **A**, and leaves through the
+/// **exit** face, which is the entrance face carried by the 90° rotation the
+/// pair of reflectors performs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PentaprismFace {
+    /// The face the beam enters, perpendicular to it. Edge 0, `v0 → v1`.
+    Entrance,
+    /// The first reflector the beam meets, at 22.5°. Edge 1, `v1 → v2`.
+    ReflectingA,
+    /// The flat between the two reflectors, which no beam reaches. Edge 2,
+    /// `v2 → v3`.
+    Truncation,
+    /// The second reflector the beam meets, at 22.5°. Edge 3, `v3 → v4`.
+    ReflectingB,
+    /// The face the beam leaves, perpendicular to it and perpendicular to the
+    /// entrance face. Edge 4, `v4 → v0`.
+    Exit,
+}
+
+impl PentaprismFace {
+    /// Every role, in section edge order.
+    pub const ALL: [Self; 5] = [
+        Self::Entrance,
+        Self::ReflectingA,
+        Self::Truncation,
+        Self::ReflectingB,
+        Self::Exit,
+    ];
+
+    /// The section edge this role names, which is also the face index
+    /// [`PrismBuilder::face`] and [`Prism::face`] take.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Entrance => 0,
+            Self::ReflectingA => 1,
+            Self::Truncation => 2,
+            Self::ReflectingB => 3,
+            Self::Exit => 4,
+        }
+    }
+
+    /// The word used in a report.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Entrance => "entrance",
+            Self::ReflectingA => "reflecting_a",
+            Self::Truncation => "truncation",
+            Self::ReflectingB => "reflecting_b",
+            Self::Exit => "exit",
+        }
+    }
+
+    /// Whether the beam is mirrored by this face: the two reflectors, which a
+    /// pentaprism must have mirrored because 22.5° is below the critical angle.
+    #[must_use]
+    pub const fn is_reflecting(self) -> bool {
+        matches!(self, Self::ReflectingA | Self::ReflectingB)
+    }
+}
+
+/// A built pentaprism, with its five working faces named.
+///
+/// The solid is a plain [`Prism`] — a pentaprism is an extruded section and
+/// needs no new geometry — so everything a [`Prism`] can do (add a detector,
+/// trace, read a face's id) it can do too, through [`Pentaprism::prism`]. What
+/// this adds is the role map: [`PentaprismFace::Entrance`] is the surface a
+/// fixture launches at, and the two reflectors are the surfaces a fixture reads
+/// the incidence at.
+#[derive(Debug)]
+pub struct Pentaprism {
+    /// The extruded solid.
+    prism: Prism,
+}
+
+impl Pentaprism {
+    /// A pentaprism of `face_mm` and `length_mm` in `ambient`, with its two
+    /// reflecting faces mirrored.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if a size is not positive and finite, or
+    /// propagates a frame construction error.
+    pub fn new(
+        prism_material: Arc<dyn Material>,
+        ambient: Arc<dyn Material>,
+        face_mm: f64,
+        length_mm: f64,
+    ) -> Result<Self> {
+        let prism = PrismBuilder::pentaprism(prism_material, ambient, face_mm)?
+            .length_mm(length_mm)?
+            .build()?;
+        Ok(Self { prism })
+    }
+
+    /// Wraps an already-built prism, checking that its section is a pentaprism.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the section does not have the pentaprism's
+    /// five angles: `90°, 112.5°, 112.5°, 112.5°, 112.5°` at `v0 … v4`.
+    pub fn from_prism(prism: Prism) -> Result<Self> {
+        let section = prism.section();
+        let vertices = section.vertices();
+        let expected = [90.0, 112.5, 112.5, 112.5, 112.5];
+        if vertices.len() != expected.len() {
+            return Err(Error::InvalidParameter(format!(
+                "a pentaprism section has five vertices, this one has {}",
+                vertices.len()
+            )));
+        }
+        for (index, want_deg) in expected.into_iter().enumerate() {
+            let got_deg = interior_angle(vertices, index).to_degrees();
+            if (got_deg - want_deg).abs() > 1e-9 {
+                return Err(Error::InvalidParameter(format!(
+                    "a pentaprism's interior angle at v{index} is {want_deg}°, this section's is \
+                     {got_deg}°"
+                )));
+            }
+        }
+        Ok(Self { prism })
+    }
+
+    /// The surface id of the face a role names.
+    #[must_use]
+    pub fn surface(&self, role: PentaprismFace) -> usize {
+        // A pentaprism has five side faces, and `Prism::build` pushes one per
+        // section edge in order, so the role's index is always in range.
+        self.prism.faces()[role.index()]
+    }
+
+    /// Every role with the surface id it names, in section edge order.
+    #[must_use]
+    pub fn roles(&self) -> [(PentaprismFace, usize); 5] {
+        PentaprismFace::ALL.map(|role| (role, self.surface(role)))
+    }
+
+    /// The extruded solid: its scene, its section, its ends.
+    #[must_use]
+    pub fn prism(&self) -> &Prism {
+        &self.prism
+    }
+
+    /// The scene holding the prism's faces, ready to add a detector and trace.
+    #[must_use]
+    pub fn scene(&self) -> &Scene {
+        &self.prism.scene
+    }
+
+    /// The scene, mutably, so a fixture can push a detector onto it.
+    #[must_use]
+    pub fn scene_mut(&mut self) -> &mut Scene {
+        &mut self.prism.scene
+    }
+
+    /// The two ends of the extrusion: `−z` first, `+z` second.
+    #[must_use]
+    pub fn ends(&self) -> [usize; 2] {
+        self.prism.ends()
     }
 }
 

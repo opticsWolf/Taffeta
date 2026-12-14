@@ -283,13 +283,25 @@ impl Wall {
         }
     }
 
-    /// `"absorbing"`, `"polished"` or `"coated"`.
+    /// Mirrored: an ideal reflector, `R = 1` at every angle, wavelength and
+    /// polarization, so the ray leaves by specular reflection and nothing is
+    /// lost here. A pentaprism's two reflecting faces need this: they are met
+    /// at 22.5°, far below the critical angle.
+    #[staticmethod]
+    fn mirror() -> Self {
+        Self {
+            inner: SeqWallBehaviour::Mirror,
+        }
+    }
+
+    /// `"absorbing"`, `"polished"`, `"coated"` or `"mirror"`.
     #[getter]
     fn kind(&self) -> &'static str {
         match self.inner {
             SeqWallBehaviour::Absorbing => "absorbing",
             SeqWallBehaviour::Polished => "polished",
             SeqWallBehaviour::Coated(_) => "coated",
+            SeqWallBehaviour::Mirror => "mirror",
         }
     }
 
@@ -356,6 +368,7 @@ impl Walls {
             SeqWallBehaviour::Absorbing => "absorbing",
             SeqWallBehaviour::Polished => "polished",
             SeqWallBehaviour::Coated(_) => "coated",
+            SeqWallBehaviour::Mirror => "mirror",
         }
     }
 
@@ -378,6 +391,7 @@ impl Walls {
                 SeqWallBehaviour::Absorbing => "absorbing",
                 SeqWallBehaviour::Polished => "polished",
                 SeqWallBehaviour::Coated(_) => "coated",
+                SeqWallBehaviour::Mirror => "mirror",
             })
             .collect();
         let listed: Vec<String> = edges
@@ -4879,8 +4893,14 @@ pub(crate) fn with_scene<T>(plate: &Bound<'_, PyAny>, body: impl FnOnce(&Scene) 
     if let Ok(prism) = plate.extract::<PyRef<'_, crate::prism::Prism>>() {
         return Ok(body(prism.scene()));
     }
+    if let Ok(pentaprism) = plate.extract::<PyRef<'_, crate::prism::Pentaprism>>() {
+        return Ok(body(pentaprism.scene()));
+    }
+    if let Ok(roof) = plate.extract::<PyRef<'_, crate::prism::RoofPrism>>() {
+        return Ok(body(roof.scene()));
+    }
     Err(error::argument(
-        "expected a Plate, a Cascade, a FacetArray or a Prism from a waveguide builder",
+        "expected a Plate, a Cascade, a FacetArray, a Prism, a Pentaprism or a RoofPrism          from a waveguide builder",
     ))
 }
 

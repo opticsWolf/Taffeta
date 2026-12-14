@@ -19,8 +19,9 @@ use taffeta_materials::presets;
 use taffeta_waveguide::beam::eyebox::cell_map;
 use taffeta_waveguide::{
     BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, CoatingDesign, ColourReportConfig, CouplingFace, EdgeWalls,
-    FacetArrayBuilder, FacetRow, MergePolicy, MirrorSpec, PolarizedReweightTable, ScalarDesign, Scene, SceneSurface,
-    SourcePolarization, out_coupling_facet,
+    FacetArrayBuilder, FacetRow, MergePolicy, MirrorSpec, Pentaprism, PentaprismFace, PolarizedReweightTable,
+    PrismBuilder, PrismSection, RoofPrism, RoofPrismBuilder, RoofedFace, ScalarDesign, Scene, SceneSurface,
+    SourcePolarization, WallBehaviour, out_coupling_facet, roof_pentaprism,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -1205,6 +1206,361 @@ fn polarized_reweight_exactness_on_40_facet_array_all_six_states_and_three_desig
                 got.culled_power_bound
             );
         }
+    }
+
+    Ok(())
+}
+
+// ============================================================================
+// 4d. A pentaprism's mirror faces answer with their own weight, never with the
+//     interface's Fresnel window pair, and a design may not invent a coating
+//     on them
+// ============================================================================
+
+/// Face size of the pentaprism fixtures, mm.
+const PENTA_FACE_MM: f64 = 25.0;
+/// Extrusion length of the pentaprism fixtures, mm.
+const PENTA_LENGTH_MM: f64 = 20.0;
+/// The index the fixtures' glass is held at: N-BK7 at the d line, real.
+const PENTA_N: f64 = 1.5168;
+/// Both fixtures' eyebox: a 32 mm square in the detector's own axes.
+const PENTA_EXTENT: (f64, f64) = (-16.0, 16.0);
+/// Grid cells per side.
+const PENTA_CELLS: usize = 8;
+/// Depth limit of the reference trace (and of the table's own trace).
+const PENTA_MAX_DEPTH: u32 = 10;
+
+/// Which of the two pentaprisms a fixture builds.
+#[derive(Clone, Copy)]
+enum PentaprismKind {
+    /// `PrismBuilder::pentaprism`: *both* reflectors are `WallBehaviour::Mirror`,
+    /// so a beam meets two ideal mirrors at 22.5°.
+    Mirrored,
+    /// The roof pentaprism's part: `reflecting_b` is mirrored and the roof pair is
+    /// polished, so a beam meets one ideal mirror and two total internal
+    /// reflections.
+    Roofed,
+}
+
+impl PentaprismKind {
+    /// The name a failure message uses for this part.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Mirrored => "mirrored_pentaprism",
+            Self::Roofed => "roof_pentaprism",
+        }
+    }
+}
+
+/// A pentaprism whose two reflectors are the built part's, with the entrance and
+/// the exit face optionally coated — the only two faces a design here touches.
+fn mirrored_pentaprism(
+    entrance: Option<Arc<dyn Coating>>,
+    exit: Option<Arc<dyn Coating>>,
+) -> core::result::Result<Pentaprism, Box<dyn std::error::Error>> {
+    let mut builder = PrismBuilder::pentaprism(n_glass(PENTA_N), air(), PENTA_FACE_MM)?.length_mm(PENTA_LENGTH_MM)?;
+    if let Some(coating) = entrance {
+        builder = builder.face(PentaprismFace::Entrance.index(), WallBehaviour::Coated(coating))?;
+    }
+    if let Some(coating) = exit {
+        builder = builder.face(PentaprismFace::Exit.index(), WallBehaviour::Coated(coating))?;
+    }
+    Ok(Pentaprism::from_prism(builder.build()?)?)
+}
+
+/// [`roof_pentaprism`]'s part, built here so that the entrance and the exit face can
+/// be coated: the roof pair stays polished (it total-internal-reflects at 49.21°) and
+/// the remaining reflector stays mirrored (22.5° cannot reflect).
+fn roof_pentaprism_with(
+    entrance: Option<Arc<dyn Coating>>,
+    exit: Option<Arc<dyn Coating>>,
+) -> core::result::Result<RoofPrism, Box<dyn std::error::Error>> {
+    let section = PrismSection::pentaprism(PENTA_FACE_MM)?;
+    let mut builder = RoofPrismBuilder::new(n_glass(PENTA_N), air(), section)
+        .roof(PentaprismFace::ReflectingA.index(), 90.0)?
+        .length_mm(PENTA_LENGTH_MM)?
+        .face(PentaprismFace::ReflectingB.index(), WallBehaviour::Mirror)?
+        .role(PentaprismFace::Entrance.index(), RoofedFace::Entrance)?
+        .role(PentaprismFace::Exit.index(), RoofedFace::Exit)?
+        .role(PentaprismFace::ReflectingB.index(), RoofedFace::Reflecting)?
+        .role(PentaprismFace::Truncation.index(), RoofedFace::Truncation)?
+        .named("roof_pentaprism");
+    if let Some(coating) = entrance {
+        builder = builder.face(PentaprismFace::Entrance.index(), WallBehaviour::Coated(coating))?;
+    }
+    if let Some(coating) = exit {
+        builder = builder.face(PentaprismFace::Exit.index(), WallBehaviour::Coated(coating))?;
+    }
+    Ok(builder.build()?)
+}
+
+/// A `Scene` copied surface by surface, so a fixture can hand its prism's scene out
+/// by value: a `Scene` owns its search structure and is not `Clone`.
+fn copy_scene(scene: &Scene) -> Scene {
+    let mut out = Scene::new();
+    for surface in scene.surfaces() {
+        out.push(surface.clone());
+    }
+    out
+}
+
+/// The launch: a 4 mm × 4 mm beam 8 mm in front of the entrance face (`y = 0`,
+/// `x ∈ [0, 25]`), travelling `+y` so that it enters perpendicular to it.
+fn pentaprism_launch() -> core::result::Result<BeamLaunch, Box<dyn std::error::Error>> {
+    let polygon = vec![
+        Vec3::new(10.5, -8.0, -2.0),
+        Vec3::new(14.5, -8.0, -2.0),
+        Vec3::new(14.5, -8.0, 2.0),
+        Vec3::new(10.5, -8.0, 2.0),
+    ];
+    Ok(BeamLaunch::new(polygon, Vec3::y(), LAMBDA_NM, 1.0)?)
+}
+
+/// A detector 15 mm past the exit face, facing back along the beam.
+///
+/// The deviation is a rotation of 90° about `z` — the line the two reflector planes
+/// meet on — so a beam that enters the face at `y = 0` travelling `+y` leaves the
+/// face at `x = 0` at `y = 12.5` travelling `−x`: the exit face's own centre,
+/// carried there by that rotation. The detector stands 15 mm beyond it, wide enough
+/// for both of the roof's orders.
+fn pentaprism_detector(scene: &mut Scene) -> usize {
+    scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(taffeta_core::interaction::Absorbing))
+                .with_frame(Frame::looking_along(Vec3::new(-15.0, 12.5, 0.0), Vec3::x()).expect("a detector frame"))
+                .with_aperture(Aperture::circular(40.0)),
+            air(),
+            air(),
+        )
+        .detector()
+        .named("detector"),
+    )
+}
+
+/// One pentaprism, ready to trace: its scene with a detector on it, the two faces a
+/// design may coat, and the mirror faces it must refuse.
+struct PentaprismFixture {
+    scene: Scene,
+    eye: usize,
+    entrance: usize,
+    exit: usize,
+    mirrors: Vec<usize>,
+}
+
+impl PentaprismFixture {
+    /// Builds the fixture of `kind`, coating the entrance and the exit face when
+    /// asked. The ids are the *scene's*, which stop being the section's edge indices
+    /// once a roof has split one face in two — hence the roles.
+    fn build(
+        kind: PentaprismKind,
+        entrance: Option<Arc<dyn Coating>>,
+        exit: Option<Arc<dyn Coating>>,
+    ) -> core::result::Result<Self, Box<dyn std::error::Error>> {
+        let (scene, entrance, exit, mirrors) = match kind {
+            PentaprismKind::Mirrored => {
+                let prism = mirrored_pentaprism(entrance, exit)?;
+                (
+                    copy_scene(prism.scene()),
+                    prism.surface(PentaprismFace::Entrance),
+                    prism.surface(PentaprismFace::Exit),
+                    vec![
+                        prism.surface(PentaprismFace::ReflectingA),
+                        prism.surface(PentaprismFace::ReflectingB),
+                    ],
+                )
+            }
+            PentaprismKind::Roofed => {
+                let prism = roof_pentaprism_with(entrance, exit)?;
+                let surface = |role| prism.surface(role).expect("the roof pentaprism has this role");
+                (
+                    copy_scene(prism.scene()),
+                    surface(RoofedFace::Entrance),
+                    surface(RoofedFace::Exit),
+                    vec![surface(RoofedFace::Reflecting)],
+                )
+            }
+        };
+        let mut scene = scene;
+        let eye = pentaprism_detector(&mut scene);
+        Ok(Self {
+            scene,
+            eye,
+            entrance,
+            exit,
+            mirrors,
+        })
+    }
+
+    /// A polarized re-weight table on this fixture, in the configuration the
+    /// reference retrace uses.
+    fn table(&self, launch: &BeamLaunch) -> core::result::Result<PolarizedReweightTable, Box<dyn std::error::Error>> {
+        let cfg = BeamConfig::default()
+            .with_eyebox(self.eye)
+            .with_max_depth(PENTA_MAX_DEPTH)
+            .with_energy_cutoff(0.0);
+        Ok(BeamTracer::new(&self.scene, &cfg)?.trace_polarized_reweight(
+            launch,
+            PENTA_EXTENT,
+            PENTA_EXTENT,
+            PENTA_CELLS,
+            PENTA_CELLS,
+        )?)
+    }
+
+    /// The reference: a full polarized retrace of this fixture for `source`.
+    fn retrace(
+        &self,
+        launch: &BeamLaunch,
+        source: SourcePolarization,
+    ) -> core::result::Result<Vec<Stokes>, Box<dyn std::error::Error>> {
+        full_retrace_stokes(
+            &self.scene,
+            self.eye,
+            launch,
+            source,
+            0.0,
+            PENTA_MAX_DEPTH,
+            PENTA_EXTENT,
+            PENTA_EXTENT,
+            PENTA_CELLS,
+            PENTA_CELLS,
+        )
+    }
+}
+
+/// The worst relative difference between two maps, in the metric
+/// [`assert_stokes_maps_close`] uses.
+fn worst_relative_difference(got: &[Stokes], expected: &[Stokes]) -> f64 {
+    let max_s0 = expected.iter().map(|s| s.s0).fold(0.0_f64, f64::max);
+    got.iter().zip(expected).fold(0.0_f64, |worst, (g, e)| {
+        let scale = e.s0.abs().max(max_s0 * 1e-12).max(1e-30);
+        let biggest = [
+            (g.s0 - e.s0).abs(),
+            (g.s1 - e.s1).abs(),
+            (g.s2 - e.s2).abs(),
+            (g.s3 - e.s3).abs(),
+        ]
+        .into_iter()
+        .fold(0.0_f64, f64::max);
+        worst.max(biggest / scale)
+    })
+}
+
+#[test]
+fn a_pentaprisms_mirror_faces_keep_their_weight_under_a_coating_design() -> TestResult {
+    // `WallBehaviour::Mirror` is an *ideal* reflector: `Reflective` asks no medium
+    // and reads no stack, so its branch is weight 1 at every angle and the
+    // interface's Fresnel pair at the hit is a *window's* — the reflection of a
+    // glass-air face, 2 % of the power at 22.5°. The polarization layer now answers
+    // an uncoated `Reflect` branch with its own weight, and this table has to
+    // follow: while it did not, a design that varies only the entrance and exit
+    // coatings silently multiplied the mirror's own reflection by a window's.
+    //
+    // Five states, both parts, one design. The design is the scene's own design
+    // variable — a stack on a face that has one — so the reference is a *full
+    // retrace* of the same part with those two faces coated.
+    let reg = coating_registry();
+    let entrance: Arc<dyn Coating> = Arc::new(NavetteCoating::new(
+        LayerStack::new(vec![LayerSpec::new("TiO2", 40.0)]),
+        Arc::clone(&reg),
+    ));
+    let exit: Arc<dyn Coating> = Arc::new(NavetteCoating::new(
+        LayerStack::new(vec![LayerSpec::new("MgF2", 95.0), LayerSpec::new("TiO2", 20.0)]),
+        Arc::clone(&reg),
+    ));
+    let states = [
+        ("s", SourcePolarization::linear_s()),
+        ("p", SourcePolarization::linear_p()),
+        ("linear_45", SourcePolarization::linear_45()),
+        ("circular_right", SourcePolarization::circular_right()),
+        ("unpolarized", SourcePolarization::unpolarized()),
+    ];
+    let launch = pentaprism_launch()?;
+
+    // The fixture is the shipped part, not a look-alike: same roles, same faces.
+    let shipped = roof_pentaprism(PENTA_FACE_MM)?;
+    let rebuilt = roof_pentaprism_with(None, None)?;
+    assert_eq!(rebuilt.roles(), shipped.roles(), "the roof fixture's roles");
+    assert_eq!(rebuilt.solid().len(), shipped.solid().len(), "the roof fixture's faces");
+
+    for kind in [PentaprismKind::Mirrored, PentaprismKind::Roofed] {
+        let label = kind.label();
+        let base = PentaprismFixture::build(kind, None, None)?;
+        let table = base.table(&launch)?;
+        let mut design = CoatingDesign::new();
+        design.set(base.entrance, None, Arc::clone(&entrance));
+        design.set(base.exit, None, Arc::clone(&exit));
+        let coated = PentaprismFixture::build(kind, Some(Arc::clone(&entrance)), Some(Arc::clone(&exit)))?;
+
+        let mut worst = 0.0_f64;
+        for &(name, source) in &states {
+            let got = table.evaluate(&design, source, LAMBDA_NM)?;
+            let want = coated.retrace(&launch, source)?;
+            assert_stokes_maps_close(&got.stokes_map, &want, 1e-12, &format!("{label}/{name}"));
+            worst = worst.max(worst_relative_difference(&got.stokes_map, &want));
+            // The beam really does go where this fixture says it goes.
+            let delivered: f64 = want.iter().map(|s| s.s0).sum();
+            assert!(delivered > 0.2, "{label}/{name}: only {delivered} of 1 delivered");
+            if name == "s" {
+                // The design has to *change* the answer, or this test could pass
+                // against a table that ignores it.
+                let uncoated = base.retrace(&launch, source)?;
+                assert!(
+                    worst_relative_difference(&want, &uncoated) > 1e-3,
+                    "{label}: the entrance/exit coatings changed nothing, so the design is empty"
+                );
+            }
+        }
+        assert!(worst <= 1e-12, "{label}: worst relative difference {worst:e}");
+        eprintln!("{label}: five states match a full polarized retrace, worst relative {worst:e}");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_coating_design_cannot_target_a_pentaprisms_mirror_faces() -> TestResult {
+    // The mirror faces are the one interface a design cannot address: an ideal
+    // reflector's `R = 1` is its interaction's, not a stack's, and no wall behaviour
+    // reproduces a *coated* ideal reflector (a coated wall refracts, so its
+    // reflector would transmit). A design that could vary them would report numbers
+    // no scene could retrace, so the table refuses them by name while keeping the
+    // faces that do carry a coating.
+    let reg = coating_registry();
+    let coating: Arc<dyn Coating> = Arc::new(NavetteCoating::new(
+        LayerStack::new(vec![LayerSpec::new("TiO2", 40.0)]),
+        Arc::clone(&reg),
+    ));
+    let launch = pentaprism_launch()?;
+
+    for kind in [PentaprismKind::Mirrored, PentaprismKind::Roofed] {
+        let label = kind.label();
+        let fixture = PentaprismFixture::build(kind, None, None)?;
+        let table = fixture.table(&launch)?;
+        assert!(!fixture.mirrors.is_empty(), "{label}: no mirror face to refuse");
+        for &mirror in &fixture.mirrors {
+            let mut design = CoatingDesign::new();
+            design.set(mirror, None, Arc::clone(&coating));
+            let error = table
+                .evaluate(&design, SourcePolarization::linear_s(), LAMBDA_NM)
+                .expect_err("a design on an ideal mirror is refused");
+            let message = error.to_string();
+            assert!(
+                message.contains("uncoated ideal mirror"),
+                "{label}: surface {mirror}'s refusal reads {message}"
+            );
+        }
+        // The same coating on the two faces that *are* coating slots is accepted.
+        let mut design = CoatingDesign::new();
+        design.set(fixture.entrance, None, Arc::clone(&coating));
+        design.set(fixture.exit, None, Arc::clone(&coating));
+        table
+            .evaluate(&design, SourcePolarization::linear_s(), LAMBDA_NM)
+            .expect("the entrance and the exit face are coating slots");
+        eprintln!(
+            "{label}: {} mirror face(s) refused, the entrance and exit accepted",
+            fixture.mirrors.len()
+        );
     }
 
     Ok(())

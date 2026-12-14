@@ -87,7 +87,9 @@ pub mod path;
 pub mod plate;
 pub mod prism;
 pub mod rng;
+pub mod roof;
 pub mod scene;
+pub mod solid;
 pub mod source;
 pub mod trace;
 mod trace_diff;
@@ -126,9 +128,14 @@ pub use plate::{
     FacetRow, FacetSpec, GratingSpec, MirrorSpec, OutCouplingFacet, Plate, SlabBuilder, WallBehaviour,
     equal_output_reflectances, out_coupling_facet, turning_normal,
 };
-pub use prism::{Prism, PrismBuilder, PrismSection};
+pub use prism::{Pentaprism, PentaprismFace, Prism, PrismBuilder, PrismSection};
 pub use rng::Rng;
+pub use roof::{
+    RoofPrism, RoofPrismBuilder, RoofedFace, amici_roof, amici_roof_at, amici_roof_in, roof_pentaprism,
+    roof_pentaprism_in,
+};
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
+pub use solid::{HalfSpace, Polyhedron, PolyhedronBuilder};
 pub use source::{
     FieldDomain, FieldGrid, PupilDomain, PupilGrid, PupilTopology, SourceGrid, SourceRay, StochasticSource,
     WavelengthDomain,

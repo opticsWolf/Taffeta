@@ -11,6 +11,53 @@ owner to take.
 
 ## Unreleased
 
+### Roof prisms and the pentaprism
+
+#### Added
+
+- **`PrismSection.pentaprism(face_mm)`** — the five-face section with the angles
+  90°, 112.5° × 4, and **`Pentaprism`**: the entrance is perpendicular to the exit,
+  the two reflectors are at 45°, and the truncation between them follows from
+  closure. The two reflectors come mirrored, because 22.5° of incidence is below
+  the critical angle. `Pentaprism.roles` / `surface("entrance" | "reflecting_a" |
+  "truncation" | "reflecting_b" | "exit")` name the faces.
+- **`amici_roof(leg_mm, length_mm)`** and **`roof_pentaprism(face_mm)`** — a
+  general convex solid of plane facets (`Polyhedron`, watertight shared vertices,
+  every face outward along its own `+z`) whose reflector is a roof: two halves
+  meeting at a ridge, at 90° by default. `RoofPrism` exposes `faces`, `roles`,
+  `surface(role)`, `ridge`, `ridge_angle_deg`, `vertices`, `face_vertices(i)` and
+  `volume_mm3`, and is a scene a `BeamTracer` takes like a `Prism`.
+- **`Pentaprism` and `RoofPrism` are scenes**: `trace`, `trace_polarized`,
+  `Eyebox`, `BeamTracer` and the irradiance estimators take either one, the same
+  way they take a `Plate`, a `Cascade`, a `FacetArray` or a `Prism`.
+
+#### What the new geometry is pinned by
+
+- A pentaprism's deviation is exactly `R(90°)` about the line where its two mirror
+  planes meet, for every direction in the acceptance cone, in and out of the
+  section, to `1e-12`; its direction map has determinant `+1`.
+- A roofed prism's direction map has determinant `+1` where the same prism without
+  the roof has `−1`, and the Amici's 90° deviation is a half turn about the ridge:
+  exactly 90° for a beam in the section plane, `acos(2(k·ê)² − 1)` out of it.
+- A ridge-angle error `ε` parts the two orders by exactly `n·√2·sin(2ε)` —
+  `2√2·n·ε` for the small errors a real part has — in the oracle walk and in the
+  trace to `6.5e-8` relative, with the two beams parting *across* the section. No
+  textbook figure is compared against.
+- The solids are watertight (every edge on exactly two faces), Euler closes
+  (`V − E + F = 2`), the volume matches its closed form, and 10⁵ rays from random
+  interior points each meet exactly one face.
+- Polarization, against an independent 3-D Jones oracle: the field that leaves the
+  last face is the oracle's vector component by component (`≤ 1.2e-15` for the
+  Amici, `≤ 1.4e-15` for the roof pentaprism) over five states — s, p, +45°,
+  circular left and right — and both roof orders, with the output Stokes vector in
+  the exit face's own pair agreeing to `≤ 8.9e-16`. Each roof face is the Fresnel
+  retarder at 60° (139° of retardance, unit modulus), the composite retards by
+  `72.761227°` with no diattenuation, and an uncoated roof leaves a `+45°` input at
+  `S₃/S₀ = 0.352472`: a roof that must keep its image needs P-coatings. Ridge-edge
+  diffraction is out of scope.
+- `Tracer.trace`'s stub now accepts a `Pentaprism` and a `RoofPrism`, which the
+  binding always did; `mypy --strict` on the test suite is clean (18 files).
+
 ### M1c: trace once, re-weight without retracing (scalar and polarized)
 
 #### Added

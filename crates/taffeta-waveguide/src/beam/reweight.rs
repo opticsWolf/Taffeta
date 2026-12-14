@@ -864,6 +864,12 @@ struct CoatingQuery {
     n2: Index,
     base_coating: Option<Arc<dyn Coating>>,
     interaction_kind: InteractionKind,
+    /// The branch weight the trace gave at this interface, which is the whole
+    /// answer for an uncoated ideal reflector (see
+    /// [`PolarizedReweightTable::eval_queries_into`]). Every branch that
+    /// coalesces onto one query meets the same media at the same incidence, so
+    /// a deterministic interaction answers the same weight for all of them.
+    weight: f64,
     has_tir: bool,
     has_reflected: bool,
     has_transmitted: bool,
@@ -977,11 +983,11 @@ pub struct PolarizedReweightTable {
     ny: usize,
     extent_x: (f64, f64),
     extent_y: (f64, f64),
-    /// Per-surface coatability metadata (`surface_regions[s]` = region count;
-    /// `coatable_default[s]` = whether default interaction is an interface;
-    /// `coatable_regions[s][r]` = whether region `r` is an interface).
-    coatable_default: Vec<bool>,
-    coatable_regions: Vec<Vec<bool>>,
+    /// Per-surface design-target metadata (`target_default[s]` for the whole
+    /// surface, `target_regions[s][r]` for region `r`): whether a
+    /// [`CoatingDesign`] may replace the coating there, and if not, why.
+    target_default: Vec<DesignTarget>,
+    target_regions: Vec<Vec<DesignTarget>>,
     queries: Vec<CoatingQuery>,
     /// Topological prefix tree (`nodes[0]` is virtual root with identity Jones).
     nodes: Vec<TreeNode>,
@@ -1033,7 +1039,7 @@ impl PolarizedReweightTable {
     /// Validates `design` against the traced scene topology (surface/region
     /// bounds and interface coatability).
     fn validate_design(&self, design: &CoatingDesign) -> Result<()> {
-        let n_surf = self.coatable_default.len();
+        let n_surf = self.target_default.len();
         for (&rk, _) in design.iter() {
             if rk.surface >= n_surf {
                 return Err(Error::InvalidParameter(format!(
@@ -1042,16 +1048,18 @@ impl PolarizedReweightTable {
                 )));
             }
             match rk.region {
-                None => {
-                    if !self.coatable_default[rk.surface] {
+                None => match self.target_default[rk.surface] {
+                    DesignTarget::Coating => {}
+                    DesignTarget::IdealMirror => return Err(refuse_ideal_mirror(rk.surface, None)),
+                    DesignTarget::NotAnInterface => {
                         return Err(Error::InvalidParameter(format!(
                             "coating design targets non-interface surface {} (would change geometry or non-coating interaction)",
                             rk.surface
                         )));
                     }
-                }
+                },
                 Some(r) => {
-                    let regs = &self.coatable_regions[rk.surface];
+                    let regs = &self.target_regions[rk.surface];
                     if r >= regs.len() {
                         return Err(Error::InvalidParameter(format!(
                             "coating design references region {r} on surface {} (has {} regions)",
@@ -1059,11 +1067,15 @@ impl PolarizedReweightTable {
                             regs.len()
                         )));
                     }
-                    if !regs[r] {
-                        return Err(Error::InvalidParameter(format!(
-                            "coating design targets non-interface region ({}, {r}) (e.g. diffractive, absorbing, or pass-through)",
-                            rk.surface
-                        )));
+                    match regs[r] {
+                        DesignTarget::Coating => {}
+                        DesignTarget::IdealMirror => return Err(refuse_ideal_mirror(rk.surface, Some(r))),
+                        DesignTarget::NotAnInterface => {
+                            return Err(Error::InvalidParameter(format!(
+                                "coating design targets non-interface region ({}, {r}) (e.g. diffractive, absorbing, or pass-through)",
+                                rk.surface
+                            )));
+                        }
                     }
                 }
             }
@@ -1092,6 +1104,28 @@ impl PolarizedReweightTable {
         for q in &self.queries {
             let override_coating = design.get(q.surface, q.region);
             let active_coating = override_coating.or(q.base_coating.as_deref());
+
+            // An uncoated ideal reflector answers with its own branch weight and
+            // no interface's phase — the same rule a polarized trace follows in
+            // `taffeta_core::polarization::branch_amplitudes`. `Reflective` has
+            // no media to ask, so the bare interface's `r_s`, `r_p` at this hit
+            // are a *window's*, and a mirror between glass and air is not a
+            // window: reading Fresnel there delivers the reflection of a glass
+            // face (2 % of the power at 22.5°), not the mirror's own `√weight`.
+            // The equal-index case this used to be narrowed to is only the one
+            // where Fresnel happens to say `r = 0`. A mirror that *has* a
+            // coating still takes the coating's amplitudes below, which is
+            // where a partial mirror's reflectivity comes from; `validate_design`
+            // refuses a coating design on an uncoated ideal mirror, so no
+            // override can reach this arm.
+            if active_coating.is_none() && q.interaction_kind == InteractionKind::Reflect {
+                let amp = Index::new(q.weight.max(0.0).sqrt(), 0.0);
+                out.push(QueryAmplitudes {
+                    reflect: (amp, amp),
+                    transmit: (amp, amp),
+                });
+                continue;
+            }
 
             let (reflect, transmit) = if let Some(coating) = active_coating {
                 let mut given = None;
@@ -1172,8 +1206,9 @@ impl PolarizedReweightTable {
     ///
     /// # Errors
     /// [`Error::InvalidParameter`] if `source` is invalid, `wavelength_nm` is
-    /// not positive, `design` targets an invalid/non-interface region, or a
-    /// coating introduces a branch kind that was not traced.
+    /// not positive, `design` targets an invalid/non-interface region or an
+    /// uncoated ideal mirror (there is no coating there to vary), or a coating
+    /// introduces a branch kind that was not traced.
     pub fn evaluate(
         &self,
         design: &CoatingDesign,
@@ -1627,7 +1662,7 @@ impl BeamTracer<'_> {
         let abs_cutoff = cfg.energy_cutoff * launch.power;
 
         let is_dispersive = scene_is_dispersive(self.scene, &[launch.wavelength_nm, 450.0, 650.0]);
-        let (coatable_default, coatable_regions) = scene_coatability(self.scene);
+        let (target_default, target_regions) = scene_coatability(self.scene);
 
         #[allow(clippy::cast_precision_loss)]
         let dx = (extent_x.1 - extent_x.0) / nx as f64;
@@ -1861,6 +1896,7 @@ impl BeamTracer<'_> {
                                 n2,
                                 base_coating,
                                 interaction_kind: kind,
+                                weight: branch.weight,
                                 has_tir,
                                 has_reflected,
                                 has_transmitted,
@@ -2066,8 +2102,8 @@ impl BeamTracer<'_> {
             ny,
             extent_x,
             extent_y,
-            coatable_default,
-            coatable_regions,
+            target_default,
+            target_regions,
             queries,
             nodes,
             leaves,
@@ -2258,9 +2294,12 @@ fn normalize_channel_pair(
     kind: InteractionKind,
     side: Side,
 ) -> (Index, Index) {
-    // Match `branch_amplitudes` Clause 3: an uncoated ideal `Reflect` mirror
-    // between equal indices has `p_s = p_p = 0` from Fresnel while its branch
-    // weight is `1.0`.
+    // An uncoated ideal `Reflect` mirror never reaches this normalisation: the
+    // query loop answers it from the branch's own weight, which is the wider
+    // rule `branch_amplitudes` now follows, so Fresnel's pair here is always a
+    // real interface's (or a coating's). What is left is a *coated* reflector
+    // whose coating reports no reflection at all while the trace carried a
+    // reflected branch: its own weight is the answer, as before.
     if kind == InteractionKind::Reflect && side == Side::Reflect && p_s.max(p_p) <= 1e-12 {
         let one = Index::new(1.0, 0.0);
         return (one, one);
@@ -2477,29 +2516,85 @@ fn scene_is_dispersive(scene: &Scene, wavelengths_nm: &[f64]) -> bool {
     false
 }
 
-fn scene_coatability(scene: &Scene) -> (Vec<bool>, Vec<Vec<bool>>) {
-    let mut coatable_default = Vec::with_capacity(scene.len());
-    let mut coatable_regions = Vec::with_capacity(scene.len());
+/// Whether a [`CoatingDesign`] may replace the coating at a `(surface, region)`,
+/// and if not, why.
+///
+/// A design is a statement about *a stack this face has*: every other kind of
+/// design target is the scene's own coating, replaced and retraced, so the
+/// table's answer is reachable by a scene. An uncoated ideal reflector is not
+/// one of those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DesignTarget {
+    /// A coating slot: the design variable is a stack this face carries.
+    Coating,
+    /// An uncoated ideal reflector — a mirror wall, or a bare `Reflective`
+    /// interaction — whose reflection is its own `R = 1` and not a stack's, so
+    /// there is no coating on the face for a design to replace.
+    IdealMirror,
+    /// Not an interface at all: a detector, a grating, an absorber, a
+    /// pass-through, a thin lens.
+    NotAnInterface,
+}
+
+/// The refusal a design gets for targeting an uncoated ideal mirror.
+fn refuse_ideal_mirror(surface: usize, region: Option<usize>) -> Error {
+    let what = region.map_or_else(|| format!("surface {surface}"), |r| format!("region ({surface}, {r})"));
+    Error::InvalidParameter(format!(
+        "coating design targets {what}, an uncoated ideal mirror: an ideal reflector has no coating to vary \
+         (its R is 1 whatever the media, and Fresnel's pair at the hit is a window's, not the mirror's), so \
+         give the face a stack first — `WallBehaviour::Coated`, or a `Coated(Reflective)` interaction"
+    ))
+}
+
+fn scene_coatability(scene: &Scene) -> (Vec<DesignTarget>, Vec<Vec<DesignTarget>>) {
+    // An ideal reflector with no coating anywhere is the one interface a design
+    // cannot address: `Reflective` asks no medium and reads no stack, so its
+    // branch answers `1` and a stack invented for it would not be the scene's —
+    // there would be nothing to retrace the table's answer against. A *coated*
+    // reflector is an ordinary coating slot.
+    let is_ideal_mirror = |inter: &dyn taffeta_core::Interaction| {
+        inter.kind() == InteractionKind::Reflect && inter.coating_arc().is_none()
+    };
+    let mut target_default = Vec::with_capacity(scene.len());
+    let mut target_regions = Vec::with_capacity(scene.len());
     for s in scene.surfaces() {
         let is_coatable_kind = |k: InteractionKind| !matches!(k, InteractionKind::Absorb | InteractionKind::Diffract);
         let regs = s.surface.interaction.regions();
         if regs.is_empty() {
-            coatable_default.push(
-                s.role != SurfaceRole::Detector
-                    && s.surface.interaction.thin_lens_focal_length_mm().is_none()
-                    && is_coatable_kind(s.surface.interaction.kind()),
-            );
-            coatable_regions.push(Vec::new());
+            let target = if s.role == SurfaceRole::Detector
+                || s.surface.interaction.thin_lens_focal_length_mm().is_some()
+                || !is_coatable_kind(s.surface.interaction.kind())
+            {
+                DesignTarget::NotAnInterface
+            } else if is_ideal_mirror(&*s.surface.interaction) && s.surface.coating.is_none() {
+                DesignTarget::IdealMirror
+            } else {
+                DesignTarget::Coating
+            };
+            target_default.push(target);
+            target_regions.push(Vec::new());
         } else {
-            coatable_default.push(s.role != SurfaceRole::Detector);
-            coatable_regions.push(
+            target_default.push(if s.role == SurfaceRole::Detector {
+                DesignTarget::NotAnInterface
+            } else {
+                DesignTarget::Coating
+            });
+            target_regions.push(
                 regs.iter()
-                    .map(|(_, inter)| inter.thin_lens_focal_length_mm().is_none() && is_coatable_kind(inter.kind()))
+                    .map(|(_, inter)| {
+                        if inter.thin_lens_focal_length_mm().is_some() || !is_coatable_kind(inter.kind()) {
+                            DesignTarget::NotAnInterface
+                        } else if is_ideal_mirror(&**inter) {
+                            DesignTarget::IdealMirror
+                        } else {
+                            DesignTarget::Coating
+                        }
+                    })
                     .collect(),
             );
         }
     }
-    (coatable_default, coatable_regions)
+    (target_default, target_regions)
 }
 
 #[allow(clippy::too_many_arguments)]
