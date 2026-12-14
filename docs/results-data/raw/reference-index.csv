@@ -181,3 +181,44 @@ l5,map cost at 1e6 hits binning/differentials/tubes/Abramson/k-NN,13.57/28.46/50
 python,pytest count at e69cf62,111,all pass,taffeta-py/tests,e69cf62
 python,API reference names against stub definitions,152 and 152,-,taffeta-py render_api_reference.py,e69cf62
 python,with_differentials cell area from SourceGrid.pupil else ValueError,exact,exact,taffeta-py/tests/test_irradiance.py::test_waveguide_tubes_vs_differentials_and_batches,e69cf62
+spectral,visible pdf integral over 360-830 nm,<1e-10,1e-6,taffeta-core/src/sampling/hero.rs::tests::visible_pdf_integrates_to_one_on_360_to_830,092b8c5
+spectral,visible inverse CDF round trip,<1e-12 in u and <1e-9 in lambda,1e-9,same::visible_inverse_cdf_round_trips_to_1e_9,092b8c5
+spectral,visible pdf against pbrt VisibleWavelengthsPDF at 10 points,<1e-6 relative,1e-6,same::visible_pdf_matches_pbrt_at_10_points,092b8c5
+spectral,pbrt terminate weight rule applied once,4x the hero inv_pdf and zeros for the companions,1e-12,same::terminate_secondary_applies_pbrt_weight_rule_once,092b8c5
+spectral,SpectralSource weights sum to one,1 +/- 1e-14,1e-14,taffeta-core/src/sampling/spectral.rs::tests::discrete_samples_weights_sum_to_one_and_converge_to_continuous_moments,092b8c5
+spectral,EqualPower discrete moments at n=600,mean <1e-3 nm and variance <1e-3 relative,1e-3,same,092b8c5
+spectral,Gaussian and split-Gaussian line shapes,FWHM <1e-4 relative and the peak kept at the centre,1e-4,same::gaussian_line_reproduces_analytic_fwhm_mean_and_variance and same::split_gaussian_keeps_peak_at_centre_and_is_asymmetric,092b8c5
+spectral,narrow 0.05 nm laser line XYZ against lines_to_xyz,<1e-6,1e-6,taffeta-waveguide/tests/hero.rs::narrow_laser_lines_product_density_matches_lines_to_xyz,092b8c5
+spectral,D65 xy RMS with 256x4 hero and the product density,7.71e-5,1e-4,taffeta-waveguide/tests/hero.rs::product_density_d65_reproduces_xy_with_256_samples_and_beats_uniform_by_10x,092b8c5
+spectral,samples to 1e-4 D65 xy under Sobol hero4+prod / single1+prod / single1+unif,256 / about 512 / about 700-1024,1e-4,taffeta-waveguide/tests/hero.rs::bench_d65_sample_ratio (ignored),092b8c5
+spectral,samples to 1e-4 D65 xy under pseudo-random hero4+prod vs single1+unif,about 3.8e5 vs about 2.23e7 = about 59x,extrapolated by 1/sqrt(N),same,092b8c5
+spectral,equal-time per-cell DeltaE00 FoM non-dispersive coated cascade,9.32x = 1.39x density and 6.71x 4-lambda rotation,4x target,taffeta-waveguide/tests/hero.rs::bench_variance_equal_time_cascade_delta_e00 (ignored),092b8c5
+spectral,equal-time DeltaE00 FoM dispersive N-BK7 cascade Split / Terminate,8.12x / 0.31x,-,taffeta-waveguide/tests/hero.rs::bench_variance_dispersive_cascade_delta_e00 (ignored),092b8c5
+spectral,equal-time DeltaE00 FoM dispersive-entry prism Split / Terminate,3.77x / 0.66x,-,same,092b8c5
+spectral,prism Split and Terminate unbiasedness,every lit cell within 3 sigma,3 sigma,taffeta-waveguide/tests/hero.rs::prism_unbiasedness_terminate_and_split_within_3_sigma,092b8c5
+spectral,branch-aware termination on the dispersive cascade,4 terminations = 4 refraction events,exact,taffeta-waveguide/tests/hero.rs::branch_aware_termination_on_dispersive_cascade,092b8c5
+spectral,M1 quadrature against hero and a 1000-point sum,<3 sigma and <1e-9,1e-9,taffeta-waveguide/tests/hero.rs::m1_quadrature_matches_hero_within_3_sigma_and_1000_point_sum_to_1e_9,092b8c5
+spectral,monochromatic hero against Tracer::trace on four fixtures,<1e-12,1e-12,taffeta-waveguide/tests/hero.rs::monochromatic_hero_drift_guard_across_four_fixtures,092b8c5
+spectral,hero determinism at 1/4/8 threads,bit-identical,exact,taffeta-waveguide/tests/hero.rs::hero_determinism_bit_identical_at_1_4_8_threads,092b8c5
+spectral,hero with L4 differentials requested,Error::InvalidParameter,exact,taffeta-waveguide/tests/hero.rs::hero_refuses_differentials_clearly,092b8c5
+spectral,off-path A/B against main 7b8e987 15 single-thread pairs,+1.82 % scalar and -1.05 % polarized,overlapping ranges,docs/hero-wavelengths-report.md section 5,092b8c5
+colour,achromatic lossless D65 DeltaE00 and Delta u-prime-v-prime,<=0.1 and <=1e-4,0.1 and 1e-4,taffeta-waveguide/tests/colour_eyebox.rs::achromatic_lossless_d65_has_delta_e00_under_0_1_and_duv_under_1e_4,5980505
+colour,McCamy CCT on D65 and on 532 nm,6504 +/- 50 K valid then 532 nm flagged invalid,50 K,same,5980505
+colour,hero xy against a 200-lambda EqualPower M1 sum per cell,within 3 sigma,3 sigma,taffeta-waveguide/tests/colour_eyebox.rs::tio2_cascade_hero_xy_agrees_with_deterministic_per_lambda_sum_within_3_sigma,5980505
+colour,photometric units on collimated D65,<1e-6 relative on M1 and <1e-5 on hero 16384x4,1e-6 and 1e-5,taffeta-waveguide/tests/colour_eyebox.rs::photometric_units_collimated_d65_matches_analytic_lux_to_1e_6,5980505
+colour,jackknife u-prime and v-prime SE against the multivariate delta method,<5 % relative,5 %,taffeta-waveguide/tests/colour_eyebox.rs::jackknife_uv_se_matches_multivariate_delta_method,5980505
+colour,95 % CI coverage against a 1e7-ray reference,X 93.41 / Y 93.50 / Z 93.41 / u 93.75 / v 94.78 / DeltaE00 94.56 %,93-97 %,taffeta-waveguide/tests/colour_eyebox.rs::bench_ci_coverage_95_against_1e7_reference (ignored),5980505
+colour,shared-bandwidth KDE false chroma at a pure luminance edge,Delta u-prime-v-prime <= 1e-3,1e-3,taffeta-waveguide/tests/colour_eyebox.rs::kde_colour_no_false_chroma_at_pure_luminance_edge,5980505
+colour,colour map determinism at 1/4/8 threads and XYZ closure,bit-identical and <1e-12 relative,1e-12,taffeta-waveguide/tests/colour_eyebox.rs::colour_map_determinism_1_4_8_threads_and_energy_xyz_closure,5980505
+colour,M1 64 EqualPower lambda on the coated cascade DeltaE00 RMS,0.0123 in 1.68 ms,against a 200-lambda reference,taffeta-waveguide/tests/colour_eyebox.rs::bench_equal_time_colour_estimators_and_edge_bias (ignored),5980505
+colour,M1 64 lambda on the dispersive expansion plate DeltaE00 RMS,1.4214 in 6.82 ms,against a 100-lambda reference,same,5980505
+colour,M1 16 lambda on the dispersive expansion plate DeltaE00 RMS,13.0575,-,same,5980505
+colour,Binned Nearest cascade / expansion plate DeltaE00 RMS,0.3866 / 4.8684,-,same,5980505
+colour,Binned CloudInCell cascade / expansion plate DeltaE00 RMS,0.1400 / 2.0489,2.4-2.8x below Nearest on RMS error,same,5980505
+colour,KDE Abramson cascade / expansion plate DeltaE00 RMS,2.1841 / 1.8245,best stochastic on the plate,same,5980505
+colour,KDE k-NN cascade / expansion plate DeltaE00 RMS,2.0526 / 1.9494,-,same,5980505
+colour,edge on a cell wall 16x4 DeltaE00 RMS Nearest / CIC / Abramson / k-NN,0.0054 / 0.7428 / 1.6940 / 1.8135,closed-form reference,same,5980505
+colour,edge mid-cell 15x4 DeltaE00 RMS Nearest / CIC / Abramson / k-NN,0.1061 / 0.0324 / 0.7304 / 0.8836,closed-form reference,same,5980505
+colour,CloudInCell edge-cell bias on a cell wall vs mid-cell,2.0991 vs 0.0237,-,same,5980505
+python,pytest count at 092b8c5 then 5980505,115 then 118,all pass,taffeta-py/tests,5980505
+python,API reference names against stub definitions at 092b8c5 then 5980505,163 then 171,-,taffeta-py render_api_reference.py,5980505

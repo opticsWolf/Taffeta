@@ -1,7 +1,7 @@
 # Taffeta: results, benchmarks and rejected paths
 
 A reference for every number this project has pinned, measured or failed to
-reach, from the first commit on 2026-12-10 to `e69cf62` on 2026-12-14.
+reach, from the first commit on 2026-12-10 to `5980505` on 2026-12-14.
 
 ## 1. How to read this document
 
@@ -62,18 +62,19 @@ line.
 
 | Source type | What it contributed | Rows citing it (§2 and §5) |
 |---|---|---|
-| Commit messages on `main` (85 commits, bodies included) | verdicts, headline ratios, corrections; every row carries the commit it belongs to | 316 |
-| Worker reports, `results-data/worker-reports/*.md` (95 files, 229 kB) | full bench tables, profiles, follow-up rounds, reviewer corrections | 64 |
-| `docs/plan-2026-12.md` (targets, review tables, no-go records) | targets, met/missed verdicts, corrected targets | 77 |
-| Test assertions, `crates/*/tests/*.rs` and `#[cfg(test)]` modules | reference values and their tolerances | 132 |
-| Two crate reports on `main` (`docs/l4-differentials-report.md`, `docs/l5-kde-report.md`) and the older ones inside the crates (`MILESTONE.md`, `milestone-2-report.md`, `step-4b-*`) | quoted where a worker or the plan points at a section, and the L4/L5 tables in §5.15 and §5.16 | 4 |
+| Commit messages on `main` (88 commits, bodies included) | verdicts, headline ratios, corrections; every row carries the commit it belongs to | 350 |
+| Worker reports, `results-data/worker-reports/*.md` (97 files, 231 kB) | full bench tables, profiles, follow-up rounds, reviewer corrections | 66 |
+| `docs/plan-2026-12.md` (targets, review tables, no-go records) | targets, met/missed verdicts, corrected targets | 78 |
+| Test assertions, `crates/*/tests/*.rs` and `#[cfg(test)]` modules | reference values and their tolerances | 161 |
+| Crate reports on `main` (`docs/l4-differentials-report.md`, `docs/l5-kde-report.md`, `docs/hero-wavelengths-report.md`, `docs/colour-eyebox-report.md`) and the older ones inside the crates (`MILESTONE.md`, `milestone-2-report.md`, `step-4b-*`) | quoted where a worker or the plan points at a section, and the L4/L5 tables in §5.15 and §5.16 and the hero/colour tables in §5.18 and §5.19; counted by a `report §n` citation | 40 |
 | Measured 2026-12-13 by me: two ignored benches, four pin test files, the whole suite | fresh M1 and M1b timings, confirmation that the pins still pass | 7 rows, plus the suite count in §6 |
 
-§2 and §5 hold 526 content rows; a row can cite more than one source, which is
+§2 and §5 hold 626 content rows; a row can cite more than one source, which is
 why the column sums past that. A row counts for a source when it names it — a
-commit by its hash, a report by its link, a test as `path::test_name`, the plan
-by the word — so the numbers can be checked against the file; they were recounted
-for this revision by exactly that rule. The worker reports are the richest
+commit by its hash, a report by its link or, for a crate report, a `report §n`
+citation, a test as `path::test_name`, the plan by the word — so the numbers can
+be checked against the file; they were recounted for this revision by exactly
+that rule. The worker reports are the richest
 source; the plan review tables are the authority where the two disagree, because
 they were re-measured on a quiet machine.
 
@@ -83,7 +84,7 @@ they were re-measured on a quiet machine.
 impact graph: which change moved which metric. §4 is the solution paths: for
 each problem, the alternatives that were tried and why the winner won. §5 is
 the per-subsystem reference material, three tables each, closing with a
-"which method when" table (§5.17). §6 lists the targets still open. §7 collects
+"which method when" table (§5.20). §6 lists the targets still open. §7 collects
 the contradictions between sources and the sources that could not be read. §8
 indexes the raw data. §9 records this document's own changes.
 
@@ -222,6 +223,23 @@ opt-in, and both leave the default loops untouched in codegen.
 | 79 | L5 review: the progressive citation, and its convergence table | the first version cited Hachisuka et al. 2008 for what is the Knaus and Zwicker 2011 average-of-passes formulation; both are now cited, each for its own half. Its 64-pass single-seed table looked as if the peak did not converge. It does: 128 seeds × 1 024 passes give −1.97 % ± 0.08 % against −1.93 % predicted from `bias₁ · mean(s_p²)` (`bias₁ = −9.89 % ± 0.25 %` over 2 048 seeds), RMS 0.73 %, `map.peak()` −1.93 % ± 0.08 %. The single-pass figure was masked by max-over-cells order-statistic noise | accepted; §7 keeps both readings | `4b02b22`, landed as `e69cf62` | [`2026-12-14_l5-review-progressive-convergence-kiddo-features-cell-area-b_7d33f2.md`](results-data/worker-reports/2026-12-14_l5-review-progressive-convergence-kiddo-features-cell-area-b_7d33f2.md) |
 | 80 | L5 review: kiddo's default features | the defaults pulled in about 30 crates — `tracing`, `tracing-core`, `tracing-attributes`, `tracing-log`, `tracing-subscriber`, `windows-sys`, `half`, `fixed`, `bytemuck`, `crunchy`, `lazy_static`, `nu-ansi-term`, `pin-project-lite`, `sharded-slab`, `shlex`, `thread_local`, `valuable`, `cc`, `find-msvc-tools`. With `default-features = false` what remains is kiddo, aligned-vec/equator, `array-init`, `az`, `cmov`, `divrem`, `generator` (unconditional in kiddo), `log`, `windows-result`, `ordered-float` and `sorted-vec`; 5.3.3 is pinned in both `NOTICE.md` files | accepted; the tree loses the whole tracing stack | `4b02b22`, landed as `e69cf62` | same report |
 | 81 | L5 review: the Python differential cell area, and the flat-top binning row | `Tracer.with_differentials()` defaulted to a flat 1 mm² — a silent wrong absolute level. The area now comes from `SourceGrid.pupil`, and a raw ray batch without `cell_area_mm2` is refused with `ValueError`. The flat-top binning row had been measured on a 0.1 mm grid that the 0.5 mm-spaced rays leave 96 % empty; re-run on the L2 1.6 mm bore grid it reads edge radius 3.3045 mm, edge error 0.3955 mm, 2.480 % peak and 1.653 % mean bore leakage | accepted | `4b02b22`, landed as `e69cf62` | same report |
+
+### 2026-12-14 — hero wavelengths, and colour per eyebox cell
+
+The two items the plan asked for on 2026-12-13 (`docs/plan-2026-12.md`, "After
+Phase K: multi-line spectral source and hero wavelengths"), one line each: the
+spectral source and the sampler for it, then the colour map that consumes it.
+Each landed on `main` with a review already folded in, and rows 83–85 and 87 are
+those corrections. The trace loops are 0 lines changed on both branches.
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 82 | H: a multi-line `SpectralSource` (five line shapes, inverse CDF on the merged knot grid, `EqualPower` and `EqualSpacing` discrete sets) and a hero-wavelength tracer for the scalar and polarized waveguide loops, `Split`/`Terminate` on a dispersive branch | D65 xy RMS `7.71e-5` at `256×4`; prism `Terminate` and `Split` unbiased within `3σ`; `4 == 4` terminations for four refraction events on the dispersive cascade; `1/4/8` threads bit-identical; 115 pytest and `mypy --strict` clean | accepted; two of the first report's headline claims were withdrawn in review (rows 83–84) | `0bd2c13` (branch), landed as `092b8c5` | [`2026-12-14_h-multi-line-spectral-source-and-hero-wavelengths_d9d68d.md`](results-data/worker-reports/2026-12-14_h-multi-line-spectral-source-and-hero-wavelengths_d9d68d.md) |
+| 83 | H review: what the hero sampler was compared against | the first claim was "beats uniform by >256× samples", measured against a pseudo-random uniform baseline. The fair six-way table (Sobol and Pseudo × Hero4+Prod, Single1+Prod, Single1+Unif) reads ~2× fewer samples than single-λ with the product density and 3–4× fewer than uniform under Sobol; ~59× holds only against pseudo-random | claim replaced by the six-way table | `092b8c5` | same, §3 |
+| 84 | H review: the colour-error metric, and the dispersive case that was missing | the first variance benchmark compared two ΔE00-to-white values, which is not a colour error. With per-cell ΔE00 between estimate and reference (`XyzMap::delta_e2000_against`) the claim fell from `13.17×` to `9.32×` (`1.39×` density × `6.71×` rotation). The dispersive case was then measured: `8.12×` Split / `0.31×` Terminate on the N-BK7 cascade, `3.77×` / `0.66×` on the dispersive-entry prism | corrected, and `Terminate` marked wrong for colour | `092b8c5` | same, §4 |
+| 85 | H review: narrow lines, `inv_pdf`, the drift guard and the off-path A/B | 0.05 nm laser lines were lost on the 0.1 nm product grid; merging the source's knots resolves them to `<1e-6` against `lines_to_xyz`. `HeroDetectorHit::inv_pdf` is now documented diagnostic-only, so it cannot be counted twice. The four-fixture drift guard at `1e-12` caught a polarized launch-basis bug. The first A/B read `+10 %` on the expansion plate at 32 threads; 15 single-thread pairs read `+1.82 %` / `−1.05 %`, within spread | accepted; the off path is within noise of `main` | `092b8c5` | same, §5 and §6 |
+| 86 | C: colour per eyebox cell — `ColourMap` with per-cell XYZ, xy, u′v′, McCamy CCT and a validity flag, Δu′v′ and ΔE00 against four whites, luminance uniformity, the display summaries, and error bars from `B` batches | lossless D65 `ΔE00 ≤ 0.1` and `Δu′v′ ≤ 1e-4`; 95 % intervals cover a 10⁷-ray reference in `93.41–94.78 %` across X, Y, Z, u′, v′ and ΔE00 (3 200 observations); one shared KDE bandwidth set keeps a pure luminance edge at `Δu′v′ ≤ 1e-3`; `1/4/8` threads bit-identical; 118 pytest | accepted; `trace.rs` and `hero.rs` 0 lines changed | `e649dcc` (branch), landed as `5980505` | [`2026-12-14_c-review-circular-edge-bias-reference_0e09bb.md`](results-data/worker-reports/2026-12-14_c-review-circular-edge-bias-reference_0e09bb.md) |
+| 87 | C review: the sharp-edge bias table had a circular reference | `Binned (Nearest)` scored `0.0000` because the reference was the same estimator on the same `65,536×4` rays. A closed-form reference (exact coated/uncoated cell area fractions × `S_D65 · T_coated · CMF`) and both grid alignments give Nearest's true MC floor (`0.0054` with the edge on a cell wall, `0.1061` mid-cell) and `CloudInCell`'s alignment-dependent bias (`2.10` on a wall against `0.024` mid-cell) | tables replaced; `0.106` on 15 columns is the realistic figure | `1f9d49d` (branch), landed as `5980505` | same, §3.3 and §4 |
 
 ## 3. Impact graph
 
@@ -383,7 +401,11 @@ w slot is not exactly zero. The bug needed a frame built from an *exact* matrix.
 
 Four defects were found in the L4 and L5 branches after their own gates had
 passed, and three of them were silent: no test failed, no value was NaN, no
-ledger was out of balance.
+ledger was out of balance. The hero and colour branches added seven more, and
+the shape of the failure was the same: five were silent, and none of the seven
+was found by a test that was already in place. What found them was a drift
+guard, a comparison against a reference independent of the code under test, or
+a review asking what a number measured.
 
 | Defect | Metric it corrupted | Before → after | Caught by |
 |---|---|---|---|
@@ -391,13 +413,26 @@ ledger was out of balance.
 | Any other direction-changing `Transmitted` interaction (`11c9f60`) | the same, for every interaction still to come | silently passed through → `valid = false`, counted in `invalid_rays` / `invalid_energy`, warned about and not splatted | the same review: refuse rather than guess |
 | `Tracer.with_differentials()`'s flat 1 mm² (`e69cf62`) | the absolute level of every Python map built with footprints | a plausible wrong irradiance → the area from `SourceGrid.pupil`, or `ValueError` on a raw ray batch | the review, reading the constructor's default |
 | `h_i ∝ d_k` in the first k-NN rule (`e69cf62`) | the 10⁴-hit peak | +8.8 % overshoot from the clustering feedback → 2.83 % with the RMS neighbour distance and square-root damping | the Gaussian target table, which the un-damped rule missed |
+| A pseudo-random uniform baseline for the hero sampler (`092b8c5`) | the sample count hero claims to save | "beats uniform by >256× samples" → 3–4× against uniform and ~2× against single-λ with the product density under Sobol; ~59× only against pseudo-random | the review asking which sampler the baseline used |
+| `delta_e00_rms` as the difference of two ΔE00-to-white values (`092b8c5`) | the equal-time variance claim | `13.17×` → `9.32×` with true per-cell ΔE00 between estimate and reference | the review asking what the difference measures: a ΔE00 to white is not a colour error between two maps |
+| 0.1 nm product grid with no source knots (`092b8c5`) | the XYZ of every narrow-line source | a `0.05 nm` laser line resolved on the wrong spacing → `<1e-6` against `lines_to_xyz` once the source's knots are merged in, with zero-guard knots around disjoint lines | the narrow-line fixture against `lines_to_xyz` |
+| `HeroDetectorHit::inv_pdf` offered as a weight (`092b8c5`) | every companion's contribution | a per-sample `1/p` that an accumulation could multiply in a second time, silent on a smooth scene → documented diagnostic-only; `weights` already carry `S / (N p)` | the review reading the hit against the estimator |
+| The Jones launch basis taken at launch (`092b8c5`) | the field of every polarized hero hit | `trace.rs` resolves `JonesVector::to_field` in the first hit's own `(ŝ, p̂_in)` plane of incidence; the hero loop resolved it in `launch_basis(&ray.direction)` before the first hit, reading `0.04778` against `0.04125` on the oblique `facet_array` launch → `<1e-12` on all four fixtures once deferred | the monochromatic drift guard, which is the only test that compares the hero loop against `Tracer::trace` |
+| A reference of Nearest on Nearest's own rays (`5980505`) | the whole sharp-edge bias table | `0.0000` by construction → `0.0054` on a cell wall and `0.1061` mid-cell for Nearest, and `2.10` of CIC edge bias on a wall against `0.024` mid-cell | the review noticing that the reference was the estimator under test |
+| Benchmark pupil axes `half_x 1.5 / half_y 0.4` with `dir = +x, up = +y` (`5980505`) | every number in the cascade table | `axis_u = dir × up = +z` put `±1.5 mm` across the `2.0 mm` slab thickness, reading a `55.6` ΔE00 mismatch against `BeamLaunch` → `0.4 / 1.5` aligns the geometries and reads `0.1400` CIC and `0.0123` M1 | the `55.6` ΔE00 mismatch itself, which was the benchmark's geometry and not the engine's |
 
 The thread is the one §3.7 records too: the gates were green. L4's Coddington
 check, its finite-difference table and its tube comparison all passed with the
 ThinLens hole in them, because none of those fixtures contains a thin lens. L5's
 single-seed 64-pass table was not wrong either — it was un-averaged, and
 `map.peak()` at one pass reads the maximum over cells, which is an order
-statistic, not the bias.
+statistic, not the bias. Hero's two withdrawn claims are the same lesson one
+level up: the sampler was never the broken part. A baseline drawn from the wrong
+generator and a colour error measured against white are both plausible numbers
+that survive every test the branch had, because no test compares the *claim*
+against a fair experiment. The drift guard and the closed-form edge reference are
+what that looks like when it is in place: one compares the new loop against the
+old to `1e-12`, the other removes the estimator from its own reference.
 
 ## 4. Solution paths
 
@@ -699,6 +734,75 @@ fluctuation shrinks `d_k` and raises the kernel splatted there. Damping the
 ratio to a square root is what stops that feedback; Abramson's rule is the same
 idea taken from a smoothed pilot instead of from the raw distance, which is why
 it is the faster and the steadier of the two.
+
+### 4.16 Hero wavelengths: which sampler carries a spectrum
+
+Every number in this table is §5.18's, which carries the table it comes from and
+the commit it belongs to.
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| One wavelength per ray, drawn uniformly on 360–830 nm | the cheapest spectral sampler; knows neither the source nor the observer | `4.43e-4` xy RMSE at 256 Sobol rays and `3.27e-2` under pseudo-random; `~700–1 024` Sobol rays and `~2.23e7` pseudo bundles to reach `1e-4` | the baseline the hero figures are stated against |
+| One wavelength per ray, drawn from the product density `S · (x̄ + ȳ + z̄)` | the same cost per ray, drawn where the source and the eye overlap | `2.16e-4` at 256 rays; `~512` rays to `1e-4` (`~2×` hero) and `~1.16e7` pseudo bundles (`~31×`) | kept: it is the density half of the win, and `HeroDensity::Color` is how a caller gets it |
+| Four wavelengths per bundle, rotated through the product CDF, `DispersionPolicy::Split` | four companions share one path, one pupil point and one Sobol point, and separate only where the optics makes them | `7.71e-5` at `256×4`; equal-time per-cell ΔE00 FoM `9.32×` on the coated cascade (`1.39×` density × `6.71×` rotation), `8.12×` on the dispersive N-BK7 cascade, `3.77×` on the dispersive-entry prism | **adopted**, and the default for colour |
+| Four wavelengths with `DispersionPolicy::Terminate` | pbrt's rule: drop three companions and weight the survivor ×N | `0.31×` on the N-BK7 cascade and `0.66×` on the prism at equal time, for `6.59 ms` per bundle against `8.81 ms` | kept for flux-only runs; **rejected for colour** |
+| pbrt's `TerminateSecondary` at the branch choice | one rule, no branch analysis: the companions die on any material whose index is not constant, before the branch is picked | a waveguide is almost all reflections, so the gain would go at the first internal bounce; the cascade reads `4 == 4` terminations for four refraction events when only refraction separates | **rejected**: branch-aware — a reflection, a TIR and a partial mirror keep the companions, and only a dispersive refraction or a non-zero grating order separates them |
+| The fixed Radziszewski visible density, as pbrt and Mitsuba use | one closed-form curve, no knowledge of the source | — (no separate measurement; it is the fallback for a source that is not spectral) | kept as `HeroDensity::VisibleFallback` |
+| Deterministic M1 quadrature over an `EqualPower` set instead of sampling | no sampling noise at all, where the beam tracer accepts the scene | `0.0123` ΔE00 in `1.68 ms` at 64 λ on the cascade these rows are measured on (§5.19) | the right answer for a planar scene; hero is what a stochastic trace can do |
+| Hero inside `trace.rs` behind a const generic | one hot loop and one layout instead of two | `trace.rs` 0 lines changed here; the off-path A/B reads `+1.82 %` scalar and `−1.05 %` polarized over 15 single-thread pairs, ranges overlapping | **rejected** in favour of a dedicated `hero.rs` module and its own CGU, held to the old loop by a drift test |
+| Hero at `N = 4` | the packet width pbrt and Mitsuba both use | — **a gap**: N is configurable and no table compares other values of N | `N = 4` is the default and is the only one measured |
+
+Why it won: the product density and the rotation multiply, and both are needed.
+The density is the `1.39×` and the four-wavelength rotation the `6.71×` of the
+coated cascade's `9.32×` — a bundle that spends its four rays on wavelengths the
+observer can see, at four different places in the source, and shares everything
+else. The splitting
+policy is the other half, and it is where Taffeta departs from pbrt: a reflection
+does not depend on λ, so a waveguide, which is almost nothing but reflections,
+keeps all four companions down the whole path and pays for the spectrum once, at
+the detector. `Terminate` throws three of four away exactly where the path is
+longest, which is why it reads `0.31×` and `0.66×` on the two dispersive
+fixtures: it is not a cheaper way to get colour, it is a cheaper way to get flux.
+
+The rows are also why the first comparison was misleading. Against a
+pseudo-random uniform baseline hero is `~59×` cheaper, and that number is real —
+it is the QMC gain (`~31×`) times the rotation; against the Sobol uniform
+baseline a solver would actually ship beside it, the sampler saves `3–4×`, and
+`~2×` over single-λ with the same product density. The fair table in §5.18 is
+the one to quote, and the drift guard is what makes the module affordable: a
+separate `hero.rs` is only safe if it is checked, every run, against the loop it
+duplicates.
+
+### 4.17 Colour per eyebox cell: which estimator, and which reference
+
+Every number in this table is §5.19's, which carries the table it comes from and
+the commit it belongs to.
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| M1 deterministic quadrature, 64 `EqualPower` wavelengths | the beam tracer evaluated per wavelength: no spatial noise at all | `0.0123` ΔE00 in `1.68 ms` on the coated cascade and `1.4214` in `6.82 ms` on the dispersive plate, against `13.0575` at 16 λ | **adopted** wherever the beam tracer accepts the scene |
+| Binned `Nearest` | every hit into the cell it lands in | `0.3866` on the cascade and `4.8684` on the plate; `0.0058` ΔE00 with the edge on a cell wall and `0.0628` mid-cell | kept: the only spatially unbiased stochastic estimator |
+| Binned `CloudInCell` | a tent over the four nearest cells | `0.1400` and `2.0489`, 2.4–2.8× below Nearest's `0.3866` and `4.8684` on RMS error, and `0.0237` mid-cell against `0.0628`; but `2.10` ΔE00 of edge bias when a colour step lies on a cell wall | **adopted** for a smooth map; not for a step on a wall |
+| Shared-bandwidth `KDE (Abramson)` | one bandwidth per hit from a smoothed pilot, the *same* bandwidth set for X, Y and Z | `2.1841` on the cascade and `1.8245` on the plate — the best stochastic estimator there — and `Δu′v′ ≤ 1e-3` at a pure luminance edge, at `1.58–4.72` ΔE00 of blur across a sharp step | **adopted** for a smooth dispersive gradient |
+| `KDE (k-NN)` | the bandwidth from the k-th neighbour distance | `2.0526` and `1.9494`: slower than Abramson and no better here | kept as L5's rule; Abramson is the colour default |
+| M1 at 16 `EqualPower` wavelengths | the same quadrature with four times fewer wavelengths | `13.0575` on the dispersive plate | **rejected**: a grating shifts the exit position continuously with λ, so 16 λ is not a reference at all |
+| One bandwidth per channel | the obvious multi-channel KDE: smooth X, Y and Z with their own bandwidths | no separate measurement; the shared set is what the test pins (`Δu′v′ ≤ 1e-3`) | **rejected by construction**: three channels smoothed differently invent chroma at a luminance edge, where the eye is most sensitive to it |
+| Per-batch point estimates, averaged | one map per batch, then an average of maps | biased on a functional as nonlinear as ΔE00 or u′v′ (finite-sample Jensen) | **rejected**: the estimate is taken on the pooled mean map, and only the spreads come from the batches |
+| Analytical delta method for the nonlinear cells and the twelve summaries | CIEDE2000 derivatives per cell, and one derivation per summary metric | the jackknife agrees with the delta method on u′ and v′ to `<5 %`, and covers `93.4–94.8 %` | **adopted**: one leave-one-batch-out jackknife for every nonlinear cell and summary |
+| The sharp-edge reference being Nearest on the same rays | no new code, and the table looked perfect | `0.0000` by construction | **rejected**: a closed-form reference, with the edge on a cell wall and mid-cell (§7 item 27) |
+
+Why it won: there is no single winner, and the numbers say which is which.
+`M1` wins outright on a planar scene, by an order of magnitude, and the only
+reason it is not the answer everywhere is that the beam tracer refuses a curved
+surface or a finite source. Among the stochastic estimators the map decides:
+`Nearest` where a colour step lands on a cell wall, `CloudInCell` where it does
+not, the shared-bandwidth KDE where the colour is a continuous gradient. The
+edge table is the decisive one — the same four estimators, the same
+`65,536 × 4` rays, and a change of alignment from `16` to `15` columns moves
+Nearest by `20×` — which is why it took a second review to state them at all. And
+the shared bandwidth is the choice that made a colour KDE possible: a KDE that
+smooths each channel by its own rule turns a luminance edge into a chromatic one,
+which is precisely the artefact a colour map exists to detect.
 
 ## 5. Reference material, by subsystem
 
@@ -1482,7 +1586,205 @@ The cost bench is `#[ignore]`d; release, median of 3, `--test-threads=1`, on the
 | A single-seed 64-pass progressive table | read as "the peak does not converge" | a wrong conclusion about the estimator | 128 seeds × 1 024 passes; the peak does converge, to −1.97 % ± 0.08 % | review report; §7 |
 | The Hachisuka et al. 2008 citation for the whole method | the average-of-passes formulation is Knaus and Zwicker 2011 | the wrong paper for the bias statement | both cited, each for its own half | review report; §7 |
 
-### 5.17 Which method when
+### 5.18 Hero wavelengths and the multi-line spectral source
+
+Fixture set: a free-space detector behind a D65 `SpectralSource`, a graded TiO2
+partial-mirror cascade run non-dispersive (glass `n = 1.52`) and again with a
+dispersive N-BK7 glass, an N-SF11 equilateral prism for the unbiasedness rows, a
+four-mirror N-BK7 cascade for the termination count, two `0.05 nm` laser-line
+fixtures (one line, and a 3-line RGB set), and four drift fixtures (`cascade`,
+`facet_array`, `expansion_plate`, `prism`) for the guard against `Tracer::trace`.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Closed-form visible pdf, integral over 360–830 nm | `<1e-10` (Simpson at 0.1 nm) | 1e-6 | `crates/taffeta-core/src/sampling/hero.rs::tests::visible_pdf_integrates_to_one_on_360_to_830` | `092b8c5` |
+| Closed-form inverse CDF, round trip | `<1e-12` in `u`, `<1e-9` in λ across 360–830 nm | 1e-9 | `…::tests::visible_inverse_cdf_round_trips_to_1e_9` | `092b8c5` |
+| The density against pbrt's `VisibleWavelengthsPDF`, 10 points | `<1e-6` relative at all ten | 1e-6 | `…::tests::visible_pdf_matches_pbrt_at_10_points` | `092b8c5` |
+| pbrt's `TerminateSecondary` weight rule, applied once | `4×` the hero's `inv_pdf`, companions `0`, a second call a no-op | 1e-12 | `…::tests::terminate_secondary_applies_pbrt_weight_rule_once` | `092b8c5` |
+| `SpectralSource` weights, all five shapes | sum `1 ± 1e-14` | 1e-14 | `crates/taffeta-core/src/sampling/spectral.rs::tests::discrete_samples_weights_sum_to_one_and_converge_to_continuous_moments` | `092b8c5` |
+| `EqualPower` moments against the continuous density, `n = 600` | mean `<1e-3 nm`, variance `<1e-3` relative | 1e-3 | same | `092b8c5` |
+| Gaussian FWHM, Lorentzian truncation, split-Gaussian peak, skew-normal limit at `α = 0` | FWHM `<1e-4` relative; peak strictly at `centre_nm`; skew reduces to the Gaussian | 1e-4 | `…::tests::gaussian_line_reproduces_analytic_fwhm_mean_and_variance`, `…::lorentzian_line_reproduces_analytic_fwhm_and_truncates`, `…::split_gaussian_keeps_peak_at_centre_and_is_asymmetric`, `…::skew_normal_reduces_to_gaussian_at_zero_and_skews_smoothly` | `092b8c5` |
+| Invalid input (zero FWHM, empty line set, negative weight) | rejected | exact | `…::tests::spectral_source_rejects_invalid_inputs` | `092b8c5` |
+| Narrow lines: one `0.05 nm` line and a 3-line RGB set | `<1e-6` against `lines_to_xyz`; per channel `<2e-5` at `16 384×4` Sobol | 1e-6 | `crates/taffeta-waveguide/tests/hero.rs::narrow_laser_lines_product_density_matches_lines_to_xyz` | `092b8c5` |
+| D65 xy with `256 × 4` hero and the product density | `rms_xy = 7.71e-5` (exact `0.312727, 0.329023`) | 1e-4 | `…::product_density_d65_reproduces_xy_with_256_samples_and_beats_uniform_by_10x` | `092b8c5` |
+| Prism unbiasedness, `Terminate` and `Split` | every illuminated cell `<3σ` against independent per-ray λ (N-SF11 equilateral) | 3σ | `…::prism_unbiasedness_terminate_and_split_within_3_sigma` | `092b8c5` |
+| Branch-aware termination, N-BK7 four-mirror cascade | `4 == 4` terminations per bundle, equal to the refraction events | exact | `…::branch_aware_termination_on_dispersive_cascade` | `092b8c5` |
+| M1 quadrature against hero, and against a 1 000-point sum | `<3σ` vs hero; `<1e-9` vs the 1 000-point sum | 1e-9 | `…::m1_quadrature_matches_hero_within_3_sigma_and_1000_point_sum_to_1e_9` | `092b8c5` |
+| Polarized hero against scalar, with roulette and M3 weight windows | `<1e-12` on ideal splitters; unbiased with M3 | 1e-12 | `…::polarized_hero_matches_scalar_and_supports_roulette_and_weight_windows` | `092b8c5` |
+| Drift guard: monochromatic hero against `Tracer::trace` and `trace_polarized`, four fixtures | exact `<1e-12` on the ledger and the hits; `<3.5σ` unbiased and `<1e-11` ledger closure under `RussianRoulette` | 1e-12 | `…::monochromatic_hero_drift_guard_across_four_fixtures` | `092b8c5` |
+| Determinism at 1, 4 and 8 rayon threads | bit-identical `to_bits()`, scalar and polarized | exact | `…::hero_determinism_bit_identical_at_1_4_8_threads` | `092b8c5` |
+| L4 ray differentials asked of a hero trace | `Error::InvalidParameter`, scalar and polarized | exact | `…::hero_refuses_differentials_clearly` | `092b8c5` |
+| Python: the five line shapes, both discrete sets, the pdf round trip, `256×4` D65 xy, prism Split and Terminate | 115 pytest, `mypy --strict` clean on 17 files, 163/163 stub definitions | all pass | `crates/taffeta-py/tests/test_hero.py` (4 tests) | `092b8c5` |
+
+#### Benchmarks
+
+All three tables are from `docs/hero-wavelengths-report.md` (§3, §4 and §5). The
+benches are `#[ignore]`d and were run in release with `--test-threads=1`; the D65
+table averages 64 seeds and the variance tables 32, and the FoM is
+`(Var_ref · t_ref) / (Var_method · t_method)` at equal wall-clock time.
+
+The fair six-way D65 comparison, exact white `xy = (0.312727, 0.329023)`, RMS `xy`
+error at each sample count:
+
+| Samples `N` | `Sobol` Hero4+Prod | `Sobol` Single1+Prod | `Sobol` Single1+Unif | `Pseudo` Hero4+Prod | `Pseudo` Single1+Prod | `Pseudo` Single1+Unif |
+|---:|---:|---:|---:|---:|---:|---:|
+| 64 | `5.44e-4` | `1.31e-3` | `4.56e-3` | `7.02e-3` | `4.58e-2` | `6.62e-2` |
+| 256 | **`7.71e-5`** | `2.16e-4` | `4.43e-4` | `3.72e-3` | `2.33e-2` | `3.27e-2` |
+| 1 024 | `1.63e-5` | **`1.84e-5`** | **`4.66e-5`** | `1.93e-3` | `1.24e-2` | `1.79e-2` |
+| 4 096 | `2.45e-6` | `5.08e-6` | `1.20e-5` | `9.71e-4` | `5.62e-3` | `8.04e-3` |
+| 16 384 | `1.99e-6` | `2.01e-6` | `2.09e-6` | `4.25e-4` | `2.68e-3` | `4.05e-3` |
+| 65 536 | `1.97e-6` | `1.97e-6` | `1.98e-6` | `2.40e-4` | `1.33e-3` | `1.84e-3` |
+
+Samples to reach `1e-4` RMS `xy`, which is the row the decision rests on:
+`Sobol` Hero4+Prod `256`, Single1+Prod `~512` (`~2×`), Single1+Unif `~700–1 024`
+(`~3–4×`); all three Sobol curves hit the `1.97e-6` discretisation floor of the
+D65 table at `16 384`. Under pseudo-random, extrapolated by `1/√N` from the
+65 536 row: Hero4+Prod `~3.8e5` bundles, Single1+Prod `~1.16e7` rays (`~31×`) and
+Single1+Unif `~2.23e7` (`~59×`, of which `~1.9×` is the product density and
+`~31×` the four-wavelength rotation).
+
+Equal-time per-cell ΔE00, true CIEDE2000 between each estimate cell and its
+reference cell (`XyzMap::delta_e2000_against`), both converted against the
+reference map's mean white:
+
+| Fixture | Method | `N` | Time/run | RMS `ΔE00` | FoM vs `Single1+Src` | FoM vs `Single1+Prod` |
+|---|---|---:|---:|---:|---:|---:|
+| Non-dispersive coated cascade (`0.00` terms/ray) | `Hero4 + Prod (Split)` | 1 024 | 8.07 ms | **1.029** | **`9.32×`** | **`6.71×`** |
+| | `Single1 + Prod` | 3 120 | 7.37 ms | 2.790 | `1.39×` | `1.00×` |
+| | `Single1 + Src` | 3 120 | 6.62 ms | 3.468 | `1.00×` | — |
+| Dispersive N-BK7 cascade (`4.00` terms/ray at exit) | `Hero4 + Prod (Split)` | 1 024 | 8.81 ms | **1.039** | **`8.12×`** | **`5.57×`** |
+| | `Hero4 + Prod (Terminate)` | 1 024 | 6.59 ms | 6.147 | `0.31×` | `0.21×` |
+| | `Single1 + Prod` | 4 648 | 11.11 ms | 2.183 | `1.46×` | `1.00×` |
+| | `Single1 + Src` | 4 648 | 9.99 ms | 2.779 | `1.00×` | — |
+| Dispersive-entry N-SF11 prism (`1.00` terms/ray at entry) | `Hero4 + Prod (Split)` | 1 024 | 1.96 ms | **5.333** | **`3.77×`** | **`3.75×`** |
+| | `Hero4 + Prod (Terminate)` | 1 024 | 1.39 ms | 15.082 | `0.66×` | `0.66×` |
+| | `Single1 + Prod` | 1 024 | 0.93 ms | 14.959 | `1.01×` | `1.00×` |
+| | `Single1 + Src` | 1 024 | 0.81 ms | 16.055 | `1.00×` | — |
+
+Off-path A/B against `main` `7b8e987`, interleaved release runs of two compiled
+harnesses, on the default monochromatic loops (`trace.rs` 0 lines changed):
+
+| Workload (default monochromatic path) | Pairs | `main` median `[min..max]` | `092b8c5` median `[min..max]` | Delta |
+|---|---:|---|---|---|
+| H2 40-facet det. scalar (25 rays, `1e-6`) | 5 | `5.77 ms` `[5.68..6.13]` | `5.66 ms` `[5.50..5.78]` | `−1.91 %` |
+| H2 40-facet det. polarized (25 rays, `1e-6`) | 5 | `10.84 ms` `[10.59..11.26]` | `10.68 ms` `[10.64..11.19]` | `−1.48 %` |
+| H2 40-facet roulette scalar (2 048 rays) | 5 | `24.29 ms` `[24.17..25.20]` | `24.13 ms` `[23.98..24.54]` | `−0.66 %` |
+| H2 40-facet roulette polarized (2 048 rays) | 5 | `30.77 ms` `[30.47..31.40]` | `30.89 ms` `[30.52..31.04]` | `+0.39 %` |
+| Expansion plate det. scalar (32 threads) | 15 | `43.00 ms` `[40.40..51.70]` | `44.90 ms` `[42.10..53.90]` | `+4.42 %` (28 % multi-thread jitter) |
+| Expansion plate det. polarized (32 threads) | 15 | `66.80 ms` `[63.70..79.60]` | `71.90 ms` `[65.00..78.90]` | `+7.63 %` (25 % multi-thread jitter) |
+| Expansion plate det. scalar (`RAYON_NUM_THREADS=1`) | 15 | `297.00 ms` `[293.70..309.60]` | `302.40 ms` `[299.00..318.60]` | `+1.82 %` (overlapping) |
+| Expansion plate det. polarized (`RAYON_NUM_THREADS=1`) | 15 | `446.70 ms` `[438.10..462.70]` | `442.00 ms` `[435.80..451.30]` | `−1.05 %` (faster) |
+
+The 15-pair single-threaded rows are the measurement: the `+4.42 %` and `+7.63 %`
+on a 43 ms test are rayon scheduling, and §7 item 26 keeps both readings.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Hero against a pseudo-random uniform baseline | the first claim was ">256× fewer samples than uniform" | the QMC factor was folded into the sampler's gain | the six-way table stands in its place: `3–4×` against Sobol uniform and `~2×` against single-λ with the product density, `~59×` against pseudo-random | report §3; §7 item 23 |
+| `delta_e00_rms` as `\|ΔE00(est, white) − ΔE00(ref, white)\|` | not a colour error; it read `13.17×` | a variance claim on the wrong functional | per-cell `XyzMap::delta_e2000_against`, `9.32×` | report §6; §7 item 24 |
+| Leaving the dispersive case unmeasured | `Terminate` looked acceptable on the non-dispersive cascade | it reads `0.31×` and `0.66×` FoM for colour | `Split` is the colour default; `Terminate` is for flux only | report §4; §7 item 25 |
+| A 0.1 nm product grid with no source knots | a `0.05 nm` laser line resolved on the grid's spacing, not the line's | a laser source would be mis-coloured | the source's knots merged in, with zero-guard knots around disjoint lines | report §6 |
+| `HeroDetectorHit::inv_pdf` offered as a weight | invites multiplying `1/p` a second time | a silent double count on every companion | documented diagnostic-only; `weights` already carry `S / (N p)` | report §1 |
+| `TerminateSecondary` at the branch choice (pbrt's placement) | the companions die on the branch, including a reflection | a waveguide would lose them at the first bounce | branch-aware, only a dispersive refraction or a grating order separates | report §1 |
+| Mitsuba's rounded span constants in the inverse CDF | endpoint error at `λ = 830 nm` | — | exact `f64` `tanh(1.2816)` / `tanh(2.1024)`, cancellation-free convex combination | report §6 |
+| The 32-thread expansion-plate A/B as a regression | `+4.4 %` scalar and `+7.6 %` polarized, on a 43 ms test with 25–28 % jitter | a false regression, or a false win | 15 single-thread pairs: `+1.82 %` / `−1.05 %`, overlapping | report §5; §7 item 26 |
+| Other values of `N` than 4 | the plan makes N configurable | **a gap**: no table compares `N = 2, 4, 8` on the same fixture | `N = 4` is the only one measured | report §1 |
+
+### 5.19 Colour per eyebox cell
+
+Fixture set: the graded TiO2 partial-mirror cascade on a `16 × 4` eyebox grid, the
+coated diffractive expansion plate on `12 × 4`, the coated/uncoated step at
+`x = 0` on both a `16 × 4` grid (edge on a cell wall) and a `15 × 4` grid (edge
+mid-cell), and a Python half-aperture. Every stochastic row is Sobol hero
+sampling at `2 048 × 4` averaged over 16 seeds; the references are deterministic
+`M1` at 200 `EqualPower` wavelengths for the cascade and 100 for the plate, and a
+closed-form integral for the step.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Achromatic lossless D65: `ΔE00` and `Δu′v′` | `≤0.1` and `≤1e-4` everywhere; CCT `6504 ± 50 K` valid, 532 nm flagged invalid | 0.1 and 1e-4 | `crates/taffeta-waveguide/tests/colour_eyebox.rs::achromatic_lossless_d65_has_delta_e00_under_0_1_and_duv_under_1e_4` | `5980505` |
+| TiO2 cascade hero xy against a 200-λ `EqualPower` M1 sum, per cell | every lit cell within `3σ` | 3σ | `…::tio2_cascade_hero_xy_agrees_with_deterministic_per_lambda_sum_within_3_sigma` | `5980505` |
+| Photometric units, collimated D65 | `<1e-6` relative on M1 (`2.5 W` over `100 mm²`), `<1e-5` on hero `16 384×4`; cd/m² `<1e-6` | 1e-6 and 1e-5 | `…::photometric_units_collimated_d65_matches_analytic_lux_to_1e_6` | `5980505` |
+| Jackknife SE against the analytical multivariate delta method, u′ and v′ | `<5 %` relative on every lit cascade cell (`B = 20`) | 5 % | `…::jackknife_uv_se_matches_multivariate_delta_method` | `5980505` |
+| 95 % CI coverage against a 10⁷-ray reference (400 trials × 8 cells, `B = 16`) | X `93.41 %`, Y `93.50 %`, Z `93.41 %`, u′ `93.75 %`, v′ `94.78 %`, ΔE00 `94.56 %` | 93–97 % | `…::bench_ci_coverage_95_against_1e7_reference` (`#[ignore]`d) | `5980505` |
+| Shared-bandwidth KDE at a pure luminance edge | `Δu′v′ ≤ 1e-3` for `KDE-Abramson` and `KDE-kNN` on a hard half-aperture D65 edge | 1e-3 | `…::kde_colour_no_false_chroma_at_pure_luminance_edge` | `5980505` |
+| Determinism and closure, `Nearest` / `CIC` / `Abramson` / `k-NN` | bit-identical at 1, 4 and 8 threads; XYZ and energy closure `<1e-12` relative | 1e-12 | `…::colour_map_determinism_1_4_8_threads_and_energy_xyz_closure` | `5980505` |
+| Python: `ColourMap`, `colour_map_from_hero_batches`, `ColourWhite`, `PhotometricCalibration`, `ColourSummary` | 118/118 pytest, `mypy --strict` clean on 18 files, 171/171 stub definitions | all pass | `crates/taffeta-py/tests/test_colour_eyebox.py` (2 tests) | `5980505` |
+
+#### Benchmarks
+
+All three tables are from `docs/colour-eyebox-report.md` §3. One `#[ignore]`d
+bench, release, `--test-threads=1`:
+`cargo test --release -p taffeta-waveguide --test colour_eyebox bench_equal_time -- --ignored --nocapture --test-threads=1`.
+
+TiO2 graded partial-mirror cascade, `16 × 4`, reference 200-λ M1:
+
+| Method | Budget | Time / run | Per-cell `ΔE00` RMS | Notes |
+|---|---:|---:|---:|---|
+| `M1 (BeamTracer)` | 16 `EqualPower` λ | **0.61 ms** | 0.4294 | quadrature error against the 200-λ reference |
+| `M1 (BeamTracer)` | 64 `EqualPower` λ | **1.68 ms** | **0.0123** | ~10× faster and 31× lower error than Binned Nearest |
+| `Binned (CloudInCell)` | 2 048 × 4 Sobol | 16.17 ms | **0.1400** | 2.76× below Nearest; mirror edges sit inside cells, away from the CIC leakage |
+| `Binned (Nearest)` | 2 048 × 4 Sobol | 16.39 ms | 0.3866 | no spatial bias, more cell-scale variance |
+| `KDE (Abramson)` | 2 048 × 4 Sobol | 17.18 ms | 2.1841 | blurs the mirror apertures into the dark gaps |
+| `KDE (k-NN)` | 2 048 × 4 Sobol | 17.87 ms | 2.0526 | the same aperture blur |
+
+Coated diffractive expansion plate, `12 × 4`, reference 100-λ M1. `BeamTracer`
+evaluates the same `GuidedGrating` equation and efficiency table as the ray
+tracer — checked at `65 536 × 4` Sobol rays, `rel_Y_diff = 3.30e-3` and per-cell
+`ΔE00 RMS = 0.93` — so there is no grating-model mismatch; the `7.90 %` raw
+radiant-energy difference is the UV `< 360 nm` tail of D65, where
+`HeroDensity::Color` puts no probability and `ȳ = 0`.
+
+| Method | Budget | Time / run | Per-cell `ΔE00` RMS | Notes |
+|---|---:|---:|---:|---|
+| `M1 (BeamTracer)` | 16 `EqualPower` λ | 2.33 ms | 13.0575 | too few discrete λ for a dispersive grating |
+| `M1 (BeamTracer)` | 64 `EqualPower` λ | **6.82 ms** | **1.4214** | ~9× faster and lowest error once λ is resolved |
+| `KDE (Abramson)` | 2 048 × 4 Sobol | 73.23 ms | **1.8245** | best stochastic estimator, 2.67× below Nearest |
+| `KDE (k-NN)` | 2 048 × 4 Sobol | 82.11 ms | 1.9494 | smooths the continuous dispersive gradient |
+| `Binned (CloudInCell)` | 2 048 × 4 Sobol | 65.26 ms | 2.0489 | 2.38× below Nearest |
+| `Binned (Nearest)` | 2 048 × 4 Sobol | 64.95 ms | 4.8684 | the noisiest |
+
+Bias at a sharp colour edge, coated against uncoated at `x = 0`, all four
+estimators on the same `65 536 × 4` Sobol rays, the reference the closed-form
+integral and not a second estimator:
+
+| Alignment | Method | All-cell `ΔE00` RMS | Edge-cell RMS | Edge-cell max | Straddle cell RMS |
+|---|---|---:|---:|---:|---:|
+| Edge on a cell wall (`16 × 4`) | `Binned (Nearest)` | **0.0054** | **0.0058** | **0.0087** | — |
+| | `Binned (CloudInCell)` | 0.7428 | 2.0991 | 2.5632 | — |
+| | `KDE (Abramson)` | 1.6940 | 4.7186 | 5.4887 | — |
+| | `KDE (k-NN)` | 1.8135 | 4.9974 | 5.9069 | — |
+| Edge mid-cell (`15 × 4`) | `Binned (Nearest)` | 0.1061 | 0.0628 | 0.1103 | 0.0788 |
+| | `Binned (CloudInCell)` | **0.0324** | **0.0237** | **0.0394** | **0.0264** |
+| | `KDE (Abramson)` | 0.7304 | 1.5838 | 2.3379 | 0.1948 |
+| | `KDE (k-NN)` | 0.8836 | 1.9593 | 2.9225 | 0.0202 |
+
+The 16-column Nearest row is the one to distrust: `0.0054` is flattered by Sobol
+points aligning with power-of-two cells, and `0.1061` on 15 columns is the
+realistic figure. Both are kept, because the pair is what shows that CIC's error
+is alignment-dependent and Nearest's is not.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| A reference of `Binned (Nearest)` on the same rays | `0.0000` by construction, and a table that agreed with itself | a zero error that means nothing | closed-form reference, both alignments | report §4; §7 item 27 |
+| The 16-column alignment as the headline row | Sobol points align with power-of-two cells | Nearest's error understated by `20×` | both tables kept; `0.1061` on 15 columns is quoted | commit `5980505`; §7 item 27 |
+| Benchmark pupil axes `half_x 1.5 / half_y 0.4` with `dir = +x, up = +y` | `axis_u = dir × up = +z`, so `±1.5 mm` lay across the `2.0 mm` slab and the cascade read a `55.6` ΔE00 mismatch against `BeamLaunch` | a benchmark measuring its own geometry error | `0.4 / 1.5`: `0.1400` CIC and `0.0123` M1 | report §4 |
+| One bandwidth per channel | would smooth X, Y and Z differently | chroma invented at a luminance edge | one shared set derived from `X + Y + Z`; the test pins `Δu′v′ ≤ 1e-3` | report §1 |
+| Point estimates as the mean of per-batch estimates | biased on u′v′ and ΔE00, which are nonlinear | a finite-sample Jensen bias in every reported colour | estimate on the pooled mean map; the batches give only the spreads | report §1 |
+| The analytical delta method for the nonlinear cells and the twelve summaries | one CIEDE2000 derivative per cell and one derivation per summary metric | — | leave-one-batch-out jackknife, within `5 %` of the delta method on u′ and v′ | report §5 |
+| 512 rays per batch on the Python half-aperture | Gaussian tails reach the dark half at `Y ~ 1e-5` carrying single-ray spectral noise (`Δu′v′ = 0.0029`) while the edge cells stay `<1e-3` | a dark-region artefact read as a colour error | more rays per batch; the edge assertion is what the test pins | report §4 |
+| A shared-bandwidth KDE on a sharp colour edge | `1.58–4.72` ΔE00 RMS of smoothing bias | a step becomes a ramp | route a step to `Nearest` (wall) or `CloudInCell` (mid-cell), or to M1 | §4.17; §6 |
+| Photopic `V(λ)` as an observer-independent luminance | exact only for `Cie1931_2deg`, where `ȳ ≡ V` | a lux figure that moves with the observer | documented; other observers' luminance channel is what `Y` is | report §6 |
+
+### 5.20 Which method when
 
 The plan's rule, with the numbers this document records behind it. "Planar"
 means a plate or facet array whose surfaces the beam tracer accepts.
@@ -1500,6 +1802,12 @@ means a plate or facet array whose surfaces the beam tracer accepts.
 | A scattered hit list, imported points, unequal weights, or no tracer to change | `AdaptiveKde` — `Abramson` for weighted or fast, `Knn` for unweighted point clouds, `ProgressiveKde` for streaming passes | 2.1–2.7× better peak than a fixed bandwidth, 13.8–24.1 ms at 10⁵ hits, and always a peak lower bound (§5.16) |
 | A sharp bore or aperture edge, and no source grid | tubes if the grid exists, otherwise differentials; **not** a KDE | 43–57 % bore leakage for a KDE against 0.000 % for tubes and 0.49 % mean for differentials (§5.16) |
 | A quick reference, or more than about 10 hits per cell | `Binning` (`CloudInCell` or `Nearest`) | 1.30 ms at 10⁵ hits and 13.57 ms at 10⁶, with no bandwidth assumption (§5.16) |
+| A colour map of a planar scene the beam tracer accepts | `BeamTracer::trace_spectral_xyz` at 64 `EqualPower` wavelengths | `0.0123` ΔE00 in `1.68 ms` on the coated cascade and `1.4214` in `6.82 ms` on the dispersive plate, against `13.06` at 16 λ (§5.19) |
+| A chromatic map of a scene the beam tracer refuses — curved, freeform, a finite source, a roulette survivor — with smooth colour | hero sampling, `HeroDensity::Color` and `DispersionPolicy::Split` | `9.32×` equal-time per-cell ΔE00 FoM on the coated cascade, `8.12×` on the dispersive N-BK7 cascade and `3.77×` on the dispersive-entry prism; `Terminate` reads `0.31×` and `0.66×` (§5.18) |
+| A colour step or aperture edge in a stochastic map | `Binning` with `Nearest` | `0.0058` ΔE00 with the edge on a cell wall and `0.0628` mid-cell — the only spatially unbiased estimator — where CIC adds `2.10` on a wall (§5.19) |
+| A smooth stochastic colour map with more than about 10 hits per cell | `CloudInCell`, or the shared-bandwidth `KDE (Abramson)` where the colour is a continuous dispersive gradient | CIC 2.4–2.8× below Nearest on RMS error (`0.1400` against `0.3866`, and `0.0237` against `0.0628` mid-cell); Abramson `1.8245` against `2.0489` and `4.8684` on the plate, but `1.58–4.72` ΔE00 of blur at a step (§5.19) |
+| Which importance density a hero trace draws from | `Color { observer }` = `S·(x̄ + ȳ + z̄)` for chromaticity, `Photometry` = `S·V` for luminance, `Radiometry` = `S` for UV or IR flux, `Response` for a camera or filter, `VisibleFallback` when the source is not known | the product density is `1.39×` of the coated cascade's `9.32×` and the four-wavelength rotation the other `6.71×`; `Color` samples only where `x̄ + ȳ + z̄ > 0` (360–830 nm), so a UV or IR budget needs `Radiometry` (§5.18) |
+| Nothing about colour: a monochromatic trace | the default loops; hero is a separate module in its own CGU | `trace.rs` 0 lines changed; the off path reads `+1.82 %` scalar and `−1.05 %` polarized over 15 single-thread pairs, ranges overlapping (§5.18) |
 
 ## 6. Open targets
 
@@ -1520,10 +1828,15 @@ what would move them.
 | A second bench for L4 beyond one singlet and the plane | L4 report | the differentials are checked against M1 on the plane, against tubes on one singlet, and against a 10⁷-ray reference on the planar H2 array; no curved or freeform scene yet | **open** | the L3 curved plate (R = −40 mm, point source) with differentials instead of tubes, where the footprint and the tube mesh should agree away from the edge |
 | M2 control variates ≥ 10× variance reduction; M3 weight windows ≥ 3× fewer rays | M2/M3 | M2 149.8×/279.3× on the polarized H2 array at 0.952× per-ray time (1.47× wall clock to 0.2 % RMS including the M1 build, 29.5× excluding); M3 3.97× / >18.7× / 5.91× on 40 facets / 2-D facets / 2-D plate; M3+M2 39× lower variance per ray than M2 alone | **both met, with a wall-clock caveat** | the caveat is the build: M2 alone beats M3+M2 in wall clock at 1 % and 0.2 % (52.6 ms against 72.0 ms); M3+M2 wins below about 0.05 % |
 | Watch: the 2-D plate's 256-seed bias under M3 | M3 acceptance | 2.90 SE on both scalar and S0, against a 3 SE gate | **inside the gate, closest to it** | more seeds or a per-scene gate; record the number every time M3 is touched |
-| Colour per eyebox cell: XYZ through the CIE observers, then u′v′ and ΔE00 maps | plan §"Colour metrics through `taffeta-color`" | `taffeta-color` has `XyzMap`, Δu′v′ and CIEDE2000 and is tested on uniform maps; no eyebox map carries colour yet, and the hero-wavelength source it needs is not built | **not started** | the multi-line spectral source first, then the per-cell XYZ accumulation |
+| Colour per eyebox cell: XYZ through the CIE observers, then u′v′ and ΔE00 maps | plan §"Colour metrics through `taffeta-color`" | landed as `5980505` on top of the hero source (`092b8c5`): per-cell XYZ in W × CMF (lux or cd/m² with a `PhotometricCalibration`), xy, u′v′, McCamy CCT with a validity flag, Δu′v′ and ΔE00 against four whites, luminance uniformity, the display summaries, and 95 % intervals that cover a 10⁷-ray reference in `93.41–94.78 %` | **met** | the four rows below are what it leaves open |
+| The multi-line spectral source with hero wavelengths | plan §"After Phase K: multi-line spectral source and hero wavelengths" | landed as `092b8c5`: five line shapes on an inverse-CDF domain, the `0.05 nm` lines resolved to `<1e-6`, four wavelengths per bundle, and `9.32×` equal-time per-cell ΔE00 on the coated cascade (`8.12×` dispersive, `3.77×` on a prism) | **met**, with the three corrections in §7 items 23–25 | an `N` sweep (only `N = 4` is measured) and the near-critical-angle variance `Terminate` adds where a companion refracts while the hero TIRs (§5.18) |
+| L4 ray differentials on a hero trace | L4 and hero reports | `Tracer::trace_one_hero` and `trace_one_hero_polarized` return `Error::InvalidParameter` when `with_differentials` is enabled | **open by design** | the transport has to learn a per-companion footprint, which a `Split` bundle does not have; a colour map and a footprint map stay separate runs until then |
+| A shared-bandwidth colour KDE on a sharp colour or aperture edge | the colour review | `1.58–4.72` ΔE00 RMS of smoothing bias across the coated/uncoated step, against `0.0237` for CIC mid-cell and `0.0058` for Nearest on a wall | **open, and not closable inside a KDE** | `Nearest` or `CloudInCell` when a step is present, M1 when the scene is planar; the shared bandwidth cannot fix it, because the smoothing that removes the false chroma is the same smoothing that blurs the step |
+| `HeroDensity::Color` and `Photometry` ignore UV and IR | hero report §8 | the density samples only where `x̄ + ȳ + z̄ > 0` or `V(λ) > 0` (360–830 nm); that is the whole `7.90 %` raw radiant-energy difference against the beam tracer on D65, and `ȳ = 0` there, so no colour is wrong — but a UV or IR flux budget is short | **open, by design** | `HeroDensity::Radiometry` (`S` alone) for a radiometric budget; a product density over the full source support is the alternative, and it needs a detector response that reaches there |
+| Order-statistic confidence intervals need `B ≥ 8` batches | colour report §6 | the delete-one jackknife is asymptotically exact for smooth means and noisy on `max`, `p95` and `fraction_under_jnd` when a cell sits on the JND threshold; the coverage study ran `B = 16` | **open, with a stated floor** | more batches, or a per-metric estimator for the three order statistics |
 | M4's deferred dependencies | plan §M4 | not started; today's scenes have 10–100 surfaces, so the wide BVH is not needed yet | **deferred with a trigger** | `kiddo` (L5, `e69cf62`) and `spade` (the Sobol tube meshes) are in the tree; `obvhs` past ~10³ surfaces is what is left |
 | Monte Carlo manufacturing tolerances (T1–T5) | after Phase K (design) | designed only; the ISO 10110 fields it needs are in place (`d5b2e4c`–`c30a9b2`) | **not started** | T1 perturbation model, then the Sobol sampler already in core |
-| Ghost analysis, multi-line spectral source with hero wavelengths, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | designed only; T7a (the Format 1 gaps) is done | **not started** | — |
+| Ghost analysis, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | designed only; T7a (the Format 1 gaps) is done, and the multi-line spectral source with hero wavelengths that was deferred beside them now lands as `092b8c5` | **not started** | — |
 | Laser gain models G1–G4 | deferred stage | designed only | **deferred by the owner** | — |
 | Publish the Python wheel to PyPI | owner's decision | nothing published; no token in the workflow | **owner's call** | — |
 | G2's 10× verdict: which deterministic row to charge against | G2 report asks the plan to record it | 7× against the 1 % cutoff row, 2.6× against the 0.1 %-converged row (`2e-9`, 310 610 hits/ray, 204 ms, 0.029 %) | **ambiguous** | one sentence in the plan; the choice moves the verdict between 7× and 2.6× |
@@ -1536,9 +1849,11 @@ the prism builder's gate at `ceb5945` on its branch — 1 112 passed, 0 failed,
 the whole workspace suite (`cargo test --workspace`, `clippy -D warnings`,
 rustdoc `-D warnings`, `cargo check -p taffeta-py`, `fmt --check`) after their
 own changes and quote no count; the Python side reads 111 pytest at `e69cf62`.
+The hero and colour branches pass the same five gates and also quote no count —
+115 pytest at `092b8c5` and 118 at `5980505` are the only numbers they state.
 Earlier revisions of this document measured 1 079 passed, 0 failed, 58 ignored
 across 92 test binaries at `af2044c` with `cargo test --release --workspace`
-(raw output not kept). None of these is a whole-tree run at `e69cf62`; §7 lists
+(raw output not kept). None of these is a whole-tree run at `5980505`; §7 lists
 the per-stream counts.
 
 ## 7. Where the sources disagree, and what could not be read
@@ -1601,7 +1916,9 @@ Two sources that disagree are both shown, with an explanation where one exists.
     `af2044c`), 1085 (L3), 1094 (M2), 1095 (M2 follow-up), 1101 (M3). These are
     not contradictions: most gates were run with one workstream's diff applied
     alone, so each count is "the suite plus that diff". Only the `af2044c`
-    number and the `1e3dcee` number are whole-tree runs.
+    number and the `1e3dcee` number are whole-tree runs. The Python counts move
+    the same way, branch by branch: 115 pytest and 163 stub names at `092b8c5`,
+    118 and 171 at `5980505`.
 11. **M2's variance ratios have two generations.** 133.8×/150.5× efficiency and
     30.8×/53.8× map RMS in the first report, at 0.934× per-ray time;
     149.8×/279.3× and 43.1×/206.5× after the drift guard, at 0.952×. Commit
@@ -1683,6 +2000,62 @@ Two sources that disagree are both shown, with an explanation where one exists.
     edge error 0.3955 mm, 2.480 % peak and 1.653 % mean leakage — and only the
     continuous estimators are quoted on the `0.1 mm` grid.
 
+23. **Hero's "beats uniform by >256× samples" against the fair six-way table.**
+    The H report compares the Sobol hero sampler against a *pseudo-random*
+    uniform baseline. That comparison is real, and the pseudo-random curves are
+    where the figure comes from, but it measures the QMC generator as much as
+    the sampler. The six-way table in §5.18 separates the two: against the
+    Sobol uniform baseline a solver would ship beside it, hero needs `3–4×`
+    fewer samples, and `~2×` fewer than single-λ with the same product density;
+    `~59×` stands only against pseudo-random (`~31×` of it the four-wavelength
+    rotation, `~1.9×` the density). The worker report copied into §8 still
+    carries the first claim, which is why it is kept as data and the numbers
+    above are the corrected ones.
+24. **`13.17×` against `9.32×`.** Two different quantities, both reported as
+    the variance figure. The first version's `delta_e00_rms` was
+    `|ΔE00(est, white) − ΔE00(ref, white)|` — a difference of two colour
+    differences to the same white, which is not an error between the estimate
+    and the reference and has no reason to behave like one. With
+    `XyzMap::delta_e2000_against` in its place the equal-time FoM falls from
+    `13.17×` to `9.32×`, and the decomposition is quoted with it: `1.39×` from
+    the product density and `6.71×` from the rotation. The completion message
+    still reads `13.17×`; the crate report, the commit body and §5.18 carry the
+    corrected pair.
+25. **The dispersive case was not measured at first, and it changes the
+    recommendation.** On a non-dispersive cascade `Terminate` looks like a
+    reasonable economy. On the N-BK7 cascade it reads `0.31×` and on the
+    dispersive-entry prism `0.66×` against independent per-ray λ — worse than
+    not using hero sampling at all, for colour. The policy follows: `Split` is
+    the default for colour, `Terminate` for flux. The first report would have
+    supported the opposite recommendation by omission rather than by error.
+26. **The off-path A/B: `+10 %`, then `+4.4 %` / `+7.6 %`, then `+1.82 %` /
+    `−1.05 %`.** The first A/B read `+10 %` scalar on the expansion plate. The
+    committed table reads `+4.42 %` scalar and `+7.63 %` polarized at 32 threads
+    on a 43 ms test with 25–28 % jitter, and `+1.82 %` / `−1.05 %` over 15
+    single-threaded pairs, whose ranges overlap. All three are in §5.18, none of
+    them is a regression, and the 15-pair single-threaded rows are what the
+    verdict rests on; the polarized single-threaded row is faster, which is not
+    claimed either.
+27. **Nearest's `0.0054` ΔE00 against `0.106`.** Same estimator, two grid
+    alignments. At `16 × 4` the colour step lands on a cell wall and the Sobol
+    points align with the power-of-two cells, so the binned error collapses; at
+    `15 × 4` the step bisects a cell and Nearest reads `0.1061`, which is the
+    realistic Monte Carlo floor. The commit states both (`5980505`: "0.106 on
+    15 columns is the realistic figure") and §5.19 keeps both rows. The `16 × 4`
+    row is a best case, not an error: it is what a power-of-two grid plus Sobol
+    stratification gives when the step falls on a wall. The same review that
+    produced it also removed a
+    reference of Nearest against itself, which is §3.8's row and not a
+    disagreement between sources.
+28. **CIC's "2.4–3.3×" names a variance ratio in the prose and an RMS ratio in
+    the tables.** The report's takeaway says CIC "cuts variance by 2.4–3.3×",
+    and the commit body repeats it, but the same report's tables carry RMS
+    errors: `0.3866 → 0.1400` on the cascade (`2.76×` on RMS, `7.6×` on
+    variance), `4.8684 → 2.0489` on the plate (`2.38×`, `5.7×`), and
+    `0.0628 → 0.0237` mid-cell (`2.65×`, `7.0×`). Neither quantity is
+    `2.4–3.3×` over those three pairs. §4.17 and §5.19 quote the RMS ratios,
+    which are the ones the tables support, and say which quantity they are.
+
 ### What could not be read
 
 - **`.references/`** (Opossum, optics-lab, the beam-tracing paper's code,
@@ -1711,7 +2084,13 @@ Two sources that disagree are both shown, with an explanation where one exists.
   re-measured. The two new subsections (§5.15, §5.16) take their tables from
   `docs/l4-differentials-report.md` and `docs/l5-kde-report.md`, which are on
   `main`, and every test name in them was checked against
-  `crates/*/tests/*.rs` at `e69cf62`.
+  `crates/*/tests/*.rs` at `e69cf62`. The hero and colour revision ran no bench
+  and no test either: §5.18 and §5.19 take their tables from
+  `docs/hero-wavelengths-report.md` and `docs/colour-eyebox-report.md` on
+  `main`, and every test name in them was checked against
+  `crates/taffeta-core/src/sampling/{hero,spectral}.rs`,
+  `crates/taffeta-waveguide/tests/{hero,colour_eyebox}.rs` and
+  `crates/taffeta-py/tests/{test_hero,test_colour_eyebox}.py` at `5980505`.
 - **`backup/pre-purge`** is a pre-rewrite snapshot of the 2026-12-10 work
   (73 commits that are not on `main`, 9 missing). Its commit subjects duplicate
   `main`'s under different hashes and it holds no results of its own; it was
@@ -1737,13 +2116,13 @@ Everything in `docs/results-data/`:
 
 | Path | What it is | Size |
 |---|---|---|
-| [`worker-reports/`](results-data/worker-reports/) | the 95 exported worker reports, one per task, oldest first by file name; eleven of them arrived with the 2026-12-14 amendments (L3 ×2, M2 ×2, M3 ×2, the prism bindings, L4 ×2, L5 ×2) | 95 files, 229 kB |
-| [`raw/git-log-main.txt`](results-data/raw/git-log-main.txt) | `git log --format='%h %ad %s%n%b' --date=short main`, 85 commits with bodies | 52 kB |
+| [`worker-reports/`](results-data/worker-reports/) | the 97 exported worker reports, one per task, oldest first by file name; thirteen of them arrived with the 2026-12-14 amendments (L3 ×2, M2 ×2, M3 ×2, the prism bindings, L4 ×2, L5 ×2, the hero source and the colour review) | 97 files, 231 kB |
+| [`raw/git-log-main.txt`](results-data/raw/git-log-main.txt) | `git log --format='%h %ad %s%n%b' --date=short main`, 88 commits with bodies | 57 kB |
 | [`raw/git-log-branches.txt`](results-data/raw/git-log-branches.txt) | logs of `experiment/j2-rqmc`, `backup/pre-purge`, `viewer`, `opticsWolf/c1-colour`, `m1-beams`, `m1b-merge`, `l3-waveguide-tubes` | 4 kB |
 | [`raw/beam-m1-tables-2026-12-13.txt`](results-data/raw/beam-m1-tables-2026-12-13.txt) | my run of `m1_validation_and_speed_tables` at `af2044c` | 52 lines |
 | [`raw/beam-m1b-merge-2026-12-13.txt`](results-data/raw/beam-m1b-merge-2026-12-13.txt) | my run of `m1b_merge_bench_and_profile` at `af2044c` | 21 lines |
 | [`raw/j2-rqmc-report-sections-20-21.md`](results-data/raw/j2-rqmc-report-sections-20-21.md) | report §20 and §21 copied from the experiment branch (they are not on `main`) | 37 kB |
-| [`raw/reference-index.csv`](results-data/raw/reference-index.csv) | every reference value in §5 in machine-readable form: subsystem, quantity, value, tolerance, test, commit; 37 rows (l3, m2, m3) added by the second amendment and 41 (l4, l5, python) by this one | 182 rows, 22 kB |
+| [`raw/reference-index.csv`](results-data/raw/reference-index.csv) | every reference value in §5 in machine-readable form: subsystem, quantity, value, tolerance, test, commit; 37 rows (l3, m2, m3) added by the second amendment, 41 (l4, l5, python) by the third and 41 (spectral, colour, python) by this one | 223 rows, 29 kB |
 
 Nothing here is over 1 MB, so every raw file can be opened directly; no summary
 stub was needed. Nothing was moved out of another worktree — the two files taken
@@ -1759,6 +2138,17 @@ live in the two crate reports (`docs/l4-differentials-report.md`,
 `docs/l5-kde-report.md`) and in the `#[ignore]`d tests they name, whose printed
 lines were quoted into §5.15 and §5.16 rather than copied a third time.
 
+This amendment added two reports and 41 index rows, and refreshed the commit log
+from 85 to 88 commits. Both reports are the hero and colour pair: the H
+completion message, which still carries the two claims that were withdrawn, and
+the C review that replaced the circular edge reference. They are copied for the
+record and cited where they are the only source — §2 rows 82 and 86, and §7
+items 23–25 and 27. The 41 index rows are the 21 `spectral`, 18 `colour` and 2
+`python` rows that §5.18 and §5.19 tabulate. No bench output was added, for the
+same reason as last time: the numbers are the `#[ignore]`d benches' printed
+tables, in `docs/hero-wavelengths-report.md` and
+`docs/colour-eyebox-report.md`, both on `main`.
+
 The main document links to the worker reports by relative path from
 `docs/results.md`, so they read `results-data/worker-reports/…`, and to the raw
 files in this table as `results-data/raw/…`.
@@ -1767,6 +2157,7 @@ files in this table as `results-data/raw/…`.
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | Hero wavelengths (`092b8c5`) and colour per eyebox cell (`5980505`), with the corrections each review folded in: §2 gains rows 82–87 in a new 2026-12-14 subsection, §3.8 seven first-version defects, §4.16 and §4.17 the two solution paths, §5.18 and §5.19 the reference material (three tables each), §5.20 (the "which method when" table, renumbered from §5.17, with six rows added for the hero density and Split against Terminate, M1 at 64 λ, Nearest against CIC at an edge, the shared-bandwidth KDE and the monochromatic path), §6 the colour-per-cell row closed and four rows opened, §7 items 23–28 plus the Python counts in item 10, and §8 two reports, 41 index rows and the commit log refreshed from 85 to 88 commits, with §1's source counts recounted by its own rule. Sources: `docs/hero-wavelengths-report.md` and `docs/colour-eyebox-report.md` on `main`, the two worker reports, the two commit bodies, the plan's "After Phase K: multi-line spectral source and hero wavelengths", and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 | 2026-12-14 | L4 ray differentials (`11c9f60`) and L5 adaptive KDE (`e69cf62`), with the reviews that followed each: §2 gains rows 74–81, §3.1 and §3.2 the differentials-on costs and the off-path A/B rows, §3.5 seven estimator rows, §3.8 the four first-version defects, §4.2 the two rows that read "designed, not built", §4.14 and §4.15 the solution paths, §5.15 and §5.16 the reference material, §5.8 the wheel's counts (111 pytest, 152 names), §5.17 (renumbered from §5.14, with six estimator rows added) the decision table, §6 the L-series row closed plus three new rows, §7 items 18–22, and §8 five reports and 41 index rows with the commit log refreshed to 85 commits. Sources: the two crate reports on `main`, the four L4 and L5 worker reports, two commit messages with bodies, and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 | 2026-12-14 | The prism builder, at the head of `opticsWolf/prism-py` when it was written (now `ed2cc73`, `d1523b9`, `c021995` on `main`): §2 gains rows 71–73, §3.7 the `Frame` bug's impact, §4.13 the solid-versus-row-stack path, §5.3 the prisms' reference values, §5.8 the wheel's new counts (105 pytest, 130 names), and §7 item 17 corrects the affected-population claim. The wheel was built in that revision, so those counts are measured rather than quoted. |
 | 2026-12-13 | First version. Written at `af2044c` on branch `opticsWolf/results-doc`. Sources: 73 commits on `main` with bodies, the `experiment/j2-rqmc` log and report §20–21, six other branches and their worktrees, `docs/plan-2026-12.md`, `docs/format-1.md` headings, the test assertions, 84 worker reports, and two ignored benches plus four test files re-run on 2026-12-13. |
@@ -1774,8 +2165,9 @@ files in this table as `results-data/raw/…`.
 
 Things a later revision should pick up:
 
-- The hero-wavelength source, colour per eyebox cell, M1c and T1–T5; §6 names
-  what each needs.
+- M1c and T1–T5; §6 names what each needs. The hero-wavelength source and colour
+  per eyebox cell are done (`092b8c5`, `5980505`), and what they leave is the
+  list below.
 - A second bench for L4 on a curved or freeform scene, where the footprint and
   the L3 tube mesh have to agree away from the edge; today it rests on one
   singlet and the plane.

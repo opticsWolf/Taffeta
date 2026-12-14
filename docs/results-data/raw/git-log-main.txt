@@ -1,3 +1,91 @@
+5980505 2026-12-14 Colour per eyebox cell: ColourMap with error bars and smooth estimators
+Eyebox::colour_map_from_hero (scalar, polarized, batches) and
+colour_map_from_beam (M1) build a ColourMap: per-cell XYZ in W x CMF,
+lux or cd/m2 with a PhotometricCalibration, xy, u'v', McCamy CCT with a
+validity flag, Delta u'v' and DeltaE00 against the map mean, the source
+white or an explicit white, luminance uniformity, and the display
+summaries (max, mean, p95, fraction under the JND). Dark cells are
+excluded and counted. The trace loops are unchanged.
+
+Uncertainty: point estimates from the pooled mean map; per-cell SE of
+X, Y, Z from batch spread, and of u', v', DeltaE00 and all summary CIs
+from a leave-one-batch-out jackknife (within 5 % of the delta method on
+u', v'). 95 % intervals cover a 1e7-ray reference in 93.4-94.8 % of
+cases across X, Y, Z, u', v', DeltaE00.
+
+AdaptiveKde::estimate_channels smooths X, Y, Z with one shared bandwidth
+set, so a pure luminance edge shows no false chroma (Delta u'v' <= 1e-3).
+
+Estimator choice (docs/colour-eyebox-report.md, Sobol, independent
+references):
+- M1 at 64 wavelengths is best on planar scenes: DeltaE00 0.012 on the
+  coated cascade, 1.42 on the dispersive expansion plate.
+- Binned Nearest is the only spatially unbiased stochastic estimator.
+  Its 0.005 error with the edge on a cell wall is flattered by Sobol
+  points aligning with 16 power-of-two columns; 0.106 on 15 columns is
+  the realistic figure.
+- Cloud-in-cell cuts variance 2.4-3.3x but adds 2.1 DeltaE00 at a colour
+  step that lies on a cell wall.
+- Shared-bandwidth KDE is best on smooth dispersive maps (1.82) and
+  blurs sharp steps by 1.6-4.7.
+
+Also: delta_e2000_xyz, cct_mccamy_checked, JND constants in
+taffeta-color; Python bindings, stubs, example, pytest.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+092b8c5 2026-12-14 Hero wavelengths: multi-line spectral source and 4-wavelength tracing
+SpectralSource in taffeta-core: Gaussian, Lorentzian, split-Gaussian,
+skew-normal and tabulated lines with weights and FWHM cutoffs, sampled by
+inverse CDF (Sobol layout unchanged), plus EqualPower and EqualSpacing
+discrete sets. Source knots are merged into the importance grid, so
+0.05 nm laser lines are resolved (XYZ to 1e-6 of lines_to_xyz).
+
+Hero sampling: N = 4 wavelengths per bundle by CDF rotation, drawn from
+S x (x+y+z), S x V, S, S x response, or the Radziszewski visible pdf
+(from pbrt-v4 and Mitsuba 3, NOTICE rows added). Companions survive every
+reflection, TIR and partial mirror; only a dispersive refraction or a
+non-zero grating order separates them, by Split (colour default, common
+random numbers) or Terminate (pbrt x N rule). Scalar and polarized loops
+in a separate module (trace.rs unchanged), roulette and weight windows on
+the max weight, Eyebox XYZ maps, M1 spectral quadrature, Python bindings.
+
+Measured (docs/hero-wavelengths-report.md):
+- D65 xy RMS 7.7e-5 at 256 x 4. Fair comparison: with Sobol, hero needs
+  2x fewer samples than single-lambda product density and 3-4x fewer than
+  uniform; with pseudo-random about 59x.
+- Equal-time per-cell DeltaE00: 9.3x on the coated cascade (1.4x density,
+  6.7x rotation), 8.1x with Split on a dispersive N-BK7 cascade, 3.8x on
+  a dispersive-entry prism. Terminate loses for colour (0.31x, 0.66x).
+- Prism Split and Terminate unbiased within 3 sigma; terminations equal
+  refraction events; bit-identical at 1/4/8 threads.
+- A drift guard checks monochromatic hero against Tracer::trace and the
+  polarized trace on four fixtures to 1e-12; it caught a polarized launch
+  basis bug, fixed here.
+- Default loops vs main, 15 single-thread pairs: +1.8 % scalar and
+  -1.05 % polarized, within spread.
+
+taffeta-waveguide now depends on taffeta-color (no cycle).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+7b8e987 2026-12-14 Docs: amend results.md for L4 ray differentials and L5 adaptive KDE
+Timeline rows 74-81 and impact rows for the two landed estimators, including
+the reviews that followed each: the ThinLens transport hole and the refusal
+that replaced it, the off-path A/B against main that exposed a +6-13 % layout
+regression, the polarized waveguide arms, the progressive citation and its
+128-seed convergence table, kiddo's default features, and the Python cell
+area that had defaulted to 1 mm2.
+
+Also new: section 3.8 on the four first-version defects, solution paths 4.14
+and 4.15, reference material 5.15 and 5.16 with test names, six estimator
+rows in the "which method when" table (renumbered 5.14 -> 5.17), three new
+open targets, disagreements 18-22, five worker reports, 41 reference-index
+rows and the commit log refreshed to 85 commits. No bench and no test was run
+for this amendment; every number cites its source.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
 e69cf62 2026-12-14 Light-level maps L5: adaptive KDE, progressive shrink, Python bindings
 AdaptiveKde in taffeta-core for scattered hits with no topology and no
 differentials: a Gaussian per hit with k-nearest-neighbour bandwidth
