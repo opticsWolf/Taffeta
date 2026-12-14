@@ -1,7 +1,7 @@
 # Taffeta: results, benchmarks and rejected paths
 
 A reference for every number this project has pinned, measured or failed to
-reach, from the first commit on 2026-12-10 to `4b12e94` on 2026-12-13.
+reach, from the first commit on 2026-12-10 to `e69cf62` on 2026-12-14.
 
 ## 1. How to read this document
 
@@ -62,17 +62,18 @@ line.
 
 | Source type | What it contributed | Rows citing it (§2 and §5) |
 |---|---|---|
-| Commit messages on `main` (79 commits, bodies included) | verdicts, headline ratios, corrections; every row carries the commit it belongs to | 272 |
-| Worker reports, `results-data/worker-reports/*.md` (90 files, 221 kB) | full bench tables, profiles, follow-up rounds, reviewer corrections | 60 |
-| `docs/plan-2026-12.md` (targets, review tables, no-go records) | targets, met/missed verdicts, corrected targets | 48 |
-| Test assertions, `crates/*/tests/*.rs` and `#[cfg(test)]` modules | reference values and their tolerances | 93 |
-| Reports inside the crates (`MILESTONE.md`, `milestone-2-report.md`, `step-4b-*`) | quoted where a worker or the plan points at a section | 5 |
+| Commit messages on `main` (85 commits, bodies included) | verdicts, headline ratios, corrections; every row carries the commit it belongs to | 316 |
+| Worker reports, `results-data/worker-reports/*.md` (95 files, 229 kB) | full bench tables, profiles, follow-up rounds, reviewer corrections | 64 |
+| `docs/plan-2026-12.md` (targets, review tables, no-go records) | targets, met/missed verdicts, corrected targets | 77 |
+| Test assertions, `crates/*/tests/*.rs` and `#[cfg(test)]` modules | reference values and their tolerances | 132 |
+| Two crate reports on `main` (`docs/l4-differentials-report.md`, `docs/l5-kde-report.md`) and the older ones inside the crates (`MILESTONE.md`, `milestone-2-report.md`, `step-4b-*`) | quoted where a worker or the plan points at a section, and the L4/L5 tables in §5.15 and §5.16 | 4 |
 | Measured 2026-12-13 by me: two ignored benches, four pin test files, the whole suite | fresh M1 and M1b timings, confirmation that the pins still pass | 7 rows, plus the suite count in §6 |
 
-§2 and §5 hold 452 content rows; a row can cite more than one source, which is
-why the column sums past 452. A row counts for a source when it names it — a
-commit by its hash, a report by its link, a test as `path::test_name` — so the
-numbers can be checked against the file. The worker reports are the richest
+§2 and §5 hold 526 content rows; a row can cite more than one source, which is
+why the column sums past that. A row counts for a source when it names it — a
+commit by its hash, a report by its link, a test as `path::test_name`, the plan
+by the word — so the numbers can be checked against the file; they were recounted
+for this revision by exactly that rule. The worker reports are the richest
 source; the plan review tables are the authority where the two disagree, because
 they were re-measured on a quiet machine.
 
@@ -82,7 +83,7 @@ they were re-measured on a quiet machine.
 impact graph: which change moved which metric. §4 is the solution paths: for
 each problem, the alternatives that were tried and why the winner won. §5 is
 the per-subsystem reference material, three tables each, closing with a
-"which method when" table (§5.14). §6 lists the targets still open. §7 collects
+"which method when" table (§5.17). §6 lists the targets still open. §7 collects
 the contradictions between sources and the sources that could not be read. §8
 indexes the raw data. §9 records this document's own changes.
 
@@ -195,15 +196,32 @@ Gaps recorded on day one, both later closed:
 
 ### 2026-12-14 — the prism builder, and the `Frame` bug it found
 
-Branch `opticsWolf/prism-py`, on two engine commits made on 2026-12-13 that are
-not on `main` (`d268281` in `taffeta-core`, `e152c32` in `taffeta-waveguide`),
-plus the Python bindings and this revision of the document.
+Branch `opticsWolf/prism-py` when this was written, on two engine commits made
+on 2026-12-13; all three are now on `main` as `ed2cc73` (the engine), `d1523b9`
+(the sections and the solid) and `c021995` (the Python bindings).
 
 | # | What was attempted | Measured result | Decision | Commit | Report |
 |---|---|---|---|---|---|
 | 71 | `Frame::is_unrotated` reading nalgebra's quaternion slots | a half turn about x (`(1, 0, 0, 0)`) was "unrotated" and the identity `(0, 0, 0, 1)` never was, so every point and direction of such a frame skipped the rotation; fixing it exposed a masked sign error in `to_local_point`'s fast path, without which 16 waveguide tests fail | accepted; only exact-matrix frames were exposed (§3.7, §7) | `d268281` | — |
 | 72 | Classical prisms as closed solids of plane facets | minimum deviation 37.180756° (closed form 37.180756°, 1.1e-16 rad apart), the 90° TIR turn at the 45° hypotenuse, the Dove's parallel inverted exit at y = 8.964325 / 5.964325 mm for y₀ = 5 / 8 mm; face apertures tile the solid, every corner on exactly two faces; ledgers close | accepted; 10 Rust tests | `e152c32` | — |
-| 73 | Python bindings for the prism builder | `PrismSection`, `PrismBuilder` and `Prism` bound; a prism is a scene owner beside `Plate`, `Cascade` and `FacetArray`; 10 new pytest, 105 in the wheel, `mypy --strict` clean; the same closed forms to 1e-9 from Python | accepted; nothing published | head of `opticsWolf/prism-py` | — |
+| 73 | Python bindings for the prism builder | `PrismSection`, `PrismBuilder` and `Prism` bound; a prism is a scene owner beside `Plate`, `Cascade` and `FacetArray`; 10 new pytest, 105 in the wheel, `mypy --strict` clean; the same closed forms to 1e-9 from Python | accepted; nothing published | head of `opticsWolf/prism-py`, landed as `c021995` | — |
+
+### 2026-12-14 — L4 ray differentials, L5 adaptive KDE, and the bindings for both
+
+Two estimators for the case L1–L3 leave open, a stochastic trace with no source
+topology: a footprint per ray (L4) and a bandwidth per hit (L5). Both are
+opt-in, and both leave the default loops untouched in codegen.
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 74 | L4 ray differentials, first version: a 6-f64 launch state promoted to 12 on the first interaction that makes the other pair non-zero, exact `Geometry::shape_operator` for conic, asphere, biconic, toroidal, Forbes and XY-polynomial surfaces plus a finite-difference fallback, `DifferentialEstimator` behind `Estimator`, opt-in wiring in both tracers | Generalized Coddington `< 1e-10` relative on three tilted off-axis chains; whole-ray finite differences at `O(h²)`, `1.541e-11` on `dp` and `1.590e-12` on `dd` at `h = 1e-3`; singlet against `RayTubes` 0.0884 % RMS / 0.1811 % max; planar waveguide against M1 `0.0000 %`; roulette 96.0 % energy and 94.0 % interior-cell CI coverage against a 10⁷-ray reference, polarized H2 93.3 % (28/30); reduced representation 1.43× faster than always-full; 1.29× (seq) and 1.13× (waveguide) with differentials on | accepted on the branch; the three review rows below followed | `bbc7faa` (branch), landed as `11c9f60` | [`2026-12-13_l4-ray-differentials_66070e.md`](results-data/worker-reports/2026-12-13_l4-ray-differentials_66070e.md) |
+| 75 | L4 review: an A/B against `main`, not differentials-off against differentials-on | the first layout — a 48-byte `Option<Footprint2D>` on `DetectorHit`, `Option<RayDifferential>` passed by value, all eight const-generic arms instantiated in `trace.rs` — cost +6–13 % on the off path and +6.8 % on the seq scalar trace. Moving the seq arms to `differential.rs`, the waveguide's to `trace_diff.rs` (separate CGUs), `pending_diff` out of `LoopScratch` and the footprints into an 8-byte `Option<Box<Vec<Footprint2D>>>` on `TraceResult` removed it: 8 off-path workloads read −17.5 … +3.2 %, all but one row with overlapping ranges | accepted; the off path is within noise of `main`, and the −17.5 % is not claimed (§7) | `3b4dcc2`, landed as `11c9f60` | [`2026-12-14_l4-review-thinlens-transport-off-path-a-b-vs-main-polarized-_82d283.md`](results-data/worker-reports/2026-12-14_l4-review-thinlens-transport-off-path-a-b-vs-main-polarized-_82d283.md) |
+| 76 | L4 review: exact `ThinLens` transport, and a refusal for every other direction-changing `Transmitted` branch | the first version passed ThinLens rays through with no `−dp/f` term — a silently wrong footprint. The exact local tangent map matches whole-ray finite differences at `O(h²)` (`< 1e-9` on `dp`, `< 1e-10` on `dd`) and the closed-form `f = 50 mm` focus, including a 15°-tilted lens focusing at `f / cos 15°`; any other `Transmitted` deflector now sets `valid = false`, is counted in `invalid_rays` / `invalid_energy` and warned about instead of splatted | accepted | `3b4dcc2`, landed as `11c9f60` | same report |
+| 77 | L4 review: polarized waveguide differentials | `const DIFFERENTIALS: bool` on `trace_polarized_loop` with `Eyebox::irradiance_map_polarized_differentials` and `…_batches`; polarized and scalar differential maps agree to `< 1e-12` on polarization-independent coatings; the polarized H2 8-facet map reads `0.683410` against the 10⁷-ray binned `0.683437`, 28/30 = 93.3 % 95 % t-CI coverage | accepted; the first version had no polarized path at all | `3b4dcc2`, landed as `11c9f60` | same report |
+| 78 | L5 adaptive KDE: `AdaptiveKde` with a kiddo k-NN rule and an Abramson pilot rule, `ProgressiveKde`, reflected boundaries, and the Python bindings for L1–L5, M2 and M3 | both adaptive rules beat opossum's fixed Silverman by 2.1–2.7× — peak error 15.3 / 6.7 / 2.8 / 2.0 % (k-NN) and 14.6 / 6.5 / 2.5 / 1.7 % (Abramson) at 10²…10⁵ hits against 33 / 17 / 7 % for one global bandwidth; 13.8–24.1 ms at 10⁵ hits and 129.8–270.9 ms at 10⁶; energy closes to `< 1e-12` with reflected boundaries; bit-identical at 1/4/8 threads; 111 pytest and `mypy --strict` clean | accepted on the branch; the four review rows below followed | `30121dc` (branch), landed as `e69cf62` | [`2026-12-14_l5-adaptive-kde-and-python-bindings-for-light-level-maps_a88d14.md`](results-data/worker-reports/2026-12-14_l5-adaptive-kde-and-python-bindings-for-light-level-maps_a88d14.md) |
+| 79 | L5 review: the progressive citation, and its convergence table | the first version cited Hachisuka et al. 2008 for what is the Knaus and Zwicker 2011 average-of-passes formulation; both are now cited, each for its own half. Its 64-pass single-seed table looked as if the peak did not converge. It does: 128 seeds × 1 024 passes give −1.97 % ± 0.08 % against −1.93 % predicted from `bias₁ · mean(s_p²)` (`bias₁ = −9.89 % ± 0.25 %` over 2 048 seeds), RMS 0.73 %, `map.peak()` −1.93 % ± 0.08 %. The single-pass figure was masked by max-over-cells order-statistic noise | accepted; §7 keeps both readings | `4b02b22`, landed as `e69cf62` | [`2026-12-14_l5-review-progressive-convergence-kiddo-features-cell-area-b_7d33f2.md`](results-data/worker-reports/2026-12-14_l5-review-progressive-convergence-kiddo-features-cell-area-b_7d33f2.md) |
+| 80 | L5 review: kiddo's default features | the defaults pulled in about 30 crates — `tracing`, `tracing-core`, `tracing-attributes`, `tracing-log`, `tracing-subscriber`, `windows-sys`, `half`, `fixed`, `bytemuck`, `crunchy`, `lazy_static`, `nu-ansi-term`, `pin-project-lite`, `sharded-slab`, `shlex`, `thread_local`, `valuable`, `cc`, `find-msvc-tools`. With `default-features = false` what remains is kiddo, aligned-vec/equator, `array-init`, `az`, `cmov`, `divrem`, `generator` (unconditional in kiddo), `log`, `windows-result`, `ordered-float` and `sorted-vec`; 5.3.3 is pinned in both `NOTICE.md` files | accepted; the tree loses the whole tracing stack | `4b02b22`, landed as `e69cf62` | same report |
+| 81 | L5 review: the Python differential cell area, and the flat-top binning row | `Tracer.with_differentials()` defaulted to a flat 1 mm² — a silent wrong absolute level. The area now comes from `SourceGrid.pupil`, and a raw ray batch without `cell_area_mm2` is refused with `ValueError`. The flat-top binning row had been measured on a 0.1 mm grid that the 0.5 mm-spaced rays leave 96 % empty; re-run on the L2 1.6 mm bore grid it reads edge radius 3.3045 mm, edge error 0.3955 mm, 2.480 % peak and 1.653 % mean bore leakage | accepted | `4b02b22`, landed as `e69cf62` | same report |
 
 ## 3. Impact graph
 
@@ -225,6 +243,8 @@ Every row is measured; the deltas are the ones the sources quote.
 | J1b polarized packet (`e69c51f`) | Cooke polarized packet | 10.5 ms, 1.30× the scalar packet, 0.22× the scalar polarized tracer | the polarized analyses; 1.35× still open |
 | I2 Horner + I5 cull (`6c41af4`) | sag+gradient per Newton step | −5…−6 %; Forbes departure 138 ns (5.0×) | every asphere/freeform trace |
 | I4 identity self-intersection (`6c41af4`) | waveguide trace | −11…−14 % | the waveguide, W11→C1 chain |
+| L4 seq differentials (`11c9f60`) | singlet differential trace, 3 169 rays | 2.338 ms against a scalar 1.815 ms (1.29×), estimator 0.126 ms | every opt-in `trace_with_differential` |
+| L4 off-path A/B, seq rows (`11c9f60`) | scalar `trace_with` / packet `trace_bundle`, 7 057 rays | −0.38 % / +1.24 % against `main` `c021995`, ranges overlapping | the differential module is separate, so `trace.rs` and `packet/` keep their codegen |
 
 ### 3.2 Tracing speed, waveguide
 
@@ -239,6 +259,8 @@ Every row is measured; the deltas are the ones the sources quote.
 | I1 PGO (`64f41cc`) | Fresnel slab, cascade, facet array | 1.17×, 1.10–1.16×, 1.19× | local recipe only |
 | I1 PGO + v3 | facet array deterministic 1e-6 | 1.34× | the largest single build-setting win |
 | K1 cutoff roulette (`e525c41`) | 1 % ray count, 40 facets | −6.8 % with the bias floor removed | J3, J2 and H2b measurements become meaningful |
+| L4 waveguide differentials (`11c9f60`) | expansion plate, 4 096 rays | 1.634 ms against 1.450 ms off (1.13×), estimator 0.158 ms | `Tracer::with_differentials` on the scalar and the polarized loop |
+| L4 off-path A/B, waveguide rows (`11c9f60`) | H2 40-facet and 2-D plate, six workloads | −6.6 … +3.2 %, except one −17.5 % that is unexplained and not claimed (§7) | `trace_diff.rs` as its own CGU, `DetectorHit` and `LoopScratch` at their `main` layouts |
 
 ### 3.3 Polarization
 
@@ -290,6 +312,13 @@ Every row is measured; the deltas are the ones the sources quote.
 | L3 path key (`0c3a228`) | waveguide trace cost | +2.42 % (8-facet 64×64 map), +3.59 % (2-D plate 64×64), +0.68 % (8-facet roulette 50 k) → −0.49 % / −0.12 % / +0.68 % after the `SceneSurface::is_regional` skip and `Interaction::interact_with_region` | every deterministic waveguide trace, at no measurable cost |
 | L3 tube map (`0c3a228`) | map cost, 64×64 facet array | 7.07 % of trace at 32 threads; 1.93 % at 1 | L3 accepted; bit-identical across 1/4/8 threads |
 | L3 confidence interval (`0c3a228`, re-measured) | cells inside the 95 % CI, curved plate + point source | 93.8 % at 20 batches with z = 1.96 (theoretical 93.5 %) → 95.31 % at 100 batches (94.92 % on z) | the coverage assertion now uses the t quantile |
+| L4 differentials (`11c9f60`) | singlet against `RayTubes`, 268 interior cells | 0.0884 % RMS / 0.1811 % max with the Gaussian kernel; 0.9924 / 1.9319 % with Epanechnikov (192 cells) | the stochastic estimator; Gaussian became the default |
+| L4 differentials | planar cascade against M1 beams, 400 interior cells | 0.0000 % (total energy also 0.0000 %) | exact where the scene is plane, with no source topology to keep |
+| L4 differentials | roulette against a 10⁷-ray binned reference | 96.0 % energy (48/50) and 94.0 % interior-cell (1 034/1 100) 95 % t-CI coverage | the confidence interval is calibrated, not just the map |
+| L5 adaptive KDE (`e69cf62`) | Gaussian peak error at 10² / 10³ / 10⁴ / 10⁵ hits | 15.3 / 6.7 / 2.8 / 2.0 % (k-NN) and 14.6 / 6.5 / 2.5 / 1.7 % (Abramson) against one global bandwidth's 33 / 17 / 7 % | the first estimator that needs neither topology nor differentials |
+| L5 progressive (`e69cf62`) | peak bias as passes accumulate | −9.89 % ± 0.25 % at 1 pass → −1.97 % ± 0.08 % at 1 024, against −1.93 % predicted from the shrink sequence | the asymptotic rate is the predicted one |
+| L5 sharp edges (`e69cf62`) | flat-top bore leakage, L2 fixture | 43.3 % peak / 26.7 % mean (Abramson), 57.0 / 46.0 % (k-NN), against 0.0 % for tubes and 7.8 % peak / 0.49 % mean for differentials | a KDE cannot close a bore it has no topology for; route those scenes elsewhere |
+| L5 cost (`e69cf62`) | map at 10⁵ hits | binning 1.30 ms, differentials 2.73, tubes 5.13, Abramson 13.83, k-NN 24.10 | the price of an estimator that needs nothing from the trace |
 
 ### 3.6 What each block unblocked, and what it blocked
 
@@ -307,7 +336,14 @@ Every row is measured; the deltas are the ones the sources quote.
 - **L1/L2 tubes** replaced binning for deterministic grid sources and, by
   removing sampling noise, removed the batch structure that uniformity needed.
   L3 carried the same estimator into the waveguide, where the sheets come from
-  the path key; the stochastic case is still L4/L5.
+  the path key. The stochastic case L1–L3 left open is what L4 and L5 answer,
+  and each answers a different half of it: L4 takes the footprint from the ray
+  itself and is exact on the plane and quiet at 0.0884 % against the tubes, but
+  it needs the tracer to carry the differential and it refuses an interaction it
+  cannot transport; L5 takes the bandwidth from the hits and needs nothing from
+  the trace at all, at 2.1–2.7× better peak error than a fixed bandwidth and at
+  2.7–8.8× the cost of differentials or tubes at 10⁵ hits. Neither closes a
+  sharp edge, which is why tubes stayed the answer for a grid source.
 - **M1b's merging** worked on plates and failed structurally on the reflective
   facet arrays. That failure is what M1c (re-weighting) and M2/M3 (control
   variates, weight windows) were for. M2 and M3 are now built: M2 pays when one
@@ -343,6 +379,26 @@ The scope is narrow and §7 records it: `Frame::looking_along(p, −z)` was not
 affected, because `from_axis_angle(x, π)` stores `(1, 0, 0, 6.1e-17)` and the
 w slot is not exactly zero. The bug needed a frame built from an *exact* matrix.
 
+### 3.8 First-version defects, and what caught them
+
+Four defects were found in the L4 and L5 branches after their own gates had
+passed, and three of them were silent: no test failed, no value was NaN, no
+ledger was out of balance.
+
+| Defect | Metric it corrupted | Before → after | Caught by |
+|---|---|---|---|
+| `ThinLens` differentials passed through with no `−dp/f` term (`11c9f60`) | the footprint of every ray through a thin lens | a footprint that looked like a footprint and was wrong → exact local tangent transport, `< 1e-9` on `dp` and `< 1e-10` on `dd` against whole-ray finite differences | the review asking what happens at a lens, which has no shape operator |
+| Any other direction-changing `Transmitted` interaction (`11c9f60`) | the same, for every interaction still to come | silently passed through → `valid = false`, counted in `invalid_rays` / `invalid_energy`, warned about and not splatted | the same review: refuse rather than guess |
+| `Tracer.with_differentials()`'s flat 1 mm² (`e69cf62`) | the absolute level of every Python map built with footprints | a plausible wrong irradiance → the area from `SourceGrid.pupil`, or `ValueError` on a raw ray batch | the review, reading the constructor's default |
+| `h_i ∝ d_k` in the first k-NN rule (`e69cf62`) | the 10⁴-hit peak | +8.8 % overshoot from the clustering feedback → 2.83 % with the RMS neighbour distance and square-root damping | the Gaussian target table, which the un-damped rule missed |
+
+The thread is the one §3.7 records too: the gates were green. L4's Coddington
+check, its finite-difference table and its tube comparison all passed with the
+ThinLens hole in them, because none of those fixtures contains a thin lens. L5's
+single-seed 64-pass table was not wrong either — it was un-averaged, and
+`map.peak()` at one pass reads the maximum over cells, which is an order
+statistic, not the bias.
+
 ## 4. Solution paths
 
 For each major problem: the alternatives that were tried, the measurement that
@@ -376,13 +432,16 @@ concentrated in the *continuous* dimensions: 5-D source and geometric MTF).
 | Binning (CloudInCell) | kept as the reference and fallback, moved behind `Estimator` | 22.05 % RMS at 397 rays on the f/40 disc; smears a bore to 2.5 % of the flat-top intensity at ~10 rays/cell |
 | Ray tubes from source topology | **default for grid sources** | 0.53 % RMS at 397 rays; 0.0185 % against a 1e-5-ray binning; the bore stays exactly 0.0 |
 | Tubes with a curvature uncertainty (L2) | adopted, opt-in (`compute_uncertainty`) | closes 86.7 / 96.0 / 99.6 / 99.9 % of the Gaussian peak error at h = 0.75 / 0.375 / 0.1875 / 0.09375 mm; slope 1.983 → 3.181 |
-| Ray differentials | designed (L4), not built | needs the shape operator per hit; 12 f64 per ray, or 6 for a collimated/point field |
-| Adaptive KDE | designed (L5), not built | the plan records Opossum's own figures — peak 33 / 17 / 7 % low at 10²/10³/10⁴ rays with one global bandwidth |
+| Ray differentials (L4, `11c9f60`) | **built, opt-in, needs the tracer to carry it** | 0.0884 % RMS against tubes on the singlet, `0.0000 %` against M1 beams on the plane, 96.0 / 94.0 % CI coverage under roulette; 1.29× (seq) and 1.13× (waveguide) with it on (§4.14) |
+| Adaptive KDE (L5, `e69cf62`) | **built, for scattered hits with no topology** | 15.3 / 6.7 / 2.8 / 2.0 % peak error at 10²…10⁵ hits against one global bandwidth's 33 / 17 / 7 %, but 43–57 % bore leakage where tubes leak 0.0 % (§4.15) |
 
 Why tubes won: a ray carries no area, but a *source* grid does have topology.
 Taking tubes from the source (never from triangulating hits) is what keeps
 holes, bores and vignetted gaps dark, and it is what lets the estimator be
-linear inside a tube and exactly integrable.
+linear inside a tube and exactly integrable. The other two rows are the answer
+for the traces that have no grid behind them — a roulette survivor, an imported
+hit list — where the choice is between a footprint the ray carries (§4.14) and a
+bandwidth estimated from its neighbours (§4.15).
 
 ### 4.3 Beam merging (M1b): None vs Signature vs Geometry vs Auto
 
@@ -583,6 +642,63 @@ only new code is the section's geometry and the extrusion. What the row stack
 keeps is the one thing the solid cannot give it — a sequential element's
 coordinates and aberrations for a wedge traversed once — which is why the plan
 defers the dispersing-wedge presets rather than claiming the solid replaces them.
+
+### 4.14 Ray differentials (L4): what the ray carries, and where the code lives
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| Binning, or tubes from the source topology | a cell histogram, or a mesh taken from the pupil | binning 22.05 % RMS on the f/40 disc; tubes 0.53 %, but only where a source grid exists | kept; neither serves a roulette survivor |
+| A bandwidth estimated from the hits | L5 | 43–57 % leakage into a sharp bore against 0 % for tubes (§4.15) | complementary, not a replacement |
+| Always-full 12-f64 differential, no kind branch | the simplest state to reason about | 21.65 ms `[21.17..21.98]` against 15.12 ms `[14.87..15.62]` for 200 k rays × 20 planar bounces | **rejected**: the reduced form is 1.43× faster |
+| A 6-f64 launch state, promoted when the other pair becomes non-zero | `DifferentialKind::{Collimated, PointSource, Full}`, orientation parity, a `valid` flag | never promotes on a plate; promotes on the first curved surface or point-source transfer | **adopted** |
+| Shape operators by central finite difference everywhere | no closed-form code per shape: the fallback is what any new surface gets for free | agrees with the analytic forms to 1e-7–1e-8 relative | kept as the fallback for a shape that has no closed form |
+| Analytic Weingarten maps per shape | `S` with `dn = S·dp`, `S·n = 0`, `S = Sᵀ`, for conic, asphere (even and odd), biconic, toroidal, Forbes Qcon and Qbfs, XY polynomial | `‖S − Sᵀ‖ < 1e-13` and `‖S·n‖ < 1e-13` on all 12 built-in shapes | **adopted** |
+| Pass an unknown `Transmitted` deflector through | one more direction-changing branch, ignored | a quietly wrong footprint that nothing downstream can see | **rejected**: `valid = false`, counted in `invalid_rays` / `invalid_energy`, warned about |
+| Give `ThinLens` the same treatment | it is a direction-changing `Transmitted` like any other | the first version did, and lost the `−dp/f` term | **rejected**: exact local tangent map, `< 1e-9` on `dp` against whole-ray differences |
+| Footprints on `DetectorHit`, every const-generic arm in `trace.rs` | one obvious layout, no separate module | +6–13 % on the off path, +6.8 % on the seq scalar trace | **rejected** |
+| The same physics with the arms in their own codegen units and the footprints boxed | `differential.rs` and `trace_diff.rs`, an 8-byte `Option<Box<Vec<Footprint2D>>>` on `TraceResult`, `DetectorHit` and `LoopScratch` at their `main` layouts | 8 off-path workloads −17.5 … +3.2 % against `main`, all but one row overlapping | **adopted** |
+| Epanechnikov as the default kernel | compact support, the cheapest splat | 0.9924 % RMS against the Gaussian's 0.0884 %: 1–3 % lattice ripple from its boundary slope | Gaussian default, Epanechnikov opt-in |
+
+Why it won: a differential is the only estimator whose information comes from the
+trace itself, so it survives where the source has no grid — a Sobol batch, a
+roulette survivor, an M3 split. The 6-f64 launch state is what makes that
+affordable: a collimated beam on flat faces never needs the direction pair, and
+the promotion on the first curved surface costs one branch that almost never
+takes. The layout row is the other half of the lesson, and it is the same one
+Rust's CGU partitioning taught I1 and M3: the cost of a feature nobody uses is
+not zero, it is whatever the compiler does to the code around it — here 48 bytes
+on every `DetectorHit` and eight extra instantiations in the hot module. And the
+refusal is a stance, not a gap: a differential that is *valid* across an
+interaction it does not understand is worse than no differential at all, because
+nothing downstream can tell. Refusing costs a count and a warning; guessing costs
+a footprint that looks right.
+
+### 4.15 Adaptive KDE (L5): a bandwidth per hit, and how not to reward clustering
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| One global bandwidth (Silverman, opossum's rule) | `h = σ̂_eff N^(−1/6)` for every hit | 33 / 17 / 7 % peak low at 10² / 10³ / 10⁴ hits | the baseline, kept as `BandwidthRule::FixedSilverman` |
+| The raw k-NN rule, `h_i ∝ d_k` | the textbook adaptive bandwidth | +8.8 % peak overshoot at 10⁴ hits: a dense cluster shrinks its own `d_k` and raises its own kernel height | **rejected** |
+| RMS neighbour distance with square-root damping | `d_rms = √(2/k Σ d_j²)`, `h_i = h_0·clamp((d_rms/d_geom)^0.5, 0.25, 4.0)` | 2.83 % peak error and 1.73 % RMS at 10⁴ hits | **adopted** as `BandwidthRule::Knn` (`k = 16`, `scale = 1.40`) |
+| Abramson's two-stage pilot-density rule | deposit to a pilot grid, blur by `h_0`, `h_i = h_0·clamp((g / f̃(x_i))^0.5, 0.25, 4.0)` | 2.51 % at 10⁴ hits, and 1.7–2.1× faster than k-NN at 10⁵–10⁶; adapts to energy, not just to count | **adopted** as `BandwidthRule::Abramson` |
+| A hand-rolled k-d tree | control over build and query order | — | **rejected**: `kiddo 5.3.3` |
+| kiddo with its default features | the obvious dependency line | about 30 crates: `tracing`, `tracing-subscriber`, `windows-sys`, `half`, `fixed`, `bytemuck`, `crunchy`, `lazy_static`, … | **rejected**: `default-features = false`, which leaves aligned-vec/equator, `array-init`, `sorted-vec`, `ordered-float`, `divrem` and `generator` (unconditional in kiddo) |
+| Truncating and renormalising the kernel at the grid edge | in-grid energy is conserved exactly | the `ln 2 ≈ 0.693` edge-density limit, measured 0.7601 at the edge against 1.0 inside | kept as `BoundaryHandling::Renormalize` |
+| Mirroring the kernel across the edge | one fold per out-of-grid index | 0.9864 at the edge against 1.0035 inside, no leakage | **adopted** as the default (`Reflect`) |
+| Naive float accumulation | the obvious sum | drifts 1.91e-12 at 10⁵ hits, which trips the 1e-12 gate | **replaced** by Neumaier compensated sums, `< 1e-14` |
+| Progressive passes averaged on one fixed grid | `s_{p+1}² = s_p²(p + α)/(p + 1)`, `α = 0.7` | −1.97 % ± 0.08 % after 1 024 passes against −1.93 % predicted by `bias₁ · mean(s_p²)` | **adopted** (`ProgressiveKde`, Knaus and Zwicker 2011) |
+| Asking a KDE to draw a sharp edge | no topology, no footprint | 43–57 % peak leakage into a bore that tubes keep at 0.0 % | **not chased**; route those scenes to tubes or to differentials |
+
+Why it won: L5 is the only estimator here that needs nothing from the trace — a
+hit list is enough, in any order, with unequal weights — and that is exactly why
+its limits are stated rather than papered over: every map sets
+`peak_is_lower_bound` and carries the warning (§5.16). The bandwidth rule is
+where the whole method lives, and the first rule was wrong in an instructive
+way: rewarding local density rewards noise, because an upward Poisson
+fluctuation shrinks `d_k` and raises the kernel splatted there. Damping the
+ratio to a square root is what stops that feedback; Abramson's rule is the same
+idea taken from a smoothed pilot instead of from the raw distance, which is why
+it is the faster and the steadier of the two.
 
 ## 5. Reference material, by subsystem
 
@@ -1009,11 +1125,13 @@ Source for every row: plan §"Phase I review (I1: build settings)", measured
 | Quantity | Value | Tolerance | Test | Commit |
 |---|---|---|---|---|
 | Wheel ABI | `cp310-abi3` (one wheel per platform, not per version) | — | `maturin` build in CI (artifacts only) | `86e7533` |
-| pytest count, by phase | 38 (D) → 61 (F4) → 65 (G3) → 77 (H3) → 94 (K5) → 105 (the prism builder) | all pass | `crates/taffeta-py/tests/` | `86e7533`, `d0c490d`, `e63f13f`, `d1f754b`, `a5a018e`, head of `opticsWolf/prism-py` |
+| pytest count, by phase | 38 (D) → 61 (F4) → 65 (G3) → 77 (H3) → 94 (K5) → 105 (the prism builder) → 111 (L1–L5, M2, M3) | all pass | `crates/taffeta-py/tests/` | `86e7533`, `d0c490d`, `e63f13f`, `d1f754b`, `a5a018e`, `c021995`, `e69cf62` |
 | `mypy --strict` on the tests and the stub | clean | — | CI and review | same |
-| Names in the generated API reference | 127 → 130 (the prism builder) | — | `docs/render_api_reference.py` | `a5a018e`, head of `opticsWolf/prism-py` |
+| Names in the generated API reference | 127 → 130 (the prism builder) → 152 (the estimators, the maps, M3 weight windows and M2 control variates) | 152 names against 152 stub definitions | `docs/render_api_reference.py` | `a5a018e`, `c021995`, `e69cf62` |
+| Footprint cell area in Python | taken from `SourceGrid.pupil` on `trace_source` / `trace_polarized_source`; a raw ray batch without `cell_area_mm2` raises `ValueError` instead of assuming 1 mm² | exact | `tests/test_irradiance.py::test_waveguide_tubes_vs_differentials_and_batches` | `e69cf62` |
+| The estimators from Python against the Rust fixtures | Gaussian peak, energy closure and the lower-bound flag; progressive shrink; tubes against differentials on a non-unit `PupilGrid` (absolute interior agreement `< 2 %`) | the Rust tests' tolerances | `tests/test_irradiance.py::test_gaussian_kde_accuracy_energy_closure_and_lower_bound`, `…::test_progressive_kde_converges_and_closes_energy`, `…::test_waveguide_tubes_vs_differentials_and_batches` | `e69cf62` |
 | Python numerical results against the Rust fixtures | equal (the packet kernel is called, not re-implemented) | — | `tests/test_sampled_eyebox.py`, `test_sampled_mtf.py` | `a5a018e` |
-| A prism traced from Python | the Rust fixture's closed forms to 1e-9: 37.180756° deviation, the π/2 turn, the Dove's inversion; the ledger closes per ray to 1e-12 | 1e-9 | `tests/test_prism.py` (10 tests) | head of `opticsWolf/prism-py` |
+| A prism traced from Python | the Rust fixture's closed forms to 1e-9: 37.180756° deviation, the π/2 turn, the Dove's inversion; the ledger closes per ray to 1e-12 | 1e-9 | `tests/test_prism.py` (10 tests) | `c021995` |
 | Platforms with a wheel | Linux x86_64, Linux aarch64, macOS universal2, Windows | — | artifacts-only CI | `e63f13f` |
 | Publishing | nothing published; no token, no `id-token`, no environment in the workflow | — | workflow file | `e63f13f` |
 
@@ -1261,7 +1379,110 @@ No regression, A/B against `main` at `03b6244` (release, median of 3):
 | The 2-D plate's 256-seed bias | 2.90 SE against the 3 SE gate | within the gate, close to it | recorded as a watch item in §6 | acceptance §2 |
 | M3 as the wall-clock winner everywhere | M2 CV alone is faster at 1 % and 0.2 % (52.6 ms against 72.0 ms) because the control build is cheaper than the adjoint build | the two are not interchangeable | M3 + M2 wins on variance per ray (39×) and in wall clock below ~0.05 % | acceptance §1d; commit `1e3dcee` |
 
-### 5.14 Which method when
+### 5.15 Ray differentials (L4)
+
+Fixture set: a tilted conic/asphere/biconic chain checked against an independent
+2×2 wavefront-curvature transport (Zhao and Burge 2010; Kneisly 1964), a
+4-surface chain (tilted biconic, tilted linear grating, curved radial diffractive
+lens, tilted detector) for the finite-difference convergence, a defocused f/40
+plano-convex singlet for the tube comparison, the planar 4-mirror cascade for
+M1, and the H2 8-facet array for the polarized coverage.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Analytic shape operator against the finite-difference fallback, all 12 built-in shapes | 1e-7–1e-8 relative; `‖S − Sᵀ‖ < 1e-13`, `‖S·n‖ < 1e-13` | 1e-13 (symmetry and normal), 1e-7 (agreement) | `crates/taffeta-core/tests/differentials.rs::shape_operator_analytic_matches_finite_difference_all_geometries` | `11c9f60` |
+| Generalized Coddington against the differential intensity law, tilted conic / asphere / biconic chains, collimated and point source | `< 1e-10` relative | 1e-10 | `…::generalized_coddington_tilted_off_axis_conic_asphere_biconic` | `11c9f60` |
+| Whole-ray central finite differences, 4-surface chain | `dp` 1.713e-5 → 1.541e-11 over `h` = 1 … 1e-3 mm (100.4×, 110.7× per decade); `dd` 4.391e-7 → 1.590e-12 | `O(h²)` asserted per decade | `…::finite_difference_o_h2_convergence_table` | `11c9f60` |
+| `ThinLens` closed-form focus, `f = 50 mm` | stigmatic at `z = 50.0 mm` on and off axis (`du = dv = 0`, `det = 0`, sign reversing through the focus); a 15°-tilted lens focuses at `f / cos 15°`; tilted pair at `O(h²)`, `< 1e-9` on `dp` and `< 1e-10` on `dd` | 1e-9 / 1e-10 | `…::thin_lens_matches_finite_differences_and_focuses_at_f` | `11c9f60` |
+| An unknown direction-changing `Transmitted` branch | `valid = false`, excluded from splatting, counted in `invalid_rays` / `invalid_energy`, warned | exact | `…::unknown_direction_changing_transmitted_branch_marks_differential_invalid` | `11c9f60` |
+| Cubic fold (`x → x − x³/48`, fold at 2.67 mm) | every ray with `\|x\| > 4.0` flagged `folded`, none below; caustic peak at 2.67 mm with `folds.warn = true` | exact | `…::cubic_fold_flags_each_folded_ray` | `11c9f60` |
+| Energy closure across interior, boundary-straddling, off-grid, sub-cell/focus, degenerate 1-D caustic, grazing and invalidated footprints | `map.energy() + outside + invalid == hit_energy` | 1e-12 relative | `…::energy_conservation_gaussian_and_epanechnikov_all_regimes` | `11c9f60` |
+| Differentials against `RayTubes`, f/40 singlet, 40×40 grid | Gaussian 0.0884 % RMS / 0.1811 % max over 268 interior cells; Epanechnikov 0.9924 / 1.9319 % over 192; energy imbalance `< 1e-12` | within 1 % | `crates/taffeta-seq/tests/differentials.rs::singlet_differentials_match_ray_tubes_within_one_percent` | `11c9f60` |
+| Planar 4-mirror cascade against the M1 `BeamTracer`, interior cells | 0.0000 %, total also 0.0000 % (400 cells) | 1e-9 | `crates/taffeta-waveguide/tests/differentials.rs::planar_plate_differentials_match_m1_beam_map` | `11c9f60` |
+| Scalar roulette differentials, 50 seeds × 100 batches × 256 Sobol rays, against the 10⁷-ray binned `0.499793` | 48/50 = 96.0 % energy coverage; 1 034/1 100 = 94.0 % interior cells | ≥ 95 % − 2σ | `…::roulette_differentials_ci_and_coverage_over_seeds` | `11c9f60` |
+| M3 weight windows with a Sobol `StochasticSource` | mean energy `1.000000` (the M1 value, exactly) | — | `…::weight_window_and_sobol_differential_map` | `11c9f60` |
+| Polarized against scalar differential maps, H / V / RCP, deterministic and roulette, polarization-independent coatings | `< 1e-12` | 1e-12 | `…::polarized_and_scalar_differential_maps_agree_on_polarization_independent_scene` | `11c9f60` |
+| Polarized H2 8-facet array (SiO₂ `NavetteCoating`), 30 seeds × 100 batches × 128 Sobol rays, against the 10⁷-ray polarized binned `0.683437` | mean `0.683410`, 28/30 = 93.3 % 95 % t-CI coverage | ≥ 95 % − 2σ | `…::polarized_h2_facet_array_differentials_match_roulette_ci`; the reference from the `#[ignore]`d `…::bench_polarized_h2_10m_reference` | `11c9f60` |
+
+#### Benchmarks
+
+All release, `--test-threads=1`, medians of 10 interleaved runs with two warmups
+unless the row says otherwise.
+
+| Case | Measurement | Baseline | Ratio | Conditions | Source |
+|---|---|---|---|---|---|
+| Reduced 6-f64 launch state against always-full 12-f64 | 15.12 ms `[14.87..15.62]` | 21.65 ms `[21.17..21.98]` | 1.43× faster reduced | 200 k rays × 20 planar bounces, `…::bench_reduced_vs_full_representation` | L4 report §1 |
+| `taffeta-seq` singlet, 3 169 rays, differentials on | trace 2.338 ms `[2.312..2.464]`, estimator 0.126 ms `[0.119..0.239]` | packet 0.579 ms, scalar 1.815 ms | 1.29× the scalar trace | `…::bench_seq_differentials_overhead_and_packet_ab` | L4 report §4 |
+| `taffeta-waveguide` expansion plate, 4 096 rays | trace 1.634 ms `[1.580..1.912]`, estimator 0.158 ms `[0.151..0.205]` | 1.450 ms `[1.365..2.167]` off | 1.13× | `…::bench_waveguide_differentials_and_10m_reference` | L4 report §4 |
+| Off path, `main` `c021995` against the rebased branch, H2 40-facet deterministic scalar / roulette scalar / roulette polarized | 1.981 → 1.860 / 3.986 → 3.288 / 5.562 → 5.661 ms | — | −6.12 % / −17.52 % / +1.78 % | interleaved 10 runs, identical compiled harness binaries | L4 report §3 |
+| Off path, H2 40-facet and 2-D plate, remaining rows | 2.300 → 2.194 (det. scalar), 2.245 → 2.097 (roulette scalar), 3.313 → 3.418 (det. polarized), 3.156 → 3.144 (seq scalar), 0.982 → 0.994 (seq packet) | — | −4.61 % / −6.60 % / +3.19 % / −0.38 % / +1.24 % | same session | L4 report §3 |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Footprint on `DetectorHit`, all const-generic arms in `trace.rs` | +6–13 % on the waveguide off path, +6.8 % on seq scalar | a regression on code that had not changed | separate CGUs (`differential.rs`, `trace_diff.rs`), footprints boxed on `TraceResult`; all 8 rows back within noise | L4 report §5 |
+| `ThinLens` passed through unchanged | the `−dp/f` term was missing, so the footprint was wrong and valid-looking | silent, on every lens | exact local tangent map plus the refusal for other deflectors | review report; §3.8 |
+| Unpolarized-only differential propagation | no polarized arm on the waveguide loop | half the stochastic scenes uncovered | `const DIFFERENTIALS: bool` on `trace_polarized_loop`, 28/30 coverage | review report |
+| Epanechnikov as the default kernel | 1–3 % lattice ripple on regular grids from the boundary slope discontinuity | 11× worse RMS than Gaussian (0.9924 % against 0.0884 %) | Gaussian default, Epanechnikov opt-in | L4 report §5 |
+| The 48-byte `Option<Footprint2D>` kept for convenience | the only thing that made the layout readable | +6–13 % | removed; the footprint lives in a side vector | L4 report §5 |
+| One seed shared by `StochasticSource` and `TraceConfig::roulette` | the pupil draw and the first roulette draw correlate | a coverage test that passes for the wrong reason | hash or salt the roulette seed against the source seed | L4 report §5 |
+| The −17.5 % roulette-scalar "speed-up" | one of eight A/B rows, with an overlapping range | nothing reproducible behind it | **not claimed**; §7 records it | L4 report §3 |
+
+### 5.16 Adaptive KDE (L5)
+
+Fixture set: a Gaussian beam (`σ = 2 mm`, peak at `(1, 0)` mm) on a 65×65 grid at
+`dx = 0.25` mm with scattered hits, the L2 flat-top-with-a-bore target on its own
+grids, and a uniform `[0, 10]²` beam for the boundary handling.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Gaussian peak error at 10² / 10³ / 10⁴ / 10⁵ hits, `BandwidthRule::Knn` | `\|err\|` 15.30 / 6.73 / 2.83 / 2.00 %, signed −8.41 / −4.78 / −1.17 / −1.50 %, RMS 7.23 / 3.51 / 1.73 / 0.80 % | target table, averaged over 16 / 12 / 6 / 3 seeds | `crates/taffeta-core/tests/kde.rs::gaussian_beam_adaptive_kde_beats_fixed_silverman_and_converges` | `e69cf62` |
+| Same, `BandwidthRule::Abramson` | signed −0.76 / +1.86 / +1.55 / −0.33 %, `\|err\|` 14.56 / 6.49 / 2.51 / 1.71 %, RMS 6.88 / 3.30 / 1.69 / 0.89 % | same | same test | `e69cf62` |
+| Same, `FixedSilverman(1.0)` and opossum's own fixed rule | 8.86 / 7.36 / 3.55 / 2.46 % (−8.86 … −2.46 %) against 33 / 17 / 7 % | the baseline the 2.1–2.7× is stated against | same test | `e69cf62` |
+| Progressive peak bias at 1 024 passes (`α = 0.7`), against `bias₁ · mean(s_p²)` | −1.97 % ± 0.08 % against −1.93 % predicted; `bias₁ = −9.89 % ± 0.25 %` over 2 048 seeds; `map.peak()` −1.93 % ± 0.08 %; RMS 0.73 % | within 0.5 SE of the prediction | `…::progressive_kde_1024_passes_knaus_zwicker_table` (`#[ignore]`d) | `e69cf62` |
+| The shrink sequence, `mean(s_p²)` at 1 / 4 / 16 / 64 / 256 / 1 024 passes | 1.0000 / 0.8307 / 0.6203 / 0.4334 / 0.2930 / 0.1952 | — | same test | `e69cf62` |
+| Boundary handling, uniform `[0, 10]²` beam, 20 k hits | `Reflect`: edge mean 0.9864 against an interior 1.0035; `Renormalize`: edge 0.7601 | zero leakage both ways | `…::boundary_handling_prevents_edge_dimming_and_energy_leakage` | `e69cf62` |
+| Energy closure, empty / single-hit / coincident / corner / edge / off-grid / 10⁵ hits / progressive passes | `map.energy() + outside_energy` equals the hit energy | 1e-12 (Neumaier sums leave `< 1e-14`) | `…::energy_conservation_edge_cases` | `e69cf62` |
+| Peak as a lower bound | `peak_is_lower_bound = true` and a diagnostic warning on every `AdaptiveKde` and `ProgressiveKde` map | exact | `…::gaussian_beam_adaptive_kde_beats_fixed_silverman_and_converges`, `…::energy_conservation_edge_cases` | `e69cf62` |
+| Flat-top with a bore, fair `14×14` grid at `dx = 1.6 mm` (`~10` hits/cell) | `Binning-CIC`: edge radius 3.3045 mm, edge error 0.3955 mm, 2.480 % peak and 1.653 % mean bore leakage | — | `…::flat_top_bore_comparison_kde_vs_tubes_and_differentials` | `e69cf62` |
+| Same bore on the `221×221` continuous grid at `dx = 0.1 mm` | `RayTubes` 3.7500 mm / 0.0500 mm error, 0.000 % leakage; `DifferentialEstimator` 3.7500 / 0.0500, 7.820 % peak / 0.488 % mean; `KDE-Abramson` 3.5500 / 0.1500, 43.345 / 26.682 %; `KDE-kNN` 2.6500 / 1.0500, 57.029 / 45.990 % | — | same test | `e69cf62` |
+| Thread-count independence, `Knn` / `Abramson` / `Renormalize` at 1, 4 and 8 rayon threads | bit-identical `values`, `energy()`, `outside_energy` | exact | `…::adaptive_kde_is_bit_identical_across_1_4_and_8_threads` | `e69cf62` |
+| Python: estimators and maps bound | 111 pytest, 152 exported names and 152 stub definitions, `mypy --strict` clean on 15 files | all pass | `crates/taffeta-py/tests/test_irradiance.py` (5 tests) and the rest of `tests/` | `e69cf62` |
+
+#### Benchmarks
+
+The cost bench is `#[ignore]`d; release, median of 3, `--test-threads=1`, on the
+65×65 Gaussian scene, reproduced with
+`cargo test --release -p taffeta-core --test kde kde_cost_benchmark_1e4_to_1e6 -- --ignored --nocapture --test-threads=1`.
+
+| Case | Measurement | Baseline | Ratio | Conditions | Source |
+|---|---|---|---|---|---|
+| 10 000 hits | binning 0.13 ms, differentials 0.45, tubes 0.66, Abramson 1.95, k-NN 3.08 | — | — | `…::kde_cost_benchmark_1e4_to_1e6` | L5 report §2.5 |
+| 99 856 hits | binning 1.30 ms, differentials 2.73, tubes 5.13, Abramson 13.83, k-NN 24.10 | — | 1.7× Abramson against k-NN | same | L5 report §2.5 |
+| 1 000 000 hits | binning 13.57 ms, differentials 28.46, tubes 50.30, Abramson 129.84, k-NN 270.87 | — | 2.1× Abramson against k-NN | same | L5 report §2.5 |
+| Progressive verification | 128 seeds × 1 024 passes of 256 hits | a single seed × 64 passes | the `#[ignore]`d table | release, `--test-threads=1` | L5 report §2.2 |
+| Python against the Rust fixtures | the same peaks and closures to the tests' tolerances | — | — | rebuilt wheel | L5 report §4 |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Raw `k`-nearest-neighbour bandwidth, `h_i ∝ d_k` | +8.8 % peak overshoot at 10⁴ hits: a random dense patch shrinks its own `d_k` and raises its own kernel | the rule would have been seen as noise, not adaptivity | RMS neighbour distance with square-root damping: 2.83 % at 10⁴ | L5 report §5 |
+| Naive float accumulation | drifted 1.91e-12 at 10⁵ hits, which trips the 1e-12 closure gate | a failed gate on correct code | Neumaier compensated sums, `< 1e-14` | L5 report §5 |
+| `Renormalize` as the default boundary rule | the `ln 2 ≈ 0.693` edge-density limit, measured 0.760 | a visibly dim edge on a uniform beam | `Reflect` is the default; `Renormalize` stays opt-in | L5 report §5 |
+| kiddo with its default features | about 30 crates, `tracing` and `windows-sys` among them | an engine build that carries a logging stack for an optional estimator | `default-features = false`, pinned 5.3.3, both `NOTICE.md` files updated | L5 report §1.1 |
+| `BandwidthRule::Knn` for weighted clouds | adapts to hit density, not to weight | wide roulette weights would be smoothed as if equal | `Abramson` (energy-weighted pilot) or `DifferentialEstimator` | L5 report §5 |
+| A KDE asked to draw a sharp bore | 43.3 % peak / 26.7 % mean leakage (Abramson), 57.0 / 46.0 % (k-NN) | the dark region fills in | route bores and apertures to tubes (grid) or differentials (stochastic); §6 keeps it open | L5 report §2.3 |
+| The flat-top binning row on the `0.1 mm` grid | ray spacing 0.5 mm leaves 96 % of cells empty, so the row measured under-sampling, not the estimator | a wrong verdict on binning at 3 000 % of the fair error | re-run on the L2 `1.6 mm` grid: 0.3955 mm edge error, 1.653 % mean leakage | review report |
+| A single-seed 64-pass progressive table | read as "the peak does not converge" | a wrong conclusion about the estimator | 128 seeds × 1 024 passes; the peak does converge, to −1.97 % ± 0.08 % | review report; §7 |
+| The Hachisuka et al. 2008 citation for the whole method | the average-of-passes formulation is Knaus and Zwicker 2011 | the wrong paper for the bias statement | both cited, each for its own half | review report; §7 |
+
+### 5.17 Which method when
 
 The plan's rule, with the numbers this document records behind it. "Planar"
 means a plate or facet array whose surfaces the beam tracer accepts.
@@ -1274,6 +1495,11 @@ means a plate or facet array whose surfaces the beam tracer accepts.
 | One run, a loose target, no control map | M2 alone, or the default look-ahead | M2 alone is fastest in wall clock at 1 % and 0.2 % (52.6 ms against 72.0 ms) |
 | Curved or freeform plate, or a finite-distance source | L3 tubes on a deterministic trace, or the roulette path; never M1 | M1 refuses both by name (`0c3a228`) |
 | A deep tree with no analysis target | eyebox-aware look-ahead over the plain draw | 0.028× the plain draw's time at equal error on the deep plate; 1/78 on the 2-D expander (§4.1) |
+| A source grid behind the trace, any scene | `RayTubes` (with `compute_uncertainty` for a peak) | 0.53 % RMS at 397 rays, 0.0185 % against a 1e-5-ray binning, a bore at exactly 0.000 %; the L2 uncertainty closes 86.7–99.9 % of the peak gap (§4.2, §5.11) |
+| A stochastic trace under your control — roulette, Sobol, M3 — and no source topology | `DifferentialEstimator` through `Tracer::with_differentials` | 0.0884 % RMS against tubes on the singlet, 0.0000 % against M1 on the plane, 96.0 / 94.0 % CI coverage, for 1.13–1.29× the trace (§5.15) |
+| A scattered hit list, imported points, unequal weights, or no tracer to change | `AdaptiveKde` — `Abramson` for weighted or fast, `Knn` for unweighted point clouds, `ProgressiveKde` for streaming passes | 2.1–2.7× better peak than a fixed bandwidth, 13.8–24.1 ms at 10⁵ hits, and always a peak lower bound (§5.16) |
+| A sharp bore or aperture edge, and no source grid | tubes if the grid exists, otherwise differentials; **not** a KDE | 43–57 % bore leakage for a KDE against 0.000 % for tubes and 0.49 % mean for differentials (§5.16) |
+| A quick reference, or more than about 10 hits per cell | `Binning` (`CloudInCell` or `Nearest`) | 1.30 ms at 10⁵ hits and 13.57 ms at 10⁶, with no bandwidth assumption (§5.16) |
 
 ## 6. Open targets
 
@@ -1288,11 +1514,14 @@ what would move them.
 | Roulette ≥ 10× faster than deterministic at 1 % RMS | Phase F/G, restated by H2 | 1.4× (G2); deterministic still wins on the facet arrays (14.8 ms against 26.1 ms) | **abandoned with a criterion**: needs N ≥ 7.9e5 hits per ray at a 1 % target, where the best measured plate offers 1.15e5 | a real design that needs it; otherwise not worth chasing |
 | M1c: a full uniformity and efficiency evaluation < 1 ms per design | M1c design | not implemented; the `PathSignature` hook reproduces traced power to ≤ 1e-12, but the `Auto` default cannot be re-weighted | **not started** | the merged monomial table and the fast eyebox evaluator; start from `Auto { preserve_signature: true }` or `None` |
 | L3 waveguide tube maps: what is still missing | L1–L5 order | built and validated on three planar benches (1e-9 interior against M1), one curved plate with a point source (95.31 % CI coverage), sheets, folds and thread independence; the plan's "tube meshing ≤ 10 % of trace" reads 7.07 % | **met for the deterministic waveguide case** | a second curved/freeform bench, scattering and rough surfaces, and the stochastic case (L4) |
-| L4 ray differentials, L5 adaptive KDE, Python bindings for the light-level and M series | L1–L5 | L4 has started on `opticsWolf/l4-differentials` (one file touched, nothing measured or committed); L5 and the bindings are designed only | **L4 in progress; L5 and bindings not started** | the shape operator per hit (12 f64 per ray, 6 for a collimated or point field); a k-d tree for the KDE bandwidth |
+| L4 ray differentials, L5 adaptive KDE, Python bindings for the light-level and M series | L1–L5 | landed as `11c9f60` and `e69cf62`: L4 0.0884 % RMS against tubes, 0.0000 % against M1 on the plane, 96.0 / 94.0 % CI coverage; L5 2.1–2.7× better peak than one global bandwidth; 111 pytest and 152 exported names | **all three met** | nothing for the L-series itself; the three rows below are what it leaves behind |
+| A differential for every direction-changing `Transmitted` interaction | L4 review | `ThinLens` is exact (`< 1e-9` on `dp` against whole-ray differences, plus the closed-form focus); every other deflector is refused with `valid = false` and counted in `invalid_rays` / `invalid_energy` | **open by design, and correct as it stands** | the transport for each new interaction as it lands; until then the refusal is the answer, not a gap to be filled by passing the old differential through |
+| A KDE on a sharp edge | L5 | 43.3 % peak / 26.7 % mean bore leakage (Abramson) and 57.0 / 46.0 % (k-NN), against 0.000 % for tubes and 0.49 % mean for differentials | **open, and not closable inside a KDE** | source topology (tubes) where a grid exists, or a footprint the ray carries (§4.14); a KDE that also took a footprint would be the differential estimator with a bandwidth on top |
+| A second bench for L4 beyond one singlet and the plane | L4 report | the differentials are checked against M1 on the plane, against tubes on one singlet, and against a 10⁷-ray reference on the planar H2 array; no curved or freeform scene yet | **open** | the L3 curved plate (R = −40 mm, point source) with differentials instead of tubes, where the footprint and the tube mesh should agree away from the edge |
 | M2 control variates ≥ 10× variance reduction; M3 weight windows ≥ 3× fewer rays | M2/M3 | M2 149.8×/279.3× on the polarized H2 array at 0.952× per-ray time (1.47× wall clock to 0.2 % RMS including the M1 build, 29.5× excluding); M3 3.97× / >18.7× / 5.91× on 40 facets / 2-D facets / 2-D plate; M3+M2 39× lower variance per ray than M2 alone | **both met, with a wall-clock caveat** | the caveat is the build: M2 alone beats M3+M2 in wall clock at 1 % and 0.2 % (52.6 ms against 72.0 ms); M3+M2 wins below about 0.05 % |
 | Watch: the 2-D plate's 256-seed bias under M3 | M3 acceptance | 2.90 SE on both scalar and S0, against a 3 SE gate | **inside the gate, closest to it** | more seeds or a per-scene gate; record the number every time M3 is touched |
 | Colour per eyebox cell: XYZ through the CIE observers, then u′v′ and ΔE00 maps | plan §"Colour metrics through `taffeta-color`" | `taffeta-color` has `XyzMap`, Δu′v′ and CIEDE2000 and is tested on uniform maps; no eyebox map carries colour yet, and the hero-wavelength source it needs is not built | **not started** | the multi-line spectral source first, then the per-cell XYZ accumulation |
-| M4's deferred dependencies | plan §M4 | not started; today's scenes have 10–100 surfaces, so the wide BVH is not needed yet | **deferred with a trigger** | `obvhs` past ~10³ surfaces, `kiddo` for the KDE, `spade` for Sobol tubes |
+| M4's deferred dependencies | plan §M4 | not started; today's scenes have 10–100 surfaces, so the wide BVH is not needed yet | **deferred with a trigger** | `kiddo` (L5, `e69cf62`) and `spade` (the Sobol tube meshes) are in the tree; `obvhs` past ~10³ surfaces is what is left |
 | Monte Carlo manufacturing tolerances (T1–T5) | after Phase K (design) | designed only; the ISO 10110 fields it needs are in place (`d5b2e4c`–`c30a9b2`) | **not started** | T1 perturbation model, then the Sobol sampler already in core |
 | Ghost analysis, multi-line spectral source with hero wavelengths, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | designed only; T7a (the Format 1 gaps) is done | **not started** | — |
 | Laser gain models G1–G4 | deferred stage | designed only | **deferred by the owner** | — |
@@ -1301,12 +1530,16 @@ what would move them.
 | `PupilSampling` is a type alias of `PupilPattern` | K4 review nit | could go now that `PupilPattern::Sobol` exists | **nit, open** | — |
 | An 8-lane packet kernel / AVX2 in the default build | not attempted | 4 lanes under `pgo-v3.sh`; the default build has SSE2 (2 lanes) | **not attempted** | lane width is the bound: 3.22× default against 5.47× under AVX2 |
 
-For context on the suite itself: the last whole-tree count is the M3 worker's
-gate at `1e3dcee` — 1 101 passed, 0 failed, 66 ignored, quoted from the
-acceptance report. The previous revision of this document measured 1 079
-passed, 0 failed, 58 ignored across 92 test binaries at `af2044c` with
-`cargo test --release --workspace` (raw output not kept). Neither is a
-whole-tree run at `4b12e94`; §7 lists the per-stream counts.
+For context on the suite itself: the last whole-tree count with a number in it is
+the prism builder's gate at `ceb5945` on its branch — 1 112 passed, 0 failed,
+66 ignored, and 105 pytest on the rebuilt wheel. The L4 and L5 reviews both ran
+the whole workspace suite (`cargo test --workspace`, `clippy -D warnings`,
+rustdoc `-D warnings`, `cargo check -p taffeta-py`, `fmt --check`) after their
+own changes and quote no count; the Python side reads 111 pytest at `e69cf62`.
+Earlier revisions of this document measured 1 079 passed, 0 failed, 58 ignored
+across 92 test binaries at `af2044c` with `cargo test --release --workspace`
+(raw output not kept). None of these is a whole-tree run at `e69cf62`; §7 lists
+the per-stream counts.
 
 ## 7. Where the sources disagree, and what could not be read
 
@@ -1413,6 +1646,43 @@ Two sources that disagree are both shown, with an explanation where one exists.
     exactly −z and an in-plane axis exactly +x; the prism's −z end is an exact
     half turn by construction and is what took the wrong answer.
 
+18. **L5's "the peak does not converge" was a measurement, not the method.**
+    The branch's first table ran one seed to 64 passes, and `map.peak()` there
+    is the maximum over cells, which at a single pass is an order statistic with
+    a long positive tail. The review re-ran 128 seeds × 1 024 passes: the true
+    peak bias reads −1.97 % ± 0.08 % against −1.93 % predicted from
+    `bias₁ · mean(s_p²)`, and `map.peak()` reads −1.93 % ± 0.08 %. Both tables
+    are in §5.16; the 64-pass reading describes the estimator's noise, not its
+    bias.
+19. **Hachisuka et al. 2008 against Knaus and Zwicker 2011.** The branch's first
+    message cited Hachisuka et al. for the whole method. They are two halves:
+    the radius schedule `s_{p+1}² = s_p² (p + α)/(p + 1)` is Hachisuka's, and
+    the probabilistic average-of-passes argument — the one that makes
+    `bias₁ · mean(s_p²)` a prediction — is Knaus and Zwicker's. `e69cf62` cites
+    both. The old citation is right for the schedule and wrong for the
+    convergence claim.
+20. **L4's first "no regression" compared differentials-on with
+    differentials-off, not the branch with `main`.** Read that way the feature
+    looked free, because the differential was not in the trace unless asked for.
+    The review asked for an interleaved A/B of two compiled harness binaries —
+    `main` `c021995` against the rebased branch — and the layout alone turned
+    out to cost +6–13 % with the feature off. §5.15 carries that table; the
+    lesson is the one M2 and L3 already taught: the comparison has to be the one
+    a user gets, with the feature idle.
+21. **The −17.5 % in that A/B is not a gain.** One row of eight — waveguide H2
+    40-facet, roulette scalar, 4 096 rays, 3.986 ms `[3.801..4.372]` → 3.288 ms
+    `[3.145..3.354]` — moves by more than the other seven together, and nothing
+    in the change touches that path except where the code lives. Five of the
+    eight moved at all, in both directions (−6.6 … +3.2 %). It is recorded as
+    measured and **not claimed as a speed-up**; a rerun on an idle machine is
+    what would settle it.
+22. **L5's flat-top binning row was first measured on cells the beam never
+    fills.** At `dx = 0.1 mm` the 0.5 mm ray spacing leaves 96 % of the cells
+    empty, so that row measured under-sampling, not the estimator. The row in
+    §5.16 is the re-run on the L2 `1.6 mm` bore grid — edge radius 3.3045 mm,
+    edge error 0.3955 mm, 2.480 % peak and 1.653 % mean leakage — and only the
+    continuous estimators are quoted on the `0.1 mm` grid.
+
 ### What could not be read
 
 - **`.references/`** (Opossum, optics-lab, the beam-tracing paper's code,
@@ -1435,9 +1705,13 @@ Two sources that disagree are both shown, with an explanation where one exists.
   `opticsWolf/m1b-merge` hold pre-rebase copies of commits that are on `main`
   as `0c3a228` and `28d4585`; the M2 and M3 branches are at the commits on
   `main`, with no extra work.
-- **This revision ran no bench and no test.** Every number here is quoted from a
-  worker report, a commit message, the plan, or checked against the test source
-  for its name and tolerance; nothing was re-measured.
+- **This revision ran no bench and no test either.** Every number here is
+  quoted from a worker report, a commit message, a crate report or the plan, or
+  checked against the test source for its name and tolerance; nothing was
+  re-measured. The two new subsections (§5.15, §5.16) take their tables from
+  `docs/l4-differentials-report.md` and `docs/l5-kde-report.md`, which are on
+  `main`, and every test name in them was checked against
+  `crates/*/tests/*.rs` at `e69cf62`.
 - **`backup/pre-purge`** is a pre-rewrite snapshot of the 2026-12-10 work
   (73 commits that are not on `main`, 9 missing). Its commit subjects duplicate
   `main`'s under different hashes and it holds no results of its own; it was
@@ -1463,25 +1737,27 @@ Everything in `docs/results-data/`:
 
 | Path | What it is | Size |
 |---|---|---|
-| [`worker-reports/`](results-data/worker-reports/) | the 90 exported worker reports, one per task, oldest first by file name; six of them (L3 ×2, M2 ×2, M3 ×2) arrived with this amendment | 90 files, 221 kB |
-| [`raw/git-log-main.txt`](results-data/raw/git-log-main.txt) | `git log --format='%h %ad %s%n%b' --date=short main`, 79 commits with bodies | 43 kB |
+| [`worker-reports/`](results-data/worker-reports/) | the 95 exported worker reports, one per task, oldest first by file name; eleven of them arrived with the 2026-12-14 amendments (L3 ×2, M2 ×2, M3 ×2, the prism bindings, L4 ×2, L5 ×2) | 95 files, 229 kB |
+| [`raw/git-log-main.txt`](results-data/raw/git-log-main.txt) | `git log --format='%h %ad %s%n%b' --date=short main`, 85 commits with bodies | 52 kB |
 | [`raw/git-log-branches.txt`](results-data/raw/git-log-branches.txt) | logs of `experiment/j2-rqmc`, `backup/pre-purge`, `viewer`, `opticsWolf/c1-colour`, `m1-beams`, `m1b-merge`, `l3-waveguide-tubes` | 4 kB |
 | [`raw/beam-m1-tables-2026-12-13.txt`](results-data/raw/beam-m1-tables-2026-12-13.txt) | my run of `m1_validation_and_speed_tables` at `af2044c` | 52 lines |
 | [`raw/beam-m1b-merge-2026-12-13.txt`](results-data/raw/beam-m1b-merge-2026-12-13.txt) | my run of `m1b_merge_bench_and_profile` at `af2044c` | 21 lines |
 | [`raw/j2-rqmc-report-sections-20-21.md`](results-data/raw/j2-rqmc-report-sections-20-21.md) | report §20 and §21 copied from the experiment branch (they are not on `main`) | 37 kB |
-| [`raw/reference-index.csv`](results-data/raw/reference-index.csv) | every reference value in §5 in machine-readable form: subsystem, quantity, value, tolerance, test, commit; 37 rows (l3, m2, m3) added by this amendment | 136 rows, 15.1 kB |
+| [`raw/reference-index.csv`](results-data/raw/reference-index.csv) | every reference value in §5 in machine-readable form: subsystem, quantity, value, tolerance, test, commit; 37 rows (l3, m2, m3) added by the second amendment and 41 (l4, l5, python) by this one | 182 rows, 22 kB |
 
 Nothing here is over 1 MB, so every raw file can be opened directly; no summary
 stub was needed. Nothing was moved out of another worktree — the two files taken
 from other trees (the J2 report sections and the branch logs) are copies.
 
-This amendment added six reports and 37 index rows, and refreshed the commit
-log from 73 to 79 commits. It added no bench output because there was none to
-add: the four worker worktrees are clean, and no `target/criterion` summary or
-untracked JSON/JSONL/CSV exists in any of them. The M3 acceptance tables, which
-are the largest new set of numbers, are in the report at
-[`worker-reports/2026-12-13_m3-send-the-acceptance-tables-regression-a-b-traceconfig-cop_3bf3c6.md`](results-data/worker-reports/2026-12-13_m3-send-the-acceptance-tables-regression-a-b-traceconfig-cop_3bf3c6.md)
-and are quoted, not copied, because the file is 11 kB and not machine-readable.
+This amendment added five reports and 41 index rows, and refreshed the commit
+log from 79 to 85 commits. Four of the five reports are the L4 and L5 pair, one
+per branch and one per review; the fifth is the prism builder's bindings report,
+copied into the directory for the record only, because its content is already in
+§2 and §5.8 and it names no number this document does not already carry. It
+added no bench output because none exists to add: the L4 and L5 measurements
+live in the two crate reports (`docs/l4-differentials-report.md`,
+`docs/l5-kde-report.md`) and in the `#[ignore]`d tests they name, whose printed
+lines were quoted into §5.15 and §5.16 rather than copied a third time.
 
 The main document links to the worker reports by relative path from
 `docs/results.md`, so they read `results-data/worker-reports/…`, and to the raw
@@ -1491,15 +1767,22 @@ files in this table as `results-data/raw/…`.
 
 | Date | Change |
 |---|---|
-| 2026-12-14 | The prism builder at the head of `opticsWolf/prism-py`: §2 gains rows 71–73, §3.7 the `Frame` bug's impact, §4.13 the solid-versus-row-stack path, §5.3 the prisms' reference values, §5.8 the wheel's new counts (105 pytest, 130 names), and §7 item 17 corrects the affected-population claim. The wheel was built in this revision, so those counts are measured rather than quoted. |
+| 2026-12-14 | L4 ray differentials (`11c9f60`) and L5 adaptive KDE (`e69cf62`), with the reviews that followed each: §2 gains rows 74–81, §3.1 and §3.2 the differentials-on costs and the off-path A/B rows, §3.5 seven estimator rows, §3.8 the four first-version defects, §4.2 the two rows that read "designed, not built", §4.14 and §4.15 the solution paths, §5.15 and §5.16 the reference material, §5.8 the wheel's counts (111 pytest, 152 names), §5.17 (renumbered from §5.14, with six estimator rows added) the decision table, §6 the L-series row closed plus three new rows, §7 items 18–22, and §8 five reports and 41 index rows with the commit log refreshed to 85 commits. Sources: the two crate reports on `main`, the four L4 and L5 worker reports, two commit messages with bodies, and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
+| 2026-12-14 | The prism builder, at the head of `opticsWolf/prism-py` when it was written (now `ed2cc73`, `d1523b9`, `c021995` on `main`): §2 gains rows 71–73, §3.7 the `Frame` bug's impact, §4.13 the solid-versus-row-stack path, §5.3 the prisms' reference values, §5.8 the wheel's new counts (105 pytest, 130 names), and §7 item 17 corrects the affected-population claim. The wheel was built in that revision, so those counts are measured rather than quoted. |
 | 2026-12-13 | First version. Written at `af2044c` on branch `opticsWolf/results-doc`. Sources: 73 commits on `main` with bodies, the `experiment/j2-rqmc` log and report §20–21, six other branches and their worktrees, `docs/plan-2026-12.md`, `docs/format-1.md` headings, the test assertions, 84 worker reports, and two ignored benches plus four test files re-run on 2026-12-13. |
 | 2026-12-13 | Amendment for `af2044c`, `0c3a228`, `971810e`, `03b6244`, `1e3dcee` and `4b12e94`, written on branch `opticsWolf/results-amend`. Added timeline rows 67–70, seven impact rows, solution paths 4.10–4.12, reference material 5.11–5.13, six open-target rows and disagreements 11–16; refreshed the commit log to 79 commits, added six worker reports and 37 rows to the reference index. Sources: the commits with bodies, the plan's "Review notes (2026-12-13, later)", six new worker reports, and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 
 Things a later revision should pick up:
 
-- L4 ray differentials when they land; §6 names what it needs.
-- L5, the Python bindings for the light-level and M series, the hero-wavelength
-  source, colour per eyebox cell, M1c and T1–T5; §6 names what each needs.
+- The hero-wavelength source, colour per eyebox cell, M1c and T1–T5; §6 names
+  what each needs.
+- A second bench for L4 on a curved or freeform scene, where the footprint and
+  the L3 tube mesh have to agree away from the edge; today it rests on one
+  singlet and the plane.
+- The differential transport for any new direction-changing `Transmitted`
+  interaction, which `11c9f60` refuses by name until it is written; and a
+  footprint-aware KDE, if the sharp-edge case is ever worth closing inside the
+  KDE rather than by routing it to tubes or differentials.
 - A second curved or freeform bench for L3, which currently rests on one curved
   plate and one point source.
 - The G2 row-charge ambiguity in §6, which wants one sentence in the plan.

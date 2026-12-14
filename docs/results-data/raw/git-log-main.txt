@@ -1,3 +1,140 @@
+e69cf62 2026-12-14 Light-level maps L5: adaptive KDE, progressive shrink, Python bindings
+AdaptiveKde in taffeta-core for scattered hits with no topology and no
+differentials: a Gaussian per hit with k-nearest-neighbour bandwidth
+(kiddo k-d tree, RMS neighbour distance, square-root damped against the
+clustering feedback of raw d_k) or Abramson's pilot-density rule
+(energy-weighted, 1.7-2.1x faster). Reflected boundaries keep a uniform
+beam flat to the edge without leaking energy; Renormalize is optional.
+Energy closes to 1e-14 (Neumaier sums), maps are bit-identical at 1/4/8
+threads, and every KDE peak is flagged as a lower bound.
+
+ProgressiveKde averages independent passes with the shrink
+s_{p+1}^2 = s_p^2 (p + alpha)/(p + 1), the probabilistic progressive
+photon mapping of Knaus and Zwicker 2011.
+
+Targets: Gaussian beam peak error 15.3/6.7/2.8/2.0 % (k-NN) and
+14.6/6.5/2.5/1.7 % (Abramson) at 10^2..10^5 hits, against opossum's fixed
+Silverman 33/17/7 % low. Progressive peak bias after 1024 passes
+-1.97 % +- 0.08 % against -1.93 % predicted (128 seeds). Flat-top bore:
+KDE leaks 43-57 % into the bore where tubes leak 0 %, as expected.
+10^5 hits: binning 1.3 ms, differentials 2.7, tubes 5.1, KDE 13.8-24.1.
+
+taffeta-py: the estimators and IrradianceMap to numpy, Eyebox irradiance
+maps with batch CIs (scalar and polarized), Tracer.with_differentials
+(cell area taken from the source grid, or required), M3 weight windows and
+M2 control variates; stubs, example, 111 pytest, mypy --strict clean.
+
+kiddo 5.3.3 without default features. Report: docs/l5-kde-report.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+11c9f60 2026-12-14 Ray differentials L4: per-ray footprints, exact shape operators, footprint kernel
+Opt-in first-order ray differentials (Igehy 1999) in taffeta-core, carried
+in a reduced 6-f64 form at launch for collimated and point sources and
+promoted to the full 12 f64 only when a curved surface or a transfer makes
+the other pair non-zero (1.43x faster than always-full on planar plates).
+
+- Geometry::shape_operator: exact Weingarten maps for conic, asphere,
+  biconic, toroidal, Forbes Qcon/Qbfs and XY polynomial, with a
+  finite-difference fallback tested against all of them.
+  PhaseProfile::phase_hessian for gratings and radial phase.
+- Transport through transfer, refraction, reflection, TIR, gratings and
+  ThinLens (exact). A Transmitted branch that bends the ray through any
+  other interaction marks the differential invalid; the estimator counts
+  it instead of splatting a wrong footprint.
+- DifferentialEstimator behind Estimator: anisotropic Gaussian (default)
+  or Epanechnikov footprint splats (Schjoth et al. 2007), per-ray fold
+  flags, energy report, Student-t batch CIs.
+- taffeta-seq: trace_differential in its own module; trace and the packet
+  kernel are unchanged. taffeta-waveguide: Tracer::with_differentials and a
+  const generic on the scalar and polarized loops, the differential arms in
+  trace_diff.rs; Eyebox::irradiance_map and batch/polarized variants.
+
+Validation: generalized Coddington (Zhao & Burge 2010) < 1e-10 relative on
+tilted off-axis conic, asphere and biconic chains; whole-ray finite
+differences converge as h^2; sequential singlet vs ray tubes 0.088 % RMS,
+0.18 % max; planar waveguide equals M1; roulette vs a 10^7-ray reference
+96.0 % / 94.0 % CI coverage (energy / interior cells), polarized H2 93.3 %
+(28/30); cubic fold flagged per ray; energy to 1e-12.
+
+Cost: differentials on, 1.29x (seq) and 1.13x (waveguide). Off, against
+main c021995 over 10 interleaved release runs on 8 workloads: -17.5 % to
++3.2 %, no regression beyond noise. A first layout (footprint on
+DetectorHit, all arms in trace.rs) cost +6-13 % and was replaced.
+Report: docs/l4-differentials-report.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+c021995 2026-12-14 Prisms in Python: sections, the builder and the solid
+`taffeta-waveguide`'s prism builder crosses the boundary, in the plate
+builders' shape: `PrismSection` (the three classical sections by name, or any
+counter-clockwise polygon), `PrismBuilder` (`length_mm`, `face`, `ends`,
+`named`, `build`) over the same `Material` and `WallBehaviour` wrappers the
+slabs take, and the built `Prism` with its faces, ends and section. A prism is
+a scene owner beside `Plate`, `Cascade` and `FacetArray`, so `Tracer` and
+`Eyebox` take it by the same argument and a source grid launches into it by the
+same door; `with_scene` recognises it and nothing else in the tracer learned
+about prisms.
+
+`PathStep.direction` joins the recorded step's point: the segment between two
+steps is the point plus the direction, so an exit angle is a measurement from
+the trace instead of an inference from where a detector stood. The pytest suite
+uses it to repeat the Rust fixture's closed forms from Python — minimum
+deviation `2·asin(n·sin(A/2)) − A` to 1e-9, the right-angle prism's 90° turn
+past the 41.81° critical angle, the Dove's parallel inverted exit — plus the
+ends' edge bucket, a ledger that closes per ray, the sections' rejection rules
+and a prism traced through a source grid and an eyebox.
+
+`examples/prism_deviation.py` prints the same three closed forms, and the
+documentation records the work: a plan entry for what is done and what is
+deferred (roof and pentaprism with per-face coated mirrors, sequential
+dispersing-wedge presets on the same vertices), and results.md's timeline,
+impact graph, solution paths, reference tables and disagreements. The `Frame`
+bug that the prism's -z end exposed is recorded there with its scope: only
+frames built from an exact matrix were affected, `looking_along(p, -z)` was not,
+and on main `FacetSpec::frame` was the only exposed caller.
+
+1112 Rust tests pass (0 failed, 66 ignored), 105 pytest, `clippy --all-targets`,
+`cargo doc`, `cargo fmt --check` and `mypy --strict` clean, and the built wheel
+carries the new names (130 in the API reference).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+d1523b9 2026-12-13 Prisms: classical sections as closed solids of plane facets
+taffeta-waveguide::prism builds the prisms the sequential row model cannot express. PrismSection::equilateral, right_angle and dove (or any counter-clockwise polygon) is extruded along z into a scene of plane facets, with the prism material on the inside of every face and the ambient outside — the same construction SlabBuilder uses for a plate, so no new tracer is involved and total internal reflection is the real thing: the faces are Refractive, critical angle and all.
+
+The working faces default to Polished (refraction with its Fresnel ghost) and each one takes a WallBehaviour, which is the hook a later mirrored face needs; the two ends default to Absorbing and book their light in the edge bucket. PrismSection is pure 2-D geometry, so a sequential builder can later take the same vertices instead of a second definition of each prism.
+
+Tests pin ray optics against closed forms rather than against the builder: minimum deviation 2*asin(n sin A/2) - A for the equilateral, the 90 degree turn at the 45 degree hypotenuse, the Dove's parallel exit and its inversion, the ends' ledger, the section's rejection rules, and that the face apertures tile the solid corner for corner (every corner on exactly two faces).
+
+Generated by Mistral Vibe.
+Co-Authored-By: Mistral Vibe <vibe@mistral.ai>
+
+ed2cc73 2026-12-13 Frame: a half turn about x is not the identity
+nalgebra stores a quaternion vector-first, (i, j, k, w), so an exact 180 degrees about x is (1, 0, 0, 0) and the identity is (0, 0, 0, 1). is_unrotated read the first slot, so it answered "unrotated" for the half turn — every point and direction of such a frame was placed with the rotation skipped — and never for the identity.
+
+That second half also hid a sign error: to_local_point's fast path added the cached inverse's translation (which is -origin) instead of subtracting the origin, and could only ever run once the identity was recognised as one. Both are fixed, and the regression test covers the half turn, a translation in both directions, and a rotation that is neither.
+
+The prism builder's -z end is a half turn about x and is the first thing in the tree to take the wrong answer.
+
+Generated by Mistral Vibe.
+Co-Authored-By: Mistral Vibe <vibe@mistral.ai>
+
+f564ef9 2026-12-13 Docs: amend results.md for L3, M2, M3 and the plan review notes
+Adds timeline rows 67-70 for 0c3a228, 971810e, 03b6244, 1e3dcee and
+4b12e94, the impact rows each of them caused (the Auto default needing
+an unmerged M1 reference, the L3 path key at 2.4-3.6 % of the trace and
+-0.5 to +0.7 % after the is_regional skip, the M2 drift guard, M3 off
+TraceConfig to keep it Copy), solution paths 4.10-4.12, reference
+material 5.11-5.14 with a "which method when" table, six open-target
+rows, disagreements 11-16, and one change-log entry.
+
+Copies the six new worker reports into results-data/worker-reports/
+unchanged, adds 37 L3/M2/M3 rows to the reference index, and refreshes
+the commit log from 73 to 79 commits. No code changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
 4b12e94 2026-12-13 Plan: review notes for M1b, L3, M2 and M3; which method when
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 

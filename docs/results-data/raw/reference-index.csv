@@ -140,3 +140,44 @@ m3,rays to 1% vs J3 40-facet/2-D facets/2-D plate,3.97x/>18.7x/5.91x,-,weight_wi
 m3,uniformity rays vs J3 (beam adjoint) 40-facet/2-D facets/2-D plate,4.13x/119.6x/5.75x,-,same,1e3dcee
 m3,M3+M2 map variance per ray vs M2 alone,39.7x lower,-,weight_window.rs::m3_bench_stacking_with_m2,1e3dcee
 python,prism traced from Python,closed forms to 1e-9 and ledger 1e-12,1e-9,taffeta-py/tests/test_prism.py,opticsWolf/prism-py
+l4,analytic shape operator vs finite-difference fallback 12 shapes,1e-7..1e-8 relative,1e-13 symmetry and normal,taffeta-core/tests/differentials.rs::shape_operator_analytic_matches_finite_difference_all_geometries,11c9f60
+l4,generalized Coddington max relative error on tilted conic/asphere/biconic chains,<1e-10,1e-10,taffeta-core/tests/differentials.rs::generalized_coddington_tilted_off_axis_conic_asphere_biconic,11c9f60
+l4,whole-ray finite difference dp max error at h=1e-3 mm,1.541e-11,100.4x and 110.7x per decade,taffeta-core/tests/differentials.rs::finite_difference_o_h2_convergence_table,11c9f60
+l4,whole-ray finite difference dd max error at h=1e-3 mm,1.590e-12,Newton/f64 floor,same,11c9f60
+l4,ThinLens closed-form focus f=50 mm,z=50.0 mm stigmatic det=0,1e-9,taffeta-core/tests/differentials.rs::thin_lens_matches_finite_differences_and_focuses_at_f,11c9f60
+l4,ThinLens vs whole-ray finite difference dp and dd,<1e-9 and <1e-10,1e-9 and 1e-10,same,11c9f60
+l4,unknown direction-changing Transmitted branch,valid=false counted in invalid_rays/invalid_energy and warned,exact,taffeta-core/tests/differentials.rs::unknown_direction_changing_transmitted_branch_marks_differential_invalid,11c9f60
+l4,cubic fold flags every ray beyond 4 mm,all flagged and none below with folds.warn,exact,taffeta-core/tests/differentials.rs::cubic_fold_flags_each_folded_ray,11c9f60
+l4,energy closure across seven footprint regimes,closes,1e-12 relative,taffeta-core/tests/differentials.rs::energy_conservation_gaussian_and_epanechnikov_all_regimes,11c9f60
+l4,differentials vs RayTubes f/40 singlet Gaussian RMS and max,0.0884 % and 0.1811 %,within 1 %,taffeta-seq/tests/differentials.rs::singlet_differentials_match_ray_tubes_within_one_percent,11c9f60
+l4,same with the Epanechnikov kernel RMS and max,0.9924 % and 1.9319 %,within 1 %,same,11c9f60
+l4,planar cascade differentials vs M1 beams interior RMS,0.0000 %,1e-9,taffeta-waveguide/tests/differentials.rs::planar_plate_differentials_match_m1_beam_map,11c9f60
+l4,scalar roulette differential energy CI coverage,48/50 = 96.0 %,95 % t-CI,taffeta-waveguide/tests/differentials.rs::roulette_differentials_ci_and_coverage_over_seeds,11c9f60
+l4,scalar roulette differential interior cell CI coverage,1034/1100 = 94.0 %,95 % t-CI,same,11c9f60
+l4,M3 weight windows with Sobol source mean energy,1.000000,exact,taffeta-waveguide/tests/differentials.rs::weight_window_and_sobol_differential_map,11c9f60
+l4,polarized vs scalar differential maps max relative difference,<1e-12,1e-12,taffeta-waveguide/tests/differentials.rs::polarized_and_scalar_differential_maps_agree_on_polarization_independent_scene,11c9f60
+l4,polarized H2 8-facet differential mean vs 10^7-ray binned,0.683410 vs 0.683437,2 sigma,taffeta-waveguide/tests/differentials.rs::polarized_h2_facet_array_differentials_match_roulette_ci,11c9f60
+l4,polarized H2 8-facet differential CI coverage,28/30 = 93.3 %,95 % t-CI,same,11c9f60
+l4,reduced 6-f64 launch state vs always-full 12-f64,15.12 ms vs 21.65 ms = 1.43x faster,bench,taffeta-core/tests/differentials.rs::bench_reduced_vs_full_representation,11c9f60
+l4,differentials-on cost seq singlet 3169 rays,2.338 ms vs 1.815 ms scalar = 1.29x,bench,taffeta-seq/tests/differentials.rs::bench_seq_differentials_overhead_and_packet_ab,11c9f60
+l4,differentials-on cost waveguide plate 4096 rays,1.634 ms vs 1.450 ms off = 1.13x,bench,taffeta-waveguide/tests/differentials.rs::bench_waveguide_differentials_and_10m_reference,11c9f60
+l4,off-path A/B vs main c021995 eight workloads,-17.5 % to +3.2 % with all ranges overlapping,interleaved 10 runs,docs/l4-differentials-report.md section 3,11c9f60
+l5,Gaussian peak absolute error k-NN at 1e2/1e3/1e4/1e5 hits,15.30/6.73/2.83/2.00 %,target table averaged over 16/12/6/3 seeds,taffeta-core/tests/kde.rs::gaussian_beam_adaptive_kde_beats_fixed_silverman_and_converges,e69cf62
+l5,Gaussian peak absolute error Abramson at 1e2/1e3/1e4/1e5 hits,14.56/6.49/2.51/1.71 %,target table,same,e69cf62
+l5,Gaussian peak absolute error fixed Silverman and opossum,8.86/7.36/3.55/2.46 % and 33/17/7 %,baseline the 2.1-2.7x is stated against,same,e69cf62
+l5,progressive peak bias at 1024 passes,-1.97 % +- 0.08 %,within 0.5 SE of the -1.93 % prediction,taffeta-core/tests/kde.rs::progressive_kde_1024_passes_knaus_zwicker_table,e69cf62
+l5,progressive single-pass bias over 2048 seeds,-9.89 % +- 0.25 %,SE < 0.3 %,same,e69cf62
+l5,progressive mean(s_p^2) at 1/4/16/64/256/1024 passes,1.0000/0.8307/0.6203/0.4334/0.2930/0.1952,-,same,e69cf62
+l5,boundary Reflect edge mean vs interior mean,0.9864 vs 1.0035,zero leakage,taffeta-core/tests/kde.rs::boundary_handling_prevents_edge_dimming_and_energy_leakage,e69cf62
+l5,boundary Renormalize edge mean,0.7601,ln 2 = 0.693 limit,same,e69cf62
+l5,energy closure empty/single/coincident/corner/edge/off-grid/1e5 hits/progressive,closes,1e-12,taffeta-core/tests/kde.rs::energy_conservation_edge_cases,e69cf62
+l5,flat-top bore leakage KDE Abramson peak and mean,43.345 % and 26.682 %,-,taffeta-core/tests/kde.rs::flat_top_bore_comparison_kde_vs_tubes_and_differentials,e69cf62
+l5,flat-top bore leakage KDE k-NN peak and mean,57.029 % and 45.990 %,-,same,e69cf62
+l5,flat-top bore leakage differentials and tubes mean,0.488 % and 0.000 %,-,same,e69cf62
+l5,flat-top binning on the L2 1.6 mm grid edge radius and error,3.3045 mm and 0.3955 mm,2.480 % peak and 1.653 % mean leakage,same,e69cf62
+l5,bit-identical values energy and outside_energy at 1/4/8 threads,bit-identical,exact,taffeta-core/tests/kde.rs::adaptive_kde_is_bit_identical_across_1_4_and_8_threads,e69cf62
+l5,map cost at 1e5 hits binning/differentials/tubes/Abramson/k-NN,1.30/2.73/5.13/13.83/24.10 ms,median of 3,taffeta-core/tests/kde.rs::kde_cost_benchmark_1e4_to_1e6,e69cf62
+l5,map cost at 1e6 hits binning/differentials/tubes/Abramson/k-NN,13.57/28.46/50.30/129.84/270.87 ms,median of 3,same,e69cf62
+python,pytest count at e69cf62,111,all pass,taffeta-py/tests,e69cf62
+python,API reference names against stub definitions,152 and 152,-,taffeta-py render_api_reference.py,e69cf62
+python,with_differentials cell area from SourceGrid.pupil else ValueError,exact,exact,taffeta-py/tests/test_irradiance.py::test_waveguide_tubes_vs_differentials_and_batches,e69cf62
