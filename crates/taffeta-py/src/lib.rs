@@ -35,6 +35,7 @@ pub mod import;
 pub mod irradiance;
 pub mod materials;
 pub mod prism;
+pub mod reweight;
 pub mod sampling;
 pub mod sequential;
 pub mod studies;
@@ -71,6 +72,7 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     colour::register(m)?;
     facets::register(m)?;
     prism::register(m)?;
+    reweight::register(m)?;
     coatings::register(m)?;
     studies::register(m)?;
 

@@ -94,8 +94,11 @@ mod trace_diff;
 pub mod weight_window;
 
 pub use beam::{
-    Beam, BeamConfig, BeamLaunch, BeamPolarization, BeamResult, BeamTracer, DetectorBeam, EventKey, LaunchPolarization,
-    MergePolicy, PathSignature,
+    Beam, BeamConfig, BeamLaunch, BeamPolarization, BeamResult, BeamTracer, CoatingDesign, DetectorBeam, EventKey,
+    LaunchPolarization, MergePolicy, PathSignature, PolarizedReweightResult, PolarizedReweightStats,
+    PolarizedReweightTable, PolarizedReweightWorkspace, RegionKey, ScalarDesign, ScalarReweightResult,
+    ScalarReweightStats, ScalarReweightTable, SourcePolarization, SpectralPolarizedReweightTable,
+    SpectralReweightResult,
 };
 pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
 pub use colour::{

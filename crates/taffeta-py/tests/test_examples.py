@@ -33,6 +33,7 @@ CASES = [
     ),
     ("irradiance_maps.py", "gaussian KDE (10k hits):"),
     ("colour_eyebox.py", "colour eyebox (8x2,"),
+    ("reweight_optimize.py", "Full-retrace verification max rel Stokes diff:"),
 ]
 
 

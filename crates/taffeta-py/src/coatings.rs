@@ -715,6 +715,13 @@ impl Lut {
     }
 }
 
+impl Lut {
+    /// The engine's tabulated coating as a surface-level trait object.
+    pub fn engine(&self) -> Arc<dyn taffeta::core::Coating> {
+        Arc::clone(&self.inner) as Arc<dyn taffeta::core::Coating>
+    }
+}
+
 /// Registers the module's classes and functions.
 ///
 /// # Errors

@@ -4866,7 +4866,7 @@ fn jones_vector(jones: (f64, f64)) -> PyResult<JonesVector> {
 }
 
 /// Runs `body` on the scene of a `Plate`, a `Cascade` or a `FacetArray`.
-fn with_scene<T>(plate: &Bound<'_, PyAny>, body: impl FnOnce(&Scene) -> T) -> PyResult<T> {
+pub(crate) fn with_scene<T>(plate: &Bound<'_, PyAny>, body: impl FnOnce(&Scene) -> T) -> PyResult<T> {
     if let Ok(plate) = plate.extract::<PyRef<'_, Plate>>() {
         return Ok(body(plate.scene()));
     }

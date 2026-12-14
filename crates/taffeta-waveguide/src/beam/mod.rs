@@ -69,7 +69,14 @@ mod aperture;
 pub mod eyebox;
 mod merge;
 mod poly;
+pub mod reweight;
 mod visibility;
+
+pub use reweight::{
+    CoatingDesign, PolarizedReweightResult, PolarizedReweightStats, PolarizedReweightTable, PolarizedReweightWorkspace,
+    RegionKey, ScalarDesign, ScalarReweightResult, ScalarReweightStats, ScalarReweightTable, SourcePolarization,
+    SpectralPolarizedReweightTable, SpectralReweightResult,
+};
 
 use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};

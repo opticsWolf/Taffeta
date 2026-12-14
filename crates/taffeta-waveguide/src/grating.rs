@@ -100,6 +100,10 @@ impl Interaction for Regional {
         &self.regions
     }
 
+    fn coating_arc(&self) -> Option<Arc<dyn taffeta_core::Coating>> {
+        self.default.coating_arc()
+    }
+
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         let p = ctx.hit.point;
         let inner = self.resolve(p.x, p.y);
@@ -241,6 +245,10 @@ impl Interaction for GuidedGrating {
 
     fn coating(&self) -> Option<&dyn taffeta_core::Coating> {
         self.0.coating()
+    }
+
+    fn coating_arc(&self) -> Option<Arc<dyn taffeta_core::Coating>> {
+        self.0.coating_arc()
     }
 
     fn is_reflective(&self) -> bool {

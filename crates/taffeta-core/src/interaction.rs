@@ -468,6 +468,11 @@ pub trait Interaction: Send + Sync + core::fmt::Debug {
         None
     }
 
+    /// Owned handle to this interaction's coating, when it holds an `Arc`.
+    fn coating_arc(&self) -> Option<Arc<dyn Coating>> {
+        None
+    }
+
     /// Whether the primary branch is reflected.
     ///
     /// Derived from [`Interaction::kind`], which is unambiguous for a plain
@@ -559,6 +564,10 @@ impl Interaction for Coated {
 
     fn coating(&self) -> Option<&dyn Coating> {
         Some(&*self.coating)
+    }
+
+    fn coating_arc(&self) -> Option<Arc<dyn Coating>> {
+        Some(Arc::clone(&self.coating))
     }
 
     fn is_reflective(&self) -> bool {

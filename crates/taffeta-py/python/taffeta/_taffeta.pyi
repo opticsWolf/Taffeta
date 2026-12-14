@@ -4391,3 +4391,300 @@ class ColourMap:
     def delta_e2000_against(
         self, reference: ColourMap
     ) -> npt.NDArray[np.float64]: ...
+
+# =============================================================================
+# M1c: trace once, re-weight without retracing (scalar and polarized)
+# =============================================================================
+
+class BeamConfig:
+    """Configuration for :class:`BeamTracer`."""
+    def __init__(
+        self,
+        energy_cutoff: float = 1e-12,
+        max_depth: int = 64,
+        max_interactions: int = 1_000_000,
+        eyebox: int | None = None,
+        merge: str = "auto_geometry",
+        polarized: bool = False,
+        use_slab_fast_path: bool = True,
+    ) -> None: ...
+    @property
+    def energy_cutoff(self) -> float: ...
+    @property
+    def max_depth(self) -> int: ...
+    @property
+    def polarized(self) -> bool: ...
+
+class BeamLaunch:
+    """Plane-wave launch polygon for :class:`BeamTracer`."""
+    def __init__(
+        self,
+        polygon: list[tuple[float, float, float]],
+        direction: tuple[float, float, float],
+        wavelength_nm: float,
+        power: float = 1.0,
+    ) -> None: ...
+    def with_jones(
+        self, ex_re: float, ex_im: float, ey_re: float, ey_im: float
+    ) -> BeamLaunch: ...
+
+class BeamResult:
+    """Result of a full M1 polygon beam trace."""
+    @property
+    def input(self) -> float: ...
+    @property
+    def delivered(self) -> float: ...
+    @property
+    def absorbed(self) -> float: ...
+    @property
+    def edge(self) -> float: ...
+    @property
+    def cutoff(self) -> float: ...
+    @property
+    def escaped(self) -> float: ...
+    def cell_map(
+        self,
+        extent_x: tuple[float, float],
+        extent_y: tuple[float, float],
+        nx: int,
+        ny: int,
+    ) -> npt.NDArray[np.float64]: ...
+    def stokes_cell_map(
+        self,
+        extent_x: tuple[float, float],
+        extent_y: tuple[float, float],
+        nx: int,
+        ny: int,
+    ) -> npt.NDArray[np.float64]: ...
+
+class ScalarDesign:
+    """Scalar efficiency design mapping ``(surface, region, branch_kind)`` to weights."""
+    def __init__(self) -> None: ...
+    def set(
+        self,
+        surface: int,
+        kind: str,
+        weight: float,
+        region: int | None = None,
+        order: int | None = None,
+        side: str | None = None,
+    ) -> None: ...
+    def __len__(self) -> int: ...
+
+class CoatingDesign:
+    """Per-region coating design assigning :class:`Coating` or :class:`CoatingLut`."""
+    def __init__(self) -> None: ...
+    def set(
+        self,
+        surface: int,
+        coating: Coating | CoatingLut,
+        region: int | None = None,
+    ) -> None: ...
+    def set_ideal(
+        self,
+        surface: int,
+        reflectance: float,
+        transmittance: float | None = None,
+        region: int | None = None,
+    ) -> None: ...
+    def __len__(self) -> int: ...
+
+class SourcePolarization:
+    """Source polarization state for polarized re-weighting."""
+    @staticmethod
+    def linear_s() -> SourcePolarization: ...
+    @staticmethod
+    def linear_p() -> SourcePolarization: ...
+    @staticmethod
+    def linear_45() -> SourcePolarization: ...
+    @staticmethod
+    def linear_135() -> SourcePolarization: ...
+    @staticmethod
+    def circular_right() -> SourcePolarization: ...
+    @staticmethod
+    def circular_left() -> SourcePolarization: ...
+    @staticmethod
+    def unpolarized() -> SourcePolarization: ...
+    @staticmethod
+    def jones(
+        ex_re: float, ex_im: float, ey_re: float, ey_im: float
+    ) -> SourcePolarization: ...
+    @staticmethod
+    def stokes(s0: float, s1: float, s2: float, s3: float) -> SourcePolarization: ...
+    @staticmethod
+    def partially_polarized(
+        dop: float, ex_re: float, ex_im: float, ey_re: float, ey_im: float
+    ) -> SourcePolarization: ...
+
+class ScalarReweightResult:
+    """Eyebox map and metrics from scalar monomial re-weighting."""
+    @property
+    def cell_map(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def delivered(self) -> float: ...
+    @property
+    def efficiency(self) -> float: ...
+    @property
+    def min_over_max(self) -> float: ...
+    @property
+    def nine_point(self) -> float: ...
+    @property
+    def cv(self) -> float: ...
+    @property
+    def nx(self) -> int: ...
+    @property
+    def ny(self) -> int: ...
+
+class ScalarReweightTable:
+    """Trace-once merged monomial table for fast scalar re-weighting."""
+    def evaluate(self, design: ScalarDesign) -> ScalarReweightResult: ...
+    @property
+    def raw_detector_beams(self) -> int: ...
+    @property
+    def unique_monomials(self) -> int: ...
+    @property
+    def unique_events(self) -> int: ...
+    @property
+    def total_cell_entries(self) -> int: ...
+
+class PolarizedReweightResult:
+    """Stokes, power, and degree-of-polarization maps from polarized re-weighting."""
+    @property
+    def stokes_map(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def power_map(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def dop_map(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def total_stokes(self) -> tuple[float, float, float, float]: ...
+    @property
+    def delivered(self) -> float: ...
+    @property
+    def efficiency(self) -> float: ...
+    @property
+    def culled_power_bound(self) -> float: ...
+    @property
+    def min_over_max(self) -> float: ...
+    @property
+    def nine_point(self) -> float: ...
+    @property
+    def cv(self) -> float: ...
+    @property
+    def nx(self) -> int: ...
+    @property
+    def ny(self) -> int: ...
+
+class SpectralReweightResult:
+    """Spectral CIE XYZ, power, Δu′v′, and chroma-only ΔE₀₀ maps from polarized re-weighting."""
+    @property
+    def xyz_map(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def power_map(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def chroma_delta_e2000(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def total_xyz(self) -> tuple[float, float, float]: ...
+    @property
+    def delivered(self) -> float: ...
+    @property
+    def efficiency(self) -> float: ...
+    @property
+    def culled_power_bound(self) -> float: ...
+    @property
+    def min_over_max(self) -> float: ...
+    @property
+    def nine_point(self) -> float: ...
+    @property
+    def cv(self) -> float: ...
+    @property
+    def max_chroma_delta_e2000(self) -> float: ...
+    @property
+    def mean_chroma_delta_e2000(self) -> float: ...
+    @property
+    def max_delta_uv_prime(self) -> float: ...
+    @property
+    def mean_delta_uv_prime(self) -> float: ...
+    @property
+    def traced_per_wavelength(self) -> bool: ...
+
+class PolarizedReweightTable:
+    """Trace-once prefix-deduplicated Jones/Stokes re-weighting handle."""
+    def evaluate(
+        self,
+        design: CoatingDesign,
+        source_polarization: SourcePolarization,
+        wavelength_nm: float | None = None,
+    ) -> PolarizedReweightResult: ...
+    def evaluate_spectral(
+        self,
+        design: CoatingDesign,
+        source_polarization: SourcePolarization,
+        wavelengths: list[tuple[float, float]],
+        observer: str = "1931_2deg",
+        colour_config: ColourReportConfig | None = None,
+    ) -> SpectralReweightResult: ...
+    @property
+    def raw_detector_beams(self) -> int: ...
+    @property
+    def total_path_events(self) -> int: ...
+    @property
+    def tree_nodes(self) -> int: ...
+    @property
+    def unique_leaves(self) -> int: ...
+    @property
+    def cut_leaves(self) -> int: ...
+    @property
+    def unique_queries(self) -> int: ...
+    @property
+    def is_dispersive(self) -> bool: ...
+    @property
+    def base_wavelength_nm(self) -> float: ...
+
+class SpectralPolarizedReweightTable:
+    """Spectral polarized re-weighting handle (traces once if non-dispersive, per-λ if dispersive)."""
+    def evaluate(
+        self,
+        design: CoatingDesign,
+        source_polarization: SourcePolarization,
+        observer: str = "1931_2deg",
+        colour_config: ColourReportConfig | None = None,
+    ) -> SpectralReweightResult: ...
+    @property
+    def traced_per_wavelength(self) -> bool: ...
+
+class BeamTracer:
+    """Exact polygon beam tracer and M1c trace-once handle builder."""
+    def __init__(self, config: BeamConfig | None = None) -> None: ...
+    def trace_field(
+        self,
+        scene: Plate | Cascade | FacetArray | Prism,
+        launch: BeamLaunch,
+    ) -> BeamResult: ...
+    def trace_scalar_reweight(
+        self,
+        scene: Plate | Cascade | FacetArray | Prism,
+        launch: BeamLaunch,
+        extent_x: tuple[float, float],
+        extent_y: tuple[float, float],
+        nx: int,
+        ny: int,
+    ) -> ScalarReweightTable: ...
+    def trace_polarized_reweight(
+        self,
+        scene: Plate | Cascade | FacetArray | Prism,
+        launch: BeamLaunch,
+        extent_x: tuple[float, float],
+        extent_y: tuple[float, float],
+        nx: int,
+        ny: int,
+    ) -> PolarizedReweightTable: ...
+    def trace_polarized_reweight_spectral(
+        self,
+        scene: Plate | Cascade | FacetArray | Prism,
+        launch: BeamLaunch,
+        wavelengths: list[tuple[float, float]],
+        extent_x: tuple[float, float],
+        extent_y: tuple[float, float],
+        nx: int,
+        ny: int,
+    ) -> SpectralPolarizedReweightTable: ...

@@ -11,6 +11,29 @@ owner to take.
 
 ## Unreleased
 
+### M1c: trace once, re-weight without retracing (scalar and polarized)
+
+#### Added
+
+- **Exact beam tracer & M1c trace-once handles.** `BeamConfig`, `BeamLaunch`,
+  `BeamResult`, `BeamTracer`, `ScalarDesign`, `CoatingDesign`,
+  `SourcePolarization`, `ScalarReweightTable`, `ScalarReweightResult`,
+  `PolarizedReweightTable`, `PolarizedReweightResult`,
+  `SpectralPolarizedReweightTable`, and `SpectralReweightResult`.
+- **Scalar monomial re-weighting** (`BeamTracer.trace_scalar_reweight`) merges
+  unique `(surface, region, branch_kind)` exponent vectors with exact sparse
+  cell overlaps for sub-millisecond design evaluations.
+- **Polarized prefix-tree re-weighting** (`BeamTracer.trace_polarized_reweight`
+  and `trace_polarized_reweight_spectral`) caches 2×2 complex Jones products per
+  tree edge and evaluates pure Jones, partially polarized, or unpolarized inputs
+  via the 2×2 coherency matrix, returning NumPy Stokes, power, degree of
+  polarization, CIE XYZ, `Δu′v′`, and chroma-only `ΔE₀₀` maps with validity
+  checks against geometry changes and TIR-to-transmission transitions.
+- **`examples/reweight_optimize.py`** and **`tests/test_reweight.py`** running
+  coordinate-search coating optimisation for a linearly polarized source and
+  verifying scalar, polarized, spectral, and optimised results against
+  independent full beam retraces.
+
 ### C: per-cell eyebox colour metrics, photometry, uncertainty and smooth colour maps
 
 #### Added
