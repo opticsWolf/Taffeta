@@ -11,6 +11,29 @@ owner to take.
 
 ## Unreleased
 
+### C: per-cell eyebox colour metrics, photometry, uncertainty and smooth colour maps
+
+#### Added
+
+- **Per-cell eyebox colour report (`ColourMap`).** `ColourWhite` (`map_mean`,
+  `d65`, `source_xyz`, `explicit_xyz`, `explicit_uv_prime`,
+  `from_wavelength_domain`), `PhotometricCalibration` (absolute `W · CMF` per
+  cell, `lux`, and `cd/m²` via `taffeta-color::photometry`), `ColourEstimator`
+  (`binned`, `adaptive_kde` with shared bandwidth across `[X, Y, Z]`),
+  `ColourReportConfig`, `ConfidenceInterval`, `ColourSummary`,
+  `ColourSummaryUncertainty`, and `ColourMap` (`xyz`, `xy`, `uv_prime`,
+  `cct_k`, `cct_valid`, `delta_uv_prime`, `delta_e2000`, `luminance`,
+  `excluded`, `display_rgb`, `xyz_se`, `u_prime_se`, `v_prime_se`,
+  `delta_e2000_se`, `luminance_se`, `summary`, `summary_uncertainty`,
+  `delta_e2000_against`, plus energy/XYZ closure fields).
+- **Eyebox entry points.** `Eyebox.colour_map_from_hero` and
+  `Eyebox.colour_map_from_hero_batches` (scalar and polarized hero batches,
+  with leave-one-batch-out jackknife standard errors and Student-t 95 % CIs).
+- **`examples/colour_eyebox.py`** and **`tests/test_colour_eyebox.py`**
+  plotting an eyebox colour uniformity map on a graded TiO2 cascade and
+  pinning D65 chromaticity, photometry, McCamy CCT validity, batched
+  uncertainty, and shared-bandwidth KDE edge chroma.
+
 ### H: multi-line spectral source and hero-wavelength sampling
 
 #### Added

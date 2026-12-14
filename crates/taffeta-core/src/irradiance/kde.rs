@@ -169,6 +169,26 @@ pub enum BoundaryHandling {
     Renormalize,
 }
 
+/// Multi-channel per-cell totals reconstructed by [`AdaptiveKde::estimate_channels`]
+/// using one shared adaptive bandwidth set across all `C` channels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChannelKdeMap<const C: usize> {
+    /// Detector grid definition.
+    pub grid: MapGrid,
+    /// Row-major (`iy * nx + ix`) per-cell integrated totals for each channel.
+    pub cell_totals: Vec<[f64; C]>,
+    /// Total channel sums over all supplied hits (inside + outside grid).
+    pub hit_totals: [f64; C],
+    /// Total channel sums deposited inside `grid`.
+    pub in_grid_totals: [f64; C],
+    /// Total channel sums that fell outside `grid`.
+    pub outside_totals: [f64; C],
+    /// Always `true` for finite-bandwidth KDE smoothing.
+    pub peak_is_lower_bound: bool,
+    /// Diagnostic warnings.
+    pub warnings: Vec<String>,
+}
+
 /// Adaptive Gaussian kernel density estimator for scattered point clouds.
 ///
 /// Implements [`Estimator`] (ignoring any [`TubeMesh`]), and can also be called
@@ -382,6 +402,180 @@ impl AdaptiveKde {
         }
 
         Ok(build_kde_map(*grid, values, hit_energy, in_grid_energy, outside_energy))
+    }
+
+    /// Reconstructs `C` co-registered per-cell total channels (such as CIE
+    /// `[X, Y, Z]`) on `grid` from scattered `(position, weights)` hits using
+    /// **one shared adaptive bandwidth set**.
+    ///
+    /// The shared per-hit bandwidths are computed from the scalar sum of
+    /// positive channel weights (`X + Y + Z` for tristimulus values), and every
+    /// channel is splatted with the exact same separable 1-D Gaussian kernels.
+    /// Because all channels receive identical spatial smoothing, a pure
+    /// luminance edge (an achromatic source across a hard aperture) introduces
+    /// zero false chroma.
+    ///
+    /// Unlike [`Self::estimate_points`], [`ChannelKdeMap::cell_totals`] stores
+    /// **per-cell integrated totals** (not divided by cell area), so the sum
+    /// across grid cells equals [`ChannelKdeMap::in_grid_totals`] and
+    /// `in_grid_totals[c] + outside_totals[c] == hit_totals[c]` to floating-point
+    /// rounding.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `grid` or the KDE parameters are invalid.
+    pub fn estimate_channels<const C: usize>(
+        &self,
+        grid: &MapGrid,
+        points: &[(Vec2, [f64; C])],
+    ) -> Result<ChannelKdeMap<C>> {
+        grid.validate()?;
+        self.validate()?;
+
+        let mut hit_sums = [NeumaierSum::default(); C];
+        let mut outside_sums = [NeumaierSum::default(); C];
+        let mut in_grid: Vec<(Vec2, [f64; C])> = Vec::with_capacity(points.len());
+        let mut pilot: Vec<(Vec2, f64)> = Vec::with_capacity(points.len());
+
+        for &(pos, weights) in points {
+            let mut any_nonzero = false;
+            let mut pilot_w = 0.0_f64;
+            for c in 0..C {
+                hit_sums[c].add(weights[c]);
+                if weights[c] != 0.0 {
+                    any_nonzero = true;
+                }
+                pilot_w += weights[c].max(0.0);
+            }
+            if !(pos.x.is_finite() && pos.y.is_finite()) || !grid.contains(pos) {
+                for c in 0..C {
+                    outside_sums[c].add(weights[c]);
+                }
+            } else if any_nonzero {
+                in_grid.push((pos, weights));
+                pilot.push((pos, pilot_w));
+            }
+        }
+
+        let mut hit_totals = [0.0_f64; C];
+        let mut outside_totals = [0.0_f64; C];
+        for c in 0..C {
+            hit_totals[c] = hit_sums[c].total();
+            outside_totals[c] = outside_sums[c].total();
+        }
+
+        let warnings = vec![
+            "adaptive KDE uses finite-bandwidth kernel smoothing; cell peaks are lower bounds and sharp edges are blurred"
+                .to_string(),
+        ];
+
+        if in_grid.is_empty() {
+            return Ok(ChannelKdeMap {
+                grid: *grid,
+                cell_totals: vec![[0.0_f64; C]; grid.len()],
+                hit_totals,
+                in_grid_totals: [0.0_f64; C],
+                outside_totals,
+                peak_is_lower_bound: true,
+                warnings,
+            });
+        }
+
+        let bandwidths = self.compute_bandwidths(grid, &pilot);
+        let (cell_totals, in_grid_totals) = self.splat_all_channels(grid, &in_grid, &bandwidths);
+
+        Ok(ChannelKdeMap {
+            grid: *grid,
+            cell_totals,
+            hit_totals,
+            in_grid_totals,
+            outside_totals,
+            peak_is_lower_bound: true,
+            warnings,
+        })
+    }
+
+    fn splat_all_channels<const C: usize>(
+        &self,
+        grid: &MapGrid,
+        hits: &[(Vec2, [f64; C])],
+        bandwidths: &[f64],
+    ) -> (Vec<[f64; C]>, [f64; C]) {
+        if hits.len() >= PARALLEL_THRESHOLD {
+            let n_chunks = hits.len().div_ceil(SPLAT_CHUNK_SIZE);
+            let chunks: Vec<(Vec<[f64; C]>, [f64; C])> = (0..n_chunks)
+                .into_par_iter()
+                .map(|chunk_idx| {
+                    let start = chunk_idx * SPLAT_CHUNK_SIZE;
+                    let end = (start + SPLAT_CHUNK_SIZE).min(hits.len());
+                    let mut local_bins = vec![[0.0_f64; C]; grid.len()];
+                    let mut local_sums = [NeumaierSum::default(); C];
+                    let mut scratch = SplatScratch::new(grid.nx, grid.ny);
+                    for i in start..end {
+                        let (pos, weights) = hits[i];
+                        splat_hit_channels(
+                            grid,
+                            pos,
+                            weights,
+                            bandwidths[i],
+                            self.cutoff_sigma,
+                            self.boundary,
+                            &mut local_bins,
+                            &mut scratch,
+                        );
+                        for c in 0..C {
+                            local_sums[c].add(weights[c]);
+                        }
+                    }
+                    let mut local_totals = [0.0_f64; C];
+                    for c in 0..C {
+                        local_totals[c] = local_sums[c].total();
+                    }
+                    (local_bins, local_totals)
+                })
+                .collect();
+
+            let mut bins = vec![[0.0_f64; C]; grid.len()];
+            let mut totals = [NeumaierSum::default(); C];
+            for (local_bins, local_totals) in chunks {
+                for (dst, src) in bins.iter_mut().zip(local_bins) {
+                    for c in 0..C {
+                        dst[c] += src[c];
+                    }
+                }
+                for c in 0..C {
+                    totals[c].add(local_totals[c]);
+                }
+            }
+            let mut out_totals = [0.0_f64; C];
+            for c in 0..C {
+                out_totals[c] = totals[c].total();
+            }
+            (bins, out_totals)
+        } else {
+            let mut bins = vec![[0.0_f64; C]; grid.len()];
+            let mut totals = [NeumaierSum::default(); C];
+            let mut scratch = SplatScratch::new(grid.nx, grid.ny);
+            for (&(pos, weights), &h) in hits.iter().zip(bandwidths) {
+                splat_hit_channels(
+                    grid,
+                    pos,
+                    weights,
+                    h,
+                    self.cutoff_sigma,
+                    self.boundary,
+                    &mut bins,
+                    &mut scratch,
+                );
+                for c in 0..C {
+                    totals[c].add(weights[c]);
+                }
+            }
+            let mut out_totals = [0.0_f64; C];
+            for c in 0..C {
+                out_totals[c] = totals[c].total();
+            }
+            (bins, out_totals)
+        }
     }
 
     fn compute_bandwidths(&self, grid: &MapGrid, hits: &[(Vec2, f64)]) -> Vec<f64> {
@@ -889,6 +1083,65 @@ fn splat_hit(
         let row_offset = iy * nx;
         for &ix in &scratch.x_touched {
             bins[row_offset + ix] += ey * scratch.x_accum[ix];
+        }
+    }
+
+    for &ix in &scratch.x_touched {
+        scratch.x_accum[ix] = 0.0;
+    }
+    for &iy in &scratch.y_touched {
+        scratch.y_accum[iy] = 0.0;
+    }
+}
+
+/// Splats a single multi-channel in-grid hit onto `bins` using one shared
+/// separable 1-D Gaussian kernel across all `C` channels.
+#[allow(clippy::too_many_arguments)]
+fn splat_hit_channels<const C: usize>(
+    grid: &MapGrid,
+    pos: Vec2,
+    weights: [f64; C],
+    h: f64,
+    cutoff_sigma: f64,
+    boundary: BoundaryHandling,
+    bins: &mut [[f64; C]],
+    scratch: &mut SplatScratch,
+) {
+    let dx = grid.dx();
+    let dy = grid.dy();
+    build_axis_kernel(
+        pos.x,
+        grid.x_mm.0,
+        dx,
+        grid.nx,
+        h,
+        cutoff_sigma,
+        boundary,
+        &mut scratch.x_accum,
+        &mut scratch.x_touched,
+    );
+    build_axis_kernel(
+        pos.y,
+        grid.y_mm.0,
+        dy,
+        grid.ny,
+        h,
+        cutoff_sigma,
+        boundary,
+        &mut scratch.y_accum,
+        &mut scratch.y_touched,
+    );
+
+    let nx = grid.nx;
+    for &iy in &scratch.y_touched {
+        let wy = scratch.y_accum[iy];
+        let row_offset = iy * nx;
+        for &ix in &scratch.x_touched {
+            let w = wy * scratch.x_accum[ix];
+            let slot = &mut bins[row_offset + ix];
+            for c in 0..C {
+                slot[c] += weights[c] * w;
+            }
         }
     }
 

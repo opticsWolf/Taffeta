@@ -21,14 +21,18 @@ use thiserror::Error;
 pub use cie::{Observer, cmf, illuminant_d65, photopic_v};
 pub use display::{wavelength_display_rgb, wavelength_display_rgb_weighted, xyz_to_display_rgb};
 pub use map::{
-    ChromaticityUniformity, DEFAULT_RELATIVE_LUMINANCE_THRESHOLD, DeltaMap, LuminanceUniformity, ReferenceWhite, XyzMap,
+    ChromaticityUniformity, DEFAULT_JND_DELTA_E2000, DEFAULT_JND_DELTA_UV_PRIME, DEFAULT_RELATIVE_LUMINANCE_THRESHOLD,
+    DeltaMap, LuminanceUniformity, ReferenceWhite, XyzMap, delta_e2000_xyz,
 };
 pub use photometry::{
     KM_PHOTOPIC, KM_SCOTOPIC, irradiance_w_mm2_to_illuminance_lux, luminance_cd_m2, luminous_efficacy,
     luminous_flux_lines_lm, luminous_flux_lm, mesopic_flux_lm, radiance_w_mm2_sr_to_luminance_cd_m2, scotopic_flux_lm,
     spectral_irradiance_w_mm2_to_illuminance_lux, spectral_luminous_efficacy,
 };
-pub use spectrum::{cct_mccamy, lines_to_xyz, spectrum_to_xyz, uv_prime, xy};
+pub use spectrum::{
+    MCCAMY_CCT_MAX_K, MCCAMY_CCT_MIN_K, MCCAMY_MAX_DUV, cct_mccamy, cct_mccamy_checked, lines_to_xyz, spectrum_to_xyz,
+    uv_prime, xy,
+};
 
 /// Errors returned when validating spectral grids or colour-map dimensions.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

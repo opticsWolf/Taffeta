@@ -76,6 +76,7 @@
 
 pub mod beam;
 pub mod bvh;
+pub mod colour;
 pub mod cv;
 pub mod error;
 pub mod eyebox;
@@ -97,6 +98,10 @@ pub use beam::{
     MergePolicy, PathSignature,
 };
 pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
+pub use colour::{
+    ColourCellUncertainty, ColourEstimator, ColourMap, ColourReportConfig, ColourSummary, ColourSummaryUncertainty,
+    ColourWhite, ConfidenceInterval, PhotometricCalibration, PhotometricUnit,
+};
 pub use cv::{ControlMap, CvCoefficient, CvDetectorHit, CvRayResult, CvTrace, CvVarianceRatio};
 pub use error::{Error, Result};
 pub use eyebox::{

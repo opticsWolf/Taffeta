@@ -85,6 +85,18 @@ pub fn uv_prime(xyz: [f64; 3]) -> (f64, f64) {
     xyz_to_uv_prime(&xyz)
 }
 
+/// Minimum correlated colour temperature (in Kelvin) for which McCamy's cubic
+/// approximation is considered valid.
+pub const MCCAMY_CCT_MIN_K: f64 = 2000.0;
+
+/// Maximum correlated colour temperature (in Kelvin) for which McCamy's cubic
+/// approximation is considered valid.
+pub const MCCAMY_CCT_MAX_K: f64 = 12_500.0;
+
+/// Maximum CIE 1960 UCS distance `|Δuv|` from the Planckian locus for a valid
+/// correlated colour temperature (ANSI C78.377 / CIE convention).
+pub const MCCAMY_MAX_DUV: f64 = 0.05;
+
 /// Estimate correlated colour temperature (CCT, in Kelvin) using McCamy's
 /// cubic approximation.
 ///
@@ -93,4 +105,53 @@ pub fn uv_prime(xyz: [f64; 3]) -> (f64, f64) {
 pub fn cct_mccamy(xy: [f64; 2]) -> f64 {
     let n = (xy[0] - 0.3320) / (0.1858 - xy[1]);
     449.0 * n.powi(3) + 3525.0 * n.powi(2) + 6823.3 * n + 5520.33
+}
+
+/// Evaluate the CIE 1960 `(u, v)` coordinates of the Planckian locus at
+/// temperature `t_k` (Kelvin) using Krystek's (1985) rational approximation
+/// (valid on 1 000–15 000 K to `< 9e-5` in `(u, v)`).
+fn planckian_uv_1960(t_k: f64) -> (f64, f64) {
+    let t2 = t_k * t_k;
+    let u = (0.860117757 + 1.54118254e-4 * t_k + 1.28641212e-7 * t2) / (1.0 + 8.42420235e-4 * t_k + 7.08145163e-7 * t2);
+    let v = (0.317398726 + 4.22806245e-5 * t_k + 4.20481691e-8 * t2) / (1.0 - 2.89741816e-5 * t_k + 1.61456053e-7 * t2);
+    (u, v)
+}
+
+/// Estimate correlated colour temperature via [`cct_mccamy`] and check whether
+/// the chromaticity lies inside McCamy's valid range (`2000–12 500 K` and
+/// within [`MCCAMY_MAX_DUV`] = `0.05` CIE 1960 `Δuv` of the Planckian locus).
+///
+/// Returns `(None, false)` if `xy` is non-finite or sits on the formula's
+/// denominator pole (`|0.1858 - y| <= 1e-9`). Otherwise returns
+/// `(Some(cct_k), is_valid)`.
+#[must_use]
+pub fn cct_mccamy_checked(xy_coord: [f64; 2]) -> (Option<f64>, bool) {
+    let [x, y] = xy_coord;
+    if !(x.is_finite() && y.is_finite()) {
+        return (None, false);
+    }
+    let denom = 0.1858 - y;
+    if denom.abs() <= 1e-9 {
+        return (None, false);
+    }
+    let cct = cct_mccamy(xy_coord);
+    if !cct.is_finite() {
+        return (None, false);
+    }
+    if !(MCCAMY_CCT_MIN_K..=MCCAMY_CCT_MAX_K).contains(&cct) {
+        return (Some(cct), false);
+    }
+    if x <= 0.0 || y <= 0.0 || x + y > 1.0 {
+        return (Some(cct), false);
+    }
+    // Convert (x, y) to CIE 1960 (u, v) and measure distance to the Planckian locus at `cct`.
+    let uv_denom = -2.0 * x + 12.0 * y + 3.0;
+    if uv_denom.abs() <= 1e-12 {
+        return (Some(cct), false);
+    }
+    let u = 4.0 * x / uv_denom;
+    let v = 6.0 * y / uv_denom;
+    let (pu, pv) = planckian_uv_1960(cct);
+    let duv = (u - pu).hypot(v - pv);
+    (Some(cct), duv <= MCCAMY_MAX_DUV)
 }

@@ -32,6 +32,7 @@ CASES = [
         "minimum deviation, 2*asin(n sin A/2) - A: 37.180756 deg",
     ),
     ("irradiance_maps.py", "gaussian KDE (10k hits):"),
+    ("colour_eyebox.py", "colour eyebox (8x2,"),
 ]
 
 

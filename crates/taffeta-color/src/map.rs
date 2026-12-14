@@ -11,6 +11,25 @@ use crate::display::xyz_to_display_rgb;
 /// which cells are excluded from chromaticity metrics.
 pub const DEFAULT_RELATIVE_LUMINANCE_THRESHOLD: f64 = 1e-6;
 
+/// Display-metrology just-noticeable difference (JND) threshold in CIE 1976
+/// UCS `Δu′v′` (IEC 62341 / ICDM IDMS 1.03 convention).
+pub const DEFAULT_JND_DELTA_UV_PRIME: f64 = 0.004;
+
+/// Display-metrology just-noticeable difference (JND) threshold in CIEDE2000
+/// `ΔE₀₀`.
+pub const DEFAULT_JND_DELTA_E2000: f64 = 1.0;
+
+/// Compute CIEDE2000 (`ΔE₀₀`) between `sample_xyz` and `reference_xyz`, both
+/// converted to CIELAB against `white_xyz` (using `k_L = k_C = k_H = 1.0`).
+#[must_use]
+pub fn delta_e2000_xyz(sample_xyz: [f64; 3], reference_xyz: [f64; 3], white_xyz: [f64; 3]) -> f64 {
+    let mut sample_lab = [[0.0; 3]];
+    let mut ref_lab = [[0.0; 3]];
+    xyz_to_lab(&[sample_xyz], &white_xyz, &mut sample_lab);
+    xyz_to_lab(&[reference_xyz], &white_xyz, &mut ref_lab);
+    delta_e_2000_single(&sample_lab[0], &ref_lab[0], 1.0, 1.0, 1.0)
+}
+
 /// Reference white specification for chromaticity-uniformity metrics.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ReferenceWhite {

@@ -40,7 +40,7 @@ pub use differentials::{
     student_t_95,
 };
 pub use grid::MapGrid;
-pub use kde::{AdaptiveKde, BandwidthRule, BoundaryHandling, ProgressiveKde};
+pub use kde::{AdaptiveKde, BandwidthRule, BoundaryHandling, ChannelKdeMap, ProgressiveKde};
 pub use mesh::TubeMesh;
 pub use tubes::{MARGIN_WARNING_THRESHOLD, RayTubes};
 

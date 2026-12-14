@@ -1312,7 +1312,7 @@ impl LaunchField {
 #[derive(Clone)]
 pub struct LaunchWavelength {
     /// The engine's domain.
-    inner: SeqWavelengthDomain,
+    pub(crate) inner: SeqWavelengthDomain,
 }
 
 #[pymethods]
@@ -5091,6 +5091,49 @@ impl Eye {
         Ok(arr.into_pyarray(py).unbind())
     }
 
+    /// Builds a complete per-cell [`ColourMap`] from a hero-wavelength trace
+    /// batch (scalar or polarized) in one call.
+    ///
+    /// Releases the GIL while accumulating hits and running KDE/colour metrics.
+    #[pyo3(signature = (plate, batch, config=None))]
+    fn colour_map_from_hero(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        batch: &HeroTraceBatch,
+        config: Option<&crate::colour::ColourReportConfig>,
+    ) -> PyResult<crate::colour::ColourMap> {
+        let cfg = config.map_or_else(taffeta::waveguide::ColourReportConfig::default, |c| c.inner);
+        let results = &batch.results;
+        let map = with_scene(plate, |scene| {
+            py.detach(|| self.inner.colour_map_from_hero(scene, results, &cfg))
+                .map_err(error::waveguide)
+        })??;
+        Ok(crate::colour::ColourMap { inner: map })
+    }
+
+    /// Builds a [`ColourMap`] with per-cell standard errors and 95 % summary
+    /// confidence intervals from two or more independent hero trace batches.
+    ///
+    /// Releases the GIL during accumulation and leave-one-batch-out jackknife.
+    #[pyo3(signature = (plate, batches, config=None))]
+    fn colour_map_from_hero_batches(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        batches: Vec<PyRef<'_, HeroTraceBatch>>,
+        config: Option<&crate::colour::ColourReportConfig>,
+    ) -> PyResult<crate::colour::ColourMap> {
+        let cfg = config.map_or_else(taffeta::waveguide::ColourReportConfig::default, |c| c.inner);
+        let owned: Vec<Vec<taffeta::waveguide::HeroTraceResult<4>>> =
+            batches.iter().map(|b| b.results.clone()).collect();
+        let map = with_scene(plate, |scene| {
+            py.detach(|| self.inner.colour_map_from_hero_batches(scene, &owned, &cfg))
+                .map_err(error::waveguide)
+        })??;
+        Ok(crate::colour::ColourMap { inner: map })
+    }
+
     /// The map of one field and wavelength, as `bins_y` rows of `bins_x` bins.
     ///
     /// # Errors
@@ -5420,7 +5463,7 @@ fn pupil_sweep_from_map(
     array1(py, powers)
 }
 
-fn parse_observer(name: &str) -> PyResult<Observer> {
+pub(crate) fn parse_observer(name: &str) -> PyResult<Observer> {
     match name {
         "1931_2deg" => Ok(Observer::Cie1931_2deg),
         "1964_10deg" => Ok(Observer::Cie1964_10deg),

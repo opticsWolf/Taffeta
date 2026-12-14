@@ -27,6 +27,7 @@ use pyo3::prelude::*;
 
 pub mod analysis;
 pub mod coatings;
+pub mod colour;
 pub mod convert;
 pub mod error;
 pub mod facets;
@@ -67,6 +68,7 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     import::register(m)?;
     irradiance::register(m)?;
     waveguide::register(m)?;
+    colour::register(m)?;
     facets::register(m)?;
     prism::register(m)?;
     coatings::register(m)?;
