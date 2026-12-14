@@ -310,6 +310,49 @@ impl XyzMap {
         }
     }
 
+    /// Compute per-cell CIEDE2000 (`ΔE₀₀`) between `self` and `reference` cell
+    /// by cell, converting both maps to CIELAB against the same
+    /// `reference_white`.
+    ///
+    /// Cells where `reference` has `Y < DEFAULT_RELATIVE_LUMINANCE_THRESHOLD *
+    /// max(reference Y)` are excluded (`None`).
+    ///
+    /// # Errors
+    /// Returns [`ColorError::LengthMismatch`] if `self` and `reference` have
+    /// different cell counts.
+    pub fn delta_e2000_against(&self, reference: &Self, reference_white: [f64; 3]) -> Result<DeltaMap, ColorError> {
+        if self.xyz.len() != reference.xyz.len() {
+            return Err(ColorError::LengthMismatch {
+                context: "XyzMap::delta_e2000_against",
+                expected: reference.xyz.len(),
+                actual: self.xyz.len(),
+            });
+        }
+        let cutoff = reference.y_cutoff(DEFAULT_RELATIVE_LUMINANCE_THRESHOLD);
+        let mut est_lab = [[0.0; 3]];
+        let mut ref_lab = [[0.0; 3]];
+        let mut excluded = 0usize;
+        let values = self
+            .xyz
+            .iter()
+            .zip(reference.xyz.iter())
+            .map(|(e, r)| {
+                if r[1] <= 0.0 || r[1] < cutoff {
+                    excluded += 1;
+                    None
+                } else {
+                    xyz_to_lab(&[*e], &reference_white, &mut est_lab);
+                    xyz_to_lab(&[*r], &reference_white, &mut ref_lab);
+                    Some(delta_e_2000_single(&est_lab[0], &ref_lab[0], 1.0, 1.0, 1.0))
+                }
+            })
+            .collect();
+        Ok(DeltaMap {
+            values,
+            excluded_cells: excluded,
+        })
+    }
+
     /// Compute luminance (`Y`) uniformity across all cells in the map.
     pub fn luminance_uniformity(&self) -> LuminanceUniformity {
         if self.xyz.is_empty() {

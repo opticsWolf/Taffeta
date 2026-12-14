@@ -13,6 +13,7 @@ taffeta-coatings  = { workspace = true }
 taffeta-waveguide = { workspace = true }
 taffeta-materials = { workspace = true }
 taffeta-io        = { workspace = true }
+taffeta-color     = { workspace = true }
 thiserror         = { workspace = true }
 
 [dev-dependencies]

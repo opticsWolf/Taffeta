@@ -971,6 +971,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "taffeta-coatings",
+ "taffeta-color",
  "taffeta-core",
  "taffeta-io",
  "taffeta-materials",
@@ -1058,6 +1059,7 @@ dependencies = [
  "i_overlay",
  "rayon",
  "taffeta-coatings",
+ "taffeta-color",
  "taffeta-core",
  "taffeta-materials",
  "thiserror",

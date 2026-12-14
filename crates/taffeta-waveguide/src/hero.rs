@@ -1,0 +1,2349 @@
+//! Hero-wavelength spectral tracing for waveguides (Wilkie et al. 2014).
+//!
+//! Kept in its own module and compilation unit so `trace.rs`'s default
+//! monochromatic scalar and polarized loops keep their exact `main` layout,
+//! inlining, and throughput with zero off-path cost.
+//!
+//! # Key design choices
+//!
+//! - **Structure of arrays (`[f64; N]`, default `N = 4`):** each [`HeroRay`]
+//!   carries `N` wavelengths and `N` weights (`weights[k] = ray_flux · S(λ_k) ·
+//!   inv_pdf[k] / N`) plus `inv_pdf = 1 / p(λ_k)` (Mitsuba 3 convention), so
+//!   accumulation at the detector multiplies and never divides.
+//! - **Branch-aware separation:** companions survive every interaction whose
+//!   geometry does not depend on wavelength (specular reflection, TIR,
+//!   partial-mirror reflection/transmission, absorption; Fresnel and coating
+//!   weights are evaluated per `λ`). Only a refraction through a dispersive
+//!   index ratio (`|n1(λ_k)/n2(λ_k) − n1(λ_0)/n2(λ_0)| > dispersion_tol`,
+//!   default `1e-9`) or a non-zero grating diffraction order separates them.
+//! - **Separation policy:** [`DispersionPolicy::Terminate`] keeps the hero
+//!   with weight `× N` (pbrt-v4 rule; default for flux-only runs) and
+//!   [`DispersionPolicy::Split`] continues each active companion as its own
+//!   single-wavelength ray with cloned RNG state (common random numbers;
+//!   default for colour metrics).
+//! - **Roulette & M3 weight windows:** applied to the infinity norm
+//!   `max_k(weights[k])` of the `N`-vector (matching pbrt-v4 `MaxComponentValue`
+//!   and Mitsuba 3 `dr::max`), preventing variance blowup on dichroic or
+//!   narrowband coatings while keeping every wavelength component strictly
+//!   unbiased.
+
+use rayon::prelude::*;
+use taffeta_color::{Observer, XyzMap, cmf, photopic_v};
+use taffeta_core::fresnel::Index;
+use taffeta_core::interaction::{Branch, BranchKind, Context};
+use taffeta_core::polarization::{BeamFrame, ComplexField, JonesVector, Stokes};
+use taffeta_core::sampling::{
+    DEFAULT_HERO_WAVELENGTHS, HeroWavelengths, Spectrum, VISIBLE_LAMBDA_MAX_NM, VISIBLE_LAMBDA_MIN_NM,
+};
+use taffeta_core::{Ray, Vec3};
+
+use crate::beam::{BeamLaunch, BeamResult, BeamTracer, eyebox as beam_eyebox};
+use crate::error::{Error, Result};
+use crate::eyebox::{Eyebox, SubBin};
+use crate::path::{PATH_KEY_SEED, mix_path_key, mix_path_key_with_region};
+use crate::rng::Rng;
+use crate::scene::{Scene, SurfaceRole};
+use crate::source::WavelengthDomain;
+use crate::trace::{Forward, Handed, TraceMode, TraceResult, Tracer, check_indices, cutoff_survives};
+use crate::weight_window::{ImportanceQuery, SplitStats, WindowDecision};
+
+/// Default tolerance on the refractive-index ratio difference
+/// `|n1(λ_k)/n2(λ_k) − n1(λ_0)/n2(λ_0)|` (and direction difference
+/// `||d_k − d_0||`) above which hero companions separate.
+pub const DEFAULT_DISPERSION_TOL: f64 = 1e-9;
+
+/// Grid spacing in nm for building product importance-density CDFs.
+const IMPORTANCE_GRID_STEP_NM: f64 = 0.1;
+
+/// Importance sampling density for hero-wavelength selection.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HeroDensity {
+    /// Product density `p(λ) ∝ S(λ) · (x̄ + ȳ + z̄)(λ)` for CIE colour metrics.
+    Color {
+        /// Standard CIE observer (default [`Observer::Cie1931_2deg`]).
+        observer: Observer,
+    },
+    /// Product density `p(λ) ∝ S(λ) · V(λ)` for photometry (luminance and
+    /// photometric uniformity).
+    Photometry,
+    /// Source density `p(λ) = S(λ)` for radiometry.
+    Radiometry,
+    /// Product density `p(λ) ∝ S(λ) · R(λ)` for a user-supplied detector or
+    /// filter response `R(λ)`.
+    Response(Spectrum),
+    /// Closed-form visible density (Radziszewski et al. 2009) on 360–830 nm,
+    /// used as a fallback for unspecified white sources.
+    VisibleFallback,
+}
+
+impl Default for HeroDensity {
+    fn default() -> Self {
+        Self::Color {
+            observer: Observer::Cie1931_2deg,
+        }
+    }
+}
+
+/// Precomputed importance sampler mapping `u ∈ [0, 1)` to `N` hero wavelengths
+/// and their per-companion spectral weight factors `S(λ_k) / (N · p(λ_k))`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeroImportance {
+    source: WavelengthDomain,
+    kind: ImportanceKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum ImportanceKind {
+    /// Monochromatic delta at a fixed wavelength.
+    Fixed(f64),
+    /// Piecewise-linear CDF built on a 0.1 nm grid (or reused from source).
+    Tabulated {
+        importance: Spectrum,
+        /// True when `p(λ) == S(λ)` identically (`S/p == 1`).
+        is_source_pdf: bool,
+    },
+    /// Closed-form Radziszewski visible density on 360–830 nm.
+    VisibleFallback {
+        /// True when no explicit source density was given (flat white on
+        /// 360–830 nm, `S(λ) = 1 / 470`).
+        flat_white: bool,
+    },
+}
+
+impl HeroImportance {
+    /// Builds a compiled importance sampler from `source` and `density`.
+    ///
+    /// For product densities ([`HeroDensity::Color`], [`HeroDensity::Photometry`],
+    /// [`HeroDensity::Response`]), builds the CDF once on a `0.1 nm` grid with
+    /// piecewise-linear inversion.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidParameter`] if the product of the source
+    /// spectrum and detector response has zero integral (no spectral overlap).
+    pub fn new(source: &WavelengthDomain, density: &HeroDensity) -> Result<Self> {
+        if let WavelengthDomain::Fixed(wl) = *source {
+            return Ok(Self {
+                source: source.clone(),
+                kind: ImportanceKind::Fixed(wl),
+            });
+        }
+
+        match density {
+            HeroDensity::VisibleFallback => Ok(Self {
+                source: source.clone(),
+                kind: ImportanceKind::VisibleFallback { flat_white: false },
+            }),
+            HeroDensity::Radiometry => {
+                let importance = match source {
+                    WavelengthDomain::Spectrum(spec) => spec.clone(),
+                    WavelengthDomain::Spectral(src) => src.spectrum().clone(),
+                    WavelengthDomain::Band { min_nm, max_nm } => Spectrum::new(&[(*min_nm, 1.0), (*max_nm, 1.0)])?,
+                    WavelengthDomain::Fixed(_) => unreachable!(),
+                };
+                Ok(Self {
+                    source: source.clone(),
+                    kind: ImportanceKind::Tabulated {
+                        importance,
+                        is_source_pdf: true,
+                    },
+                })
+            }
+            HeroDensity::Color { observer } => {
+                let (s_lo, s_hi) = source.bounds();
+                let lo = s_lo.max(VISIBLE_LAMBDA_MIN_NM);
+                let hi = s_hi.min(VISIBLE_LAMBDA_MAX_NM);
+                let extra_knots = source_knots(source);
+                let importance = build_product_spectrum(lo, hi, extra_knots, |wl| {
+                    let s = source.pdf(wl);
+                    if s <= 0.0 {
+                        return 0.0;
+                    }
+                    let c = cmf(*observer, wl);
+                    s * (c[0] + c[1] + c[2]).max(0.0)
+                })?;
+                Ok(Self {
+                    source: source.clone(),
+                    kind: ImportanceKind::Tabulated {
+                        importance,
+                        is_source_pdf: false,
+                    },
+                })
+            }
+            HeroDensity::Photometry => {
+                let (s_lo, s_hi) = source.bounds();
+                let lo = s_lo.max(VISIBLE_LAMBDA_MIN_NM);
+                let hi = s_hi.min(VISIBLE_LAMBDA_MAX_NM);
+                let extra_knots = source_knots(source);
+                let importance = build_product_spectrum(lo, hi, extra_knots, |wl| {
+                    let s = source.pdf(wl);
+                    if s <= 0.0 {
+                        return 0.0;
+                    }
+                    s * photopic_v(wl).max(0.0)
+                })?;
+                Ok(Self {
+                    source: source.clone(),
+                    kind: ImportanceKind::Tabulated {
+                        importance,
+                        is_source_pdf: false,
+                    },
+                })
+            }
+            HeroDensity::Response(resp) => {
+                let (s_lo, s_hi) = source.bounds();
+                let (r_lo, r_hi) = resp.bounds();
+                let lo = s_lo.max(r_lo);
+                let hi = s_hi.min(r_hi);
+                let mut extra_knots = source_knots(source).to_vec();
+                extra_knots.extend_from_slice(resp.wavelengths());
+                let importance = build_product_spectrum(lo, hi, &extra_knots, |wl| {
+                    let s = source.pdf(wl);
+                    if s <= 0.0 {
+                        return 0.0;
+                    }
+                    s * resp.pdf(wl).max(0.0)
+                })?;
+                Ok(Self {
+                    source: source.clone(),
+                    kind: ImportanceKind::Tabulated {
+                        importance,
+                        is_source_pdf: false,
+                    },
+                })
+            }
+        }
+    }
+
+    /// Fallback importance sampler for an unspecified flat white source on
+    /// `360–830 nm`, using the closed-form visible density (Radziszewski et al.
+    /// 2009).
+    #[must_use]
+    pub fn visible_white() -> Self {
+        Self {
+            source: WavelengthDomain::Band {
+                min_nm: VISIBLE_LAMBDA_MIN_NM,
+                max_nm: VISIBLE_LAMBDA_MAX_NM,
+            },
+            kind: ImportanceKind::VisibleFallback { flat_white: true },
+        }
+    }
+
+    /// Samples `N` hero + companion wavelengths from `u ∈ [0, 1)` and returns
+    /// `(wavelengths, weight_factors)` where
+    /// `weight_factors[k] = S(λ_k) · inv_pdf[k] / N`.
+    #[must_use]
+    pub fn sample<const N: usize>(&self, u: f64) -> (HeroWavelengths<N>, [f64; N]) {
+        #[allow(clippy::cast_precision_loss)]
+        let inv_n = 1.0 / N as f64;
+        match &self.kind {
+            ImportanceKind::Fixed(wl) => {
+                let hw = HeroWavelengths::<N>::monochromatic(*wl);
+                let mut factors = [0.0; N];
+                if N > 0 {
+                    factors[0] = 1.0;
+                }
+                (hw, factors)
+            }
+            ImportanceKind::Tabulated {
+                importance,
+                is_source_pdf,
+            } => {
+                let hw = HeroWavelengths::<N>::sample_spectrum(u, importance);
+                let mut factors = [0.0; N];
+                if *is_source_pdf {
+                    for k in 0..N {
+                        factors[k] = if hw.inv_pdf[k] > 0.0 { inv_n } else { 0.0 };
+                    }
+                } else {
+                    for k in 0..N {
+                        let s = self.source.pdf(hw.wavelengths_nm[k]);
+                        factors[k] = s * hw.inv_pdf[k] * inv_n;
+                    }
+                }
+                (hw, factors)
+            }
+            ImportanceKind::VisibleFallback { flat_white } => {
+                let hw = HeroWavelengths::<N>::sample_visible(u);
+                let mut factors = [0.0; N];
+                let flat_s = 1.0 / (VISIBLE_LAMBDA_MAX_NM - VISIBLE_LAMBDA_MIN_NM);
+                for k in 0..N {
+                    let s = if *flat_white {
+                        flat_s
+                    } else {
+                        self.source.pdf(hw.wavelengths_nm[k])
+                    };
+                    factors[k] = s * hw.inv_pdf[k] * inv_n;
+                }
+                (hw, factors)
+            }
+        }
+    }
+}
+
+fn source_knots(source: &WavelengthDomain) -> &[f64] {
+    match source {
+        WavelengthDomain::Spectrum(spec) => spec.wavelengths(),
+        WavelengthDomain::Spectral(src) => src.spectrum().wavelengths(),
+        WavelengthDomain::Fixed(_) | WavelengthDomain::Band { .. } => &[],
+    }
+}
+
+/// Builds a product importance-density [`Spectrum`] on `[lo, hi]` by merging
+/// the `0.1 nm` uniform grid with `extra_knots` (such as a narrow laser
+/// line's own fine knots from [`SpectralSource`]), so lines narrower than
+/// `0.5 nm` FWHM are resolved with their full native knot density.
+fn build_product_spectrum(lo: f64, hi: f64, extra_knots: &[f64], eval: impl Fn(f64) -> f64) -> Result<Spectrum> {
+    if !(lo.is_finite() && hi.is_finite() && hi > lo) {
+        return Err(Error::InvalidParameter(format!(
+            "importance density has empty spectral overlap: [{lo}, {hi}]"
+        )));
+    }
+    let span = hi - lo;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n_intervals = ((span / IMPORTANCE_GRID_STEP_NM).ceil() as usize).clamp(64, 16_384);
+    #[allow(clippy::cast_precision_loss)]
+    let step = span / n_intervals as f64;
+    let mut raw_knots = Vec::with_capacity(n_intervals + 1 + extra_knots.len());
+    for i in 0..=n_intervals {
+        #[allow(clippy::cast_precision_loss)]
+        let wl = if i == n_intervals { hi } else { lo + i as f64 * step };
+        raw_knots.push(wl);
+    }
+    for &wl in extra_knots {
+        if wl >= lo && wl <= hi {
+            raw_knots.push(wl);
+        }
+    }
+    raw_knots.sort_by(|a, b| a.total_cmp(b));
+    let mut knots: Vec<f64> = Vec::with_capacity(raw_knots.len());
+    for wl in raw_knots {
+        if knots.last().is_none_or(|&prev| (wl - prev).abs() > 1e-11) {
+            knots.push(wl);
+        }
+    }
+    let samples: Vec<(f64, f64)> = knots.into_iter().map(|wl| (wl, eval(wl))).collect();
+    Ok(Spectrum::new(&samples)?)
+}
+
+/// Policy when a dispersive refraction or grating order separates hero
+/// companions onto distinct ray paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DispersionPolicy {
+    /// Terminate companion wavelengths `1..N`, keeping only the hero `λ_0`
+    /// with weight `× N` (pbrt-v4 rule). Cheapest; default for flux-only runs.
+    Terminate,
+    /// Continue each active companion `k` as its own single-wavelength ray
+    /// along its refracted/diffracted direction, cloning the RNG state (common
+    /// random numbers). Default for colour metrics.
+    #[default]
+    Split,
+}
+
+/// Configuration for hero-wavelength tracing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeroConfig {
+    /// Policy at dispersive separation ([`DispersionPolicy::Split`] default).
+    pub policy: DispersionPolicy,
+    /// Tolerance on refractive-index ratio difference and direction difference
+    /// for detecting dispersive separation (default [`DEFAULT_DISPERSION_TOL`]).
+    pub dispersion_tol: f64,
+}
+
+impl Default for HeroConfig {
+    fn default() -> Self {
+        Self::for_colour()
+    }
+}
+
+impl HeroConfig {
+    /// Default configuration for colour metrics ([`DispersionPolicy::Split`]).
+    #[must_use]
+    pub fn for_colour() -> Self {
+        Self {
+            policy: DispersionPolicy::Split,
+            dispersion_tol: DEFAULT_DISPERSION_TOL,
+        }
+    }
+
+    /// Default configuration for flux-only runs ([`DispersionPolicy::Terminate`]).
+    #[must_use]
+    pub fn for_flux() -> Self {
+        Self {
+            policy: DispersionPolicy::Terminate,
+            dispersion_tol: DEFAULT_DISPERSION_TOL,
+        }
+    }
+
+    /// Sets the dispersive separation policy.
+    #[must_use]
+    pub fn with_policy(mut self, policy: DispersionPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Sets the dispersion tolerance.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidParameter`] if `tol` is negative or non-finite.
+    pub fn with_dispersion_tol(mut self, tol: f64) -> Result<Self> {
+        if !(tol.is_finite() && tol >= 0.0) {
+            return Err(Error::InvalidParameter(format!(
+                "dispersion tolerance must be non-negative and finite, got {tol}"
+            )));
+        }
+        self.dispersion_tol = tol;
+        Ok(self)
+    }
+}
+
+/// A hero-wavelength ray bundle carrying `N` co-propagating wavelengths and
+/// their per-wavelength flux weights.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeroRay<const N: usize = DEFAULT_HERO_WAVELENGTHS> {
+    /// Origin in global mm.
+    pub origin: Vec3,
+    /// Unit propagation direction.
+    pub direction: Vec3,
+    /// Hero + companion wavelengths and inverse PDFs.
+    pub wavelengths: HeroWavelengths<N>,
+    /// Per-wavelength carried flux weights (`>= 0`).
+    pub weights: [f64; N],
+}
+
+impl<const N: usize> HeroRay<N> {
+    /// Constructs a validated hero ray bundle, normalizing `direction`.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidParameter`] if any coordinate, wavelength, or
+    /// weight is invalid.
+    pub fn new(origin: Vec3, direction: Vec3, wavelengths: HeroWavelengths<N>, weights: [f64; N]) -> Result<Self> {
+        if !origin.iter().all(|v| v.is_finite()) || !direction.iter().all(|v| v.is_finite()) {
+            return Err(Error::InvalidParameter(
+                "hero ray origin or direction is non-finite".into(),
+            ));
+        }
+        let norm = direction.norm();
+        if norm < 1e-15 {
+            return Err(Error::InvalidParameter("hero ray direction has zero length".into()));
+        }
+        for k in 0..N {
+            if !(wavelengths.wavelengths_nm[k].is_finite() && wavelengths.wavelengths_nm[k] > 0.0) {
+                return Err(Error::InvalidParameter(format!(
+                    "hero ray wavelength[{k}] must be positive and finite, got {}",
+                    wavelengths.wavelengths_nm[k]
+                )));
+            }
+            if !(weights[k].is_finite() && weights[k] >= 0.0) {
+                return Err(Error::InvalidParameter(format!(
+                    "hero ray weight[{k}] must be non-negative and finite, got {}",
+                    weights[k]
+                )));
+            }
+        }
+        Ok(Self {
+            origin,
+            direction: direction / norm,
+            wavelengths,
+            weights,
+        })
+    }
+
+    /// Sum of weights across all `N` wavelengths.
+    #[inline]
+    #[must_use]
+    pub fn total_weight(&self) -> f64 {
+        self.weights.iter().sum()
+    }
+
+    /// Maximum weight across all `N` wavelengths (infinity norm, used for
+    /// Russian roulette and weight-window decisions).
+    #[inline]
+    #[must_use]
+    pub fn max_weight(&self) -> f64 {
+        max_arr(&self.weights)
+    }
+}
+
+/// Detector hit carrying per-wavelength weights and inverse PDFs so downstream
+/// colour metrics (`XyzMap`, `Δu′v′`, `ΔE00`) can accumulate directly without
+/// re-tracing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeroDetectorHit<const N: usize = DEFAULT_HERO_WAVELENGTHS> {
+    /// Surface index in the scene.
+    pub surface: usize,
+    /// Global hit point in mm.
+    pub point: Vec3,
+    /// Vacuum wavelengths in nm (`[0]` is hero).
+    pub wavelengths_nm: [f64; N],
+    /// Per-wavelength energy removed at the detector (`0.0` for terminated
+    /// companions).
+    ///
+    /// Already includes the source-to-importance ratio `S(λ_k) / (N · p(λ_k))`
+    /// and (when separated under [`DispersionPolicy::Terminate`]) the `× N`
+    /// hero factor, so callers accumulating CIE XYZ or flux should multiply
+    /// `weights[k]` directly by the detector response and must **not**
+    /// multiply by [`Self::inv_pdf`] again.
+    pub weights: [f64; N],
+    /// Diagnostic reciprocal sampling PDF `1 / p(λ_k)` carried from launch
+    /// (already folded into [`Self::weights`]; do **not** multiply `weights`
+    /// by `inv_pdf` during accumulation).
+    ///
+    /// Consistent across separation policies: under
+    /// [`DispersionPolicy::Terminate`] slot `0` holds `N / p(λ_0)` and
+    /// `1..N` are `0.0`; under [`DispersionPolicy::Split`] each split child
+    /// holds `1 / p(λ_k)` in slot `0` and `0.0` in `1..N`.
+    pub inv_pdf: [f64; N],
+    /// Whether companions had been terminated when this hit arrived.
+    pub terminated: bool,
+    /// Total-internal-reflection steps before arrival.
+    pub tir_count: u32,
+    /// Interaction depth before arrival.
+    pub depth: u32,
+    /// Incremental 64-bit path key.
+    pub path_key: u64,
+    /// Per-wavelength Stokes parameters in the carried `(ŝ, p̂)` pair when
+    /// traced polarized; `None` in scalar mode.
+    pub stokes: Option<[Stokes; N]>,
+}
+
+impl<const N: usize> HeroDetectorHit<N> {
+    /// Total scalar energy removed across all `N` wavelengths.
+    #[inline]
+    #[must_use]
+    pub fn total_energy(&self) -> f64 {
+        self.weights.iter().sum()
+    }
+
+    /// CIE XYZ tristimulus contribution of this hit under `observer`.
+    ///
+    /// Multiplies `weights[k] * cmf(observer, wavelengths_nm[k])` directly
+    /// without dividing.
+    #[inline]
+    #[must_use]
+    pub fn xyz(&self, observer: Observer) -> [f64; 3] {
+        let mut out = [0.0; 3];
+        for k in 0..N {
+            let w = self.weights[k];
+            if w > 0.0 {
+                let c = cmf(observer, self.wavelengths_nm[k]);
+                out[0] += w * c[0];
+                out[1] += w * c[1];
+                out[2] += w * c[2];
+            }
+        }
+        out
+    }
+}
+
+/// Result of tracing one hero-wavelength ray bundle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeroTraceResult<const N: usize = DEFAULT_HERO_WAVELENGTHS> {
+    /// Input weight per wavelength.
+    pub input: [f64; N],
+    /// Energy delivered to detector surfaces per wavelength.
+    pub delivered: [f64; N],
+    /// Energy absorbed on optical surfaces per wavelength.
+    pub absorbed: [f64; N],
+    /// Energy lost on side walls per wavelength.
+    pub edge: [f64; N],
+    /// Energy dropped by cutoff / depth / interaction cap per wavelength.
+    pub cutoff: [f64; N],
+    /// Energy that escaped the scene per wavelength.
+    pub escaped: [f64; N],
+    /// Signed roulette / termination weight-conservation adjustment per
+    /// wavelength.
+    pub roulette_adjustment: [f64; N],
+    /// Every detector hit produced by this bundle.
+    pub detector_hits: Vec<HeroDetectorHit<N>>,
+    /// Total-internal-reflection branches followed.
+    pub tir_count: u32,
+    /// Surface interactions evaluated.
+    pub interactions: u32,
+    /// Maximum depth reached.
+    pub max_depth: u32,
+    /// Number of dispersive separation events (refraction through a dispersive
+    /// index or non-zero diffraction order) encountered by un-terminated
+    /// bundles.
+    pub terminations: u32,
+    /// Number of dispersive `Split` events (`0` under
+    /// [`DispersionPolicy::Terminate`]).
+    pub splits: u32,
+    /// M3 weight-window diagnostics (zeros when weight windows are off).
+    pub split_stats: SplitStats,
+}
+
+impl<const N: usize> HeroTraceResult<N> {
+    fn new(input: [f64; N]) -> Self {
+        Self {
+            input,
+            delivered: [0.0; N],
+            absorbed: [0.0; N],
+            edge: [0.0; N],
+            cutoff: [0.0; N],
+            escaped: [0.0; N],
+            roulette_adjustment: [0.0; N],
+            detector_hits: Vec::new(),
+            tir_count: 0,
+            interactions: 0,
+            max_depth: 0,
+            terminations: 0,
+            splits: 0,
+            split_stats: SplitStats::default(),
+        }
+    }
+
+    /// Total CIE XYZ delivered across all detector hits of this ray bundle.
+    #[must_use]
+    pub fn total_xyz(&self, observer: Observer) -> [f64; 3] {
+        let mut out = [0.0; 3];
+        for hit in &self.detector_hits {
+            let c = hit.xyz(observer);
+            out[0] += c[0];
+            out[1] += c[1];
+            out[2] += c[2];
+        }
+        out
+    }
+
+    /// Total scalar energy delivered across all wavelengths.
+    #[must_use]
+    pub fn total_delivered(&self) -> f64 {
+        self.delivered.iter().sum()
+    }
+}
+
+#[inline]
+fn max_arr<const N: usize>(a: &[f64; N]) -> f64 {
+    let mut m = 0.0_f64;
+    for &v in a {
+        if v > m {
+            m = v;
+        }
+    }
+    m
+}
+
+/// Deterministic per-ray seed (matches `trace.rs::seed_for`).
+#[inline]
+fn hero_seed_for(base: u64, index: usize) -> u64 {
+    let mut z = base.wrapping_add((index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+#[derive(Clone)]
+struct HeroPending<const N: usize> {
+    origin: Vec3,
+    direction: Vec3,
+    wavelengths: HeroWavelengths<N>,
+    weights: [f64; N],
+    depth: u32,
+    tir: u32,
+    path_key: u64,
+    from: Option<usize>,
+    rng: Rng,
+    path_splits: usize,
+}
+
+#[derive(Clone)]
+struct HeroPolPending<const N: usize> {
+    origin: Vec3,
+    direction: Vec3,
+    wavelengths: HeroWavelengths<N>,
+    weights: [f64; N],
+    fields: [ComplexField; N],
+    frame: Option<BeamFrame>,
+    /// Unresolved launch Jones state before the first hit (resolved in the
+    /// first hit's `(ŝ, p̂_in)` plane of incidence, matching `trace.rs`).
+    launched: Option<JonesVector>,
+    depth: u32,
+    tir: u32,
+    path_key: u64,
+    from: Option<usize>,
+    rng: Rng,
+    path_splits: usize,
+}
+
+/// Outgoing child branch produced at a surface hit for a hero bundle.
+struct HeroOutgoing<const N: usize> {
+    direction: Vec3,
+    kind: BranchKind,
+    wavelengths: HeroWavelengths<N>,
+    weights: [f64; N],
+    /// For `DispersionPolicy::Split`, cloned RNG state is kept per child.
+    rng_override: Option<Rng>,
+}
+
+struct HeroPolOutgoing<const N: usize> {
+    direction: Vec3,
+    kind: BranchKind,
+    wavelengths: HeroWavelengths<N>,
+    weights: [f64; N],
+    fields: [ComplexField; N],
+    frame: BeamFrame,
+    rng_override: Option<Rng>,
+}
+
+/// Finds a companion branch matching the hero's branch kind (treating
+/// `Reflected` and `TotalInternalReflection` as the same geometric reflection
+/// direction).
+fn find_matching_branch(branches: &[Branch], kind: BranchKind) -> Option<&Branch> {
+    match kind {
+        BranchKind::Reflected | BranchKind::TotalInternalReflection => branches
+            .iter()
+            .find(|b| matches!(b.kind, BranchKind::Reflected | BranchKind::TotalInternalReflection)),
+        BranchKind::Refracted => branches.iter().find(|b| b.kind == BranchKind::Refracted),
+        BranchKind::Transmitted => branches.iter().find(|b| b.kind == BranchKind::Transmitted),
+        BranchKind::Diffracted { order, side } => branches.iter().find(|b| {
+            matches!(
+                b.kind,
+                BranchKind::Diffracted { order: o, side: s } if o == order && s == side
+            )
+        }),
+    }
+}
+
+/// Checks whether a branch separates active companions onto distinct paths.
+fn is_branch_dispersive<const N: usize>(
+    hero_branch: &Branch,
+    n1: &[f64; N],
+    n2: &[f64; N],
+    weights: &[f64; N],
+    comp_branches: &[Vec<Branch>; N],
+    tol: f64,
+) -> bool {
+    match hero_branch.kind {
+        BranchKind::Reflected | BranchKind::TotalInternalReflection => false,
+        BranchKind::Refracted => {
+            let ratio0 = n1[0] / n2[0];
+            for k in 1..N {
+                if weights[k] <= 0.0 {
+                    continue;
+                }
+                let ratiok = n1[k] / n2[k];
+                if (ratiok - ratio0).abs() > tol {
+                    return true;
+                }
+                match find_matching_branch(&comp_branches[k], BranchKind::Refracted) {
+                    Some(bk) => {
+                        if (bk.direction - hero_branch.direction).norm() > tol {
+                            return true;
+                        }
+                    }
+                    None => return true,
+                }
+            }
+            false
+        }
+        BranchKind::Diffracted { order, .. } => {
+            if order != 0 {
+                // Any non-zero diffraction order deflects by m·λ/d.
+                if weights.iter().skip(1).any(|&w| w > 0.0) {
+                    return true;
+                }
+            }
+            for k in 1..N {
+                if weights[k] <= 0.0 {
+                    continue;
+                }
+                match find_matching_branch(&comp_branches[k], hero_branch.kind) {
+                    Some(bk) => {
+                        if (bk.direction - hero_branch.direction).norm() > tol {
+                            return true;
+                        }
+                    }
+                    None => return true,
+                }
+            }
+            false
+        }
+        BranchKind::Transmitted => {
+            for k in 1..N {
+                if weights[k] <= 0.0 {
+                    continue;
+                }
+                match find_matching_branch(&comp_branches[k], BranchKind::Transmitted) {
+                    Some(bk) => {
+                        if (bk.direction - hero_branch.direction).norm() > tol {
+                            return true;
+                        }
+                    }
+                    None => return true,
+                }
+            }
+            false
+        }
+    }
+}
+
+/// Checks whether a companion has a `Refracted` branch while the hero underwent
+/// TIR (critical-angle dispersion).
+fn has_companion_only_refraction<const N: usize>(
+    hero_branches: &[Branch],
+    weights: &[f64; N],
+    comp_branches: &[Vec<Branch>; N],
+) -> bool {
+    let hero_has_refract = hero_branches.iter().any(|b| b.kind == BranchKind::Refracted);
+    if hero_has_refract {
+        return false;
+    }
+    for k in 1..N {
+        if weights[k] > 0.0 && comp_branches[k].iter().any(|b| b.kind == BranchKind::Refracted) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Creates a terminated single-wavelength [`HeroWavelengths`] for companion `k`
+/// during a [`DispersionPolicy::Split`].
+fn single_companion_wavelengths<const N: usize>(src: &HeroWavelengths<N>, k: usize) -> HeroWavelengths<N> {
+    let mut wavelengths_nm = [src.wavelengths_nm[k]; N];
+    let mut inv_pdf = [0.0; N];
+    wavelengths_nm[0] = src.wavelengths_nm[k];
+    inv_pdf[0] = src.inv_pdf[k];
+    HeroWavelengths {
+        wavelengths_nm,
+        inv_pdf,
+        terminated: true,
+    }
+}
+
+impl Tracer<'_> {
+    /// Traces a single scalar hero-wavelength ray bundle under `hero_cfg` and
+    /// stream `seed`.
+    ///
+    /// Supports both deterministic and Russian-roulette modes as well as M3
+    /// weight windows (applied to `max_k(weights[k])`). Refuses clearly if
+    /// L4 ray differentials are enabled on this tracer.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidParameter`] if ray differentials are enabled,
+    /// or propagates surface intersection / interaction errors.
+    pub fn trace_one_hero<const N: usize>(
+        &self,
+        ray: &HeroRay<N>,
+        hero_cfg: &HeroConfig,
+        seed: u64,
+    ) -> Result<HeroTraceResult<N>> {
+        if self.differential_cell_area.is_some() {
+            return Err(Error::InvalidParameter(
+                "hero-wavelength tracing does not support L4 ray differentials; disable differentials on Tracer".into(),
+            ));
+        }
+        let cfg = self.config;
+        let roulette_cutoff = cfg.roulette_cutoff();
+        let ww_cfg = if self.has_weight_window() {
+            self.weight_window
+        } else {
+            None
+        };
+
+        let mut candidates = Vec::new();
+        let mut comp_branches: [Vec<Branch>; N] = core::array::from_fn(|_| Vec::with_capacity(4));
+        let mut outgoing: Vec<HeroOutgoing<N>> = Vec::with_capacity(N * 2 + 2);
+        let mut pending: Vec<HeroPending<N>> = Vec::with_capacity(64);
+
+        pending.push(HeroPending {
+            origin: ray.origin,
+            direction: ray.direction,
+            wavelengths: ray.wavelengths,
+            weights: ray.weights,
+            depth: 0,
+            tir: 0,
+            path_key: PATH_KEY_SEED,
+            from: None,
+            rng: Rng::new(seed),
+            path_splits: 0,
+        });
+
+        let mut out = HeroTraceResult::new(ray.weights);
+        if ww_cfg.is_some() {
+            out.split_stats.peak_pending = 1;
+        }
+
+        while let Some(mut item) = pending.pop() {
+            let max_w = max_arr(&item.weights);
+            if max_w < cfg.energy_cutoff {
+                if roulette_cutoff {
+                    if item.depth > cfg.max_depth
+                        || out.interactions as usize >= cfg.max_interactions
+                        || max_w <= 0.0
+                        || !cutoff_survives(&mut item.rng, max_w, cfg.energy_cutoff)
+                    {
+                        for k in 0..N {
+                            out.cutoff[k] += item.weights[k];
+                        }
+                        continue;
+                    }
+                    let inv_q = cfg.energy_cutoff / max_w;
+                    for k in 0..N {
+                        let old = item.weights[k];
+                        let new = old * inv_q;
+                        out.roulette_adjustment[k] += old - new;
+                        item.weights[k] = new;
+                    }
+                } else {
+                    for k in 0..N {
+                        out.cutoff[k] += item.weights[k];
+                    }
+                    continue;
+                }
+            }
+            if item.depth > cfg.max_depth || out.interactions as usize >= cfg.max_interactions {
+                for k in 0..N {
+                    out.cutoff[k] += item.weights[k];
+                }
+                continue;
+            }
+
+            let probe_ray = Ray {
+                origin: item.origin,
+                direction: item.direction,
+                wavelength_nm: item.wavelengths.wavelengths_nm[0],
+                energy: max_arr(&item.weights),
+            };
+            let forward = Forward::of(self.scene, cfg, item.from, &probe_ray);
+            let Some((id, hit)) =
+                self.scene
+                    .nearest_avoiding(&probe_ray, forward.t_min, forward.skip, &mut candidates)?
+            else {
+                for k in 0..N {
+                    out.escaped[k] += item.weights[k];
+                }
+                continue;
+            };
+
+            let scene_surface = &self.scene.surfaces()[id];
+            let surface = &scene_surface.surface;
+            let coating = surface.interaction.coating().or(surface.coating.as_deref());
+
+            // Evaluate hero (k = 0) and any active companions (k = 1..N).
+            let mut n1_re = [1.0_f64; N];
+            let mut n2_re = [1.0_f64; N];
+            let active_count = if item.wavelengths.terminated { 1 } else { N };
+            let mut interaction_kind = scene_surface.interaction_kind;
+            let mut region = 0usize;
+
+            for k in 0..active_count {
+                comp_branches[k].clear();
+                if k > 0 && item.weights[k] <= 0.0 {
+                    continue;
+                }
+                let wl = item.wavelengths.wavelengths_nm[k];
+                let (n1, n2) = scene_surface.media(hit.global.front_face, wl);
+                check_indices(n1, n2)?;
+                n1_re[k] = n1.re;
+                n2_re[k] = n2.re;
+                let ctx = Context::new(hit.local_ray.direction, &hit.local, n1, n2, wl, coating);
+                if k == 0 && scene_surface.is_regional() {
+                    let (ik, reg) = surface.interaction.interact_with_region(&ctx, &mut comp_branches[0]);
+                    interaction_kind = ik;
+                    region = reg;
+                } else {
+                    surface.interaction.interact(&ctx, &mut comp_branches[k]);
+                }
+            }
+
+            out.interactions += 1;
+            out.max_depth = out.max_depth.max(item.depth + 1);
+
+            outgoing.clear();
+            let mut carried = [0.0_f64; N];
+            let crit_mismatch = !item.wavelengths.terminated
+                && has_companion_only_refraction(&comp_branches[0], &item.weights, &comp_branches);
+
+            if item.wavelengths.terminated {
+                // Fast path: single active wavelength at slot 0.
+                for b in &comp_branches[0] {
+                    let w0 = item.weights[0] * b.weight;
+                    carried[0] += w0;
+                    let mut child_w = [0.0; N];
+                    child_w[0] = w0;
+                    outgoing.push(HeroOutgoing {
+                        direction: surface.frame.to_global_direction(b.direction),
+                        kind: b.kind,
+                        wavelengths: item.wavelengths,
+                        weights: child_w,
+                        rng_override: None,
+                    });
+                }
+            } else {
+                // Multi-wavelength path with branch-aware separation.
+                for hb in &comp_branches[0] {
+                    let dispersive = is_branch_dispersive(
+                        hb,
+                        &n1_re,
+                        &n2_re,
+                        &item.weights,
+                        &comp_branches,
+                        hero_cfg.dispersion_tol,
+                    ) || (crit_mismatch && hero_cfg.policy == DispersionPolicy::Terminate);
+
+                    if !dispersive {
+                        // Companions survive together on this branch!
+                        let mut child_w = [0.0; N];
+                        child_w[0] = item.weights[0] * hb.weight;
+                        carried[0] += child_w[0];
+                        for k in 1..N {
+                            if item.weights[k] > 0.0
+                                && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
+                            {
+                                child_w[k] = item.weights[k] * cb.weight;
+                                carried[k] += child_w[k];
+                            }
+                        }
+                        outgoing.push(HeroOutgoing {
+                            direction: surface.frame.to_global_direction(hb.direction),
+                            kind: hb.kind,
+                            wavelengths: item.wavelengths,
+                            weights: child_w,
+                            rng_override: None,
+                        });
+                    } else {
+                        // Dispersive separation on this branch!
+                        out.terminations += 1;
+                        match hero_cfg.policy {
+                            DispersionPolicy::Terminate => {
+                                let mut term_wl = item.wavelengths;
+                                term_wl.terminate_secondary();
+                                #[allow(clippy::cast_precision_loss)]
+                                let n_f = N as f64;
+                                let raw_w0 = item.weights[0] * hb.weight;
+                                let scaled_w0 = raw_w0 * n_f;
+                                carried[0] += raw_w0;
+                                out.roulette_adjustment[0] += raw_w0 - scaled_w0;
+                                // Account for dropped companion weights in roulette_adjustment.
+                                for k in 1..N {
+                                    if item.weights[k] > 0.0
+                                        && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
+                                    {
+                                        let wk = item.weights[k] * cb.weight;
+                                        carried[k] += wk;
+                                        out.roulette_adjustment[k] += wk;
+                                    }
+                                }
+                                let mut child_w = [0.0; N];
+                                child_w[0] = scaled_w0;
+                                outgoing.push(HeroOutgoing {
+                                    direction: surface.frame.to_global_direction(hb.direction),
+                                    kind: hb.kind,
+                                    wavelengths: term_wl,
+                                    weights: child_w,
+                                    rng_override: None,
+                                });
+                            }
+                            DispersionPolicy::Split => {
+                                out.splits += 1;
+                                // Common random numbers: every split companion inherits a clone of `item.rng`.
+                                let crn = item.rng.clone();
+                                // Hero (k = 0)
+                                let w0 = item.weights[0] * hb.weight;
+                                carried[0] += w0;
+                                if w0 > 0.0 {
+                                    let mut cw = [0.0; N];
+                                    cw[0] = w0;
+                                    outgoing.push(HeroOutgoing {
+                                        direction: surface.frame.to_global_direction(hb.direction),
+                                        kind: hb.kind,
+                                        wavelengths: single_companion_wavelengths(&item.wavelengths, 0),
+                                        weights: cw,
+                                        rng_override: Some(crn.clone()),
+                                    });
+                                }
+                                // Companions (k = 1..N)
+                                for k in 1..N {
+                                    if item.weights[k] > 0.0
+                                        && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
+                                    {
+                                        let wk = item.weights[k] * cb.weight;
+                                        carried[k] += wk;
+                                        if wk > 0.0 {
+                                            let mut cw = [0.0; N];
+                                            cw[0] = wk;
+                                            outgoing.push(HeroOutgoing {
+                                                direction: surface.frame.to_global_direction(cb.direction),
+                                                kind: cb.kind,
+                                                wavelengths: single_companion_wavelengths(&item.wavelengths, k),
+                                                weights: cw,
+                                                rng_override: Some(crn.clone()),
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Under Split, if companions refracted while hero TIRed, spawn those refracted companions too.
+                if crit_mismatch && hero_cfg.policy == DispersionPolicy::Split {
+                    out.terminations += 1;
+                    out.splits += 1;
+                    let crn = item.rng.clone();
+                    for k in 1..N {
+                        if item.weights[k] > 0.0
+                            && let Some(cb) = find_matching_branch(&comp_branches[k], BranchKind::Refracted)
+                        {
+                            let wk = item.weights[k] * cb.weight;
+                            carried[k] += wk;
+                            if wk > 0.0 {
+                                let mut cw = [0.0; N];
+                                cw[0] = wk;
+                                outgoing.push(HeroOutgoing {
+                                    direction: surface.frame.to_global_direction(cb.direction),
+                                    kind: cb.kind,
+                                    wavelengths: single_companion_wavelengths(&item.wavelengths, k),
+                                    weights: cw,
+                                    rng_override: Some(crn.clone()),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Energy removed at this surface (detector, absorption, or edge wall).
+            let mut removed = [0.0_f64; N];
+            let mut any_removed = false;
+            for k in 0..N {
+                let r = (item.weights[k] - carried[k]).max(0.0);
+                removed[k] = r;
+                if r > 0.0 {
+                    any_removed = true;
+                }
+            }
+            if any_removed {
+                match scene_surface.role {
+                    SurfaceRole::Detector => {
+                        for k in 0..N {
+                            out.delivered[k] += removed[k];
+                        }
+                        out.detector_hits.push(HeroDetectorHit {
+                            surface: id,
+                            point: hit.global.point,
+                            wavelengths_nm: item.wavelengths.wavelengths_nm,
+                            weights: removed,
+                            inv_pdf: item.wavelengths.inv_pdf,
+                            terminated: item.wavelengths.terminated,
+                            tir_count: item.tir,
+                            depth: item.depth,
+                            path_key: item.path_key,
+                            stokes: None,
+                        });
+                    }
+                    SurfaceRole::Optical => {
+                        for k in 0..N {
+                            out.absorbed[k] += removed[k];
+                        }
+                    }
+                    SurfaceRole::Edge => {
+                        for k in 0..N {
+                            out.edge[k] += removed[k];
+                        }
+                    }
+                }
+            }
+
+            if outgoing.is_empty() {
+                continue;
+            }
+
+            let next_depth = item.depth + 1;
+            let is_regional = scene_surface.is_regional();
+
+            // Dispatch outgoing children according to TraceMode (Deterministic vs RussianRoulette) + M3 WeightWindow.
+            match cfg.mode {
+                TraceMode::Deterministic => {
+                    for child in outgoing.drain(..) {
+                        let is_tir = matches!(child.kind, BranchKind::TotalInternalReflection);
+                        if is_tir {
+                            out.tir_count += 1;
+                        }
+                        let child_key = if is_regional {
+                            mix_path_key_with_region(item.path_key, id, region, interaction_kind, child.kind)
+                        } else {
+                            mix_path_key(item.path_key, id, interaction_kind, child.kind)
+                        };
+                        pending.push(HeroPending {
+                            origin: hit.global.point,
+                            direction: child.direction,
+                            wavelengths: child.wavelengths,
+                            weights: child.weights,
+                            depth: next_depth,
+                            tir: item.tir + u32::from(is_tir),
+                            path_key: child_key,
+                            from: Some(id),
+                            rng: child.rng_override.unwrap_or_else(|| item.rng.clone()),
+                            path_splits: item.path_splits,
+                        });
+                    }
+                }
+                TraceMode::RussianRoulette => {
+                    if let Some(ww) = ww_cfg {
+                        let ray_input_max = max_arr(&ray.weights);
+                        let incident_cos = hit.local_ray.direction.dot(&hit.local.normal);
+                        // M3 weight windows applied to `max_k(child.weights[k])`.
+                        for child in outgoing.drain(..) {
+                            let is_tir = matches!(child.kind, BranchKind::TotalInternalReflection);
+                            let child_key = if is_regional {
+                                mix_path_key_with_region(item.path_key, id, region, interaction_kind, child.kind)
+                            } else {
+                                mix_path_key(item.path_key, id, interaction_kind, child.kind)
+                            };
+                            let mut child_rng = child.rng_override.unwrap_or_else(|| item.rng.clone());
+                            let max_cw = max_arr(&child.weights);
+                            let query = ImportanceQuery {
+                                surface: id,
+                                front_face: hit.global.front_face,
+                                outgoing_front: hit.global.front_face ^ child.kind.crosses(),
+                                incident_cos,
+                                direction: child.direction,
+                                kind: child.kind,
+                                region,
+                            };
+                            match ww.decide(max_cw, ray_input_max, &query, &mut child_rng) {
+                                WindowDecision::Split { copies, capped } => {
+                                    #[allow(clippy::cast_precision_loss)]
+                                    let inv_k = 1.0 / copies as f64;
+                                    let mut split_w = [0.0; N];
+                                    for j in 0..N {
+                                        split_w[j] = child.weights[j] * inv_k;
+                                    }
+                                    let next_splits = item.path_splits + 1;
+                                    out.split_stats.split_events += 1;
+                                    #[allow(clippy::cast_possible_truncation)]
+                                    {
+                                        out.split_stats.copies_spawned += copies as u32;
+                                        out.split_stats.max_splits_on_path =
+                                            out.split_stats.max_splits_on_path.max(next_splits as u32);
+                                    }
+                                    if capped {
+                                        out.split_stats.cap_hits += 1;
+                                    }
+                                    if is_tir {
+                                        out.tir_count += 1;
+                                    }
+                                    for s_idx in 0..copies {
+                                        let sub_rng = Rng::new(hero_seed_for(child_rng.next_u64(), s_idx));
+                                        pending.push(HeroPending {
+                                            origin: hit.global.point,
+                                            direction: child.direction,
+                                            wavelengths: child.wavelengths,
+                                            weights: split_w,
+                                            depth: next_depth,
+                                            tir: item.tir + u32::from(is_tir),
+                                            path_key: child_key,
+                                            from: Some(id),
+                                            rng: sub_rng,
+                                            path_splits: next_splits,
+                                        });
+                                    }
+                                }
+                                WindowDecision::Survive { inv_p } => {
+                                    let mut surv_w = [0.0; N];
+                                    for j in 0..N {
+                                        let old = child.weights[j];
+                                        let new = old * inv_p;
+                                        out.roulette_adjustment[j] += old - new;
+                                        surv_w[j] = new;
+                                    }
+                                    if is_tir {
+                                        out.tir_count += 1;
+                                    }
+                                    pending.push(HeroPending {
+                                        origin: hit.global.point,
+                                        direction: child.direction,
+                                        wavelengths: child.wavelengths,
+                                        weights: surv_w,
+                                        depth: next_depth,
+                                        tir: item.tir + u32::from(is_tir),
+                                        path_key: child_key,
+                                        from: Some(id),
+                                        rng: child_rng,
+                                        path_splits: item.path_splits,
+                                    });
+                                }
+                                WindowDecision::Kill => {
+                                    for j in 0..N {
+                                        out.roulette_adjustment[j] += child.weights[j];
+                                    }
+                                }
+                                WindowDecision::Keep => {
+                                    if is_tir {
+                                        out.tir_count += 1;
+                                    }
+                                    pending.push(HeroPending {
+                                        origin: hit.global.point,
+                                        direction: child.direction,
+                                        wavelengths: child.wavelengths,
+                                        weights: child.weights,
+                                        depth: next_depth,
+                                        tir: item.tir + u32::from(is_tir),
+                                        path_key: child_key,
+                                        from: Some(id),
+                                        rng: child_rng,
+                                        path_splits: item.path_splits,
+                                    });
+                                }
+                            }
+                        }
+                        out.split_stats.peak_pending = out.split_stats.peak_pending.max(pending.len());
+                    } else if outgoing.len() == 1 || outgoing.iter().any(|c| c.rng_override.is_some()) {
+                        // Single child OR dispersive Split children: follow all split companions with CRN.
+                        for child in outgoing.drain(..) {
+                            let is_tir = matches!(child.kind, BranchKind::TotalInternalReflection);
+                            if is_tir {
+                                out.tir_count += 1;
+                            }
+                            let child_key = if is_regional {
+                                mix_path_key_with_region(item.path_key, id, region, interaction_kind, child.kind)
+                            } else {
+                                mix_path_key(item.path_key, id, interaction_kind, child.kind)
+                            };
+                            pending.push(HeroPending {
+                                origin: hit.global.point,
+                                direction: child.direction,
+                                wavelengths: child.wavelengths,
+                                weights: child.weights,
+                                depth: next_depth,
+                                tir: item.tir + u32::from(is_tir),
+                                path_key: child_key,
+                                from: Some(id),
+                                rng: child.rng_override.unwrap_or_else(|| item.rng.clone()),
+                                path_splits: item.path_splits,
+                            });
+                        }
+                    } else {
+                        // Standard unbiased branch roulette weighted by `max_k(child.weights[k])`.
+                        let total_max: f64 = outgoing.iter().map(|c| max_arr(&c.weights)).sum();
+                        if total_max <= 0.0 {
+                            continue;
+                        }
+                        let draw = item.rng.next_f64() * total_max;
+                        let mut acc = 0.0;
+                        let mut chosen_idx = outgoing.len() - 1;
+                        for (idx, child) in outgoing.iter().enumerate() {
+                            acc += max_arr(&child.weights);
+                            if draw < acc {
+                                chosen_idx = idx;
+                                break;
+                            }
+                        }
+                        let chosen = outgoing.swap_remove(chosen_idx);
+                        let p = max_arr(&chosen.weights) / total_max;
+                        let inv_p = 1.0 / p;
+                        // Book dropped branches in roulette_adjustment.
+                        for dropped in outgoing.drain(..) {
+                            for j in 0..N {
+                                out.roulette_adjustment[j] += dropped.weights[j];
+                            }
+                        }
+                        let mut surv_w = [0.0; N];
+                        for j in 0..N {
+                            let old = chosen.weights[j];
+                            let new = old * inv_p;
+                            out.roulette_adjustment[j] += old - new;
+                            surv_w[j] = new;
+                        }
+                        let is_tir = matches!(chosen.kind, BranchKind::TotalInternalReflection);
+                        if is_tir {
+                            out.tir_count += 1;
+                        }
+                        let child_key = if is_regional {
+                            mix_path_key_with_region(item.path_key, id, region, interaction_kind, chosen.kind)
+                        } else {
+                            mix_path_key(item.path_key, id, interaction_kind, chosen.kind)
+                        };
+                        pending.push(HeroPending {
+                            origin: hit.global.point,
+                            direction: chosen.direction,
+                            wavelengths: chosen.wavelengths,
+                            weights: surv_w,
+                            depth: next_depth,
+                            tir: item.tir + u32::from(is_tir),
+                            path_key: child_key,
+                            from: Some(id),
+                            rng: item.rng,
+                            path_splits: item.path_splits,
+                        });
+                    }
+                }
+            }
+        }
+
+        Ok(out)
+    }
+
+    /// Traces a batch of scalar hero-wavelength ray bundles in parallel,
+    /// returning results in input order (bit-identical across thread counts).
+    ///
+    /// # Errors
+    /// Propagates the first ray's tracing error.
+    pub fn trace_hero<const N: usize>(
+        &self,
+        rays: &[HeroRay<N>],
+        hero_cfg: &HeroConfig,
+    ) -> Result<Vec<HeroTraceResult<N>>> {
+        let base_seed = self.config.seed;
+        rays.par_iter()
+            .enumerate()
+            .map(|(i, ray)| self.trace_one_hero(ray, hero_cfg, hero_seed_for(base_seed, i)))
+            .collect()
+    }
+
+    /// Traces a single polarized hero-wavelength ray bundle carrying `N`
+    /// complex 3-D electric fields, under `hero_cfg` and stream `seed`.
+    ///
+    /// Supports deterministic, Russian-roulette, and M3 weight-window modes
+    /// (applied to `max_k(|E_k|²)`). Refuses clearly if L4 ray differentials
+    /// are enabled.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidParameter`] if ray differentials are enabled,
+    /// or propagates intersection / interaction errors.
+    pub fn trace_one_hero_polarized<const N: usize>(
+        &self,
+        ray: &HeroRay<N>,
+        input: &JonesVector,
+        hero_cfg: &HeroConfig,
+        seed: u64,
+    ) -> Result<HeroTraceResult<N>> {
+        if self.differential_cell_area.is_some() {
+            return Err(Error::InvalidParameter(
+                "hero-wavelength tracing does not support L4 ray differentials; disable differentials on Tracer".into(),
+            ));
+        }
+        let cfg = self.config;
+        let roulette_cutoff = cfg.roulette_cutoff();
+        let ww_cfg = if self.has_weight_window() {
+            self.weight_window
+        } else {
+            None
+        };
+
+        let mut candidates = Vec::new();
+        let mut comp_branches: [Vec<Branch>; N] = core::array::from_fn(|_| Vec::with_capacity(4));
+        let mut outgoing: Vec<HeroPolOutgoing<N>> = Vec::with_capacity(N * 2 + 2);
+        let mut pending: Vec<HeroPolPending<N>> = Vec::with_capacity(64);
+
+        pending.push(HeroPolPending {
+            origin: ray.origin,
+            direction: ray.direction,
+            wavelengths: ray.wavelengths,
+            weights: ray.weights,
+            fields: [ComplexField::zeros(); N],
+            frame: None,
+            launched: Some(*input),
+            depth: 0,
+            tir: 0,
+            path_key: PATH_KEY_SEED,
+            from: None,
+            rng: Rng::new(seed),
+            path_splits: 0,
+        });
+
+        let mut out = HeroTraceResult::new(ray.weights);
+        if ww_cfg.is_some() {
+            out.split_stats.peak_pending = 1;
+        }
+
+        while let Some(mut item) = pending.pop() {
+            let max_w = max_arr(&item.weights);
+            if max_w < cfg.energy_cutoff {
+                if roulette_cutoff {
+                    if item.depth > cfg.max_depth
+                        || out.interactions as usize >= cfg.max_interactions
+                        || max_w <= 0.0
+                        || !cutoff_survives(&mut item.rng, max_w, cfg.energy_cutoff)
+                    {
+                        for k in 0..N {
+                            out.cutoff[k] += item.weights[k];
+                        }
+                        continue;
+                    }
+                    let inv_q = cfg.energy_cutoff / max_w;
+                    let amp_scale = Index::new(inv_q.sqrt(), 0.0);
+                    for k in 0..N {
+                        let old = item.weights[k];
+                        let new = old * inv_q;
+                        out.roulette_adjustment[k] += old - new;
+                        item.weights[k] = new;
+                        item.fields[k] *= amp_scale;
+                    }
+                } else {
+                    for k in 0..N {
+                        out.cutoff[k] += item.weights[k];
+                    }
+                    continue;
+                }
+            }
+            if item.depth > cfg.max_depth || out.interactions as usize >= cfg.max_interactions {
+                for k in 0..N {
+                    out.cutoff[k] += item.weights[k];
+                }
+                continue;
+            }
+
+            let probe_ray = Ray {
+                origin: item.origin,
+                direction: item.direction,
+                wavelength_nm: item.wavelengths.wavelengths_nm[0],
+                energy: max_arr(&item.weights),
+            };
+            let forward = Forward::of(self.scene, cfg, item.from, &probe_ray);
+            let Some((id, hit)) =
+                self.scene
+                    .nearest_avoiding(&probe_ray, forward.t_min, forward.skip, &mut candidates)?
+            else {
+                for k in 0..N {
+                    out.escaped[k] += item.weights[k];
+                }
+                continue;
+            };
+
+            let scene_surface = &self.scene.surfaces()[id];
+            let surface = &scene_surface.surface;
+            let coating = surface.interaction.coating().or(surface.coating.as_deref());
+
+            let mut n1_arr = [Index::new(1.0, 0.0); N];
+            let mut n2_arr = [Index::new(1.0, 0.0); N];
+            let mut n1_re = [1.0_f64; N];
+            let mut n2_re = [1.0_f64; N];
+            let active_count = if item.wavelengths.terminated { 1 } else { N };
+            let mut interaction_kind = scene_surface.interaction_kind;
+            let mut region = 0usize;
+
+            for k in 0..active_count {
+                comp_branches[k].clear();
+                if k > 0 && item.weights[k] <= 0.0 {
+                    continue;
+                }
+                let wl = item.wavelengths.wavelengths_nm[k];
+                let (n1, n2) = scene_surface.media(hit.global.front_face, wl);
+                check_indices(n1, n2)?;
+                n1_arr[k] = n1;
+                n2_arr[k] = n2;
+                n1_re[k] = n1.re;
+                n2_re[k] = n2.re;
+                let ctx = Context::new(hit.local_ray.direction, &hit.local, n1, n2, wl, coating).with_amplitudes();
+                if k == 0 && scene_surface.is_regional() {
+                    let (ik, reg) = surface.interaction.interact_with_region(&ctx, &mut comp_branches[0]);
+                    interaction_kind = ik;
+                    region = reg;
+                } else {
+                    surface.interaction.interact(&ctx, &mut comp_branches[k]);
+                }
+            }
+
+            out.interactions += 1;
+            out.max_depth = out.max_depth.max(item.depth + 1);
+
+            let basis_in = taffeta_core::polarization::sp_basis_of_unit(&item.direction, &hit.global.normal);
+
+            // Resolve the launch Jones state in the first hit surface's own
+            // `(ŝ, p̂_in)` plane of incidence, matching `trace.rs`.
+            if let Some(started) = item.launched.take() {
+                let e_unit = started.to_field(&basis_in.0, &basis_in.1);
+                for k in 0..N {
+                    let amp = item.weights[k].max(0.0).sqrt();
+                    item.fields[k] = e_unit * Index::new(amp, 0.0);
+                }
+            }
+
+            let eval_child = |k: usize, branch: &Branch| -> (Vec3, ComplexField, f64, BeamFrame) {
+                let ctx = Context::new(
+                    hit.local_ray.direction,
+                    &hit.local,
+                    n1_arr[k],
+                    n2_arr[k],
+                    item.wavelengths.wavelengths_nm[k],
+                    coating,
+                )
+                .with_amplitudes();
+                let handed = Handed {
+                    ctx: &ctx,
+                    kind: interaction_kind,
+                    pair_in: &basis_in,
+                    beam: item.frame,
+                    frame: &surface.frame,
+                    incident: &item.fields[k],
+                };
+                let child = handed.of(branch);
+                let w = child.power();
+                (child.direction, child.field, w, child.beam)
+            };
+
+            outgoing.clear();
+            let mut carried = [0.0_f64; N];
+            let crit_mismatch = !item.wavelengths.terminated
+                && has_companion_only_refraction(&comp_branches[0], &item.weights, &comp_branches);
+
+            if item.wavelengths.terminated {
+                for b in &comp_branches[0] {
+                    let (dir_out, f0, w0, child_frame) = eval_child(0, b);
+                    carried[0] += w0;
+                    let mut cf = [ComplexField::zeros(); N];
+                    let mut cw = [0.0; N];
+                    cf[0] = f0;
+                    cw[0] = w0;
+                    outgoing.push(HeroPolOutgoing {
+                        direction: dir_out,
+                        kind: b.kind,
+                        wavelengths: item.wavelengths,
+                        weights: cw,
+                        fields: cf,
+                        frame: child_frame,
+                        rng_override: None,
+                    });
+                }
+            } else {
+                for hb in &comp_branches[0] {
+                    let dispersive = is_branch_dispersive(
+                        hb,
+                        &n1_re,
+                        &n2_re,
+                        &item.weights,
+                        &comp_branches,
+                        hero_cfg.dispersion_tol,
+                    ) || (crit_mismatch && hero_cfg.policy == DispersionPolicy::Terminate);
+
+                    if !dispersive {
+                        let (dir_out, f0, w0, child_frame) = eval_child(0, hb);
+                        let mut cf = [ComplexField::zeros(); N];
+                        let mut cw = [0.0; N];
+                        cf[0] = f0;
+                        cw[0] = w0;
+                        carried[0] += w0;
+                        for k in 1..N {
+                            if item.weights[k] > 0.0
+                                && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
+                            {
+                                let (_, fk, wk, _) = eval_child(k, cb);
+                                cf[k] = fk;
+                                cw[k] = wk;
+                                carried[k] += wk;
+                            }
+                        }
+                        outgoing.push(HeroPolOutgoing {
+                            direction: dir_out,
+                            kind: hb.kind,
+                            wavelengths: item.wavelengths,
+                            weights: cw,
+                            fields: cf,
+                            frame: child_frame,
+                            rng_override: None,
+                        });
+                    } else {
+                        out.terminations += 1;
+                        match hero_cfg.policy {
+                            DispersionPolicy::Terminate => {
+                                let (dir_out, f0, raw_w0, child_frame) = eval_child(0, hb);
+                                let mut term_wl = item.wavelengths;
+                                term_wl.terminate_secondary();
+                                #[allow(clippy::cast_precision_loss)]
+                                let n_f = N as f64;
+                                let scaled_w0 = raw_w0 * n_f;
+                                carried[0] += raw_w0;
+                                out.roulette_adjustment[0] += raw_w0 - scaled_w0;
+                                for k in 1..N {
+                                    if item.weights[k] > 0.0
+                                        && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
+                                    {
+                                        let (_, _, wk, _) = eval_child(k, cb);
+                                        carried[k] += wk;
+                                        out.roulette_adjustment[k] += wk;
+                                    }
+                                }
+                                let mut cf = [ComplexField::zeros(); N];
+                                let mut cw = [0.0; N];
+                                cf[0] = f0 * Index::new(n_f.sqrt(), 0.0);
+                                cw[0] = scaled_w0;
+                                outgoing.push(HeroPolOutgoing {
+                                    direction: dir_out,
+                                    kind: hb.kind,
+                                    wavelengths: term_wl,
+                                    weights: cw,
+                                    fields: cf,
+                                    frame: child_frame,
+                                    rng_override: None,
+                                });
+                            }
+                            DispersionPolicy::Split => {
+                                out.splits += 1;
+                                let crn = item.rng.clone();
+                                let (dir0, f0, w0, frame0) = eval_child(0, hb);
+                                carried[0] += w0;
+                                if w0 > 0.0 {
+                                    let mut cf = [ComplexField::zeros(); N];
+                                    let mut cw = [0.0; N];
+                                    cf[0] = f0;
+                                    cw[0] = w0;
+                                    outgoing.push(HeroPolOutgoing {
+                                        direction: dir0,
+                                        kind: hb.kind,
+                                        wavelengths: single_companion_wavelengths(&item.wavelengths, 0),
+                                        weights: cw,
+                                        fields: cf,
+                                        frame: frame0,
+                                        rng_override: Some(crn.clone()),
+                                    });
+                                }
+                                for k in 1..N {
+                                    if item.weights[k] > 0.0
+                                        && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
+                                    {
+                                        let (dirk, fk, wk, framek) = eval_child(k, cb);
+                                        carried[k] += wk;
+                                        if wk > 0.0 {
+                                            let mut cf = [ComplexField::zeros(); N];
+                                            let mut cw = [0.0; N];
+                                            cf[0] = fk;
+                                            cw[0] = wk;
+                                            outgoing.push(HeroPolOutgoing {
+                                                direction: dirk,
+                                                kind: cb.kind,
+                                                wavelengths: single_companion_wavelengths(&item.wavelengths, k),
+                                                weights: cw,
+                                                fields: cf,
+                                                frame: framek,
+                                                rng_override: Some(crn.clone()),
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if crit_mismatch && hero_cfg.policy == DispersionPolicy::Split {
+                    out.terminations += 1;
+                    out.splits += 1;
+                    let crn = item.rng.clone();
+                    for k in 1..N {
+                        if item.weights[k] > 0.0
+                            && let Some(cb) = find_matching_branch(&comp_branches[k], BranchKind::Refracted)
+                        {
+                            let (dirk, fk, wk, framek) = eval_child(k, cb);
+                            carried[k] += wk;
+                            if wk > 0.0 {
+                                let mut cf = [ComplexField::zeros(); N];
+                                let mut cw = [0.0; N];
+                                cf[0] = fk;
+                                cw[0] = wk;
+                                outgoing.push(HeroPolOutgoing {
+                                    direction: dirk,
+                                    kind: cb.kind,
+                                    wavelengths: single_companion_wavelengths(&item.wavelengths, k),
+                                    weights: cw,
+                                    fields: cf,
+                                    frame: framek,
+                                    rng_override: Some(crn.clone()),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Removed power (detector, optical absorption, edge).
+            let mut removed = [0.0_f64; N];
+            let mut any_removed = false;
+            for k in 0..N {
+                let r = (item.weights[k] - carried[k]).max(0.0);
+                removed[k] = r;
+                if r > 0.0 {
+                    any_removed = true;
+                }
+            }
+            if any_removed {
+                match scene_surface.role {
+                    SurfaceRole::Detector => {
+                        let (s_out, p_out) = item.frame.map_or(basis_in, |bf| bf.pair());
+                        let mut stokes_arr = [Stokes {
+                            s0: 0.0,
+                            s1: 0.0,
+                            s2: 0.0,
+                            s3: 0.0,
+                        }; N];
+                        for k in 0..N {
+                            out.delivered[k] += removed[k];
+                            if removed[k] > 0.0 && item.weights[k] > 0.0 {
+                                let frac = (removed[k] / item.weights[k]).sqrt();
+                                let rem_f = item.fields[k] * Index::new(frac, 0.0);
+                                stokes_arr[k] = Stokes::from_field(&rem_f, &s_out, &p_out);
+                            }
+                        }
+                        out.detector_hits.push(HeroDetectorHit {
+                            surface: id,
+                            point: hit.global.point,
+                            wavelengths_nm: item.wavelengths.wavelengths_nm,
+                            weights: removed,
+                            inv_pdf: item.wavelengths.inv_pdf,
+                            terminated: item.wavelengths.terminated,
+                            tir_count: item.tir,
+                            depth: item.depth,
+                            path_key: item.path_key,
+                            stokes: Some(stokes_arr),
+                        });
+                    }
+                    SurfaceRole::Optical => {
+                        for k in 0..N {
+                            out.absorbed[k] += removed[k];
+                        }
+                    }
+                    SurfaceRole::Edge => {
+                        for k in 0..N {
+                            out.edge[k] += removed[k];
+                        }
+                    }
+                }
+            }
+
+            if outgoing.is_empty() {
+                continue;
+            }
+
+            let next_depth = item.depth + 1;
+            let is_regional = scene_surface.is_regional();
+
+            match cfg.mode {
+                TraceMode::Deterministic => {
+                    for child in outgoing.drain(..) {
+                        let is_tir = matches!(child.kind, BranchKind::TotalInternalReflection);
+                        if is_tir {
+                            out.tir_count += 1;
+                        }
+                        let child_key = if is_regional {
+                            mix_path_key_with_region(item.path_key, id, region, interaction_kind, child.kind)
+                        } else {
+                            mix_path_key(item.path_key, id, interaction_kind, child.kind)
+                        };
+                        pending.push(HeroPolPending {
+                            origin: hit.global.point,
+                            direction: child.direction,
+                            wavelengths: child.wavelengths,
+                            weights: child.weights,
+                            fields: child.fields,
+                            frame: Some(child.frame),
+                            launched: None,
+                            depth: next_depth,
+                            tir: item.tir + u32::from(is_tir),
+                            path_key: child_key,
+                            from: Some(id),
+                            rng: child.rng_override.unwrap_or_else(|| item.rng.clone()),
+                            path_splits: item.path_splits,
+                        });
+                    }
+                }
+                TraceMode::RussianRoulette => {
+                    if let Some(ww) = ww_cfg {
+                        let ray_input_max = max_arr(&ray.weights);
+                        let incident_cos = hit.local_ray.direction.dot(&hit.local.normal);
+                        for child in outgoing.drain(..) {
+                            let is_tir = matches!(child.kind, BranchKind::TotalInternalReflection);
+                            let child_key = if is_regional {
+                                mix_path_key_with_region(item.path_key, id, region, interaction_kind, child.kind)
+                            } else {
+                                mix_path_key(item.path_key, id, interaction_kind, child.kind)
+                            };
+                            let mut child_rng = child.rng_override.unwrap_or_else(|| item.rng.clone());
+                            let max_cw = max_arr(&child.weights);
+                            let query = ImportanceQuery {
+                                surface: id,
+                                front_face: hit.global.front_face,
+                                outgoing_front: hit.global.front_face ^ child.kind.crosses(),
+                                incident_cos,
+                                direction: child.direction,
+                                kind: child.kind,
+                                region,
+                            };
+                            match ww.decide(max_cw, ray_input_max, &query, &mut child_rng) {
+                                WindowDecision::Split { copies, capped } => {
+                                    #[allow(clippy::cast_precision_loss)]
+                                    let inv_k = 1.0 / copies as f64;
+                                    let amp = Index::new(inv_k.sqrt(), 0.0);
+                                    let mut split_w = [0.0; N];
+                                    let mut split_f = [ComplexField::zeros(); N];
+                                    for j in 0..N {
+                                        split_w[j] = child.weights[j] * inv_k;
+                                        split_f[j] = child.fields[j] * amp;
+                                    }
+                                    let next_splits = item.path_splits + 1;
+                                    out.split_stats.split_events += 1;
+                                    #[allow(clippy::cast_possible_truncation)]
+                                    {
+                                        out.split_stats.copies_spawned += copies as u32;
+                                        out.split_stats.max_splits_on_path =
+                                            out.split_stats.max_splits_on_path.max(next_splits as u32);
+                                    }
+                                    if capped {
+                                        out.split_stats.cap_hits += 1;
+                                    }
+                                    if is_tir {
+                                        out.tir_count += 1;
+                                    }
+                                    for s_idx in 0..copies {
+                                        let sub_rng = Rng::new(hero_seed_for(child_rng.next_u64(), s_idx));
+                                        pending.push(HeroPolPending {
+                                            origin: hit.global.point,
+                                            direction: child.direction,
+                                            wavelengths: child.wavelengths,
+                                            weights: split_w,
+                                            fields: split_f,
+                                            frame: Some(child.frame),
+                                            launched: None,
+                                            depth: next_depth,
+                                            tir: item.tir + u32::from(is_tir),
+                                            path_key: child_key,
+                                            from: Some(id),
+                                            rng: sub_rng,
+                                            path_splits: next_splits,
+                                        });
+                                    }
+                                }
+                                WindowDecision::Survive { inv_p } => {
+                                    let amp = Index::new(inv_p.sqrt(), 0.0);
+                                    let mut surv_w = [0.0; N];
+                                    let mut surv_f = [ComplexField::zeros(); N];
+                                    for j in 0..N {
+                                        let old = child.weights[j];
+                                        let new = old * inv_p;
+                                        out.roulette_adjustment[j] += old - new;
+                                        surv_w[j] = new;
+                                        surv_f[j] = child.fields[j] * amp;
+                                    }
+                                    if is_tir {
+                                        out.tir_count += 1;
+                                    }
+                                    pending.push(HeroPolPending {
+                                        origin: hit.global.point,
+                                        direction: child.direction,
+                                        wavelengths: child.wavelengths,
+                                        weights: surv_w,
+                                        fields: surv_f,
+                                        frame: Some(child.frame),
+                                        launched: None,
+                                        depth: next_depth,
+                                        tir: item.tir + u32::from(is_tir),
+                                        path_key: child_key,
+                                        from: Some(id),
+                                        rng: child_rng,
+                                        path_splits: item.path_splits,
+                                    });
+                                }
+                                WindowDecision::Kill => {
+                                    for j in 0..N {
+                                        out.roulette_adjustment[j] += child.weights[j];
+                                    }
+                                }
+                                WindowDecision::Keep => {
+                                    if is_tir {
+                                        out.tir_count += 1;
+                                    }
+                                    pending.push(HeroPolPending {
+                                        origin: hit.global.point,
+                                        direction: child.direction,
+                                        wavelengths: child.wavelengths,
+                                        weights: child.weights,
+                                        fields: child.fields,
+                                        frame: Some(child.frame),
+                                        launched: None,
+                                        depth: next_depth,
+                                        tir: item.tir + u32::from(is_tir),
+                                        path_key: child_key,
+                                        from: Some(id),
+                                        rng: child_rng,
+                                        path_splits: item.path_splits,
+                                    });
+                                }
+                            }
+                        }
+                        out.split_stats.peak_pending = out.split_stats.peak_pending.max(pending.len());
+                    } else if outgoing.len() == 1 || outgoing.iter().any(|c| c.rng_override.is_some()) {
+                        for child in outgoing.drain(..) {
+                            let is_tir = matches!(child.kind, BranchKind::TotalInternalReflection);
+                            if is_tir {
+                                out.tir_count += 1;
+                            }
+                            let child_key = if is_regional {
+                                mix_path_key_with_region(item.path_key, id, region, interaction_kind, child.kind)
+                            } else {
+                                mix_path_key(item.path_key, id, interaction_kind, child.kind)
+                            };
+                            pending.push(HeroPolPending {
+                                origin: hit.global.point,
+                                direction: child.direction,
+                                wavelengths: child.wavelengths,
+                                weights: child.weights,
+                                fields: child.fields,
+                                frame: Some(child.frame),
+                                launched: None,
+                                depth: next_depth,
+                                tir: item.tir + u32::from(is_tir),
+                                path_key: child_key,
+                                from: Some(id),
+                                rng: child.rng_override.unwrap_or_else(|| item.rng.clone()),
+                                path_splits: item.path_splits,
+                            });
+                        }
+                    } else {
+                        let total_max: f64 = outgoing.iter().map(|c| max_arr(&c.weights)).sum();
+                        if total_max <= 0.0 {
+                            continue;
+                        }
+                        let draw = item.rng.next_f64() * total_max;
+                        let mut acc = 0.0;
+                        let mut chosen_idx = outgoing.len() - 1;
+                        for (idx, child) in outgoing.iter().enumerate() {
+                            acc += max_arr(&child.weights);
+                            if draw < acc {
+                                chosen_idx = idx;
+                                break;
+                            }
+                        }
+                        let chosen = outgoing.swap_remove(chosen_idx);
+                        let p = max_arr(&chosen.weights) / total_max;
+                        let inv_p = 1.0 / p;
+                        let amp = Index::new(inv_p.sqrt(), 0.0);
+                        for dropped in outgoing.drain(..) {
+                            for j in 0..N {
+                                out.roulette_adjustment[j] += dropped.weights[j];
+                            }
+                        }
+                        let mut surv_w = [0.0; N];
+                        let mut surv_f = [ComplexField::zeros(); N];
+                        for j in 0..N {
+                            let old = chosen.weights[j];
+                            let new = old * inv_p;
+                            out.roulette_adjustment[j] += old - new;
+                            surv_w[j] = new;
+                            surv_f[j] = chosen.fields[j] * amp;
+                        }
+                        let is_tir = matches!(chosen.kind, BranchKind::TotalInternalReflection);
+                        if is_tir {
+                            out.tir_count += 1;
+                        }
+                        let child_key = if is_regional {
+                            mix_path_key_with_region(item.path_key, id, region, interaction_kind, chosen.kind)
+                        } else {
+                            mix_path_key(item.path_key, id, interaction_kind, chosen.kind)
+                        };
+                        pending.push(HeroPolPending {
+                            origin: hit.global.point,
+                            direction: chosen.direction,
+                            wavelengths: chosen.wavelengths,
+                            weights: surv_w,
+                            fields: surv_f,
+                            frame: Some(chosen.frame),
+                            launched: None,
+                            depth: next_depth,
+                            tir: item.tir + u32::from(is_tir),
+                            path_key: child_key,
+                            from: Some(id),
+                            rng: item.rng,
+                            path_splits: item.path_splits,
+                        });
+                    }
+                }
+            }
+        }
+
+        Ok(out)
+    }
+
+    /// Traces a batch of polarized hero-wavelength ray bundles in parallel,
+    /// returning results in input order (bit-identical across thread counts).
+    ///
+    /// # Errors
+    /// Propagates the first ray's tracing error.
+    pub fn trace_hero_polarized<const N: usize>(
+        &self,
+        rays: &[HeroRay<N>],
+        input: &JonesVector,
+        hero_cfg: &HeroConfig,
+    ) -> Result<Vec<HeroTraceResult<N>>> {
+        let base_seed = self.config.seed;
+        rays.par_iter()
+            .enumerate()
+            .map(|(i, ray)| self.trace_one_hero_polarized(ray, input, hero_cfg, hero_seed_for(base_seed, i)))
+            .collect()
+    }
+
+    /// Traces an unpolarized batch as the incoherent sum of the two orthogonal
+    /// linear states (`JonesVector::orthogonal_pair`).
+    ///
+    /// # Errors
+    /// Propagates the first ray's tracing error.
+    pub fn trace_hero_polarized_unpolarized<const N: usize>(
+        &self,
+        rays: &[HeroRay<N>],
+        hero_cfg: &HeroConfig,
+    ) -> Result<Vec<[HeroTraceResult<N>; 2]>> {
+        let [h, v] = JonesVector::orthogonal_pair();
+        let base_seed = self.config.seed;
+        rays.par_iter()
+            .enumerate()
+            .map(|(i, ray)| {
+                let s = hero_seed_for(base_seed, i);
+                let mut half_ray = *ray;
+                for w in &mut half_ray.weights {
+                    *w *= 0.5;
+                }
+                let r_h = self.trace_one_hero_polarized(&half_ray, &h, hero_cfg, s)?;
+                let r_v = self.trace_one_hero_polarized(&half_ray, &v, hero_cfg, s)?;
+                Ok([r_h, r_v])
+            })
+            .collect()
+    }
+}
+
+impl Eyebox {
+    /// Accumulates hero-wavelength detector hits into a row-major [`XyzMap`]
+    /// on this eyebox's detector grid, using the same `SubBin` deposition rule
+    /// (`Nearest` or `CloudInCell`) as [`Eyebox::accumulate`].
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidParameter`] if the detector surface is not in
+    /// `scene`.
+    pub fn xyz_map_from_hero<const N: usize>(
+        &self,
+        scene: &Scene,
+        results: &[HeroTraceResult<N>],
+        observer: Observer,
+    ) -> Result<XyzMap> {
+        let Some(det) = scene.surface(self.detector) else {
+            return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
+        };
+        let mut xyz = vec![[0.0_f64; 3]; self.bins_x * self.bins_y];
+        for res in results {
+            for hit in &res.detector_hits {
+                if hit.surface != self.detector {
+                    continue;
+                }
+                let local = det.surface.frame.to_local_point(hit.point);
+                let c = hit.xyz(observer);
+                deposit_xyz(
+                    &mut xyz,
+                    self.bins_x,
+                    self.bins_y,
+                    self.extent_x_mm,
+                    self.extent_y_mm,
+                    self.sub_bin,
+                    &local,
+                    c,
+                );
+            }
+        }
+        XyzMap::from_xyz(self.bins_x, self.bins_y, xyz).map_err(|e| Error::InvalidParameter(e.to_string()))
+    }
+
+    /// Accumulates independent per-ray monochromatic [`TraceResult`]s (with
+    /// matching launch `wavelengths_nm`) into a row-major [`XyzMap`] on this
+    /// eyebox's detector grid.
+    ///
+    /// # Errors
+    /// Returns [`Error::ShapeMismatch`] if `results.len() != wavelengths_nm.len()`,
+    /// or [`Error::InvalidParameter`] if the detector surface is not in `scene`.
+    pub fn xyz_map_from_hits(
+        &self,
+        scene: &Scene,
+        results: &[TraceResult],
+        wavelengths_nm: &[f64],
+        observer: Observer,
+    ) -> Result<XyzMap> {
+        if results.len() != wavelengths_nm.len() {
+            return Err(Error::ShapeMismatch(format!(
+                "results length {} does not match wavelengths length {}",
+                results.len(),
+                wavelengths_nm.len()
+            )));
+        }
+        let Some(det) = scene.surface(self.detector) else {
+            return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
+        };
+        let mut xyz = vec![[0.0_f64; 3]; self.bins_x * self.bins_y];
+        for (res, &wl) in results.iter().zip(wavelengths_nm.iter()) {
+            let c_wl = cmf(observer, wl);
+            for hit in &res.detector_hits {
+                if hit.surface != self.detector {
+                    continue;
+                }
+                let local = det.surface.frame.to_local_point(hit.point);
+                let c = [hit.energy * c_wl[0], hit.energy * c_wl[1], hit.energy * c_wl[2]];
+                deposit_xyz(
+                    &mut xyz,
+                    self.bins_x,
+                    self.bins_y,
+                    self.extent_x_mm,
+                    self.extent_y_mm,
+                    self.sub_bin,
+                    &local,
+                    c,
+                );
+            }
+        }
+        XyzMap::from_xyz(self.bins_x, self.bins_y, xyz).map_err(|e| Error::InvalidParameter(e.to_string()))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deposit_xyz(
+    bins: &mut [[f64; 3]],
+    bins_x: usize,
+    bins_y: usize,
+    extent_x: (f64, f64),
+    extent_y: (f64, f64),
+    sub_bin: SubBin,
+    local: &Vec3,
+    xyz: [f64; 3],
+) {
+    if xyz[0] == 0.0 && xyz[1] == 0.0 && xyz[2] == 0.0 {
+        return;
+    }
+    let (x0, x1) = extent_x;
+    let (y0, y1) = extent_y;
+    if local.x < x0 || local.x > x1 || local.y < y0 || local.y > y1 {
+        return;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let u = (local.x - x0) / (x1 - x0) * bins_x as f64;
+    #[allow(clippy::cast_precision_loss)]
+    let v = (local.y - y0) / (y1 - y0) * bins_y as f64;
+    match sub_bin {
+        SubBin::Nearest => {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let ix = (u.floor() as usize).min(bins_x - 1);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let iy = (v.floor() as usize).min(bins_y - 1);
+            let slot = iy * bins_x + ix;
+            bins[slot][0] += xyz[0];
+            bins[slot][1] += xyz[1];
+            bins[slot][2] += xyz[2];
+        }
+        SubBin::CloudInCell => {
+            let cx = u - 0.5;
+            let cy = v - 0.5;
+            #[allow(clippy::cast_possible_truncation)]
+            let ix0 = cx.floor() as isize;
+            #[allow(clippy::cast_possible_truncation)]
+            let iy0 = cy.floor() as isize;
+            #[allow(clippy::cast_precision_loss)]
+            let fx = cx - ix0 as f64;
+            #[allow(clippy::cast_precision_loss)]
+            let fy = cy - iy0 as f64;
+            let weights_xy = [
+                (ix0, iy0, (1.0 - fx) * (1.0 - fy)),
+                (ix0 + 1, iy0, fx * (1.0 - fy)),
+                (ix0, iy0 + 1, (1.0 - fx) * fy),
+                (ix0 + 1, iy0 + 1, fx * fy),
+            ];
+            let mut in_sum = 0.0;
+            for &(ix, iy, w) in &weights_xy {
+                if ix >= 0 && iy >= 0 && (ix as usize) < bins_x && (iy as usize) < bins_y {
+                    in_sum += w;
+                }
+            }
+            if in_sum <= 0.0 {
+                return;
+            }
+            let inv = 1.0 / in_sum;
+            for &(ix, iy, w) in &weights_xy {
+                if ix >= 0 && iy >= 0 && (ix as usize) < bins_x && (iy as usize) < bins_y {
+                    let s = w * inv;
+                    let slot = (iy as usize) * bins_x + (ix as usize);
+                    bins[slot][0] += xyz[0] * s;
+                    bins[slot][1] += xyz[1] * s;
+                    bins[slot][2] += xyz[2] * s;
+                }
+            }
+        }
+    }
+}
+
+/// Spectral quadrature result from [`BeamTracer::trace_spectral_xyz`].
+#[derive(Debug, Clone)]
+pub struct BeamSpectralXyz {
+    /// Total CIE XYZ delivered across all detector beams.
+    pub total_xyz: [f64; 3],
+    /// Per-quadrature-point `(wavelength_nm, weight, BeamResult)`.
+    pub per_wavelength: Vec<(f64, f64, BeamResult)>,
+}
+
+impl BeamSpectralXyz {
+    /// Evaluates the exact polygon-integrated [`XyzMap`] over the eyebox grid.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidParameter`] if grid dimensions are invalid.
+    pub fn xyz_map(
+        &self,
+        extent_x: (f64, f64),
+        extent_y: (f64, f64),
+        nx: usize,
+        ny: usize,
+        observer: Observer,
+    ) -> Result<XyzMap> {
+        let mut xyz = vec![[0.0_f64; 3]; nx * ny];
+        for (wl, w, res) in &self.per_wavelength {
+            let map = beam_eyebox::cell_map(&res.detector_beams, extent_x, extent_y, nx, ny);
+            let c = cmf(observer, *wl);
+            for (acc, &e) in xyz.iter_mut().zip(map.iter()) {
+                let ew = e * (*w);
+                acc[0] += ew * c[0];
+                acc[1] += ew * c[1];
+                acc[2] += ew * c[2];
+            }
+        }
+        XyzMap::from_xyz(nx, ny, xyz).map_err(|e| Error::InvalidParameter(e.to_string()))
+    }
+}
+
+impl BeamTracer<'_> {
+    /// Deterministic spectral quadrature over a discrete `(wavelength_nm, weight)`
+    /// set (for example from [`taffeta_core::sampling::SpectralSource::discrete_samples`]
+    /// with [`taffeta_core::sampling::DiscreteSpacing::EqualPower`]).
+    ///
+    /// Traces each quadrature wavelength in parallel with rayon and integrates
+    /// `Σ_q w_q · delivered(λ_q) · cmf(observer, λ_q)`.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidParameter`] if `samples` is empty, or propagates
+    /// [`BeamTracer::trace_field`] errors.
+    pub fn trace_spectral_xyz(
+        &self,
+        launch: &BeamLaunch,
+        samples: &[(f64, f64)],
+        observer: Observer,
+    ) -> Result<BeamSpectralXyz> {
+        if samples.is_empty() {
+            return Err(Error::InvalidParameter(
+                "spectral quadrature requires at least one (wavelength_nm, weight) sample".into(),
+            ));
+        }
+        let per_wavelength: Vec<(f64, f64, BeamResult)> = samples
+            .par_iter()
+            .map(|&(wl, w)| {
+                let mut l = launch.clone();
+                l.wavelength_nm = wl;
+                let res = self.trace_field(&l)?;
+                Ok((wl, w, res))
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        let mut total_xyz = [0.0_f64; 3];
+        for (wl, w, res) in &per_wavelength {
+            let c = cmf(observer, *wl);
+            let ew = res.delivered * (*w);
+            total_xyz[0] += ew * c[0];
+            total_xyz[1] += ew * c[1];
+            total_xyz[2] += ew * c[2];
+        }
+
+        Ok(BeamSpectralXyz {
+            total_xyz,
+            per_wavelength,
+        })
+    }
+}

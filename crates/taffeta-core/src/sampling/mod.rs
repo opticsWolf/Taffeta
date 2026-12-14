@@ -24,10 +24,19 @@
 //! Non-power-of-two sample counts or strided subsequences break dyadic
 //! elementary-interval stratification.
 
+pub mod hero;
 pub mod maps;
 pub mod sequence;
 pub mod sobol;
+pub mod spectral;
 
+pub use hero::{
+    DEFAULT_HERO_WAVELENGTHS, HeroWavelengths, VISIBLE_LAMBDA_MAX_NM, VISIBLE_LAMBDA_MIN_NM, sample_shifted,
+    sample_visible_wavelengths, visible_wavelengths_cdf, visible_wavelengths_pdf,
+};
 pub use maps::{Spectrum, concentric_disk, field_cone, rectangle, wavelength_band};
 pub use sequence::{Sequence, SequenceIter};
 pub use sobol::{MAX_SOBOL_DIMS, SobolIter, sobol_raw, sobol_scrambled, sobol_unscrambled};
+pub use spectral::{
+    DEFAULT_LINE_CUTOFF_FWHM, DiscreteSpacing, LineShape, SampleAllocation, SpacingAxis, SpectralLine, SpectralSource,
+};

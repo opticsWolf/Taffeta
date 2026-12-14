@@ -54,6 +54,7 @@ taffeta-coatings  = { path = "crates/taffeta-coatings" }
 taffeta-waveguide = { path = "crates/taffeta-waveguide" }
 taffeta-materials = { path = "crates/taffeta-materials" }
 taffeta-io        = { path = "crates/taffeta-io" }
+taffeta-color     = { path = "crates/taffeta-color" }
 
 [workspace.lints.rust]
 unsafe_code  = "forbid"

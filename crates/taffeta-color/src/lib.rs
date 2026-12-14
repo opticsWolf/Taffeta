@@ -18,7 +18,7 @@ mod spectrum;
 
 use thiserror::Error;
 
-pub use cie::{Observer, cmf};
+pub use cie::{Observer, cmf, illuminant_d65, photopic_v};
 pub use display::{wavelength_display_rgb, wavelength_display_rgb_weighted, xyz_to_display_rgb};
 pub use map::{
     ChromaticityUniformity, DEFAULT_RELATIVE_LUMINANCE_THRESHOLD, DeltaMap, LuminanceUniformity, ReferenceWhite, XyzMap,

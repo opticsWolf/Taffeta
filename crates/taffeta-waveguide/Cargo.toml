@@ -7,10 +7,11 @@ rust-version.workspace = true
 license.workspace      = true
 
 [dependencies]
-taffeta-core = { workspace = true }
-i_overlay    = { workspace = true }
-rayon        = { workspace = true }
-thiserror    = { workspace = true }
+taffeta-core  = { workspace = true }
+taffeta-color = { workspace = true }
+i_overlay     = { workspace = true }
+rayon         = { workspace = true }
+thiserror     = { workspace = true }
 
 [lints]
 workspace = true

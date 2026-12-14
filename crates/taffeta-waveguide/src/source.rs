@@ -13,10 +13,13 @@
 //! scale.
 
 use taffeta_core::irradiance::TubeMesh;
-use taffeta_core::sampling::{Sequence, Spectrum, concentric_disk, field_cone, rectangle, wavelength_band};
+use taffeta_core::sampling::{
+    Sequence, SpectralSource, Spectrum, concentric_disk, field_cone, rectangle, wavelength_band,
+};
 use taffeta_core::{Ray, Vec2, Vec3};
 
 use crate::error::{Error, Result, non_negative, positive};
+use crate::hero::{HeroImportance, HeroRay};
 
 /// The field angles a source launches.
 #[derive(Debug, Clone, PartialEq)]
@@ -649,6 +652,9 @@ pub enum WavelengthDomain {
     },
     /// Tabulated optical spectrum sampled via piecewise-linear inverse CDF.
     Spectrum(Spectrum),
+    /// Multi-line spectral source sampled via continuous inverse CDF (no extra
+    /// Sobol dimension).
+    Spectral(SpectralSource),
 }
 
 impl WavelengthDomain {
@@ -669,17 +675,54 @@ impl WavelengthDomain {
                 let (lo, _) = spec.bounds();
                 positive(lo, "spectrum min wavelength")?;
             }
+            Self::Spectral(src) => {
+                let (lo, _) = src.bounds();
+                positive(lo, "spectral source min wavelength")?;
+            }
         }
         Ok(())
     }
 
     /// Maps `u4` in `[0, 1)` to a vacuum wavelength in nm.
     #[inline]
-    fn sample(&self, u4: f64) -> f64 {
+    pub(crate) fn sample(&self, u4: f64) -> f64 {
         match self {
             Self::Fixed(wl) => *wl,
             Self::Band { min_nm, max_nm } => wavelength_band(u4, *min_nm, *max_nm),
             Self::Spectrum(spec) => spec.sample(u4),
+            Self::Spectral(src) => src.sample(u4),
+        }
+    }
+
+    /// Wavelength support `(min_nm, max_nm)` of this domain.
+    #[must_use]
+    pub fn bounds(&self) -> (f64, f64) {
+        match self {
+            Self::Fixed(wl) => (*wl, *wl),
+            Self::Band { min_nm, max_nm } => (*min_nm, *max_nm),
+            Self::Spectrum(spec) => spec.bounds(),
+            Self::Spectral(src) => src.bounds(),
+        }
+    }
+
+    /// Normalized spectral probability density `S(λ)` in `nm⁻¹` at
+    /// `wavelength_nm`.
+    ///
+    /// Returns `0.0` outside the domain's support (and `0.0` for
+    /// [`Self::Fixed`], which is a Dirac delta).
+    #[must_use]
+    pub fn pdf(&self, wavelength_nm: f64) -> f64 {
+        match self {
+            Self::Fixed(_) => 0.0,
+            Self::Band { min_nm, max_nm } => {
+                if wavelength_nm >= *min_nm && wavelength_nm <= *max_nm {
+                    1.0 / (*max_nm - *min_nm)
+                } else {
+                    0.0
+                }
+            }
+            Self::Spectrum(spec) => spec.pdf(wavelength_nm),
+            Self::Spectral(src) => src.pdf(wavelength_nm),
         }
     }
 }
@@ -901,6 +944,66 @@ impl StochasticSource {
         for i in 0..count {
             #[allow(clippy::cast_possible_truncation)]
             out.push(self.sample_ray(i as u32, scramble_seed, energy)?);
+        }
+        Ok(out)
+    }
+
+    /// Samples a single hero-wavelength ray bundle of `N` companions at
+    /// `(index, scramble_seed)` carrying total flux `energy`, using `importance`
+    /// to map `u[4]` to `(wavelengths, weights)`.
+    ///
+    /// Keeps the exact 5-D Sobol layout `(u0, u1, u2, u3, u4)`: `u[4]` is
+    /// stratified across rays and rotated by `k / N` within each bundle.
+    ///
+    /// # Errors
+    /// Propagates [`HeroRay::new`] validation errors.
+    pub fn sample_hero_ray<const N: usize>(
+        &self,
+        index: u32,
+        scramble_seed: u64,
+        energy: f64,
+        importance: &HeroImportance,
+    ) -> Result<HeroRay<N>> {
+        let u = self.sequence.point::<5>(index, scramble_seed);
+        let right = self.right();
+        let (pu, pv) = self.pupil_axes.unwrap_or((right, self.up));
+        let (px, py) = self.pupil.sample(u[0], u[1]);
+        let face_pt = self.origin + pu * px + pv * py;
+        let direction = self.field.sample(u[2], u[3], right, self.up, self.forward);
+        let origin = if self.backoff_mm > 0.0 {
+            face_pt - direction * self.backoff_mm
+        } else {
+            face_pt
+        };
+        let (wavelengths, factors) = importance.sample::<N>(u[4]);
+        let mut weights = [0.0; N];
+        for k in 0..N {
+            weights[k] = energy * factors[k];
+        }
+        HeroRay::new(origin, direction, wavelengths, weights)
+    }
+
+    /// Samples a batch of `count` hero-wavelength ray bundles under
+    /// `scramble_seed`, each carrying `total_flux / count`.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if `count == 0`, or any ray construction
+    /// error.
+    pub fn sample_hero_batch<const N: usize>(
+        &self,
+        count: usize,
+        scramble_seed: u64,
+        importance: &HeroImportance,
+    ) -> Result<Vec<HeroRay<N>>> {
+        if count == 0 {
+            return Err(Error::InvalidParameter("sampled batch needs at least one ray".into()));
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let energy = self.total_flux / count as f64;
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
+            #[allow(clippy::cast_possible_truncation)]
+            out.push(self.sample_hero_ray::<N>(i as u32, scramble_seed, energy, importance)?);
         }
         Ok(out)
     }

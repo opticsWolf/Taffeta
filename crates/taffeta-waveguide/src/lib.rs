@@ -81,6 +81,7 @@ pub mod error;
 pub mod eyebox;
 pub mod grating;
 pub mod guide;
+pub mod hero;
 pub mod path;
 pub mod plate;
 pub mod prism;
@@ -107,6 +108,10 @@ pub use grating::{
     Table2D, UniformProfile,
 };
 pub use guide::RouletteGuide;
+pub use hero::{
+    BeamSpectralXyz, DEFAULT_DISPERSION_TOL, DispersionPolicy, HeroConfig, HeroDensity, HeroDetectorHit,
+    HeroImportance, HeroRay, HeroTraceResult,
+};
 pub use path::{PATH_KEY_SEED, PathRecord, PathStep, mix_path_key, mix_path_key_with_region};
 pub use plate::{
     Cascade, CascadeBuilder, CouplingFace, Edge, EdgeWalls, FACET_EDGE_MARGIN_MM, Face, FacetArray, FacetArrayBuilder,
@@ -120,7 +125,11 @@ pub use source::{
     FieldDomain, FieldGrid, PupilDomain, PupilGrid, PupilTopology, SourceGrid, SourceRay, StochasticSource,
     WavelengthDomain,
 };
-pub use taffeta_core::sampling::{Sequence, Spectrum};
+pub use taffeta_core::sampling::{
+    DEFAULT_HERO_WAVELENGTHS, DEFAULT_LINE_CUTOFF_FWHM, DiscreteSpacing, HeroWavelengths, LineShape, SampleAllocation,
+    Sequence, SpacingAxis, SpectralLine, SpectralSource, Spectrum, VISIBLE_LAMBDA_MAX_NM, VISIBLE_LAMBDA_MIN_NM,
+    sample_shifted, sample_visible_wavelengths, visible_wavelengths_cdf, visible_wavelengths_pdf,
+};
 pub use trace::{
     CutoffPolicy, DetectorHit, PolarizedTraceResult, RouletteSampling, SampledPosition, SampledTrace, StopMetric,
     StopRule, TargetError, TargetOutcome, TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,

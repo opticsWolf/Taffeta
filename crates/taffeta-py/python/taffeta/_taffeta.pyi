@@ -103,6 +103,117 @@ class Spectrum:
 
     def __len__(self) -> int: ...
 
+class SpectralLine:
+    """One spectral emission line (or tabulated component) of a :class:`SpectralSource`."""
+
+    @staticmethod
+    def gaussian(
+        centre_nm: float, fwhm_nm: float, weight: float = 1.0, cutoff: float = 3.0
+    ) -> SpectralLine:
+        """Symmetric Gaussian line with ``fwhm_nm`` and relative power ``weight``."""
+
+    @staticmethod
+    def lorentzian(
+        centre_nm: float, fwhm_nm: float, weight: float = 1.0, cutoff: float = 3.0
+    ) -> SpectralLine:
+        """Symmetric Lorentzian line with ``fwhm_nm`` and relative power ``weight``."""
+
+    @staticmethod
+    def split_gaussian(
+        centre_nm: float,
+        fwhm_blue_nm: float,
+        fwhm_red_nm: float,
+        weight: float = 1.0,
+        cutoff: float = 3.0,
+    ) -> SpectralLine:
+        """Asymmetric split-Gaussian line keeping its peak strictly at ``centre_nm``."""
+
+    @staticmethod
+    def skew_normal(
+        centre_nm: float,
+        fwhm_nm: float,
+        skew: float,
+        weight: float = 1.0,
+        cutoff: float = 3.0,
+    ) -> SpectralLine:
+        """Azzalini skew-normal line with smooth asymmetric tail."""
+
+    @staticmethod
+    def tabulated(spectrum: Spectrum, weight: float = 1.0) -> SpectralLine:
+        """Tabulated spectrum component (for measured LEDs or CIE illuminants)."""
+
+    @property
+    def centre_nm(self) -> float:
+        """Nominal centre wavelength in nm."""
+
+    @property
+    def weight(self) -> float:
+        """Relative optical power weight."""
+
+    @property
+    def cutoff(self) -> float:
+        """Truncation half-width in FWHMs."""
+
+    def support(self) -> tuple[float, float]:
+        """Truncated wavelength support ``(min_nm, max_nm)``."""
+
+    def shape_kind(self) -> str:
+        """``"gaussian"``, ``"lorentzian"``, ``"split_gaussian"``, ``"skew_normal"`` or ``"tabulated"``."""
+
+class SpectralSource:
+    """Multi-line spectral source representing one normalized density ``S(λ)``."""
+
+    def __init__(self, lines: abc.Sequence[SpectralLine]) -> None:
+        """Builds a normalized multi-line source from one or more lines."""
+
+    @staticmethod
+    def single(line: SpectralLine) -> SpectralSource:
+        """Builds a single-line spectral source."""
+
+    @staticmethod
+    def d65() -> SpectralSource:
+        """Builds a CIE standard illuminant D65 spectral source (300–830 nm)."""
+
+    def bounds(self) -> tuple[float, float]:
+        """Combined wavelength support ``(min_nm, max_nm)``."""
+
+    def pdf(self, wavelength_nm: float) -> float:
+        """Normalized probability density ``S(λ)`` in ``nm⁻¹``."""
+
+    def sample(self, u: float) -> float:
+        """Inverse CDF at ``u`` in ``[0, 1)``, returning a wavelength in nm."""
+
+    def mean_wavelength_nm(self) -> float:
+        """Exact mean wavelength of the continuous density, in nm."""
+
+    def variance_nm2(self) -> float:
+        """Exact variance of the continuous density, in ``nm²``."""
+
+    def normalized_weights(self) -> npt.NDArray[np.float64]:
+        """Normalized relative power weights of each line (summing to 1)."""
+
+    def discrete_samples(
+        self,
+        spacing: str = "equal_power",
+        total: int | None = None,
+        per_line: abc.Sequence[int] | None = None,
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        """Generates a discrete ``(wavelengths_nm, weights)`` pair summing to 1."""
+
+    def __len__(self) -> int: ...
+
+def visible_wavelengths_pdf(lambda_nm: float) -> float:
+    """Closed-form visible-spectrum importance PDF (Radziszewski et al. 2009) on 360–830 nm."""
+
+def visible_wavelengths_cdf(lambda_nm: float) -> float:
+    """Exact CDF corresponding to :func:`visible_wavelengths_pdf`."""
+
+def sample_visible_wavelengths(u: float) -> tuple[float, float]:
+    """Exact inverse CDF of :func:`visible_wavelengths_pdf`, returning ``(wavelength_nm, inv_pdf)``."""
+
+def cie_xy(xyz: tuple[float, float, float]) -> tuple[float, float]:
+    """CIE 1931 ``(x, y)`` chromaticity coordinates from ``(X, Y, Z)``."""
+
 # ----------------------------------------------------------------- materials
 
 class Material:
@@ -1754,8 +1865,110 @@ class WavelengthDomain:
     def spectrum(spectrum: Spectrum) -> WavelengthDomain:
         """A tabulated :class:`Spectrum`, sampled through its inverse CDF."""
 
+    @staticmethod
+    def spectral(source: SpectralSource) -> WavelengthDomain:
+        """A multi-line :class:`SpectralSource`, sampled through its continuous inverse CDF."""
+
     def kind(self) -> str:
-        """``"fixed"``, ``"band"`` or ``"spectrum"``."""
+        """``"fixed"``, ``"band"``, ``"spectrum"`` or ``"spectral"``."""
+
+class HeroDensity:
+    """Importance sampling density for hero-wavelength tracing."""
+
+    @staticmethod
+    def color(observer: str = "1931_2deg") -> HeroDensity:
+        """Product density ``p(λ) ∝ S(λ) · (x̄ + ȳ + z̄)(λ)`` for CIE colour metrics."""
+
+    @staticmethod
+    def photometry() -> HeroDensity:
+        """Product density ``p(λ) ∝ S(λ) · V(λ)`` for photometry."""
+
+    @staticmethod
+    def radiometry() -> HeroDensity:
+        """Source density ``p(λ) = S(λ)`` for radiometry."""
+
+    @staticmethod
+    def response(spectrum: Spectrum) -> HeroDensity:
+        """Product density ``p(λ) ∝ S(λ) · R(λ)`` for a user-supplied detector response."""
+
+    @staticmethod
+    def visible_fallback() -> HeroDensity:
+        """Closed-form visible density (Radziszewski et al. 2009) on 360–830 nm."""
+
+class HeroImportance:
+    """Precomputed hero-wavelength importance sampler on a 0.1 nm grid."""
+
+    def __init__(self, domain: WavelengthDomain, density: HeroDensity) -> None:
+        """Compiles an importance sampler for ``domain`` and ``density``."""
+
+    @staticmethod
+    def visible_white() -> HeroImportance:
+        """Fallback importance sampler for an unspecified flat white source on 360–830 nm."""
+
+class HeroConfig:
+    """Configuration for hero-wavelength tracing (branch-aware separation policy)."""
+
+    @staticmethod
+    def for_colour() -> HeroConfig:
+        """Default configuration for colour metrics (``policy="split"``)."""
+
+    @staticmethod
+    def for_flux() -> HeroConfig:
+        """Default configuration for flux-only runs (``policy="terminate"``)."""
+
+    def with_policy(self, policy: str) -> HeroConfig:
+        """Returns a new config with ``policy`` (``"split"`` or ``"terminate"``)."""
+
+    def with_dispersion_tol(self, tol: float) -> HeroConfig:
+        """Returns a new config with dispersion tolerance ``tol``."""
+
+    @property
+    def policy(self) -> str:
+        """``"split"`` or ``"terminate"``."""
+
+    @property
+    def dispersion_tol(self) -> float:
+        """Dispersion tolerance."""
+
+class HeroRayBatch:
+    """A batch of sampled hero-wavelength ray bundles (``N = 4`` companions)."""
+
+    def wavelengths_nm(self) -> npt.NDArray[np.float64]:
+        """Sampled wavelengths in nm, shape ``(count, 4)``."""
+
+    def weights(self) -> npt.NDArray[np.float64]:
+        """Initial per-wavelength weights, shape ``(count, 4)``."""
+
+    def __len__(self) -> int: ...
+
+class HeroTraceBatch:
+    """Results of tracing a :class:`HeroRayBatch`."""
+
+    def total_xyz(self, observer: str = "1931_2deg") -> tuple[float, float, float]:
+        """Total CIE ``(X, Y, Z)`` delivered across all detector hits."""
+
+    def total_delivered(self) -> float:
+        """Total scalar energy delivered across all wavelengths and bundles."""
+
+    def terminations(self) -> int:
+        """Total number of dispersive separation events across the batch."""
+
+    def splits(self) -> int:
+        """Total number of dispersive split events across the batch."""
+
+    def hit_count(self) -> int:
+        """Total number of detector hits across all bundles."""
+
+    def hit_wavelengths_nm(self) -> npt.NDArray[np.float64]:
+        """Per-hit wavelengths in nm, shape ``(hit_count, 4)``."""
+
+    def hit_weights(self) -> npt.NDArray[np.float64]:
+        """Per-hit delivered weights, shape ``(hit_count, 4)``."""
+
+    def hit_points(self) -> npt.NDArray[np.float64]:
+        """Global hit coordinates in mm, shape ``(hit_count, 3)``."""
+
+    def __len__(self) -> int: ...
 
 class StochasticSource:
     """A continuous stochastic source over pupil, field and wavelength.
@@ -1834,6 +2047,11 @@ class StochasticSource:
 
     def sample_batch(self, count: int, scramble_seed: int) -> RayBatch:
         """``count`` rays under ``scramble_seed``, each carrying ``total_flux/count``."""
+
+    def sample_hero_batch(
+        self, count: int, scramble_seed: int, importance: HeroImportance
+    ) -> HeroRayBatch:
+        """Draws ``count`` hero-wavelength ray bundles (``N = 4``) under ``scramble_seed``."""
 
 class CutoffPolicy:
     """What happens to a branch whose energy falls below the cutoff.
@@ -2401,6 +2619,23 @@ class Tracer:
     ) -> WaveguideBatch:
         """Traces a batch that is already built: the engine's own call."""
 
+    def trace_hero(
+        self,
+        plate: Plate | Cascade | FacetArray | Prism,
+        batch: HeroRayBatch,
+        hero_config: HeroConfig | None = None,
+    ) -> HeroTraceBatch:
+        """Traces a batch of hero-wavelength ray bundles (``N = 4``) in scalar mode."""
+
+    def trace_hero_polarized(
+        self,
+        plate: Plate | Cascade | FacetArray | Prism,
+        batch: HeroRayBatch,
+        jones: tuple[float, float] = (1.0, 0.0),
+        hero_config: HeroConfig | None = None,
+    ) -> HeroTraceBatch:
+        """Traces a batch of hero-wavelength ray bundles (``N = 4``) in polarized mode."""
+
     def trace_source(
         self, plate: Plate | Cascade | FacetArray | Prism, source: SourceGrid
     ) -> WaveguideBatch:
@@ -2759,6 +2994,14 @@ class Eyebox:
         self, plate: Plate | Cascade | FacetArray | Prism, batch: PolarizedWaveguideBatch
     ) -> None:
         """The same for a polarized batch traced from explicit rays."""
+
+    def xyz_map_from_hero(
+        self,
+        plate: Plate | Cascade | FacetArray | Prism,
+        batch: HeroTraceBatch,
+        observer: str = "1931_2deg",
+    ) -> npt.NDArray[np.float64]:
+        """Accumulates hero-wavelength detector hits into a CIE XYZ map of shape ``(bins_y, bins_x, 3)``."""
 
     def stokes_map(
         self, field: int, wavelength: int

@@ -13,9 +13,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use numpy::{IntoPyArray, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods};
+use numpy::{IntoPyArray, PyArray2, PyArray3, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use taffeta::color::Observer;
 use taffeta::core::coating::IdealCoating;
 use taffeta::core::fresnel::Index;
 use taffeta::core::geometry::Conic;
@@ -35,6 +36,10 @@ use taffeta::waveguide::eyebox::{
     pupil_sweep_from_map as seq_pupil_sweep_from_map,
 };
 use taffeta::waveguide::guide::RouletteGuide as SeqRouletteGuide;
+use taffeta::waveguide::hero::{
+    DispersionPolicy as SeqDispersionPolicy, HeroConfig as SeqHeroConfig, HeroDensity as SeqHeroDensity,
+    HeroImportance as SeqHeroImportance, HeroRay as SeqHeroRay, HeroTraceResult as SeqHeroTraceResult,
+};
 use taffeta::waveguide::path::{PathRecord as SeqPathRecord, PathStep as SeqPathStep};
 use taffeta::waveguide::plate::{
     Cascade as SeqCascade, CascadeBuilder as SeqCascadeBuilder, Edge as SeqEdge, EdgeWalls, Face as SeqFace,
@@ -1336,12 +1341,22 @@ impl LaunchWavelength {
         }
     }
 
-    /// `"fixed"`, `"band"` or `"spectrum"`.
+    /// A multi-line :class:`SpectralSource`, sampled through its continuous
+    /// inverse CDF.
+    #[staticmethod]
+    fn spectral(source: &crate::sampling::SpectralSource) -> Self {
+        Self {
+            inner: SeqWavelengthDomain::Spectral(source.inner().clone()),
+        }
+    }
+
+    /// `"fixed"`, `"band"`, `"spectrum"` or `"spectral"`.
     fn kind(&self) -> &'static str {
         match self.inner {
             SeqWavelengthDomain::Fixed(_) => "fixed",
             SeqWavelengthDomain::Band { .. } => "band",
             SeqWavelengthDomain::Spectrum(_) => "spectrum",
+            SeqWavelengthDomain::Spectral(_) => "spectral",
         }
     }
 
@@ -1361,6 +1376,13 @@ impl LaunchWavelength {
             SeqWavelengthDomain::Spectrum(spectrum) => {
                 let (low, high) = spectrum.bounds();
                 format!("<WavelengthDomain spectrum {low} to {high} nm>")
+            }
+            SeqWavelengthDomain::Spectral(src) => {
+                let (low, high) = src.bounds();
+                format!(
+                    "<WavelengthDomain spectral {} lines, {low:.1} to {high:.1} nm>",
+                    src.lines().len()
+                )
             }
         }
     }
@@ -1609,6 +1631,25 @@ impl Stochastic {
             inner: self
                 .inner
                 .sample_batch(count, scramble_seed)
+                .map_err(error::parameter)?,
+        })
+    }
+
+    /// Draws `count` hero-wavelength ray bundles (`N = 4` companions) under
+    /// `scramble_seed` using `importance`.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] for a count of zero.
+    fn sample_hero_batch(
+        &self,
+        count: usize,
+        scramble_seed: u64,
+        importance: &HeroImportance,
+    ) -> PyResult<HeroRayBatch> {
+        Ok(HeroRayBatch {
+            inner: self
+                .inner
+                .sample_hero_batch::<4>(count, scramble_seed, &importance.inner)
                 .map_err(error::parameter)?,
         })
     }
@@ -4249,6 +4290,54 @@ impl Tracer {
         Ok(Batch { results, sources: None })
     }
 
+    /// Traces a batch of hero-wavelength ray bundles (`N = 4` companions) in
+    /// scalar mode, releasing the GIL.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] from the engine.
+    #[pyo3(signature = (plate, batch, hero_config=None))]
+    fn trace_hero(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        batch: &HeroRayBatch,
+        hero_config: Option<&HeroConfig>,
+    ) -> PyResult<HeroTraceBatch> {
+        let hcfg = hero_config.map_or_else(SeqHeroConfig::for_colour, |c| c.inner);
+        let results = with_scene(plate, |scene| {
+            let engine = self.engine_for_raw_rays(scene)?;
+            py.detach(|| engine.trace_hero(&batch.inner, &hcfg).map_err(error::waveguide))
+        })??;
+        Ok(HeroTraceBatch { results })
+    }
+
+    /// Traces a batch of hero-wavelength ray bundles (`N = 4` companions) in
+    /// polarized mode for input Jones amplitudes `jones`, releasing the GIL.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] from the engine.
+    #[pyo3(signature = (plate, batch, jones=(1.0, 0.0), hero_config=None))]
+    fn trace_hero_polarized(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        batch: &HeroRayBatch,
+        jones: (f64, f64),
+        hero_config: Option<&HeroConfig>,
+    ) -> PyResult<HeroTraceBatch> {
+        let hcfg = hero_config.map_or_else(SeqHeroConfig::for_colour, |c| c.inner);
+        let state = jones_vector(jones)?;
+        let results = with_scene(plate, |scene| {
+            let engine = self.engine_for_raw_rays(scene)?;
+            py.detach(|| {
+                engine
+                    .trace_hero_polarized(&batch.inner, &state, &hcfg)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(HeroTraceBatch { results })
+    }
+
     /// Traces every ray a source grid launches, keeping the rays' own field and
     /// wavelength indices so an eyebox can bin them.
     ///
@@ -4974,6 +5063,34 @@ impl Eye {
         })?
     }
 
+    /// Accumulates hero-wavelength detector hits into a CIE XYZ map of shape
+    /// `(bins_y, bins_x, 3)`.
+    ///
+    /// `observer` is `"1931_2deg"` (default), `"1964_10deg"`, `"2006_2deg"`,
+    /// or `"2006_10deg"`.
+    #[pyo3(signature = (plate, batch, observer="1931_2deg"))]
+    fn xyz_map_from_hero(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        batch: &HeroTraceBatch,
+        observer: &str,
+    ) -> PyResult<Py<PyArray3<f64>>> {
+        let obs = parse_observer(observer)?;
+        let map = with_scene(plate, |scene| {
+            self.inner
+                .xyz_map_from_hero(scene, &batch.results, obs)
+                .map_err(error::waveguide)
+        })??;
+        let mut flat = Vec::with_capacity(map.ny * map.nx * 3);
+        for c in &map.xyz {
+            flat.extend_from_slice(c);
+        }
+        let arr = numpy::ndarray::Array3::from_shape_vec((map.ny, map.nx, 3), flat)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(arr.into_pyarray(py).unbind())
+    }
+
     /// The map of one field and wavelength, as `bins_y` rows of `bins_x` bins.
     ///
     /// # Errors
@@ -5303,6 +5420,329 @@ fn pupil_sweep_from_map(
     array1(py, powers)
 }
 
+fn parse_observer(name: &str) -> PyResult<Observer> {
+    match name {
+        "1931_2deg" => Ok(Observer::Cie1931_2deg),
+        "1964_10deg" => Ok(Observer::Cie1964_10deg),
+        "2006_2deg" => Ok(Observer::Cie2006_2deg),
+        "2006_10deg" => Ok(Observer::Cie2006_10deg),
+        other => Err(PyValueError::new_err(format!(
+            "unknown observer '{other}': expected '1931_2deg', '1964_10deg', '2006_2deg', or '2006_10deg'"
+        ))),
+    }
+}
+
+/// Importance sampling density for hero-wavelength tracing.
+#[pyclass(module = "taffeta", name = "HeroDensity", frozen)]
+#[derive(Clone)]
+pub struct HeroDensity {
+    inner: SeqHeroDensity,
+}
+
+#[pymethods]
+impl HeroDensity {
+    /// Product density `p(λ) ∝ S(λ) · (x̄ + ȳ + z̄)(λ)` for CIE colour metrics.
+    #[staticmethod]
+    #[pyo3(signature = (observer="1931_2deg"))]
+    fn color(observer: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: SeqHeroDensity::Color {
+                observer: parse_observer(observer)?,
+            },
+        })
+    }
+
+    /// Product density `p(λ) ∝ S(λ) · V(λ)` for photometry.
+    #[staticmethod]
+    fn photometry() -> Self {
+        Self {
+            inner: SeqHeroDensity::Photometry,
+        }
+    }
+
+    /// Source density `p(λ) = S(λ)` for radiometry.
+    #[staticmethod]
+    fn radiometry() -> Self {
+        Self {
+            inner: SeqHeroDensity::Radiometry,
+        }
+    }
+
+    /// Product density `p(λ) ∝ S(λ) · R(λ)` for a user-supplied detector
+    /// response :class:`Spectrum`.
+    #[staticmethod]
+    fn response(spectrum: &crate::sampling::Spectrum) -> Self {
+        Self {
+            inner: SeqHeroDensity::Response(spectrum.inner().clone()),
+        }
+    }
+
+    /// Closed-form visible density (Radziszewski et al. 2009) on 360–830 nm.
+    #[staticmethod]
+    fn visible_fallback() -> Self {
+        Self {
+            inner: SeqHeroDensity::VisibleFallback,
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        let label = match self.inner {
+            SeqHeroDensity::Color { .. } => "color",
+            SeqHeroDensity::Photometry => "photometry",
+            SeqHeroDensity::Radiometry => "radiometry",
+            SeqHeroDensity::Response(_) => "response",
+            SeqHeroDensity::VisibleFallback => "visible_fallback",
+        };
+        format!("<HeroDensity {label}>")
+    }
+}
+
+/// Precomputed hero-wavelength importance sampler built from a source
+/// :class:`WavelengthDomain` and a :class:`HeroDensity`.
+#[pyclass(module = "taffeta", name = "HeroImportance", frozen)]
+#[derive(Clone)]
+pub struct HeroImportance {
+    inner: SeqHeroImportance,
+}
+
+#[pymethods]
+impl HeroImportance {
+    /// Compiles an importance sampler on a 0.1 nm grid for `domain` and
+    /// `density`.
+    #[new]
+    fn new(domain: &LaunchWavelength, density: &HeroDensity) -> PyResult<Self> {
+        Ok(Self {
+            inner: SeqHeroImportance::new(&domain.inner, &density.inner).map_err(error::waveguide)?,
+        })
+    }
+
+    /// Fallback importance sampler for an unspecified flat white source on
+    /// 360–830 nm.
+    #[staticmethod]
+    fn visible_white() -> Self {
+        Self {
+            inner: SeqHeroImportance::visible_white(),
+        }
+    }
+
+    fn __repr__(&self) -> &'static str {
+        "<HeroImportance>"
+    }
+}
+
+/// Configuration for hero-wavelength tracing (branch-aware dispersion policy
+/// and tolerance).
+#[pyclass(module = "taffeta", name = "HeroConfig")]
+#[derive(Clone, Copy)]
+pub struct HeroConfig {
+    inner: SeqHeroConfig,
+}
+
+#[pymethods]
+impl HeroConfig {
+    /// Default configuration for colour metrics (`policy="split"`).
+    #[staticmethod]
+    fn for_colour() -> Self {
+        Self {
+            inner: SeqHeroConfig::for_colour(),
+        }
+    }
+
+    /// Default configuration for flux-only runs (`policy="terminate"`).
+    #[staticmethod]
+    fn for_flux() -> Self {
+        Self {
+            inner: SeqHeroConfig::for_flux(),
+        }
+    }
+
+    /// Returns a new config with `policy` (`"split"` or `"terminate"`).
+    fn with_policy(&self, policy: &str) -> PyResult<Self> {
+        let p = match policy {
+            "split" => SeqDispersionPolicy::Split,
+            "terminate" => SeqDispersionPolicy::Terminate,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown dispersion policy '{other}': expected 'split' or 'terminate'"
+                )));
+            }
+        };
+        Ok(Self {
+            inner: self.inner.with_policy(p),
+        })
+    }
+
+    /// Returns a new config with refractive-index / direction dispersion
+    /// tolerance `tol`.
+    fn with_dispersion_tol(&self, tol: f64) -> PyResult<Self> {
+        Ok(Self {
+            inner: self.inner.with_dispersion_tol(tol).map_err(error::waveguide)?,
+        })
+    }
+
+    /// `"split"` or `"terminate"`.
+    #[getter]
+    fn policy(&self) -> &'static str {
+        match self.inner.policy {
+            SeqDispersionPolicy::Split => "split",
+            SeqDispersionPolicy::Terminate => "terminate",
+        }
+    }
+
+    /// Dispersion tolerance.
+    #[getter]
+    fn dispersion_tol(&self) -> f64 {
+        self.inner.dispersion_tol
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<HeroConfig policy={}, tol={:.1e}>",
+            self.policy(),
+            self.inner.dispersion_tol
+        )
+    }
+}
+
+/// A batch of sampled hero-wavelength ray bundles (`N = 4` companions).
+#[pyclass(module = "taffeta", name = "HeroRayBatch")]
+pub struct HeroRayBatch {
+    inner: Vec<SeqHeroRay<4>>,
+}
+
+#[pymethods]
+impl HeroRayBatch {
+    /// Sampled wavelengths in nm, shape `(count, 4)`.
+    fn wavelengths_nm(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        let n = self.inner.len();
+        let mut flat = Vec::with_capacity(n * 4);
+        for r in &self.inner {
+            flat.extend_from_slice(&r.wavelengths.wavelengths_nm);
+        }
+        let arr =
+            numpy::ndarray::Array2::from_shape_vec((n, 4), flat).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(arr.into_pyarray(py).unbind())
+    }
+
+    /// Initial per-wavelength weights, shape `(count, 4)`.
+    fn weights(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        let n = self.inner.len();
+        let mut flat = Vec::with_capacity(n * 4);
+        for r in &self.inner {
+            flat.extend_from_slice(&r.weights);
+        }
+        let arr =
+            numpy::ndarray::Array2::from_shape_vec((n, 4), flat).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(arr.into_pyarray(py).unbind())
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<HeroRayBatch {} bundles × 4>", self.inner.len())
+    }
+}
+
+/// Results of tracing a :class:`HeroRayBatch`.
+#[pyclass(module = "taffeta", name = "HeroTraceBatch")]
+pub struct HeroTraceBatch {
+    results: Vec<SeqHeroTraceResult<4>>,
+}
+
+#[pymethods]
+impl HeroTraceBatch {
+    /// Total CIE `(X, Y, Z)` delivered across all detector hits.
+    #[pyo3(signature = (observer="1931_2deg"))]
+    fn total_xyz(&self, observer: &str) -> PyResult<(f64, f64, f64)> {
+        let obs = parse_observer(observer)?;
+        let mut tot = [0.0; 3];
+        for r in &self.results {
+            let c = r.total_xyz(obs);
+            tot[0] += c[0];
+            tot[1] += c[1];
+            tot[2] += c[2];
+        }
+        Ok((tot[0], tot[1], tot[2]))
+    }
+
+    /// Total scalar energy delivered across all wavelengths and bundles.
+    fn total_delivered(&self) -> f64 {
+        self.results.iter().map(SeqHeroTraceResult::total_delivered).sum()
+    }
+
+    /// Total number of dispersive separation events across the batch.
+    fn terminations(&self) -> u64 {
+        self.results.iter().map(|r| u64::from(r.terminations)).sum()
+    }
+
+    /// Total number of dispersive split events across the batch.
+    fn splits(&self) -> u64 {
+        self.results.iter().map(|r| u64::from(r.splits)).sum()
+    }
+
+    /// Total number of detector hits across all bundles.
+    fn hit_count(&self) -> usize {
+        self.results.iter().map(|r| r.detector_hits.len()).sum()
+    }
+
+    /// Per-hit wavelengths in nm, shape `(hit_count, 4)`.
+    fn hit_wavelengths_nm(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        let h = self.hit_count();
+        let mut flat = Vec::with_capacity(h * 4);
+        for r in &self.results {
+            for hit in &r.detector_hits {
+                flat.extend_from_slice(&hit.wavelengths_nm);
+            }
+        }
+        let arr =
+            numpy::ndarray::Array2::from_shape_vec((h, 4), flat).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(arr.into_pyarray(py).unbind())
+    }
+
+    /// Per-hit delivered weights, shape `(hit_count, 4)`.
+    fn hit_weights(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        let h = self.hit_count();
+        let mut flat = Vec::with_capacity(h * 4);
+        for r in &self.results {
+            for hit in &r.detector_hits {
+                flat.extend_from_slice(&hit.weights);
+            }
+        }
+        let arr =
+            numpy::ndarray::Array2::from_shape_vec((h, 4), flat).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(arr.into_pyarray(py).unbind())
+    }
+
+    /// Global hit coordinates in mm, shape `(hit_count, 3)`.
+    fn hit_points(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        let h = self.hit_count();
+        let mut flat = Vec::with_capacity(h * 3);
+        for r in &self.results {
+            for hit in &r.detector_hits {
+                flat.extend_from_slice(&[hit.point.x, hit.point.y, hit.point.z]);
+            }
+        }
+        let arr =
+            numpy::ndarray::Array2::from_shape_vec((h, 3), flat).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(arr.into_pyarray(py).unbind())
+    }
+
+    fn __len__(&self) -> usize {
+        self.results.len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<HeroTraceBatch {} bundles, {} hits, {} terminations>",
+            self.results.len(),
+            self.hit_count(),
+            self.terminations()
+        )
+    }
+}
+
 /// Registers the module's classes and functions.
 ///
 /// # Errors
@@ -5329,6 +5769,11 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<LaunchWavelength>()?;
     m.add_class::<Stochastic>()?;
     m.add_class::<RayBatch>()?;
+    m.add_class::<HeroDensity>()?;
+    m.add_class::<HeroImportance>()?;
+    m.add_class::<HeroConfig>()?;
+    m.add_class::<HeroRayBatch>()?;
+    m.add_class::<HeroTraceBatch>()?;
     m.add_class::<Cutoff>()?;
     m.add_class::<Draw>()?;
     m.add_class::<Guide>()?;

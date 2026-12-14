@@ -100,9 +100,18 @@ pub fn cmf(observer: Observer, wavelength_nm: f64) -> [f64; 3] {
 ///
 /// Linearly interpolated on navette's `lef/CIE_sle_photopic_V.json` table;
 /// returns `0.0` outside 360–830 nm.
-pub(crate) fn photopic_v(wavelength_nm: f64) -> f64 {
+#[must_use]
+pub fn photopic_v(wavelength_nm: f64) -> f64 {
     let t = lef_tables();
     interp_1d(&t.wl, &t.vp, wavelength_nm)
+}
+
+/// CIE standard illuminant D65 spectral power distribution `(wavelengths_nm, power)`.
+///
+/// Re-exports navette's embedded 1 nm table covering 300–830 nm.
+#[must_use]
+pub fn illuminant_d65() -> (&'static [f64], &'static [f64]) {
+    navette::color::cie::illuminant_d65()
 }
 
 pub(crate) fn photometry_engine() -> &'static PhotometryEngine {

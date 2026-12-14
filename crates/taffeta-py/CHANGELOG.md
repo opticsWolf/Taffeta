@@ -11,6 +11,30 @@ owner to take.
 
 ## Unreleased
 
+### H: multi-line spectral source and hero-wavelength sampling
+
+#### Added
+
+- **Multi-line spectral source.** `SpectralLine` (`gaussian`, `lorentzian`,
+  `split_gaussian`, `skew_normal`, `tabulated`) and `SpectralSource` (`single`,
+  `d65`, `bounds`, `pdf`, `sample`, `mean_wavelength_nm`, `variance_nm2`,
+  `normalized_weights`, `discrete_samples` with `"equal_power"`, `"wavelength"`,
+  and `"wavenumber"` spacing), plus `WavelengthDomain.spectral`.
+- **Closed-form visible PDF and chromaticity helpers.**
+  `visible_wavelengths_pdf`, `visible_wavelengths_cdf`,
+  `sample_visible_wavelengths` (Radziszewski et al. 2009 / pbrt-v4 / Mitsuba 3),
+  and `cie_xy`.
+- **Hero-wavelength waveguide tracing.** `HeroDensity` (`color`, `photometry`,
+  `radiometry`, `response`, `visible_fallback`), `HeroImportance`, `HeroConfig`
+  (`for_colour`, `for_flux`, `with_policy`, `with_dispersion_tol`),
+  `HeroRayBatch`, `HeroTraceBatch` (`total_xyz`, `total_delivered`,
+  `terminations`, `splits`, `hit_wavelengths_nm`, `hit_weights`, `hit_points`),
+  `StochasticSource.sample_hero_batch`, `Tracer.trace_hero`,
+  `Tracer.trace_hero_polarized`, and `Eyebox.xyz_map_from_hero`.
+- **`tests/test_hero.py`** pinning D65 xy `(0.3127, 0.3290)` to `< 1e-4` with
+  256 × 4 hero samples from Python, multi-line discrete weights/moments, and
+  dispersive prism `Terminate` / `Split` + XYZ eyebox accumulation.
+
 ### L5: light-level maps (L1–L5) and M2 / M3 variance reduction
 
 #### Added
