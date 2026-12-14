@@ -1,5 +1,6 @@
 //! Taffeta desktop optical viewer.
 
+mod colour_ui;
 mod optics;
 mod panels;
 mod ray_ui;
@@ -9,12 +10,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::component::tree::TreeState;
-use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use colour_ui::ColourPanel;
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+use gpui_component::theme::{Theme, ThemeMode};
+use gpui_component::tree::{TreeItem, TreeState};
 use panels::{PresetSelect, Selection};
 use ray_ui::RayControls;
+use taffeta_view::colour::Source;
 use taffeta_view::presets::Preset;
 use taffeta_view::{Camera, Pick, Ray, RaySet, Vec2, Vec3, ViewScene};
 use viewport::{Offscreen, RenderOptions, Viewport};
@@ -28,10 +31,12 @@ struct Design {
     wavelength_nm: f64,
     rays: RaySet,
     message: Option<String>,
+    loaded: Instant,
 }
 
 impl Design {
     fn from_preset(preset: Preset) -> AppResult<Self> {
+        let loaded = Instant::now();
         let system = preset.build()?;
         let scene = system.view()?;
         let wavelength_nm = system.wavelength_nm();
@@ -46,10 +51,12 @@ impl Design {
             wavelength_nm,
             rays,
             message,
+            loaded,
         })
     }
 
     fn from_file(path: &Path) -> AppResult<Self> {
+        let loaded = Instant::now();
         let imported = taffeta_view::load_zmx(path)?;
         let resolved = imported.system.resolve()?;
         let scene = ViewScene::from_resolved(&resolved)?;
@@ -88,6 +95,7 @@ impl Design {
             wavelength_nm,
             rays,
             message,
+            loaded,
         })
     }
 }
@@ -114,10 +122,13 @@ struct Viewer {
     hovered: Option<(usize, usize)>,
     ray_controls: RayControls,
     tree: Entity<TreeState>,
+    tree_items: Vec<TreeItem>,
     preset_select: Entity<PresetSelect>,
     selection: Option<Selection>,
     picked: Option<Pick>,
     capture_at_start: Option<PathBuf>,
+    colour: ColourPanel,
+    colour_plot_bounds: [Option<Bounds<Pixels>>; 4],
 }
 
 impl Viewer {
@@ -125,11 +136,13 @@ impl Viewer {
         mut viewport: impl Viewport + 'static,
         design: Design,
         capture_at_start: Option<PathBuf>,
+        colour_source: Option<Source>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         viewport.set_scene(&design.scene);
-        let tree = panels::new_tree(&design.name, &design.scene, cx);
+        let tree_items = panels::tree_items(&design.name, &design.scene);
+        let tree = panels::new_tree(tree_items.clone(), cx);
         let preset_select = panels::new_preset_select(design.preset, window, cx);
         let triangles = design
             .scene
@@ -163,12 +176,23 @@ impl Viewer {
             hovered: None,
             ray_controls: RayControls::new(design.rays, design.wavelength_nm, cx),
             tree,
+            tree_items,
             preset_select,
             selection: None,
             picked: None,
             capture_at_start,
+            colour: ColourPanel::new(
+                design.preset,
+                colour_source.is_some(),
+                colour_source.unwrap_or_default(),
+                design.loaded,
+            ),
+            colour_plot_bounds: [None; 4],
         };
         viewer.refresh_rays();
+        if viewer.colour.open || viewer.capture_at_start.is_none() {
+            viewer.start_colour(window, cx);
+        }
         viewer
     }
 
@@ -183,16 +207,24 @@ impl Viewer {
         self.scene = design.scene;
         self.wavelength_nm = design.wavelength_nm;
         self.preset = design.preset;
+        self.colour.drop_image(window);
+        self.colour = ColourPanel::new(
+            self.preset,
+            self.colour.open,
+            self.colour.source(),
+            design.loaded,
+        );
+        self.colour_plot_bounds = [None; 4];
+        self.start_colour(window, cx);
         self.selection = None;
         self.picked = None;
         self.hovered = None;
         self.options.selected = None;
         self.options.section = self.options.section.map(|_| self.section_from_eye());
         self.message = design.message;
-        self.tree.update(cx, |tree, cx| {
-            tree.set_items(panels::tree_items(&design.name, &self.scene), cx);
-            tree.set_selected_index(None, cx);
-        });
+        self.tree_items = panels::tree_items(&design.name, &self.scene);
+        self.tree
+            .update(cx, |tree, cx| tree.set_items(self.tree_items.clone(), cx));
         self.ray_controls.replace(design.rays, design.wavelength_nm);
         self.refresh_rays();
         self.fit(self.viewport_bounds.size);
@@ -298,7 +330,12 @@ impl Viewer {
             .as_millis();
         let label = self.preset.map_or("zmx", Preset::id);
         let path = PathBuf::from("screenshots").join(format!("{label}-{stamp}.png"));
-        self.message = Some(match self.save_screenshot(&path) {
+        let captured = if self.colour.open {
+            save_window_screenshot(&path)
+        } else {
+            self.save_screenshot(&path)
+        };
+        self.message = Some(match captured {
             Ok(()) => format!("Saved {}", path.display()),
             Err(error) => format!("Screenshot: {error}"),
         });
@@ -337,8 +374,30 @@ impl Viewer {
         self.tree.update(cx, |tree, cx| {
             let index = self.selection.and_then(|selection| {
                 let id = selection.tree_id();
-                tree.reveal_item(&id, ScrollStrategy::Top, cx);
-                tree.index_of(&id)
+                let roots = &self.tree_items;
+                let root = roots.first()?;
+                let _ = root.clone().expanded(true);
+                if selection.surface.is_some() {
+                    let _ = root.children.get(selection.element)?.clone().expanded(true);
+                }
+                fn visit(items: &[TreeItem], id: &str, index: &mut usize) -> Option<usize> {
+                    for item in items {
+                        if item.id.as_ref() == id {
+                            return Some(*index);
+                        }
+                        *index += 1;
+                        if item.is_expanded()
+                            && let Some(found) = visit(&item.children, id, index)
+                        {
+                            return Some(found);
+                        }
+                    }
+                    None
+                }
+                tree.set_items(roots.clone(), cx);
+                let index = visit(roots, &id, &mut 0)?;
+                tree.scroll_to_item(index, ScrollStrategy::Top);
+                Some(index)
             });
             tree.set_selected_index(index, cx);
         });
@@ -423,10 +482,10 @@ impl Viewer {
             .overflow_hidden()
             .bg(rgb(0x171e28))
             .track_focus(&self.focus)
-            .on_any_mouse_down(cx.listener(|viewer, event: &MouseDownEvent, window, cx| {
+            .on_any_mouse_down(cx.listener(|viewer, event: &MouseDownEvent, window, _| {
                 viewer.pointer = Some(event.position);
                 viewer.press = (event.button == MouseButton::Left).then_some(event.position);
-                viewer.focus.focus(window, cx);
+                viewer.focus.focus(window);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -448,7 +507,7 @@ impl Viewer {
                     }
                 }
             }))
-            .on_scroll(cx.listener(|viewer, event: &ScrollEvent, _, cx| {
+            .on_scroll_wheel(cx.listener(|viewer, event: &ScrollWheelEvent, _, cx| {
                 let steps = match event.delta {
                     ScrollDelta::Pixels(delta) => f32::from(delta.y) * 0.005,
                     ScrollDelta::Lines(delta) => delta.y * 0.12,
@@ -507,11 +566,41 @@ impl Viewer {
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.refresh_image(window, cx);
+        let started = Instant::now();
+        if self.colour.open {
+            if !self.colour.pending()
+                && let Some(path) = self.capture_at_start.take()
+            {
+                if let Some(error) = self.colour.error() {
+                    eprintln!("Colour trace: {error}");
+                    std::process::exit(1);
+                }
+                window.on_next_frame(move |window, _| {
+                    window.on_next_frame(move |_, cx| {
+                        match save_window_screenshot(&path) {
+                            Ok(()) => println!("Saved {}", path.display()),
+                            Err(error) => {
+                                eprintln!("Screenshot: {error}");
+                                std::process::exit(1);
+                            }
+                        }
+                        cx.quit();
+                    });
+                    window.refresh();
+                });
+                window.request_animation_frame();
+            }
+        } else {
+            self.refresh_image(window, cx);
+        }
         let toolbar = self.toolbar(cx);
-        let viewport = self.viewport_element(cx);
-        let panels = self.layout(viewport, cx);
-        div()
+        let panels = if self.colour.open {
+            self.colour_dashboard(cx).into_any_element()
+        } else {
+            self.layout(self.viewport_element(cx), cx)
+                .into_any_element()
+        };
+        let content = div()
             .id("viewer")
             .size_full()
             .flex()
@@ -521,8 +610,32 @@ impl Render for Viewer {
             }))
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(panels))
-            .child(self.status(cx))
+            .when(!self.colour.open, |viewer| viewer.child(self.status(cx)));
+        if self.colour.pending() && self.capture_at_start.is_some() {
+            self.colour
+                .render_times
+                .push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        content
     }
+}
+
+fn save_window_screenshot(path: &Path) -> AppResult<()> {
+    let pid = std::process::id();
+    let window = xcap::Window::all()?
+        .into_iter()
+        .find(|w| {
+            w.pid().is_ok_and(|owner| owner == pid)
+                && w.title().is_ok_and(|t| t.starts_with("Taffeta Viewer"))
+        })
+        .ok_or("Could not find the Taffeta window for capture")?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    window
+        .capture_image()?
+        .save_with_format(path, image::ImageFormat::Png)?;
+    Ok(())
 }
 
 #[derive(Default)]
@@ -530,6 +643,7 @@ struct Args {
     preset: Option<Preset>,
     file: Option<PathBuf>,
     screenshot: Option<PathBuf>,
+    colour: Option<Source>,
 }
 
 impl Args {
@@ -554,6 +668,20 @@ impl Args {
                     parsed.screenshot =
                         Some(args.next().ok_or("--screenshot requires a path")?.into())
                 }
+                Some("--colour") => {
+                    parsed.colour.get_or_insert(Source::default());
+                }
+                Some("--colour-source") => {
+                    let value = args
+                        .next()
+                        .ok_or("--colour-source requires d65, led or laser")?;
+                    parsed.colour = Some(match value.to_str() {
+                        Some("d65") => Source::D65,
+                        Some("led") => Source::Led,
+                        Some("laser") => Source::Laser,
+                        _ => return Err("--colour-source requires d65, led or laser".into()),
+                    });
+                }
                 Some("--help" | "-h") => return Ok(None),
                 _ => {
                     return Err(format!(
@@ -567,13 +695,23 @@ impl Args {
         if parsed.preset.is_some() && parsed.file.is_some() {
             return Err("Choose either --preset or --file.".into());
         }
+        if parsed.colour.is_some()
+            && (parsed.file.is_some()
+                || !parsed
+                    .preset
+                    .is_some_and(|p| !taffeta_view::colour::Estimator::choices(p).is_empty()))
+        {
+            return Err("The colour dashboard requires a waveguide preset.".into());
+        }
         Ok(Some(parsed))
     }
 }
 
 fn main() -> AppResult<()> {
     let Some(args) = Args::parse()? else {
-        println!("taffeta-viewer [--preset NAME | --file PATH] [--screenshot PATH]");
+        println!(
+            "taffeta-viewer [--preset NAME | --file PATH] [--colour | --colour-source d65|led|laser] [--screenshot PATH]"
+        );
         println!("Presets: {}", Preset::ALL.map(Preset::id).join(", "));
         return Ok(());
     };
@@ -583,28 +721,35 @@ fn main() -> AppResult<()> {
     };
     let viewport = pollster::block_on(Offscreen::new())?;
     let title = format!("Taffeta Viewer · {}", design.name);
-    application().with_assets(assets::Assets).run(move |cx| {
-        gpui_kit::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
-        let bounds = Bounds::centered(None, size(px(1300.0), px(790.0)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(780.0), px(440.0))),
-            titlebar: Some(TitlebarOptions {
-                title: Some(title.into()),
+    Application::new()
+        .with_assets(gpui_component_assets::Assets)
+        .run(move |cx| {
+            gpui_component::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            let height = if args.colour.is_some() { 840.0 } else { 790.0 };
+            let bounds = Bounds::centered(None, size(px(1300.0), px(height)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(780.0), px(440.0))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(title.into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| {
-                let viewer = Viewer::new(viewport, design, args.screenshot, window, cx);
-                viewer.focus.focus(window, cx);
-                viewer
-            })
-        })
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+            };
+            if let Err(error) = cx.open_window(options, move |window, cx| {
+                let viewer = cx.new(|cx| {
+                    let viewer =
+                        Viewer::new(viewport, design, args.screenshot, args.colour, window, cx);
+                    viewer.focus.focus(window);
+                    viewer
+                });
+                cx.new(|cx| gpui_component::Root::new(viewer, window, cx))
+            }) {
+                eprintln!("Window: {error}");
+                cx.quit();
+            }
+            cx.activate(true);
+        });
     Ok(())
 }

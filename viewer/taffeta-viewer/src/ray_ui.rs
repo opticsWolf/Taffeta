@@ -1,7 +1,7 @@
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui::prelude::FluentBuilder;
+use gpui::*;
+use gpui_component::checkbox::Checkbox;
+use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use taffeta_view::{RayColor, RaySegment, RaySet};
 
 use crate::Viewer;
@@ -28,11 +28,10 @@ impl RayControls {
                 .default_value(-4.0)
         });
         cx.subscribe(&floor, |viewer, _, event: &SliderEvent, cx| {
-            if let SliderEvent::Change(value) = event {
-                viewer.ray_controls.floor_log10 = value.start();
-                viewer.refresh_rays();
-                cx.notify();
-            }
+            let SliderEvent::Change(value) = event;
+            viewer.ray_controls.floor_log10 = value.start();
+            viewer.refresh_rays();
+            cx.notify();
         })
         .detach();
         let mut controls = Self {
@@ -130,7 +129,7 @@ impl Viewer {
                                     Checkbox::new(("field", index))
                                         .label(field.clone())
                                         .checked(controls.fields[index])
-                                        .on_change(cx.listener(
+                                        .on_click(cx.listener(
                                             move |viewer, checked: &bool, _, cx| {
                                                 viewer.ray_controls.fields[index] = *checked;
                                                 viewer.refresh_rays();
@@ -151,7 +150,7 @@ impl Viewer {
                                     Checkbox::new(("wavelength", index))
                                         .label(format!("{nm:.0} nm"))
                                         .checked(controls.wavelengths[index])
-                                        .on_change(cx.listener(
+                                        .on_click(cx.listener(
                                             move |viewer, checked: &bool, _, cx| {
                                                 viewer.ray_controls.wavelengths[index] = *checked;
                                                 viewer.refresh_rays();
@@ -167,18 +166,17 @@ impl Viewer {
                                 "Energy floor {:.1e}",
                                 10.0_f32.powf(controls.floor_log10)
                             ))
-                            .child(
-                                Slider::new(&controls.floor)
-                                    .accessibility_label("Log energy floor")
-                                    .w(px(180.0)),
-                            )
+                            .child(Slider::new(&controls.floor).w(px(180.0)))
+                    })
+                    .when(controls.color == RayColor::Wavelength, |panel| {
+                        panel.child(crate::colour_ui::wavelength_strip())
                     })
                     .when(!controls.set.waveguide, |panel| {
                         panel.child(
                             Checkbox::new("color-by-field")
                                 .label("Color by field")
                                 .checked(controls.color == RayColor::Field)
-                                .on_change(cx.listener(|viewer, checked: &bool, _, cx| {
+                                .on_click(cx.listener(|viewer, checked: &bool, _, cx| {
                                     viewer.ray_controls.color = if *checked {
                                         RayColor::Field
                                     } else {

@@ -1,6 +1,7 @@
 //! UI-free tools for displaying Taffeta optical systems.
 
 mod camera;
+pub mod colour;
 mod mesh;
 mod pick;
 pub mod presets;

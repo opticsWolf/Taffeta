@@ -8,11 +8,16 @@ description = "Desktop viewer for Taffeta optical systems"
 
 [dependencies]
 taffeta-view = { path = "../taffeta-view" }
-gpui-kit = "=0.13.0"
+gpui = "=0.2.2"
+gpui-component = "=0.5.1"
+gpui-component-assets = "=0.5.1"
+gpui-px = "=0.5.10"
+gpui-d3rs = { version = "=0.5.10", default-features = false }
 wgpu = "25.0.2"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
+xcap = { version = "=0.10.1", default-features = false }
 
 [lints]
 workspace = true

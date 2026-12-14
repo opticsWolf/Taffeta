@@ -1,13 +1,11 @@
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::description_list::DescriptionList;
-use gpui_kit::component::list::ListItem;
-use gpui_kit::component::resizable::{ResizablePanelGroup, h_resizable, resizable_panel};
-use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
-use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::toolbar::{Toolbar, ToolbarGroup};
-use gpui_kit::component::tree::{TreeItem, TreeState, tree};
-use gpui_kit::component::{ActiveTheme, IndexPath, Selectable};
-use gpui_kit::*;
+use gpui::*;
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::description_list::DescriptionList;
+use gpui_component::list::ListItem;
+use gpui_component::resizable::{ResizablePanelGroup, h_resizable, resizable_panel};
+use gpui_component::select::{SearchableVec, Select, SelectEvent, SelectState};
+use gpui_component::tree::{TreeItem, TreeState, tree};
+use gpui_component::{ActiveTheme, IndexPath, Selectable};
 use taffeta_view::presets::Preset;
 use taffeta_view::{Role, Vec3, ViewScene, ViewSurface};
 
@@ -40,18 +38,13 @@ impl Selection {
     }
 }
 
-pub(crate) fn new_tree(
-    name: &str,
-    scene: &ViewScene,
-    cx: &mut Context<Viewer>,
-) -> Entity<TreeState> {
-    let items = tree_items(name, scene);
+pub(crate) fn new_tree(items: Vec<TreeItem>, cx: &mut Context<Viewer>) -> Entity<TreeState> {
     let tree = cx.new(|cx| TreeState::new(cx).items(items));
     cx.observe(&tree, |viewer, tree, cx| {
         let selection = tree
             .read(cx)
-            .selected_item()
-            .and_then(|item| Selection::from_tree_id(item.id.as_ref()));
+            .selected_entry()
+            .and_then(|entry| Selection::from_tree_id(entry.item().id.as_ref()));
         if viewer.selection != selection {
             viewer.selection = selection;
             viewer.options.selected = selection.map(|selection| selection.element);
@@ -177,7 +170,7 @@ impl Viewer {
         self.hovered = None;
     }
 
-    pub(crate) fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
+    pub(crate) fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         let style = Button::new("fit").outline();
         let orientations = [
             Orientation::Iso,
@@ -185,27 +178,35 @@ impl Viewer {
             Orientation::Side,
             Orientation::AlongAxis,
         ];
-        let views = ToolbarGroup::new("views").children(orientations.map(|orientation| {
-            Button::new(orientation.label())
-                .ghost()
-                .label(orientation.label())
-                .on_click(cx.listener(move |viewer, _, _, cx| {
-                    viewer.set_orientation(orientation);
-                    cx.notify();
-                }))
-        }));
-        Toolbar::new("toolbar")
+        let views = div()
+            .flex()
+            .gap_1()
+            .children(orientations.map(|orientation| {
+                Button::new(orientation.label())
+                    .ghost()
+                    .label(orientation.label())
+                    .on_click(cx.listener(move |viewer, _, _, cx| {
+                        viewer.set_orientation(orientation);
+                        cx.notify();
+                    }))
+            }));
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap_2()
             .w_full()
             .px_3()
             .py_2()
             .bg(cx.theme().background)
-            .content(
-                Select::new(&self.preset_select)
-                    .accessibility_label("Optical preset")
-                    .placeholder("Presets")
-                    .w(px(208.0)),
+            .child(
+                div()
+                    .w(px(208.0))
+                    .flex_none()
+                    .child(Select::new(&self.preset_select).placeholder("Presets")),
             )
-            .content(views)
+            .child(views)
             .child(
                 style
                     .label("Fit all")
@@ -235,6 +236,7 @@ impl Viewer {
                         cx.notify();
                     })),
             )
+            .children(self.colour_toggle(cx))
             .child(
                 Button::new("screenshot")
                     .outline()
@@ -257,9 +259,12 @@ impl Viewer {
                 resizable_panel()
                     .size(px(212.0))
                     .size_range(px(150.0)..px(400.0))
-                    .fixed()
-                    .bg(theme.sidebar)
-                    .child(self.element_tree(cx)),
+                    .child(
+                        div()
+                            .size_full()
+                            .bg(theme.sidebar)
+                            .child(self.element_tree(cx)),
+                    ),
             )
             .child(
                 resizable_panel()
@@ -270,9 +275,12 @@ impl Viewer {
                 resizable_panel()
                     .size(px(260.0))
                     .size_range(px(196.0)..px(440.0))
-                    .fixed()
-                    .bg(theme.sidebar)
-                    .child(self.inspector(cx)),
+                    .child(
+                        div()
+                            .size_full()
+                            .bg(theme.sidebar)
+                            .child(self.inspector(cx)),
+                    ),
             )
     }
 
@@ -366,13 +374,19 @@ impl Viewer {
         panel
     }
 
-    pub(crate) fn status(&self, cx: &App) -> StatusBar {
-        StatusBar::new()
+    pub(crate) fn status(&self, cx: &App) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .text_xs()
+            .bg(cx.theme().background)
             .w_full()
             .px_3()
             .py_1()
-            .left(
+            .child(
                 div()
+                    .flex_1()
                     .text_color(cx.theme().muted_foreground)
                     .truncate()
                     .child(
@@ -381,9 +395,9 @@ impl Viewer {
                             .unwrap_or_else(|| format!("{:.1} nm", self.wavelength_nm)),
                     ),
             )
-            .right(div().child(format!("{:.2} ms", self.frame_ms)))
-            .right(div().child(format!("{} triangles", self.triangles)))
-            .right(div().child(format!(
+            .child(div().child(format!("{:.2} ms", self.frame_ms)))
+            .child(div().child(format!("{} triangles", self.triangles)))
+            .child(div().child(format!(
                 "{} rays · {} segments",
                 self.ray_paths, self.ray_segments
             )))

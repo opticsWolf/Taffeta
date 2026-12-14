@@ -84,3 +84,20 @@
   captured the imported singlet in `screenshots/plano-convex-zmx.png`.
   The release CLI identified the source surface of a rejected file.
 - Optional silhouette outlines and the V6 roadmap remain future work.
+
+## 2026-12-14 · Display colour
+
+- Waveguide presets run cancellable hero-wavelength analyses with D65, RGB LED
+  and RGB laser spectra. The dashboard renders the source spectrum, exposed
+  eyebox sRGB, four heatmaps, the CIE 1976 diagram and a confidence-interval
+  summary. Wavelength ray mode has a 380–780 nm legend.
+- Nearest, CIC and shared-bandwidth KDE use independent hero batches. The
+  planar presets also support M1 spectral quadrature. Colour metrics and
+  uncertainty preparation live in the UI-free viewer library.
+- The viewer and the chart crates now share GPUI 0.2.2. The engine sources
+  and root workspace dependencies are untouched. See the
+  [colour report](colour-report.md) for measurements and verified captures.
+- The ΔE00 heatmap now defaults to a white matched to each cell's luminance,
+  with jackknife standard errors and a toggle for the full lightness-inclusive
+  metric. The CIE diagram keeps the full locus and adds a white-centred inset.
+  Both detector axes use compact ticks. The two cascade captures were refreshed.
