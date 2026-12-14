@@ -46,6 +46,7 @@ navette   = "0.12.0"
 ndarray   = "0.16"
 spade     = "2.15"
 i_overlay = "9.3"
+kiddo     = { version = "5.3.3", default-features = false }
 
 taffeta-core      = { path = "crates/taffeta-core" }
 taffeta-seq       = { path = "crates/taffeta-seq" }

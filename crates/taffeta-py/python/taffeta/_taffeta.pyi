@@ -2108,6 +2108,10 @@ class Uniformity:
     def of(map: npt.NDArray[np.float64]) -> Uniformity:
         """The figures of one ``(bins_y, bins_x)`` map."""
 
+    @staticmethod
+    def from_irradiance(map: IrradianceMap) -> Uniformity:
+        """Uniformity metrics computed directly from an ``IrradianceMap``."""
+
     @property
     def min(self) -> float:
         """Smallest occupied bin."""
@@ -2479,6 +2483,33 @@ class Tracer:
     def with_guide(self, guide: RouletteGuide) -> Tracer:
         """Supplies a frozen guide for guided roulette, skipping the pilot pass."""
 
+    def with_differentials(self, cell_area_mm2: float | None = None) -> Tracer:
+        """Enables opt-in per-ray differential footprint propagation (L4).
+
+        Pass ``cell_area_mm2`` for raw ray batches (``trace``, ``trace_rays``,
+        ``trace_polarized``); leave ``None`` only for ``trace_source`` /
+        ``trace_polarized_source``, which derive the cell area from the
+        ``SourceGrid``'s ``PupilGrid``.
+        """
+
+    def with_differential_cell_area(self, cell_area_mm2: float) -> Tracer:
+        """Enables opt-in ray differentials with an explicit launch cell area in mm²."""
+
+    def with_weight_window(self, window: WeightWindowConfig) -> Tracer:
+        """Enables Adjoint-Driven Russian Roulette and Splitting (M3 ADRRS)."""
+
+    def trace_to_target_sampled_cv(
+        self,
+        plate: Plate | Cascade | FacetArray | Prism,
+        source: StochasticSource,
+        eyebox: Eyebox,
+        target: TargetError,
+        control: ControlMap,
+        jones: tuple[float, float] = (1.0, 0.0),
+        coeff: CvCoefficient | None = None,
+    ) -> CvTrace:
+        """Shared-path polarized-vs-scalar control-variate target-error trace (M2)."""
+
     def trace_to_target_sampled(
         self,
         plate: Plate | Cascade | FacetArray | Prism,
@@ -2785,6 +2816,612 @@ class Eyebox:
 
     def sub_bin(self) -> str:
         """How a hit is deposited into a map."""
+
+    @property
+    def grid(self) -> MapGrid:
+        """The detector ``MapGrid`` matching this eyebox's extent and bin counts."""
+
+    def irradiance_map(
+        self,
+        estimator: Binning | RayTubes | DifferentialEstimator | AdaptiveKde,
+        plate: Plate | Cascade | FacetArray | Prism,
+        source: SourceGrid,
+        batch: WaveguideBatch,
+        field: int = 0,
+        wavelength: int = 0,
+    ) -> IrradianceMap:
+        """Reconstructs an ``IrradianceMap`` for one ``(field, wavelength)`` slot."""
+
+    def irradiance_maps(
+        self,
+        estimator: Binning | RayTubes | DifferentialEstimator | AdaptiveKde,
+        plate: Plate | Cascade | FacetArray | Prism,
+        source: SourceGrid,
+        batch: WaveguideBatch,
+    ) -> list[IrradianceMap]:
+        """Reconstructs one ``IrradianceMap`` per ``(field, wavelength)`` slot."""
+
+    def irradiance_map_differentials(
+        self,
+        estimator: DifferentialEstimator,
+        plate: Plate | Cascade | FacetArray | Prism,
+        batch: WaveguideBatch,
+    ) -> IrradianceMap:
+        """Reconstructs an ``IrradianceMap`` from a differential trace batch."""
+
+    def irradiance_map_batches(
+        self,
+        estimator: DifferentialEstimator,
+        plate: Plate | Cascade | FacetArray | Prism,
+        batches: abc.Sequence[WaveguideBatch],
+    ) -> BatchIrradianceEstimate:
+        """Reconstructs a stochastic ``BatchIrradianceEstimate`` with 95 % Student-t CIs."""
+
+    def irradiance_map_polarized_differentials(
+        self,
+        estimator: DifferentialEstimator,
+        plate: Plate | Cascade | FacetArray | Prism,
+        batch: PolarizedWaveguideBatch,
+    ) -> IrradianceMap:
+        """Reconstructs an ``IrradianceMap`` from a polarized differential batch."""
+
+    def irradiance_map_polarized_batches(
+        self,
+        estimator: DifferentialEstimator,
+        plate: Plate | Cascade | FacetArray | Prism,
+        batches: abc.Sequence[PolarizedWaveguideBatch],
+    ) -> BatchIrradianceEstimate:
+        """Reconstructs a stochastic ``BatchIrradianceEstimate`` from polarized batches."""
+
+def pupil_power_from_map(
+    map: IrradianceMap, centre: tuple[float, float], radius: float
+) -> float:
+    """Integrates an ``IrradianceMap`` over a circular eye pupil in mm."""
+
+def pupil_sweep_from_map(
+    map: IrradianceMap,
+    positions: abc.Sequence[tuple[float, float]],
+    radius: float,
+) -> npt.NDArray[np.float64]:
+    """Integrates an ``IrradianceMap`` over circular eye pupils at each position."""
+
+# --------------------------------------------------------------- irradiance
+
+class MapGrid:
+    """A regular 2-D detector grid in detector-local millimetres."""
+
+    def __init__(
+        self,
+        x_mm: tuple[float, float],
+        y_mm: tuple[float, float],
+        nx: int,
+        ny: int,
+    ) -> None: ...
+    @staticmethod
+    def around_points(
+        points: npt.NDArray[np.float64],
+        nx: int,
+        ny: int,
+        padding_fraction: float = 0.05,
+        min_span_mm: float = 1.0,
+    ) -> MapGrid:
+        """Builds a square grid around an ``(n, 2)`` array of hit points in mm."""
+
+    @property
+    def x_mm(self) -> tuple[float, float]:
+        """Extent along detector-local ``x`` in mm."""
+
+    @property
+    def y_mm(self) -> tuple[float, float]:
+        """Extent along detector-local ``y`` in mm."""
+
+    @property
+    def nx(self) -> int:
+        """Number of cells along ``x``."""
+
+    @property
+    def ny(self) -> int:
+        """Number of cells along ``y``."""
+
+    @property
+    def dx(self) -> float:
+        """Cell width along ``x`` in mm."""
+
+    @property
+    def dy(self) -> float:
+        """Cell height along ``y`` in mm."""
+
+    @property
+    def cell_area(self) -> float:
+        """Area of one cell in mm²."""
+
+    @property
+    def extent(self) -> tuple[float, float, float, float]:
+        """Matplotlib-compatible ``(x_min, x_max, y_min, y_max)`` extent in mm."""
+
+class SubBin:
+    """Sub-bin deposition rule for ``Binning``."""
+
+    @staticmethod
+    def nearest() -> SubBin:
+        """Deposits each hit into the single cell that contains it."""
+
+    @staticmethod
+    def cloud_in_cell() -> SubBin:
+        """Bilinear cloud-in-cell deposition across four surrounding cells."""
+
+class EnergyReport:
+    """Disjoint energy accounting buckets for an ``IrradianceMap``."""
+
+    @property
+    def hit_energy(self) -> float:
+        """Total energy carried by all detector hits."""
+
+    @property
+    def tube_energy(self) -> float:
+        """Exact integrated energy of live ray tubes inside the grid."""
+
+    @property
+    def margin_energy(self) -> float:
+        """Exact integrated energy of boundary margin strips inside the grid."""
+
+    @property
+    def unmeshed_energy(self) -> float:
+        """Energy of hit rays that belonged to no non-degenerate live tube."""
+
+    @property
+    def unmeshed_rays(self) -> int:
+        """Number of hit rays that belonged to no non-degenerate live tube."""
+
+    @property
+    def outside_energy(self) -> float:
+        """Energy that landed outside the detector grid extent."""
+
+    @property
+    def invalid_rays(self) -> int:
+        """Number of hit rays refused due to invalid ray differentials."""
+
+    @property
+    def invalid_energy(self) -> float:
+        """Sum of energy over invalidated differential rays."""
+
+class FoldReport:
+    """Caustic / fold detection summary for an ``IrradianceMap``."""
+
+    @property
+    def flipped_tubes(self) -> int:
+        """Number of folded tubes or folded differential hits."""
+
+    @property
+    def flipped_energy(self) -> float:
+        """Total energy carried by folded tubes or hits."""
+
+    @property
+    def warn(self) -> bool:
+        """Whether a caustic fold warning was raised."""
+
+class SheetReport:
+    """Ray-tube sheet and tearing statistics for an ``IrradianceMap``."""
+
+    @property
+    def sheet_count(self) -> int:
+        """Number of distinct path-signature sheets that had at least one hit."""
+
+    @property
+    def live_tubes(self) -> int:
+        """Total number of non-degenerate live tubes drawn across all sheets."""
+
+    @property
+    def torn_tubes(self) -> int:
+        """Total number of source tubes that tore across all sheets."""
+
+class IrradianceMap:
+    """Estimated 2-D irradiance map on a ``MapGrid``."""
+
+    @property
+    def grid(self) -> MapGrid:
+        """Detector grid definition."""
+
+    @property
+    def values(self) -> npt.NDArray[np.float64]:
+        """Cell-centre irradiance values in energy/mm², shape ``(ny, nx)``."""
+
+    @property
+    def uncertainty(self) -> npt.NDArray[np.float64] | None:
+        """Optional per-cell curvature uncertainty estimate, shape ``(ny, nx)``."""
+
+    @property
+    def corrected_values(self) -> npt.NDArray[np.float64] | None:
+        """Curvature-corrected irradiance ``values - uncertainty``, shape ``(ny, nx)``."""
+
+    @property
+    def extent(self) -> tuple[float, float, float, float]:
+        """Matplotlib-compatible ``(x_min, x_max, y_min, y_max)`` extent in mm."""
+
+    @property
+    def energy(self) -> float:
+        """Integrated energy on the map (inside the grid)."""
+
+    @property
+    def peak(self) -> float:
+        """Peak irradiance value across all cells, in energy/mm²."""
+
+    @property
+    def peak_uncertainty(self) -> float | None:
+        """Signed curvature error estimate at the peak cell, or ``None``."""
+
+    @property
+    def peak_is_lower_bound(self) -> bool:
+        """``True`` when ``peak`` is reported as a lower bound (always ``True`` for KDE)."""
+
+    @property
+    def energy_report(self) -> EnergyReport:
+        """Disjoint energy accounting breakdown."""
+
+    @property
+    def folds(self) -> FoldReport:
+        """Caustic / fold detection summary."""
+
+    @property
+    def sheets(self) -> SheetReport:
+        """Ray-tube sheet and tearing summary."""
+
+    @property
+    def warnings(self) -> list[str]:
+        """Diagnostic warnings emitted by the estimator."""
+
+class BatchIrradianceEstimate:
+    """Stochastic batch irradiance estimate with per-cell Student-t 95 % CIs."""
+
+    @property
+    def mean(self) -> IrradianceMap:
+        """Mean irradiance map across all batches."""
+
+    @property
+    def se(self) -> npt.NDArray[np.float64]:
+        """Per-cell standard error in energy/mm², shape ``(ny, nx)``."""
+
+    @property
+    def ci_half_width(self) -> npt.NDArray[np.float64]:
+        """Per-cell 95 % Student-t CI half-width, shape ``(ny, nx)``."""
+
+    @property
+    def batches(self) -> int:
+        """Number of independent batches accumulated."""
+
+    @property
+    def t_critical(self) -> float:
+        """Two-sided 95 % Student-t critical value."""
+
+    @property
+    def energy_se(self) -> float:
+        """Standard error of the total in-grid energy."""
+
+    @property
+    def energy_ci_half_width(self) -> float:
+        """95 % Student-t CI half-width of the total in-grid energy."""
+
+class Binning:
+    """Histogram / cloud-in-cell binning irradiance estimator."""
+
+    def __init__(self, mode: SubBin | None = None) -> None: ...
+    @staticmethod
+    def nearest() -> Binning:
+        """Nearest-cell binning estimator."""
+
+    @staticmethod
+    def cloud_in_cell() -> Binning:
+        """Cloud-in-cell (bilinear) binning estimator."""
+
+    def estimate_points(
+        self,
+        grid: MapGrid,
+        points: npt.NDArray[np.float64],
+        energies: npt.NDArray[np.float64],
+    ) -> IrradianceMap:
+        """Estimates an irradiance map from ``(n, 2)`` hit coordinates and ``(n,)`` energies."""
+
+class RayTubes:
+    """Piecewise-linear ray-tube irradiance estimator over source-plane triangles."""
+
+    def __init__(
+        self,
+        compute_uncertainty: bool = False,
+        margin_warning_threshold: float = 0.05,
+    ) -> None: ...
+    def with_uncertainty(self, enabled: bool = True) -> RayTubes:
+        """Returns a copy with curvature-based uncertainty estimation enabled."""
+
+    def estimate_rectangular(
+        self,
+        grid: MapGrid,
+        source_points: npt.NDArray[np.float64],
+        hit_points: npt.NDArray[np.float64],
+        energies: npt.NDArray[np.float64],
+        nx_src: int,
+        ny_src: int,
+    ) -> IrradianceMap:
+        """Estimates an irradiance map from a rectangular ``nx_src × ny_src`` source grid."""
+
+class FootprintKernel:
+    """Anisotropic elliptical footprint kernel for ``DifferentialEstimator``."""
+
+    @staticmethod
+    def gaussian(sigma_scale: float = 0.7, cutoff_sigma: float = 3.5) -> FootprintKernel:
+        """2-D anisotropic Gaussian kernel."""
+
+    @staticmethod
+    def epanechnikov(radius_scale: float = 1.5) -> FootprintKernel:
+        """Compactly supported 2-D anisotropic Epanechnikov kernel."""
+
+class DifferentialEstimator:
+    """Photon-differentials anisotropic footprint irradiance estimator (Schjøth et al. 2007)."""
+
+    def __init__(
+        self,
+        kernel: FootprintKernel | None = None,
+        min_sigma_cells: float = 0.35,
+    ) -> None: ...
+    @staticmethod
+    def gaussian(sigma_scale: float = 0.7, cutoff_sigma: float = 3.5) -> DifferentialEstimator:
+        """Creates a differential estimator with a custom Gaussian kernel."""
+
+    @staticmethod
+    def epanechnikov(radius_scale: float = 1.5) -> DifferentialEstimator:
+        """Creates a differential estimator with an Epanechnikov kernel."""
+
+    def with_min_sigma_cells(self, cells: float) -> DifferentialEstimator:
+        """Returns a copy with the minimum principal-axis sigma floor in grid cells."""
+
+class BandwidthRule:
+    """Adaptive bandwidth selection rule for ``AdaptiveKde``."""
+
+    @staticmethod
+    def knn(k: int = 16, scale: float = 1.40) -> BandwidthRule:
+        """k-nearest-neighbour adaptive bandwidth via a 2-D ``kiddo`` k-d tree."""
+
+    @staticmethod
+    def abramson(pilot_scale: float = 1.40, sensitivity: float = 0.5) -> BandwidthRule:
+        """Two-stage Silverman–Abramson pilot-density square-root adaptive bandwidth."""
+
+    @staticmethod
+    def fixed_silverman(scale: float = 1.0) -> BandwidthRule:
+        """Non-adaptive global Silverman bandwidth baseline."""
+
+class BoundaryHandling:
+    """Boundary treatment at the four detector edges for ``AdaptiveKde``."""
+
+    @staticmethod
+    def reflect() -> BoundaryHandling:
+        """Mirror-reflects off-grid kernel indices across the four detector edges."""
+
+    @staticmethod
+    def renormalize() -> BoundaryHandling:
+        """Truncates kernels at the detector edges and renormalizes in-grid weights."""
+
+class AdaptiveKde:
+    """Adaptive Gaussian KDE irradiance estimator for scattered point clouds."""
+
+    def __init__(
+        self,
+        rule: BandwidthRule | None = None,
+        boundary: BoundaryHandling | None = None,
+        cutoff_sigma: float = 3.5,
+        min_sigma_cells: float = 0.5,
+        bandwidth_scale: float = 1.0,
+    ) -> None: ...
+    @staticmethod
+    def knn(k: int = 16, scale: float = 1.40) -> AdaptiveKde:
+        """Creates an adaptive KDE estimator using k-NN adaptive bandwidths."""
+
+    @staticmethod
+    def abramson(pilot_scale: float = 1.40, sensitivity: float = 0.5) -> AdaptiveKde:
+        """Creates an adaptive KDE estimator using the Abramson pilot-density rule."""
+
+    @staticmethod
+    def fixed_silverman(scale: float = 1.0) -> AdaptiveKde:
+        """Creates a fixed global Silverman KDE estimator (baseline)."""
+
+    def with_boundary(self, boundary: BoundaryHandling) -> AdaptiveKde:
+        """Returns a copy with the given boundary handling mode."""
+
+    def with_cutoff_sigma(self, cutoff_sigma: float) -> AdaptiveKde:
+        """Returns a copy with the given Gaussian truncation radius in sigma."""
+
+    def with_min_sigma_cells(self, min_sigma_cells: float) -> AdaptiveKde:
+        """Returns a copy with the given minimum bandwidth floor in grid-cell units."""
+
+    def with_bandwidth_scale(self, bandwidth_scale: float) -> AdaptiveKde:
+        """Returns a copy with an overall bandwidth multiplier."""
+
+    def estimate_points(
+        self,
+        grid: MapGrid,
+        points: npt.NDArray[np.float64],
+        energies: npt.NDArray[np.float64],
+    ) -> IrradianceMap:
+        """Estimates an irradiance map from ``(n, 2)`` scattered hit positions and ``(n,)`` energies."""
+
+class ProgressiveKde:
+    """Probabilistic progressive-radius-shrink KDE accumulator (Knaus & Zwicker 2011; Hachisuka et al. 2008)."""
+
+    def __init__(
+        self,
+        grid: MapGrid,
+        base: AdaptiveKde | None = None,
+        alpha: float = 0.7,
+    ) -> None: ...
+    def push_points(
+        self,
+        points: npt.NDArray[np.float64],
+        energies: npt.NDArray[np.float64],
+    ) -> None:
+        """Accumulates one pass of hits and shrinks the kernel radius for the next pass."""
+
+    @property
+    def passes(self) -> int:
+        """Number of passes accumulated so far."""
+
+    @property
+    def alpha(self) -> float:
+        """Shrink exponent ``α``."""
+
+    @property
+    def next_bandwidth_scale(self) -> float:
+        """Bandwidth scale multiplier that will be used on the next pass."""
+
+    def current_map(self) -> IrradianceMap:
+        """Returns the current progressive average ``IrradianceMap``."""
+
+# ---------------------------------------------------- M2 & M3 variance tools
+
+class WeightWindowConfig:
+    """Configuration for Adjoint-Driven Russian Roulette and Splitting (M3 ADRRS)."""
+
+    @staticmethod
+    def from_guide(
+        guide: RouletteGuide,
+        window_size: float = 50.0,
+        max_splits: int = 8,
+        min_survival: float = 0.1,
+        target_fraction: float = 0.50,
+        target_contribution: float | None = None,
+    ) -> WeightWindowConfig:
+        """Creates a weight-window configuration backed by a learned ``RouletteGuide``."""
+
+    @property
+    def window_size(self) -> float:
+        """Weight-window width ratio ``d_high / d_low``."""
+
+    @property
+    def max_splits(self) -> int:
+        """Hard cap on copies spawned at a single splitting event."""
+
+    @property
+    def min_survival(self) -> float:
+        """Defensive minimum survival probability for Russian roulette."""
+
+    @property
+    def target_fraction(self) -> float:
+        """Multiplier on launch importance when ``target_contribution`` is unset."""
+
+class ControlMap:
+    """Exact per-cell control expectation ``E[g]`` on an ``Eyebox`` grid (M2)."""
+
+    @staticmethod
+    def from_irradiance_map(map: IrradianceMap, eyebox: Eyebox) -> ControlMap:
+        """Builds a control map from an ``IrradianceMap`` on ``eyebox``'s grid."""
+
+    @staticmethod
+    def from_bins(
+        values: npt.NDArray[np.float64], sub_bin: SubBin | None = None
+    ) -> ControlMap:
+        """Builds a control map from a ``(bins_y, bins_x)`` array of expected cell energies."""
+
+    @property
+    def values(self) -> npt.NDArray[np.float64]:
+        """Expected cell energies, shape ``(bins_y, bins_x)``."""
+
+    @property
+    def total(self) -> float:
+        """Total expected energy inside the eyebox."""
+
+class CvCoefficient:
+    """Control-variate coefficient rule ``β`` (M2)."""
+
+    @staticmethod
+    def unit() -> CvCoefficient:
+        """Fixed unit coefficient ``β = 1.0``."""
+
+    @staticmethod
+    def fixed(beta: float) -> CvCoefficient:
+        """Fixed scalar coefficient ``β``."""
+
+    @staticmethod
+    def pilot_optimal(pilot_batches: int = 4) -> CvCoefficient:
+        """Per-cell optimal ``β`` estimated on independent pilot batches."""
+
+class CvVarianceRatio:
+    """Variance ratios ``Var(plain) / Var(cv)`` at equal ray count (M2)."""
+
+    @property
+    def map_rms(self) -> float:
+        """Ratio of squared energy-weighted relative map RMS errors."""
+
+    @property
+    def efficiency(self) -> float:
+        """Ratio of eyebox efficiency variances."""
+
+    @property
+    def min_over_max(self) -> float:
+        """Ratio of ``min / max`` uniformity jackknife variances."""
+
+    @property
+    def nine_point(self) -> float:
+        """Ratio of nine-point uniformity jackknife variances."""
+
+    @property
+    def cv(self) -> float:
+        """Ratio of coefficient-of-variation uniformity jackknife variances."""
+
+    @property
+    def per_bin(self) -> npt.NDArray[np.float64]:
+        """Per-cell variance ratio, shape ``(bins_y, bins_x)``."""
+
+class CvTrace:
+    """Output of a control-variate target-error trace (M2)."""
+
+    @property
+    def map(self) -> npt.NDArray[np.float64]:
+        """Control-variate-corrected mean eyebox map, shape ``(bins_y, bins_x)``."""
+
+    @property
+    def error(self) -> npt.NDArray[np.float64]:
+        """Per-cell standard error, shape ``(bins_y, bins_x)``."""
+
+    @property
+    def rms(self) -> float:
+        """Energy-weighted relative RMS error of the CV map."""
+
+    @property
+    def plain_rms(self) -> float:
+        """Plain (uncontrolled) relative RMS error at equal ray count."""
+
+    @property
+    def efficiency(self) -> float:
+        """Control-variate eyebox efficiency."""
+
+    @property
+    def efficiency_se(self) -> float:
+        """Standard error of ``efficiency``."""
+
+    @property
+    def plain_efficiency(self) -> float:
+        """Plain (uncontrolled) eyebox efficiency."""
+
+    @property
+    def plain_efficiency_se(self) -> float:
+        """Standard error of ``plain_efficiency``."""
+
+    @property
+    def variance_ratio(self) -> CvVarianceRatio:
+        """Variance ratios ``Var(plain) / Var(cv)`` at equal ray count."""
+
+    @property
+    def rays(self) -> int:
+        """Total rays traced (including pilot batches)."""
+
+    @property
+    def batches(self) -> int:
+        """Batches accumulated (excluding pilot batches)."""
+
+    @property
+    def met(self) -> bool:
+        """Whether the target error was met before hitting a cap."""
+
+    @property
+    def seconds(self) -> float:
+        """Elapsed wall-clock time in seconds."""
 
 # ----------------------------------------------------------------- coatings
 

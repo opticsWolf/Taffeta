@@ -25,9 +25,14 @@ use taffeta::core::nalgebra::Complex;
 use taffeta::core::polarization::{JonesVector, Stokes};
 use taffeta::core::snell::Side;
 use taffeta::core::{Aperture as CoreAperture, Frame, Surface, Vec3};
+use taffeta::waveguide::cv::{
+    ControlMap as SeqControlMap, CvCoefficient as SeqCvCoefficient, CvTrace as SeqCvTrace,
+    CvVarianceRatio as SeqCvVarianceRatio,
+};
 use taffeta::waveguide::eyebox::{
     Eyebox as SeqEyebox, Uniformity as SeqUniformity, UniformityEstimate as SeqUniformityEstimate,
-    UniformityMetric as SeqUniformityMetric,
+    UniformityMetric as SeqUniformityMetric, pupil_power_from_map as seq_pupil_power_from_map,
+    pupil_sweep_from_map as seq_pupil_sweep_from_map,
 };
 use taffeta::waveguide::guide::RouletteGuide as SeqRouletteGuide;
 use taffeta::waveguide::path::{PathRecord as SeqPathRecord, PathStep as SeqPathStep};
@@ -46,11 +51,18 @@ use taffeta::waveguide::trace::{
     StopRule as SeqStopRule, TargetError as SeqTargetError, TargetOutcome as SeqTargetOutcome,
     TargetedTrace as SeqTargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer as SeqTracer,
 };
+use taffeta::waveguide::weight_window::{
+    DEFAULT_MAX_SPLITS, DEFAULT_MIN_SURVIVAL, DEFAULT_TARGET_FRACTION, DEFAULT_WINDOW_SIZE,
+    GuideAdjointImportance as SeqGuideAdjointImportance, WeightWindowConfig as SeqWeightWindowConfig,
+};
 use taffeta::waveguide::{GratingSpec as SeqGratingSpec, SubBin};
 
 use crate::coatings::Coat;
 use crate::convert::{array1, array1_i64, array2, array2_flat, borrowed_rows};
 use crate::error;
+use crate::irradiance::{
+    BatchIrradianceEstimate, DifferentialEstimator, IrradianceMap, MapGrid, SubBin as PySubBin, extract_estimator,
+};
 use crate::materials::Material;
 
 /// One of the two large faces of a plate.
@@ -3162,6 +3174,14 @@ impl Flatness {
         })
     }
 
+    /// Uniformity metrics computed directly from an [`IrradianceMap`].
+    #[staticmethod]
+    fn from_irradiance(map: &IrradianceMap) -> Self {
+        Self {
+            inner: SeqUniformity::from_irradiance(&map.inner),
+        }
+    }
+
     /// Smallest occupied bin.
     #[getter]
     fn min(&self) -> f64 {
@@ -3650,6 +3670,355 @@ impl Position {
     }
 }
 
+/// Configuration for Adjoint-Driven Russian Roulette and Splitting (M3 ADRRS).
+#[pyclass(module = "taffeta", name = "WeightWindowConfig", frozen)]
+#[derive(Clone)]
+pub struct WeightWindowConfig {
+    /// The engine's weight-window configuration.
+    inner: SeqWeightWindowConfig,
+}
+
+#[pymethods]
+impl WeightWindowConfig {
+    /// Creates a weight-window configuration backed by a learned `RouletteGuide`.
+    #[staticmethod]
+    #[pyo3(signature = (
+        guide,
+        window_size = DEFAULT_WINDOW_SIZE,
+        max_splits = DEFAULT_MAX_SPLITS,
+        min_survival = DEFAULT_MIN_SURVIVAL,
+        target_fraction = DEFAULT_TARGET_FRACTION,
+        target_contribution = None,
+    ))]
+    fn from_guide(
+        guide: &Guide,
+        window_size: f64,
+        max_splits: usize,
+        min_survival: f64,
+        target_fraction: f64,
+        target_contribution: Option<f64>,
+    ) -> PyResult<Self> {
+        let importance = Arc::new(SeqGuideAdjointImportance::new(guide.inner.clone()));
+        let mut cfg = SeqWeightWindowConfig::new(importance)
+            .with_window_size(window_size)
+            .with_max_splits(max_splits)
+            .with_min_survival(min_survival)
+            .with_target_fraction(target_fraction);
+        if let Some(tc) = target_contribution {
+            cfg = cfg.with_target_contribution(tc);
+        }
+        cfg.validate().map_err(error::waveguide)?;
+        Ok(Self { inner: cfg })
+    }
+
+    /// Weight-window width ratio `d_high / d_low`.
+    #[getter]
+    fn window_size(&self) -> f64 {
+        self.inner.window_size
+    }
+
+    /// Hard cap on copies spawned at a single splitting event.
+    #[getter]
+    fn max_splits(&self) -> usize {
+        self.inner.max_splits
+    }
+
+    /// Defensive minimum survival probability for Russian roulette.
+    #[getter]
+    fn min_survival(&self) -> f64 {
+        self.inner.min_survival
+    }
+
+    /// Multiplier on launch importance when `target_contribution` is unset.
+    #[getter]
+    fn target_fraction(&self) -> f64 {
+        self.inner.target_fraction
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<WeightWindowConfig window_size={} max_splits={} min_survival={}>",
+            self.inner.window_size, self.inner.max_splits, self.inner.min_survival
+        )
+    }
+}
+
+/// Exact per-cell control expectation `E[g]` on an `Eyebox` grid (M2).
+#[pyclass(module = "taffeta", name = "ControlMap", frozen)]
+#[derive(Clone)]
+pub struct ControlMap {
+    /// The engine's control map.
+    inner: SeqControlMap,
+}
+
+#[pymethods]
+impl ControlMap {
+    /// Builds a control map from an [`IrradianceMap`] on `eyebox`'s grid.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] if `map` does not match `eyebox`.
+    #[staticmethod]
+    fn from_irradiance_map(map: &IrradianceMap, eyebox: &Eye) -> PyResult<Self> {
+        Ok(Self {
+            inner: SeqControlMap::from_irradiance_map(&map.inner, &eyebox.inner).map_err(error::waveguide)?,
+        })
+    }
+
+    /// Builds a control map directly from a `(bins_y, bins_x)` array of expected
+    /// cell energies and the matching [`SubBin`] rule.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] or `ValueError` for invalid shapes.
+    #[staticmethod]
+    #[pyo3(signature = (values, sub_bin = None))]
+    fn from_bins(values: PyReadonlyArray2<'_, f64>, sub_bin: Option<&PySubBin>) -> PyResult<Self> {
+        let shape = values.shape();
+        if shape.len() != 2 {
+            return Err(PyValueError::new_err(format!(
+                "control map values must be a (bins_y, bins_x) float64 array, found shape {shape:?}"
+            )));
+        }
+        let (bins_y, bins_x) = (shape[0], shape[1]);
+        let flat = crate::convert::rows2(&values, bins_x, "control map values")?;
+        let mode = sub_bin.map_or(SubBin::Nearest, |s| s.inner);
+        Ok(Self {
+            inner: SeqControlMap::from_bins(flat, bins_x, bins_y, mode).map_err(error::waveguide)?,
+        })
+    }
+
+    /// Expected cell energies, shape `(bins_y, bins_x)`.
+    #[getter]
+    fn values(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(
+            py,
+            self.inner.values.clone(),
+            self.inner.bins_y,
+            self.inner.bins_x,
+            "control map",
+        )
+    }
+
+    /// Total expected energy inside the eyebox.
+    #[getter]
+    fn total(&self) -> f64 {
+        self.inner.total
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<ControlMap {}x{} total={:.6}>",
+            self.inner.bins_x, self.inner.bins_y, self.inner.total
+        )
+    }
+}
+
+/// Control-variate coefficient rule `β` (M2).
+#[pyclass(module = "taffeta", name = "CvCoefficient", frozen)]
+#[derive(Clone, Copy)]
+pub struct CvCoefficient {
+    /// The engine's coefficient choice.
+    inner: SeqCvCoefficient,
+}
+
+#[pymethods]
+impl CvCoefficient {
+    /// Fixed unit coefficient `β = 1.0`.
+    #[staticmethod]
+    fn unit() -> Self {
+        Self {
+            inner: SeqCvCoefficient::Unit,
+        }
+    }
+
+    /// Fixed scalar coefficient `β`.
+    #[staticmethod]
+    fn fixed(beta: f64) -> Self {
+        Self {
+            inner: SeqCvCoefficient::Fixed(beta),
+        }
+    }
+
+    /// Per-cell optimal `β` estimated on `pilot_batches` independent pilot batches.
+    #[staticmethod]
+    #[pyo3(signature = (pilot_batches = 4))]
+    fn pilot_optimal(pilot_batches: usize) -> Self {
+        Self {
+            inner: SeqCvCoefficient::PilotOptimal { pilot_batches },
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!("<CvCoefficient {:?}>", self.inner)
+    }
+}
+
+/// Variance ratios `Var(plain) / Var(cv)` at equal ray count (M2).
+#[pyclass(module = "taffeta", name = "CvVarianceRatio", frozen)]
+#[derive(Clone)]
+pub struct CvVarianceRatio {
+    /// The engine's ratios.
+    inner: SeqCvVarianceRatio,
+    bins_x: usize,
+    bins_y: usize,
+}
+
+#[pymethods]
+impl CvVarianceRatio {
+    /// Ratio of squared energy-weighted relative map RMS errors.
+    #[getter]
+    fn map_rms(&self) -> f64 {
+        self.inner.map_rms
+    }
+
+    /// Ratio of eyebox efficiency variances.
+    #[getter]
+    fn efficiency(&self) -> f64 {
+        self.inner.efficiency
+    }
+
+    /// Ratio of `min / max` uniformity jackknife variances.
+    #[getter]
+    fn min_over_max(&self) -> f64 {
+        self.inner.min_over_max
+    }
+
+    /// Ratio of nine-point uniformity jackknife variances.
+    #[getter]
+    fn nine_point(&self) -> f64 {
+        self.inner.nine_point
+    }
+
+    /// Ratio of coefficient-of-variation uniformity jackknife variances.
+    #[getter]
+    fn cv(&self) -> f64 {
+        self.inner.cv
+    }
+
+    /// Per-cell variance ratio, shape `(bins_y, bins_x)`.
+    #[getter]
+    fn per_bin(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(
+            py,
+            self.inner.per_bin.clone(),
+            self.bins_y,
+            self.bins_x,
+            "CV variance ratio",
+        )
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<CvVarianceRatio efficiency={:.2}x map_rms={:.2}x>",
+            self.inner.efficiency, self.inner.map_rms
+        )
+    }
+}
+
+/// Output of a control-variate target-error trace (M2).
+#[pyclass(module = "taffeta", name = "CvTrace", frozen)]
+pub struct CvTrace {
+    /// The engine's CV trace result.
+    inner: SeqCvTrace,
+    bins_x: usize,
+    bins_y: usize,
+}
+
+#[pymethods]
+impl CvTrace {
+    /// Control-variate-corrected mean eyebox map, shape `(bins_y, bins_x)`.
+    #[getter]
+    fn map(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(py, self.inner.map.clone(), self.bins_y, self.bins_x, "CV map")
+    }
+
+    /// Per-cell standard error, shape `(bins_y, bins_x)`.
+    #[getter]
+    fn error(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        array2_flat(py, self.inner.error.clone(), self.bins_y, self.bins_x, "CV error")
+    }
+
+    /// Energy-weighted relative RMS error of the CV map.
+    #[getter]
+    fn rms(&self) -> f64 {
+        self.inner.rms
+    }
+
+    /// Plain (uncontrolled) relative RMS error at equal ray count.
+    #[getter]
+    fn plain_rms(&self) -> f64 {
+        self.inner.plain_rms
+    }
+
+    /// Control-variate eyebox efficiency.
+    #[getter]
+    fn efficiency(&self) -> f64 {
+        self.inner.efficiency
+    }
+
+    /// Standard error of `efficiency`.
+    #[getter]
+    fn efficiency_se(&self) -> f64 {
+        self.inner.efficiency_se
+    }
+
+    /// Plain (uncontrolled) eyebox efficiency.
+    #[getter]
+    fn plain_efficiency(&self) -> f64 {
+        self.inner.plain_efficiency
+    }
+
+    /// Standard error of `plain_efficiency`.
+    #[getter]
+    fn plain_efficiency_se(&self) -> f64 {
+        self.inner.plain_efficiency_se
+    }
+
+    /// Variance ratios `Var(plain) / Var(cv)` at equal ray count.
+    #[getter]
+    fn variance_ratio(&self) -> CvVarianceRatio {
+        CvVarianceRatio {
+            inner: self.inner.variance_ratio.clone(),
+            bins_x: self.bins_x,
+            bins_y: self.bins_y,
+        }
+    }
+
+    /// Total rays traced (including pilot batches).
+    #[getter]
+    fn rays(&self) -> usize {
+        self.inner.rays
+    }
+
+    /// Batches accumulated (excluding pilot batches).
+    #[getter]
+    fn batches(&self) -> usize {
+        self.inner.batches
+    }
+
+    /// Whether the target error was met before hitting a cap.
+    #[getter]
+    fn met(&self) -> bool {
+        self.inner.met()
+    }
+
+    /// Elapsed wall-clock time in seconds.
+    #[getter]
+    fn seconds(&self) -> f64 {
+        self.inner.seconds
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<CvTrace rays={} rms={:.4} efficiency={:.6}±{:.6} met={}>",
+            self.inner.rays,
+            self.inner.rms,
+            self.inner.efficiency,
+            self.inner.efficiency_se,
+            self.inner.met()
+        )
+    }
+}
+
 /// A branching tracer over one configuration.
 #[pyclass(module = "taffeta", name = "Tracer")]
 pub struct Tracer {
@@ -3657,16 +4026,67 @@ pub struct Tracer {
     config: TraceConfig,
     /// The frozen guide a guided draw consults, when one was supplied.
     guide: Option<SeqRouletteGuide>,
+    /// Whether per-ray differential footprint propagation is enabled (L4).
+    differentials: bool,
+    /// Explicit cell area in mm² for differential launch footprints.
+    differential_cell_area: Option<f64>,
+    /// Optional ADRRS weight-window configuration (M3).
+    weight_window: Option<SeqWeightWindowConfig>,
 }
 
 impl Tracer {
-    /// The engine's tracer over a scene.
+    /// The engine's tracer over a scene (used by non-differential target loops).
     fn engine<'a>(&'a self, scene: &'a Scene) -> SeqTracer<'a> {
-        let tracer = SeqTracer::new(scene, &self.config);
-        match &self.guide {
-            Some(guide) => tracer.with_guide(guide),
-            None => tracer,
+        let mut tracer = SeqTracer::new(scene, &self.config);
+        if let Some(guide) = &self.guide {
+            tracer = tracer.with_guide(guide);
         }
+        if let Some(area) = self.differential_cell_area {
+            tracer = tracer.with_differential_cell_area(area);
+        }
+        if let Some(ww) = &self.weight_window {
+            tracer = tracer.with_weight_window(ww);
+        }
+        tracer
+    }
+
+    /// The engine's tracer for raw ray batches (`trace`, `trace_rays`,
+    /// `trace_polarized`): refuses differentials when no explicit `cell_area_mm2`
+    /// was supplied, rather than guessing `1.0 mm²`.
+    fn engine_for_raw_rays<'a>(&'a self, scene: &'a Scene) -> PyResult<SeqTracer<'a>> {
+        if self.differentials && self.differential_cell_area.is_none() {
+            return Err(PyValueError::new_err(
+                "differentials require an explicit cell_area_mm2 for raw ray batches \
+                 (pass Tracer.with_differentials(cell_area_mm2)); only trace_source / \
+                 trace_polarized_source can derive it from a SourceGrid",
+            ));
+        }
+        Ok(self.engine(scene))
+    }
+
+    /// The engine's tracer for a `SourceGrid` trace: when differentials are
+    /// enabled without an explicit `cell_area_mm2`, derives the exact mean
+    /// launch cell area from `source.pupil`.
+    fn engine_for_source<'a>(&'a self, scene: &'a Scene, source: &Source) -> PyResult<SeqTracer<'a>> {
+        let mut tracer = self.engine(scene);
+        if self.differentials && self.differential_cell_area.is_none() {
+            let mesh = source.inner.pupil.tube_mesh().map_err(error::waveguide)?;
+            let areas = mesh.source_areas(&source.inner.pupil.points);
+            if areas.is_empty() {
+                return Err(PyValueError::new_err(
+                    "cannot derive differential cell area from an empty PupilGrid; pass cell_area_mm2 explicitly",
+                ));
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let mean_area = areas.iter().sum::<f64>() / areas.len() as f64;
+            if !(mean_area.is_finite() && mean_area > 0.0) {
+                return Err(PyValueError::new_err(
+                    "cannot derive a positive differential cell area from this PupilGrid; pass cell_area_mm2 explicitly",
+                ));
+            }
+            tracer = tracer.with_differential_cell_area(mean_area);
+        }
+        Ok(tracer)
     }
 }
 
@@ -3677,6 +4097,9 @@ impl Tracer {
         Self {
             config: config.inner.clone(),
             guide: None,
+            differentials: false,
+            differential_cell_area: None,
+            weight_window: None,
         }
     }
 
@@ -3692,7 +4115,91 @@ impl Tracer {
         Self {
             config: self.config.clone(),
             guide: Some(guide.inner.clone()),
+            differentials: self.differentials,
+            differential_cell_area: self.differential_cell_area,
+            weight_window: self.weight_window.clone(),
         }
+    }
+
+    /// Enables opt-in per-ray differential footprint propagation (L4).
+    ///
+    /// Pass `cell_area_mm2` for raw ray batches (`trace`, `trace_rays`,
+    /// `trace_polarized`); leave it `None` only for `trace_source` /
+    /// `trace_polarized_source`, which derive the cell area from the
+    /// `SourceGrid`'s `PupilGrid`.
+    ///
+    /// # Errors
+    /// `ValueError` if `cell_area_mm2` is provided and is not finite and positive.
+    #[pyo3(signature = (cell_area_mm2 = None))]
+    fn with_differentials(&self, cell_area_mm2: Option<f64>) -> PyResult<Self> {
+        if let Some(a) = cell_area_mm2
+            && !(a.is_finite() && a > 0.0)
+        {
+            return Err(PyValueError::new_err(format!(
+                "cell_area_mm2 must be finite and positive, got {a}"
+            )));
+        }
+        Ok(Self {
+            config: self.config.clone(),
+            guide: self.guide.clone(),
+            differentials: true,
+            differential_cell_area: cell_area_mm2.or(self.differential_cell_area),
+            weight_window: self.weight_window.clone(),
+        })
+    }
+
+    /// Enables opt-in ray differentials with an explicit launch cell area in mm².
+    ///
+    /// # Errors
+    /// `ValueError` if `cell_area_mm2` is not finite and positive.
+    fn with_differential_cell_area(&self, cell_area_mm2: f64) -> PyResult<Self> {
+        self.with_differentials(Some(cell_area_mm2))
+    }
+
+    /// Enables Adjoint-Driven Russian Roulette and Splitting (M3 ADRRS).
+    #[must_use]
+    fn with_weight_window(&self, window: &WeightWindowConfig) -> Self {
+        Self {
+            config: self.config.clone(),
+            guide: self.guide.clone(),
+            differentials: self.differentials,
+            differential_cell_area: self.differential_cell_area,
+            weight_window: Some(window.inner.clone()),
+        }
+    }
+
+    /// Shared-path polarized-vs-scalar control-variate target-error trace on a
+    /// continuous `StochasticSource` (M2).
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] or [`CoreError`][crate::error::CoreError].
+    #[pyo3(signature = (plate, source, eyebox, target, control, jones = (1.0, 0.0), coeff = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn trace_to_target_sampled_cv(
+        &self,
+        py: Python<'_>,
+        plate: &Bound<'_, PyAny>,
+        source: &Stochastic,
+        eyebox: &Eye,
+        target: &Target,
+        control: &ControlMap,
+        jones: (f64, f64),
+        coeff: Option<&CvCoefficient>,
+    ) -> PyResult<CvTrace> {
+        let state = JonesVector::new(Complex::new(jones.0, 0.0), Complex::new(jones.1, 0.0));
+        let c = coeff.map_or(SeqCvCoefficient::Unit, |x| x.inner);
+        let result = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.engine(scene)
+                    .trace_to_target_sampled_cv(&source.inner, &eyebox.inner, &state, &target.inner, &control.inner, c)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(CvTrace {
+            inner: result,
+            bins_x: eyebox.inner.bins_x,
+            bins_y: eyebox.inner.bins_y,
+        })
     }
 
     /// Traces a batch of rays through `plate`, `cascade`, `facet array` or `prism`.
@@ -3719,7 +4226,8 @@ impl Tracer {
             energy,
         )?;
         let results = with_scene(plate, |scene| {
-            py.detach(|| self.engine(scene).trace(&rays).map_err(error::waveguide))
+            let engine = self.engine_for_raw_rays(scene)?;
+            py.detach(|| engine.trace(&rays).map_err(error::waveguide))
         })??;
         Ok(Batch { results, sources: None })
     }
@@ -3735,7 +4243,8 @@ impl Tracer {
     /// [`WaveguideError`][crate::error::WaveguideError] from the engine.
     fn trace_rays(&self, py: Python<'_>, plate: &Bound<'_, PyAny>, batch: &RayBatch) -> PyResult<Batch> {
         let results = with_scene(plate, |scene| {
-            py.detach(|| self.engine(scene).trace(&batch.inner).map_err(error::waveguide))
+            let engine = self.engine_for_raw_rays(scene)?;
+            py.detach(|| engine.trace(&batch.inner).map_err(error::waveguide))
         })??;
         Ok(Batch { results, sources: None })
     }
@@ -3749,7 +4258,8 @@ impl Tracer {
         let rays = source.inner.rays().map_err(error::waveguide)?;
         let to_trace: Vec<taffeta::core::Ray> = rays.iter().map(|source| source.ray).collect();
         let results = with_scene(plate, |scene| {
-            py.detach(|| self.engine(scene).trace(&to_trace).map_err(error::waveguide))
+            let engine = self.engine_for_source(scene, source)?;
+            py.detach(|| engine.trace(&to_trace).map_err(error::waveguide))
         })??;
         Ok(Batch {
             results,
@@ -3788,11 +4298,8 @@ impl Tracer {
         )?;
         let state = jones_vector(jones)?;
         let traced = with_scene(plate, |scene| {
-            py.detach(|| {
-                self.engine(scene)
-                    .trace_polarized(&rays, &state)
-                    .map_err(error::waveguide)
-            })
+            let engine = self.engine_for_raw_rays(scene)?;
+            py.detach(|| engine.trace_polarized(&rays, &state).map_err(error::waveguide))
         })?;
         Ok(Polarized::new(traced?, None))
     }
@@ -3816,11 +4323,8 @@ impl Tracer {
         let to_trace: Vec<taffeta::core::Ray> = rays.iter().map(|ray| ray.ray).collect();
         let state = jones_vector(jones)?;
         let traced = with_scene(plate, |scene| {
-            py.detach(|| {
-                self.engine(scene)
-                    .trace_polarized(&to_trace, &state)
-                    .map_err(error::waveguide)
-            })
+            let engine = self.engine_for_source(scene, source)?;
+            py.detach(|| engine.trace_polarized(&to_trace, &state).map_err(error::waveguide))
         })?;
         Ok(Polarized::new(traced?, Some(rays)))
     }
@@ -4613,6 +5117,156 @@ impl Eye {
         self.inner.n_wavelengths
     }
 
+    /// The detector [`MapGrid`] matching this eyebox's extent and bin counts.
+    #[getter]
+    fn grid(&self) -> MapGrid {
+        MapGrid {
+            inner: self.inner.grid(),
+        }
+    }
+
+    /// Reconstructs an [`IrradianceMap`] for `(field, wavelength)` using any
+    /// estimator (`Binning`, `RayTubes`, `DifferentialEstimator`, or `AdaptiveKde`).
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] or `TypeError`.
+    #[pyo3(signature = (estimator, plate, source, batch, field = 0, wavelength = 0))]
+    #[allow(clippy::too_many_arguments)]
+    fn irradiance_map(
+        &self,
+        py: Python<'_>,
+        estimator: &Bound<'_, PyAny>,
+        plate: &Bound<'_, PyAny>,
+        source: &Source,
+        batch: &Batch,
+        field: usize,
+        wavelength: usize,
+    ) -> PyResult<IrradianceMap> {
+        let est = extract_estimator(estimator)?;
+        let map = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.inner
+                    .irradiance_map(est.as_ref(), scene, &source.inner, &batch.results, field, wavelength)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(IrradianceMap { inner: map })
+    }
+
+    /// Reconstructs one [`IrradianceMap`] per `(field, wavelength)` slot in
+    /// `[field * n_wavelengths + wavelength]` order.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] or `TypeError`.
+    fn irradiance_maps(
+        &self,
+        py: Python<'_>,
+        estimator: &Bound<'_, PyAny>,
+        plate: &Bound<'_, PyAny>,
+        source: &Source,
+        batch: &Batch,
+    ) -> PyResult<Vec<IrradianceMap>> {
+        let est = extract_estimator(estimator)?;
+        let maps = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.inner
+                    .irradiance_maps(est.as_ref(), scene, &source.inner, &batch.results)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(maps.into_iter().map(|inner| IrradianceMap { inner }).collect())
+    }
+
+    /// Reconstructs an [`IrradianceMap`] from any `WaveguideBatch` whose hits
+    /// carry ray-differential footprints (`Tracer.with_differentials`).
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError].
+    fn irradiance_map_differentials(
+        &self,
+        py: Python<'_>,
+        estimator: &DifferentialEstimator,
+        plate: &Bound<'_, PyAny>,
+        batch: &Batch,
+    ) -> PyResult<IrradianceMap> {
+        let map = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.inner
+                    .irradiance_map_differentials(&estimator.inner, scene, &batch.results)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(IrradianceMap { inner: map })
+    }
+
+    /// Reconstructs a stochastic [`BatchIrradianceEstimate`] with per-cell
+    /// Student-t 95 % CIs across independent differential `WaveguideBatch`es.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError].
+    fn irradiance_map_batches(
+        &self,
+        py: Python<'_>,
+        estimator: &DifferentialEstimator,
+        plate: &Bound<'_, PyAny>,
+        batches: Vec<PyRef<'_, Batch>>,
+    ) -> PyResult<BatchIrradianceEstimate> {
+        let owned: Vec<Vec<TraceResult>> = batches.iter().map(|b| b.results.clone()).collect();
+        let est = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.inner
+                    .irradiance_map_batches(&estimator.inner, scene, &owned)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(BatchIrradianceEstimate { inner: est })
+    }
+
+    /// Reconstructs an [`IrradianceMap`] from a `PolarizedWaveguideBatch`
+    /// carrying ray-differential footprints.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError].
+    fn irradiance_map_polarized_differentials(
+        &self,
+        py: Python<'_>,
+        estimator: &DifferentialEstimator,
+        plate: &Bound<'_, PyAny>,
+        batch: &Polarized,
+    ) -> PyResult<IrradianceMap> {
+        let map = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.inner
+                    .irradiance_map_differentials(&estimator.inner, scene, &batch.traces)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(IrradianceMap { inner: map })
+    }
+
+    /// Reconstructs a stochastic [`BatchIrradianceEstimate`] across independent
+    /// polarized differential `PolarizedWaveguideBatch`es.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError].
+    fn irradiance_map_polarized_batches(
+        &self,
+        py: Python<'_>,
+        estimator: &DifferentialEstimator,
+        plate: &Bound<'_, PyAny>,
+        batches: Vec<PyRef<'_, Polarized>>,
+    ) -> PyResult<BatchIrradianceEstimate> {
+        let owned: Vec<Vec<TraceResult>> = batches.iter().map(|b| b.traces.clone()).collect();
+        let est = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.inner
+                    .irradiance_map_batches(&estimator.inner, scene, &owned)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(BatchIrradianceEstimate { inner: est })
+    }
+
     /// How a hit is deposited into a map: `"nearest"` or `"cloud_in_cell"`.
     fn sub_bin(&self) -> String {
         match self.inner.sub_bin {
@@ -4627,6 +5281,26 @@ impl Eye {
             self.inner.bins_x, self.inner.bins_y, self.inner.n_fields
         )
     }
+}
+
+/// Integrates an [`IrradianceMap`] over a circular eye pupil at `centre` with
+/// `radius` in mm.
+#[pyfunction]
+fn pupil_power_from_map(map: &IrradianceMap, centre: (f64, f64), radius: f64) -> f64 {
+    seq_pupil_power_from_map(&map.inner, centre, radius)
+}
+
+/// Integrates an [`IrradianceMap`] over circular eye pupils at every position
+/// in `positions`, returning a 1-D `float64` NumPy array.
+#[pyfunction]
+fn pupil_sweep_from_map(
+    py: Python<'_>,
+    map: &IrradianceMap,
+    positions: Vec<(f64, f64)>,
+    radius: f64,
+) -> Py<numpy::PyArray1<f64>> {
+    let powers = seq_pupil_sweep_from_map(&map.inner, &positions, radius);
+    array1(py, powers)
 }
 
 /// Registers the module's classes and functions.
@@ -4658,6 +5332,11 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Cutoff>()?;
     m.add_class::<Draw>()?;
     m.add_class::<Guide>()?;
+    m.add_class::<WeightWindowConfig>()?;
+    m.add_class::<ControlMap>()?;
+    m.add_class::<CvCoefficient>()?;
+    m.add_class::<CvVarianceRatio>()?;
+    m.add_class::<CvTrace>()?;
     m.add_class::<Metric>()?;
     m.add_class::<Stopping>()?;
     m.add_class::<SamplingMetric>()?;
@@ -4674,6 +5353,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Step>()?;
     m.add_class::<Record>()?;
     m.add_class::<Polarized>()?;
+    m.add_function(wrap_pyfunction!(pupil_power_from_map, m)?)?;
+    m.add_function(wrap_pyfunction!(pupil_sweep_from_map, m)?)?;
     // The batch of batches a uniformity error bar needs before it is calibrated.
     m.add("MIN_UNIFORMITY_BATCHES", taffeta::waveguide::MIN_UNIFORMITY_BATCHES)?;
     Ok(())

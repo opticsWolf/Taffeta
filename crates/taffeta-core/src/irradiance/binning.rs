@@ -218,6 +218,7 @@ impl Estimator for Binning {
             folds: FoldReport::default(),
             sheets: SheetReport::default(),
             warnings: Vec::new(),
+            peak_is_lower_bound: false,
             integrated_energy: in_grid_energy,
         })
     }
@@ -269,6 +270,7 @@ impl Estimator for Binning {
             folds: FoldReport::default(),
             sheets: SheetReport::default(),
             warnings: Vec::new(),
+            peak_is_lower_bound: false,
             integrated_energy: in_grid_energy,
         })
     }

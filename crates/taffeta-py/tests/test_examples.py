@@ -31,6 +31,7 @@ CASES = [
         "prism_deviation.py",
         "minimum deviation, 2*asin(n sin A/2) - A: 37.180756 deg",
     ),
+    ("irradiance_maps.py", "gaussian KDE (10k hits):"),
 ]
 
 
@@ -60,7 +61,7 @@ def test_an_example_runs_and_prints_the_engines_numbers(
     assert "Traceback" not in result.stderr
 
 
-def test_the_examples_are_the_seven_the_changelog_names() -> None:
+def test_the_examples_are_the_eight_the_changelog_names() -> None:
     """The folder holds exactly the scripts the README and the changelog list."""
     scripts = sorted(path.name for path in EXAMPLES.glob("*.py"))
     assert scripts == sorted(name for name, _ in CASES)

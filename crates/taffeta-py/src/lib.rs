@@ -31,6 +31,7 @@ pub mod convert;
 pub mod error;
 pub mod facets;
 pub mod import;
+pub mod irradiance;
 pub mod materials;
 pub mod prism;
 pub mod sampling;
@@ -64,6 +65,7 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     sequential::register(m)?;
     analysis::register(m)?;
     import::register(m)?;
+    irradiance::register(m)?;
     waveguide::register(m)?;
     facets::register(m)?;
     prism::register(m)?;

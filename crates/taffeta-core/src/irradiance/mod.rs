@@ -12,6 +12,12 @@
 //!   neighbouring rays **on the source plane** ([`TubeMesh`]), with mitred
 //!   half-tube boundary margins, fold/caustic detection, sheet grouping, and
 //!   exact energy accounting.
+//! - [`DifferentialEstimator`]: anisotropic footprint splatting from per-ray
+//!   differentials (Schjøth et al. 2007).
+//! - [`AdaptiveKde`] and [`ProgressiveKde`]: variable-bandwidth Gaussian kernel
+//!   density estimation for scattered point clouds with no source topology or
+//!   ray differentials (k-NN via `kiddo`, Abramson pilot-density, and
+//!   Hachisuka et al. 2008 progressive radius shrink).
 //!
 //! # Cell-centre convention
 //!
@@ -24,6 +30,7 @@
 pub mod binning;
 pub mod differentials;
 pub mod grid;
+pub mod kde;
 pub mod mesh;
 pub mod tubes;
 
@@ -33,6 +40,7 @@ pub use differentials::{
     student_t_95,
 };
 pub use grid::MapGrid;
+pub use kde::{AdaptiveKde, BandwidthRule, BoundaryHandling, ProgressiveKde};
 pub use mesh::TubeMesh;
 pub use tubes::{MARGIN_WARNING_THRESHOLD, RayTubes};
 
@@ -171,8 +179,13 @@ pub struct IrradianceMap {
     pub folds: FoldReport,
     /// Sheet and torn-tube bookkeeping summary.
     pub sheets: SheetReport,
-    /// Diagnostic warnings (e.g. caustic fold or large boundary margin share).
+    /// Diagnostic warnings (e.g. caustic fold, large boundary margin share, or
+    /// KDE peak lower-bound notice).
     pub warnings: Vec<String>,
+    /// `true` when [`Self::peak`] is a lower bound on the true peak irradiance
+    /// (always `true` for [`AdaptiveKde`] and [`ProgressiveKde`], where finite
+    /// kernel smoothing attenuates sharp peaks).
+    pub peak_is_lower_bound: bool,
     /// Exact integrated map energy inside the grid.
     pub(crate) integrated_energy: f64,
 }

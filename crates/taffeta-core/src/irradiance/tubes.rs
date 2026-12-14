@@ -592,6 +592,7 @@ impl Estimator for RayTubes {
                 torn_tubes,
             },
             warnings,
+            peak_is_lower_bound: false,
             integrated_energy: tube_energy + margin_energy,
         })
     }
@@ -638,6 +639,7 @@ impl Estimator for RayTubes {
                 folds: FoldReport::default(),
                 sheets: SheetReport::default(),
                 warnings: Vec::new(),
+                peak_is_lower_bound: false,
                 integrated_energy: 0.0,
             });
         }
@@ -832,6 +834,7 @@ impl Estimator for RayTubes {
                 torn_tubes,
             },
             warnings,
+            peak_is_lower_bound: false,
             integrated_energy: tube_energy + margin_energy,
         })
     }

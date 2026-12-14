@@ -11,6 +11,35 @@ owner to take.
 
 ## Unreleased
 
+### L5: light-level maps (L1–L5) and M2 / M3 variance reduction
+
+#### Added
+
+- **Irradiance estimators and maps (`L1`–`L5`).** `MapGrid` (`around_points`,
+  `extent`, `dx`, `dy`, `cell_area`), `SubBin` (`nearest`, `cloud_in_cell`),
+  `EnergyReport`, `FoldReport`, `SheetReport`, `IrradianceMap` (`values`,
+  `uncertainty`, `corrected_values`, `extent`, `energy`, `peak`,
+  `peak_uncertainty`, `peak_is_lower_bound`, `energy_report`, `folds`, `sheets`,
+  `warnings`), and `BatchIrradianceEstimate` (`mean`, `se`, `ci_half_width`,
+  `batches`, `t_critical`, `energy_se`, `energy_ci_half_width`).
+- **Four estimators.** `Binning`, `RayTubes` (`with_uncertainty`,
+  `estimate_rectangular`), `DifferentialEstimator` with `FootprintKernel`
+  (`gaussian`, `epanechnikov`), and `AdaptiveKde` (`knn`, `abramson`,
+  `fixed_silverman`, `BandwidthRule`, `BoundaryHandling`, `estimate_points`)
+  plus `ProgressiveKde` (Hachisuka et al. 2008 progressive radius shrink).
+- **Waveguide eyebox and tracer hooks.** `Eyebox.grid`, `Eyebox.irradiance_map`,
+  `irradiance_maps`, `irradiance_map_differentials`, `irradiance_map_batches`,
+  `irradiance_map_polarized_differentials`, `irradiance_map_polarized_batches`,
+  `Uniformity.from_irradiance`, `pupil_power_from_map`, `pupil_sweep_from_map`,
+  and `Tracer.with_differentials` / `with_differential_cell_area`.
+- **M3 weight windows and M2 control variates.** `WeightWindowConfig.from_guide`
+  with `Tracer.with_weight_window`, plus `ControlMap`, `CvCoefficient`,
+  `CvVarianceRatio`, `CvTrace`, and `Tracer.trace_to_target_sampled_cv`.
+- **`examples/irradiance_maps.py`** and **`tests/test_irradiance.py`** checking
+  the Gaussian KDE target, progressive shrink convergence, ray-tube curvature
+  uncertainty, energy closure to `1e-12`, tubes-vs-differentials agreement, and
+  M2/M3 variance reduction.
+
 ### Changed (2026-12-13)
 
 - The licence is now **MPL-2.0** (was MIT OR Apache-2.0). The wheel ships

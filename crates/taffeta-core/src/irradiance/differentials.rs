@@ -247,6 +247,7 @@ impl DifferentialEstimator {
             },
             sheets: SheetReport::default(),
             warnings,
+            peak_is_lower_bound: false,
             integrated_energy: tally.in_grid_energy,
         })
     }
@@ -792,6 +793,7 @@ impl BatchIrradianceAccumulator {
             },
             sheets: SheetReport::default(),
             warnings,
+            peak_is_lower_bound: false,
             integrated_energy: self.energy_mean,
         };
 
