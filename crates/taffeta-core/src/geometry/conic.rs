@@ -15,6 +15,7 @@
 //! - Among valid roots, those inside the aperture win (off-axis mirrors),
 //!   then the nearest forward root, then the root nearest the vertex.
 
+use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
 use super::{Geometry, make_hit};
@@ -103,6 +104,26 @@ impl Conic {
     fn sheet(&self, z: f64) -> f64 {
         1.0 - (1.0 + self.conic_constant) * self.curvature * z
     }
+
+    /// Second partial derivatives `(∂²z/∂x², ∂²z/∂x∂y, ∂²z/∂y²)` of the sag
+    /// graph `z = sag(x, y)`, or `None` at or beyond the turning point.
+    #[inline]
+    pub(crate) fn sag_hessian(&self, x: f64, y: f64) -> Option<(f64, f64, f64)> {
+        let c = self.curvature;
+        if self.is_flat() {
+            return Some((0.0, 0.0, 0.0));
+        }
+        let kp1 = 1.0 + self.conic_constant;
+        let radicand = 1.0 - kp1 * c * c * (x * x + y * y);
+        if radicand.is_nan() || radicand <= 0.0 {
+            return None;
+        }
+        let s = radicand.sqrt();
+        let inv_s = 1.0 / s;
+        let c_inv_s = c * inv_s;
+        let factor = kp1 * c * c * c * inv_s * inv_s * inv_s;
+        Some((c_inv_s + factor * x * x, factor * x * y, c_inv_s + factor * y * y))
+    }
 }
 
 impl Geometry for Conic {
@@ -155,6 +176,25 @@ impl Geometry for Conic {
             return None;
         }
         Some(g / n2.sqrt())
+    }
+
+    /// Exact shape operator from the implicit quadric `g = (cx, cy, (1+k)cz − 1)`.
+    fn shape_operator(&self, p: &Vec3) -> Option<Matrix3<f64>> {
+        if self.is_flat() {
+            return Some(Matrix3::zeros());
+        }
+        let c = self.curvature;
+        let cz = (1.0 + self.conic_constant) * c;
+        let g = Vec3::new(c * p.x, c * p.y, cz * p.z - 1.0);
+        let n2 = g.norm_squared();
+        if !(n2 > 1e-30 && n2.is_finite()) {
+            return None;
+        }
+        let inv_l = 1.0 / n2.sqrt();
+        let n = g * inv_l;
+        let proj = Matrix3::identity() - n * n.transpose();
+        let diag = Matrix3::from_diagonal(&Vec3::new(c, c, cz));
+        Some(proj * diag * proj * inv_l)
     }
 
     #[inline]

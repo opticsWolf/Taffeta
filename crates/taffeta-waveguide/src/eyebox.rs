@@ -36,14 +36,17 @@
 
 use rayon::prelude::*;
 pub use taffeta_core::irradiance::SubBin;
-use taffeta_core::irradiance::{Estimator, IrradianceMap, MapGrid, SheetHit, TubeMesh, deposit_with};
+use taffeta_core::irradiance::{
+    BatchIrradianceAccumulator, BatchIrradianceEstimate, DifferentialEstimator, DifferentialHit, Estimator,
+    IrradianceMap, MapGrid, SheetHit, TubeMesh, deposit_with,
+};
 use taffeta_core::polarization::Stokes;
 use taffeta_core::{Vec2, Vec3};
 
 use crate::error::{Error, Result, positive};
 use crate::scene::Scene;
 use crate::source::SourceGrid;
-use crate::trace::TraceResult;
+use crate::trace::{PolarizedTraceResult, TraceResult};
 
 /// The fractional positions of the nine points of the ISO/ANSI uniformity
 /// ratio, i.e. 10 %, 50 % and 90 % of each axis.
@@ -1085,6 +1088,11 @@ impl Eyebox {
         let start = (wavelength * source.n_fields() + field) * n_pupil;
         let slot_results = &results[start..start + n_pupil];
 
+        let grid = self.map_grid();
+        if estimator.prefers_differentials() {
+            return self.collect_and_estimate_differentials(estimator, frame, slot_results, &grid);
+        }
+
         // Group detector hits into a single flat buffer sorted by `(path_key, vertex)`
         // to avoid per-sheet heap allocations and guarantee deterministic order.
         let mut total_hits = 0_usize;
@@ -1133,6 +1141,155 @@ impl Eyebox {
 
         let grid = self.map_grid();
         Ok(estimator.estimate_sheets(&grid, &source.pupil.points, &sheets, Some(mesh))?)
+    }
+
+    /// Reconstructs an [`IrradianceMap`] from any slice of [`TraceResult`]s
+    /// whose detector hits carry ray-differential footprints (from
+    /// [`Tracer::with_differentials`](crate::Tracer::with_differentials),
+    /// [`Tracer::with_differential_cell_area`](crate::Tracer::with_differential_cell_area),
+    /// or [`Tracer::trace_with_differentials`](crate::Tracer::trace_with_differentials)).
+    ///
+    /// Works for deterministic, Russian-roulette (K1), weight-window (M3), and
+    /// Sobol [`StochasticSource`](crate::StochasticSource) (K3) traces without
+    /// requiring a [`SourceGrid`] or [`TubeMesh`].
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the detector surface is not in `scene`,
+    /// any hit on the detector lacks a differential footprint, or `estimator`
+    /// rejects the grid/kernel parameters.
+    pub fn irradiance_map_differentials(
+        &self,
+        estimator: &DifferentialEstimator,
+        scene: &Scene,
+        results: &[TraceResult],
+    ) -> Result<IrradianceMap> {
+        let Some(det_surface) = scene.surface(self.detector) else {
+            return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
+        };
+        let grid = self.map_grid();
+        self.collect_and_estimate_differentials(estimator, &det_surface.surface.frame, results, &grid)
+    }
+
+    /// Reconstructs a stochastic [`BatchIrradianceEstimate`] with per-cell
+    /// Student-t 95 % confidence intervals across `batches` independent
+    /// differential trace batches (e.g. scrambled Sobol or independent roulette
+    /// seeds).
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if fewer than 2 batches are supplied, the
+    /// detector surface is not in `scene`, or any batch fails differential
+    /// estimation.
+    pub fn irradiance_map_batches(
+        &self,
+        estimator: &DifferentialEstimator,
+        scene: &Scene,
+        batches: &[Vec<TraceResult>],
+    ) -> Result<BatchIrradianceEstimate> {
+        let grid = self.map_grid();
+        let mut acc = BatchIrradianceAccumulator::new(grid)?;
+        for batch in batches {
+            let map = self.irradiance_map_differentials(estimator, scene, batch)?;
+            acc.push(&map)?;
+        }
+        Ok(acc.finish()?)
+    }
+
+    /// Reconstructs an [`IrradianceMap`] from polarized waveguide trace results
+    /// carrying ray-differential footprints.
+    ///
+    /// # Errors
+    /// As [`Self::irradiance_map_differentials`].
+    pub fn irradiance_map_polarized_differentials(
+        &self,
+        estimator: &DifferentialEstimator,
+        scene: &Scene,
+        results: &[PolarizedTraceResult],
+    ) -> Result<IrradianceMap> {
+        let Some(det_surface) = scene.surface(self.detector) else {
+            return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
+        };
+        let grid = self.map_grid();
+        let mut total_hits = 0_usize;
+        for r in results {
+            total_hits += r.trace.detector_hits.len();
+        }
+        let mut hits = Vec::with_capacity(total_hits);
+        let frame = &det_surface.surface.frame;
+        for res in results {
+            let fps = res.trace.detector_footprints();
+            if !res.trace.detector_hits.is_empty() && fps.len() != res.trace.detector_hits.len() {
+                return Err(Error::InvalidParameter(
+                    "detector hit has no ray differential footprint; enable Tracer::with_differentials".into(),
+                ));
+            }
+            for (hit, &footprint) in res.trace.detector_hits.iter().zip(fps) {
+                if hit.surface != self.detector {
+                    continue;
+                }
+                let local = frame.to_local_point(hit.point);
+                hits.push(DifferentialHit {
+                    hit: Vec2::new(local.x, local.y),
+                    energy: hit.energy,
+                    footprint,
+                });
+            }
+        }
+        Ok(estimator.estimate_differentials(&grid, &hits)?)
+    }
+
+    /// Reconstructs a stochastic [`BatchIrradianceEstimate`] with per-cell
+    /// Student-t 95 % confidence intervals across `batches` independent
+    /// polarized differential trace batches.
+    ///
+    /// # Errors
+    /// As [`Self::irradiance_map_batches`].
+    pub fn irradiance_map_polarized_batches(
+        &self,
+        estimator: &DifferentialEstimator,
+        scene: &Scene,
+        batches: &[Vec<PolarizedTraceResult>],
+    ) -> Result<BatchIrradianceEstimate> {
+        let grid = self.map_grid();
+        let mut acc = BatchIrradianceAccumulator::new(grid)?;
+        for batch in batches {
+            let map = self.irradiance_map_polarized_differentials(estimator, scene, batch)?;
+            acc.push(&map)?;
+        }
+        Ok(acc.finish()?)
+    }
+
+    fn collect_and_estimate_differentials(
+        &self,
+        estimator: &dyn Estimator,
+        frame: &taffeta_core::Frame,
+        results: &[TraceResult],
+        grid: &MapGrid,
+    ) -> Result<IrradianceMap> {
+        let mut total_hits = 0_usize;
+        for r in results {
+            total_hits += r.detector_hits.len();
+        }
+        let mut hits = Vec::with_capacity(total_hits);
+        for res in results {
+            let fps = res.detector_footprints();
+            if !res.detector_hits.is_empty() && fps.len() != res.detector_hits.len() {
+                return Err(Error::InvalidParameter(
+                    "detector hit has no ray differential footprint; enable Tracer::with_differentials".into(),
+                ));
+            }
+            for (hit, &footprint) in res.detector_hits.iter().zip(fps) {
+                if hit.surface != self.detector {
+                    continue;
+                }
+                let local = frame.to_local_point(hit.point);
+                hits.push(DifferentialHit {
+                    hit: Vec2::new(local.x, local.y),
+                    energy: hit.energy,
+                    footprint,
+                });
+            }
+        }
+        Ok(estimator.estimate_differentials(grid, &hits)?)
     }
 
     /// Deposits `energy` — and the Stokes vector that came with it — at `local`

@@ -25,12 +25,13 @@
 //! - Intersection is the shared [`newton`] routine seeded on the exact conic
 //!   root instead of a fixed 25-step loop on the vertex plane.
 
+use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, bounds, horner, make_hit, newton};
+use super::{Geometry, bounds, horner, make_hit, newton, shape_operator_from_derivatives};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
-use crate::types::{Hit, Ray};
+use crate::types::{Hit, Ray, Vec3};
 
 /// Radii below this (mm) are at the vertex.
 const VERTEX_RADIUS: f64 = 1e-12;
@@ -234,6 +235,65 @@ impl Geometry for Asphere {
         zx += odd * r * x;
         zy += odd * r * y;
         Some((zx, zy))
+    }
+
+    fn shape_operator(&self, p: &Vec3) -> Option<Matrix3<f64>> {
+        let (x, y) = (p.x, p.y);
+        let r2 = x * x + y * y;
+        if !r2.is_finite() {
+            return None;
+        }
+        let base = self.base_conic()?;
+        let (mut zx, mut zy) = base.sag_gradient(x, y)?;
+        let (mut zxx, mut zxy, mut zyy) = base.sag_hessian(x, y)?;
+
+        // Even terms: f(r²) = Σ_{i>=1} A_{2i} (r²)^i.
+        // f'(r²) = Σ i A_{2i} (r²)^{i-1}, f''(r²) = Σ i(i-1) A_{2i} (r²)^{i-2}.
+        let fp = horner::weighted(&self.even_coefficients, r2);
+        let mut fpp = 0.0;
+        for (idx, &a) in self.even_coefficients.iter().enumerate().skip(1).rev() {
+            let i = (idx + 1) as f64;
+            fpp = horner::step(fpp, r2, i * (i - 1.0) * a);
+        }
+        let two_fp = 2.0 * fp;
+        let four_fpp = 4.0 * fpp;
+        zx += two_fp * x;
+        zy += two_fp * y;
+        zxx += two_fp + four_fpp * x * x;
+        zxy += four_fpp * x * y;
+        zyy += two_fp + four_fpp * y * y;
+
+        // Odd terms: g(r) = Σ_{j>=0} B_{2j+1} r^{2j+1}.
+        if !self.odd_coefficients.is_empty() {
+            let r = r2.sqrt();
+            let first = self.odd_coefficients[0];
+            if first != 0.0 && r < VERTEX_RADIUS {
+                return None;
+            }
+            if r >= VERTEX_RADIUS {
+                let inv_r = 1.0 / r;
+                let mut u_sum = 0.0;
+                let mut v_sum = 0.0;
+                // p = 2j + 1: u_p = p * b * r^{p-2}, v_p = p*(p-2) * b * r^{p-4}.
+                let mut r_pow = inv_r; // r^{-1} for j = 0 (p - 2 = -1)
+                let inv_r2 = inv_r * inv_r;
+                for (j, &b) in self.odd_coefficients.iter().enumerate() {
+                    let p_f = (2 * j + 1) as f64;
+                    let u_p = p_f * b * r_pow;
+                    let v_p = u_p * (p_f - 2.0) * inv_r2;
+                    u_sum += u_p;
+                    v_sum += v_p;
+                    r_pow *= r2;
+                }
+                zx += u_sum * x;
+                zy += u_sum * y;
+                zxx += u_sum + v_sum * x * x;
+                zxy += v_sum * x * y;
+                zyy += u_sum + v_sum * y * y;
+            }
+        }
+
+        Some(shape_operator_from_derivatives(zx, zy, zxx, zxy, zyy))
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {

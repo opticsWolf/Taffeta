@@ -22,11 +22,16 @@
 //! grid rather than the raster sum `Σ values * cell_area`.
 
 pub mod binning;
+pub mod differentials;
 pub mod grid;
 pub mod mesh;
 pub mod tubes;
 
 pub use binning::{Binning, SubBin, axis_weights, cell_of, deposit_energy, deposit_with, fraction_along};
+pub use differentials::{
+    BatchIrradianceAccumulator, BatchIrradianceEstimate, DifferentialEstimator, DifferentialHit, FootprintKernel,
+    student_t_95,
+};
 pub use grid::MapGrid;
 pub use mesh::TubeMesh;
 pub use tubes::{MARGIN_WARNING_THRESHOLD, RayTubes};
@@ -108,6 +113,11 @@ pub struct EnergyReport {
     /// Energy of tubes, margins, or binned hits that fell outside the grid
     /// extent.
     pub outside_energy: f64,
+    /// Number of hit rays whose ray differential was invalidated by an
+    /// unsupported direction-changing interaction (refused rather than splatted).
+    pub invalid_rays: usize,
+    /// Sum of hit energy over invalidated rays (not splatted onto the map).
+    pub invalid_energy: f64,
 }
 
 /// Summary of folded (caustic) ray tubes on the detector.
@@ -270,5 +280,36 @@ pub trait Estimator {
             }
         }
         self.estimate(grid, &samples, mesh)
+    }
+
+    /// Returns `true` when this estimator consumes per-hit ray differentials
+    /// ([`Self::estimate_differentials`]) rather than a source-plane
+    /// [`TubeMesh`].
+    fn prefers_differentials(&self) -> bool {
+        false
+    }
+
+    /// Estimates an irradiance map from traced hits carrying ray-differential
+    /// footprints ([`DifferentialHit`]).
+    ///
+    /// [`DifferentialEstimator`] overrides this with anisotropic footprint
+    /// splatting. The default implementation converts each hit into a
+    /// [`RaySample`] and delegates to [`Self::estimate`] (valid for
+    /// [`Binning`]).
+    ///
+    /// # Errors
+    /// [`crate::Error::InvalidParameter`] if the grid is invalid or the
+    /// estimator requires a [`TubeMesh`].
+    fn estimate_differentials(&self, grid: &MapGrid, hits: &[DifferentialHit]) -> Result<IrradianceMap> {
+        let samples: Vec<RaySample> = hits
+            .iter()
+            .map(|h| RaySample {
+                source: Vec2::zeros(),
+                hit: Some(h.hit),
+                energy: h.energy,
+                sheet: 0,
+            })
+            .collect();
+        self.estimate(grid, &samples, None)
     }
 }

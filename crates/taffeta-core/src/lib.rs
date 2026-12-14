@@ -41,6 +41,7 @@ pub use nalgebra;
 pub mod aperture;
 pub mod coating;
 pub mod compensated;
+pub mod differential;
 pub mod error;
 pub mod frame;
 pub mod fresnel;
@@ -57,6 +58,7 @@ pub mod types;
 
 pub use aperture::Aperture;
 pub use coating::Coating;
+pub use differential::{DifferentialKind, Footprint2D, RayDifferential, ReducedDifferential};
 pub use error::{Error, Result};
 pub use frame::{CoordinateBreak, Frame};
 pub use geometry::{Conic, Geometry};

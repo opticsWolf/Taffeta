@@ -24,12 +24,13 @@
 //! same `Q_con` basis. Forbes' 2010 `Q_bfs` basis and its slope-orthogonality
 //! are not implemented (manifest §3.9 defers the full `Q2D` forms as well).
 
+use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, bounds, make_hit, newton};
+use super::{Geometry, bounds, make_hit, newton, shape_operator_from_derivatives};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
-use crate::types::{Hit, Ray};
+use crate::types::{Hit, Ray, Vec3};
 
 /// Curvatures below this are treated as flat.
 const FLAT: f64 = 1e-15;
@@ -99,6 +100,79 @@ fn q_series(coefficients: &[f64], u: f64) -> (f64, f64) {
         sum_slope += a * dq;
     }
     (sum, sum_slope)
+}
+
+/// `Σ a_m Q_m(u)`, `Σ a_m dQ_m/du`, and `Σ a_m d²Q_m/du²` in one walk of the
+/// recurrence.
+fn q_series_with_second(coefficients: &[f64], u: f64) -> (f64, f64, f64) {
+    let sqrt_19 = 19.0_f64.sqrt();
+    let (mut q_prev2, mut dq_prev2, mut d2q_prev2) = (1.0, 0.0, 0.0);
+    let (mut q_prev1, mut dq_prev1, mut d2q_prev1) = ((13.0 - 16.0 * u) / sqrt_19, -16.0 / sqrt_19, 0.0);
+    let (mut sum, mut sum_slope, mut sum_second) = (0.0, 0.0, 0.0);
+    for (m, &a) in coefficients.iter().enumerate() {
+        let (q, dq, d2q) = match m {
+            0 => (q_prev2, dq_prev2, d2q_prev2),
+            1 => (q_prev1, dq_prev1, d2q_prev1),
+            _ => {
+                let kf = m as f64;
+                let c_k = 2.0 * (kf - 1.0) / (2.0 * kf + 1.0);
+                let d_k = (1.0 - 2.0 * u) * (2.0 * kf - 1.0) / kf;
+                let dd_k = -2.0 * (2.0 * kf - 1.0) / kf;
+                let q = d_k * q_prev1 - c_k * q_prev2;
+                let dq = dd_k * q_prev1 + d_k * dq_prev1 - c_k * dq_prev2;
+                let d2q = 2.0 * dd_k * dq_prev1 + d_k * d2q_prev1 - c_k * d2q_prev2;
+                q_prev2 = q_prev1;
+                dq_prev2 = dq_prev1;
+                d2q_prev2 = d2q_prev1;
+                q_prev1 = q;
+                dq_prev1 = dq;
+                d2q_prev1 = d2q;
+                (q, dq, d2q)
+            }
+        };
+        sum += a * q;
+        sum_slope += a * dq;
+        sum_second += a * d2q;
+    }
+    (sum, sum_slope, sum_second)
+}
+
+/// Exact shape operator for a Forbes surface (base conic + `u(1-u) Σ a_m Q_m(u)`).
+fn forbes_shape_operator(
+    curvature: f64,
+    conic_constant: f64,
+    r_max_mm: f64,
+    coefficients: &[f64],
+    p: &Vec3,
+) -> Option<Matrix3<f64>> {
+    let (x, y) = (p.x, p.y);
+    let r2 = x * x + y * y;
+    if !r2.is_finite() {
+        return None;
+    }
+    let inv_rmax2 = 1.0 / (r_max_mm * r_max_mm);
+    let u = r2 * inv_rmax2;
+    if u.is_nan() || u > 1.0 {
+        return None;
+    }
+    let base = super::Conic::from_curvature(curvature, conic_constant).ok()?;
+    let (mut zx, mut zy) = base.sag_gradient(x, y)?;
+    let (mut zxx, mut zxy, mut zyy) = base.sag_hessian(x, y)?;
+
+    let (s, sp, spp) = q_series_with_second(coefficients, u);
+    let one_minus_u = 1.0 - u;
+    let fp = (1.0 - 2.0 * u) * s + u * one_minus_u * sp;
+    let fpp = -2.0 * s + 2.0 * (1.0 - 2.0 * u) * sp + u * one_minus_u * spp;
+
+    let two_fp = 2.0 * inv_rmax2 * fp;
+    let four_fpp = 4.0 * inv_rmax2 * inv_rmax2 * fpp;
+    zx += two_fp * x;
+    zy += two_fp * y;
+    zxx += two_fp + four_fpp * x * x;
+    zxy += four_fpp * x * y;
+    zyy += two_fp + four_fpp * y * y;
+
+    Some(shape_operator_from_derivatives(zx, zy, zxx, zxy, zyy))
 }
 
 /// Conic sag at `r`, and its radial slope where that slope is finite.
@@ -289,6 +363,16 @@ impl Geometry for ForbesQcon {
         Some((slope * x / r, slope * y / r))
     }
 
+    fn shape_operator(&self, p: &Vec3) -> Option<Matrix3<f64>> {
+        forbes_shape_operator(
+            self.curvature,
+            self.conic_constant,
+            self.r_max_mm,
+            &self.coefficients,
+            p,
+        )
+    }
+
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
         self.solve(ray, t_min, aperture, bounds::Region::Domain)
     }
@@ -394,6 +478,10 @@ impl Geometry for ForbesQbfs {
             return Some((0.0, 0.0));
         }
         Some((slope * x / r, slope * y / r))
+    }
+
+    fn shape_operator(&self, p: &Vec3) -> Option<Matrix3<f64>> {
+        forbes_shape_operator(self.curvature, 0.0, self.r_max_mm, &self.coefficients, p)
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {

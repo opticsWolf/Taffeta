@@ -31,12 +31,13 @@
 //! - Both shapes intersect through the shared [`newton`] routine, seeded on
 //!   the base conic.
 
+use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, bounds, make_hit, newton};
+use super::{Geometry, bounds, make_hit, newton, shape_operator_from_derivatives};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
-use crate::types::{Hit, Ray};
+use crate::types::{Hit, Ray, Vec3};
 
 /// Radii below this (mm) are at the vertex, where the polar form is singular.
 const VERTEX_RADIUS: f64 = 1e-12;
@@ -253,6 +254,35 @@ impl Geometry for XyPolynomial {
             }
         }
         Some((zx, zy))
+    }
+
+    fn shape_operator(&self, p: &Vec3) -> Option<Matrix3<f64>> {
+        let (x, y) = (p.x, p.y);
+        let base = self.base_conic()?;
+        let (mut zx, mut zy) = base.sag_gradient(x, y)?;
+        let (mut zxx, mut zxy, mut zyy) = base.sag_hessian(x, y)?;
+        let powers = Powers::for_terms(&self.terms, x, y);
+        for term in &self.terms {
+            let c = term.coefficient;
+            let ix = term.x_power;
+            let iy = term.y_power;
+            if ix > 0 {
+                zx += c * f64::from(ix) * powers.x(ix - 1) * powers.y(iy);
+                if ix > 1 {
+                    zxx += c * f64::from(ix) * f64::from(ix - 1) * powers.x(ix - 2) * powers.y(iy);
+                }
+            }
+            if iy > 0 {
+                zy += c * f64::from(iy) * powers.x(ix) * powers.y(iy - 1);
+                if iy > 1 {
+                    zyy += c * f64::from(iy) * f64::from(iy - 1) * powers.x(ix) * powers.y(iy - 2);
+                }
+            }
+            if ix > 0 && iy > 0 {
+                zxy += c * f64::from(ix) * f64::from(iy) * powers.x(ix - 1) * powers.y(iy - 1);
+            }
+        }
+        Some(shape_operator_from_derivatives(zx, zy, zxx, zxy, zyy))
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {

@@ -745,6 +745,8 @@ pub(crate) fn t_min() -> f64 {
     0.0
 }
 
+pub use crate::differential::{DifferentialTraceResult, trace_differential, trace_with_differential};
+
 /// Traces a ray and insists that it reaches the image surface.
 ///
 /// # Errors

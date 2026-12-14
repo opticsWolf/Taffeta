@@ -127,6 +127,7 @@ use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
+use taffeta_core::differential::{Footprint2D, RayDifferential};
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{Branch, BranchKind, Context, InteractionKind};
 use taffeta_core::nalgebra::Matrix3;
@@ -738,6 +739,12 @@ pub struct TraceResult {
     pub roulette_adjustment: f64,
     /// Every detector hit, in the order the tracer resolved them.
     pub detector_hits: Vec<DetectorHit>,
+    /// Projected 2-D ray-differential footprints parallel to
+    /// [`Self::detector_hits`] when traced with [`Tracer::with_differentials`],
+    /// [`Tracer::with_differential_cell_area`], or
+    /// [`Tracer::trace_with_differentials`]; `None` (zero allocation, 8 bytes)
+    /// when differentials are off.
+    pub detector_footprints: Option<Box<Vec<Footprint2D>>>,
     /// The paths that led to the first [`TraceConfig::max_paths`] detector
     /// hits, up to the terminal absorption.
     pub paths: Vec<PathRecord>,
@@ -763,6 +770,13 @@ impl TraceResult {
     #[must_use]
     pub fn imbalance(&self) -> f64 {
         self.input - self.accounted()
+    }
+
+    /// Projected 2-D ray-differential footprints parallel to
+    /// [`Self::detector_hits`], or empty when differentials were off.
+    #[must_use]
+    pub fn detector_footprints(&self) -> &[Footprint2D] {
+        self.detector_footprints.as_deref().map_or(&[], Vec::as_slice)
     }
 
     /// Whether the ledger closes within `tolerance` absolute energy.
@@ -809,7 +823,7 @@ pub(crate) struct WwState {
 /// lists and the recorded paths are grown once and cleared between rays: a
 /// trace allocates for the tree it explores, not once per ray it starts.
 #[derive(Debug, Default)]
-struct LoopScratch {
+pub(crate) struct LoopScratch {
     /// Candidate list of the surface search.
     candidates: Vec<usize>,
     /// Branches of one interaction.
@@ -1030,6 +1044,9 @@ pub struct Tracer<'a> {
     guide: Option<&'a RouletteGuide>,
     /// Optional opt-in ADRRS weight-window configuration (M3).
     pub(crate) weight_window: Option<&'a WeightWindowConfig>,
+    /// Optional opt-in ray-differential cell area in mm² (L4). `None` keeps
+    /// differentials compiled out of the hot loop.
+    pub(crate) differential_cell_area: Option<f64>,
 }
 
 impl<'a> Tracer<'a> {
@@ -1041,7 +1058,30 @@ impl<'a> Tracer<'a> {
             config,
             guide: None,
             weight_window: None,
+            differential_cell_area: None,
         }
+    }
+
+    /// Enables opt-in first-order ray differentials (L4) with a unit-area
+    /// (`1.0 mm²`) collimated launch basis per ray.
+    ///
+    /// Held on [`Tracer`] (like [`Self::with_weight_window`]) rather than on
+    /// [`TraceConfig`] so the default loops compile without differential state
+    /// when off. For explicit per-ray source cell areas, see
+    /// [`Self::with_differential_cell_area`] or
+    /// [`Self::trace_with_differentials`].
+    #[must_use]
+    pub fn with_differentials(mut self) -> Self {
+        self.differential_cell_area = Some(1.0);
+        self
+    }
+
+    /// Enables opt-in first-order ray differentials (L4) with an isotropic
+    /// collimated launch basis of area `cell_area_mm2` per ray.
+    #[must_use]
+    pub fn with_differential_cell_area(mut self, cell_area_mm2: f64) -> Self {
+        self.differential_cell_area = Some(cell_area_mm2);
+        self
     }
 
     /// Supplies a frozen guide for guided roulette. This skips automatic
@@ -1100,6 +1140,63 @@ impl<'a> Tracer<'a> {
         with_scratch(|scratch| self.trace_one_with(scratch, ray, seed, sampling, None))
     }
 
+    /// Traces one ray with an explicit initial [`RayDifferential`] and stream
+    /// seed.
+    ///
+    /// # Errors
+    /// Propagates surface intersection, interaction and ray construction
+    /// errors from `taffeta-core`.
+    pub fn trace_one_with_differential(
+        &self,
+        ray: &Ray,
+        differential: RayDifferential,
+        seed: u64,
+    ) -> Result<TraceResult> {
+        let empty = RouletteGuide::new(0);
+        let sampling = self.main_sampling(self.guide.unwrap_or(&empty));
+        with_scratch(|scratch| self.trace_one_with_diff_cold(scratch, ray, &differential, seed, sampling, None))
+    }
+
+    /// Traces a batch of rays with matching initial [`RayDifferential`]s, in
+    /// input order.
+    ///
+    /// # Errors
+    /// [`Error::ShapeMismatch`] if `rays.len() != differentials.len()`, or the
+    /// first ray's tracing error.
+    pub fn trace_with_differentials(
+        &self,
+        rays: &[Ray],
+        differentials: &[RayDifferential],
+    ) -> Result<Vec<TraceResult>> {
+        if rays.len() != differentials.len() {
+            return Err(Error::ShapeMismatch(format!(
+                "{} rays against {} differentials",
+                rays.len(),
+                differentials.len()
+            )));
+        }
+        let guide = self.bundle_guide(rays, None)?;
+        let guide = self.guide.unwrap_or(&guide);
+        rays.par_iter()
+            .zip(differentials.par_iter())
+            .enumerate()
+            .map(|(index, (ray, &diff))| {
+                #[allow(clippy::cast_possible_truncation)]
+                let index = index as u64;
+                with_scratch(|scratch| {
+                    self.trace_one_with_diff_cold(
+                        scratch,
+                        ray,
+                        &diff,
+                        Rng::stream_seed(self.config.seed, index),
+                        self.main_sampling(guide),
+                        None,
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// [`Tracer::trace_one`], into buffers that outlive the call.
     ///
     /// The loop is the same either way; sharing the buffers between the rays of
@@ -1112,18 +1209,23 @@ impl<'a> Tracer<'a> {
         sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<TraceResult> {
+        if let Some(area) = self.differential_cell_area {
+            let init_diff = RayDifferential::collimated_isotropic(&ray.direction, area);
+            return self.trace_one_with_diff_cold(scratch, ray, &init_diff, seed, sampling, eyebox);
+        }
         match (self.config.roulette_cutoff(), self.has_weight_window()) {
-            (true, false) => self.trace_one_loop::<true, false>(scratch, ray, seed, sampling, eyebox),
-            (false, false) => self.trace_one_loop::<false, false>(scratch, ray, seed, sampling, eyebox),
-            (true, true) => self.trace_one_loop::<true, true>(scratch, ray, seed, sampling, eyebox),
-            (false, true) => self.trace_one_loop::<false, true>(scratch, ray, seed, sampling, eyebox),
+            (true, false) => self.trace_one_loop::<true, false, false>(scratch, ray, None, seed, sampling, eyebox),
+            (false, false) => self.trace_one_loop::<false, false, false>(scratch, ray, None, seed, sampling, eyebox),
+            (true, true) => self.trace_one_loop::<true, true, false>(scratch, ray, None, seed, sampling, eyebox),
+            (false, true) => self.trace_one_loop::<false, true, false>(scratch, ray, None, seed, sampling, eyebox),
         }
     }
 
-    fn trace_one_loop<const ROULETTE_CUTOFF: bool, const WEIGHT_WINDOW: bool>(
+    pub(crate) fn trace_one_loop<const ROULETTE_CUTOFF: bool, const WEIGHT_WINDOW: bool, const DIFFERENTIALS: bool>(
         &self,
         scratch: &mut LoopScratch,
         ray: &Ray,
+        initial_diff: Option<&RayDifferential>,
         seed: u64,
         mut sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
@@ -1144,6 +1246,7 @@ impl<'a> Tracer<'a> {
             pending_hits,
             ..
         } = scratch;
+        let mut pending_diff: Vec<RayDifferential> = Vec::new();
         let cache_hits = !WEIGHT_WINDOW && sampling.weighted() && cfg.look_ahead();
         pending.clear();
         pending_hits.clear();
@@ -1157,6 +1260,9 @@ impl<'a> Tracer<'a> {
                 rng: Rng::new(seed),
                 path_splits: 0,
             });
+        }
+        if DIFFERENTIALS && let Some(&d) = initial_diff {
+            pending_diff.push(d);
         }
         paths.clear();
         pending.push(Pending {
@@ -1179,6 +1285,7 @@ impl<'a> Tracer<'a> {
         while let Some(item) = pending.pop() {
             let cached = if cache_hits { pending_hits.pop().flatten() } else { None };
             let mut item_ww = if WEIGHT_WINDOW { pending_ww.pop() } else { None };
+            let mut item_diff = if DIFFERENTIALS { pending_diff.pop() } else { None };
             let parent_sample_id = item_ww.as_ref().map_or(seed, |st| st.sample_id);
             let parent_path_splits = item_ww.as_ref().map_or(0, |st| st.path_splits);
             let active_rng: &mut Rng = if WEIGHT_WINDOW {
@@ -1224,6 +1331,9 @@ impl<'a> Tracer<'a> {
                 out.escaped += energy;
                 continue;
             };
+            if DIFFERENTIALS && let Some(ref mut diff) = item_diff {
+                diff.transfer(hit.global.t, &item.ray.direction, &hit.global.normal);
+            }
             let scene_surface = &self.scene.surfaces()[id];
             let (n1, n2) = scene_surface.media(hit.global.front_face, item.ray.wavelength_nm);
             let surface = &scene_surface.surface;
@@ -1288,6 +1398,11 @@ impl<'a> Tracer<'a> {
                             stokes: None,
                             path_key: item.path_key,
                         });
+                        if DIFFERENTIALS && let Some(d) = item_diff {
+                            out.detector_footprints
+                                .get_or_insert_with(|| Box::new(Vec::new()))
+                                .push(d.project_to_detector(&surface.frame, &item.ray.direction));
+                        }
                         if record && out.paths.len() < cfg.max_paths {
                             out.paths.push(recorded(paths, item.path));
                         }
@@ -1300,6 +1415,13 @@ impl<'a> Tracer<'a> {
             if outgoing.is_empty() {
                 continue;
             }
+            let (dn_du, dn_dv) = if DIFFERENTIALS {
+                item_diff.map_or((Vec3::zeros(), Vec3::zeros()), |d| {
+                    d.normal_differentials(surface, &hit)
+                })
+            } else {
+                (Vec3::zeros(), Vec3::zeros())
+            };
             // `energy − removed` rather than `carried`, so an interaction whose
             // weights overshoot 1.0 cannot invent energy along the roulette path.
             let full = energy - removed;
@@ -1468,6 +1590,25 @@ impl<'a> Tracer<'a> {
                     let event_id = u64::from(item.depth);
                     #[allow(clippy::cast_possible_truncation)]
                     let branch_idx = i as u64;
+                    let child_diff = if DIFFERENTIALS {
+                        item_diff.map(|mut d| {
+                            d.apply_branch(
+                                surface,
+                                &hit,
+                                &item.ray.direction,
+                                &child.direction,
+                                branch.kind,
+                                n1.re,
+                                n2.re,
+                                item.ray.wavelength_nm,
+                                &dn_du,
+                                &dn_dv,
+                            );
+                            d
+                        })
+                    } else {
+                        None
+                    };
                     for copy_idx in 0..copies {
                         #[allow(clippy::cast_possible_truncation)]
                         let copy_id = Rng::split_seed(parent_sample_id, event_id, branch_idx, copy_idx as u64);
@@ -1485,6 +1626,9 @@ impl<'a> Tracer<'a> {
                             rng: Rng::new(copy_id),
                             path_splits: next_path_splits,
                         });
+                        if DIFFERENTIALS && let Some(d) = child_diff {
+                            pending_diff.push(d);
+                        }
                     }
                     out.split_stats.peak_pending = out.split_stats.peak_pending.max(pending.len());
                     continue;
@@ -1546,6 +1690,21 @@ impl<'a> Tracer<'a> {
                     from: Some(id),
                     sample,
                 });
+                if DIFFERENTIALS && let Some(mut d) = item_diff {
+                    d.apply_branch(
+                        surface,
+                        &hit,
+                        &item.ray.direction,
+                        &child.direction,
+                        branch.kind,
+                        n1.re,
+                        n2.re,
+                        item.ray.wavelength_nm,
+                        &dn_du,
+                        &dn_dv,
+                    );
+                    pending_diff.push(d);
+                }
                 if cache_hits {
                     pending_hits.push(planned_hits[i]);
                 }
@@ -2402,6 +2561,13 @@ impl PolarizedTraceResult {
         self.trace.accounted()
     }
 
+    /// Projected 2-D ray-differential footprints parallel to
+    /// [`TraceResult::detector_hits`], or empty when differentials were off.
+    #[must_use]
+    pub fn detector_footprints(&self) -> &[Footprint2D] {
+        self.trace.detector_footprints()
+    }
+
     /// Whether the ledger closes within `tolerance` absolute energy.
     #[must_use]
     pub fn closes(&self, tolerance: f64) -> bool {
@@ -2609,17 +2775,20 @@ impl Tracer<'_> {
         sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<PolarizedTraceResult> {
+        if let Some(area) = self.differential_cell_area {
+            let init_diff = RayDifferential::collimated_isotropic(&ray.direction, area);
+            return self.trace_polarized_with_diff_cold(scratch, ray, state, field, &init_diff, seed, sampling, eyebox);
+        }
         match (self.config.roulette_cutoff(), self.has_weight_window()) {
-            (true, false) => {
-                self.trace_polarized_loop::<true, false>(scratch, ray, state, field, seed, sampling, eyebox)
+            (true, false) => self
+                .trace_polarized_loop::<true, false, false>(scratch, ray, state, field, None, seed, sampling, eyebox),
+            (false, false) => self
+                .trace_polarized_loop::<false, false, false>(scratch, ray, state, field, None, seed, sampling, eyebox),
+            (true, true) => {
+                self.trace_polarized_loop::<true, true, false>(scratch, ray, state, field, None, seed, sampling, eyebox)
             }
-            (false, false) => {
-                self.trace_polarized_loop::<false, false>(scratch, ray, state, field, seed, sampling, eyebox)
-            }
-            (true, true) => self.trace_polarized_loop::<true, true>(scratch, ray, state, field, seed, sampling, eyebox),
-            (false, true) => {
-                self.trace_polarized_loop::<false, true>(scratch, ray, state, field, seed, sampling, eyebox)
-            }
+            (false, true) => self
+                .trace_polarized_loop::<false, true, false>(scratch, ray, state, field, None, seed, sampling, eyebox),
         }
     }
 
@@ -2628,12 +2797,17 @@ impl Tracer<'_> {
     // `tests/control_variates.rs::cv_loop_matches_polarized_loop_bit_for_bit`
     // pins both loops to bit-for-bit equality. Update both loops together.
     #[allow(clippy::too_many_arguments)]
-    fn trace_polarized_loop<const ROULETTE_CUTOFF: bool, const WEIGHT_WINDOW: bool>(
+    pub(crate) fn trace_polarized_loop<
+        const ROULETTE_CUTOFF: bool,
+        const WEIGHT_WINDOW: bool,
+        const DIFFERENTIALS: bool,
+    >(
         &self,
         scratch: &mut LoopScratch,
         ray: &Ray,
         state: Option<JonesVector>,
         field: Option<ComplexField>,
+        initial_diff: Option<&RayDifferential>,
         seed: u64,
         mut sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
@@ -2661,6 +2835,7 @@ impl Tracer<'_> {
             prt_walk,
             ..
         } = scratch;
+        let mut pending_diff: Vec<RayDifferential> = Vec::new();
         polarized.clear();
         if WEIGHT_WINDOW {
             pending_ww.clear();
@@ -2669,6 +2844,9 @@ impl Tracer<'_> {
                 rng: Rng::new(seed),
                 path_splits: 0,
             });
+        }
+        if DIFFERENTIALS && let Some(&d) = initial_diff {
+            pending_diff.push(d);
         }
         paths.clear();
         prt_nodes.clear();
@@ -2699,6 +2877,7 @@ impl Tracer<'_> {
 
         while let Some(item) = polarized.pop() {
             let mut item_ww = if WEIGHT_WINDOW { pending_ww.pop() } else { None };
+            let mut item_diff = if DIFFERENTIALS { pending_diff.pop() } else { None };
             let parent_sample_id = item_ww.as_ref().map_or(seed, |st| st.sample_id);
             let parent_path_splits = item_ww.as_ref().map_or(0, |st| st.path_splits);
             let active_rng: &mut Rng = if WEIGHT_WINDOW {
@@ -2750,6 +2929,9 @@ impl Tracer<'_> {
                 out.escaped += energy;
                 continue;
             };
+            if DIFFERENTIALS && let Some(ref mut diff) = item_diff {
+                diff.transfer(hit.global.t, &item.ray.direction, &hit.global.normal);
+            }
             let scene_surface = &self.scene.surfaces()[id];
             let (n1, n2) = scene_surface.media(hit.global.front_face, item.ray.wavelength_nm);
             let surface = &scene_surface.surface;
@@ -2806,6 +2988,13 @@ impl Tracer<'_> {
             };
             let mut carried = 0.0;
             let (mut split_energy, mut dropped_energy, mut drawable) = (0.0_f64, 0.0_f64, 0.0_f64);
+            let (dn_du, dn_dv) = if DIFFERENTIALS && !branches.is_empty() {
+                item_diff.map_or((Vec3::zeros(), Vec3::zeros()), |d| {
+                    d.normal_differentials(surface, &hit)
+                })
+            } else {
+                (Vec3::zeros(), Vec3::zeros())
+            };
             children.clear();
             match cfg.mode {
                 TraceMode::Deterministic => {
@@ -2849,6 +3038,21 @@ impl Tracer<'_> {
                             from: Some(id),
                             sample: Sample::ROOT,
                         });
+                        if DIFFERENTIALS && let Some(mut d) = item_diff {
+                            d.apply_branch(
+                                surface,
+                                &hit,
+                                &item.ray.direction,
+                                &child.direction,
+                                branch.kind,
+                                n1.re,
+                                n2.re,
+                                item.ray.wavelength_nm,
+                                &dn_du,
+                                &dn_dv,
+                            );
+                            pending_diff.push(d);
+                        }
                     }
                 }
                 TraceMode::RussianRoulette => {
@@ -2906,6 +3110,11 @@ impl Tracer<'_> {
                             stokes,
                             path_key: item.path_key,
                         });
+                        if DIFFERENTIALS && let Some(d) = item_diff {
+                            out.detector_footprints
+                                .get_or_insert_with(|| Box::new(Vec::new()))
+                                .push(d.project_to_detector(&surface.frame, &item.ray.direction));
+                        }
                         if record && out.paths.len() < cfg.max_paths {
                             out.paths.push(recorded(paths, item.path));
                         }
@@ -3064,6 +3273,25 @@ impl Tracer<'_> {
                     let event_id = u64::from(item.depth);
                     #[allow(clippy::cast_possible_truncation)]
                     let branch_idx = index as u64;
+                    let child_diff = if DIFFERENTIALS {
+                        item_diff.map(|mut d| {
+                            d.apply_branch(
+                                surface,
+                                &hit,
+                                &item.ray.direction,
+                                &child.direction,
+                                branch.kind,
+                                n1.re,
+                                n2.re,
+                                item.ray.wavelength_nm,
+                                &dn_du,
+                                &dn_dv,
+                            );
+                            d
+                        })
+                    } else {
+                        None
+                    };
                     for copy_idx in 0..copies {
                         #[allow(clippy::cast_possible_truncation)]
                         let copy_id = Rng::split_seed(parent_sample_id, event_id, branch_idx, copy_idx as u64);
@@ -3084,6 +3312,9 @@ impl Tracer<'_> {
                             rng: Rng::new(copy_id),
                             path_splits: next_path_splits,
                         });
+                        if DIFFERENTIALS && let Some(d) = child_diff {
+                            pending_diff.push(d);
+                        }
                     }
                     out.split_stats.peak_pending = out.split_stats.peak_pending.max(polarized.len());
                     continue;
@@ -3157,6 +3388,21 @@ impl Tracer<'_> {
                     from: Some(id),
                     sample,
                 });
+                if DIFFERENTIALS && let Some(mut d) = item_diff {
+                    d.apply_branch(
+                        surface,
+                        &hit,
+                        &item.ray.direction,
+                        &child.direction,
+                        branch.kind,
+                        n1.re,
+                        n2.re,
+                        item.ray.wavelength_nm,
+                        &dn_du,
+                        &dn_dv,
+                    );
+                    pending_diff.push(d);
+                }
             }
         }
 

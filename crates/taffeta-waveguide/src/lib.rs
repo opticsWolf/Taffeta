@@ -88,6 +88,7 @@ pub mod rng;
 pub mod scene;
 pub mod source;
 pub mod trace;
+mod trace_diff;
 pub mod weight_window;
 
 pub use beam::{

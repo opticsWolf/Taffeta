@@ -389,6 +389,11 @@ pub trait Interaction: Send + Sync + core::fmt::Debug {
         None
     }
 
+    /// The focal length in mm when this interaction is an ideal [`ThinLens`].
+    fn thin_lens_focal_length_mm(&self) -> Option<f64> {
+        None
+    }
+
     /// Appends the outgoing branches, primary first. Appending nothing means
     /// the ray is absorbed (stops, detectors) or blocked (evanescent order).
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>);
@@ -508,6 +513,10 @@ impl Interaction for Coated {
 
     fn diffractive(&self) -> Option<&Diffractive> {
         self.interaction.diffractive()
+    }
+
+    fn thin_lens_focal_length_mm(&self) -> Option<f64> {
+        self.interaction.thin_lens_focal_length_mm()
     }
 
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
@@ -890,6 +899,10 @@ pub struct ThinLens {
 }
 
 impl Interaction for ThinLens {
+    fn thin_lens_focal_length_mm(&self) -> Option<f64> {
+        Some(self.focal_length_mm)
+    }
+
     fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
         let d = ctx.direction;
         if d.z.abs() < 1e-15 {

@@ -30,6 +30,8 @@ pub use conic::Conic;
 pub use forbes::{ForbesQbfs, ForbesQcon};
 pub use polynomial::{XyPolynomial, XyTerm, Zernike, noll_to_nm};
 
+use nalgebra::Matrix3;
+
 use crate::aperture::Aperture;
 use crate::types::{Hit, Ray, Vec3};
 
@@ -76,6 +78,22 @@ pub trait Geometry: Send + Sync + core::fmt::Debug {
     fn normal(&self, p: &Vec3) -> Option<Vec3> {
         let (zx, zy) = self.sag_gradient(p.x, p.y)?;
         Some(Vec3::new(zx, zy, -1.0).normalize())
+    }
+
+    /// Shape operator (Weingarten map) of the −z-oriented unit normal at local
+    /// surface point `p`, in 1/mm.
+    ///
+    /// Returns the symmetric 3×3 matrix `S` such that `dn = S · dp` for any
+    /// tangent displacement `dp` on the surface at `p`, with `S · n = 0` and
+    /// `nᵀ · S = 0`. For a sphere of curvature `c = 1/R`, `S = c (I − n nᵀ)`.
+    /// For a hit on the back face (`!hit.front_face`), where `hit.normal` is
+    /// the negated geometric normal, the normal differential is `−S · dp`.
+    ///
+    /// The default implementation evaluates `S` by central finite differences
+    /// of [`Geometry::normal`] in the tangent plane; all built-in analytic
+    /// shapes override this with exact closed-form derivatives.
+    fn shape_operator(&self, p: &Vec3) -> Option<Matrix3<f64>> {
+        shape_operator_fd(self, p)
     }
 
     /// Intersects a ray given in the local frame.
@@ -135,4 +153,48 @@ pub(crate) fn make_hit(ray: &Ray, t: f64, point: Vec3, geometric_normal: Vec3) -
         normal,
         front_face,
     }
+}
+
+/// Builds the symmetric 3×3 shape operator `S` (`dn = S · dp`, `S · n = 0`)
+/// for a graph `z = f(x, y)` from its first partials `(fx, fy)` and second
+/// partials `(fxx, fxy, fyy)`.
+#[inline]
+pub(crate) fn shape_operator_from_derivatives(fx: f64, fy: f64, fxx: f64, fxy: f64, fyy: f64) -> Matrix3<f64> {
+    let g = Vec3::new(fx, fy, -1.0);
+    let inv_l = 1.0 / g.norm();
+    let n = g * inv_l;
+    let proj = Matrix3::identity() - n * n.transpose();
+    let hess = Matrix3::new(fxx, fxy, 0.0, fxy, fyy, 0.0, 0.0, 0.0, 0.0);
+    proj * hess * proj * inv_l
+}
+
+/// Central finite-difference fallback for [`Geometry::shape_operator`].
+///
+/// Steps `±h` along two orthonormal tangent vectors at `p`, projects the
+/// perturbed points onto `z = sag(x, y)`, and differentiates [`Geometry::normal`].
+pub fn shape_operator_fd<G: Geometry + ?Sized>(geom: &G, p: &Vec3) -> Option<Matrix3<f64>> {
+    let n = geom.normal(p)?;
+    // Orthonormal tangent basis (t1, t2) with t1 ⊥ n, t2 = n × t1.
+    let ref_axis = if n.x.abs() < 0.9 { Vec3::x() } else { Vec3::y() };
+    let t1 = (ref_axis - n * ref_axis.dot(&n)).normalize();
+    let t2 = n.cross(&t1);
+
+    let h = 1e-6;
+    let eval_normal = |x: f64, y: f64| -> Option<Vec3> {
+        let z = geom.sag(x, y)?;
+        geom.normal(&Vec3::new(x, y, z))
+    };
+
+    let n1_plus = eval_normal(p.x + h * t1.x, p.y + h * t1.y)?;
+    let n1_minus = eval_normal(p.x - h * t1.x, p.y - h * t1.y)?;
+    let mut dn1 = (n1_plus - n1_minus) / (2.0 * h);
+    dn1 -= n * dn1.dot(&n);
+
+    let n2_plus = eval_normal(p.x + h * t2.x, p.y + h * t2.y)?;
+    let n2_minus = eval_normal(p.x - h * t2.x, p.y - h * t2.y)?;
+    let mut dn2 = (n2_plus - n2_minus) / (2.0 * h);
+    dn2 -= n * dn2.dot(&n);
+
+    let raw = dn1 * t1.transpose() + dn2 * t2.transpose();
+    Some(0.5 * (raw + raw.transpose()))
 }

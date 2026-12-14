@@ -16,6 +16,16 @@ pub trait PhaseProfile: Send + Sync + core::fmt::Debug {
     /// In-plane gradient ∇Φ in rad/mm for order +1 (z component zero).
     fn phase_gradient(&self, x: f64, y: f64, wavelength_nm: f64) -> Vec3;
 
+    /// In-plane second partials `(∂²Φ/∂x², ∂²Φ/∂x∂y, ∂²Φ/∂y²)` in rad/mm² for
+    /// order +1.
+    ///
+    /// Defaults to `(0, 0, 0)` (exact for constant-period gratings). Curved
+    /// phase profiles such as [`RadialPhase`] override this with exact analytic
+    /// derivatives for ray-differential transport.
+    fn phase_hessian(&self, _x: f64, _y: f64, _wavelength_nm: f64) -> (f64, f64, f64) {
+        (0.0, 0.0, 0.0)
+    }
+
     /// Paraxial optical power of order +1 in 1/mm (0 for gratings).
     fn paraxial_power(&self, _wavelength_nm: f64) -> f64 {
         0.0
@@ -93,6 +103,25 @@ impl RadialPhase {
         }
         sum / rho2
     }
+    /// dΦ/d(r²) and d²Φ/d(r²)².
+    fn d_phase_d_r2_and_second(&self, r2: f64) -> (f64, f64) {
+        let rho2 = self.norm_radius_mm * self.norm_radius_mm;
+        let u = r2 / rho2;
+        let mut sum1 = 0.0;
+        let mut sum2 = 0.0;
+        let mut u_pow = 1.0; // u^(i-1)
+        let mut u_pow2 = 1.0; // u^(i-2)
+        for (idx, &a) in self.coefficients.iter().enumerate() {
+            let i = idx as f64 + 1.0;
+            sum1 += a * i * u_pow;
+            u_pow *= u;
+            if idx >= 1 {
+                sum2 += a * i * (i - 1.0) * u_pow2;
+                u_pow2 *= u;
+            }
+        }
+        (sum1 / rho2, sum2 / (rho2 * rho2))
+    }
 }
 
 impl PhaseProfile for RadialPhase {
@@ -111,6 +140,13 @@ impl PhaseProfile for RadialPhase {
         // ∇Φ = dΦ/d(r²) · (2x, 2y)
         let g = 2.0 * self.d_phase_d_r2(x * x + y * y);
         Vec3::new(g * x, g * y, 0.0)
+    }
+
+    fn phase_hessian(&self, x: f64, y: f64, _wavelength_nm: f64) -> (f64, f64, f64) {
+        let (fp, fpp) = self.d_phase_d_r2_and_second(x * x + y * y);
+        let two_fp = 2.0 * fp;
+        let four_fpp = 4.0 * fpp;
+        (two_fp + four_fpp * x * x, four_fpp * x * y, two_fp + four_fpp * y * y)
     }
 
     fn paraxial_power(&self, wavelength_nm: f64) -> f64 {

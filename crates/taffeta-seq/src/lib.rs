@@ -79,6 +79,7 @@ pub mod abcd;
 pub mod aiming;
 pub mod analysis;
 pub mod builder;
+pub mod differential;
 pub mod error;
 pub mod field;
 pub mod footprint;
@@ -100,4 +101,7 @@ pub use polarized::{PolarizedStep, PolarizedTrace, trace_polarized, trace_polari
 pub use system::{
     ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole,
 };
-pub use trace::{BlockReason, SurfaceRecord, TraceBuffers, TraceResult, TraceSummary};
+pub use trace::{
+    BlockReason, DifferentialTraceResult, SurfaceRecord, TraceBuffers, TraceResult, TraceSummary, trace_differential,
+    trace_with_differential,
+};

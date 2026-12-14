@@ -28,12 +28,13 @@
 //!   so the mean-curvature sphere seeds it; the fixed 35-step loop that
 //!   started on the vertex plane is gone.
 
+use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, make_hit, newton};
+use super::{Geometry, make_hit, newton, shape_operator_from_derivatives};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
-use crate::types::{Hit, Ray};
+use crate::types::{Hit, Ray, Vec3};
 
 /// A surface with independent `x` and `y` conic meridians.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -120,6 +121,35 @@ impl Geometry for Biconic {
         let zx = 2.0 * self.cx * x / one_plus_s + weight * (1.0 + self.kx) * self.cx * self.cx * x;
         let zy = 2.0 * self.cy * y / one_plus_s + weight * (1.0 + self.ky) * self.cy * self.cy * y;
         Some((zx, zy))
+    }
+
+    fn shape_operator(&self, p: &Vec3) -> Option<Matrix3<f64>> {
+        let (x, y) = (p.x, p.y);
+        let sheet = self.sheet(x, y);
+        if sheet.is_nan() || sheet <= 0.0 {
+            return None;
+        }
+        let s = sheet.sqrt();
+        let d = 1.0 + s;
+        let ax = (1.0 + self.kx) * self.cx * self.cx;
+        let ay = (1.0 + self.ky) * self.cy * self.cy;
+        let num = self.cx * x * x + self.cy * y * y;
+        let inv_sd2 = 1.0 / (s * d * d);
+        let w = num * inv_sd2;
+        let coeff_x = 2.0 * self.cx / d + w * ax;
+        let coeff_y = 2.0 * self.cy / d + w * ay;
+        let zx = coeff_x * x;
+        let zy = coeff_y * y;
+
+        let factor = w * (1.0 + 3.0 * s) / (sheet * d);
+        let wx = 2.0 * self.cx * x * inv_sd2 + factor * ax * x;
+        let wy = 2.0 * self.cy * y * inv_sd2 + factor * ay * y;
+
+        let zxx = coeff_x + x * (2.0 * self.cx * ax * x * inv_sd2 + ax * wx);
+        let zxy = x * (2.0 * self.cx * ay * y * inv_sd2 + ax * wy);
+        let zyy = coeff_y + y * (2.0 * self.cy * ay * y * inv_sd2 + ay * wy);
+
+        Some(shape_operator_from_derivatives(zx, zy, zxx, zxy, zyy))
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
@@ -239,6 +269,36 @@ impl Geometry for Toroidal {
         let s = radicand.sqrt();
         let sign = self.sign();
         Some((sign * x / s, sign * term * dzy / s))
+    }
+
+    fn shape_operator(&self, p: &Vec3) -> Option<Matrix3<f64>> {
+        let (x, y) = (p.x, p.y);
+        let base_sheet = 1.0 - (1.0 + self.ky) * self.cy * self.cy * y * y;
+        if base_sheet.is_nan() || base_sheet <= 0.0 {
+            return None;
+        }
+        let bs = base_sheet.sqrt();
+        let zy = self.cy * y * y / (1.0 + bs);
+        let dzy = self.cy * y / bs;
+        let d2zy = self.cy / (base_sheet * bs);
+
+        let term = self.rx_mm - zy;
+        let radicand = term * term - x * x;
+        if radicand.is_nan() || radicand <= 0.0 {
+            return None;
+        }
+        let s = radicand.sqrt();
+        let inv_s = 1.0 / s;
+        let inv_s3 = inv_s / radicand;
+        let sign = self.sign();
+
+        let zx = sign * x * inv_s;
+        let zy_grad = sign * term * dzy * inv_s;
+        let zxx = sign * term * term * inv_s3;
+        let zxy = sign * x * term * dzy * inv_s3;
+        let zyy = sign * (term * d2zy * inv_s + dzy * dzy * x * x * inv_s3);
+
+        Some(shape_operator_from_derivatives(zx, zy_grad, zxx, zxy, zyy))
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {

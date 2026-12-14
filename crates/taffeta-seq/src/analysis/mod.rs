@@ -34,7 +34,9 @@ pub mod seidel;
 pub mod spot;
 pub mod zernike;
 
-pub use irradiance::{DEFAULT_AUTO_GRID_PADDING, IrradianceAnalysis, IrradianceSamples, IrradianceSurface};
+pub use irradiance::{
+    DEFAULT_AUTO_GRID_PADDING, DifferentialSamples, IrradianceAnalysis, IrradianceSamples, IrradianceSurface,
+};
 pub use mtf::{Mtf, MtfCurve, MtfErrorTarget, MtfKind, SampledMtf, SampledMtfResult, diffraction_limited_mtf};
 pub use opd::{OpdFan, PupilSample, Wavefront};
 pub use polarized::{PolarizedPupilMap, PolarizedPupilPoint};

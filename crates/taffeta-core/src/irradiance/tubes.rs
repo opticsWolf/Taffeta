@@ -578,6 +578,8 @@ impl Estimator for RayTubes {
                 unmeshed_energy,
                 unmeshed_rays,
                 outside_energy,
+                invalid_rays: 0,
+                invalid_energy: 0.0,
             },
             folds: FoldReport {
                 flipped_tubes,
@@ -816,6 +818,8 @@ impl Estimator for RayTubes {
                 unmeshed_energy,
                 unmeshed_rays,
                 outside_energy,
+                invalid_rays: 0,
+                invalid_energy: 0.0,
             },
             folds: FoldReport {
                 flipped_tubes,
