@@ -2,8 +2,10 @@
 
 use taffeta_color::{Observer, cmf, uv_prime, wavelength_display_rgb, xyz_to_display_rgb};
 use taffeta_view::colour::{
-    ColourRequest, Estimator, Source, White, analyse, spectral_locus, wavelength_legend,
+    ColourRequest, Estimator, Source, White, analyse, analyse_configured, spectral_locus,
+    wavelength_legend,
 };
+use taffeta_view::config::{Branching, ControlVariate, Domain, Settings, Solver};
 use taffeta_view::presets::Preset;
 
 #[test]
@@ -14,6 +16,49 @@ fn integrated_d65_displays_white() -> Result<(), Box<dyn std::error::Error>> {
             .iter()
             .all(|value| (1.0 - value).abs() <= 1.0 / 255.0)
     );
+    Ok(())
+}
+
+#[test]
+fn configured_hero_polarized_beam_and_control_trace_light() -> Result<(), Box<dyn std::error::Error>>
+{
+    let request = ColourRequest {
+        preset: Preset::Cascade,
+        source: Source::D65,
+        estimator: Estimator::Nearest,
+        white: White::D65,
+    };
+    let mut hero = Settings {
+        rays: 64,
+        ..Settings::default()
+    };
+    hero.hero.wavelengths = 3;
+    hero.hero.batches = 3;
+    let controlled = Settings {
+        solver: Solver::Stochastic,
+        rays: 16,
+        branching: Branching::Plain,
+        polarized: true,
+        control_variate: ControlVariate::Unit,
+        domain: Domain::Fixed,
+        ..Settings::default()
+    };
+    let beam = Settings {
+        solver: Solver::Beam,
+        rays: 8,
+        polarized: true,
+        domain: Domain::Fixed,
+        ..Settings::default()
+    };
+    for settings in [hero, controlled, beam] {
+        let report = analyse_configured(request.clone(), Some(&settings), None, |_, _| true)?
+            .ok_or("Trace unexpectedly cancelled")?;
+        assert!(
+            report.map.summary.included_cells > 0,
+            "{:?}",
+            settings.solver
+        );
+    }
     Ok(())
 }
 
@@ -67,7 +112,7 @@ fn cascade_analysis_can_be_cancelled_and_reports_cell_and_summary_uncertainties(
         estimator: Estimator::Nearest,
         white: White::D65,
     };
-    assert!(analyse(request, |_, _| false)?.is_none());
+    assert!(analyse(request.clone(), |_, _| false)?.is_none());
     let result = analyse(request, |_, _| true)?.ok_or("Trace unexpectedly cancelled")?;
     assert!(result.map.summary.included_cells > 0);
     assert!(result.map.summary_uncertainty.is_some());

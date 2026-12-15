@@ -3,6 +3,7 @@ struct Camera {
     eye: vec4<f32>,
     section: vec4<f32>,
     options: vec4<u32>,
+    grid: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -28,5 +29,5 @@ fn fs_ray(input: VertexOutput) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    return vec4(input.color, 1.0);
+    return select(vec4(input.color, 1.0), camera.grid, all(input.color == vec3(0.0)));
 }

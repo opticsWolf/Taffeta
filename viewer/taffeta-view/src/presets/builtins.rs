@@ -2,7 +2,7 @@ use taffeta::{
     Achromat, AchromatSpec, CouplerRegion, DiffractiveSlabSpec, Singlet, SingletSpec, SlabMedia,
 };
 use taffeta_seq::builder::SystemBuilder;
-use taffeta_waveguide::{Face, turning_normal};
+use taffeta_waveguide::{Face, Pentaprism, PentaprismFace, turning_normal};
 
 use super::*;
 
@@ -26,11 +26,13 @@ pub enum Preset {
     Facets,
     /// Two orthogonal rows of reflective facets.
     Facets2d,
+    /// Two-reflection prism with editable face treatments.
+    Pentaprism,
 }
 
 impl Preset {
     /// Presets in toolbar order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Singlet,
         Self::Achromat,
         Self::Cooke,
@@ -39,6 +41,7 @@ impl Preset {
         Self::Cascade,
         Self::Facets,
         Self::Facets2d,
+        Self::Pentaprism,
     ];
 
     /// Command-line identifier.
@@ -52,6 +55,7 @@ impl Preset {
             Self::Cascade => "cascade",
             Self::Facets => "facets",
             Self::Facets2d => "facets-2d",
+            Self::Pentaprism => "pentaprism",
         }
     }
 
@@ -66,6 +70,7 @@ impl Preset {
             Self::Cascade => "40-mirror cascade",
             Self::Facets => "40-facet array",
             Self::Facets2d => "2-D facet array",
+            Self::Pentaprism => "Pentaprism",
         }
     }
 
@@ -80,8 +85,35 @@ impl Preset {
             Self::Cascade => cascade(),
             Self::Facets => facets(),
             Self::Facets2d => facets_2d(),
+            Self::Pentaprism => pentaprism(),
         }
     }
+}
+
+fn pentaprism() -> PresetResult<Prescription> {
+    let mut prism = Pentaprism::new(constant("Prism glass", 1.52), air(), 20.0, 15.0)?;
+    let mut scene = std::mem::take(prism.scene_mut());
+    let entrance = scene
+        .surface(prism.surface(PentaprismFace::Entrance))
+        .ok_or("Missing prism entrance")?
+        .surface
+        .frame;
+    let exit = scene
+        .surface(prism.surface(PentaprismFace::Exit))
+        .ok_or("Missing prism exit")?
+        .surface
+        .frame;
+    let aim = -entrance.axis();
+    let mut rays = Vec::new();
+    for x in -2..=2 {
+        for y in -2..=2 {
+            let origin = entrance.to_global_point(Vec3::new(f64::from(x), f64::from(y), 4.0));
+            rays.push(Ray::new(origin, aim, GREEN_NM, 1.0 / 25.0)?);
+        }
+    }
+    let exit_frame = Frame::looking_along(exit.origin() + 5.0 * exit.axis(), exit.axis())?;
+    detector(&mut scene, exit_frame, Aperture::rectangular(11.0, 8.0));
+    Ok(Prescription::Waveguide { scene, rays })
 }
 
 fn singlet() -> PresetResult<Prescription> {

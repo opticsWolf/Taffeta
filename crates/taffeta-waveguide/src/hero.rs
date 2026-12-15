@@ -111,6 +111,20 @@ enum ImportanceKind {
 }
 
 impl HeroImportance {
+    /// Continuous sampling density in inverse nanometres.
+    ///
+    /// A fixed wavelength is a delta distribution and returns `None`.
+    #[must_use]
+    pub fn pdf(&self, wavelength_nm: f64) -> Option<f64> {
+        match &self.kind {
+            ImportanceKind::Fixed(_) => None,
+            ImportanceKind::Tabulated { importance, .. } => Some(importance.pdf(wavelength_nm)),
+            ImportanceKind::VisibleFallback { .. } => {
+                Some(taffeta_core::sampling::visible_wavelengths_pdf(wavelength_nm))
+            }
+        }
+    }
+
     /// Builds a compiled importance sampler from `source` and `density`.
     ///
     /// For product densities ([`HeroDensity::Color`], [`HeroDensity::Photometry`],

@@ -1,3 +1,4 @@
+use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -10,15 +11,17 @@ use d3rs::scale::{LinearScale, Scale};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Selectable, Sizable};
-use gpui_px::{ChartTheme, ColorScale, heatmap, line};
+use gpui_component::resizable::{ResizablePanelGroup, resizable_panel};
+use gpui_component::{ActiveTheme, Disableable, IconName, Selectable, Sizable};
+use gpui_px::{ColorScale, heatmap, line};
 use taffeta_view::colour::{
-    ColourAnalysis, ColourRequest, Estimator, MetricGrid, Source, SourceSpectrum, White, analyse,
-    spectral_locus, srgb_triangle, wavelength_legend,
+    ColourAnalysis, ColourRequest, Estimator, MetricGrid, Source, SourceSpectrum, White,
+    analyse_configured, spectral_locus, srgb_triangle, wavelength_legend,
 };
+use taffeta_view::preferences::{ConfigDocument, Preferences};
 use taffeta_view::presets::Preset;
 
-use crate::Viewer;
+use crate::{Viewer, style};
 
 #[derive(Default)]
 struct Job {
@@ -29,7 +32,7 @@ struct Job {
 
 pub(crate) struct ColourPanel {
     pub(crate) open: bool,
-    source: Source,
+    pub(crate) source: Source,
     estimator: Estimator,
     white: White,
     full_delta_e: bool,
@@ -79,7 +82,7 @@ impl ColourPanel {
     }
 
     pub(crate) fn source(&self) -> Source {
-        self.source
+        self.source.clone()
     }
 
     pub(crate) fn drop_image(&mut self, window: &mut Window) {
@@ -88,7 +91,7 @@ impl ColourPanel {
         }
     }
 
-    fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         if let Some(job) = self.job.take() {
             job.cancelled.store(true, Relaxed);
         }
@@ -123,6 +126,9 @@ impl Drop for ColourPanel {
 
 impl Viewer {
     pub(crate) fn start_colour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hero.open {
+            self.refresh_hero_preview();
+        }
         let Some(preset) = self.preset.filter(|p| !Estimator::choices(*p).is_empty()) else {
             return;
         };
@@ -142,21 +148,28 @@ impl Viewer {
         }
         let request = ColourRequest {
             preset,
-            source: state.source,
+            source: state.source.clone(),
             estimator: state.estimator,
             white: state.white,
         };
         let worker_job = job.clone();
+        let edited = self.model.current().waveguide();
+        let settings = self.trace.explicit.then(|| self.trace.settings.clone());
         let result = cx.background_executor().spawn(async move {
             let spectrum = request
                 .source
                 .spectrum()
                 .map_err(|error| error.to_string())?;
-            let report = analyse(request, |done, total| {
-                worker_job.total.store(total, Relaxed);
-                worker_job.done.store(done, Relaxed);
-                !worker_job.cancelled.load(Relaxed)
-            })
+            let report = analyse_configured(
+                request,
+                settings.as_ref(),
+                edited.as_ref(),
+                |done, total| {
+                    worker_job.total.store(total, Relaxed);
+                    worker_job.done.store(done, Relaxed);
+                    !worker_job.cancelled.load(Relaxed)
+                },
+            )
             .map_err(|error| error.to_string())?;
             Ok::<_, String>((spectrum, report, Instant::now()))
         });
@@ -222,53 +235,79 @@ impl Viewer {
         self.preset.filter(|p| !Estimator::choices(*p).is_empty())?;
         Some(
             Button::new("colour-panel")
+                .small()
                 .outline()
+                .tooltip("Open the colour analysis pane")
                 .label("Colour")
-                .selected(self.colour.open)
+                .icon(IconName::Palette)
+                .selected(self.colour.open && !self.hero.open && !self.sources.open)
                 .on_click(cx.listener(|viewer, _, window, cx| {
-                    viewer.colour.open = !viewer.colour.open;
+                    let was_visible =
+                        viewer.colour.open && !viewer.sources.open && !viewer.hero.open;
+                    viewer.sources.open = false;
+                    viewer.hero.open = false;
+                    viewer.dock_maximized = false;
+                    viewer.colour.open = !was_visible;
                     if viewer.colour.open
                         && viewer.colour.result.is_none()
                         && !viewer.colour.pending()
                     {
                         viewer.start_colour(window, cx);
-                    } else if !viewer.colour.open {
-                        viewer.colour.cancel();
                     }
                     cx.notify();
                 })),
         )
     }
 
-    pub(crate) fn colour_dashboard(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn colour_dashboard(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let state = &self.colour;
-        let sources = Source::ALL.map(|source| {
-            choice(source.label(), source == state.source).on_click(cx.listener(
-                move |v, _, window, cx| {
-                    if source != v.colour.source {
-                        v.colour.source = source;
-                        v.start_colour(window, cx);
-                    }
-                },
-            ))
-        });
+        let solver = self.trace.settings.solver;
+        let controlled = self.trace.explicit && self.trace.settings.coefficient().is_some();
         let estimators = self
             .preset
             .into_iter()
             .flat_map(Estimator::choices)
             .map(|&estimator| {
-                choice(estimator.label(), estimator == state.estimator).on_click(cx.listener(
-                    move |v, _, window, cx| {
-                        if estimator != v.colour.estimator {
+                use taffeta_view::config::Solver;
+                let disabled = match (solver, estimator) {
+                    (_, Estimator::M1) => None,
+                    (Solver::Stochastic, Estimator::Kde) => {
+                        Some("Shared KDE uses the hero hit estimator")
+                    }
+                    _ if controlled && estimator != Estimator::Nearest => {
+                        Some("The control-variate beam baseline uses nearest-cell accumulation")
+                    }
+                    _ => None,
+                };
+                let selected = if solver == Solver::Beam {
+                    estimator == Estimator::M1
+                } else {
+                    estimator == state.estimator
+                };
+                choice(estimator.label(), selected)
+                    .disabled(disabled.is_some())
+                    .when_some(disabled, Button::tooltip)
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        if estimator != v.colour.estimator
+                            || (estimator == Estimator::M1)
+                                != (v.trace.settings.solver == Solver::Beam)
+                        {
                             v.colour.estimator = estimator;
+                            if estimator == Estimator::M1 {
+                                v.trace.settings.solver = taffeta_view::config::Solver::Beam;
+                            } else if v.trace.settings.solver == taffeta_view::config::Solver::Beam
+                            {
+                                v.trace.settings.solver = taffeta_view::config::Solver::Hero;
+                            }
                             v.start_colour(window, cx);
                         }
-                    },
-                ))
+                    }))
             });
         let whites = White::ALL.map(|white| {
             Button::new(("white", white as usize))
+                .small()
                 .label(white.label())
+                .tooltip("Reference white for colour differences and chromaticity")
                 .outline()
                 .selected(white == state.white)
                 .on_click(cx.listener(move |v, _, window, cx| {
@@ -283,7 +322,15 @@ impl Viewer {
             .flex_wrap()
             .items_center()
             .gap_4()
-            .child(control_group("Source", sources))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_xs()
+                    .child("Source")
+                    .child(self.source_menu("colour-source", false, cx)),
+            )
             .child(control_group("Estimator", estimators))
             .child(control_group("White", whites));
         let status = if let Some(job) = &state.job {
@@ -298,13 +345,15 @@ impl Viewer {
                 Button::new("cancel-trace")
                     .outline()
                     .label("Cancel")
+                    .icon(IconName::Close)
+                    .tooltip("Stop the current colour trace")
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.colour.cancel();
                         cx.notify();
                     })),
             )
         } else if let Some(error) = &state.error {
-            div().text_color(rgb(0xfda79e)).child(error.clone())
+            div().text_color(cx.theme().danger).child(error.clone())
         } else if let Some(result) = &state.result {
             div().child(format!(
                 "{} / {} lit cells · {:.0} ms · {}",
@@ -321,24 +370,124 @@ impl Viewer {
                 Button::new("restart-trace")
                     .outline()
                     .label("Run")
+                    .tooltip("Start the colour trace")
                     .on_click(cx.listener(|v, _, window, cx| v.start_colour(window, cx))),
             )
         };
+        let split = state
+            .result
+            .as_ref()
+            .zip(state.spectrum.as_ref())
+            .map(|(report, spectrum)| {
+                let spectra = scroll_section("colour-spectra", "Spectrum", cx)
+                    .child(spectrum_card(spectrum, cx));
+                let chroma = scroll_section("colour-chromaticity", "Chromaticity", cx)
+                    .child(chromaticity_card(report, state.display_rgb.clone(), cx));
+                let maps = scroll_section("colour-maps", "Detector maps", cx)
+                    .child(self.true_colour_card(report, cx))
+                    .child(self.metric_card(
+                        report,
+                        2,
+                        "Luminance · relative Y",
+                        &report.luminance,
+                        None,
+                        ColorScale::Inferno,
+                        cx,
+                    ))
+                    .child(self.metric_card(
+                        report,
+                        3,
+                        "CCT · K",
+                        &report.cct,
+                        None,
+                        ColorScale::Coolwarm,
+                        cx,
+                    ));
+                let differences = scroll_section("colour-differences", "Colour differences", cx)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_3()
+                            .child(self.metric_card(
+                                report,
+                                0,
+                                "Δu′v′",
+                                &report.uv,
+                                Some(0.004),
+                                ColorScale::Viridis,
+                                cx,
+                            ))
+                            .child(self.metric_card(
+                                report,
+                                1,
+                                if state.full_delta_e {
+                                    "ΔE00 · includes lightness"
+                                } else {
+                                    "ΔE00 · chroma only"
+                                },
+                                if state.full_delta_e {
+                                    &report.de_full
+                                } else {
+                                    &report.de_chroma
+                                },
+                                Some(1.0),
+                                ColorScale::Viridis,
+                                cx,
+                            )),
+                    )
+                    .child(summary_card(report, cx));
+                let width = f32::from(window.viewport_size().width).max(240.0);
+                let height = ((f32::from(window.viewport_size().height) - 82.0)
+                    * if self.dock_maximized {
+                        1.0
+                    } else {
+                        self.preferences.dock
+                    }
+                    - 130.0)
+                    .max(220.0);
+                let upper = self.colour_split(
+                    "colour-upper",
+                    Axis::Horizontal,
+                    (spectra, chroma),
+                    width,
+                    |prefs| &mut prefs.colour_spectrum,
+                    cx,
+                );
+                let lower = self.colour_split(
+                    "colour-lower",
+                    Axis::Horizontal,
+                    (maps, differences),
+                    width,
+                    |prefs| &mut prefs.colour_maps,
+                    cx,
+                );
+                self.colour_split(
+                    "colour-rows",
+                    Axis::Vertical,
+                    (upper, lower),
+                    height,
+                    |prefs| &mut prefs.colour_upper,
+                    cx,
+                )
+            });
         div()
             .size_full()
-            .bg(rgb(0x101722))
-            .text_color(rgb(0xe4ecf7))
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
             .child(
                 div()
-                    .id("colour-dashboard")
-                    .overflow_y_scroll()
-                    .size_full()
-                    .p_3()
+                    .px_3()
+                    .py_2()
+                    .flex_none()
                     .flex()
                     .flex_col()
-                    .gap_3()
+                    .gap_2()
                     .child(controls)
-                    .child(status.text_xs().text_color(rgb(0xa6b8ce)))
+                    .child(status.text_xs().text_color(cx.theme().muted_foreground))
                     .children(
                         state
                             .result
@@ -347,87 +496,72 @@ impl Viewer {
                             .map(|warning| {
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(0xf5c583))
+                                    .text_color(cx.theme().warning)
                                     .child(warning.clone())
                             }),
-                    )
-                    .children(state.result.as_ref().and_then(|report| {
-                        state.spectrum.as_ref().map(|spectrum| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .gap_3()
-                                        .child(spectrum_card(spectrum))
-                                        .child(self.true_colour_card(report, cx))
-                                        .child(chromaticity_card(
-                                            report,
-                                            state.display_rgb.clone(),
-                                        )),
-                                )
-                                .child(div().flex().flex_wrap().gap_3().children([
-                                    self.metric_card(
-                                        report,
-                                        0,
-                                        "Δu′v′",
-                                        &report.uv,
-                                        Some(0.004),
-                                        ColorScale::Viridis,
-                                        cx,
-                                    ),
-                                    self.metric_card(
-                                        report,
-                                        1,
-                                        if state.full_delta_e {
-                                            "ΔE00 · includes lightness"
-                                        } else {
-                                            "ΔE00 · chroma only"
-                                        },
-                                        if state.full_delta_e {
-                                            &report.de_full
-                                        } else {
-                                            &report.de_chroma
-                                        },
-                                        Some(1.0),
-                                        ColorScale::Viridis,
-                                        cx,
-                                    ),
-                                    self.metric_card(
-                                        report,
-                                        2,
-                                        "Luminance · relative Y",
-                                        &report.luminance,
-                                        None,
-                                        ColorScale::Inferno,
-                                        cx,
-                                    ),
-                                    self.metric_card(
-                                        report,
-                                        3,
-                                        "CCT · K",
-                                        &report.cct,
-                                        None,
-                                        ColorScale::Coolwarm,
-                                        cx,
-                                    ),
-                                ]))
-                                .child(summary_card(report))
-                        })
-                    })),
+                    ),
             )
+            .children(split.map(|split| div().flex_1().min_h_0().child(split)))
+    }
+
+    fn colour_split(
+        &self,
+        id: &'static str,
+        axis: Axis,
+        (first, second): (impl IntoElement, impl IntoElement),
+        total_size: f32,
+        preference: fn(&mut Preferences) -> &mut f32,
+        cx: &Context<Self>,
+    ) -> ResizablePanelGroup {
+        let mut saved = self.preferences;
+        let fraction = preference(&mut saved).clamp(0.15, 0.85);
+        let entity = cx.entity().downgrade();
+        ResizablePanelGroup::new(id)
+            .axis(axis)
+            .child(
+                resizable_panel()
+                    .size(px(total_size * fraction))
+                    .size_range(px(110.0)..Pixels::MAX)
+                    .child(first),
+            )
+            .child(
+                resizable_panel()
+                    .size(px(total_size * (1.0 - fraction)))
+                    .size_range(px(110.0)..Pixels::MAX)
+                    .child(second),
+            )
+            .on_resize(move |panels, _, cx| {
+                let Some(&[first, second]) = panels.read(cx).sizes().get(..2) else {
+                    return;
+                };
+                let first = f32::from(first);
+                let total = first + f32::from(second);
+                if total > 0.0 {
+                    let _ = entity.update(cx, |viewer, cx| {
+                        *preference(&mut viewer.preferences) = first / total;
+                        if let Err(error) = viewer.preferences.save() {
+                            viewer.message = Some(format!("Preferences: {error}"));
+                        }
+                        cx.notify();
+                    });
+                }
+            })
+    }
+
+    pub(crate) fn trace_progress(&self) -> Option<String> {
+        let job = self.colour.job.as_ref()?;
+        let total = job.total.load(Relaxed);
+        let done = job.done.load(Relaxed).min(total);
+        Some(format!("Tracing · {}%", 100 * done / total.max(1)))
     }
 
     fn true_colour_card(&self, report: &ColourAnalysis, cx: &mut Context<Self>) -> Div {
         let state = &self.colour;
         let grid = report.map.grid;
         let aspect = (grid.x_mm.1 - grid.x_mm.0) / (grid.y_mm.1 - grid.y_mm.0);
-        let width = (152.0 * aspect).min(304.0);
+        let width = (126.0 * aspect).min(304.0);
         let height = width / aspect;
-        card("Eyebox true colour", 340.0)
+        card("Eyebox true colour", 340.0, cx)
             .child(
                 div()
                     .h(px(154.0))
@@ -450,6 +584,7 @@ impl Viewer {
                         Button::new("exposure-down")
                             .outline()
                             .label("−")
+                            .tooltip("Reduce display exposure by half a stop")
                             .on_click(cx.listener(|v, _, w, cx| {
                                 v.colour.stops = (v.colour.stops - 0.5).max(-6.0);
                                 v.colour.update_image(w);
@@ -459,21 +594,27 @@ impl Viewer {
                     .child(format!("Exposure {:+.1} EV", state.stops))
                     .child(
                         Button::new("exposure-up")
+                            .small()
                             .outline()
-                            .label("+")
+                            .icon(IconName::Plus)
+                            .tooltip("Increase display exposure by half a stop")
                             .on_click(cx.listener(|v, _, w, cx| {
                                 v.colour.stops = (v.colour.stops + 0.5).min(6.0);
                                 v.colour.update_image(w);
                                 cx.notify();
                             })),
                     )
-                    .child(Button::new("exposure-auto").ghost().label("Auto").on_click(
-                        cx.listener(|v, _, w, cx| {
-                            v.colour.stops = 0.0;
-                            v.colour.update_image(w);
-                            cx.notify();
-                        }),
-                    )),
+                    .child(
+                        Button::new("exposure-auto")
+                            .ghost()
+                            .label("Auto")
+                            .tooltip("Restore automatic exposure")
+                            .on_click(cx.listener(|v, _, w, cx| {
+                                v.colour.stops = 0.0;
+                                v.colour.update_image(w);
+                                cx.notify();
+                            })),
+                    ),
             )
     }
 
@@ -513,10 +654,11 @@ impl Viewer {
                 (lo.min(x), hi.max(x))
             });
         let palette_for_chart = palette.clone();
+        let masked = D3Color::from_hex(style::rgb_hex(cx.theme().background));
         let color = ColorScale::custom(move |t| {
             let value = z_lo + t * (z_hi - z_lo);
             if value < lo - (hi - lo) * 0.01 {
-                D3Color::from_hex(0x111823)
+                masked
             } else {
                 palette_for_chart.map((value - lo) / (hi - lo))
             }
@@ -571,7 +713,7 @@ impl Viewer {
         )
         .size_full();
         let left = AxisConfig::left().total_size();
-        let plot = clipped_chart(chart.ok(), left, [w as f32, h as f32]).child(
+        let plot = clipped_chart(chart.ok(), left, [w as f32, h as f32], cx).child(
             div()
                 .id(("metric-hover", id))
                 .absolute()
@@ -652,16 +794,26 @@ impl Viewer {
                     _ => format!("Cell {}, {} · undefined", i % nx + 1, i / nx + 1),
                 },
             );
-        card(title, 300.0)
+        card(title, 300.0, cx)
             .child(chart_axes(
+                (
+                    title,
+                    ["Detector x, in millimetres", "Detector y, in millimetres"],
+                ),
                 plot,
                 [w as f32, h as f32],
                 grid.x_mm,
                 grid.y_mm,
                 None,
+                cx,
             ))
             .child(legend_strip(strip, &scale, [lo, hi], numeric))
-            .child(div().text_xs().text_color(rgb(0xa6b8ce)).child(footer))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(footer),
+            )
             .when(id == 1, |card| {
                 card.child(
                     div().child(
@@ -673,6 +825,7 @@ impl Viewer {
                             } else {
                                 "Include lightness"
                             })
+                            .tooltip("Include differences in lightness in the CIEDE2000 metric")
                             .on_click(cx.listener(|viewer, _, _, cx| {
                                 viewer.colour.full_delta_e = !viewer.colour.full_delta_e;
                                 cx.notify();
@@ -714,8 +867,41 @@ fn measure_trace_frames(
     window.refresh();
 }
 
+fn scroll_section(id: &'static str, title: &'static str, cx: &App) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size_full()
+        .overflow_scroll()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .child(
+            div()
+                .flex_none()
+                .pb_1()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+}
+
 fn choice(label: &'static str, selected: bool) -> Button {
-    Button::new(label).outline().label(label).selected(selected)
+    Button::new(label)
+        .small()
+        .outline()
+        .label(label)
+        .selected(selected)
+        .tooltip(match label {
+            "Nearest" => "Put each hit in its nearest detector cell",
+            "CIC" => "Spread each hit across neighboring cells with linear weights",
+            "Shared KDE" => "Smooth hits with a shared kernel bandwidth",
+            "M1" => "Integrate beam footprints over the detector",
+            _ => "Select this estimator",
+        })
 }
 
 fn control_group(label: &'static str, buttons: impl IntoIterator<Item = Button>) -> Div {
@@ -728,7 +914,7 @@ fn control_group(label: &'static str, buttons: impl IntoIterator<Item = Button>)
         .children(buttons)
 }
 
-fn card(title: &'static str, width: f32) -> Div {
+fn card(title: &'static str, width: f32, cx: &App) -> Div {
     div()
         .w(px(width))
         .flex()
@@ -736,8 +922,8 @@ fn card(title: &'static str, width: f32) -> Div {
         .gap_1()
         .rounded_md()
         .border_1()
-        .border_color(rgb(0x2a394f))
-        .bg(rgb(0x182233))
+        .border_color(cx.theme().border)
+        .bg(cx.theme().popover)
         .p_2()
         .child(
             div()
@@ -842,24 +1028,17 @@ pub(crate) fn wavelength_strip() -> Div {
     ))
 }
 
-fn spectrum_card(spectrum: &SourceSpectrum) -> Div {
+pub(crate) fn spectrum_card(spectrum: &SourceSpectrum, cx: &App) -> Div {
     let (x, y): (Vec<_>, Vec<_>) = spectrum.samples.iter().map(|p| (p.nm, p.density)).unzip();
     let peak = y.iter().copied().fold(0.0, f64::max);
-    let plot_size = [322.0, 140.0];
+    let plot_size = [322.0, 110.0];
     let chart = line(&x, &y)
         .size(plot_size[0] + 70.0, plot_size[1] + 40.0)
         .x_range(380.0, 780.0)
         .y_range(0.0, 1.08 * peak)
-        .color(0xf0f5ff)
+        .color(style::rgb_hex(cx.theme().foreground))
         .stroke_width(1.1)
-        .theme(ChartTheme {
-            plot_background: rgb(0x101722),
-            grid_color: rgb(0x293950),
-            axis_line_color: rgb(0x6a819e),
-            axis_label_color: rgb(0xc9d7e8),
-            title_color: rgb(0xe4ecf7),
-            legend_text_color: rgb(0xe4ecf7),
-        });
+        .theme(style::plot_theme(cx));
     let chart = spectrum
         .samples
         .iter()
@@ -875,9 +1054,23 @@ fn spectrum_card(spectrum: &SourceSpectrum) -> Div {
             )
         });
     let left = AxisConfig::left().with_label_font_size(8.0).total_size();
-    let plot = clipped_chart(chart.build().ok(), left, plot_size);
-    card("Source spectrum · relative power / nm", 390.0)
+    let plot = clipped_chart(chart.build().ok(), left, plot_size, cx);
+    let [x, y, z] = spectrum.xyz;
+    let total = x + y + z;
+    let chromaticity = if total > 0.0 {
+        format!("CIE x {:.4} · y {:.4}", x / total, y / total)
+    } else {
+        "Chromaticity unavailable".into()
+    };
+    card("Source spectrum · relative power / nm", 390.0, cx)
         .child(chart_axes(
+            (
+                "spectrum",
+                [
+                    "Wavelength, in nanometres",
+                    "Relative power density, per nanometre",
+                ],
+            ),
             plot,
             plot_size,
             (380.0, 780.0),
@@ -889,6 +1082,7 @@ fn spectrum_card(spectrum: &SourceSpectrum) -> Div {
                     format!("{y:.3}")
                 }
             }),
+            cx,
         ))
         .child(
             div()
@@ -897,19 +1091,24 @@ fn spectrum_card(spectrum: &SourceSpectrum) -> Div {
                 .gap_2()
                 .text_xs()
                 .child(div().size(px(13.0)).rounded_sm().bg(rgb(hex(spectrum.rgb))))
-                .child("Integrated source sRGB · wavelength in nm"),
+                .child(format!("Integrated sRGB · {chromaticity}")),
         )
 }
 
 // px 0.5.10 hard-codes dense ticks. Keep its plot and place d3rs axes
 // around it with tick counts appropriate to compact cards.
-fn clipped_chart(chart: Option<impl IntoElement>, axis_width: f32, [w, h]: [f32; 2]) -> Div {
+fn clipped_chart(
+    chart: Option<impl IntoElement>,
+    axis_width: f32,
+    [w, h]: [f32; 2],
+    cx: &App,
+) -> Div {
     div()
         .relative()
         .overflow_hidden()
         .w(px(w))
         .h(px(h))
-        .bg(rgb(0x101722))
+        .bg(cx.theme().background)
         .child(
             div()
                 .absolute()
@@ -919,12 +1118,14 @@ fn clipped_chart(chart: Option<impl IntoElement>, axis_width: f32, [w, h]: [f32;
         )
 }
 
-fn chart_axes(
+pub(crate) fn chart_axes(
+    (id, [x_help, y_help]): (&str, [&str; 2]),
     plot: impl IntoElement,
     [w, h]: [f32; 2],
     x: (f64, f64),
     y: (f64, f64),
     y_formatter: Option<fn(f64) -> String>,
+    cx: &App,
 ) -> Div {
     let x = LinearScale::new().domain(x.0, x.1).range(0.0, f64::from(w));
     let y = LinearScale::new().domain(y.0, y.1).range(f64::from(h), 0.0);
@@ -932,18 +1133,21 @@ fn chart_axes(
     if let Some(format) = y_formatter {
         left = left.with_formatter(format);
     }
+    let axes = ChartAxes::new(cx);
     let bottom = AxisConfig::bottom().with_ticks(5).with_label_font_size(9.0);
     div()
         .flex()
         .pt_1()
-        .child(render_axis(&y, &left, h, &ChartAxes))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .child(plot)
-                .child(render_axis(&x, &bottom, w, &ChartAxes)),
-        )
+        .child(style::hint(
+            SharedString::from(format!("{id}-axis-y")),
+            y_help.to_owned(),
+            render_axis(&y, &left, h, &axes),
+        ))
+        .child(div().flex().flex_col().child(plot).child(style::hint(
+            SharedString::from(format!("{id}-axis-x")),
+            x_help.to_owned(),
+            render_axis(&x, &bottom, w, &axes),
+        )))
 }
 
 fn stroke(window: &mut Window, points: &[Point<Pixels>], color: Rgba, width: f32) {
@@ -959,22 +1163,23 @@ fn stroke(window: &mut Window, points: &[Point<Pixels>], color: Rgba, width: f32
     }
 }
 
-fn chromaticity_card(result: &ColourAnalysis, colors: Arc<[[f64; 3]]>) -> Div {
+fn chromaticity_card(result: &ColourAnalysis, colors: Arc<[[f64; 3]]>, cx: &App) -> Div {
     let white = result.map.summary.reference_uv_prime;
     let jnd = result.map.summary.jnd_delta_uv_prime;
     let cells: Arc<[_]> = result.map.uv_prime.clone().into();
-    let inset = chromaticity_inset(white, jnd, cells.clone(), colors.clone());
+    let inset = chromaticity_inset(white, jnd, cells.clone(), colors.clone(), cx);
     let locus = spectral_locus();
-    let x = LinearScale::new().domain(0.0, 0.65).range(0.0, 156.0);
-    let y = LinearScale::new().domain(0.0, 0.65).range(156.0, 0.0);
+    let x = LinearScale::new().domain(0.0, 0.65).range(0.0, 130.0);
+    let y = LinearScale::new().domain(0.0, 0.65).range(130.0, 0.0);
     let ticks = [0.0, 0.2, 0.4, 0.6];
-    let axes = ChartAxes;
+    let axes = ChartAxes::new(cx);
+    let chart_colors = *cx.theme().deref();
     let x_axis = render_axis(
         &x,
         &AxisConfig::bottom()
             .with_tick_values(ticks.to_vec())
             .with_label_font_size(9.0),
-        156.0,
+        130.0,
         &axes,
     );
     let y_axis = render_axis(
@@ -982,7 +1187,7 @@ fn chromaticity_card(result: &ColourAnalysis, colors: Arc<[[f64; 3]]>) -> Div {
         &AxisConfig::left()
             .with_tick_values(ticks.to_vec())
             .with_label_font_size(9.0),
-        156.0,
+        130.0,
         &axes,
     );
     let canvas = canvas(
@@ -993,28 +1198,33 @@ fn chromaticity_card(result: &ColourAnalysis, colors: Arc<[[f64; 3]]>) -> Div {
                 stroke(
                     window,
                     &[at((0.0, tick)), at((0.65, tick))],
-                    rgb(0x314058),
+                    chart_colors.border.into(),
                     1.0,
                 );
                 stroke(
                     window,
                     &[at((tick, 0.0)), at((tick, 0.65))],
-                    rgb(0x314058),
+                    chart_colors.border.into(),
                     1.0,
                 );
             }
             stroke(
                 window,
                 &locus.iter().copied().map(at).collect::<Vec<_>>(),
-                rgb(0xe2edfa),
+                chart_colors.foreground.into(),
                 1.5,
             );
-            stroke(window, &srgb_triangle().map(at), rgb(0x7d9bbd), 1.2);
-            paint_chromaticity(window, &cells, &colors, at, white, jnd, 0.5);
+            stroke(
+                window,
+                &srgb_triangle().map(at),
+                chart_colors.chart_2.into(),
+                1.2,
+            );
+            paint_chromaticity(window, &cells, &colors, at, white, (jnd, 0.5), chart_colors);
         },
     )
-    .size(px(156.0));
-    card("CIE 1976 u′v′", 490.0)
+    .size(px(130.0));
+    card("CIE 1976 u′v′", 490.0, cx)
         .child(
             div()
                 .flex()
@@ -1025,8 +1235,16 @@ fn chromaticity_card(result: &ColourAnalysis, colors: Arc<[[f64; 3]]>) -> Div {
                 .child(
                     div()
                         .flex()
-                        .child(y_axis)
-                        .child(div().flex().flex_col().child(canvas).child(x_axis)),
+                        .child(style::hint(
+                            "cie-y-axis",
+                            "CIE v′ chromaticity, unitless",
+                            y_axis,
+                        ))
+                        .child(div().flex().flex_col().child(canvas).child(style::hint(
+                            "cie-x-axis",
+                            "CIE u′ chromaticity, unitless",
+                            x_axis,
+                        ))),
                 )
                 .child(inset),
         )
@@ -1037,9 +1255,21 @@ fn chromaticity_card(result: &ColourAnalysis, colors: Arc<[[f64; 3]]>) -> Div {
                 .gap_2()
                 .text_xs()
                 .child("u′ · spectral locus")
-                .child(div().text_color(rgb(0x9eb7d5)).child("sRGB triangle"))
-                .child(div().text_color(rgb(0xe5ff6e)).child("White + JND circle"))
-                .child("Eyebox cells"),
+                .child(
+                    div()
+                        .text_color(chart_colors.chart_2)
+                        .child("sRGB triangle"),
+                )
+                .child(
+                    div()
+                        .text_color(chart_colors.chart_3)
+                        .child("White + JND circle"),
+                )
+                .child(style::hint(
+                    "cie-cells-help",
+                    "Each marker represents one lit detector cell",
+                    div().child("Eyebox cells"),
+                )),
         )
 }
 
@@ -1048,6 +1278,7 @@ fn chromaticity_inset(
     jnd: f64,
     cells: Arc<[Option<(f64, f64)>]>,
     colors: Arc<[[f64; 3]]>,
+    cx: &App,
 ) -> Div {
     let farthest = cells
         .iter()
@@ -1056,13 +1287,14 @@ fn chromaticity_inset(
         .fold(0.0, f64::max);
     let extent_jnd = (farthest / jnd + 0.25).ceil().clamp(2.0, 8.0);
     let span = extent_jnd * jnd;
-    let plot = 156.0;
+    let plot = 130.0;
     let x = LinearScale::new()
         .domain(white.0 - span, white.0 + span)
         .range(0.0, plot);
     let y = LinearScale::new()
         .domain(white.1 - span, white.1 + span)
         .range(plot, 0.0);
+    let chart_colors = *cx.theme().deref();
     let inset = canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
@@ -1070,16 +1302,16 @@ fn chromaticity_inset(
             stroke(
                 window,
                 &[at((white.0 - span, white.1)), at((white.0 + span, white.1))],
-                rgb(0x314058),
+                chart_colors.border.into(),
                 1.0,
             );
             stroke(
                 window,
                 &[at((white.0, white.1 - span)), at((white.0, white.1 + span))],
-                rgb(0x314058),
+                chart_colors.border.into(),
                 1.0,
             );
-            paint_chromaticity(window, &cells, &colors, at, white, jnd, 3.0);
+            paint_chromaticity(window, &cells, &colors, at, white, (jnd, 3.0), chart_colors);
         },
     )
     .size(px(plot as f32));
@@ -1092,9 +1324,9 @@ fn chromaticity_inset(
         .child(
             div()
                 .overflow_hidden()
-                .bg(rgb(0x101722))
+                .bg(cx.theme().background)
                 .border_1()
-                .border_color(rgb(0x314058))
+                .border_color(chart_colors.border)
                 .child(inset),
         )
         .child(format!("White inset · ±{extent_jnd:.0} JND"))
@@ -1106,8 +1338,8 @@ fn paint_chromaticity(
     colors: &[[f64; 3]],
     at: impl Fn((f64, f64)) -> Point<Pixels>,
     white: (f64, f64),
-    jnd: f64,
-    marker_size: f32,
+    (jnd, marker_size): (f64, f32),
+    chart_colors: gpui_component::theme::ThemeColor,
 ) {
     for (cell, &color) in cells.iter().zip(colors) {
         if let Some(uv) = cell {
@@ -1117,7 +1349,7 @@ fn paint_chromaticity(
                 px(2.0),
                 rgb(hex(color)),
                 px(0.65),
-                rgb(0x7890ab),
+                chart_colors.muted_foreground,
                 BorderStyle::Solid,
             ));
         }
@@ -1128,7 +1360,7 @@ fn paint_chromaticity(
             at((white.0 + jnd * angle.cos(), white.1 + jnd * angle.sin()))
         })
         .collect();
-    stroke(window, &circle, rgb(0xe5ff6e), 1.25);
+    stroke(window, &circle, chart_colors.chart_3.into(), 1.25);
     let p = at(white);
     stroke(
         window,
@@ -1136,7 +1368,7 @@ fn paint_chromaticity(
             p - point(px(marker_size), px(0.0)),
             p + point(px(marker_size), px(0.0)),
         ],
-        rgb(0xe5ff6e),
+        chart_colors.chart_3.into(),
         1.25,
     );
     stroke(
@@ -1145,23 +1377,29 @@ fn paint_chromaticity(
             p - point(px(0.0), px(marker_size)),
             p + point(px(0.0), px(marker_size)),
         ],
-        rgb(0xe5ff6e),
+        chart_colors.chart_3.into(),
         1.25,
     );
 }
 
-struct ChartAxes;
+struct ChartAxes(Rgba);
 
-impl AxisTheme for ChartAxes {
-    fn axis_line_color(&self) -> Rgba {
-        rgb(0x6a819e)
-    }
-    fn axis_label_color(&self) -> Rgba {
-        rgb(0xc9d7e8)
+impl ChartAxes {
+    fn new(cx: &App) -> Self {
+        Self(cx.theme().muted_foreground.into())
     }
 }
 
-fn summary_card(report: &ColourAnalysis) -> Div {
+impl AxisTheme for ChartAxes {
+    fn axis_line_color(&self) -> Rgba {
+        self.0
+    }
+    fn axis_label_color(&self) -> Rgba {
+        self.0
+    }
+}
+
+fn summary_card(report: &ColourAnalysis, cx: &App) -> Div {
     let m = &report.map.summary;
     let c = report.map.summary_uncertainty;
     let rows = [
@@ -1202,7 +1440,7 @@ fn summary_card(report: &ColourAnalysis) -> Div {
             false,
         ),
     ];
-    card("Eyebox summary · 95% confidence intervals", 1236.0)
+    card("Eyebox summary · 95% confidence intervals", 1236.0, cx)
         .max_w_full()
         .child(
             div()
@@ -1222,11 +1460,11 @@ fn summary_card(report: &ColourAnalysis) -> Div {
                         .flex_1()
                         .p_2()
                         .rounded_sm()
-                        .bg(rgb(0x111a28))
+                        .bg(cx.theme().muted)
                         .flex()
                         .flex_col()
                         .text_xs()
-                        .child(div().text_color(rgb(0xa6b8ce)).child(name))
+                        .child(div().text_color(cx.theme().muted_foreground).child(name))
                         .child(div().text_sm().child(display(value)))
                         .child(ci.map_or_else(
                             || "CI unavailable".into(),

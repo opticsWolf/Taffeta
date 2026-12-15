@@ -1,22 +1,27 @@
 //! Spectral sources, cancellable waveguide traces and eyebox colour data.
 
+use std::sync::Arc;
+
 use taffeta_color::{
-    Observer, XyzMap, cmf, delta_e2000_xyz, illuminant_d65, spectrum_to_xyz, uv_prime,
-    wavelength_display_rgb, xyz_to_display_rgb,
+    Observer, XyzMap, cmf, delta_e2000_xyz, spectrum_to_xyz, uv_prime, wavelength_display_rgb,
+    xyz_to_display_rgb,
 };
 use taffeta_core::Vec3;
 use taffeta_core::aperture::ApertureShape;
 use taffeta_core::irradiance::{AdaptiveKde, SubBin};
-use taffeta_core::sampling::{
-    DiscreteSpacing, SampleAllocation, SpectralLine, SpectralSource, Spectrum,
-};
+use taffeta_core::polarization::JonesVector;
+use taffeta_core::sampling::{DiscreteSpacing, SampleAllocation, SpectralSource};
 use taffeta_waveguide::{
     BeamConfig, BeamLaunch, BeamSpectralXyz, BeamTracer, ColourEstimator, ColourReportConfig,
-    ColourWhite, Eyebox, HeroConfig, HeroDensity, HeroImportance, MergePolicy, PupilDomain,
-    StochasticSource, SurfaceRole, TraceConfig, Tracer, WavelengthDomain,
+    ColourWhite, ControlMap, CvCoefficient, Eyebox, GuideAdjointImportance, HeroConfig,
+    HeroDensity, HeroImportance, HeroRay, MergePolicy, PupilDomain, Scene, StochasticSource,
+    SurfaceRole, TargetError, TraceConfig, Tracer, WavelengthDomain, WeightWindowConfig,
 };
 
-use crate::presets::{Prescription, Preset};
+use crate::config::{Domain, Settings, Solver};
+use crate::editing::{Model, WaveguideModel};
+use crate::hero::packet;
+use crate::presets::Preset;
 
 pub use taffeta_waveguide::{ColourMap, ConfidenceInterval};
 
@@ -33,55 +38,11 @@ pub fn wavelength_legend() -> impl Iterator<Item = (f64, [f64; 3])> {
         .map(|nm| (f64::from(nm), wavelength_display_rgb(f64::from(nm))))
 }
 
-/// Source spectra offered by the viewer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Source {
-    /// CIE standard daylight.
-    #[default]
-    D65,
-    /// Three broad Gaussian LED emission bands.
-    Led,
-    /// Three narrow Gaussian laser emission lines.
-    Laser,
-}
+pub use crate::sources::Source;
 
 impl Source {
-    /// Choices in control order.
-    pub const ALL: [Self; 3] = [Self::D65, Self::Led, Self::Laser];
-
-    /// Control label.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::D65 => "D65",
-            Self::Led => "RGB LED",
-            Self::Laser => "RGB laser",
-        }
-    }
-
-    fn spectral(self) -> ColourResult<SpectralSource> {
-        if self == Self::D65 {
-            let (nm, power) = illuminant_d65();
-            let samples: Vec<_> = nm.iter().copied().zip(power.iter().copied()).collect();
-            return Ok(SpectralSource::single(SpectralLine::tabulated(
-                Spectrum::new(&samples)?,
-                1.0,
-            )?)?);
-        }
-        let widths = if self == Self::Led {
-            [24.0, 34.0, 19.0]
-        } else {
-            [0.35; 3]
-        };
-        let lines = [630.0, 532.0, 460.0]
-            .into_iter()
-            .zip(widths)
-            .map(|(nm, width)| SpectralLine::gaussian(nm, width, 1.0))
-            .collect::<Result<_, _>>()?;
-        Ok(SpectralSource::new(lines)?)
-    }
-
     /// Sample the normalized source density and integrate its XYZ for display.
-    pub fn spectrum(self) -> ColourResult<SourceSpectrum> {
+    pub fn spectrum(&self) -> ColourResult<SourceSpectrum> {
         Self::prepare(&self.spectral()?)
     }
 
@@ -120,7 +81,11 @@ impl Source {
         Ok(SourceSpectrum {
             samples,
             xyz,
-            rgb: xyz_to_display_rgb(xyz, xyz[1].recip()),
+            rgb: if xyz[1] > 0.0 {
+                xyz_to_display_rgb(xyz, xyz[1].recip())
+            } else {
+                [0.0; 3]
+            },
         })
     }
 }
@@ -224,7 +189,7 @@ impl White {
 }
 
 /// One colour analysis request.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct ColourRequest {
     /// Scene and launch pupil.
     pub preset: Preset,
@@ -297,8 +262,21 @@ pub fn srgb_triangle() -> [(f64, f64); 4] {
 /// and intended to run on a background executor.
 pub fn analyse(
     request: ColourRequest,
+    progress: impl FnMut(usize, usize) -> bool,
+) -> ColourResult<Option<ColourAnalysis>> {
+    analyse_configured(request, None, None, progress)
+}
+
+/// Run the colour analysis with optional explicit waveguide solver settings.
+pub fn analyse_configured(
+    request: ColourRequest,
+    settings: Option<&Settings>,
+    edited: Option<&WaveguideModel>,
     mut progress: impl FnMut(usize, usize) -> bool,
 ) -> ColourResult<Option<ColourAnalysis>> {
+    if let Some(settings) = settings {
+        settings.validate()?;
+    }
     let ColourRequest {
         preset,
         source,
@@ -308,8 +286,14 @@ pub fn analyse(
     if !Estimator::choices(preset).contains(&estimator) {
         return Err("Estimator unavailable for this preset".into());
     }
-    let Prescription::Waveguide { scene, rays } = preset.build()? else {
-        return Err("No waveguide detector".into());
+    let built;
+    let WaveguideModel { scene, rays } = if let Some(edited) = edited {
+        edited
+    } else {
+        built = Model::preset(preset.build()?)
+            .waveguide()
+            .ok_or("No waveguide detector")?;
+        &built
     };
     let (detector, aperture) = scene
         .surfaces()
@@ -357,33 +341,76 @@ pub fn analyse(
     let forward = launch.direction;
     let u = forward.cross(&Vec3::y()).normalize();
     let v = u.cross(&forward);
-    let (map, jackknife) = if estimator == Estimator::M1 {
-        let polygon = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-            .map(|(x, y)| centre + x * half_x * u + y * half_y * v);
+    let polygon = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .map(|(x, y)| centre + x * half_x * u + y * half_y * v);
+    let solver = settings.map_or_else(
+        || {
+            if estimator == Estimator::M1 {
+                Solver::Beam
+            } else {
+                Solver::Hero
+            }
+        },
+        |settings| settings.solver,
+    );
+    let (map, jackknife) = if solver == Solver::Beam {
         let launch = BeamLaunch::new(polygon.to_vec(), forward, launch.wavelength_nm, 1.0)?;
-        let beam_config = BeamConfig::default()
-            .with_eyebox(detector)
-            .with_merge(MergePolicy::None)
-            .with_energy_cutoff(1e-7)
-            .with_max_interactions(12_000);
-        let tracer = BeamTracer::new(&scene, &beam_config)?;
-        let allocation = SampleAllocation::Total(64);
-        let quadrature = spectral.discrete_samples(DiscreteSpacing::EqualPower, allocation)?;
+        let beam_config = settings.map_or_else(
+            || {
+                BeamConfig::default()
+                    .with_eyebox(detector)
+                    .with_merge(MergePolicy::None)
+                    .with_energy_cutoff(1e-7)
+                    .with_max_interactions(12_000)
+            },
+            |settings| settings.beam(detector),
+        );
+        let tracer = BeamTracer::new(scene, &beam_config)?;
+        let launches = if beam_config.polarized {
+            JonesVector::orthogonal_pair()
+                .into_iter()
+                .map(|state| {
+                    let mut polarized = launch.clone().with_jones(state);
+                    polarized.power *= 0.5;
+                    polarized
+                })
+                .collect::<Vec<_>>()
+        } else {
+            vec![launch]
+        };
+        let count = settings.map_or(64, |settings| settings.rays);
+        let quadrature = match settings.map(|settings| settings.domain) {
+            Some(Domain::Fixed) => vec![(settings.map_or(532.0, |settings| settings.min_nm), 1.0)],
+            Some(Domain::Band) => {
+                let (min, max) = settings.map_or((380.0, 780.0), |settings| {
+                    (settings.min_nm, settings.max_nm)
+                });
+                let width = (max - min) / count as f64;
+                (0..count)
+                    .map(|i| (min + (i as f64 + 0.5) * width, 1.0 / count as f64))
+                    .collect()
+            }
+            _ => spectral
+                .discrete_samples(DiscreteSpacing::EqualPower, SampleAllocation::Total(count))?,
+        };
         let mut beam = BeamSpectralXyz {
             total_xyz: [0.0; 3],
             per_wavelength: Vec::new(),
         };
-        for (i, chunk) in quadrature.chunks(8).enumerate() {
-            if !progress(i * 8, quadrature.len()) {
-                return Ok(None);
+        let total = quadrature.len() * launches.len();
+        for (state, launch) in launches.iter().enumerate() {
+            for (i, chunk) in quadrature.chunks(8).enumerate() {
+                if !progress(state * quadrature.len() + i * 8, total) {
+                    return Ok(None);
+                }
+                let part = tracer.trace_spectral_xyz(launch, chunk, OBSERVER)?;
+                for (sum, component) in beam.total_xyz.iter_mut().zip(part.total_xyz) {
+                    *sum += component;
+                }
+                beam.per_wavelength.extend(part.per_wavelength);
             }
-            let part = tracer.trace_spectral_xyz(&launch, chunk, OBSERVER)?;
-            for (sum, component) in beam.total_xyz.iter_mut().zip(part.total_xyz) {
-                *sum += component;
-            }
-            beam.per_wavelength.extend(part.per_wavelength);
         }
-        if !progress(quadrature.len(), quadrature.len()) {
+        if !progress(total, total) {
             return Ok(None);
         }
         let mut map = eyebox.colour_map_from_beam(&beam, &config)?;
@@ -397,57 +424,417 @@ pub fn analyse(
         }
         (map, Vec::new())
     } else {
-        let domain = WavelengthDomain::Spectral(spectral);
-        let importance = HeroImportance::new(&domain, &HeroDensity::Color { observer: OBSERVER })?;
-        let source = StochasticSource::with_axes(centre, forward, Vec3::y(), launch.wavelength_nm)?
-            .with_pupil(PupilDomain::Rectangle {
-                half_x_mm: half_x,
-                half_y_mm: half_y,
-            })?
-            .with_wavelength(domain)?;
-        let hero = HeroConfig::for_colour();
-        let mut batches = Vec::with_capacity(BATCHES);
-        for batch in 0..BATCHES {
-            let seed = 49 + batch as u64;
-            let rays = source.sample_hero_batch::<4>(RAYS_PER_BATCH, seed, &importance)?;
-            let mut traced = Vec::with_capacity(RAYS_PER_BATCH);
-            for (chunk, rays) in rays.chunks(128).enumerate() {
-                if !progress(
-                    batch * RAYS_PER_BATCH + chunk * 128,
-                    BATCHES * RAYS_PER_BATCH,
-                ) {
-                    return Ok(None);
-                }
-                // Many coated facet paths branch repeatedly. Use the engine's
-                // weighted roulette there, with an independent stream per chunk.
-                let trace_config = if matches!(preset, Preset::Facets | Preset::Facets2d) {
-                    TraceConfig::roulette((batch * RAYS_PER_BATCH + chunk * 128) as u64)
+        let mut source =
+            StochasticSource::with_axes(centre, forward, Vec3::y(), launch.wavelength_nm)?
+                .with_pupil(PupilDomain::Rectangle {
+                    half_x_mm: half_x,
+                    half_y_mm: half_y,
+                })?;
+        let domain = settings.map_or_else(
+            || WavelengthDomain::Spectral(spectral.clone()),
+            |s| s.wavelength(spectral.clone()),
+        );
+        source = source.with_wavelength(domain.clone())?;
+        if let Some(settings) = settings {
+            source = source.with_sequence(settings.sequence());
+        }
+        let count = settings.map_or(RAYS_PER_BATCH, |s| s.rays);
+        if let Some(settings) = settings.filter(|s| s.solver == Solver::Stochastic) {
+            let coefficient = settings.coefficient();
+            let eyebox =
+                eyebox.with_sub_bin(if estimator == Estimator::Cic && coefficient.is_none() {
+                    SubBin::CloudInCell
                 } else {
-                    TraceConfig::deterministic()
-                }
-                .with_max_depth(160)
-                .with_energy_cutoff(1e-8);
-                traced.extend(Tracer::new(&scene, &trace_config).trace_hero(rays, &hero)?);
-            }
-            batches.push(traced);
+                    SubBin::Nearest
+                });
+            let run = StochasticRun {
+                scene,
+                eyebox: &eyebox,
+                source: &source,
+                settings,
+                report: &config,
+            };
+            let result = if let Some(coefficient) = coefficient {
+                let launch = BeamLaunch::new(polygon.to_vec(), forward, settings.min_nm, 1.0)?;
+                run.controlled(&launch, coefficient, &mut progress)
+            } else {
+                run.plain(&mut progress)
+            };
+            let Some(map) = result? else {
+                return Ok(None);
+            };
+            (map, Vec::new())
+        } else {
+            let importance = if let Some(settings) = settings {
+                settings.hero.importance(&domain)?
+            } else {
+                HeroImportance::new(&domain, &HeroDensity::Color { observer: OBSERVER })?
+            };
+            let run = HeroRun {
+                scene,
+                eyebox: &eyebox,
+                source: &source,
+                settings,
+                importance: &importance,
+                report: &config,
+                count,
+                preset,
+            };
+            let trace = match settings.map_or(4, |s| s.hero.wavelengths) {
+                1 => run.trace::<1>(&mut progress),
+                2 => run.trace::<2>(&mut progress),
+                3 => run.trace::<3>(&mut progress),
+                4 => run.trace::<4>(&mut progress),
+                5 => run.trace::<5>(&mut progress),
+                6 => run.trace::<6>(&mut progress),
+                7 => run.trace::<7>(&mut progress),
+                _ => run.trace::<8>(&mut progress),
+            };
+            let Some(result) = trace? else {
+                return Ok(None);
+            };
+            result
         }
-        if !progress(BATCHES * RAYS_PER_BATCH, BATCHES * RAYS_PER_BATCH) {
-            return Ok(None);
-        }
-        let map = eyebox.colour_map_from_hero_batches(&scene, &batches, &config)?;
-        let mut jackknife = Vec::with_capacity(BATCHES);
-        for batch in &batches {
-            if !progress(BATCHES * RAYS_PER_BATCH, BATCHES * RAYS_PER_BATCH) {
+    };
+    Ok(Some(prepare_maps(map, &jackknife)))
+}
+
+struct StochasticRun<'a> {
+    scene: &'a Scene,
+    eyebox: &'a Eyebox,
+    source: &'a StochasticSource,
+    settings: &'a Settings,
+    report: &'a ColourReportConfig,
+}
+
+impl StochasticRun<'_> {
+    fn plain(
+        &self,
+        progress: &mut impl FnMut(usize, usize) -> bool,
+    ) -> ColourResult<Option<ColourMap>> {
+        let &Self {
+            scene,
+            eyebox,
+            source,
+            settings,
+            report,
+        } = self;
+        let count = settings.rays;
+        let launches = source.sample_batch(count, settings.seed)?;
+        let grid = eyebox.grid();
+        let mut xyz = vec![[0.0; 3]; grid.nx * grid.ny];
+        let cfg = settings.trace(eyebox.detector);
+        let window = settings
+            .window_size()
+            .map(|size| {
+                Tracer::new(scene, &cfg)
+                    .train_roulette_guide(&launches, Some(eyebox), None, (count / 32).max(1))
+                    .map(|guide| {
+                        WeightWindowConfig::new(Arc::new(GuideAdjointImportance::new(guide)))
+                            .with_window_size(size)
+                    })
+            })
+            .transpose()?;
+        for (index, rays) in launches.chunks(128).enumerate() {
+            if !progress(index * 128, count) {
                 return Ok(None);
             }
-            let single = eyebox.colour_map_from_hero(&scene, batch, &config)?;
+            let cfg = TraceConfig {
+                seed: cfg.seed.wrapping_add((index * 128) as u64),
+                ..cfg.clone()
+            };
+            let mut tracer = Tracer::new(scene, &cfg);
+            if let Some(window) = &window {
+                tracer = tracer.with_weight_window(window);
+            }
+            let wavelengths: Vec<_> = rays.iter().map(|ray| ray.wavelength_nm).collect();
+            let partial = if settings.polarized {
+                let results = tracer.trace_polarized_unpolarized(rays)?;
+                let [mut a, mut b] = [
+                    Vec::with_capacity(rays.len()),
+                    Vec::with_capacity(rays.len()),
+                ];
+                for [first, second] in results {
+                    a.push(first.trace);
+                    b.push(second.trace);
+                }
+                let mut first = eyebox.xyz_map_from_hits(scene, &a, &wavelengths, OBSERVER)?;
+                let second = eyebox.xyz_map_from_hits(scene, &b, &wavelengths, OBSERVER)?;
+                for (a, b) in first.xyz.iter_mut().zip(second.xyz) {
+                    *a = std::array::from_fn(|i| (a[i] + b[i]) * 0.5);
+                }
+                first
+            } else {
+                eyebox.xyz_map_from_hits(scene, &tracer.trace(rays)?, &wavelengths, OBSERVER)?
+            };
+            for (sum, point) in xyz.iter_mut().zip(partial.xyz) {
+                for (channel, component) in sum.iter_mut().zip(point) {
+                    *channel += component;
+                }
+            }
+        }
+        if !progress(count, count) {
+            return Ok(None);
+        }
+        Ok(Some(ColourMap::from_xyz_map(
+            grid,
+            XyzMap::from_xyz(grid.nx, grid.ny, xyz)?,
+            [0.0; 3],
+            0.0,
+            0.0,
+            report,
+        )?))
+    }
+
+    fn controlled(
+        &self,
+        launch: &BeamLaunch,
+        coefficient: CvCoefficient,
+        progress: &mut impl FnMut(usize, usize) -> bool,
+    ) -> ColourResult<Option<ColourMap>> {
+        let &Self {
+            scene,
+            eyebox,
+            source,
+            settings,
+            report,
+        } = self;
+        if !progress(0, 3) {
+            return Ok(None);
+        }
+        let beam = settings.beam(eyebox.detector).with_polarized(false);
+        let baseline = BeamTracer::new(scene, &beam)?.trace_field(launch)?;
+        if baseline.interactions >= beam.max_interactions {
+            return Err("The scalar control reached its interaction limit.".into());
+        }
+        let control = ControlMap::from_beam_result(&baseline, eyebox)?;
+        let cfg = settings.trace(eyebox.detector);
+        let mut tracer = Tracer::new(scene, &cfg);
+        let window = settings
+            .window_size()
+            .map(|size| {
+                let count = (settings.rays / 32).max(1);
+                let launches = source.sample_batch(count, settings.seed.wrapping_add(1 << 32))?;
+                Tracer::new(scene, &cfg)
+                    .train_roulette_guide(&launches, Some(eyebox), None, count)
+                    .map(|guide| {
+                        WeightWindowConfig::new(Arc::new(GuideAdjointImportance::new(guide)))
+                            .with_window_size(size)
+                    })
+            })
+            .transpose()?;
+        if let Some(window) = &window {
+            tracer = tracer.with_weight_window(window);
+        }
+        let pilot = if let CvCoefficient::PilotOptimal { pilot_batches } = coefficient {
+            pilot_batches
+        } else {
+            0
+        };
+        let target = TargetError::sampled(0.01)
+            .with_batch_rays(settings.rays)
+            .with_min_batches(2)
+            .with_max_rays((2 + pilot) * settings.rays);
+        let grid = eyebox.grid();
+        let mut energy = vec![0.0; grid.nx * grid.ny];
+        for (i, state) in JonesVector::orthogonal_pair().iter().enumerate() {
+            if !progress(i + 1, 3) {
+                return Ok(None);
+            }
+            let result = tracer.trace_to_target_sampled_cv(
+                source,
+                eyebox,
+                state,
+                &target,
+                &control,
+                coefficient,
+            )?;
+            for (sum, estimate) in energy.iter_mut().zip(result.map) {
+                *sum += estimate * 0.5;
+            }
+        }
+        if !progress(3, 3) {
+            return Ok(None);
+        }
+        let cmf = cmf(OBSERVER, launch.wavelength_nm);
+        let xyz = energy
+            .iter()
+            .map(|&energy| cmf.map(|component| component * energy.max(0.0)))
+            .collect();
+        let in_grid = energy.iter().map(|&energy| energy.max(0.0)).sum();
+        let mut map = ColourMap::from_xyz_map(
+            grid,
+            XyzMap::from_xyz(grid.nx, grid.ny, xyz)?,
+            [0.0; 3],
+            in_grid,
+            0.0,
+            report,
+        )?;
+        if energy.iter().any(|&value| value < 0.0) {
+            map.warnings
+                .push("Negative control-variate cell estimates were clipped for display.".into());
+        }
+        Ok(Some(map))
+    }
+}
+
+struct HeroRun<'a> {
+    scene: &'a Scene,
+    eyebox: &'a Eyebox,
+    source: &'a StochasticSource,
+    settings: Option<&'a Settings>,
+    importance: &'a HeroImportance,
+    report: &'a ColourReportConfig,
+    count: usize,
+    preset: Preset,
+}
+
+impl HeroRun<'_> {
+    fn trace<const N: usize>(
+        &self,
+        progress: &mut impl FnMut(usize, usize) -> bool,
+    ) -> ColourResult<Option<(ColourMap, Vec<ColourMap>)>> {
+        let hero = self
+            .settings
+            .map_or_else(HeroConfig::for_colour, Settings::hero);
+        let polarized = self.settings.is_some_and(|s| s.polarized);
+        let batch_count = self
+            .settings
+            .map_or(BATCHES, |settings| settings.hero.batches);
+        let total = batch_count * self.count;
+        let mut batches = Vec::with_capacity(batch_count);
+        let mut polarized_batches = Vec::with_capacity(batch_count);
+        for batch in 0..batch_count {
+            let seed = self
+                .settings
+                .map_or(49, |s| s.seed)
+                .wrapping_add(batch as u64);
+            let rays = if let Some(settings) = self.settings {
+                let (wavelengths, weight) = packet::<N>(
+                    self.importance,
+                    settings.sequence(),
+                    settings.seed,
+                    batch,
+                    true,
+                );
+                let launches = self.source.sample_batch(self.count, seed)?;
+                launches
+                    .into_iter()
+                    .map(|ray| {
+                        HeroRay::new(
+                            ray.origin,
+                            ray.direction,
+                            wavelengths,
+                            weight.map(|w| w * ray.energy),
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                self.source
+                    .sample_hero_batch::<N>(self.count, seed, self.importance)?
+            };
+            let window = if let Some(settings) = self.settings
+                && let Some(size) = settings.window_size()
+            {
+                let launches = self
+                    .source
+                    .sample_batch((self.count / 32).max(1), seed.wrapping_add(1 << 32))?;
+                let cfg = settings.trace(self.eyebox.detector);
+                let guide = Tracer::new(self.scene, &cfg).train_roulette_guide(
+                    &launches,
+                    Some(self.eyebox),
+                    None,
+                    launches.len(),
+                )?;
+                Some(
+                    WeightWindowConfig::new(Arc::new(GuideAdjointImportance::new(guide)))
+                        .with_window_size(size),
+                )
+            } else {
+                None
+            };
+            let mut traced = Vec::new();
+            let mut traced_polarized = Vec::new();
+            for (chunk, rays) in rays.chunks(128).enumerate() {
+                let offset = batch * self.count + chunk * 128;
+                if !progress(offset, total) {
+                    return Ok(None);
+                }
+                let trace_config = self.settings.map_or_else(
+                    || {
+                        if matches!(self.preset, Preset::Facets | Preset::Facets2d) {
+                            TraceConfig::roulette(offset as u64)
+                        } else {
+                            TraceConfig::deterministic()
+                        }
+                        .with_max_depth(160)
+                        .with_energy_cutoff(1e-8)
+                    },
+                    |s| TraceConfig {
+                        seed: s.seed.wrapping_add(offset as u64),
+                        ..s.trace(self.eyebox.detector)
+                    },
+                );
+                let mut tracer = Tracer::new(self.scene, &trace_config);
+                if let Some(window) = &window {
+                    tracer = tracer.with_weight_window(window);
+                }
+                if polarized {
+                    traced_polarized.extend(tracer.trace_hero_polarized_unpolarized(rays, &hero)?);
+                } else {
+                    traced.extend(tracer.trace_hero(rays, &hero)?);
+                }
+            }
+            if polarized {
+                polarized_batches.push(traced_polarized);
+            } else {
+                batches.push(traced);
+            }
+        }
+        if !progress(total, total) {
+            return Ok(None);
+        }
+        let (map, singles) = if polarized {
+            (
+                self.eyebox.colour_map_from_hero_unpolarized_batches(
+                    self.scene,
+                    &polarized_batches,
+                    self.report,
+                )?,
+                polarized_batches
+                    .iter()
+                    .map(|batch| {
+                        self.eyebox
+                            .colour_map_from_hero_unpolarized(self.scene, batch, self.report)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        } else {
+            (
+                self.eyebox
+                    .colour_map_from_hero_batches(self.scene, &batches, self.report)?,
+                batches
+                    .iter()
+                    .map(|batch| {
+                        self.eyebox
+                            .colour_map_from_hero(self.scene, batch, self.report)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        };
+        let mut jackknife = Vec::with_capacity(batch_count);
+        for single in singles {
+            if !progress(total, total) {
+                return Ok(None);
+            }
             let xyz = map
                 .xyz
                 .iter()
                 .zip(single.xyz)
                 .map(|(avg, omitted)| {
                     std::array::from_fn(|i| {
-                        ((avg[i] * BATCHES as f64 - omitted[i]) / (BATCHES - 1) as f64).max(0.0)
+                        ((avg[i] * batch_count as f64 - omitted[i]) / (batch_count - 1) as f64)
+                            .max(0.0)
                     })
                 })
                 .collect();
@@ -457,12 +844,11 @@ pub fn analyse(
                 [0.0; 3],
                 0.0,
                 0.0,
-                &config,
+                self.report,
             )?);
         }
-        (map, jackknife)
-    };
-    Ok(Some(prepare_maps(map, &jackknife)))
+        Ok(Some((map, jackknife)))
+    }
 }
 
 fn valid_cct(map: &ColourMap, i: usize) -> Option<f64> {

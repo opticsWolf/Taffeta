@@ -12,6 +12,8 @@ pub(crate) const SAMPLES: u32 = 4;
 pub(crate) struct RenderOptions {
     pub(crate) selected: Option<usize>,
     pub(crate) section: Option<SectionPlane>,
+    pub(crate) background: [f32; 3],
+    pub(crate) grid: [f32; 3],
 }
 
 pub(crate) trait Viewport {
@@ -41,6 +43,7 @@ struct Uniform {
     eye: [f32; 4],
     section: [f32; 4],
     options: [u32; 4],
+    grid: [f32; 4],
 }
 
 pub(crate) struct Offscreen {
@@ -54,7 +57,7 @@ pub(crate) struct Offscreen {
     count: u32,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    target: Option<Target>,
+    targets: Vec<Target>,
 }
 
 struct Target {
@@ -167,7 +170,7 @@ impl Offscreen {
             count: vertices.len() as u32,
             uniform,
             bind_group,
-            target: None,
+            targets: Vec::new(),
         })
     }
 }
@@ -179,7 +182,7 @@ fn grid_vertices() -> Vec<Vertex> {
     };
     for step in -10..=10 {
         let step = step as f32;
-        let gray = [0.07, 0.095, 0.13];
+        let gray = [0.0; 3];
         line([step, 0.0, -10.0], [step, 0.0, 10.0], gray);
         line([-10.0, 0.0, step], [10.0, 0.0, step], gray);
     }
@@ -280,10 +283,14 @@ impl Viewport for Offscreen {
         {
             return Err("viewport dimensions exceed the GPU texture limit".into());
         }
-        let target = match self.target.take() {
-            Some(target) if target.size == size => target,
-            _ => Target::new(&self.device, size),
-        };
+        let target = self
+            .targets
+            .iter()
+            .position(|target| target.size == size)
+            .map_or_else(
+                || Target::new(&self.device, size),
+                |index| self.targets.remove(index),
+            );
         let [width, height] = size;
         let aspect = f64::from(width) / f64::from(height);
         let matrix = (camera.projection(aspect) * camera.view()).cast::<f32>();
@@ -295,6 +302,7 @@ impl Viewport for Offscreen {
                 .into()
         });
         let uniform = Uniform {
+            grid: [options.grid[0], options.grid[1], options.grid[2], 1.0],
             view_projection: matrix.into(),
             eye: camera.eye().push(1.0).cast::<f32>().into(),
             section,
@@ -317,9 +325,9 @@ impl Viewport for Offscreen {
                     resolve_target: Some(&view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.009,
-                            g: 0.013,
-                            b: 0.021,
+                            r: f64::from(options.background[0]),
+                            g: f64::from(options.background[1]),
+                            b: f64::from(options.background[2]),
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Discard,
@@ -335,10 +343,12 @@ impl Viewport for Offscreen {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_vertex_buffer(0, self.grid.slice(..));
-            pass.draw(0..self.count, 0..1);
+            if camera.kind == taffeta_view::CameraView::Perspective {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_vertex_buffer(0, self.grid.slice(..));
+                pass.draw(0..self.count, 0..1);
+            }
             self.optics.draw(&mut pass, camera);
             if let Some((rays, count)) = &self.rays {
                 pass.set_pipeline(&self.ray_pipeline);
@@ -374,7 +384,10 @@ impl Viewport for Offscreen {
         }
         drop(mapped);
         target.readback.unmap();
-        self.target = Some(target);
+        if self.targets.len() == 5 {
+            self.targets.remove(0);
+        }
+        self.targets.push(target);
         Ok(pixels)
     }
 }

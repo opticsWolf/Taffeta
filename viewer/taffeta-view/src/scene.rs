@@ -72,6 +72,8 @@ pub struct Grating {
 pub struct ViewSurface {
     /// Surface index in the source system or scene.
     pub source_index: usize,
+    /// Region index when this is a display patch of a shared physical surface.
+    pub region: Option<usize>,
     /// Surface label shown in the tree and on hover.
     pub name: String,
     /// Optical surface in world placement, used for exact intersections.
@@ -299,6 +301,7 @@ impl ViewScene {
                 row.surface.interaction.regions().iter().enumerate()
             {
                 let mut patch = original.clone();
+                patch.region = Some(region);
                 patch.surface.aperture = Some(aperture.clone());
                 patch.surface.interaction = Arc::clone(interaction);
                 patch.grating = grating(&patch.surface, wavelength_nm);
@@ -338,6 +341,7 @@ fn sequential_surface(row: &ResolvedSurface) -> ViewSurface {
     };
     ViewSurface {
         source_index: row.index,
+        region: None,
         name,
         surface: row.surface.clone(),
         material: Arc::clone(&row.medium_after),
@@ -381,6 +385,7 @@ fn waveguide_surface(index: usize, row: &SceneSurface, wavelength: f64) -> ViewS
     });
     ViewSurface {
         source_index: index,
+        region: None,
         name,
         surface: row.surface.clone(),
         material: Arc::clone(if n2.re >= n1.re {

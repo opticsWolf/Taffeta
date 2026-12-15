@@ -1,10 +1,11 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use gpui_component::ActiveTheme;
 use gpui_component::checkbox::Checkbox;
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use taffeta_view::{RayColor, RaySegment, RaySet};
 
-use crate::Viewer;
+use crate::{Viewer, style};
 
 const SEGMENT_CAP: usize = 12_000;
 
@@ -104,7 +105,7 @@ impl Viewer {
         self.ray_paths = self.ray_controls.display_path_count();
         self.ray_segments = segments.len();
         self.viewport.set_rays(&segments);
-        self.rendered = None;
+        self.invalidate_views();
     }
 
     pub(crate) fn ray_panel(&self, cx: &mut Context<Self>) -> Div {
@@ -115,8 +116,8 @@ impl Viewer {
             .gap_2()
             .p_3()
             .rounded_md()
-            .bg(rgb(0x151d27))
-            .text_color(rgb(0xe4eaf3))
+            .bg(cx.theme().popover)
+            .text_color(cx.theme().popover_foreground)
             .text_sm()
             .when(!controls.set.groups.is_empty(), |panel| {
                 panel
@@ -126,16 +127,20 @@ impl Viewer {
                             .gap_3()
                             .children(controls.set.fields.iter().enumerate().map(
                                 |(index, field)| {
-                                    Checkbox::new(("field", index))
-                                        .label(field.clone())
-                                        .checked(controls.fields[index])
-                                        .on_click(cx.listener(
-                                            move |viewer, checked: &bool, _, cx| {
-                                                viewer.ray_controls.fields[index] = *checked;
-                                                viewer.refresh_rays();
-                                                cx.notify();
-                                            },
-                                        ))
+                                    style::hint(
+                                        ("field-help", index),
+                                        "Toggle rays from this field point",
+                                        Checkbox::new(("field", index))
+                                            .label(field.clone())
+                                            .checked(controls.fields[index])
+                                            .on_click(cx.listener(
+                                                move |viewer, checked: &bool, _, cx| {
+                                                    viewer.ray_controls.fields[index] = *checked;
+                                                    viewer.refresh_rays();
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    )
                                 },
                             )),
                     )
@@ -147,16 +152,21 @@ impl Viewer {
                                 .iter()
                                 .enumerate()
                                 .map(|(index, nm)| {
-                                    Checkbox::new(("wavelength", index))
-                                        .label(format!("{nm:.0} nm"))
-                                        .checked(controls.wavelengths[index])
-                                        .on_click(cx.listener(
-                                            move |viewer, checked: &bool, _, cx| {
-                                                viewer.ray_controls.wavelengths[index] = *checked;
-                                                viewer.refresh_rays();
-                                                cx.notify();
-                                            },
-                                        ))
+                                    style::hint(
+                                        ("wavelength-help", index),
+                                        "Toggle this wavelength in nanometres",
+                                        Checkbox::new(("wavelength", index))
+                                            .label(format!("{nm:.0} nm"))
+                                            .checked(controls.wavelengths[index])
+                                            .on_click(cx.listener(
+                                                move |viewer, checked: &bool, _, cx| {
+                                                    viewer.ray_controls.wavelengths[index] =
+                                                        *checked;
+                                                    viewer.refresh_rays();
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    )
                                 }),
                         ),
                     )
@@ -166,13 +176,23 @@ impl Viewer {
                                 "Energy floor {:.1e}",
                                 10.0_f32.powf(controls.floor_log10)
                             ))
-                            .child(Slider::new(&controls.floor).w(px(180.0)))
+                            .child(style::hint(
+                                "floor-help",
+                                "Hide paths below this fraction of input energy",
+                                Slider::new(&controls.floor).w(px(180.0)),
+                            ))
                     })
                     .when(controls.color == RayColor::Wavelength, |panel| {
-                        panel.child(crate::colour_ui::wavelength_strip())
+                        panel.child(style::hint(
+                            "wavelength-strip-help",
+                            "Examples of ray colours from 380 to 780 nm",
+                            crate::colour_ui::wavelength_strip(),
+                        ))
                     })
                     .when(!controls.set.waveguide, |panel| {
-                        panel.child(
+                        panel.child(style::hint(
+                            "field-color-help",
+                            "Assign ray colours by field point instead of wavelength",
                             Checkbox::new("color-by-field")
                                 .label("Color by field")
                                 .checked(controls.color == RayColor::Field)
@@ -185,7 +205,7 @@ impl Viewer {
                                     viewer.refresh_rays();
                                     cx.notify();
                                 })),
-                        )
+                        ))
                     })
             })
     }

@@ -6803,12 +6803,16 @@ dependencies = [
 name = "taffeta-view"
 version = "0.1.0"
 dependencies = [
+ "dirs 5.0.1",
  "earcutr",
+ "serde",
+ "serde_json",
  "taffeta",
  "taffeta-color",
  "taffeta-core",
  "taffeta-seq",
  "taffeta-waveguide",
+ "tempfile",
 ]
 
 [[package]]

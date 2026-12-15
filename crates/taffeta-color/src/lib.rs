@@ -24,6 +24,8 @@ pub use map::{
     ChromaticityUniformity, DEFAULT_JND_DELTA_E2000, DEFAULT_JND_DELTA_UV_PRIME, DEFAULT_RELATIVE_LUMINANCE_THRESHOLD,
     DeltaMap, LuminanceUniformity, ReferenceWhite, XyzMap, delta_e2000_xyz,
 };
+/// Look up a named CIE illuminant in the existing navette catalogue.
+pub use navette::color::cie::illuminant as named_illuminant;
 pub use photometry::{
     KM_PHOTOPIC, KM_SCOTOPIC, irradiance_w_mm2_to_illuminance_lux, luminance_cd_m2, luminous_efficacy,
     luminous_flux_lines_lm, luminous_flux_lm, mesopic_flux_lm, radiance_w_mm2_sr_to_luminance_cd_m2, scotopic_flux_lm,

@@ -2,14 +2,15 @@ use gpui::*;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::description_list::DescriptionList;
 use gpui_component::list::ListItem;
-use gpui_component::resizable::{ResizablePanelGroup, h_resizable, resizable_panel};
+use gpui_component::resizable::{ResizablePanelGroup, h_resizable, resizable_panel, v_resizable};
+use gpui_component::scroll::ScrollableElement;
 use gpui_component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_component::tree::{TreeItem, TreeState, tree};
-use gpui_component::{ActiveTheme, IndexPath, Selectable};
+use gpui_component::{ActiveTheme, IconName, IndexPath, Selectable, Sizable};
 use taffeta_view::presets::Preset;
-use taffeta_view::{Role, Vec3, ViewScene, ViewSurface};
+use taffeta_view::{Role, Vec3, ViewScene};
 
-use crate::{Design, Viewer};
+use crate::{ConfigDocument, Design, Viewer, style};
 
 pub(crate) type PresetSelect = SelectState<SearchableVec<&'static str>>;
 
@@ -130,66 +131,90 @@ pub(crate) fn new_preset_select(
     selector
 }
 
-#[derive(Clone, Copy)]
-enum Orientation {
-    Iso,
-    Top,
-    Side,
-    AlongAxis,
-}
-
-impl Orientation {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Iso => "Iso",
-            Self::Top => "Top",
-            Self::Side => "Side",
-            Self::AlongAxis => "Along axis",
-        }
-    }
-}
-
 impl Viewer {
-    fn set_orientation(&mut self, orientation: Orientation) {
-        let angles = match orientation {
-            Orientation::Iso => (-1.0, 0.4),
-            Orientation::Top => (0.0, std::f64::consts::FRAC_PI_2 - 0.001),
-            Orientation::Side => (-std::f64::consts::FRAC_PI_2, 0.0),
-            Orientation::AlongAxis => {
-                let axis = self
-                    .scene
-                    .elements
-                    .iter()
-                    .flat_map(|e| &e.surfaces)
-                    .next()
-                    .map_or_else(Vec3::z, |s| s.surface.frame.axis());
-                (axis.x.atan2(axis.z), axis.y.asin().clamp(-1.5698, 1.5698))
-            }
+    pub(crate) fn docked_layout(
+        &self,
+        dock: Option<(&'static str, AnyElement)>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((title, content)) = dock else {
+            return self.layout(self.viewport_grid(cx), cx).into_any_element();
         };
-        (self.camera.yaw, self.camera.pitch) = angles;
-        self.hovered = None;
+        let action = Button::new("dock-maximize")
+            .xsmall()
+            .ghost()
+            .icon(if self.dock_maximized {
+                IconName::Minimize
+            } else {
+                IconName::Maximize
+            })
+            .tooltip(if self.dock_maximized {
+                "Restore docked layout"
+            } else {
+                "Maximize this pane"
+            })
+            .on_click(cx.listener(|viewer, _, _, cx| {
+                viewer.dock_maximized = !viewer.dock_maximized;
+                cx.notify();
+            }));
+        let dock = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .px_3()
+                    .flex_none()
+                    .bg(cx.theme().sidebar)
+                    .text_xs()
+                    .child(title)
+                    .child(action),
+            )
+            .child(div().flex_1().min_h_0().overflow_hidden().child(content));
+        if self.dock_maximized {
+            return dock.into_any_element();
+        }
+        let height = (f32::from(window.viewport_size().height) - 48.0).max(290.0);
+        let fraction = self.preferences.dock.clamp(0.25, 0.75);
+        let entity = cx.entity().downgrade();
+        v_resizable("auxiliary-dock")
+            .child(
+                resizable_panel()
+                    .size_range(px(150.0)..Pixels::MAX)
+                    .size(px(height * (1.0 - fraction)))
+                    .child(self.layout(self.viewport_grid(cx), cx)),
+            )
+            .child(
+                resizable_panel()
+                    .size_range(px(140.0)..Pixels::MAX)
+                    .size(px(height * fraction))
+                    .child(dock),
+            )
+            .on_resize(move |panels, _, cx| {
+                let [upper, lower, ..] = panels.read(cx).sizes().as_slice() else {
+                    return;
+                };
+                let total = f32::from(*upper + *lower);
+                if total > 0.0 {
+                    let fraction = f32::from(*lower) / total;
+                    let _ = entity.update(cx, |viewer, cx| {
+                        viewer.preferences.dock = fraction;
+                        if let Err(error) = viewer.preferences.save() {
+                            viewer.message = Some(format!("Preferences: {error}"));
+                        }
+                        cx.notify();
+                    });
+                }
+            })
+            .into_any_element()
     }
 
     pub(crate) fn toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let style = Button::new("fit").outline();
-        let orientations = [
-            Orientation::Iso,
-            Orientation::Top,
-            Orientation::Side,
-            Orientation::AlongAxis,
-        ];
-        let views = div()
-            .flex()
-            .gap_1()
-            .children(orientations.map(|orientation| {
-                Button::new(orientation.label())
-                    .ghost()
-                    .label(orientation.label())
-                    .on_click(cx.listener(move |viewer, _, _, cx| {
-                        viewer.set_orientation(orientation);
-                        cx.notify();
-                    }))
-            }));
+        let style = Button::new("fit").small().outline();
         div()
             .flex()
             .flex_row()
@@ -201,24 +226,31 @@ impl Viewer {
             .py_2()
             .bg(cx.theme().background)
             .child(
-                div()
-                    .w(px(208.0))
-                    .flex_none()
-                    .child(Select::new(&self.preset_select).placeholder("Presets")),
+                div().w(px(208.0)).flex_none().child(style::hint(
+                    "design-selector-help",
+                    "Choose a built-in optical prescription",
+                    Select::new(&self.preset_select)
+                        .small()
+                        .placeholder("Presets"),
+                )),
             )
-            .child(views)
             .child(
                 style
                     .label("Fit all")
+                    .icon(IconName::LayoutDashboard)
+                    .tooltip("Fit the optical system in all cameras")
                     .on_click(cx.listener(|viewer, _, _, cx| {
-                        viewer.fit(viewer.viewport_bounds.size);
+                        viewer.fit_all();
                         cx.notify();
                     })),
             )
             .child(
                 Button::new("section")
+                    .small()
                     .outline()
                     .label("Section")
+                    .icon(IconName::PanelRightClose)
+                    .tooltip("Toggle a cutaway through the system")
                     .selected(self.options.section.is_some())
                     .on_click(cx.listener(|viewer, _, _, cx| {
                         viewer.toggle_section();
@@ -227,8 +259,15 @@ impl Viewer {
             )
             .child(
                 Button::new("rays")
+                    .small()
                     .outline()
                     .label("Rays")
+                    .icon(if self.ray_controls.visible {
+                        IconName::Eye
+                    } else {
+                        IconName::EyeOff
+                    })
+                    .tooltip("Show or hide traced paths. Filters are in Ray tracer → Ray display.")
                     .selected(self.ray_controls.visible)
                     .on_click(cx.listener(|viewer, _, _, cx| {
                         viewer.ray_controls.visible = !viewer.ray_controls.visible;
@@ -237,12 +276,35 @@ impl Viewer {
                     })),
             )
             .children(self.colour_toggle(cx))
+            .child(self.source_toggle(cx))
+            .child(self.hero_toggle(cx))
             .child(
                 Button::new("screenshot")
+                    .small()
                     .outline()
-                    .label("Screenshot")
+                    .icon(IconName::File)
+                    .tooltip("Save the complete viewer window as a PNG")
                     .on_click(cx.listener(|viewer, _, _, cx| {
                         viewer.save_toolbar_screenshot();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("theme")
+                    .small()
+                    .ghost()
+                    .icon(if cx.theme().is_dark() {
+                        IconName::Sun
+                    } else {
+                        IconName::Moon
+                    })
+                    .tooltip("Switch between light and dark colours")
+                    .on_click(cx.listener(|viewer, _, window, cx| {
+                        viewer.preferences.light = !viewer.preferences.light;
+                        style::apply(viewer.preferences.light, Some(window), cx);
+                        if let Err(error) = viewer.preferences.save() {
+                            viewer.message = Some(format!("Preferences: {error}"));
+                        }
                         cx.notify();
                     })),
             )
@@ -289,14 +351,7 @@ impl Viewer {
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("System"),
-            )
+            .child(style::pane_header("System", cx))
             .child(div().flex_1().min_h_0().px_2().pb_2().child(tree(
                 &self.tree,
                 |index, entry, _, _, cx| {
@@ -324,35 +379,90 @@ impl Viewer {
             .text_color(cx.theme().foreground)
     }
 
-    fn inspector(&self, cx: &App) -> Stateful<Div> {
+    fn inspector(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
+        let selected = self.trace.show;
+        let tabs = div()
+            .flex()
+            .gap_1()
+            .children(
+                [("Inspector", false), ("Ray tracer", true)].map(|(label, show)| {
+                    Button::new(label)
+                        .small()
+                        .ghost()
+                        .label(label)
+                        .icon(if show {
+                            IconName::Settings2
+                        } else {
+                            IconName::Inspector
+                        })
+                        .tooltip(if show {
+                            "Configure the waveguide colour trace"
+                        } else {
+                            "Inspect the selected optic"
+                        })
+                        .selected(selected == show)
+                        .on_click(cx.listener(move |viewer, _, _, cx| {
+                            viewer.trace.show = show;
+                            cx.notify();
+                        }))
+                }),
+            );
+        let finish = |panel: Stateful<Div>| {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(tabs.flex_none().px_3().py_2())
+                .child(div().flex_1().min_h_0().child(panel.overflow_y_scrollbar()))
+        };
         let panel = div()
             .id("inspector")
             .size_full()
-            .overflow_y_scroll()
             .text_color(theme.foreground)
             .p_3()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Inspector"),
+            .gap_3();
+        if selected {
+            let toggle = Button::new("ray-display")
+                .small()
+                .outline()
+                .label("Ray display")
+                .icon(if self.ray_display_open {
+                    IconName::ChevronUp
+                } else {
+                    IconName::ChevronDown
+                })
+                .tooltip("Show or hide ray overlay filters")
+                .on_click(cx.listener(|viewer, _, _, cx| {
+                    viewer.ray_display_open = !viewer.ray_display_open;
+                    cx.notify();
+                }));
+            return finish(
+                panel
+                    .child(div().flex_none().child(toggle))
+                    .children(
+                        self.ray_display_open
+                            .then(|| div().flex_none().child(self.ray_panel(cx))),
+                    )
+                    .child(self.trace_form(cx).flex_none()),
             );
+        }
         let Some(selection) = self.selection else {
-            return panel.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("Select an optical surface."),
+            return finish(
+                panel.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child("Select an optical surface."),
+                ),
             );
         };
         let Some(element) = self.scene.elements.get(selection.element) else {
-            return panel;
+            return finish(panel);
         };
-        let mut panel = panel.child(
+        let panel = panel.child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(element.name.clone()),
@@ -363,15 +473,19 @@ impl Viewer {
             1,
         );
         if let Some(face) = element.surfaces.get(selection.surface.unwrap_or(0)) {
-            details = describe_surface(details, face, element.role, self.wavelength_nm);
+            details = details.item("Surface", face.name.clone(), 1);
+            if let Some(grating) = &face.grating
+                && let Some(period) = grating.period_mm
+            {
+                details = details.item("Grating period (nm)", format!("{:.2}", period * 1.0e6), 1);
+            }
         }
         if let Some(hit) = &self.picked {
             details = details
                 .item("Hit point (mm)", coordinates(hit.point), 1)
                 .item("Hit normal", coordinates(hit.normal), 1);
         }
-        panel = panel.child(details);
-        panel
+        finish(panel.child(self.edit_form(cx).flex_none()).child(details))
     }
 
     pub(crate) fn status(&self, cx: &App) -> Div {
@@ -402,104 +516,6 @@ impl Viewer {
                 self.ray_paths, self.ray_segments
             )))
     }
-}
-
-fn describe_surface(
-    mut list: DescriptionList,
-    face: &ViewSurface,
-    role: Role,
-    wavelength_nm: f64,
-) -> DescriptionList {
-    let surface = &face.surface;
-    let conic = surface.geometry.base_conic();
-    let curvature = conic.map_or_else(
-        || surface.geometry.paraxial_curvature(),
-        |base| base.curvature,
-    );
-    let radius = if curvature == 0.0 {
-        "Plane".into()
-    } else {
-        format!("{:.5} mm", curvature.recip())
-    };
-    list = list.item("Surface", face.name.clone(), 1).item(
-        if conic.is_some() {
-            "Radius"
-        } else {
-            "Paraxial radius"
-        },
-        radius,
-        1,
-    );
-    if let Some(conic) = conic {
-        list = list.item("Conic", format!("{:.5}", conic.conic_constant), 1);
-    }
-    for (name, coefficients) in [
-        (
-            "Even coefficients",
-            surface.geometry.radial_coefficients().0,
-        ),
-        ("Odd coefficients", surface.geometry.radial_coefficients().1),
-    ] {
-        if !coefficients.is_empty() {
-            list = list.item(
-                name,
-                coefficients
-                    .iter()
-                    .map(|value| format!("{value:.4e}"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                1,
-            );
-        }
-    }
-    if let Some(thickness) = face.thickness_mm {
-        list = list.item("Thickness", format!("{thickness:.5} mm"), 1);
-    }
-    let index = face.material.n(wavelength_nm);
-    let material = format!("{} · n = {index:.6}", face.material.name());
-    let coating = surface
-        .interaction
-        .coating()
-        .or(surface.coating.as_deref())
-        .map_or("Bare", |coating| coating.name());
-    list = list
-        .item("Material", material, 1)
-        .item("Coating", coating.to_owned(), 1)
-        .item("Aperture", face.aperture_label(), 1);
-    if let Some(grating) = &face.grating {
-        if let Some(period) = grating.period_mm {
-            list = list.item("Period", format!("{:.2} nm", period * 1.0e6), 1);
-        }
-        list = list.item(
-            "Orders",
-            grating
-                .orders
-                .iter()
-                .map(i32::to_string)
-                .collect::<Vec<_>>()
-                .join(", "),
-            1,
-        );
-    }
-    if role == Role::Facet {
-        let tilt = surface
-            .frame
-            .axis()
-            .z
-            .abs()
-            .clamp(0.0, 1.0)
-            .acos()
-            .to_degrees();
-        list = list.item("Tilt from plate normal", format!("{tilt:.2}°"), 1);
-    }
-    if let Some(reflectance) = face.reflectance {
-        list = list.item(
-            "Reflectance at normal incidence",
-            format!("{:.2}%", reflectance * 100.0),
-            1,
-        );
-    }
-    list
 }
 
 fn coordinates(point: Vec3) -> String {

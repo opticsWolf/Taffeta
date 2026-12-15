@@ -1,29 +1,39 @@
 # Taffeta Viewer
 
 Run the viewer with `cargo run -p taffeta-viewer --release -- --preset cooke`.
-Drag with the left button to orbit, drag with the middle or right button to pan,
-scroll to zoom and press **F** to fit. Hover for a surface name, click to select
-it, and press **S** to toggle a longitudinal section.
-Press **R** to toggle rays. The ray controls filter fields and wavelengths,
-change the color mode, and set the waveguide energy floor. The wavelength
+The four cameras start in perspective, XY, XZ and YZ. Choose a projection in
+each header. Click **Maximize** or double-click the header to toggle a single
+view. Click an axis tip in the orientation control to align the camera, click
+the facing axis again to flip, or drag the control to orbit. The home icon
+fits that viewport and restores its starting orientation. Left-drag orbits the
+perspective view and pans orthographic views.
+Middle- or right-drag pans any view. Scroll to zoom, press **F** to fit all
+cameras, and press **S** to toggle a longitudinal section. Picking in any
+camera updates the system tree and inspector.
+Press **R** to toggle rays. Open **Ray tracer → Ray display** to filter fields
+and wavelengths, change the color mode, or set the waveguide energy floor. The wavelength
 legend shows the navette display colours from 380 to 780 nm.
 
-Use the toolbar to switch presets, change orientation, fit the optics, toggle a
-section or take a PNG of the viewport. The toolbar saves PNGs to `screenshots/`
-under the working directory. To capture a preset from the command line and
-close the app after the frame is saved, run
-`cargo run -p taffeta-viewer --release -- --preset cooke --screenshot cooke.png`.
+The toolbar saves window captures as PNGs in `screenshots/` under the working
+directory. Use `--window-screenshot FILE` to capture and close from the CLI.
+`--screenshot FILE` also supports the legacy single-camera output when the
+viewport is open. The light and dark theme button remembers the chosen palette.
 
 Preset identifiers are `singlet`, `achromat`, `cooke`, `fold`, `slab`,
-`cascade`, `facets` and `facets-2d`.
+`cascade`, `facets`, `facets-2d` and `pentaprism`.
 
 ## Waveguide colour
 
-Use **Colour** to switch between the viewport and the colour dashboard on a
-waveguide preset. Loading a waveguide starts an analysis in the background.
-Choose **D65**, **RGB LED** or **RGB laser**, and select D65, the source or the
-eyebox mean as the reference white. The status shows trace progress and offers
-**Cancel** while tracing. Changing a setting replaces the running request.
+Use **Colour** to open the dashboard in the bottom dock on a waveguide preset.
+**Sources** and **Hero batches** use the same dock. Drag its upper divider
+to resize it or use its maximize icon to focus on the pane.
+Loading a supported waveguide starts an analysis in the
+background. Resize the split between the spectrum and detector maps by dragging
+its divider. Choose the spectrum from the **Source** dropdown. The **Sources**
+pane previews catalogue illuminants and lets you create custom RGB emitters.
+The **Ray tracer** tab selects the solver, accepts presets, and reruns the
+analysis after a short debounce. The **Hero batches** pane shows the wavelengths,
+sampling density, and weights for the configured hero trace.
 
 The source swatch represents the integrated spectrum. The eyebox image starts
 at auto exposure. Use **−** and **+** for half-stop changes and **Auto** to
@@ -45,7 +55,8 @@ for the dispersive slab and uses one spatial bandwidth across all XYZ channels.
 and the [viewer colour report](colour-report.md).
 
 From `viewer/`, capture the dashboard using `--colour` or choose its source
-with `--colour-source d65|led|laser`. The command waits for the analysis before
+with `--colour-source NAME`. Use a catalogue name such as `d65`, `led`, `laser`,
+or `FL2`, or refer to a saved source with `custom:NAME`. The command waits for the analysis before
 saving the window.
 
 ```powershell
@@ -58,6 +69,12 @@ accepts standard and even-asphere surfaces and uses the built-in glass
 catalogue. It reports a diagnostic for unsupported surface records, glass,
 coatings, solves and pickups. The file's entrance pupil sizes the ray fan
 and its clear semi-diameters define the displayed surfaces.
+
+Select an optic and press Enter in an inspector field to apply an edit. Use
+**Undo** or **Redo** to restore up to 64 validated edits to the current
+prescription. The viewer retessellates the scene and reruns the trace.
+The [refinement report](refine-report.md) lists the supported edit types,
+verification results, and screenshots.
 
 ## Dependencies
 
