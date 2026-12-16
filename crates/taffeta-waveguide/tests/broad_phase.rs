@@ -24,6 +24,8 @@ use taffeta_core::geometry::{
 };
 use taffeta_core::interaction::Absorbing;
 use taffeta_core::{Aperture, Coating, Frame, Geometry, Ray, Surface, Vec3};
+#[cfg(feature = "obvhs")]
+use taffeta_waveguide::ObvhsBroadPhase;
 use taffeta_waveguide::{
     Aabb, BoundKind, Bvh, CascadeBuilder, DEFAULT_MIN_SURFACES, EdgeWalls, Error, MirrorSpec, Plate, PupilGrid, Rng,
     Scene, SceneSurface, SlabBuilder, SurfaceRole, TraceConfig, TraceResult, Tracer, surface_bounds,
@@ -288,6 +290,28 @@ fn force_bvh(scene: &mut Scene) {
     );
 }
 
+/// Installs the `obvhs` wide tree over the scene whatever its size, so the
+/// comparison is against that search and not against the scan either way.
+#[cfg(feature = "obvhs")]
+fn force_obvhs(scene: &mut Scene) {
+    scene.set_broad_phase(Box::new(ObvhsBroadPhase::with_min_surfaces(scene.surfaces(), 0)));
+    assert_eq!(
+        scene.broad_phase().name(),
+        "obvhs",
+        "the wide tree has to be the search under test"
+    );
+}
+
+/// Installs the wide tree with [`ObvhsBroadPhase::with_span_split`], which keeps
+/// the boxes that span the scene out of the tree and tests them afterwards. Both
+/// recipes have to answer exactly what the scan answers; they differ only in which
+/// boxes the tree holds.
+#[cfg(feature = "obvhs")]
+fn force_obvhs_split(scene: &mut Scene) {
+    scene.set_broad_phase(Box::new(ObvhsBroadPhase::with_span_split(scene.surfaces(), 0)));
+    assert_eq!(scene.broad_phase().name(), "obvhs", "the wide tree under test");
+}
+
 #[test]
 fn the_hierarchy_answers_exactly_what_the_linear_scan_answers() -> TestResult {
     // `t_min` is part of the contract: the geometry prefers a root at or beyond
@@ -369,6 +393,200 @@ fn the_ledger_of_a_trace_is_bitwise_the_same_either_way() -> TestResult {
         // And something did reach a detector: an empty ledger agrees with itself.
         let delivered: f64 = traced.iter().map(|result| result.delivered).sum();
         assert!(delivered > 0.0, "{label}: nothing reached a detector");
+    }
+    Ok(())
+}
+
+/// The `obvhs` wide tree must answer exactly what the scan and our own tree
+/// answer, on every fixture and at every `t_min` — the same gate the hierarchy
+/// itself is held to.
+///
+/// The wide tree is `f32`, eight-wide and compressed, which is why it needs the
+/// gate: its boxes are padded, the ray is shifted back along itself past the
+/// tree's own parameter floor, and the walk is cut short against a loosened copy
+/// of the best hit in hand — three places where a rounding error would show up as
+/// a different surface, a different `t`, or a lost tie.
+#[cfg(feature = "obvhs")]
+#[test]
+fn the_wide_tree_answers_exactly_what_the_linear_scan_answers() -> TestResult {
+    for t_min in [-5.0, 0.0, T_MIN, 2.0] {
+        for (label, mut scene, rays) in fixtures()? {
+            let mut scratch = Vec::new();
+            scene.use_linear_scan();
+            let scanned: Vec<_> = rays
+                .iter()
+                .map(|ray| scene.nearest(ray, t_min, &mut scratch))
+                .collect::<core::result::Result<Vec<_>, _>>()?;
+            for (search, install) in [
+                ("bvh", force_bvh as fn(&mut Scene)),
+                ("obvhs", force_obvhs as fn(&mut Scene)),
+                ("obvhs with the span split", force_obvhs_split as fn(&mut Scene)),
+            ] {
+                install(&mut scene);
+                let mut hits = 0;
+                for (index, ray) in rays.iter().enumerate() {
+                    let found = scene.nearest(ray, t_min, &mut scratch)?;
+                    match (&scanned[index], &found) {
+                        (None, None) => {}
+                        (Some((want_id, want_hit)), Some((got_id, got_hit))) => {
+                            assert_eq!(
+                                *want_id, *got_id,
+                                "{label} at t_min {t_min}: {search} met a different surface on ray {index}"
+                            );
+                            assert_eq!(
+                                want_hit.global.t.to_bits(),
+                                got_hit.global.t.to_bits(),
+                                "{label} at t_min {t_min}: {search} met surface {want_id} at a different t"
+                            );
+                            assert_eq!(
+                                want_hit, got_hit,
+                                "{label} at t_min {t_min}: {search} hit differs on ray {index}"
+                            );
+                            hits += 1;
+                        }
+                        (want, got) => panic!(
+                            "{label} at t_min {t_min}: {search} disagreed on ray {index}: scan {want:?}, tree {got:?}"
+                        ),
+                    }
+                }
+                assert!(
+                    hits > rays.len() / 2,
+                    "{label} at t_min {t_min}: {search} only hit {hits} of {} rays",
+                    rays.len()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The ledger of a trace has to be bitwise the same under the wide tree too.
+#[cfg(feature = "obvhs")]
+#[test]
+fn the_ledger_is_bitwise_the_same_under_the_wide_tree() -> TestResult {
+    let config = TraceConfig::deterministic();
+    for (label, mut scene, rays) in fixtures()? {
+        let rays: Vec<Ray> = rays.into_iter().take(400).collect();
+        scene.use_linear_scan();
+        let scanned = Tracer::new(&scene, &config).trace(&rays)?;
+        force_obvhs_split(&mut scene);
+        let traced = Tracer::new(&scene, &config).trace(&rays)?;
+        assert_eq!(scanned.len(), traced.len());
+        for (index, (linear, wide)) in scanned.iter().zip(&traced).enumerate() {
+            assert_eq!(
+                ledger(linear),
+                ledger(wide),
+                "{label}: ray {index} booked a different ledger under the wide tree\n{linear:?}\n{wide:?}"
+            );
+            assert_eq!(
+                linear.detector_hits, wide.detector_hits,
+                "{label}: ray {index} detector hits"
+            );
+            assert_eq!(
+                linear.interactions, wide.interactions,
+                "{label}: ray {index} interactions"
+            );
+            assert_eq!(linear.tir_count, wide.tir_count, "{label}: ray {index} TIRs");
+            assert_eq!(linear.max_depth, wide.max_depth, "{label}: ray {index} depth");
+        }
+        // And something did reach a detector: an empty ledger agrees with itself.
+        let delivered: f64 = traced.iter().map(|result| result.delivered).sum();
+        assert!(delivered > 0.0, "{label}: nothing reached a detector");
+    }
+    Ok(())
+}
+
+/// Installs the search called `search` — the scan, our tree, or the wide tree on
+/// either of its two recipes.
+#[cfg(feature = "obvhs")]
+fn install(scene: &mut Scene, search: &str) {
+    match search {
+        "scan" => {
+            scene.use_linear_scan();
+        }
+        "bvh" => force_bvh(scene),
+        "obvhs-wide" => force_obvhs_split(scene),
+        _ => force_obvhs(scene),
+    }
+}
+
+/// A tie is the wide tree's hardest case: the walk prunes against the hit in hand,
+/// and a tie sits exactly at that parameter, so a prune a rounding error too eager
+/// loses the lower id.
+#[cfg(feature = "obvhs")]
+#[test]
+fn the_wide_tree_keeps_a_tie_for_the_lower_surface_id() -> TestResult {
+    let coincident = |z: f64| -> TestResult2<SceneSurface> {
+        Ok(SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?)
+                .with_aperture(Aperture::circular(3.0)),
+            air(),
+            air(),
+        ))
+    };
+    let ray = Ray::new(Vec3::zeros(), Vec3::z(), LAMBDA_NM, 1.0)?;
+    let mut scratch = Vec::new();
+    // Three coincident surfaces: the answer is the lowest id.
+    let mut scene = Scene::new();
+    for _ in 0..3 {
+        scene.push(coincident(2.0)?);
+    }
+    for search in ["scan", "bvh", "obvhs", "obvhs-wide"] {
+        install(&mut scene, search);
+        assert_eq!(scene.nearest_id(&ray, T_MIN, &mut scratch)?, Some(0), "{search}");
+    }
+    // Two of them behind a nearer one: the near one wins and not the tie.
+    let mut scene = Scene::new();
+    scene.push(coincident(4.0)?);
+    scene.push(coincident(4.0)?);
+    scene.push(coincident(1.0)?);
+    for search in ["scan", "bvh", "obvhs", "obvhs-wide"] {
+        install(&mut scene, search);
+        assert_eq!(scene.nearest_id(&ray, T_MIN, &mut scratch)?, Some(2), "{search}");
+    }
+    Ok(())
+}
+
+/// A direction component in the band the wide tree refuses is answered by the
+/// reference scan and gives the same answer; an exactly axial ray, which the tree
+/// does accept, does too.
+#[cfg(feature = "obvhs")]
+#[test]
+fn the_wide_tree_leaves_a_hairline_direction_to_the_scan() -> TestResult {
+    let mut scene = Scene::new();
+    scene.push(SceneSurface::new(
+        Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+            .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 2.0))?)
+            .with_aperture(Aperture::circular(3.0)),
+        air(),
+        air(),
+    ));
+    for _ in 0..8 {
+        scene.push(SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 20.0))?)
+                .with_aperture(Aperture::circular(3.0)),
+            air(),
+            air(),
+        ));
+    }
+    let mut scratch = Vec::new();
+    // Almost axial: the x component is in the band the wide tree refuses.
+    let hairline = Ray::new(Vec3::zeros(), Vec3::new(5e-7, 0.0, 1.0), LAMBDA_NM, 1.0)?;
+    // And an exactly axial ray, which it accepts: a zero component is not in the
+    // band, it is the case the slab test answers exactly.
+    let axial = Ray::new(Vec3::new(1e-9, 0.0, 0.0), Vec3::z(), LAMBDA_NM, 1.0)?;
+    for ray in [hairline, axial] {
+        scene.use_linear_scan();
+        let scanned = scene.nearest(&ray, T_MIN, &mut scratch)?;
+        force_obvhs(&mut scene);
+        let found = scene.nearest(&ray, T_MIN, &mut scratch)?;
+        assert_eq!(scanned.as_ref().map(|(id, _)| *id), found.as_ref().map(|(id, _)| *id));
+        assert_eq!(
+            scanned.map(|(_, hit)| hit.global.t.to_bits()),
+            found.map(|(_, hit)| hit.global.t.to_bits())
+        );
     }
     Ok(())
 }

@@ -21,6 +21,9 @@
 //!   nearest-hit search over them, and the [`BroadPhase`]
 //!   seam the search sits behind: a [`LinearScan`] reference
 //!   and a real [`Bvh`].
+//! - `cwbvh` — the same seam over the `obvhs` crate's eight-wide compressed
+//!   BVH (`ObvhsBroadPhase`), behind the `obvhs` cargo feature: the measuring
+//!   stick of `docs/obvhs-broadphase-report.md`, not the default.
 //! - [`trace`] — the branching tracer: a work stack of weighted rays, exact
 //!   [`TraceMode::Deterministic`] branching or
 //!   [`TraceMode::RussianRoulette`] (with unbiased [`CutoffPolicy::Roulette`]
@@ -78,6 +81,8 @@ pub mod beam;
 pub mod bvh;
 pub mod colour;
 pub mod cv;
+#[cfg(feature = "obvhs")]
+pub mod cwbvh;
 pub mod error;
 pub mod eyebox;
 pub mod grating;
@@ -108,6 +113,8 @@ pub use colour::{
     ColourWhite, ConfidenceInterval, PhotometricCalibration, PhotometricUnit,
 };
 pub use cv::{ControlMap, CvCoefficient, CvDetectorHit, CvRayResult, CvTrace, CvVarianceRatio};
+#[cfg(feature = "obvhs")]
+pub use cwbvh::ObvhsBroadPhase;
 pub use error::{Error, Result};
 pub use eyebox::{
     Eyebox, MIN_UNIFORMITY_BATCHES, MapError, MapSpread, REPORT_THRESHOLD, SubBin, Uniformity, UniformityEstimate,

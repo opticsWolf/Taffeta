@@ -228,7 +228,7 @@ impl Aabb {
     /// [`Aabb::ray_entry`] with the ray's reciprocals already in hand, which is
     /// how a query walks a whole tree without a division per node.
     #[must_use]
-    fn entry(&self, ray: &Ray, reciprocal: &Reciprocal, t_min: f64) -> Option<f64> {
+    pub(crate) fn entry(&self, ray: &Ray, reciprocal: &Reciprocal, t_min: f64) -> Option<f64> {
         let mut near = f64::NEG_INFINITY;
         let mut far = f64::INFINITY;
         for axis in 0..3 {
@@ -261,16 +261,19 @@ impl Aabb {
 /// forty boxes to answer one ray, and a division is the expensive operation in
 /// the slab test. An axis whose direction component is exactly zero is flagged
 /// rather than inverted, so the slab test never sees `0 × ∞`.
-struct Reciprocal {
+///
+/// Shared with the `obvhs` experiment in `cwbvh.rs`, which tests the same boxes
+/// one at a time at the leaves.
+pub(crate) struct Reciprocal {
     /// `1 / direction`, meaningless on a parallel axis.
-    inverse: Vec3,
+    pub(crate) inverse: Vec3,
     /// Whether the direction component of that axis is zero.
-    parallel: [bool; 3],
+    pub(crate) parallel: [bool; 3],
 }
 
 impl Reciprocal {
     /// The reciprocals of one ray.
-    fn new(ray: &Ray) -> Self {
+    pub(crate) fn new(ray: &Ray) -> Self {
         let mut inverse = Vec3::zeros();
         let mut parallel = [false; 3];
         for axis in 0..3 {
@@ -422,14 +425,14 @@ fn widest_axis(extent: Vec3) -> usize {
 ///
 /// The reference length is the median of the boxes' longest extents, which is
 /// the size of the typical surface in this scene and needs no units of its own.
-fn spans_the_scene(bounds: &Aabb, typical: f64) -> bool {
+pub(crate) fn spans_the_scene(bounds: &Aabb, typical: f64) -> bool {
     let length = bounds.extent().max();
     length.is_finite() && typical > 0.0 && length > SPAN_RATIO * typical
 }
 
 /// The median of the boxes' longest extents, which is how big a typical surface
 /// of this scene is.
-fn typical_length(whole: &[(usize, Aabb)]) -> f64 {
+pub(crate) fn typical_length(whole: &[(usize, Aabb)]) -> f64 {
     let mut lengths: Vec<f64> = whole.iter().map(|(_, bounds)| bounds.extent().max()).collect();
     lengths.sort_by(f64::total_cmp);
     lengths.get(lengths.len() / 2).copied().unwrap_or(0.0)
@@ -470,10 +473,13 @@ enum NodeKind {
 /// enormous on the other two, because the aperture is the whole side of the
 /// plate. The sliver is what decides the hit, and the surface's own aperture test
 /// answers the other two axes anyway, so one slab test replaces three.
+///
+/// Shared with the `obvhs` experiment in `cwbvh.rs`, which keeps the same
+/// surfaces out of the wide tree and tests them the same way.
 #[derive(Debug, Clone, Copy)]
-struct Wide {
+pub(crate) struct Wide {
     /// Surface id.
-    id: usize,
+    pub(crate) id: usize,
     /// The axis across the surface: the thinnest of the box's three.
     axis: usize,
     /// The box's extent on that axis, mm.
@@ -482,7 +488,7 @@ struct Wide {
 
 impl Wide {
     /// The wide surface `id`, with its box `bounds`.
-    fn of(id: usize, bounds: &Aabb) -> Self {
+    pub(crate) fn of(id: usize, bounds: &Aabb) -> Self {
         let extent = bounds.extent();
         let axis = (0..3).min_by(|a, b| extent[*a].total_cmp(&extent[*b])).unwrap_or(0);
         Self {
@@ -499,7 +505,7 @@ impl Wide {
     /// slab that begins after `limit` cannot hold a hit that would win. What a
     /// full three-axis test would add is the aperture question, which the
     /// intersection asks anyway — so this is a superset, never a miss.
-    fn reaches(&self, ray: &Ray, reciprocal: &Reciprocal, t_min: f64, limit: f64) -> bool {
+    pub(crate) fn reaches(&self, ray: &Ray, reciprocal: &Reciprocal, t_min: f64, limit: f64) -> bool {
         let axis = self.axis;
         let origin = ray.origin[axis];
         let (low, high) = self.along;

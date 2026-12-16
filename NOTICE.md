@@ -16,6 +16,7 @@ starts with a header comment naming the source repository, commit and path
 | [spade](https://crates.io/crates/spade) | MIT OR Apache-2.0 | Stefan Altmayer (Stoeoef) and contributors | crates.io 2.15 | Dependency (Delaunay source triangulation for Sobol ray tubes in taffeta-core) |
 | [i_overlay](https://crates.io/crates/i_overlay) | MIT OR Apache-2.0 (deps i_float, i_shape, i_tree, i_key_sort: MIT) | Nail Sharipov (iShape-Rust) | crates.io 9.3 | Dependency (2-D polygon booleans in taffeta-waveguide beam tracer) |
 | [kiddo](https://crates.io/crates/kiddo) | MIT OR Apache-2.0 | Scott Donnelly and contributors | crates.io 5.3.3 | Dependency (2-D k-d tree for adaptive KDE bandwidth estimation in taffeta-core) |
+| [obvhs](https://github.com/DGriffin91/obvhs) | MIT OR Apache-2.0 | DGriffin91 and contributors | crates.io 0.4.0 | Dependency, opt-in (CWBVH broad-phase experiment in taffeta-waveguide behind its `obvhs` feature; `docs/obvhs-broadphase-report.md`) |
 | [pbrt-v4](https://github.com/mmp/pbrt-v4) (`.references/pbrt-v4/`) | Apache-2.0 | Matt Pharr, Wenzel Jakob, and Greg Humphreys | `20e41fd83789f12550e2c31b2047898c9e20e46c` | Code source (hero-wavelength visible PDF/inverse CDF and secondary termination rule in taffeta-core) |
 | [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) (`.references/mitsuba3/`) | BSD-3-Clause | Wenzel Jakob and contributors | `c174d23dd15e6761da0c4575788c1b90041301d0` | Code source (`sample_shifted` rotation and inverse-PDF weight convention in taffeta-core) |
 

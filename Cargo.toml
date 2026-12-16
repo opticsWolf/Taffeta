@@ -47,6 +47,10 @@ ndarray   = "0.16"
 spade     = "2.15"
 i_overlay = "9.3"
 kiddo     = { version = "5.3.3", default-features = false }
+# The wide-BVH experiment: an upstream CWBVH (8-wide, SAH/PLOC) builder, opt-in
+# through `taffeta-waveguide`'s `obvhs` feature so the default build is
+# unchanged. MIT OR Apache-2.0; see `docs/obvhs-broadphase-report.md`.
+obvhs     = { version = "0.4.0", default-features = false }
 
 taffeta-core      = { path = "crates/taffeta-core" }
 taffeta-seq       = { path = "crates/taffeta-seq" }

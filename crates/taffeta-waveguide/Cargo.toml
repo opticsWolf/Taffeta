@@ -12,9 +12,23 @@ taffeta-color = { workspace = true }
 i_overlay     = { workspace = true }
 rayon         = { workspace = true }
 thiserror     = { workspace = true }
+# Opt-in third-party wide BVH (`ObvhsBroadPhase`). Off by default: the default
+# build keeps `Bvh` as the only accelerator. See `docs/obvhs-broadphase-report.md`.
+obvhs         = { workspace = true, optional = true }
+
+[features]
+default = []
+# Builds `ObvhsBroadPhase`, the `obvhs`-backed `BroadPhase` used to measure
+# whether an 8-wide, SAH-built tree beats our own median-split binary one.
+obvhs   = ["dep:obvhs"]
 
 [lints]
 workspace = true
+
+[[example]]
+name             = "obvhs_bench"
+path             = "examples/obvhs_bench/main.rs"
+required-features = ["obvhs"]
 
 [dev-dependencies]
 taffeta-materials = { workspace = true }
