@@ -2015,3 +2015,228 @@ fn m1c_speed_and_ablation_benchmarks() -> TestResult {
 
     Ok(())
 }
+
+#[test]
+#[ignore = "release A/B benchmark; run one sample per process"]
+fn reweight_incidence_perf() -> TestResult {
+    let reg = coating_registry();
+    let cascade = build_cascade_scene(
+        (0..40)
+            .map(|_| Arc::new(IdealCoating::splitter(0.08)) as Arc<dyn Coating>)
+            .collect(),
+        n_glass(1.5),
+    )?;
+    let eight = build_facet_scene(
+        (0..8)
+            .map(|_| Arc::new(IdealCoating::splitter(0.05)) as Arc<dyn Coating>)
+            .collect(),
+        10.0,
+        -2.0,
+    )?;
+    let forty = build_facet_scene(
+        make_sio2_coatings(
+            &reg,
+            &(0..40).map(|k| 20.0 + 30.0 * f64::from(k) / 39.0).collect::<Vec<_>>(),
+        ),
+        32.0,
+        -20.0,
+    )?;
+    let wavelengths = [(460.0, 0.3), (LAMBDA_NM, 0.5), (625.0, 0.2)];
+    let colour = ColourReportConfig::default();
+    let mut coating = CoatingDesign::new();
+    for &id in &forty.facet_ids {
+        coating.set(id, None, Arc::new(IdealCoating::splitter(0.12)));
+    }
+    let fixtures = [
+        (
+            "cascade",
+            &cascade.scene,
+            cascade.eye,
+            cascade.extent_x,
+            cascade.extent_y,
+            cascade_launch()?,
+            &cascade.mirror_ids,
+        ),
+        (
+            "facet8",
+            &eight.scene,
+            eight.eye,
+            eight.extent_x,
+            eight.extent_y,
+            facet_launch(&eight)?,
+            &eight.facet_ids,
+        ),
+        (
+            "facet40",
+            &forty.scene,
+            forty.eye,
+            forty.extent_x,
+            forty.extent_y,
+            facet_launch(&forty)?,
+            &forty.facet_ids,
+        ),
+    ];
+    for (name, scene, eye, x, y, launch, ids) in fixtures {
+        let design_for = |table: &taffeta_waveguide::ScalarReweightTable| {
+            let mut design = ScalarDesign::new();
+            for &event in table.events() {
+                if ids.contains(&event.surface) {
+                    let weight = match event.kind {
+                        BranchKind::Reflected => 0.12,
+                        BranchKind::Refracted => 0.88,
+                        _ => continue,
+                    };
+                    design = design.with_weight(event, weight);
+                }
+            }
+            design
+        };
+        let coating = if name == "facet40" {
+            &coating
+        } else {
+            &CoatingDesign::new()
+        };
+        for merge in [MergePolicy::None, MergePolicy::Signature] {
+            let prefix = format!("{name}.{merge:?}");
+            let cfg = BeamConfig::default()
+                .with_eyebox(eye)
+                .with_merge(merge)
+                .with_max_depth(14)
+                .with_energy_cutoff(0.0);
+            let tracer = BeamTracer::new(scene, &cfg)?;
+            let build = || tracer.trace_scalar_reweight(&launch, x, y, 40, 4);
+            let scalar_trace = || tracer.trace_field(&launch);
+            let table = build()?;
+            let beams = scalar_trace()?;
+            let scalar = design_for(&table);
+            let scalar_build = perf_sample(build, 32)?;
+            let scalar_eval = perf_sample(|| table.evaluate(&scalar), 2048)?;
+            let trace = perf_sample(scalar_trace, 32)?;
+            let pack = perf_sample(
+                || taffeta_waveguide::ScalarReweightTable::from_beam_result(&beams, x, y, 40, 4),
+                256,
+            )?;
+            let stats = table.stats();
+            println!(
+                "PERF {prefix}.scalar {scalar_build:.4} {scalar_eval:.4} {} {} {trace:.4} {pack:.4}",
+                stats.total_cell_entries,
+                std::mem::size_of_val(&table)
+            );
+            let scalar_spectral_build = || {
+                wavelengths
+                    .map(|(wavelength, _)| {
+                        let mut monochromatic = launch.clone();
+                        monochromatic.wavelength_nm = wavelength;
+                        tracer.trace_scalar_reweight(&monochromatic, x, y, 40, 4)
+                    })
+                    .into_iter()
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            let scalar_spectral = scalar_spectral_build()?;
+            let build_us = perf_sample(scalar_spectral_build, 32)?;
+            let designs: Vec<_> = scalar_spectral.iter().map(design_for).collect();
+            let eval_us = perf_sample(
+                || {
+                    scalar_spectral.iter().zip(wavelengths).zip(&designs).try_fold(
+                        0.0,
+                        |sum, ((table, (_, weight)), design)| {
+                            table.evaluate(design).map(|result| sum + weight * result.delivered)
+                        },
+                    )
+                },
+                512,
+            )?;
+            let entries: usize = scalar_spectral
+                .iter()
+                .map(|table| table.stats().total_cell_entries)
+                .sum();
+            println!(
+                "PERF {prefix}.scalar_spectral {build_us:.4} {eval_us:.4} {entries} {}",
+                std::mem::size_of_val(scalar_spectral.as_slice())
+            );
+            let polar_build = || tracer.trace_polarized_reweight(&launch, x, y, 40, 4);
+            let polar = polar_build()?;
+            let polar_eval = || polar.evaluate(coating, SourcePolarization::linear_s(), LAMBDA_NM);
+            let build_us = perf_sample(polar_build, 32)?;
+            let eval_us = perf_sample(polar_eval, 512)?;
+            println!(
+                "PERF {prefix}.polar {build_us:.4} {eval_us:.4} {} {}",
+                polar.stats().total_cell_entries,
+                std::mem::size_of_val(&polar)
+            );
+            let spectral_build = || tracer.trace_polarized_reweight_spectral(&launch, &wavelengths, x, y, 40, 4);
+            let spectral = spectral_build()?;
+            assert!(!spectral.traced_per_wavelength());
+            let spectral_eval =
+                || spectral.evaluate(coating, SourcePolarization::linear_s(), Observer::Cie1931_2deg, &colour);
+            let build_us = perf_sample(spectral_build, 32)?;
+            let eval_us = perf_sample(spectral_eval, 128)?;
+            println!(
+                "PERF {prefix}.spectral {build_us:.4} {eval_us:.4} {} {}",
+                polar.stats().total_cell_entries,
+                std::mem::size_of_val(&spectral)
+                    + std::mem::size_of_val(&polar)
+                    + std::mem::size_of_val(spectral.samples())
+            );
+        }
+    }
+    incidence_perf_trace(&forty)?;
+    Ok(())
+}
+
+fn perf_sample<T, E>(mut run: impl FnMut() -> Result<T, E>, repeats: u32) -> Result<f64, E> {
+    std::hint::black_box(run()?);
+    let start = Instant::now();
+    for _ in 0..repeats {
+        std::hint::black_box(run()?);
+    }
+    Ok(start.elapsed().as_secs_f64() * 1e6 / f64::from(repeats))
+}
+
+fn incidence_perf_trace(fixture: &FacetScene) -> TestResult {
+    use taffeta_core::Ray;
+    use taffeta_waveguide::{Eyebox, TraceConfig, Tracer};
+
+    let launch = facet_launch(fixture)?.with_jones(JonesVector::linear_horizontal());
+    let cfg = BeamConfig::default()
+        .with_eyebox(fixture.eye)
+        .with_merge(MergePolicy::None)
+        .with_max_depth(14)
+        .with_energy_cutoff(0.0);
+    for polarized in [false, true] {
+        let cfg = cfg.clone().with_polarized(polarized);
+        let tracer = BeamTracer::new(&fixture.scene, &cfg)?;
+        let time = perf_sample(|| tracer.trace_field(&launch), 64)?;
+        println!("PERF facet40.beam.{polarized} {time:.4}");
+    }
+
+    let point_cfg = TraceConfig::deterministic().with_max_depth(60).with_energy_cutoff(1e-6);
+    let tracer = Tracer::new(&fixture.scene, &point_cfg);
+    let ray = Ray::new(
+        Vec3::new(-fixture.half_width, 0.0, 0.75) - fixture.input_dir * 0.5,
+        fixture.input_dir,
+        LAMBDA_NM,
+        1.0,
+    )?;
+    let state = JonesVector::linear_horizontal();
+    let scalar_trace = || tracer.trace_one(&ray, 23);
+    let polarized_trace = || tracer.trace_one_polarized(&ray, &state, 23);
+    let scalar = scalar_trace()?;
+    let polarized = polarized_trace()?.trace;
+    for (stokes, result) in [(false, &scalar), (true, &polarized)] {
+        assert!(!result.detector_hits.is_empty());
+        let eye = Eyebox::new(fixture.eye, 40, 4, fixture.extent_x, fixture.extent_y, 1, 1)?;
+        let mut eye = if stokes { eye.with_stokes() } else { eye };
+        let deposit = perf_sample(|| eye.accumulate(&fixture.scene, result, 0, 0), 1024)?;
+        let trace = if stokes {
+            perf_sample(polarized_trace, 64)?
+        } else {
+            perf_sample(scalar_trace, 64)?
+        };
+        println!(
+            "PERF facet40.point.{stokes} {trace:.4} {deposit:.4} {}",
+            result.detector_hits.len()
+        );
+    }
+    Ok(())
+}
