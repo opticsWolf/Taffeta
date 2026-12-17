@@ -9,7 +9,7 @@
 //! detectors are sequential.
 //!
 //! [`Eyebox`] is the accumulator. It takes a detector surface of the
-//! [`Scene`] — a plane in a [`Frame`](taffeta_core::Frame), whose local (x, y)
+//! [`Scene`] — a plane in a [`Frame`], whose local (x, y)
 //! *is* the eyebox coordinate — and bins the delivered energy by field,
 //! wavelength and (x, y) cell. The map is radiometric because the source
 //! weights are ([`SourceGrid`]), and the metrics are ratios of those weights,
@@ -41,12 +41,39 @@ use taffeta_core::irradiance::{
     IrradianceMap, MapGrid, SheetHit, TubeMesh, deposit_with,
 };
 use taffeta_core::polarization::Stokes;
-use taffeta_core::{Vec2, Vec3};
+use taffeta_core::{Frame, Vec2, Vec3};
 
 use crate::error::{Error, Result, positive};
 use crate::scene::Scene;
 use crate::source::SourceGrid;
-use crate::trace::{PolarizedTraceResult, TraceResult};
+use crate::trace::{DetectorHit, PolarizedTraceResult, TraceResult};
+
+/// Read detector x/y in the ray's transverse plane, using the inverse of
+/// the shortest rotation from the ray to detector +z.
+fn detector_stokes(frame: &Frame, hit: &DetectorHit) -> Option<Stokes> {
+    let field = hit.field.as_ref()?;
+    let power = hit.stokes?.s0;
+    let k = frame.to_local_direction(hit.direction).normalize();
+    let sin = k.x.hypot(k.y);
+    let cos = k.z;
+    let (x, y) = if sin <= 8.0 * f64::EPSILON {
+        // For incidence along -z use the half-turn about detector x.
+        (Vec3::x(), Vec3::y() * cos)
+    } else {
+        let axis = Vec3::new(-k.y / sin, k.x / sin, 0.0);
+        let rotate = |v: Vec3| v * cos + axis.cross(&v) * sin + axis * (axis.dot(&v) * (1.0 - cos));
+        (rotate(Vec3::x()), rotate(Vec3::y()))
+    };
+    let mut stokes = Stokes::from_field(field, &frame.to_global_direction(x), &frame.to_global_direction(y));
+    if stokes.s0 > 0.0 {
+        let scale = power / stokes.s0;
+        stokes.s1 *= scale;
+        stokes.s2 *= scale;
+        stokes.s3 *= scale;
+    }
+    stokes.s0 = power;
+    Some(stokes)
+}
 
 /// The fractional positions of the nine points of the ISO/ANSI uniformity
 /// ratio, i.e. 10 %, 50 % and 90 % of each axis.
@@ -837,13 +864,10 @@ impl Eyebox {
     /// Also accumulates the **Stokes parameters** of the delivered light, cell by
     /// cell.
     ///
-    /// A hit is deposited into the Stokes map with exactly the weight the energy
-    /// gets — the same one cell, or the same four bilinear weights — so `S₀` of
-    /// the sum is the energy map and `S₁, S₂, S₃` say *how* the light that
-    /// arrived is polarized, in the `(ŝ, p̂)` pair of the detector hit. A
-    /// polarized trace fills [`DetectorHit::stokes`](crate::trace::DetectorHit::stokes);
-    /// a scalar one leaves it
-    /// `None`, and then nothing is added and the map stays zero.
+    /// Polarized hits are read in the detector frame described by
+    /// [`Eyebox::stokes_map`], then deposited with the same binning weights
+    /// as the energy. For an absorbing detector, the `S₀` map equals the
+    /// energy map. Scalar hits contribute only to the energy map.
     #[must_use]
     pub fn with_stokes(mut self) -> Self {
         let cells = self.n_fields * self.n_wavelengths * self.bins_x * self.bins_y;
@@ -956,23 +980,23 @@ impl Eyebox {
                 "field {field} or wavelength {wavelength} is outside the eyebox grid"
             )));
         };
-        if scene.surface(self.detector).is_none() {
+        let Some(detector) = scene.surface(self.detector) else {
             return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
-        }
+        };
+        let frame = &detector.surface.frame;
         self.launched[slot] += result.input;
         for hit in &result.detector_hits {
             if hit.surface != self.detector {
                 continue;
             }
             self.delivered[slot] += hit.energy;
-            let local = scene
-                .surface(self.detector)
-                .map(|s| s.surface.frame.to_local_point(hit.point));
-            let Some(local) = local else {
-                self.outside += hit.energy;
-                continue;
+            let local = frame.to_local_point(hit.point);
+            let stokes = if self.stokes.is_some() {
+                detector_stokes(frame, hit)
+            } else {
+                None
             };
-            self.deposit(slot, &local, hit.energy, hit.stokes);
+            self.deposit(slot, &local, hit.energy, stokes);
         }
         Ok(())
     }
@@ -1380,8 +1404,8 @@ impl Eyebox {
         &self.bins
     }
 
-    /// Every Stokes bin of the accumulator, laid out like [`Eyebox::bins`], or
-    /// `None` when it was built without [`Eyebox::with_stokes`].
+    /// Every detector-frame Stokes bin of the accumulator, laid out like
+    /// [`Eyebox::bins`], or `None` without [`Eyebox::with_stokes`].
     #[must_use]
     pub fn stokes_bins(&self) -> Option<&[Stokes]> {
         self.stokes.as_deref()
@@ -1420,6 +1444,13 @@ impl Eyebox {
     /// [`Eyebox::map`], or `None` when the accumulator was built without
     /// [`Eyebox::with_stokes`].
     ///
+    /// Each hit's field is carried by the shortest rotation from its
+    /// propagation direction to detector-local +z, then read along the
+    /// detector's local x and y axes (x × y = +z). For an arrival along -z,
+    /// the rotation is a half-turn about x. This power-preserving transport
+    /// applies at every angle. The cells sum the resulting Stokes vectors
+    /// incoherently.
+    ///
     /// # Errors
     /// [`Error::InvalidParameter`] if the indices are outside the grid.
     pub fn stokes_map(&self, field: usize, wavelength: usize) -> Result<Option<&[Stokes]>> {
@@ -1438,7 +1469,8 @@ impl Eyebox {
     }
 
     /// The Stokes vector of everything delivered to the eyebox for one field and
-    /// wavelength, summed over its cells; `S₀` is the energy in the extent.
+    /// wavelength, summed over its cells in detector coordinates. For an
+    /// absorbing detector, `S₀` is the energy in the extent.
     ///
     /// # Errors
     /// See [`Eyebox::stokes_map`].

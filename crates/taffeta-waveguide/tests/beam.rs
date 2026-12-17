@@ -27,14 +27,15 @@ use taffeta_core::coating::{FresnelCoating, IdealCoating};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, Refractive};
 use taffeta_core::material::Constant;
-use taffeta_core::polarization::JonesVector;
+use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::beam::eyebox::{cell_map, pupil_sweep};
 use taffeta_waveguide::{
     BeamConfig, BeamLaunch, BeamResult, BeamTracer, CascadeBuilder, Edge, EdgeWalls, Eyebox, FacetArrayBuilder,
-    FacetRow, FieldDomain, GratingSpec, GuidedBeam, IncouplingPrism, MapError, MergePolicy, MirrorSpec, PupilDomain,
-    PupilGrid, Scene, SceneSurface, Sequence, SlabBuilder, SourceGrid, StochasticSource, SubBin, TraceConfig, Tracer,
-    Uniformity, WavelengthDomain, equal_output_reflectances, out_coupling_facet,
+    FacetRow, FieldDomain, GratingSpec, GuidedBeam, IncouplingPrism, MapError, MergePolicy, MirrorSpec,
+    PolarizedTraceResult, PupilDomain, PupilGrid, Scene, SceneSurface, Sequence, SlabBuilder, SourceGrid,
+    StochasticSource, SubBin, TraceConfig, Tracer, Uniformity, WavelengthDomain, equal_output_reflectances,
+    out_coupling_facet,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -503,6 +504,19 @@ fn expansion_plate_beam_agrees_with_rays_and_slab_fast_path_and_reweighting() ->
 
 #[test]
 fn polarized_beam_matches_polarized_ray_tracer_stokes_to_1e_9() -> TestResult {
+    // Detector beams report Stokes in their incidence basis. Compare with
+    // the same readout on the ray hits.
+    let incidence_total = |results: &[PolarizedTraceResult]| {
+        let mut total = Stokes::default();
+        for stokes in results
+            .iter()
+            .flat_map(|r| &r.trace.detector_hits)
+            .filter_map(|hit| hit.stokes)
+        {
+            total.add(&stokes);
+        }
+        total
+    };
     // 1. Single Fresnel split at 30° (as in tests/polarized.rs).
     let mut scene = Scene::new();
     let face = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
@@ -533,11 +547,7 @@ fn polarized_beam_matches_polarized_ray_tracer_stokes_to_1e_9() -> TestResult {
         let b_stokes = bres.stokes_total().ok_or("beam stokes total")?;
 
         let rres = ray_tracer.trace_polarized(&rays, state)?;
-        let mut eye = Eyebox::new(det, 4, 4, (-10.0, 10.0), (-10.0, 10.0), 1, 1)?.with_stokes();
-        for r in &rres {
-            eye.accumulate(&scene, &r.trace, 0, 0)?;
-        }
-        let r_stokes = eye.stokes_total(0, 0)?.ok_or("ray stokes total")?;
+        let r_stokes = incidence_total(&rres);
         let scale = r_stokes.s0.max(1e-12);
         assert!((b_stokes.s0 - r_stokes.s0).abs() / scale < 1e-9);
         assert!((b_stokes.s1 - r_stokes.s1).abs() / scale < 1e-9);
@@ -561,11 +571,7 @@ fn polarized_beam_matches_polarized_ray_tracer_stokes_to_1e_9() -> TestResult {
         let b_stokes = bres.stokes_total().ok_or("plate beam stokes")?;
 
         let rres = plate_ray_tracer.trace_polarized(&plate_rays, state)?;
-        let mut eye = Eyebox::new(eye_id, 12, 3, (0.0, 12.0), (-3.0, 3.0), 1, 1)?.with_stokes();
-        for r in &rres {
-            eye.accumulate(&plate.scene, &r.trace, 0, 0)?;
-        }
-        let r_stokes = eye.stokes_total(0, 0)?.ok_or("plate ray stokes")?;
+        let r_stokes = incidence_total(&rres);
         let scale = r_stokes.s0.max(1e-12);
         assert!(
             (b_stokes.s0 - r_stokes.s0).abs() / scale < 1e-9,

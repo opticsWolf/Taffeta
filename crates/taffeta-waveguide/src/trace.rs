@@ -692,17 +692,20 @@ pub struct DetectorHit {
     pub surface: usize,
     /// Global hit point in mm.
     pub point: Vec3,
+    /// Incident unit propagation direction in world coordinates.
+    pub direction: Vec3,
     /// Energy removed at the detector.
     pub energy: f64,
     /// Total-internal-reflection steps before it arrived.
     pub tir_count: u32,
     /// Number of interactions before it arrived.
     pub depth: u32,
-    /// The field that was removed here, in world coordinates, when the trace was
+    /// The incident field in world coordinates, when the trace was
     /// polarized; `None` in a scalar trace.
     pub field: Option<ComplexField>,
     /// The Stokes parameters of that field in the hit's `(ŝ, p̂)` pair, when the
-    /// trace was polarized.
+    /// trace was polarized. Use [`crate::Eyebox::stokes_map`] to sum hits in
+    /// detector coordinates.
     pub stokes: Option<Stokes>,
     /// Incremental 64-bit path key mixed from `(surface, interaction kind,
     /// branch kind, diffraction order)` at every interaction along the branch.
@@ -1391,6 +1394,7 @@ impl<'a> Tracer<'a> {
                         out.detector_hits.push(DetectorHit {
                             surface: id,
                             point: hit.global.point,
+                            direction: item.ray.direction,
                             energy: removed,
                             tir_count: item.tir,
                             depth: item.depth,
@@ -3120,6 +3124,7 @@ impl Tracer<'_> {
                         out.detector_hits.push(DetectorHit {
                             surface: id,
                             point: hit.global.point,
+                            direction: item.ray.direction,
                             energy: removed,
                             tir_count: item.tir,
                             depth: item.depth,

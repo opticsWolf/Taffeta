@@ -528,11 +528,8 @@ def test_the_polarized_draw_keeps_the_stokes_mean() -> None:
     reference, traced = stokes_run(fixture, limits(REFERENCE), (1.0, 0.0))
     assert traced.closes(1e-12)
     energy, s1, s2, s3 = reference
-    # The fields are linear and perpendicular to the shared plane of incidence.
-    # The detector's normal-incidence fallback can label that field as p, while
-    # oblique hits label it as s. Summing hit-local Stokes can reduce |S1|.
-    assert np.all(np.abs(s1) <= energy + 1e-15)
-    assert np.max(energy - np.abs(s1)) < 1e-3
+    # All fields are linearly polarized along detector y.
+    np.testing.assert_allclose(s1, -energy, rtol=0.0, atol=1e-15)
     assert np.allclose(s2, 0.0, atol=0.0) and np.allclose(s3, 0.0, atol=0.0)
     assert np.sum(energy) > 0.0
 

@@ -19,7 +19,7 @@ use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::{Amplitudes, Index, Power};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, Refractive};
-use taffeta_core::polarization::{ComplexField, JonesVector, dot_real, sp_basis};
+use taffeta_core::polarization::{ComplexField, JonesMatrix, JonesVector, dot_real, sp_basis};
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_waveguide::{
     EdgeWalls, Error, Eyebox, Plate, PolarizedTraceResult, Scene, SceneSurface, SlabBuilder, SourceGrid, TraceConfig,
@@ -574,6 +574,96 @@ fn the_eyebox_can_accumulate_the_stokes_vector_of_what_it_bins() -> TestResult {
     assert!((both.s1 - (totals[0].s1 + totals[1].s1)).abs() < 1e-12);
     // A single coherent state is fully polarized whatever the plate did to it.
     assert!((both.degree_of_polarization() - 1.0).abs() < 1.0);
+    Ok(())
+}
+
+#[test]
+fn detector_stokes_aligns_y_polarized_normal_and_oblique_hits() -> TestResult {
+    let mut scene = Scene::new();
+    let entrance = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: false }))
+        .with_frame(Frame::looking_along(Vec3::zeros(), Vec3::new(0.4, 0.0, 1.0))?)
+        .with_aperture(Aperture::rectangular(3.0, 3.0));
+    scene.push(SceneSurface::new(entrance, air(), air()));
+    let detector = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+        .with_frame(Frame::translation(Vec3::z())?)
+        .with_aperture(Aperture::rectangular(3.0, 3.0));
+    let id = scene.push(SceneSurface::new(detector, air(), air()).detector());
+    let config = TraceConfig::deterministic();
+    let tracer = Tracer::new(&scene, &config);
+    let mut box_map = Eyebox::new(id, 1, 1, (-3.0, 3.0), (-3.0, 3.0), 1, 1)?.with_stokes();
+    for (direction, local_s1) in [(Vec3::z(), -0.5), (Vec3::new(0.8, 0.0, 0.6), 0.5)] {
+        let ray = Ray::new(-direction, direction, LAMBDA_NM, 0.5)?;
+        let result = tracer.trace_one_polarized(&ray, &JonesVector::linear_horizontal(), 1)?;
+        assert_eq!(result.trace.detector_hits.len(), 1);
+        let hit = &result.trace.detector_hits[0];
+        let stokes = hit.stokes.ok_or("missing incidence Stokes")?;
+        assert!((stokes.s0 - 0.5).abs() < 1e-14);
+        assert!((stokes.s1 - local_s1).abs() < 1e-14);
+        box_map.accumulate(&scene, &result.trace, 0, 0)?;
+    }
+    let total = box_map.stokes_total(0, 0)?.ok_or("missing detector Stokes")?;
+    println!("audit detector probe: {:?}", [total.s0, total.s1, total.s2, total.s3]);
+    assert!((total.s0 - 1.0).abs() < 1e-14);
+    assert!((total.s1 + 1.0).abs() < 1e-14);
+    assert!(total.s2.abs() < 1e-14 && total.s3.abs() < 1e-14);
+    assert!((total.s0 - box_map.map(0, 0)?[0]).abs() < 1e-14);
+    Ok(())
+}
+
+#[test]
+fn detector_stokes_obeys_malus_law_and_preserves_unpolarized_light_at_wide_angles() -> TestResult {
+    let mut scene = Scene::new();
+    let frame = Frame::from_tilts_deg(Vec3::zeros(), 20.0, -30.0, 15.0)?;
+    let detector = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+        .with_frame(frame)
+        .with_aperture(Aperture::rectangular(3.0, 3.0));
+    let id = scene.push(SceneSurface::new(detector, air(), air()).detector());
+    let config = TraceConfig::deterministic();
+    let tracer = Tracer::new(&scene, &config);
+    let empty = Eyebox::new(id, 1, 1, (-3.0, 3.0), (-3.0, 3.0), 1, 1)?.with_stokes();
+    // Tilt the incident frame about detector y. To the detector this rotation
+    // leaves y fixed while x and +z tilt into the ray's transverse frame.
+    for tilt in [0.0_f64, 15.0, 70.0, 125.0, 180.0] {
+        let (sin, cos) = tilt.to_radians().sin_cos();
+        let direction = frame.to_global_direction(Vec3::new(sin, 0.0, cos));
+        let (x, y) = if tilt < 180.0 {
+            (Vec3::new(cos, 0.0, -sin), Vec3::y())
+        } else {
+            // The antiparallel normal uses the half-turn about detector x.
+            (Vec3::x(), -Vec3::y())
+        };
+        let (x, y) = (frame.to_global_direction(x), frame.to_global_direction(y));
+        for angle in [0.0_f64, 15.0, 30.0, 45.0, 60.0, 75.0] {
+            let theta = angle.to_radians();
+            let state = JonesVector::linear_horizontal().apply(&JonesMatrix::polarizer(theta));
+            let power = theta.cos().powi(2);
+            let ray = Ray::new(-direction, direction, LAMBDA_NM, power)?;
+            let result = tracer.trace_one_polarized_field(&ray, &state.to_field(&x, &y), 1)?;
+            let mut box_map = empty.clone();
+            box_map.accumulate(&scene, &result.trace, 0, 0)?;
+            let total = box_map.stokes_total(0, 0)?.ok_or("missing detector Stokes")?;
+            let (s2, s1) = (2.0 * theta).sin_cos();
+            assert!((total.s0 - power).abs() < 1e-14, "{tilt}, {angle}: {total:?}");
+            assert!((total.s1 - power * s1).abs() < 1e-14, "{tilt}, {angle}: {total:?}");
+            assert!((total.s2 - power * s2).abs() < 1e-14, "{tilt}, {angle}: {total:?}");
+            assert!(total.s3.abs() < 1e-14, "{tilt}, {angle}: {total:?}");
+        }
+
+        let mut box_map = empty.clone();
+        // An equal incoherent pair remains unpolarized at the same angles.
+        let ray = Ray::new(-direction, direction, LAMBDA_NM, 0.5)?;
+        for state in JonesVector::orthogonal_pair() {
+            let field = state.to_field(&x, &y) * Index::new(0.5_f64.sqrt(), 0.0);
+            let result = tracer.trace_one_polarized_field(&ray, &field, 1)?;
+            box_map.accumulate(&scene, &result.trace, 0, 0)?;
+        }
+        let total = box_map.stokes_total(0, 0)?.ok_or("missing detector Stokes")?;
+        assert!((total.s0 - 1.0).abs() < 1e-14, "{tilt}: {total:?}");
+        assert!(
+            total.s1.abs() < 1e-14 && total.s2.abs() < 1e-14 && total.s3.abs() < 1e-14,
+            "{tilt}: {total:?}"
+        );
+    }
     Ok(())
 }
 

@@ -5307,9 +5307,10 @@ impl Eye {
 
     /// The Stokes maps of one field and wavelength, `S0` through `S3`.
     ///
-    /// Each is a `bins_y × bins_x` array like [`Eye::map`], and `S0` is the
-    /// energy map cell for cell. `None` when the accumulator was built without
-    /// [`Eye::with_stokes`].
+    /// Each is a `bins_y × bins_x` array like [`Eye::map`]. Fields are rotated
+    /// from their arrival directions to detector-local +z along the shortest
+    /// arc, then read on detector x/y. For an absorbing detector, `S0` is the
+    /// energy map cell for cell. Returns `None` without [`Eye::with_stokes`].
     ///
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] for an index outside the
@@ -5329,8 +5330,8 @@ impl Eye {
     }
 
     /// The Stokes vector of everything delivered to the eyebox for one field and
-    /// wavelength, summed over the cells: `(S0, S1, S2, S3)`, `S0` being the
-    /// energy inside the extent.
+    /// wavelength, summed over the cells in detector x/y coordinates.
+    /// For an absorbing detector, `S0` is the energy inside the extent.
     ///
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] for an index outside the

@@ -140,6 +140,50 @@ impl Hash for EventKey {
     }
 }
 
+/// One scalar branch evaluation. The trace has one wavelength and one media
+/// pair per surface side, so neither needs to be repeated here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ScalarQuery {
+    event: EventKey,
+    cosine_bits: u64,
+    front_face: bool,
+}
+
+/// Keep the observation in the merge key as well. A custom interaction can
+/// return different weights even for the same query (for example by position).
+/// Only observations on delivered paths are checked for such conflicts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SignatureEvent {
+    event: EventKey,
+    scalar: Option<ScalarObservation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct ScalarObservation {
+    cosine_bits: u64,
+    front_face: bool,
+    weight_bits: u64,
+}
+
+impl SignatureEvent {
+    fn scalar(event: EventKey, ctx: &Context<'_>, weight: f64) -> Self {
+        Self {
+            event,
+            scalar: Some(ScalarObservation {
+                cosine_bits: ctx.cos_i().to_bits(),
+                front_face: ctx.hit.front_face,
+                weight_bits: weight.to_bits(),
+            }),
+        }
+    }
+
+    fn cmp_key(&self, other: &Self) -> Ordering {
+        self.event
+            .cmp_key(&other.event)
+            .then_with(|| self.scalar.cmp(&other.scalar))
+    }
+}
+
 /// Policy for merging coplanar, co-directional beams into polygon arrangements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergePolicy {
@@ -247,6 +291,7 @@ pub struct PathSignature {
     /// Product of geometric area fractions across all aperture and region
     /// splits along this path (independent of interaction efficiencies).
     pub area_factor: f64,
+    query_exponents: Vec<(SignatureEvent, u32)>,
     /// Whether this signature represents an exact monomial path (`false` when
     /// beams with distinct histories were merged under [`MergePolicy::Geometry`]).
     reweightable: bool,
@@ -265,6 +310,7 @@ impl PathSignature {
         Self {
             exponents: Vec::new(),
             area_factor: 1.0,
+            query_exponents: Vec::new(),
             reweightable: true,
         }
     }
@@ -276,13 +322,14 @@ impl PathSignature {
         Self {
             exponents: Vec::new(),
             area_factor: 0.0,
+            query_exponents: Vec::new(),
             reweightable: false,
         }
     }
 
-    /// Whether [`Self::evaluate_power`] can reconstruct this beam's power from
-    /// its exponent vector (`true` for [`MergePolicy::None`] and
-    /// [`MergePolicy::Signature`]; `false` for [`MergePolicy::Geometry`]).
+    /// Whether this signature retains branch counts (`true` for
+    /// [`MergePolicy::None`] and [`MergePolicy::Signature`]; `false` for
+    /// [`MergePolicy::Geometry`]).
     #[must_use]
     pub fn is_reweightable(&self) -> bool {
         self.reweightable
@@ -295,15 +342,34 @@ impl PathSignature {
 
     /// Increments the exponent count for `key`.
     pub fn record_branch(&mut self, key: EventKey) {
-        match self.exponents.binary_search_by(|(k, _)| k.cmp_key(&key)) {
-            Ok(idx) => self.exponents[idx].1 += 1,
-            Err(idx) => self.exponents.insert(idx, (key, 1)),
-        }
+        self.record_event(SignatureEvent {
+            event: key,
+            scalar: None,
+        });
     }
 
-    /// Reconstructs the beam's scalar power from `input_power`,
-    /// [`Self::area_factor`], and a lookup giving the branch weight of each
-    /// [`EventKey`].
+    fn record_event(&mut self, event: SignatureEvent) {
+        increment_exponent(&mut self.exponents, event.event, EventKey::cmp_key, 1);
+        increment_exponent(&mut self.query_exponents, event, SignatureEvent::cmp_key, 1);
+    }
+
+    fn from_queries(queries: Option<&[(SignatureEvent, u32)]>, area_factor: f64) -> Self {
+        let Some(queries) = queries else {
+            return Self::untracked();
+        };
+        let mut signature = Self::new();
+        signature.area_factor = area_factor;
+        signature.query_exponents = queries.to_vec();
+        for &(event, count) in queries {
+            increment_exponent(&mut signature.exponents, event.event, EventKey::cmp_key, count);
+        }
+        signature
+    }
+
+    /// Computes scalar power from `input_power`, [`Self::area_factor`], and
+    /// a lookup assigning one absolute weight to every use of an [`EventKey`].
+    /// Use [`ScalarReweightTable`] for traced weights that vary with incidence
+    /// angle or side.
     ///
     /// Returns `None` when the beam was merged across distinct path histories
     /// under [`MergePolicy::Geometry`].
@@ -699,8 +765,8 @@ pub struct BeamResult {
     pub escaped: f64,
     /// Every beam footprint delivered to a detector surface.
     pub detector_beams: Vec<DetectorBeam>,
-    /// Scalar branch weights observed during the trace per [`EventKey`] (for
-    /// re-weighting checks when each key has a single incidence angle).
+    /// First scalar branch weight observed per [`EventKey`], a summary for
+    /// tracing diagnostics. The scalar table uses the delivered query history.
     pub observed_weights: Vec<(EventKey, f64)>,
     /// Total beams popped and propagated from the work stack.
     pub beams_traced: usize,
@@ -771,7 +837,8 @@ impl BeamResult {
         self.imbalance().abs() <= tolerance
     }
 
-    /// Looks up the scalar branch weight observed for `key`, if recorded.
+    /// Looks up the first scalar branch weight observed for `key`, if recorded.
+    /// Later occurrences can have other weights.
     #[must_use]
     pub fn observed_weight(&self, key: &EventKey) -> Option<f64> {
         self.observed_weights
@@ -782,6 +849,8 @@ impl BeamResult {
 
     /// Sum of [`DetectorBeam::stokes`] across all detector beams, or `None`
     /// for a scalar trace (or if no polarized detector beam arrived).
+    /// The summands use their respective incidence bases. Interpret the
+    /// polarization components together only for a common incidence basis.
     #[must_use]
     pub fn stokes_total(&self) -> Option<Stokes> {
         let mut total = Stokes::default();
@@ -1139,7 +1208,7 @@ impl<'a> BeamTracer<'a> {
                         }
                         let out_dir = surface.frame.to_global_direction(branch.direction).normalize();
                         let mut sig = piece_sig.clone();
-                        sig.record_branch(key);
+                        sig.record_event(SignatureEvent::scalar(key, &ctx, branch.weight));
                         let is_tir = branch.kind == BranchKind::TotalInternalReflection;
                         stack.push(Beam {
                             polygon: world_outer.clone(),
@@ -1827,7 +1896,7 @@ impl<'a> BeamTracer<'a> {
         piece_power: f64,
         piece_stokes_canon: Option<Stokes>,
         piece_area_factor: f64,
-        in_sig_exps: Option<&[(EventKey, u32)]>,
+        in_sig_exps: Option<&[(SignatureEvent, u32)]>,
         depth: u32,
         tir_count: u32,
         abs_cutoff: f64,
@@ -1921,6 +1990,7 @@ impl<'a> BeamTracer<'a> {
                 let child_dir_class =
                     in_dir_class.after_branch(&self.normals, id, hit.region_index, eff_kind, in_med, out_med);
                 let outgoing_side = branch.direction.z > 0.0;
+                let event = SignatureEvent { event, scalar: None };
                 let child_sig_exps = in_sig_exps.map(|exps| insert_exponent(exps, event));
                 let key = MergeKey {
                     surface: id,
@@ -1951,14 +2021,7 @@ impl<'a> BeamTracer<'a> {
                         if piece_power > 0.0 && (removed - piece_power).abs() > 1e-15 * piece_power {
                             det_stokes = scale_stokes(det_stokes, removed / piece_power);
                         }
-                        let signature = match in_sig_exps {
-                            Some(exps) => PathSignature {
-                                exponents: exps.to_vec(),
-                                area_factor: piece_area_factor,
-                                reweightable: true,
-                            },
-                            None => PathSignature::untracked(),
-                        };
+                        let signature = PathSignature::from_queries(in_sig_exps, piece_area_factor);
                         out.delivered += removed;
                         out.detector_beams.push(DetectorBeam {
                             surface: id,
@@ -2000,7 +2063,8 @@ impl<'a> BeamTracer<'a> {
                 let child_dir_class =
                     in_dir_class.after_branch(&self.normals, id, hit.region_index, eff_kind, in_med, out_med);
                 let outgoing_side = branch.direction.z > 0.0;
-                let child_sig_exps = in_sig_exps.map(|exps| insert_exponent(exps, event));
+                let child_sig_exps =
+                    in_sig_exps.map(|exps| insert_exponent(exps, SignatureEvent::scalar(event, &ctx, branch.weight)));
                 let key = MergeKey {
                     surface: id,
                     outgoing_side,
@@ -2024,14 +2088,7 @@ impl<'a> BeamTracer<'a> {
             if removed > 0.0 {
                 match scene_surface.role {
                     SurfaceRole::Detector => {
-                        let signature = match in_sig_exps {
-                            Some(exps) => PathSignature {
-                                exponents: exps.to_vec(),
-                                area_factor: piece_area_factor,
-                                reweightable: true,
-                            },
-                            None => PathSignature::untracked(),
-                        };
+                        let signature = PathSignature::from_queries(in_sig_exps, piece_area_factor);
                         out.delivered += removed;
                         out.detector_beams.push(DetectorBeam {
                             surface: id,
@@ -2055,15 +2112,19 @@ impl<'a> BeamTracer<'a> {
     }
 }
 
-/// Inserts or increments `event` in a sorted `(EventKey, u32)` exponent slice.
-fn insert_exponent(exps: &[(EventKey, u32)], event: EventKey) -> Vec<(EventKey, u32)> {
+/// Extends a sorted query exponent vector for a child beam.
+fn insert_exponent(exps: &[(SignatureEvent, u32)], event: SignatureEvent) -> Vec<(SignatureEvent, u32)> {
     let mut next = Vec::with_capacity(exps.len() + 1);
     next.extend_from_slice(exps);
-    match next.binary_search_by(|(k, _)| k.cmp_key(&event)) {
-        Ok(idx) => next[idx].1 += 1,
-        Err(idx) => next.insert(idx, (event, 1)),
-    }
+    increment_exponent(&mut next, event, SignatureEvent::cmp_key, 1);
     next
+}
+
+fn increment_exponent<K>(exps: &mut Vec<(K, u32)>, event: K, cmp: impl Fn(&K, &K) -> Ordering, count: u32) {
+    match exps.binary_search_by(|(key, _)| cmp(key, &event)) {
+        Ok(idx) => exps[idx].1 += count,
+        Err(idx) => exps.insert(idx, (event, count)),
+    }
 }
 
 /// Returns the [`Diffractive`] interaction active at `(surface, region_index)`,

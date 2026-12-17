@@ -8,7 +8,7 @@
 //! iteration is redundant. This module provides two trace-once handles:
 //!
 //! - [`ScalarReweightTable`]: merges surviving detector beams with identical
-//!   [`PathSignature`](crate::beam::PathSignature) exponent vectors over `(surface, region, branch_kind)`
+//!   [`PathSignature`](crate::beam::PathSignature) query exponents
 //!   and precomputes their exact sparse cell-overlap weights on an eyebox grid.
 //!   Evaluating a new [`ScalarDesign`] costs one monomial product per unique
 //!   signature and a sparse scatter into the eyebox map.
@@ -48,7 +48,7 @@ use taffeta_core::{Coating, Hit, Vec3};
 use crate::beam::merge::{scale_stokes, transform_stokes};
 use crate::beam::poly::{MIN_AREA, Poly2};
 use crate::beam::visibility::propagate_beam;
-use crate::beam::{BeamConfig, BeamLaunch, BeamResult, BeamTracer, EventKey, MergePolicy, check_indices};
+use crate::beam::{BeamConfig, BeamLaunch, BeamResult, BeamTracer, EventKey, MergePolicy, ScalarQuery, check_indices};
 use crate::colour::{ColourMap, ColourReportConfig};
 use crate::error::{Error, Result};
 use crate::eyebox::Uniformity;
@@ -90,7 +90,8 @@ impl RegionKey {
 }
 
 /// Scalar design-variable assignment: overrides the scalar branch efficiency
-/// of selected [`EventKey`]s `(surface, region, branch_kind)`.
+/// of selected [`EventKey`]s `(surface, region, branch_kind)`. An override is
+/// an absolute weight for every angle and side of that event.
 ///
 /// Events not listed in the design retain the branch weight observed during the
 /// initial trace.
@@ -453,8 +454,10 @@ pub struct ScalarReweightTable {
     events: Vec<EventKey>,
     /// Fast membership set for [`Self::events`].
     event_set: HashSet<EventKey>,
-    /// Default (observed) branch weight for each entry of `events`.
+    /// Representative branch weight for each public event.
     default_weights: Vec<f64>,
+    /// Default and public override key for each incidence-specific variable.
+    queries: Vec<(EventKey, f64)>,
     /// Number of surfaces in the traced scene (optional, for validity checks).
     num_surfaces: Option<usize>,
     /// Number of regions per surface (optional, for validity checks).
@@ -478,8 +481,9 @@ impl ScalarReweightTable {
     ///
     /// # Errors
     /// [`Error::InvalidParameter`] if the grid dimensions or extents are
-    /// invalid, or if any detector beam in `result` is non-reweightable (e.g.
-    /// traced under [`MergePolicy::Geometry`]).
+    /// invalid, or if any detector beam lacks a complete and consistent
+    /// scalar signature (e.g. traced under [`MergePolicy::Geometry`], conflicting
+    /// weights for one incidence query, or partial removal by a detector).
     pub fn from_beam_result(
         result: &BeamResult,
         extent_x: (f64, f64),
@@ -496,7 +500,9 @@ impl ScalarReweightTable {
         let inv_dx = 1.0 / dx;
         let inv_dy = 1.0 / dy;
 
-        let mut event_to_idx: HashMap<EventKey, u32> = HashMap::new();
+        let mut query_to_idx: HashMap<ScalarQuery, u32> = HashMap::new();
+        let mut queries: Vec<(EventKey, f64)> = Vec::new();
+        let mut event_set = HashSet::new();
         let mut events: Vec<EventKey> = Vec::new();
         let mut default_weights: Vec<f64> = Vec::new();
 
@@ -516,19 +522,54 @@ impl ScalarReweightTable {
             if af <= 0.0 {
                 continue;
             }
-            let mut key: Vec<(u32, u32)> = Vec::with_capacity(beam.signature.exponents.len());
-            for &(ev, exp) in &beam.signature.exponents {
-                let idx = if let Some(&existing) = event_to_idx.get(&ev) {
+            let mut key: Vec<(u32, u32)> = Vec::with_capacity(beam.signature.query_exponents.len());
+            let mut reconstructed = result.input * af;
+            for &(term, exp) in &beam.signature.query_exponents {
+                let Some(observation) = term.scalar else {
+                    return Err(Error::InvalidParameter(format!(
+                        "missing scalar query for delivered event {:?}",
+                        term.event
+                    )));
+                };
+                let query = ScalarQuery {
+                    event: term.event,
+                    cosine_bits: observation.cosine_bits,
+                    front_face: observation.front_face,
+                };
+                let weight = f64::from_bits(observation.weight_bits);
+                let idx = if let Some(&existing) = query_to_idx.get(&query) {
+                    let (_, previous) = queries[existing as usize];
+                    if (previous - weight).abs() > 32.0 * f64::EPSILON * previous.abs().max(weight.abs()) {
+                        return Err(Error::InvalidParameter(format!(
+                            "conflicting scalar weights {previous} and {weight} for delivered event {:?} at cos_i={} (front_face={})",
+                            term.event,
+                            f64::from_bits(query.cosine_bits),
+                            query.front_face
+                        )));
+                    }
                     existing
                 } else {
                     #[allow(clippy::cast_possible_truncation)]
-                    let next = events.len() as u32;
-                    event_to_idx.insert(ev, next);
-                    events.push(ev);
-                    default_weights.push(result.observed_weight(&ev).unwrap_or(1.0));
+                    let next = queries.len() as u32;
+                    query_to_idx.insert(query, next);
+                    queries.push((term.event, weight));
+                    if event_set.insert(term.event) {
+                        events.push(term.event);
+                        default_weights.push(weight);
+                    }
                     next
                 };
+                reconstructed *= fast_powu(queries[idx as usize].1, exp);
                 key.push((idx, exp));
+            }
+            if beam.stokes.is_some()
+                || !reconstructed.is_finite()
+                || (reconstructed - beam.power).abs() > 1e-12 * reconstructed.abs().max(beam.power.abs())
+            {
+                return Err(Error::InvalidParameter(format!(
+                    "scalar signature cannot reconstruct delivered power at detector surface {} (events {:?}, reconstructed {reconstructed}, traced {})",
+                    beam.surface, beam.signature.exponents, beam.power
+                )));
             }
 
             let m_idx = if let Some(&idx) = mono_to_idx.get(&key) {
@@ -617,8 +658,6 @@ impl ScalarReweightTable {
             total_cell_entries: cell_idx.len(),
         };
 
-        let event_set: HashSet<EventKey> = events.iter().copied().collect();
-
         Ok(Self {
             input_power: result.input,
             nx,
@@ -626,6 +665,7 @@ impl ScalarReweightTable {
             events,
             event_set,
             default_weights,
+            queries,
             num_surfaces: None,
             surface_regions: None,
             term_offsets,
@@ -664,7 +704,9 @@ impl ScalarReweightTable {
         &self.events
     }
 
-    /// Default (observed) branch weights matching [`Self::events`].
+    /// First delivered branch weight for each entry of [`Self::events`].
+    /// An event can have several defaults. Evaluation uses the weight of
+    /// each incidence query unless the design overrides the event.
     #[must_use]
     pub fn default_weights(&self) -> &[f64] {
         &self.default_weights
@@ -706,10 +748,9 @@ impl ScalarReweightTable {
         }
 
         let weights: Vec<f64> = self
-            .events
+            .queries
             .iter()
-            .zip(&self.default_weights)
-            .map(|(ev, &def)| design.get(ev).unwrap_or(def))
+            .map(|(ev, def)| design.get(ev).unwrap_or(*def))
             .collect();
 
         let mut cell_map = vec![0.0_f64; self.nx * self.ny];

@@ -3211,10 +3211,10 @@ class Eyebox:
         npt.NDArray[np.float64],
         npt.NDArray[np.float64],
     ] | None:
-        """The ``(S0, S1, S2, S3)`` maps of one field and wavelength."""
+        """Stokes maps in detector x/y after transport to detector-local +z."""
 
     def stokes_total(self, field: int, wavelength: int) -> tuple[float, float, float, float] | None:
-        """The Stokes vector of everything delivered, summed over the cells."""
+        """The detector-frame Stokes vector summed over the cells."""
 
     def polarization_degree(self, field: int, wavelength: int) -> float | None:
         """The degree of polarization of everything delivered, in ``[0, 1]``."""
@@ -4642,7 +4642,7 @@ class BeamResult:
     ) -> npt.NDArray[np.float64]: ...
 
 class ScalarDesign:
-    """Scalar efficiency design mapping ``(surface, region, branch_kind)`` to weights."""
+    """Scalar efficiencies. Each weight applies to all angles and sides of its event."""
     def __init__(self) -> None: ...
     def set(
         self,

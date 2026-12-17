@@ -297,7 +297,8 @@ impl ScalarDesign {
         }
     }
 
-    /// Sets the scalar branch weight for `(surface, kind, region)`.
+    /// Sets an absolute branch weight for every angle and side of
+    /// `(surface, kind, region)`.
     #[pyo3(signature = (surface, kind, weight, region=None, order=None, side=None))]
     fn set(
         &mut self,

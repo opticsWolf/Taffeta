@@ -589,10 +589,11 @@ fn m1_adjoint_importance_matches_bruteforce_and_refuses_curved() -> TestResult {
     Ok(())
 }
 
-/// 256-seed unbiasedness (scalar and Stokes) on the 40-facet array with M1
-/// `BeamAdjointImportance`.
+/// Unbiasedness on the 40-facet array with M1 `BeamAdjointImportance`.
+/// The power checks use 256 seeds and the detector-frame polarization
+/// checks use 512.
 #[test]
-fn unbiased_256_seeds_scalar_and_stokes_on_40_facet_array() -> TestResult {
+fn unbiased_scalar_and_stokes_on_40_facet_array() -> TestResult {
     let f = build_facet_fixture(40, 32.0, -24.0, 20.0, 50.0, (1, 1))?;
     let mut det_cfg = TraceConfig::deterministic()
         .with_energy_cutoff(1e-9)
@@ -615,9 +616,10 @@ fn unbiased_256_seeds_scalar_and_stokes_on_40_facet_array() -> TestResult {
         .with_max_depth(256)
         .with_eyebox(f.eye);
 
-    let seeds = 256_u64;
-    let mut scalar_samples = Vec::with_capacity(seeds as usize);
-    let mut s0_samples = Vec::with_capacity(seeds as usize);
+    let power_seeds = 256_u64;
+    let seeds = 512_u64;
+    let mut scalar_samples = Vec::with_capacity(power_seeds as usize);
+    let mut s0_samples = Vec::with_capacity(power_seeds as usize);
     let mut s1_samples: Vec<Vec<f64>> = Vec::with_capacity(seeds as usize);
     let mut s2_samples: Vec<Vec<f64>> = Vec::with_capacity(seeds as usize);
     let mut s3_samples: Vec<Vec<f64>> = Vec::with_capacity(seeds as usize);
@@ -627,9 +629,11 @@ fn unbiased_256_seeds_scalar_and_stokes_on_40_facet_array() -> TestResult {
             seed: 5000 + s * 997,
             ..base_cfg
         };
-        scalar_samples.push(run_scalar_map(&f, &cfg, Some(&ww), &f.rays)?);
         let st = run_stokes_map(&f, &cfg, Some(&ww), &f.rays, &state)?;
-        s0_samples.push(st.iter().map(|v| v.s0).collect());
+        if s < power_seeds {
+            scalar_samples.push(run_scalar_map(&f, &cfg, Some(&ww), &f.rays)?);
+            s0_samples.push(st.iter().map(|v| v.s0).collect());
+        }
         s1_samples.push(st.iter().map(|v| v.s1).collect());
         s2_samples.push(st.iter().map(|v| v.s2).collect());
         s3_samples.push(st.iter().map(|v| v.s3).collect());

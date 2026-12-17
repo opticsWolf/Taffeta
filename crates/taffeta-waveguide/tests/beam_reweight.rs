@@ -10,7 +10,7 @@ use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_color::Observer;
 use taffeta_core::coating::IdealCoating;
 use taffeta_core::geometry::Conic;
-use taffeta_core::interaction::{Absorbing, BranchKind, ThinLens};
+use taffeta_core::interaction::{Absorbing, Branch, BranchKind, Context, Interaction, ThinLens};
 use taffeta_core::material::Constant;
 use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::sampling::{DiscreteSpacing, LineShape, SampleAllocation, SpectralLine, SpectralSource};
@@ -20,8 +20,8 @@ use taffeta_waveguide::beam::eyebox::cell_map;
 use taffeta_waveguide::{
     BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, CoatingDesign, ColourReportConfig, Edge, EdgeWalls,
     FacetArrayBuilder, FacetRow, GuidedBeam, IncouplingPrism, MergePolicy, MirrorSpec, Pentaprism, PentaprismFace,
-    PolarizedReweightTable, PrismBuilder, PrismSection, RoofPrism, RoofPrismBuilder, RoofedFace, ScalarDesign, Scene,
-    SceneSurface, SourcePolarization, WallBehaviour, out_coupling_facet, roof_pentaprism,
+    PolarizedReweightTable, PrismBuilder, PrismSection, RoofPrism, RoofPrismBuilder, RoofedFace, ScalarDesign,
+    ScalarReweightTable, Scene, SceneSurface, SourcePolarization, WallBehaviour, out_coupling_facet, roof_pentaprism,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -339,17 +339,8 @@ fn assert_stokes_maps_close(got: &[Stokes], expected: &[Stokes], rel_tol: f64, l
 // 1. Scalar re-weighting exactness (1e-12 relative)
 // ============================================================================
 
-/// Depth the **scalar** half of the 8-facet fixture is traced to.
-///
-/// The scalar table keys a branch weight on `(surface, region, branch_kind)` and
-/// stores the first weight it observes for that key, so it is exact only while
-/// each delivered event has that key's recorded weight. In this fixture, ghosts
-/// first deliver at depth 12 with plate-face refractions at a second angle.
-/// The test covers the valid scalar case through depth 11, while the delivered
-/// power is still rising. At depth 14,
-/// `polarized_reweight_matches_full_retrace_to_1e_12_on_facet_array_and_cascade`
-/// uses a table that distinguishes incidence angles and sides.
-const FACET_SCALAR_DEPTH: u32 = 11;
+/// Include the ghost paths that reach the plate faces at a second angle.
+const FACET_SCALAR_DEPTH: u32 = 14;
 
 #[test]
 fn scalar_reweight_matches_full_retrace_to_1e_12_on_cascade_and_facets() -> TestResult {
@@ -477,6 +468,140 @@ fn scalar_reweight_matches_full_retrace_to_1e_12_on_cascade_and_facets() -> Test
         let scale = e.abs().max(1e-15);
         assert!((g - e).abs() / scale < 1e-12, "facet cell {i}: {g} vs {e}");
     }
+    Ok(())
+}
+
+#[test]
+fn eight_facet_scalar_and_spectral_reweight_match_the_depth_sweep() -> TestResult {
+    let f = build_facet_scene(
+        (0..8)
+            .map(|_| Arc::new(IdealCoating::splitter(0.05)) as Arc<dyn Coating>)
+            .collect(),
+        10.0,
+        -2.0,
+    )?;
+    let launch = facet_launch(&f)?;
+    let samples = [(460.0, 0.3), (LAMBDA_NM, 0.5), (625.0, 0.2)];
+    let observer = Observer::Cie1931_2deg;
+    for (depth, expected_beams) in (10..=FACET_SCALAR_DEPTH).zip([2, 3, 7, 13, 22]) {
+        let cfg = BeamConfig::default()
+            .with_eyebox(f.eye)
+            .with_merge(MergePolicy::None)
+            .with_max_depth(depth)
+            .with_energy_cutoff(0.0);
+        let tracer = BeamTracer::new(&f.scene, &cfg)?;
+        let reference = tracer.trace_field(&launch)?;
+        assert_eq!(reference.detector_beams.len(), expected_beams, "depth {depth}");
+        let ref_map = cell_map(&reference.detector_beams, f.extent_x, f.extent_y, 16, 2);
+        for merge in [MergePolicy::None, MergePolicy::Signature] {
+            let table = BeamTracer::new(&f.scene, &cfg.clone().with_merge(merge))?
+                .trace_scalar_reweight(&launch, f.extent_x, f.extent_y, 16, 2)?;
+            let result = table.evaluate(&ScalarDesign::new())?;
+            assert!((result.delivered - reference.delivered).abs() <= 1e-12 * reference.delivered);
+            let max_error = result
+                .cell_map
+                .iter()
+                .zip(&ref_map)
+                .map(|(g, e)| (g - e).abs())
+                .fold(0.0, f64::max);
+            println!(
+                "depth {depth}, {merge:?}: {} beams, scalar {:.15} vs {:.15}, max cell error {max_error:.2e}",
+                reference.detector_beams.len(),
+                result.delivered,
+                reference.delivered
+            );
+            for (&g, &e) in result.cell_map.iter().zip(&ref_map) {
+                assert!(
+                    (g - e).abs() <= 1e-12 * e.abs().max(1e-15),
+                    "depth {depth}, {merge:?}: {g} vs {e}"
+                );
+            }
+        }
+
+        let spectral = tracer.trace_polarized_reweight_spectral(&launch, &samples, f.extent_x, f.extent_y, 16, 2)?;
+        assert!(!spectral.traced_per_wavelength());
+        let result = spectral.evaluate(
+            &CoatingDesign::new(),
+            SourcePolarization::linear_s(),
+            observer,
+            &ColourReportConfig::default(),
+        )?;
+        let reference = BeamTracer::new(&f.scene, &cfg.with_polarized(true))?.trace_spectral_xyz(
+            &launch.clone().with_jones(JonesVector::linear_horizontal()),
+            &samples,
+            observer,
+        )?;
+        let delivered: f64 = reference.per_wavelength.iter().map(|(_, w, r)| w * r.delivered).sum();
+        assert!((result.delivered - delivered).abs() <= 1e-12 * delivered);
+        let ref_map = reference.xyz_map(f.extent_x, f.extent_y, 16, 2, observer)?;
+        let mut max_error: f64 = 0.0;
+        for (got, expected) in result.xyz_map.xyz.iter().zip(&ref_map.xyz) {
+            for (&g, &e) in got.iter().zip(expected) {
+                max_error = max_error.max((g - e).abs());
+                assert!(
+                    (g - e).abs() <= 1e-12 * e.abs().max(1e-15),
+                    "spectral depth {depth}: {g} vs {e}"
+                );
+            }
+        }
+        println!(
+            "depth {depth}: spectral {:.15} vs {delivered:.15}, max XYZ cell error {max_error:.2e}",
+            result.delivered
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn scalar_reweight_refuses_a_conflicting_delivered_query() -> TestResult {
+    #[derive(Debug)]
+    struct TwoWeights;
+
+    impl Interaction for TwoWeights {
+        fn interact(&self, ctx: &Context<'_>, out: &mut Vec<Branch>) {
+            out.push(Branch::new(ctx.direction, 0.25, BranchKind::Transmitted));
+            out.push(Branch::new(ctx.direction, 0.75, BranchKind::Transmitted));
+        }
+
+        fn paraxial_power(&self, _: f64, _: f64, _: f64, _: f64) -> f64 {
+            0.0
+        }
+    }
+
+    let mut scene = Scene::new();
+    let split =
+        Surface::new(Arc::new(Conic::plane()), Arc::new(TwoWeights)).with_aperture(Aperture::rectangular(2.0, 2.0));
+    let split = scene.push(SceneSurface::new(split, air(), air()));
+    let eye = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 1.0))?)
+        .with_aperture(Aperture::rectangular(2.0, 2.0));
+    let eye = scene.push(SceneSurface::new(eye, air(), air()).detector());
+    let launch = BeamLaunch::new(
+        vec![
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(1.0, -1.0, -1.0),
+            Vec3::new(1.0, 1.0, -1.0),
+            Vec3::new(-1.0, 1.0, -1.0),
+        ],
+        Vec3::z(),
+        LAMBDA_NM,
+        1.0,
+    )?;
+    let cfg = BeamConfig::default()
+        .with_eyebox(eye)
+        .with_merge(MergePolicy::Signature);
+    let trace = BeamTracer::new(&scene, &cfg)?.trace_field(&launch)?;
+    assert!((trace.delivered - 1.0).abs() < 1e-15);
+    let error = ScalarReweightTable::from_beam_result(&trace, (-2.0, 2.0), (-2.0, 2.0), 1, 1)
+        .expect_err("the same delivered query has distinct weights")
+        .to_string();
+    assert!(error.contains("conflicting scalar weights"), "{error}");
+    assert!(
+        error.contains(&format!(
+            "EventKey {{ surface: {split}, region: None, kind: Transmitted }}"
+        )),
+        "{error}"
+    );
     Ok(())
 }
 

@@ -200,6 +200,47 @@ keeping the existing design override broadcast to all queries under its
 public `EventKey` or exposing a separate angle-aware API. This is a
 path-signature and public API design change. The audit leaves it open.
 
+### Resolution of §3
+
+The scalar table now retains each delivered branch's incidence cosine, side,
+and observed weight. Refusing every multi-angle key would discard valid ghost
+deliveries from depth 12 on this fixture. An empty design now reproduces the
+full depth sweep through 14. A scalar design assigns an absolute branch
+weight to all surviving queries under its public `EventKey`. Evaluation
+multiplies defaults and overrides with the same sparse monomial representation,
+using the paths and footprint geometry captured by the initial trace.
+Re-solving a coating at evaluation time is the polarized table's contract.
+
+Scalar history and its merge key carry one observation per distinct
+branch query along the path. Cosines use their full floating-point bits.
+More distinct queries can increase the number of live arrangements and
+monomials. They add no per-evaluation coating calls.
+The Rust event list and Python design keys and diagnostics continue to use
+public events. Rust's `default_weights()` reports a representative
+delivered weight for each public event. Each query retains its own default
+internally. The trace's first-observation summary is diagnostic.
+
+For custom interactions, incidence and side can still coincide while weights
+differ, for example when branch weights depend on hit position or when a
+custom interaction emits two branches of the same kind. Observations must
+survive the merge to detect this. Table construction checks only delivered
+queries, rejects a conflict larger than 32 machine epsilons relative to the
+weights, and names the public key in the error. It also checks that the
+signature reconstructs the traced detector power, so inputs such as partially
+removing detectors cannot silently produce a wrong table.
+
+M1c's spectral wrapper runs the polarized evaluator, sharing geometry for a
+non-dispersive scene and tracing per wavelength for a dispersive scene. Its
+coating queries carry side, media, and a cosine rounded at `1e-13`, and its
+Jones edges retain the query and branch side. It distinguishes the two audited
+cosines (1 and 0.936). The spectral sweep compared XYZ cells and delivered
+power against full polarized retraces at three wavelengths. The largest
+absolute XYZ cell difference was `2.60e-18`. Polarized query and rotation
+quantization can still coalesce values within their resolution. An uncoated
+reflector also uses the first recorded weight for its polarized query, which
+assumes a deterministic weight at fixed incidence and side. The spectral
+sweep covers the built-in interactions of the audited fixture.
+
 ## 4. Ray-tube sheets and energy
 
 **Correct count. The overlap explanation needs change.**
@@ -274,6 +315,25 @@ detector-plane components with the appropriate projection and response.
 Sum incoherent contributions after the transformation. A per-hit Stokes
 vector can still be documented in its incidence basis. This detector API
 and recording change is left open.
+
+### Resolution of §5
+
+The ray tracer records the arrival direction with the world field.
+`DetectorHit::stokes` remains in the hit's incidence basis. The eyebox
+transports the field to detector-local +z by the shortest rotation and
+reads it on detector x and y, with x × y = +z. A ray arriving along -z
+uses the half-turn about detector x. This ideal detector model describes
+polarization with the traced power at every angle. A fixed detector-plane
+projection would give different responses to orthogonal input states at
+oblique incidence and would require an angular detector response model.
+The map adds the transported Stokes vectors incoherently and preserves
+each hit's original S0.
+
+The two-ray probe now gives `(1, -1, 0, 0)` to round-off. The wide-angle
+test checks the Malus-law power and both linear Stokes components in a
+rotated detector frame. Orthogonal input pairs yield zero net polarization
+throughout the sweep. The Python coplanar-facet fixture again requires
+`S1 = -S0` to round-off in every bin.
 
 ## Verification gate
 

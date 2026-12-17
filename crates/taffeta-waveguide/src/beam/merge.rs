@@ -17,7 +17,7 @@ use taffeta_core::interaction::BranchKind;
 use taffeta_core::polarization::Stokes;
 use taffeta_core::snell::Side;
 
-use crate::beam::EventKey;
+use crate::beam::SignatureEvent;
 use crate::beam::poly::{MIN_AREA, Poly2, bbox_overlaps, difference_shapes, intersect_shapes, union_shapes};
 use crate::beam::visibility::{PlanarSurface, shapes_bbox};
 
@@ -324,7 +324,7 @@ pub(crate) struct MergeKey {
     pub(crate) direction_class: DirectionClass,
     /// Sorted `PathSignature` exponent vector when `MergePolicy::Signature` is
     /// active, or `None` under `MergePolicy::Geometry`.
-    pub(crate) signature_exponents: Option<Vec<(EventKey, u32)>>,
+    pub(super) signature_exponents: Option<Vec<(SignatureEvent, u32)>>,
 }
 
 /// One disjoint polygon piece inside a pending [`Arrangement`], stored in the
