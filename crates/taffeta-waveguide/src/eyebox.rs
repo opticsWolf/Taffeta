@@ -50,29 +50,79 @@ use crate::trace::{DetectorHit, PolarizedTraceResult, TraceResult};
 
 /// Read detector x/y in the ray's transverse plane, using the inverse of
 /// the shortest rotation from the ray to detector +z.
-fn detector_stokes(frame: &Frame, hit: &DetectorHit) -> Option<Stokes> {
-    let field = hit.field.as_ref()?;
-    let power = hit.stokes?.s0;
-    let k = frame.to_local_direction(hit.direction).normalize();
-    let sin = k.x.hypot(k.y);
+fn detector_axes(frame: &Frame, direction: Vec3) -> (Vec3, Vec3) {
+    let k = frame.to_local_direction(direction).normalize();
     let cos = k.z;
-    let (x, y) = if sin <= 8.0 * f64::EPSILON {
+    let sin_squared = k.x * k.x + k.y * k.y;
+    let (x, y) = if sin_squared <= (8.0 * f64::EPSILON).powi(2) {
         // For incidence along -z use the half-turn about detector x.
         (Vec3::x(), Vec3::y() * cos)
     } else {
-        let axis = Vec3::new(-k.y / sin, k.x / sin, 0.0);
-        let rotate = |v: Vec3| v * cos + axis.cross(&v) * sin + axis * (axis.dot(&v) * (1.0 - cos));
-        (rotate(Vec3::x()), rotate(Vec3::y()))
+        // The inverse shortest rotation's xy block is I - vv^T/(1 + cos),
+        // with v = (kx, ky). Use the equivalent (1 - cos)/sin² near -z.
+        let scale = if cos >= 0.0 {
+            1.0 / (1.0 + cos)
+        } else {
+            (1.0 - cos) / sin_squared
+        };
+        let xy = -k.x * k.y * scale;
+        (
+            Vec3::new(1.0 - k.x * k.x * scale, xy, -k.x),
+            Vec3::new(xy, 1.0 - k.y * k.y * scale, -k.y),
+        )
     };
-    let mut stokes = Stokes::from_field(field, &frame.to_global_direction(x), &frame.to_global_direction(y));
-    if stokes.s0 > 0.0 {
-        let scale = power / stokes.s0;
-        stokes.s1 *= scale;
-        stokes.s2 *= scale;
-        stokes.s3 *= scale;
+    (frame.to_global_direction(x), frame.to_global_direction(y))
+}
+
+#[derive(Clone, Copy, Default)]
+struct StokesCacheEntry {
+    direction: [u64; 3],
+    x: Vec3,
+    y: Vec3,
+    occupied: bool,
+}
+
+#[derive(Default)]
+struct DetectorAxesCache {
+    slots: [StokesCacheEntry; 16],
+}
+
+impl DetectorAxesCache {
+    fn stokes(&mut self, frame: &Frame, hit: &DetectorHit) -> Option<Stokes> {
+        let field = hit.field.as_ref()?;
+        let power = hit.stokes?.s0;
+        let direction = [
+            hit.direction.x.to_bits(),
+            hit.direction.y.to_bits(),
+            hit.direction.z.to_bits(),
+        ];
+        let hash = direction[0].wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ direction[1].wrapping_mul(0xbf58_476d_1ce4_e5b9)
+            ^ direction[2].wrapping_mul(0x94d0_49bb_1331_11eb);
+        let slot_idx = ((hash >> 56) as usize) & 15;
+        let slot = &mut self.slots[slot_idx];
+        let (x, y) = if slot.occupied && slot.direction == direction {
+            (slot.x, slot.y)
+        } else {
+            let axes = detector_axes(frame, hit.direction);
+            *slot = StokesCacheEntry {
+                direction,
+                x: axes.0,
+                y: axes.1,
+                occupied: true,
+            };
+            axes
+        };
+        let mut stokes = Stokes::from_field(field, &x, &y);
+        if stokes.s0 > 0.0 {
+            let scale = power / stokes.s0;
+            stokes.s1 *= scale;
+            stokes.s2 *= scale;
+            stokes.s3 *= scale;
+        }
+        stokes.s0 = power;
+        Some(stokes)
     }
-    stokes.s0 = power;
-    Some(stokes)
 }
 
 /// The fractional positions of the nine points of the ISO/ANSI uniformity
@@ -984,6 +1034,7 @@ impl Eyebox {
             return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
         };
         let frame = &detector.surface.frame;
+        let mut detector_axes = DetectorAxesCache::default();
         self.launched[slot] += result.input;
         for hit in &result.detector_hits {
             if hit.surface != self.detector {
@@ -992,7 +1043,7 @@ impl Eyebox {
             self.delivered[slot] += hit.energy;
             let local = frame.to_local_point(hit.point);
             let stokes = if self.stokes.is_some() {
-                detector_stokes(frame, hit)
+                detector_axes.stokes(frame, hit)
             } else {
                 None
             };

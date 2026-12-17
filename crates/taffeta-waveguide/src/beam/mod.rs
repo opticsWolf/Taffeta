@@ -81,6 +81,7 @@ pub use reweight::{
 use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
 use std::collections::{BinaryHeap, HashMap};
+use std::rc::Rc;
 
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{Branch, BranchKind, Context, Diffractive};
@@ -1785,7 +1786,7 @@ impl<'a> BeamTracer<'a> {
                             hit_power,
                             hit_stokes,
                             hit_af,
-                            sig_exps.as_deref(),
+                            sig_exps.as_ref().map(|exps| exps.as_slice()),
                             depth,
                             tir_count,
                             abs_cutoff,
@@ -1864,7 +1865,7 @@ impl<'a> BeamTracer<'a> {
                             hit_power,
                             hit_stokes,
                             hit_af,
-                            sig_exps.as_deref(),
+                            sig_exps.as_ref().map(|exps| exps.as_slice()),
                             depth,
                             tir_count,
                             abs_cutoff,
@@ -1991,7 +1992,7 @@ impl<'a> BeamTracer<'a> {
                     in_dir_class.after_branch(&self.normals, id, hit.region_index, eff_kind, in_med, out_med);
                 let outgoing_side = branch.direction.z > 0.0;
                 let event = SignatureEvent { event, scalar: None };
-                let child_sig_exps = in_sig_exps.map(|exps| insert_exponent(exps, event));
+                let child_sig_exps = in_sig_exps.map(|exps| Rc::new(insert_exponent(exps, event)));
                 let key = MergeKey {
                     surface: id,
                     outgoing_side,
@@ -2063,8 +2064,12 @@ impl<'a> BeamTracer<'a> {
                 let child_dir_class =
                     in_dir_class.after_branch(&self.normals, id, hit.region_index, eff_kind, in_med, out_med);
                 let outgoing_side = branch.direction.z > 0.0;
-                let child_sig_exps =
-                    in_sig_exps.map(|exps| insert_exponent(exps, SignatureEvent::scalar(event, &ctx, branch.weight)));
+                let child_sig_exps = in_sig_exps.map(|exps| {
+                    Rc::new(insert_exponent(
+                        exps,
+                        SignatureEvent::scalar(event, &ctx, branch.weight),
+                    ))
+                });
                 let key = MergeKey {
                     surface: id,
                     outgoing_side,

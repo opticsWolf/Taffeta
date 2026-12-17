@@ -31,7 +31,8 @@
 //!   CIE XYZ, [`ColourMap`], `Δu′v′`, and chroma-only `ΔE₀₀` uniformity.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use rayon::prelude::*;
@@ -452,12 +453,14 @@ pub struct ScalarReweightTable {
     ny: usize,
     /// Dense list of unique [`EventKey`]s referenced by the table.
     events: Vec<EventKey>,
-    /// Fast membership set for [`Self::events`].
-    event_set: HashSet<EventKey>,
+    /// Maps public events to their default weight index.
+    event_indices: HashMap<EventKey, usize>,
     /// Representative branch weight for each public event.
     default_weights: Vec<f64>,
-    /// Default and public override key for each incidence-specific variable.
-    queries: Vec<(EventKey, f64)>,
+    /// Defaults that differ from their public event's representative weight.
+    /// Each entry stores the public event index and follows all public events
+    /// in the dense weight vector.
+    extra_weights: Vec<(usize, f64)>,
     /// Number of surfaces in the traced scene (optional, for validity checks).
     num_surfaces: Option<usize>,
     /// Number of regions per surface (optional, for validity checks).
@@ -501,8 +504,8 @@ impl ScalarReweightTable {
         let inv_dy = 1.0 / dy;
 
         let mut query_to_idx: HashMap<ScalarQuery, u32> = HashMap::new();
-        let mut queries: Vec<(EventKey, f64)> = Vec::new();
-        let mut event_set = HashSet::new();
+        let mut queries: Vec<(usize, f64)> = Vec::new();
+        let mut event_indices = HashMap::new();
         let mut events: Vec<EventKey> = Vec::new();
         let mut default_weights: Vec<f64> = Vec::new();
 
@@ -537,27 +540,33 @@ impl ScalarReweightTable {
                     front_face: observation.front_face,
                 };
                 let weight = f64::from_bits(observation.weight_bits);
-                let idx = if let Some(&existing) = query_to_idx.get(&query) {
-                    let (_, previous) = queries[existing as usize];
-                    if (previous - weight).abs() > 32.0 * f64::EPSILON * previous.abs().max(weight.abs()) {
-                        return Err(Error::InvalidParameter(format!(
-                            "conflicting scalar weights {previous} and {weight} for delivered event {:?} at cos_i={} (front_face={})",
-                            term.event,
-                            f64::from_bits(query.cosine_bits),
-                            query.front_face
-                        )));
+                let idx = match query_to_idx.entry(query) {
+                    Entry::Occupied(entry) => {
+                        let existing = *entry.get();
+                        let (_, previous) = queries[existing as usize];
+                        if (previous - weight).abs() > 32.0 * f64::EPSILON * previous.abs().max(weight.abs()) {
+                            return Err(Error::InvalidParameter(format!(
+                                "conflicting scalar weights {previous} and {weight} for delivered event {:?} at cos_i={} (front_face={})",
+                                term.event,
+                                f64::from_bits(query.cosine_bits),
+                                query.front_face
+                            )));
+                        }
+                        existing
                     }
-                    existing
-                } else {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let next = queries.len() as u32;
-                    query_to_idx.insert(query, next);
-                    queries.push((term.event, weight));
-                    if event_set.insert(term.event) {
-                        events.push(term.event);
-                        default_weights.push(weight);
+                    Entry::Vacant(entry) => {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let next = queries.len() as u32;
+                        entry.insert(next);
+                        let event_idx = *event_indices.entry(term.event).or_insert_with(|| {
+                            let event_idx = events.len();
+                            events.push(term.event);
+                            default_weights.push(weight);
+                            event_idx
+                        });
+                        queries.push((event_idx, weight));
+                        next
                     }
-                    next
                 };
                 reconstructed *= fast_powu(queries[idx as usize].1, exp);
                 key.push((idx, exp));
@@ -623,6 +632,26 @@ impl ScalarReweightTable {
             }
         }
 
+        // Keep incidence queries distinct until after conflict checks and
+        // monomial grouping. Equal defaults under the same override can
+        // share a slot without changing the order of the products.
+        let mut extra_weights = Vec::new();
+        let weight_indices: Vec<_> = queries
+            .into_iter()
+            .map(|(event, weight)| {
+                let index = if weight.to_bits() == default_weights[event].to_bits() {
+                    event
+                } else {
+                    let index = events.len() + extra_weights.len();
+                    extra_weights.push((event, weight));
+                    index
+                };
+                #[allow(clippy::cast_possible_truncation)]
+                let index = index as u32;
+                index
+            })
+            .collect();
+
         // Pack into flat CSR arrays for cache-friendly evaluation.
         let unique_monomials = mono_terms.len();
         let mut term_offsets = Vec::with_capacity(unique_monomials + 1);
@@ -631,7 +660,7 @@ impl ScalarReweightTable {
         term_offsets.push(0);
         for terms in &mono_terms {
             for &(ev, exp) in terms {
-                term_event.push(ev);
+                term_event.push(weight_indices[ev as usize]);
                 term_exp.push(exp);
             }
             term_offsets.push(term_event.len());
@@ -663,9 +692,9 @@ impl ScalarReweightTable {
             nx,
             ny,
             events,
-            event_set,
+            event_indices,
             default_weights,
-            queries,
+            extra_weights,
             num_surfaces: None,
             surface_regions: None,
             term_offsets,
@@ -718,6 +747,8 @@ impl ScalarReweightTable {
     /// [`Error::InvalidParameter`] if any design weight is negative or
     /// non-finite, or targets a surface/region outside the traced scene.
     pub fn evaluate(&self, design: &ScalarDesign) -> Result<ScalarReweightResult> {
+        let mut weights = Vec::with_capacity(self.default_weights.len() + self.extra_weights.len());
+        weights.extend_from_slice(&self.default_weights);
         for (ev, &w) in design.iter() {
             if !(w.is_finite() && w >= 0.0) {
                 return Err(Error::InvalidParameter(format!(
@@ -740,18 +771,20 @@ impl ScalarReweightTable {
                     )));
                 }
             }
-            if w > 0.0 && !self.event_set.contains(ev) {
+            if let Some(&index) = self.event_indices.get(ev) {
+                weights[index] = w;
+            } else if w > 0.0 {
                 return Err(Error::InvalidParameter(format!(
                     "scalar design assigns non-zero weight {w} to untraced event {ev:?} absent from the table; branch topology changed"
                 )));
             }
         }
 
-        let weights: Vec<f64> = self
-            .queries
-            .iter()
-            .map(|(ev, def)| design.get(ev).unwrap_or(*def))
-            .collect();
+        weights.extend(
+            self.extra_weights
+                .iter()
+                .map(|&(event, default)| design.get(&self.events[event]).unwrap_or(default)),
+        );
 
         let mut cell_map = vec![0.0_f64; self.nx * self.ny];
         let mut delivered = 0.0_f64;

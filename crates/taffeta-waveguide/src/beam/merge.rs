@@ -10,6 +10,7 @@
 
 use core::hash::Hash;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use taffeta_core::Vec3;
 use taffeta_core::fresnel::Index;
@@ -324,7 +325,7 @@ pub(crate) struct MergeKey {
     pub(crate) direction_class: DirectionClass,
     /// Sorted `PathSignature` exponent vector when `MergePolicy::Signature` is
     /// active, or `None` under `MergePolicy::Geometry`.
-    pub(super) signature_exponents: Option<Vec<(SignatureEvent, u32)>>,
+    pub(super) signature_exponents: Option<Rc<Vec<(SignatureEvent, u32)>>>,
 }
 
 /// One disjoint polygon piece inside a pending [`Arrangement`], stored in the
