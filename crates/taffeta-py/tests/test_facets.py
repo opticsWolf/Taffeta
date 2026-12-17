@@ -155,14 +155,15 @@ class Design:
         )
 
     def uniform(self) -> "Design":
-        """The same array with one film everywhere: the ungraded control."""
+        """The same array with the mean film thickness everywhere."""
+        mean_nm = (self.film_near_nm + self.film_far_nm) / 2.0
         return Design(
             self.half_width_mm,
             self.facets,
             self.first_x_mm,
             self.pitch_mm,
-            self.film_far_nm,
-            self.film_far_nm,
+            mean_nm,
+            mean_nm,
             self.pupil,
         )
 
@@ -432,14 +433,13 @@ def test_the_out_coupled_pupil_is_roughly_uniform() -> None:
     assert min_over_max > 0.3 and nine_point > 0.4
     assert float(np.sum(energy)) + box.outside == pytest.approx(box.delivered(0, 0), abs=1e-12)
 
-    # The grading is what does it: one film everywhere is much worse, which is
-    # the report's 0.112 against 0.466.
+    # Compare worst-bin uniformity at the same mean film thickness.
     flat, _ = run(Fixture(Design.bench().uniform()), limits())
     _, _, flat_over_max, flat_nine_point, flat_occupied, _ = flat.uniformity(0, 0)
     assert flat_occupied == BINS, "the ungraded array lights every bin too, unevenly"
-    assert flat_over_max == pytest.approx(0.112, abs=2e-3)
-    assert flat_nine_point == pytest.approx(0.321, abs=2e-3)
-    assert min_over_max > flat_over_max, "the graded design must beat the ungraded one"
+    assert flat_over_max == pytest.approx(0.273, abs=2e-3)
+    assert flat_nine_point == pytest.approx(0.552, abs=2e-3)
+    assert min_over_max > flat_over_max, "the grade improves worst-bin uniformity"
 
 
 def test_the_three_schemes_are_three_configs() -> None:
@@ -528,16 +528,10 @@ def test_the_polarized_draw_keeps_the_stokes_mean() -> None:
     reference, traced = stokes_run(fixture, limits(REFERENCE), (1.0, 0.0))
     assert traced.closes(1e-12)
     energy, s1, s2, s3 = reference
-    # A linear state through isotropic films: the films add no 45-degree or
-    # circular content, and every delivered beam is fully s in its own hit
-    # basis, so |S1| <= S0 bin by bin and the two are equal to round-off in a
-    # bin that one parity reaches. It is an inequality here because the engine
-    # reports Stokes in each hit's own (s, p) pair: at the design angle a bin
-    # receives beams of both parities and their S1 partially cancels (0.16 % at
-    # worst in this fixture). The old, 2.57-degree-off launch happened to land
-    # one parity per bin, which is why this used to hold as an equality.
+    # The fields are linear and perpendicular to the shared plane of incidence.
+    # The detector's normal-incidence fallback can label that field as p, while
+    # oblique hits label it as s. Summing hit-local Stokes can reduce |S1|.
     assert np.all(np.abs(s1) <= energy + 1e-15)
-    assert np.any(np.abs(s1) < energy), "the bins mix both parities"
     assert np.max(energy - np.abs(s1)) < 1e-3
     assert np.allclose(s2, 0.0, atol=0.0) and np.allclose(s3, 0.0, atol=0.0)
     assert np.sum(energy) > 0.0

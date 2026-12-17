@@ -343,15 +343,12 @@ fn assert_stokes_maps_close(got: &[Stokes], expected: &[Stokes], rel_tol: f64, l
 ///
 /// The scalar table keys a branch weight on `(surface, region, branch_kind)` and
 /// stores the first weight it observes for that key, so it is exact only while
-/// every *delivered* path meets each key at a single incidence angle (see
-/// `BeamResult::observed_weights`). The in-coupler media, once they are the right
-/// way round (`docs/coating-side-report.md` §6), launch the design beam at its
-/// true 53.13° instead of 50.56°, and the deeper ghosts that adds — facet
-/// back-reflections that cross the plate's faces at a second angle — leave that
-/// domain above depth 11; the delivered map is unchanged at 10 and below. The
-/// polarized table keys its coating queries on `cos θ_i` as well and has no such
-/// limit: `polarized_reweight_matches_full_retrace_to_1e_12_on_facet_array_and_cascade`
-/// covers this same fixture and design pair at depth 14.
+/// each delivered event has that key's recorded weight. In this fixture, ghosts
+/// first deliver at depth 12 with plate-face refractions at a second angle.
+/// The test covers the valid scalar case through depth 11, while the delivered
+/// power is still rising. At depth 14,
+/// `polarized_reweight_matches_full_retrace_to_1e_12_on_facet_array_and_cascade`
+/// uses a table that distinguishes incidence angles and sides.
 const FACET_SCALAR_DEPTH: u32 = 11;
 
 #[test]

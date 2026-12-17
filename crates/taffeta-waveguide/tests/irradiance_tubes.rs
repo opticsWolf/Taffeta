@@ -26,7 +26,7 @@
 
 mod support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -781,19 +781,16 @@ fn forty_facet_cascade_reports_sheets_torn_tubes_and_closes_energy() -> TestResu
     let results = Tracer::new(&fix.scene, &TraceConfig::deterministic().with_energy_cutoff(1e-5)).trace(&rays)?;
     let eyebox = Eyebox::new(fix.eye, 40, 10, fix.extent_x, (-2.0, 2.0), 1, 1)?;
     let map = eyebox.irradiance_map(&RayTubes::new(), &fix.scene, &source, &results, 0, 0)?;
-    let delivered: f64 = results
+    let hits = results
         .iter()
         .flat_map(|r| &r.detector_hits)
-        .filter(|h| h.surface == fix.eye)
-        .map(|h| h.energy)
-        .sum();
+        .filter(|h| h.surface == fix.eye);
+    let delivered: f64 = hits.clone().map(|h| h.energy).sum();
+    let paths: BTreeSet<_> = hits.map(|h| h.path_key).collect();
     let accounted = map.energy() + map.energy_report.outside_energy + map.energy_report.unmeshed_energy;
-    // Thirty sheets over forty facets, where the pre-fix launch drew more than
-    // forty: at the design angle every out-coupled beam leaves along the plate
-    // normal, so the deliveries of neighbouring facets overlap instead of
-    // fanning out (`docs/coating-side-report.md` §6). The bound is what a sheet
-    // per facet means once that is true — more than a handful, fewer than the
-    // facets they came from.
+    // Each observed path makes one sheet, even where detector footprints overlap.
+    // This pupil and cutoff should exercise many sheets.
+    assert_eq!(map.sheets.sheet_count, paths.len());
     assert!(
         map.sheets.sheet_count >= 25,
         "expected >= 25 sheets, got {}",

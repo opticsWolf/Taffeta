@@ -425,24 +425,6 @@ fn polarized_h2_facet_array_differentials_match_roulette_ci() -> TestResult {
     let half_h = 0.6;
     let pupil_area = (2.0 * half_w) * (2.0 * half_h);
 
-    // Deterministic polarized differential reference on a 64x64 grid: at 16x16
-    // (what the shallower, pre-fix launch needed) the beam-fan this launch lands
-    // on the eye is not resolved and the reference reads 0.146107 against the
-    // 64x64/128x128 0.13703; see docs/coating-side-report.md §6.
-    let grid_src = SourceGrid::new(launch_origin, input_dir, vec![LAMBDA_NM])?
-        .with_pupil(PupilGrid::square(half_w, half_h, 64, 64)?)?
-        .with_backoff(1.0)?;
-    let det_rays: Vec<Ray> = grid_src.rays()?.into_iter().map(|r| r.ray).collect();
-    let cfg_det = TraceConfig::deterministic().with_energy_cutoff(1e-7).with_max_depth(32);
-    let est = DifferentialEstimator::new();
-    let jones = JonesVector::linear_horizontal();
-    let det_pol = Tracer::new(&scene, &cfg_det)
-        .with_differential_cell_area(pupil_area / det_rays.len() as f64)
-        .trace_polarized(&det_rays, &jones)?;
-    let det_map = eye.irradiance_map_polarized_differentials(&est, &scene, &det_pol)?;
-    assert!(det_map.energy() > 0.0);
-
-    // Roulette polarized differential batch CI on Sobol StochasticSource.
     let stoch = StochasticSource::new(launch_origin, input_dir, LAMBDA_NM)?
         .with_pupil(PupilDomain::Rectangle {
             half_x_mm: half_w,
@@ -452,6 +434,24 @@ fn polarized_h2_facet_array_differentials_match_roulette_ci() -> TestResult {
         .with_sequence(Sequence::Sobol);
     let n_batches = 24_usize;
     let batch_rays = 64_usize;
+    let cutoff_fraction = 6.4e-6;
+
+    // Regular pupil grids align with sharp path cuts in the facet array.
+    // Use fixed Sobol points for the deterministic branch reference.
+    let ref_count = 16_384;
+    let det_rays = stoch.sample_batch(ref_count, 9)?;
+    let cfg_det = TraceConfig::deterministic()
+        .with_energy_cutoff(cutoff_fraction / ref_count as f64)
+        .with_max_depth(32);
+    let est = DifferentialEstimator::new();
+    let jones = JonesVector::linear_horizontal();
+    let det_pol = Tracer::new(&scene, &cfg_det)
+        .with_differential_cell_area(pupil_area / ref_count as f64)
+        .trace_polarized(&det_rays, &jones)?;
+    let det_map = eye.irradiance_map_polarized_differentials(&est, &scene, &det_pol)?;
+    assert!(det_map.energy() > 0.0);
+
+    // Roulette differential batches use independent pupil and branch seeds.
     let cell_area = pupil_area / batch_rays as f64;
     let mut batches = Vec::with_capacity(n_batches);
     for b in 0..n_batches {
@@ -459,7 +459,7 @@ fn polarized_h2_facet_array_differentials_match_roulette_ci() -> TestResult {
         let rays = stoch.sample_batch(batch_rays, seed)?;
         let cfg = TraceConfig::roulette(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15))
             .with_eyebox(det)
-            .with_energy_cutoff(1e-7)
+            .with_energy_cutoff(cutoff_fraction / batch_rays as f64)
             .with_max_depth(32);
         let tracer = Tracer::new(&scene, &cfg).with_differential_cell_area(cell_area);
         batches.push(tracer.trace_polarized(&rays, &jones)?);

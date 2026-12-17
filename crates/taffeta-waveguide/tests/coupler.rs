@@ -388,7 +388,9 @@ fn the_launch_is_the_maths_the_coupling_face_used() -> TestResult {
                 LAMBDA_NM,
             );
             let label = format!("momentum {momentum} tilt {tilt_deg}");
-            match (old_launch(momentum, tilt_deg, LAMBDA_NM), beam.launch(N_PLATE)) {
+            let expected =
+                old_launch(momentum, tilt_deg, LAMBDA_NM).filter(|_| momentum / N_PLATE > tilt_deg.to_radians().sin());
+            match (expected, beam.launch(N_PLATE)) {
                 (Some((input, guided)), Ok(got)) => {
                     assert_bit_identical(&label, input, got.input);
                     assert_bit_identical(&label, guided, got.guided);
@@ -428,6 +430,25 @@ fn the_launch_is_the_maths_the_coupling_face_used() -> TestResult {
             "the prism refusal keeps its message: {message}"
         ),
         other => panic!("air cannot carry a momentum of 1.4 out of a 1.75 plate, got {other:?}"),
+    }
+    Ok(())
+}
+
+#[test]
+fn a_launch_must_cross_from_the_prism_into_the_plate() -> TestResult {
+    let theta_deg = (MOMENTUM / N_PLATE).asin().to_degrees();
+    for edge in Edge::ALL {
+        let part = |tilt| IncouplingPrism::at_face(edge, prism(), GuidedBeam::Momentum(MOMENTUM), tilt, LAMBDA_NM);
+        let valid = part(theta_deg - 20.0);
+        let launch = valid.launch(N_PLATE)?;
+        assert!(launch.input.dot(&valid.outward()) < 0.0);
+        assert!(launch.guided.dot(&valid.outward()) < 0.0);
+        for tilt in [theta_deg, theta_deg + 5.0, -90.0, 90.0, f64::NAN] {
+            assert!(matches!(
+                part(tilt).launch(N_PLATE),
+                Err(taffeta_waveguide::Error::InvalidParameter(_))
+            ));
+        }
     }
     Ok(())
 }

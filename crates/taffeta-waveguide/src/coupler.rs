@@ -275,7 +275,8 @@ impl IncouplingPrism {
     ///
     /// # Errors
     /// [`Error::InvalidParameter`] if the guided momentum does not fit the
-    /// plate, or if the prism cannot carry the refracted beam.
+    /// plate, the wedge does not form an outward end face, the guided direction
+    /// does not enter the plate, or the prism cannot carry the refracted beam.
     pub fn launch(&self, plate_index: f64) -> Result<Launch> {
         let sine = self.guided.sine(plate_index)?;
         let cosine = (1.0 - sine * sine).sqrt();
@@ -285,12 +286,27 @@ impl IncouplingPrism {
         let into = -self.edge.outward();
         let guided = into * sine + Vec3::z() * cosine;
         let n_prism = self.prism.nk(self.wavelength_nm).re;
+        if self.tilt_deg.abs() >= 90.0 || !self.tilt_deg.is_finite() {
+            return Err(Error::InvalidParameter(
+                "the coupling face tilt must be between -90 and 90 degrees".into(),
+            ));
+        }
         let outward = self.outward();
+        if guided.dot(&outward) >= -f64::EPSILON {
+            return Err(Error::InvalidParameter(
+                "the guided beam must cross the coupling face into the plate".into(),
+            ));
+        }
         let input = taffeta_core::snell::refract(&guided, &outward, plate_index, n_prism).ok_or_else(|| {
             Error::InvalidParameter(format!(
                 "a prism of index {n_prism} cannot carry the beam the plate's {plate_index} refracts"
             ))
         })?;
+        if input.dot(&outward) >= -f64::EPSILON {
+            return Err(Error::InvalidParameter(
+                "the launch beam must cross the coupling face from the prism".into(),
+            ));
+        }
         Ok(Launch { input, guided })
     }
 

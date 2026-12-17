@@ -986,16 +986,15 @@ fn the_out_coupled_pupil_is_roughly_uniform() -> TestResult {
         uniformity.bins
     );
     assert_eq!(uniformity.occupied, uniformity.bins, "every bin is lit");
-    // A real waveguide's eyebox is judged on min/max and the nine-point ratio and
-    // a flat one is 1.0; a graded facet array lands in the half-to-two-thirds
-    // band, which is the state of the art for this family.
+    // Both uniformity ratios should stay above their fixture-specific floors.
     assert!(uniformity.min_over_max > 0.3, "min/max {:.3}", uniformity.min_over_max);
     assert!(uniformity.nine_point > 0.4, "nine-point {:.3}", uniformity.nine_point);
 
-    // The grading is what does it: an ungraded array (one film everywhere) is
-    // much worse, and the test says so rather than trusting the claim.
+    // Compare worst-bin uniformity at the same mean film thickness.
+    let mean_nm = f64::midpoint(design.film_near_nm, design.film_far_nm);
     let flat = ArrayDesign {
-        film_near_nm: FILM_FAR_NM,
+        film_near_nm: mean_nm,
+        film_far_nm: mean_nm,
         ..design
     };
     let ungraded_run = {
@@ -1005,7 +1004,7 @@ fn the_out_coupled_pupil_is_roughly_uniform() -> TestResult {
     let ungraded_uniformity = Uniformity::of(&ungraded_run.map, BINS.0, BINS.1);
     println!(
         "ungraded array ({} nm everywhere): min/max {:.3} nine-point {:.3}",
-        FILM_FAR_NM, ungraded_uniformity.min_over_max, ungraded_uniformity.nine_point
+        mean_nm, ungraded_uniformity.min_over_max, ungraded_uniformity.nine_point
     );
     assert!(
         uniformity.min_over_max > ungraded_uniformity.min_over_max,
