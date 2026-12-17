@@ -40,7 +40,7 @@ use taffeta_core::irradiance::{
     BatchIrradianceAccumulator, BatchIrradianceEstimate, DifferentialEstimator, DifferentialHit, Estimator,
     IrradianceMap, MapGrid, SheetHit, TubeMesh, deposit_with,
 };
-use taffeta_core::polarization::Stokes;
+use taffeta_core::polarization::{Stokes, sp_basis_of_unit};
 use taffeta_core::{Frame, Vec2, Vec3};
 
 use crate::error::{Error, Result, positive};
@@ -77,8 +77,20 @@ fn detector_axes(frame: &Frame, direction: Vec3) -> (Vec3, Vec3) {
 #[derive(Clone, Copy, Default)]
 struct StokesCacheEntry {
     direction: [u64; 3],
+    /// Detector x in the ray's transverse plane; retained alongside the
+    /// rotation coefficients it defines.
+    #[allow(dead_code)]
     x: Vec3,
+    /// Detector y in the ray's transverse plane.
+    #[allow(dead_code)]
     y: Vec3,
+    /// `cos(2ψ)` between the transported incident `ŝ` and detector x.
+    cos_2psi: f64,
+    /// `sin(2ψ)` between the transported incident `ŝ` and detector x.
+    sin_2psi: f64,
+    /// Orientation of the transported incident `(ŝ, p̂)` against detector
+    /// `(x, y)`: `+1` if right-handed, `-1` if handedness is flipped.
+    handedness: f64,
     occupied: bool,
 }
 
@@ -89,8 +101,7 @@ struct DetectorAxesCache {
 
 impl DetectorAxesCache {
     fn stokes(&mut self, frame: &Frame, hit: &DetectorHit) -> Option<Stokes> {
-        let field = hit.field.as_ref()?;
-        let power = hit.stokes?.s0;
+        let incident = hit.stokes?;
         let direction = [
             hit.direction.x.to_bits(),
             hit.direction.y.to_bits(),
@@ -101,28 +112,67 @@ impl DetectorAxesCache {
             ^ direction[2].wrapping_mul(0x94d0_49bb_1331_11eb);
         let slot_idx = ((hash >> 56) as usize) & 15;
         let slot = &mut self.slots[slot_idx];
-        let (x, y) = if slot.occupied && slot.direction == direction {
-            (slot.x, slot.y)
+        let (cos_2psi, sin_2psi, handedness) = if slot.occupied && slot.direction == direction {
+            (slot.cos_2psi, slot.sin_2psi, slot.handedness)
         } else {
-            let axes = detector_axes(frame, hit.direction);
+            let (x, y) = detector_axes(frame, hit.direction);
+            // The tracer evaluates `DetectorHit::stokes` in the incidence pair
+            // `sp_basis_of_unit(direction, normal)` of the flat detector.
+            let (s_hat, p_hat) = sp_basis_of_unit(&hit.direction, &frame.axis());
+            let sx = s_hat.dot(&x);
+            let sy = s_hat.dot(&y);
+            let px = p_hat.dot(&x);
+            let py = p_hat.dot(&y);
+            let cos_2psi = sx * sx - sy * sy;
+            let sin_2psi = 2.0 * sx * sy;
+            let handedness = if sx * py - sy * px < 0.0 { -1.0 } else { 1.0 };
             *slot = StokesCacheEntry {
                 direction,
-                x: axes.0,
-                y: axes.1,
+                x,
+                y,
+                cos_2psi,
+                sin_2psi,
+                handedness,
                 occupied: true,
             };
-            axes
+            (cos_2psi, sin_2psi, handedness)
         };
-        let mut stokes = Stokes::from_field(field, &x, &y);
-        if stokes.s0 > 0.0 {
-            let scale = power / stokes.s0;
-            stokes.s1 *= scale;
-            stokes.s2 *= scale;
-            stokes.s3 *= scale;
+        if cos_2psi == 1.0 && sin_2psi == 0.0 {
+            if handedness > 0.0 {
+                return Some(incident);
+            }
+            return Some(Stokes {
+                s0: incident.s0,
+                s1: incident.s1,
+                s2: -incident.s2,
+                s3: -incident.s3,
+            });
         }
-        stokes.s0 = power;
-        Some(stokes)
+        Some(Stokes {
+            s0: incident.s0,
+            s1: cos_2psi * incident.s1 - handedness * sin_2psi * incident.s2,
+            s2: sin_2psi * incident.s1 + handedness * cos_2psi * incident.s2,
+            s3: handedness * incident.s3,
+        })
     }
+}
+
+/// Pre-rotation detector Stokes path, kept only as the oracle for the
+/// randomized equivalence test.
+#[cfg(test)]
+fn stokes_by_field_projection(frame: &Frame, hit: &DetectorHit) -> Option<Stokes> {
+    let field = hit.field.as_ref()?;
+    let power = hit.stokes?.s0;
+    let (x, y) = detector_axes(frame, hit.direction);
+    let mut stokes = Stokes::from_field(field, &x, &y);
+    if stokes.s0 > 0.0 {
+        let scale = power / stokes.s0;
+        stokes.s1 *= scale;
+        stokes.s2 *= scale;
+        stokes.s3 *= scale;
+    }
+    stokes.s0 = power;
+    Some(stokes)
 }
 
 /// The fractional positions of the nine points of the ISO/ANSI uniformity
@@ -1495,12 +1545,13 @@ impl Eyebox {
     /// [`Eyebox::map`], or `None` when the accumulator was built without
     /// [`Eyebox::with_stokes`].
     ///
-    /// Each hit's field is carried by the shortest rotation from its
-    /// propagation direction to detector-local +z, then read along the
-    /// detector's local x and y axes (x × y = +z). For an arrival along -z,
-    /// the rotation is a half-turn about x. This power-preserving transport
-    /// applies at every angle. The cells sum the resulting Stokes vectors
-    /// incoherently.
+    /// Each hit's Stokes vector is taken in its incident `(ŝ, p̂)` pair and
+    /// rotated into the detector's local x and y axes (x × y = +z) by the
+    /// shortest rotation from its propagation direction to detector-local +z,
+    /// including the handedness flip between the incident pair and detector
+    /// axes. For an arrival along -z, the rotation is a half-turn about x.
+    /// This power-preserving transport applies at every angle. The cells sum the
+    /// resulting Stokes vectors incoherently.
     ///
     /// # Errors
     /// [`Error::InvalidParameter`] if the indices are outside the grid.
@@ -1896,6 +1947,111 @@ mod tests {
                 "mode={mode:?} outside mismatch"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn rotating_incidence_stokes_matches_field_projection_for_random_states() -> Result<()> {
+        use taffeta_core::fresnel::Index;
+        use taffeta_core::polarization::as_complex;
+
+        struct Rng(u64);
+
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                let mut x = self.0;
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                self.0 = x;
+                x
+            }
+
+            fn unit(&mut self) -> f64 {
+                #[allow(clippy::cast_precision_loss)]
+                let value = (self.next() >> 11) as f64;
+                value / 9_007_199_254_740_992.0
+            }
+
+            fn signed(&mut self) -> f64 {
+                2.0 * self.unit() - 1.0
+            }
+        }
+
+        let frames = [
+            Frame::identity(),
+            Frame::from_tilts_deg(Vec3::new(1.0, -2.0, 3.0), 23.0, -37.0, 11.0)?,
+            Frame::from_tilts_deg(Vec3::new(-4.0, 5.0, -1.0), -112.0, 61.0, 173.0)?,
+        ];
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut worst = 0.0_f64;
+        let mut checked = 0_usize;
+
+        for frame in &frames {
+            let mut cache = DetectorAxesCache::default();
+            for direction_index in 0..256 {
+                let local = match direction_index {
+                    0 => Vec3::z(),
+                    1 => -Vec3::z(),
+                    2 => Vec3::new(1e-13, -2e-13, 1.0).normalize(),
+                    3 => Vec3::new(0.6, 0.0, -0.8),
+                    _ => {
+                        let cos = rng.signed();
+                        let radial = (1.0 - cos * cos).max(0.0).sqrt();
+                        let phi = std::f64::consts::TAU * rng.unit();
+                        Vec3::new(radial * phi.cos(), radial * phi.sin(), cos)
+                    }
+                };
+                let direction = frame.to_global_direction(local);
+                let (s_hat, p_hat) = sp_basis_of_unit(&direction, &frame.axis());
+                for _ in 0..8 {
+                    let amplitude = 0.25 + 2.0 * rng.unit();
+                    let es = Index::new(amplitude * rng.signed(), amplitude * rng.signed());
+                    let ep = Index::new(amplitude * rng.signed(), amplitude * rng.signed());
+                    let stokes = Stokes::from_sp(es, ep);
+                    let field = as_complex(&s_hat) * es + as_complex(&p_hat) * ep;
+                    let hit = DetectorHit {
+                        surface: 0,
+                        point: Vec3::zeros(),
+                        direction,
+                        energy: stokes.s0,
+                        tir_count: 0,
+                        depth: 0,
+                        field: Some(field),
+                        stokes: Some(stokes),
+                        path_key: 0,
+                    };
+                    let Some(rotated) = cache.stokes(frame, &hit) else {
+                        panic!("rotated Stokes missing");
+                    };
+                    let Some(projected) = stokes_by_field_projection(frame, &hit) else {
+                        panic!("projected Stokes missing");
+                    };
+                    assert_eq!(
+                        rotated.s0.to_bits(),
+                        projected.s0.to_bits(),
+                        "S0 changed at direction {direction:?}"
+                    );
+                    let scale = projected.s0.abs().max(1e-30);
+                    for (name, got, want) in [
+                        ("S1", rotated.s1, projected.s1),
+                        ("S2", rotated.s2, projected.s2),
+                        ("S3", rotated.s3, projected.s3),
+                    ] {
+                        let relative = (got - want).abs() / scale;
+                        worst = worst.max(relative);
+                        assert!(
+                            relative <= 1e-14,
+                            "{name} at direction {direction:?}: rotated {got:?}, projected {want:?}, S0-scaled difference {relative:e}"
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 3 * 256 * 8);
+        println!("randomized Stokes rotation: worst S0-scaled difference {worst:e} over {checked} hits");
+        assert!(worst <= 1e-14, "worst rotation mismatch {worst:e}");
         Ok(())
     }
 }
