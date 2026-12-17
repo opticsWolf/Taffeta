@@ -518,8 +518,9 @@ impl PrismBuilder {
     fn face_surface(&self, index: usize) -> Result<SceneSurface> {
         let edge = self.section.edge(index);
         let behaviour = &self.faces[index];
-        let surface = Surface::new(Arc::new(Conic::plane()), behaviour.interaction())
-            .with_frame(edge.frame()?)
+        let frame = edge.frame()?;
+        let surface = Surface::new(Arc::new(Conic::plane()), behaviour.interaction(frame.axis()))
+            .with_frame(frame)
             .with_aperture(Aperture::rectangular(edge.length_mm / 2.0, self.length_mm / 2.0));
         Ok(
             SceneSurface::new(surface, self.prism_material.clone(), self.ambient.clone())
@@ -550,8 +551,9 @@ impl PrismBuilder {
                 self.section.vertices().iter().map(|(x, y)| (*x, -y)).collect(),
             )
         };
-        let surface = Surface::new(Arc::new(Conic::plane()), self.ends.interaction())
-            .with_frame(Frame::from_rotation(origin, &rotation)?)
+        let frame = Frame::from_rotation(origin, &rotation)?;
+        let surface = Surface::new(Arc::new(Conic::plane()), self.ends.interaction(frame.axis()))
+            .with_frame(frame)
             .with_aperture(Aperture::polygon(vertices));
         let end = if plus { "plus" } else { "minus" };
         Ok(

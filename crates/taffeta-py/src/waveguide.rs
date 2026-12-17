@@ -62,7 +62,7 @@ use taffeta::waveguide::weight_window::{
 };
 use taffeta::waveguide::{GratingSpec as SeqGratingSpec, SubBin};
 
-use crate::coatings::Coat;
+use crate::coatings::{Coat, CoatingSide};
 use crate::convert::{array1, array1_i64, array2, array2_flat, borrowed_rows};
 use crate::error;
 use crate::irradiance::{
@@ -116,6 +116,11 @@ impl Edge {
     /// The engine's edge, for a builder in another module of this crate.
     pub(crate) fn engine(&self) -> SeqEdge {
         self.inner
+    }
+
+    /// The wrapper around an engine edge, for a builder in another module.
+    pub(crate) fn from_engine(inner: SeqEdge) -> Self {
+        Self { inner }
     }
 }
 
@@ -276,10 +281,32 @@ impl Wall {
 
     /// Coated: the split between reflection and transmission is the coating's,
     /// and the light it reflects stays in the plate.
+    ///
+    /// The stack is listed **from the plate's side** by default, which is the
+    /// inside of the rim: `side` says so explicitly, and
+    /// `CoatingSide.back()` is the reading for a stack written from outside.
     #[staticmethod]
-    fn coated(coating: &Coat) -> Self {
+    #[pyo3(signature = (coating, side = None))]
+    fn coated(coating: &Coat, side: Option<&CoatingSide>) -> Self {
+        let engine = coating.engine();
         Self {
-            inner: SeqWallBehaviour::Coated(coating.engine()),
+            inner: match side {
+                Some(side) => SeqWallBehaviour::coated_from(side.engine(), engine),
+                None => SeqWallBehaviour::coated(engine),
+            },
+        }
+    }
+
+    /// The side the stack is listed from, or `None` for a wall with no stack.
+    #[getter]
+    fn side(&self) -> Option<CoatingSide> {
+        self.inner.side().map(CoatingSide::from_engine)
+    }
+
+    /// The same behaviour with its stack listed from `side`.
+    fn with_side(&self, side: &CoatingSide) -> Self {
+        Self {
+            inner: self.inner.clone().with_side(side.engine()),
         }
     }
 
@@ -300,7 +327,7 @@ impl Wall {
         match self.inner {
             SeqWallBehaviour::Absorbing => "absorbing",
             SeqWallBehaviour::Polished => "polished",
-            SeqWallBehaviour::Coated(_) => "coated",
+            SeqWallBehaviour::Coated { .. } => "coated",
             SeqWallBehaviour::Mirror => "mirror",
         }
     }
@@ -367,12 +394,30 @@ impl Walls {
         match self.inner.behaviour(edge.inner) {
             SeqWallBehaviour::Absorbing => "absorbing",
             SeqWallBehaviour::Polished => "polished",
-            SeqWallBehaviour::Coated(_) => "coated",
+            SeqWallBehaviour::Coated { .. } => "coated",
             SeqWallBehaviour::Mirror => "mirror",
         }
     }
 
-    /// Whether the slab outline is open, i.e. there are no edge surfaces.
+    /// The same walls with `edge` left without a wall, and the others kept.
+    ///
+    /// This is how an end face a part goes on is cleared: the rim stays shut on
+    /// the other three sides and the fourth has no wall for a ray to cross, which
+    /// is where `FacetArray.attach` puts an in-coupling prism. (A `Plate` and a
+    /// `Cascade` publish their walls as a flat list, so both refuse a rim with a
+    /// hole in it; only a `FacetArray` keeps a slot per edge.)
+    fn open_edge(&self, edge: &Edge) -> Self {
+        Self {
+            inner: self.inner.clone().open_edge(edge.inner),
+        }
+    }
+
+    /// Whether one edge has no wall.
+    fn edge_is_open(&self, edge: &Edge) -> bool {
+        self.inner.edge_is_open(edge.inner)
+    }
+
+    /// Whether the slab outline is open, i.e. there are no edge surfaces at all.
     #[getter]
     fn is_open(&self) -> bool {
         self.inner.is_open()
@@ -390,7 +435,7 @@ impl Walls {
             .map(|edge| match self.inner.behaviour(edge) {
                 SeqWallBehaviour::Absorbing => "absorbing",
                 SeqWallBehaviour::Polished => "polished",
-                SeqWallBehaviour::Coated(_) => "coated",
+                SeqWallBehaviour::Coated { .. } => "coated",
                 SeqWallBehaviour::Mirror => "mirror",
             })
             .collect();
@@ -399,9 +444,17 @@ impl Walls {
             .zip(&behaviours)
             .map(|(edge, behaviour)| format!("{edge}={behaviour}"))
             .collect();
+        let open = SeqEdge::ALL
+            .into_iter()
+            .filter(|edge| self.inner.edge_is_open(*edge))
+            .count();
+        let shape = match open {
+            0 => "closed",
+            4 => "open",
+            _ => "partly open",
+        };
         format!(
-            "<EdgeWalls {}{}>",
-            if self.inner.is_open() { "open" } else { "closed" },
+            "<EdgeWalls {shape}{}>",
             listed.iter().map(|entry| format!(" {entry}")).collect::<String>()
         )
     }
@@ -777,11 +830,30 @@ impl Slab {
         }
     }
 
-    /// Solves a stack on both large faces instead of Fresnel.
+    /// Solves one stack on both large faces instead of Fresnel, each listed from
+    /// **its own face's front**: the bottom face's front is the ambient side and
+    /// the top face's is the plate's inside.
     #[must_use]
     fn coat_faces(&self, coating: &Coat) -> Self {
         Self {
             inner: self.inner.clone().coat_faces(coating.engine()),
+        }
+    }
+
+    /// Solves a stack on the bottom face only, **listed from the ambient side**.
+    #[must_use]
+    fn coat_bottom(&self, coating: &Coat) -> Self {
+        Self {
+            inner: self.inner.clone().coat_bottom(coating.engine()),
+        }
+    }
+
+    /// Solves a stack on the top face only, **listed from the ambient side**: the
+    /// reversal the top face's frame needs is applied for you.
+    #[must_use]
+    fn coat_top(&self, coating: &Coat) -> Self {
+        Self {
+            inner: self.inner.clone().coat_top(coating.engine()),
         }
     }
 
@@ -831,23 +903,43 @@ impl Mirror {
     /// [`WaveguideError`][crate::error::WaveguideError] for a size that is not
     /// positive and finite.
     #[new]
-    #[pyo3(signature = (center_mm, half_width_mm, half_height_mm, tilt_deg = (0.0, 0.0, 0.0)))]
+    #[pyo3(signature = (center_mm, half_width_mm, half_height_mm, tilt_deg = (0.0, 0.0, 0.0), side = None))]
     fn new(
         center_mm: (f64, f64, f64),
         half_width_mm: f64,
         half_height_mm: f64,
         tilt_deg: (f64, f64, f64),
+        side: Option<&CoatingSide>,
     ) -> PyResult<Self> {
+        let mirror = SeqMirror::new(
+            Vec3::new(center_mm.0, center_mm.1, center_mm.2),
+            half_width_mm,
+            half_height_mm,
+            tilt_deg,
+            Arc::new(IdealCoating::splitter(1.0)),
+        )
+        .map_err(error::waveguide)?;
         Ok(Self {
-            inner: SeqMirror::new(
-                Vec3::new(center_mm.0, center_mm.1, center_mm.2),
-                half_width_mm,
-                half_height_mm,
-                tilt_deg,
-                Arc::new(IdealCoating::splitter(1.0)),
-            )
-            .map_err(error::waveguide)?,
+            inner: match side {
+                Some(side) => mirror.with_side(side.engine()),
+                None => mirror,
+            },
         })
+    }
+
+    /// The side the mirror's stack is listed from: `front` is the side the
+    /// mirror's tilted normal points away from, and `back` the side it points to.
+    #[getter]
+    fn side(&self) -> CoatingSide {
+        CoatingSide::from_engine(self.inner.side)
+    }
+
+    /// The same mirror with its stack listed from `side`; the tilts do not move.
+    #[must_use]
+    fn with_side(&self, side: &CoatingSide) -> Self {
+        Self {
+            inner: self.inner.clone().with_side(side.engine()),
+        }
     }
 
     /// A tilt of the mirror's frame, in degrees.
@@ -945,11 +1037,30 @@ impl CascadeBuilder {
         }
     }
 
-    /// Solves a stack on both large faces instead of Fresnel.
+    /// Solves one stack on both large faces instead of Fresnel, each listed from
+    /// **its own face's front**: the bottom face's front is the ambient side and
+    /// the top face's is the plate's inside.
     #[must_use]
     fn coat_faces(&self, coating: &Coat) -> Self {
         Self {
             inner: self.inner.clone().coat_faces(coating.engine()),
+        }
+    }
+
+    /// Solves a stack on the bottom face only, **listed from the ambient side**.
+    #[must_use]
+    fn coat_bottom(&self, coating: &Coat) -> Self {
+        Self {
+            inner: self.inner.clone().coat_bottom(coating.engine()),
+        }
+    }
+
+    /// Solves a stack on the top face only, **listed from the ambient side**: the
+    /// reversal the top face's frame needs is applied for you.
+    #[must_use]
+    fn coat_top(&self, coating: &Coat) -> Self {
+        Self {
+            inner: self.inner.clone().coat_top(coating.engine()),
         }
     }
 

@@ -66,8 +66,64 @@
 //! [`branch_amplitudes`](crate::polarization::branch_amplitudes) reads the same
 //! field to know that an answer carrying no amplitudes means the coating had
 //! none, rather than that nobody asked.
+//!
+//! # Which side a stack is listed from
+//!
+//! One convention, and every door of [`Coating`] takes it as its `front` flag.
+//! It is navette's, stated here once so no surface, builder or report has to
+//! restate it:
+//!
+//! - **Navette lists layers from the incident medium toward the exit, along its
+//!   own `+z`**: ambient first, then the films in deposition order, then the
+//!   substrate. The two ports of the structure's S-matrix are therefore
+//!   (ambient, exit), and a query answers from the port the ray came in on —
+//!   **front incidence uses `S11`/`S21`** (reflectance from the ambient side and
+//!   transmittance across) and **back incidence uses `S22`/`S12`** of the *same*
+//!   matrix, with the incident and exit media swapped.
+//! - A layer stack is **listed from the incident medium toward the exit**, the
+//!   way a deposition run is read: first layer first, the ambient on the near
+//!   side and the substrate on the far side. That is
+//!   `taffeta_coatings::LayerStack`, and it is navette's own order along its `+z`.
+//! - `front = true` is a ray that arrives on the listing's **first** side and
+//!   travels along the surface's local `+z`. Since
+//!   [`Hit::front_face`](crate::Hit::front_face) is
+//!   `ray.direction · normal < 0` and a graph surface's geometric normal points
+//!   toward local `−z` (`geometry::make_hit`), the front is the surface's local
+//!   `−z` side. So **a stack on a surface is listed from the medium on the local
+//!   `−z` side**, along the local `+z` axis — the same axis and the same
+//!   direction as navette's `+z` — and `n1` is that medium.
+//! - `front = false` is the same physical structure met from its far side: the
+//!   films are seen in reversed order and the two media swap roles, with the
+//!   ray's own medium as the new incident one. The caller supplies that swap by
+//!   passing the medium the ray arrives from as `n1` — which is what a tracer
+//!   does — and a coating answers the back port (`S22`/`S12`) from the flag
+//!   alone.
+//!
+//! Two consequences worth stating, because they are what a builder has to get
+//! right and what the tests in `taffeta-waveguide` check:
+//!
+//! - A facet's local `+z` is its normal, so a beam arriving from the side the
+//!   normal points to meets the **back** of the stack.
+//! - A slab's two large faces both have the plate's `+z` as their local `+z`, so
+//!   the bottom face's front is the ambient side and the top face's front is the
+//!   plate's inside: on the bottom face local `+z` is air → glass, on the top
+//!   face it is glass → air, and one stack listed air → glass is right on the
+//!   bottom face and is read reversed from the top's front.
+//!
+//! [`CoatingSide`] names the side a design was written from and [`Reversed`]
+//! flips the flag for a surface whose frame disagrees, so geometry is never
+//! turned over to move a stack from one side to the other.
+//!
+//! Amplitudes are ratios along the ray's own direction, so they need nothing
+//! beyond the same flag: the pair a coating gives from the back *is* the pair a
+//! ray from the back wants. Powers are the same statement in flux form, and the
+//! flux factor is already inside [`Power`]: `T` is the `Re(n cos θ)` ratio, so
+//! comparing `T` from the two sides compares physics, not impedance.
+
+use std::sync::Arc;
 
 use crate::fresnel::{self, Amplitudes, Index, Power};
+use crate::types::Vec3;
 
 /// A coating that could not answer a query, from [`Coating::try_response`].
 ///
@@ -128,7 +184,10 @@ pub trait Coating: Send + Sync + core::fmt::Debug {
     ///
     /// `front` is true when the ray arrives from the surface's front (local
     /// −z) side. A layer stack is listed from the front, so a ray from the
-    /// back sees the layers in reverse order.
+    /// back sees the layers in reverse order. In navette's terms the front query
+    /// is the structure's `S11`/`S21` and the back one its `S22`/`S12`, with the
+    /// incident and exit media swapped; the module docs state the convention
+    /// once.
     fn response(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Power;
 
     /// The four complex amplitudes of the same ray, `(r_s, r_p, t_s, t_p)`, in
@@ -197,6 +256,159 @@ pub trait Coating: Send + Sync + core::fmt::Debug {
         let power = self.response(cos_i, wavelength_nm, n1, n2, front);
         *amplitudes = self.amplitudes(cos_i, wavelength_nm, n1, n2, front);
         power
+    }
+}
+
+/// Which side of a surface a [`Coating`]'s stack is listed from.
+///
+/// Every door of [`Coating`] takes a `front` flag, and an implementation
+/// answers as the stack listed from the side that flag names: `front = true` is
+/// the surface's **front**, its local −z side — the side a ray travelling along
+/// local +z arrives from. The layers are listed first layer first, so a ray
+/// meeting the stack from the back sees them in reversed order.
+///
+/// The flag belongs to the frame, not to the design: a facet's local +z is its
+/// normal, so the side a normal points *to* is the back, and a build that hangs
+/// a stack on a surface needs to say which side the stack was written from.
+/// This type names that side, and [`CoatingSide::orient`] applies it without
+/// moving any geometry:
+///
+/// - [`CoatingSide::Front`] — the surface's own front, which is the side a
+///   `Coating` already assumes. Nothing is reversed.
+/// - [`CoatingSide::Back`] — the surface's own back, its local +z side. The
+///   stack is written from the far side, so [`Reversed`] flips the flag.
+/// - [`CoatingSide::FacingDirection`] — the side a ray travelling along that
+///   direction arrives from. A ray travelling along `v` arrives from the `−v`
+///   side, so for a surface whose local +z is `n`, `FacingDirection(n)` is
+///   [`CoatingSide::Front`] and `FacingDirection(−n)` is [`CoatingSide::Back`].
+///
+/// A direction that lies *in* the surface (`v · n = 0`) names neither side; it
+/// resolves to [`CoatingSide::Front`], which reverses nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum CoatingSide {
+    /// The surface's front: local −z, the side a ray travelling along local +z
+    /// arrives from. Already `front = true`, so nothing is reversed.
+    #[default]
+    Front,
+    /// The surface's back: local +z. The stack is listed from the far side.
+    Back,
+    /// The side a ray travelling along this direction arrives from: the `−v`
+    /// side.
+    FacingDirection(Vec3),
+}
+
+impl CoatingSide {
+    /// Whether a surface whose local +z is `normal` has to reverse its coating
+    /// to be listed from this side.
+    #[must_use]
+    pub fn is_reversed(self, normal: Vec3) -> bool {
+        match self {
+            Self::Front => false,
+            Self::Back => true,
+            Self::FacingDirection(direction) => direction.dot(&normal) < 0.0,
+        }
+    }
+
+    /// `coating` oriented for a surface whose local +z is `normal`: the coating
+    /// itself where the two agree, and a [`Reversed`] wrapper where they do not.
+    ///
+    /// The geometry is untouched: which side a stack is listed from is a
+    /// property of the coating, and turning a surface over to get it is a
+    /// different part with a different normal.
+    #[must_use]
+    pub fn orient(self, coating: Arc<dyn Coating>, normal: Vec3) -> Arc<dyn Coating> {
+        if self.is_reversed(normal) {
+            Arc::new(Reversed::new(coating))
+        } else {
+            coating
+        }
+    }
+
+    /// The same side seen from the other face of the surface: [`Self::Front`]
+    /// and [`Self::Back`] trade places and a direction is negated.
+    ///
+    /// What a caller holding one stack for both faces of a plate needs: the
+    /// same physical stack, listed from the same medium on either face.
+    #[must_use]
+    pub fn flipped(self) -> Self {
+        match self {
+            Self::Front => Self::Back,
+            Self::Back => Self::Front,
+            Self::FacingDirection(direction) => Self::FacingDirection(-direction),
+        }
+    }
+}
+
+/// A coating whose stack is listed from the other side of its surface.
+///
+/// Every door is the inner coating's with `front` flipped, which is exactly what
+/// "listed from the back" means: the same physics with the layers seen in the
+/// other order. That is enough for the amplitudes as well — `(r_s, r_p, t_s,
+/// t_p)` are ratios along the ray's own direction, so a ray that meets the stack
+/// from behind wants the amplitudes the stack gives it from behind.
+///
+/// A wrapper rather than a change to the geometry: a surface's frame sets the
+/// side its coating calls front, and a design that wants the stack the other way
+/// round says so here instead of turning the surface over.
+///
+/// [`CoatingSide::orient`] builds one when, and only when, the two disagree, so
+/// a surface listed from its own front pays nothing for this type existing.
+#[derive(Debug, Clone)]
+pub struct Reversed {
+    /// The stack, listed from the surface's front.
+    pub coating: Arc<dyn Coating>,
+}
+
+impl Reversed {
+    /// `coating`, listed from the other side of its surface.
+    #[must_use]
+    pub fn new(coating: Arc<dyn Coating>) -> Self {
+        Self { coating }
+    }
+}
+
+impl Coating for Reversed {
+    /// The inner coating's answer: this wrapper changes which side the stack is
+    /// listed from, never what the stack is.
+    fn is_bare_fresnel(&self) -> bool {
+        self.coating.is_bare_fresnel()
+    }
+
+    /// The inner coating's name, so a report still names the stack rather than
+    /// the wrapper.
+    fn name(&self) -> &str {
+        self.coating.name()
+    }
+
+    fn response(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Power {
+        self.coating.response(cos_i, wavelength_nm, n1, n2, !front)
+    }
+
+    fn amplitudes(&self, cos_i: f64, wavelength_nm: f64, n1: Index, n2: Index, front: bool) -> Option<Amplitudes> {
+        self.coating.amplitudes(cos_i, wavelength_nm, n1, n2, !front)
+    }
+
+    fn try_response(
+        &self,
+        cos_i: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+    ) -> Result<Power, CoatingError> {
+        self.coating.try_response(cos_i, wavelength_nm, n1, n2, !front)
+    }
+
+    fn answer(
+        &self,
+        cos_i: f64,
+        wavelength_nm: f64,
+        n1: Index,
+        n2: Index,
+        front: bool,
+        amplitudes: &mut Option<Amplitudes>,
+    ) -> Power {
+        self.coating.answer(cos_i, wavelength_nm, n1, n2, !front, amplitudes)
     }
 }
 
@@ -281,6 +493,193 @@ mod tests {
 
     fn re(n: f64) -> Index {
         Index::new(n, 0.0)
+    }
+
+    /// A coating that answers differently from each of its two sides, and
+    /// remembers the `front` flag each door was last asked with.
+    ///
+    /// The doors are `0` for `response`, `1` for `amplitudes`, `2` for
+    /// `try_response` and `3` for `answer`.
+    #[derive(Debug, Default)]
+    struct TwoSided {
+        seen: std::sync::Mutex<[Option<bool>; 4]>,
+    }
+
+    impl TwoSided {
+        fn last(&self, door: usize) -> Option<bool> {
+            self.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[door]
+        }
+
+        fn record(&self, door: usize, front: bool) {
+            self.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[door] = Some(front);
+        }
+    }
+
+    /// The powers of a stack that is nothing like its own reverse: an absorber
+    /// on one side, a low-index film on the other.
+    fn two_sided_power(front: bool) -> Power {
+        if front {
+            Power {
+                rs: 0.64,
+                rp: 0.36,
+                ts: 0.20,
+                tp: 0.30,
+            }
+        } else {
+            Power {
+                rs: 0.25,
+                rp: 0.16,
+                ts: 0.50,
+                tp: 0.60,
+            }
+        }
+    }
+
+    fn two_sided_amplitudes(front: bool) -> Amplitudes {
+        let magnitude = |value: f64, phase: f64| re(value) * Index::new(0.0, phase).exp();
+        let root = core::f64::consts::FRAC_1_SQRT_2;
+        let (rs, rp, ts, tp, phase) = if front {
+            (0.8, 0.6, 0.2_f64.sqrt(), 0.3_f64.sqrt(), 0.7)
+        } else {
+            (0.5, 0.4, root, 0.6_f64.sqrt(), -0.4)
+        };
+        Amplitudes {
+            rs: magnitude(rs, phase),
+            rp: magnitude(rp, -phase),
+            ts: magnitude(ts, 0.0),
+            tp: magnitude(tp, 0.0),
+            cos_t: re(1.0),
+        }
+    }
+
+    impl Coating for TwoSided {
+        fn name(&self) -> &str {
+            "two-sided"
+        }
+
+        fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, front: bool) -> Power {
+            self.record(0, front);
+            two_sided_power(front)
+        }
+
+        fn amplitudes(
+            &self,
+            _cos_i: f64,
+            _wavelength_nm: f64,
+            _n1: Index,
+            _n2: Index,
+            front: bool,
+        ) -> Option<Amplitudes> {
+            self.record(1, front);
+            Some(two_sided_amplitudes(front))
+        }
+
+        fn try_response(
+            &self,
+            _cos_i: f64,
+            _wavelength_nm: f64,
+            _n1: Index,
+            _n2: Index,
+            front: bool,
+        ) -> Result<Power, CoatingError> {
+            self.record(2, front);
+            Ok(two_sided_power(front))
+        }
+
+        fn answer(
+            &self,
+            _cos_i: f64,
+            _wavelength_nm: f64,
+            _n1: Index,
+            _n2: Index,
+            front: bool,
+            out: &mut Option<Amplitudes>,
+        ) -> Power {
+            self.record(3, front);
+            *out = Some(two_sided_amplitudes(front));
+            two_sided_power(front)
+        }
+    }
+
+    #[test]
+    fn a_reversed_coating_flips_front_at_every_door() {
+        let inner = Arc::new(TwoSided::default());
+        let reversed = Reversed::new(Arc::clone(&inner) as Arc<dyn Coating>);
+        let (n1, n2) = (re(1.0), re(1.5));
+        for front in [true, false] {
+            assert_eq!(reversed.response(1.0, 550.0, n1, n2, front), two_sided_power(!front));
+            assert_eq!(inner.last(0), Some(!front), "response sees the flipped flag");
+            assert_eq!(
+                reversed.try_response(1.0, 550.0, n1, n2, front),
+                Ok(two_sided_power(!front))
+            );
+            assert_eq!(inner.last(2), Some(!front), "try_response sees it too");
+            // The amplitudes flip with the flag: they are ratios along the ray,
+            // so the pair the stack gives from behind is the pair wanted.
+            let asked = reversed
+                .amplitudes(1.0, 550.0, n1, n2, front)
+                .unwrap_or_else(|| panic!("the inner coating has amplitudes"));
+            let want = two_sided_amplitudes(!front);
+            assert!((asked.rs - want.rs).norm() < 1e-15);
+            assert!((asked.rp - want.rp).norm() < 1e-15);
+            assert_eq!(inner.last(1), Some(!front), "amplitudes see it");
+            let mut out = None;
+            let power = reversed.answer(1.0, 550.0, n1, n2, front, &mut out);
+            assert_eq!(power, two_sided_power(!front));
+            assert_eq!(inner.last(3), Some(!front), "the fused door sees it");
+            let given = out.unwrap_or_else(|| panic!("the fused door writes the amplitudes"));
+            assert!((given.rs - want.rs).norm() < 1e-15);
+        }
+        // And it keeps saying what the stack is.
+        assert_eq!(reversed.name(), "two-sided");
+        assert!(!reversed.is_bare_fresnel());
+        assert!(Reversed::new(Arc::new(FresnelCoating)).is_bare_fresnel());
+    }
+
+    #[test]
+    fn a_coating_side_resolves_against_the_surface_normal() {
+        let normal = Vec3::new(0.6, 0.0, 0.8);
+        assert!(!CoatingSide::Front.is_reversed(normal));
+        assert!(CoatingSide::Back.is_reversed(normal));
+        // A ray travelling along the normal arrives from the normal's far side,
+        // which is the front; along −normal it arrives from the back.
+        assert!(!CoatingSide::FacingDirection(normal).is_reversed(normal));
+        assert!(CoatingSide::FacingDirection(-normal).is_reversed(normal));
+        // A direction in the surface names neither side, and reverses nothing.
+        assert!(!CoatingSide::FacingDirection(Vec3::x()).is_reversed(normal));
+        // Flipping is its own inverse, and trades Front for Back.
+        assert_eq!(CoatingSide::Front.flipped(), CoatingSide::Back);
+        assert_eq!(CoatingSide::Back.flipped(), CoatingSide::Front);
+        assert_eq!(
+            CoatingSide::FacingDirection(normal).flipped(),
+            CoatingSide::FacingDirection(-normal)
+        );
+        assert_eq!(CoatingSide::default(), CoatingSide::Front);
+    }
+
+    #[test]
+    fn orient_wraps_only_where_the_sides_disagree() {
+        let inner: Arc<dyn Coating> = Arc::new(IdealCoating::splitter(0.3));
+        let normal = Vec3::z();
+        // Front is the coating itself: no wrapper, so nothing to pay for.
+        let same = CoatingSide::Front.orient(Arc::clone(&inner), normal);
+        assert!(Arc::ptr_eq(&same, &inner));
+        assert_eq!(
+            same.response(0.9, 550.0, re(1.0), re(1.5), true),
+            inner.response(0.9, 550.0, re(1.0), re(1.5), true)
+        );
+        // Back, and the equivalent direction, give the same reversed answer.
+        let back = CoatingSide::Back.orient(Arc::clone(&inner), normal);
+        let facing = CoatingSide::FacingDirection(-normal).orient(Arc::clone(&inner), normal);
+        assert!(!Arc::ptr_eq(&back, &inner));
+        assert_eq!(
+            back.response(0.9, 550.0, re(1.0), re(1.5), true),
+            inner.response(0.9, 550.0, re(1.0), re(1.5), false)
+        );
+        assert_eq!(
+            facing.response(0.9, 550.0, re(1.0), re(1.5), true),
+            back.response(0.9, 550.0, re(1.0), re(1.5), true)
+        );
     }
 
     #[test]

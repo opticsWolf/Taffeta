@@ -14,6 +14,8 @@ use pyo3::prelude::*;
 use taffeta::coatings::{
     CoatingLut, CoatingLutBuilder, LayerSpec, LayerStack, MaterialRegistry, NavetteCoating, quarter_wave_nm,
 };
+use taffeta::core::CoatingSide as SeqCoatingSide;
+use taffeta::core::Vec3;
 use taffeta::core::fresnel::Index;
 
 use crate::convert::{ScalarOrArray, array1, broadcast, rows1};
@@ -480,6 +482,109 @@ impl Coat {
     }
 }
 
+/// Which side of a surface a stack is listed from.
+///
+/// A coating calls a surface's **front** its local `-z` side — the side a ray
+/// travelling along local `+z` arrives from — and the stack is listed first layer
+/// first, so a ray that meets it from the back sees the films reversed. A facet's
+/// local `+z` is its normal, which is why a beam arriving from the side the normal
+/// points to meets the **back**.
+///
+/// `CoatingSide` names the side a stack was written from, and the builders apply
+/// it without moving any geometry:
+///
+/// ```text
+/// CoatingSide.front()        the surface's own front   (nothing reversed)
+/// CoatingSide.back()         the surface's own back    (the stack is behind it)
+/// CoatingSide.facing(v)      the side a ray travelling along v arrives from,
+///                            i.e. the -v side: facing(normal) is front() and
+///                            facing(-normal) is back()
+/// ```
+#[pyclass(module = "taffeta", name = "CoatingSide", frozen)]
+#[derive(Clone, Copy)]
+pub struct CoatingSide {
+    /// The engine's side.
+    inner: SeqCoatingSide,
+}
+
+#[pymethods]
+impl CoatingSide {
+    /// The surface's own front: local `-z`, the side a ray travelling along local
+    /// `+z` arrives from. The stack is already listed from it.
+    #[staticmethod]
+    fn front() -> Self {
+        Self {
+            inner: SeqCoatingSide::Front,
+        }
+    }
+
+    /// The surface's own back: local `+z`. The stack is listed from the far side,
+    /// so a ray meeting the surface's front meets the stack's back.
+    #[staticmethod]
+    fn back() -> Self {
+        Self {
+            inner: SeqCoatingSide::Back,
+        }
+    }
+
+    /// The side a ray travelling along `direction` arrives from: the `-direction`
+    /// side. A ray travelling along a surface's normal arrives from the front,
+    /// which is why `facing(spec.normal)` is `front()` for that facet.
+    ///
+    /// # Errors
+    /// `ValueError` for a zero or non-finite direction, which names no side.
+    #[staticmethod]
+    fn facing(direction: (f64, f64, f64)) -> PyResult<Self> {
+        let direction = Vec3::new(direction.0, direction.1, direction.2);
+        if !direction.iter().all(|c| c.is_finite()) || direction.norm() <= 0.0 {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "a facing direction needs a length and finite components, got {direction:?}"
+            )));
+        }
+        Ok(Self {
+            inner: SeqCoatingSide::FacingDirection(direction),
+        })
+    }
+
+    /// The same side seen from the other face of the surface: `front()` and
+    /// `back()` trade places and a direction is negated.
+    fn flipped(&self) -> Self {
+        Self {
+            inner: self.inner.flipped(),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        match self.inner {
+            SeqCoatingSide::Front => "<CoatingSide front>".to_string(),
+            SeqCoatingSide::Back => "<CoatingSide back>".to_string(),
+            SeqCoatingSide::FacingDirection(direction) => {
+                // A negated zero is a sign flip, not a coordinate: `-0.000` reads
+                // as a third value where there are only two.
+                let tidy = |value: f64| if value == 0.0 { 0.0 } else { value };
+                format!(
+                    "<CoatingSide facing ({:.3}, {:.3}, {:.3})>",
+                    tidy(direction.x),
+                    tidy(direction.y),
+                    tidy(direction.z)
+                )
+            }
+        }
+    }
+}
+
+impl CoatingSide {
+    /// The engine's side, for a builder in another module of this crate.
+    pub(crate) fn engine(&self) -> SeqCoatingSide {
+        self.inner
+    }
+
+    /// The engine's side, wrapped, for another module of this crate.
+    pub(crate) fn from_engine(inner: SeqCoatingSide) -> Self {
+        Self { inner }
+    }
+}
+
 /// A builder for a tabulated stack.
 #[pyclass(module = "taffeta", name = "CoatingLutBuilder")]
 #[derive(Clone)]
@@ -732,6 +837,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Registry>()?;
     m.add_class::<Sample>()?;
     m.add_class::<Coat>()?;
+    m.add_class::<CoatingSide>()?;
     m.add_class::<LutBuilder>()?;
     m.add_class::<Lut>()?;
     m.add_function(wrap_pyfunction!(quarter_wave, m)?)?;

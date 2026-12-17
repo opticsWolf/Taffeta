@@ -486,7 +486,7 @@ impl PolyhedronBuilder {
     fn face_surface(&self, index: usize) -> Result<SceneSurface> {
         let face = &self.faces[index];
         let (frame, aperture, _outward) = self.face_frame(&face.loop_indices)?;
-        let surface = Surface::new(Arc::new(Conic::plane()), face.behaviour.interaction())
+        let surface = Surface::new(Arc::new(Conic::plane()), face.behaviour.interaction(frame.axis()))
             .with_frame(frame)
             .with_aperture(Aperture::polygon(aperture));
         let role = face.behaviour.role();

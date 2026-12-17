@@ -11,6 +11,55 @@ owner to take.
 
 ## Unreleased
 
+### The coating side, and the in-coupler as a part of its own
+
+#### Added
+
+- **`Material.constant(name, index, extinction = 0.0)`** — the optional `k` makes a
+  constant index absorbing, which is what a dye or a metal layer is and what makes
+  a film's two sides reflect differently. Existing calls are unchanged.
+- **`CoatingSide`** — `front()`, `back()`, `facing(direction)`, `flipped()`, and
+  `side=` / `with_side(..)` / `.side` on `FacetSpec`, `FacetRow` and `MirrorSpec`:
+  which side of a surface a stack was listed from. `coat_bottom(..)` and
+  `coat_top(..)` on `SlabBuilder`, `FacetArrayBuilder` and `CascadeBuilder` take a
+  stack listed **from the ambient side** on either face, applying the reversal the
+  top face's frame needs.
+- **`GuidedBeam`** — `GuidedBeam.momentum(n_sin_theta)` or
+  `GuidedBeam.angle(radians)`: the guided beam an in-coupler is designed for, with
+  `value` and `sine(plate_index)`.
+- **`IncouplingPrism`** — the in-coupling prism as a part: `prism`, `guided`,
+  `wavelength_nm`, `tilt_deg`, `edge`, `outward`, and `launch(plate_index)`
+  answering `(input, guided)`. Build the array first, then
+  **`FacetArray.attach(prism)`**, which puts the prism's one shared interface in
+  place of that edge's wall and records `input_direction` / `guided_direction`.
+- **`EdgeWalls.open_edge(edge)`** and **`EdgeWalls.edge_is_open(edge)`** — the rim
+  with one edge left without a wall, which is where a part goes on. (A `Plate` and
+  a `Cascade` still publish their walls as a flat list, so both refuse a rim with a
+  hole in it.)
+- **`WallBehaviour.coated(coating, side=None)`**, `.side` and `.with_side(..)` — a
+  rim's stack now says which side of the wall it was listed from, the same way a
+  facet's does. The default is the **plate's side**, which is a wall's own front
+  and what a rim's coating has always meant here, so nothing moves unless a stack
+  is written from outside: `side=CoatingSide.back()` installs it behind the
+  reversal. `EdgeWalls.coated_from(side, coating)` does it for all four edges.
+
+#### Fixed
+
+- `repr(CoatingSide.facing(v))` prints `0.000` where a component is zero rather
+  than `-0.000` after a `flipped()`.
+
+#### Removed
+
+- **`CouplingFace`** and **`FacetArrayBuilder.coupler(..)`**. The prism was a
+  builder option that only a facet array had; it is now a value of its own that
+  attaches to a built plate, which is what lets a second kind of coupler exist
+  without every slab builder growing a branch. Migration:
+  `FacetArrayBuilder(..).coupler(CouplingFace(prism, momentum, wavelength))` →
+  `FacetArrayBuilder(..).build()` then
+  `.attach(IncouplingPrism(prism, GuidedBeam.momentum(momentum), wavelength))`.
+  Every example and test in this tree is updated; the surface ids do not move,
+  because the prism takes the wall's place.
+
 ### Roof prisms and the pentaprism
 
 #### Added

@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use pyo3::prelude::*;
+use taffeta::core::fresnel::Index;
 use taffeta::core::material::{Constant, MaterialLibrary as CoreLibrary, Vacuum};
 use taffeta::materials::adapter::NavetteMaterial;
 use taffeta::materials::agf::{AgfCatalog, parse_agf};
@@ -26,10 +27,22 @@ pub struct Material {
 #[pymethods]
 impl Material {
     /// An index that does not vary with wavelength, under a display name.
+    ///
+    /// `extinction` is the imaginary part: a positive `k` absorbs, which is what
+    /// makes a film's two sides reflect differently — the premise the coating-side
+    /// tests are built on, and what a dye or a metal layer is.
     #[staticmethod]
-    fn constant(name: &str, index: f64) -> Self {
+    #[pyo3(signature = (name, index, extinction = 0.0))]
+    fn constant(name: &str, index: f64, extinction: f64) -> Self {
         Self {
-            handle: Arc::new(Constant::real(name, index)),
+            handle: if extinction == 0.0 {
+                Arc::new(Constant::real(name, index))
+            } else {
+                Arc::new(Constant {
+                    name: name.to_string(),
+                    index: Index::new(index, extinction),
+                })
+            },
         }
     }
 

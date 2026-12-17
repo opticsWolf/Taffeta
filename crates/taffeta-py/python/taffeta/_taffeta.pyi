@@ -220,8 +220,8 @@ class Material:
     """One material: a constant index, a model glass or a catalogue entry."""
 
     @staticmethod
-    def constant(name: str, index: float) -> Material:
-        """An index that does not vary with wavelength."""
+    def constant(name: str, index: float, extinction: float = 0.0) -> Material:
+        """An index that does not vary with wavelength; `extinction` is its `k`."""
 
     @staticmethod
     def vacuum() -> Material:
@@ -1287,9 +1287,15 @@ class EdgeWalls:
     def behaviour(self, edge: Edge) -> str:
         """What one edge does: ``"absorbing"``, ``"polished"`` or ``"coated"``."""
 
+    def open_edge(self, edge: Edge) -> EdgeWalls:
+        """The same walls with ``edge`` left without one, for a part to take over."""
+
+    def edge_is_open(self, edge: Edge) -> bool:
+        """Whether one edge has no wall."""
+
     @property
     def is_open(self) -> bool:
-        """Whether the slab outline is open, i.e. has no edge surfaces."""
+        """Whether the slab outline is open, i.e. has no edge surfaces at all."""
 
 class WallBehaviour:
     """What an edge face of a slab does with the light that reaches it."""
@@ -1303,12 +1309,24 @@ class WallBehaviour:
         """Polished: Fresnel refraction, or TIR above the critical angle."""
 
     @staticmethod
-    def coated(coating: Coating) -> WallBehaviour:
-        """Coated: the split is the stack's, and the reflection stays guided."""
+    def coated(coating: Coating, side: CoatingSide | None = None) -> WallBehaviour:
+        """Coated: the split is the stack's, and the reflection stays guided.
+
+        The stack is listed **from the plate's side** by default, which is a
+        rim's inside: ``side=CoatingSide.back()`` is the reading for a stack
+        written from outside the plate.
+        """
+
+    @property
+    def side(self) -> CoatingSide | None:
+        """The side the stack is listed from, or ``None`` for a bare wall."""
+
+    def with_side(self, side: CoatingSide) -> WallBehaviour:
+        """The same behaviour with its stack listed from ``side``."""
 
     @property
     def kind(self) -> str:
-        """``"absorbing"``, ``"polished"`` or ``"coated"``."""
+        """``"absorbing"``, ``"polished"``, ``"coated"`` or ``"mirror"``."""
 
 class Detector:
     """A detector plane a plate's light can be binned on.
@@ -1735,27 +1753,65 @@ class FacetRow:
     def __len__(self) -> int:
         """How many facets the row holds."""
 
-class CouplingFace:
-    """The in-coupling prism of a reflective waveguide, on the ``-x`` end face."""
+class GuidedBeam:
+    """The guided beam an in-coupler is designed for, in whichever form it is quoted."""
+
+    @staticmethod
+    def momentum(value: float) -> GuidedBeam:
+        """A beam carrying the in-plane momentum ``n sin θ`` inside the plate."""
+
+    @staticmethod
+    def angle(radians: float) -> GuidedBeam:
+        """A beam at ``radians`` from the plate normal inside the plate."""
+
+    @property
+    def value(self) -> float:
+        """The number the beam was quoted as: the momentum, or the angle in radians."""
+
+    def sine(self, plate_index: float) -> float:
+        """The sine of the guided angle inside a plate of ``plate_index``."""
+
+class IncouplingPrism:
+    """A prism on the outside of one end face of a plate: its in-coupler.
+
+    It contributes one surface, the shared prism|plate interface standing in the
+    end face, and ``FacetArray.attach`` puts it in place of that edge's wall. The
+    prism's own entrance face is a flat window and is not modelled: the launch
+    rays are quoted inside the prism.
+    """
 
     def __init__(
         self,
         prism: Material,
-        guided_momentum: float,
+        guided: GuidedBeam,
         wavelength_nm: float,
         tilt_deg: float = 0.0,
-    ) -> None: ...
-    @property
-    def tilt_deg(self) -> float:
-        """Wedge tilt of the end face about y, degrees."""
+        edge: Edge | None = None,
+    ) -> None:
+        """A prism on ``edge`` (the ``-x`` end face by default) guiding ``guided``."""
 
     @property
-    def guided_momentum(self) -> float:
-        """The guided beam's in-plane momentum ``n sin θ`` inside the plate."""
+    def edge(self) -> Edge:
+        """The edge of the plate the prism sits on."""
+
+    @property
+    def guided(self) -> GuidedBeam:
+        """The guided beam the launch is derived for."""
+
+    @property
+    def tilt_deg(self) -> float:
+        """Wedge tilt of the interface about the plate's mid-plane, degrees."""
 
     @property
     def wavelength_nm(self) -> float:
         """The design wavelength, nm."""
+
+    @property
+    def outward(self) -> tuple[float, float, float]:
+        """The interface's outward normal in the plate's frame, unit."""
+
+    def launch(self, plate_index: float) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        """The launch directions ``(input, guided)`` for a plate of ``plate_index``."""
 
 class FacetArrayBuilder:
     """A slab whose pupil expansion is a row of tilted partial mirrors inside it."""
@@ -1769,12 +1825,10 @@ class FacetArrayBuilder:
     def row(self, row: FacetRow) -> FacetArrayBuilder:
         """Appends a row of parallel facets, each spanning the plate's thickness."""
 
-    def coupler(self, spec: CouplingFace) -> FacetArrayBuilder:
-        """Puts an in-coupling prism on the ``-x`` end face."""
-
     def coat_faces(self, coating: Coating) -> FacetArrayBuilder: ...
     def walls(self, walls: EdgeWalls) -> FacetArrayBuilder: ...
-    def build(self) -> FacetArray: ...
+    def build(self) -> FacetArray:
+        """Builds the array: no in-coupler, which is a part ``FacetArray.attach`` adds."""
 
 class FacetArray:
     """A built facet-array waveguide, with the ids of its surfaces."""
@@ -1789,7 +1843,16 @@ class FacetArray:
 
     @property
     def coupler(self) -> int | None:
-        """Surface id of the in-coupling face, or ``None`` without a prism."""
+        """Surface id of the in-coupler's face, or ``None`` without a prism."""
+
+    def attach(self, prism: IncouplingPrism) -> int:
+        """Attaches an in-coupler and returns the id of its face.
+
+        The part takes over the edge it names: its face goes in place of the wall
+        standing there, keeping that wall's id, or into the slot if the edge was
+        opened with ``EdgeWalls.open_edge``. The launch directions are read back
+        from ``input_direction`` and ``guided_direction``.
+        """
 
     @property
     def walls(self) -> list[int | None]:

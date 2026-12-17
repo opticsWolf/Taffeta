@@ -52,6 +52,12 @@
 //!   partial-mirror builder, which takes the same rim ([`CascadeBuilder::walls`]),
 //!   and the reflective facet array ([`FacetArrayBuilder`]): tilted embedded
 //!   partial mirrors a guided beam crosses from both sides.
+//! - [`coupler`] — the parts that put light *into* a plate, as parts of their
+//!   own: [`IncouplingPrism`], a prism on one end face with its wedge
+//!   ([`IncouplingPrism::tilt_deg`]) and the launch it implies
+//!   ([`IncouplingPrism::launch`]), attached to a built array with
+//!   [`FacetArray::attach`]. [`Coupler`] is the enum that leaves room for the
+//!   next one.
 //! - [`prism`] — classical prisms as closed solids of plane facets:
 //!   [`PrismSection`] (equilateral, right-angle, Dove, or any counter-clockwise
 //!   polygon) extruded along z, with real Snell refraction and total internal
@@ -80,6 +86,7 @@
 pub mod beam;
 pub mod bvh;
 pub mod colour;
+pub mod coupler;
 pub mod cv;
 #[cfg(feature = "obvhs")]
 pub mod cwbvh;
@@ -112,6 +119,7 @@ pub use colour::{
     ColourCellUncertainty, ColourEstimator, ColourMap, ColourReportConfig, ColourSummary, ColourSummaryUncertainty,
     ColourWhite, ConfidenceInterval, PhotometricCalibration, PhotometricUnit,
 };
+pub use coupler::{Coupler, GuidedBeam, IncouplingPrism, Launch};
 pub use cv::{ControlMap, CvCoefficient, CvDetectorHit, CvRayResult, CvTrace, CvVarianceRatio};
 #[cfg(feature = "obvhs")]
 pub use cwbvh::ObvhsBroadPhase;
@@ -131,9 +139,9 @@ pub use hero::{
 };
 pub use path::{PATH_KEY_SEED, PathRecord, PathStep, mix_path_key, mix_path_key_with_region};
 pub use plate::{
-    Cascade, CascadeBuilder, CouplingFace, Edge, EdgeWalls, FACET_EDGE_MARGIN_MM, Face, FacetArray, FacetArrayBuilder,
-    FacetRow, FacetSpec, GratingSpec, MirrorSpec, OutCouplingFacet, Plate, SlabBuilder, WallBehaviour,
-    equal_output_reflectances, out_coupling_facet, turning_normal,
+    Cascade, CascadeBuilder, Edge, EdgeWalls, FACET_EDGE_MARGIN_MM, Face, FacetArray, FacetArrayBuilder, FacetRow,
+    FacetSpec, GratingSpec, MirrorSpec, OutCouplingFacet, Plate, SlabBuilder, WallBehaviour, equal_output_reflectances,
+    out_coupling_facet, turning_normal,
 };
 pub use prism::{Pentaprism, PentaprismFace, Prism, PrismBuilder, PrismSection};
 pub use rng::Rng;

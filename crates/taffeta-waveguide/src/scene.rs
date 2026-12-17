@@ -524,6 +524,31 @@ impl Scene {
         self.surfaces.len() - 1
     }
 
+    /// Replaces the surface with `id`, returning the one that was there.
+    ///
+    /// The id is the surface's position, so a replacement keeps the number the
+    /// scene handed out: whatever recorded it — a wall slot, a path record —
+    /// goes on naming the same place in the scene, and the scene's length is
+    /// unchanged. That is what lets a part be attached to a built waveguide by
+    /// turning one of its surfaces into another rather than adding a second face
+    /// coincident with the first.
+    ///
+    /// Like [`Scene::push`] it drops the automatic hierarchy (a tree indexes the
+    /// surfaces it was built over) and replaces a search installed with
+    /// [`Scene::set_broad_phase`]. An id that is not in the scene changes
+    /// nothing and returns `None`.
+    pub fn replace(&mut self, id: usize, surface: SceneSurface) -> Option<SceneSurface> {
+        if id >= self.surfaces.len() {
+            return None;
+        }
+        match &mut self.search {
+            Search::Linear => {}
+            Search::Auto(cell) => *cell = OnceLock::new(),
+            Search::Custom(_) => self.search = Search::Auto(OnceLock::new()),
+        }
+        Some(core::mem::replace(&mut self.surfaces[id], surface))
+    }
+
     /// Adds a surface through a builder, returning the surface for chaining.
     #[must_use]
     pub fn with(mut self, surface: SceneSurface) -> Self {

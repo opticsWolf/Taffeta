@@ -24,7 +24,7 @@ CASES = [
     ("cooke_analysis.py", "paraxial: EFL 50.001386 mm"),
     ("waveguide_eyebox.py", "eyebox: 2 of 36 bins lit"),
     ("coating_reflectance.py", "the single film at the design point: R 0.01260079"),
-    ("facet_waveguide.py", "uniformity: min 0.0354 max 0.0988, min/max 0.358"),
+    ("facet_waveguide.py", "uniformity: min 0.0450 max 0.0966, min/max 0.4658"),
     ("sampled_eyebox.py", "eye x =   3.0 mm: efficiency 0.193369"),
     ("sampled_mtf.py", "sampling: 256 points x 8 scrambles, sobol sequence, 2048 rays a field"),
     (

@@ -54,9 +54,13 @@ def _build_facet_array(
         taffeta.FacetArrayBuilder(glass, air, thickness)
         .size(half_width, half_height)
         .row(row)
-        .coupler(taffeta.CouplingFace(prism, momentum, wavelength_nm, 0.0))
         .walls(taffeta.EdgeWalls.absorbing())
         .build()
+    )
+    array.attach(
+        taffeta.IncouplingPrism(
+            prism, taffeta.GuidedBeam.momentum(momentum), wavelength_nm, 0.0
+        )
     )
     eye = array.add_detector(
         taffeta.Detector("eye", thickness + eye_relief, half_width, half_height)

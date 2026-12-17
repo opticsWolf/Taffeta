@@ -26,10 +26,10 @@ use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::beam::eyebox::cell_map as beam_cell_map;
 use taffeta_waveguide::{
-    BeamAdjointImportance, BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, CouplingFace, DetectorBeam, EdgeWalls,
-    Eyebox, FacetArrayBuilder, FacetRow, MergePolicy, MirrorSpec, PupilDomain, PupilGrid, RouletteSampling, Scene,
-    SceneSurface, Sequence, SourceGrid, StochasticSource, TraceConfig, Tracer, WeightWindowConfig,
-    equal_output_reflectances, out_coupling_facet,
+    BeamAdjointImportance, BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, DetectorBeam, Edge, EdgeWalls, Eyebox,
+    FacetArrayBuilder, FacetRow, GuidedBeam, IncouplingPrism, MergePolicy, MirrorSpec, PupilDomain, PupilGrid,
+    RouletteSampling, Scene, SceneSurface, Sequence, SourceGrid, StochasticSource, TraceConfig, Tracer,
+    WeightWindowConfig, equal_output_reflectances, out_coupling_facet,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -389,14 +389,16 @@ fn h2_facet_fixture(
         .size(half_width, HALF_HEIGHT)?
         .named("array")
         .row(row)?
-        .coupler(CouplingFace {
-            prism,
-            tilt_deg: 0.0,
-            guided_momentum: MOMENTUM,
-            wavelength_nm: LAMBDA_NM,
-        })
         .walls(EdgeWalls::absorbing())
         .build()?;
+
+    array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        prism,
+        GuidedBeam::Momentum(MOMENTUM),
+        0.0,
+        LAMBDA_NM,
+    ))?;
     let eye = array.scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
@@ -423,9 +425,12 @@ fn polarized_h2_facet_array_differentials_match_roulette_ci() -> TestResult {
     let half_h = 0.6;
     let pupil_area = (2.0 * half_w) * (2.0 * half_h);
 
-    // Deterministic polarized differential reference on a 16x16 grid.
+    // Deterministic polarized differential reference on a 64x64 grid: at 16x16
+    // (what the shallower, pre-fix launch needed) the beam-fan this launch lands
+    // on the eye is not resolved and the reference reads 0.146107 against the
+    // 64x64/128x128 0.13703; see docs/coating-side-report.md §6.
     let grid_src = SourceGrid::new(launch_origin, input_dir, vec![LAMBDA_NM])?
-        .with_pupil(PupilGrid::square(half_w, half_h, 16, 16)?)?
+        .with_pupil(PupilGrid::square(half_w, half_h, 64, 64)?)?
         .with_backoff(1.0)?;
     let det_rays: Vec<Ray> = grid_src.rays()?.into_iter().map(|r| r.ray).collect();
     let cfg_det = TraceConfig::deterministic().with_energy_cutoff(1e-7).with_max_depth(32);

@@ -42,10 +42,10 @@ use taffeta_core::sampling::{Sequence, rectangle};
 use taffeta_core::{Aperture, BranchKind, Coating, Frame, Material, Ray, Surface, Vec2, Vec3};
 use taffeta_waveguide::beam::eyebox::{cell_map as beam_cell_map, pupil_sweep as beam_pupil_sweep};
 use taffeta_waveguide::{
-    BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, CouplingFace, DetectorBeam, EdgeWalls, Eyebox,
-    FacetArrayBuilder, FacetRow, GratingSpec, MergePolicy, MirrorSpec, PupilGrid, PupilTopology, Scene, SceneSurface,
-    SlabBuilder, SourceGrid, TraceConfig, Tracer, Uniformity, equal_output_reflectances, out_coupling_facet,
-    pupil_power_from_map, pupil_sweep_from_map,
+    BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, DetectorBeam, Edge, EdgeWalls, Eyebox, FacetArrayBuilder,
+    FacetRow, GratingSpec, GuidedBeam, IncouplingPrism, MergePolicy, MirrorSpec, PupilGrid, PupilTopology, Scene,
+    SceneSurface, SlabBuilder, SourceGrid, TraceConfig, Tracer, Uniformity, equal_output_reflectances,
+    out_coupling_facet, pupil_power_from_map, pupil_sweep_from_map,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -177,14 +177,16 @@ fn facet_array_fixture(
         .size(half_width, HALF_H)?
         .named("array")
         .row(row)?
-        .coupler(CouplingFace {
-            prism,
-            tilt_deg: 0.0,
-            guided_momentum: MOMENTUM_F,
-            wavelength_nm: LAMBDA_NM,
-        })
         .walls(EdgeWalls::absorbing())
         .build()?;
+
+    array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        prism,
+        GuidedBeam::Momentum(MOMENTUM_F),
+        0.0,
+        LAMBDA_NM,
+    ))?;
     let eye = array.scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
@@ -786,9 +788,15 @@ fn forty_facet_cascade_reports_sheets_torn_tubes_and_closes_energy() -> TestResu
         .map(|h| h.energy)
         .sum();
     let accounted = map.energy() + map.energy_report.outside_energy + map.energy_report.unmeshed_energy;
+    // Thirty sheets over forty facets, where the pre-fix launch drew more than
+    // forty: at the design angle every out-coupled beam leaves along the plate
+    // normal, so the deliveries of neighbouring facets overlap instead of
+    // fanning out (`docs/coating-side-report.md` §6). The bound is what a sheet
+    // per facet means once that is true — more than a handful, fewer than the
+    // facets they came from.
     assert!(
-        map.sheets.sheet_count >= 40,
-        "expected >= 40 sheets, got {}",
+        map.sheets.sheet_count >= 25,
+        "expected >= 25 sheets, got {}",
         map.sheets.sheet_count
     );
     assert!(map.sheets.torn_tubes > 0, "expected torn tubes at facet cuts");

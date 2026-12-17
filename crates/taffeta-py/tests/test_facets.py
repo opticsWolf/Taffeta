@@ -3,17 +3,17 @@
 The design is `FacetArrayBuilder`'s bench in
 `crates/taffeta-waveguide/tests/facet_array.rs`, reproduced through the binding
 and scored against the numbers report section 17 states: 40 facets tilted
-26.57 degrees in a 1.5 mm plate of n = 1.75, one SiO2 film each, graded 20 to
-50 nm, an in-coupling prism of n = 1.70 on the -x end face and the eye 8 mm
+26.57 degrees in a 1.5 mm plate of n = 1.75, one SiO2 film each, graded 30 to
+60 nm, an in-coupling prism of n = 1.70 on the -x end face and the eye 8 mm
 above the top face.
 
 Three statements are the Rust tests' own, and they are the ones that prove the
 path:
 
 - the ledger closes, and its buckets are the ones the report prints
-  (`delivered 0.496964 | edge 0.291155 | escaped 0.178462 | cutoff 3.342e-2`);
-- the out-coupled pupil is roughly uniform (`min/max` 0.358, nine-point 0.464,
-  8 of 8 bins lit), and the ungraded array is much worse (0.088), so the grading
+  (`delivered 0.527050 | edge 0.210240 | escaped 0.206799 | cutoff 5.591e-2`);
+- the out-coupled pupil is roughly uniform (`min/max` 0.466, nine-point 0.466,
+  8 of 8 bins lit), and the ungraded array is much worse (0.112), so the grading
   is doing the work;
 - the roulette's mean is the deterministic map, per bin, within its own standard
   error — scalar and Stokes — which is what makes a draw worth running.
@@ -47,8 +47,8 @@ FACETS = 40
 PITCH_MM = 1.2
 FIRST_X_MM = -24.0
 #: The graded film at the two ends of the row, nm.
-FILM_NEAR_NM = 20.0
-FILM_FAR_NM = 50.0
+FILM_NEAR_NM = 30.0
+FILM_FAR_NM = 60.0
 #: The eye plane above the top face, mm, and the bins across the array.
 EYE_RELIEF_MM = 8.0
 BINS = 8
@@ -200,9 +200,13 @@ class Fixture:
             .size(design.half_width_mm, HALF_HEIGHT_MM)
             .named("array")
             .row(row)
-            .coupler(taffeta.CouplingFace(prism_glass(), MOMENTUM, LAMBDA_NM))
             .walls(taffeta.EdgeWalls.absorbing())
             .build()
+        )
+        self.array.attach(
+            taffeta.IncouplingPrism(
+                prism_glass(), taffeta.GuidedBeam.momentum(MOMENTUM), LAMBDA_NM
+            )
         )
         self.eye = self.array.add_detector(
             taffeta.Detector(
@@ -210,7 +214,7 @@ class Fixture:
             )
         )
         direction = self.array.input_direction
-        assert direction is not None, "a coupling face derives the launch direction"
+        assert direction is not None, "an in-coupling prism derives the launch direction"
         forward = np.array(direction)
         count_x, count_y = design.pupil
         self.origins = np.array(
@@ -353,8 +357,8 @@ def test_the_design_is_the_geometry_the_report_states() -> None:
     # low-index film is a barrier above the glass/SiO2 critical angle (56.5 deg)
     # and nearly transparent below it, which is the whole angle selectivity.
     for index, (out_band, ghost_band) in [
-        (0, (0.0185, 0.0036)),
-        (FACETS - 1, (0.1084, 0.0182)),
+        (0, (0.0410, 0.0077)),
+        (FACETS - 1, (0.1511, 0.0233)),
     ]:
         stack = taffeta.Coating(
             taffeta.LayerStack([taffeta.Layer("SiO2", Design.bench().film_nm(index))]), registry()
@@ -388,7 +392,7 @@ def test_the_ledger_closes_with_the_reports_buckets() -> None:
     assert len(fixture.array) == 2 + FACETS + 1 + 3 + 1, (
         "two faces, the facets, the coupler, three walls and the eye"
     )
-    assert fixture.array.wall(taffeta.Edge.minus_x()) is None, "the coupling face closes that end"
+    assert fixture.array.wall(taffeta.Edge.minus_x()) is None, "the prism closes that end"
     assert fixture.array.wall(taffeta.Edge.plus_x()) is not None
 
     box, batch = run(fixture, limits())
@@ -399,17 +403,17 @@ def test_the_ledger_closes_with_the_reports_buckets() -> None:
 
     # The report's ledger lines, section 17.3, to six decimals.
     assert float(np.sum(batch.input)) == pytest.approx(1.0, abs=1e-12)
-    assert float(np.sum(batch.delivered)) == pytest.approx(0.496964, abs=5e-7)
-    assert float(np.sum(batch.edge)) == pytest.approx(0.291155, abs=5e-7)
-    assert float(np.sum(batch.escaped)) == pytest.approx(0.178462, abs=5e-7)
-    # The report prints this one to four significant figures (3.342e-2), so the
+    assert float(np.sum(batch.delivered)) == pytest.approx(0.527050, abs=5e-7)
+    assert float(np.sum(batch.edge)) == pytest.approx(0.210240, abs=5e-7)
+    assert float(np.sum(batch.escaped)) == pytest.approx(0.206799, abs=5e-7)
+    # The report prints this one to four significant figures (5.591e-2), so the
     # anchor is worth no more than that.
-    assert float(np.sum(batch.cutoff)) == pytest.approx(3.342e-2, abs=2e-6)
+    assert float(np.sum(batch.cutoff)) == pytest.approx(5.591e-2, abs=2e-6)
     assert float(np.sum(batch.absorbed)) == pytest.approx(0.0, abs=1e-12), "a lossless array"
 
-    # 836.2 interactions per ray at 1e-4, and the tree is not a chain: the mean is
+    # 883.6 interactions per ray at 1e-4, and the tree is not a chain: the mean is
     # far above one interaction per ray and the count is settled by geometry.
-    assert float(np.mean(batch.interactions)) == pytest.approx(836.2, abs=0.1)
+    assert float(np.mean(batch.interactions)) == pytest.approx(883.6, abs=0.1)
     assert box.delivered(0, 0) == pytest.approx(float(np.sum(batch.delivered)), abs=1e-12)
 
 
@@ -422,19 +426,19 @@ def test_the_out_coupled_pupil_is_roughly_uniform() -> None:
     assert energy.shape == (1, BINS)
     assert bins == BINS
     assert occupied == bins, "every bin is lit"
-    # The report's uniformity row: min/max 0.358, nine-point 0.464.
-    assert min_over_max == pytest.approx(0.358, abs=1e-3)
-    assert nine_point == pytest.approx(0.464, abs=1e-3)
+    # The report's uniformity row: min/max 0.466, nine-point 0.466.
+    assert min_over_max == pytest.approx(0.466, abs=1e-3)
+    assert nine_point == pytest.approx(0.466, abs=1e-3)
     assert min_over_max > 0.3 and nine_point > 0.4
     assert float(np.sum(energy)) + box.outside == pytest.approx(box.delivered(0, 0), abs=1e-12)
 
     # The grading is what does it: one film everywhere is much worse, which is
-    # the report's 0.088 against 0.358.
+    # the report's 0.112 against 0.466.
     flat, _ = run(Fixture(Design.bench().uniform()), limits())
     _, _, flat_over_max, flat_nine_point, flat_occupied, _ = flat.uniformity(0, 0)
     assert flat_occupied == BINS, "the ungraded array lights every bin too, unevenly"
-    assert flat_over_max == pytest.approx(0.088, abs=2e-3)
-    assert flat_nine_point == pytest.approx(0.323, abs=2e-3)
+    assert flat_over_max == pytest.approx(0.112, abs=2e-3)
+    assert flat_nine_point == pytest.approx(0.321, abs=2e-3)
     assert min_over_max > flat_over_max, "the graded design must beat the ungraded one"
 
 
@@ -524,9 +528,17 @@ def test_the_polarized_draw_keeps_the_stokes_mean() -> None:
     reference, traced = stokes_run(fixture, limits(REFERENCE), (1.0, 0.0))
     assert traced.closes(1e-12)
     energy, s1, s2, s3 = reference
-    # A linear state through isotropic films: S0 is the energy, S1 is its mirror,
-    # and the films add no 45-degree or circular content.
-    assert np.max(np.abs(energy - s1)) <= 1e-12
+    # A linear state through isotropic films: the films add no 45-degree or
+    # circular content, and every delivered beam is fully s in its own hit
+    # basis, so |S1| <= S0 bin by bin and the two are equal to round-off in a
+    # bin that one parity reaches. It is an inequality here because the engine
+    # reports Stokes in each hit's own (s, p) pair: at the design angle a bin
+    # receives beams of both parities and their S1 partially cancels (0.16 % at
+    # worst in this fixture). The old, 2.57-degree-off launch happened to land
+    # one parity per bin, which is why this used to hold as an equality.
+    assert np.all(np.abs(s1) <= energy + 1e-15)
+    assert np.any(np.abs(s1) < energy), "the bins mix both parities"
+    assert np.max(energy - np.abs(s1)) < 1e-3
     assert np.allclose(s2, 0.0, atol=0.0) and np.allclose(s3, 0.0, atol=0.0)
     assert np.sum(energy) > 0.0
 
@@ -592,8 +604,12 @@ def test_the_two_axis_layout_turns_x_into_y() -> None:
         .named("two_axis")
         .row(turn_row)
         .row(out_row)
-        .coupler(taffeta.CouplingFace(prism_glass(), MOMENTUM, LAMBDA_NM))
         .build()
+    )
+    array.attach(
+        taffeta.IncouplingPrism(
+            prism_glass(), taffeta.GuidedBeam.momentum(MOMENTUM), LAMBDA_NM
+        )
     )
     assert len(array.facets) == 16 + 10, "both rows, in insertion order"
     eye = array.add_detector(taffeta.Detector("eye", THICKNESS_MM + EYE_RELIEF_MM, 20.0, 17.0))
@@ -751,13 +767,15 @@ def test_bad_inputs_raise_value_error() -> None:
     )
     with pytest.raises(ValueError):
         taffeta.FacetArrayBuilder(plate_glass(), air(), THICKNESS_MM).row(flat)
-    too_fast = (
-        taffeta.FacetArrayBuilder(plate_glass(), air(), THICKNESS_MM)
-        .size(HALF_WIDTH_MM, HALF_HEIGHT_MM)
-        .coupler(taffeta.CouplingFace(prism_glass(), 2.0, LAMBDA_NM))
-    )
+    too_fast = taffeta.FacetArrayBuilder(plate_glass(), air(), THICKNESS_MM).size(
+        HALF_WIDTH_MM, HALF_HEIGHT_MM
+    ).build()
     with pytest.raises(ValueError):
-        too_fast.build()
+        too_fast.attach(
+            taffeta.IncouplingPrism(
+                prism_glass(), taffeta.GuidedBeam.momentum(2.0), LAMBDA_NM
+            )
+        )
 
 
 def test_a_facet_spec_lands_where_it_was_put() -> None:

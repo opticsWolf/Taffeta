@@ -405,7 +405,7 @@ fn change_waveguide(row: &SceneSurface, field: Parameter, text: &str) -> EditRes
                 "absorbing" => WallBehaviour::Absorbing,
                 "polished" => WallBehaviour::Polished,
                 "mirror" => WallBehaviour::Mirror,
-                "coated" => WallBehaviour::Coated(
+                "coated" => WallBehaviour::coated(
                     surface
                         .interaction
                         .coating_arc()
@@ -419,7 +419,7 @@ fn change_waveguide(row: &SceneSurface, field: Parameter, text: &str) -> EditRes
                     .into());
                 }
             };
-            surface.interaction = behaviour.interaction();
+            surface.interaction = behaviour.interaction(surface.frame.axis());
             surface.coating = None;
             role = behaviour.role();
         }

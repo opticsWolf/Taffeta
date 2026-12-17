@@ -23,13 +23,13 @@ use pyo3::prelude::*;
 
 use taffeta::core::Vec3;
 use taffeta::waveguide::{
-    CouplingFace as SeqCouplingFace, FacetArray as SeqFacetArray, FacetArrayBuilder as SeqFacetArrayBuilder,
-    FacetRow as SeqFacetRow, FacetSpec as SeqFacetSpec, OutCouplingFacet as SeqOutCouplingFacet, Scene,
-    equal_output_reflectances as seq_equal_output_reflectances, out_coupling_facet as seq_out_coupling_facet,
-    turning_normal as seq_turning_normal,
+    Edge as SeqEdge, FacetArray as SeqFacetArray, FacetArrayBuilder as SeqFacetArrayBuilder, FacetRow as SeqFacetRow,
+    FacetSpec as SeqFacetSpec, GuidedBeam as SeqGuidedBeam, IncouplingPrism as SeqIncouplingPrism,
+    OutCouplingFacet as SeqOutCouplingFacet, Scene, equal_output_reflectances as seq_equal_output_reflectances,
+    out_coupling_facet as seq_out_coupling_facet, turning_normal as seq_turning_normal,
 };
 
-use crate::coatings::Coat;
+use crate::coatings::{Coat, CoatingSide};
 use crate::error;
 use crate::materials::Material;
 use crate::waveguide::{Detector, Edge, Walls};
@@ -39,8 +39,11 @@ fn vec3(values: (f64, f64, f64)) -> Vec3 {
     Vec3::new(values.0, values.1, values.2)
 }
 
+/// A vector as Python's tuple of three floats.
+type Triple = (f64, f64, f64);
+
 /// A vector from the engine, as Python's tuple.
-fn tuple(value: Vec3) -> (f64, f64, f64) {
+fn tuple(value: Vec3) -> Triple {
     (value.x, value.y, value.z)
 }
 
@@ -48,9 +51,14 @@ fn tuple(value: Vec3) -> (f64, f64, f64) {
 /// crosses, and the beam it crosses is split by the coating.
 ///
 /// The facet is a rectangle in its own frame: `half_span_mm` along `in_plane` and
-/// `half_length_mm` along `normal × in_plane`. The side the coating calls its
-/// front is the side `normal` points along, so a facet whose normal faces the
-/// guided beam has its stack listed from the side the guided beam meets first.
+/// `half_length_mm` along `normal × in_plane`.
+///
+/// The facet's local `+z` is `normal`, and a coating calls a surface's **front**
+/// its local `-z` side, so the facet's front is the side the normal points *away*
+/// from: a beam arriving from the side the normal points to meets the back of the
+/// stack and sees the layers reversed. `side` says which side the stack was
+/// written from ([`CoatingSide`]), and the default
+/// leaves it as given — the facet's own front.
 #[pyclass(module = "taffeta", name = "FacetSpec")]
 #[derive(Clone)]
 pub struct FacetSpec {
@@ -66,7 +74,7 @@ impl FacetSpec {
     /// `ValueError` if a half-size is not positive and finite, or if `normal` and
     /// `in_plane` do not span a plane.
     #[new]
-    #[pyo3(signature = (center_mm, half_span_mm, half_length_mm, normal, in_plane, coating))]
+    #[pyo3(signature = (center_mm, half_span_mm, half_length_mm, normal, in_plane, coating, side = None))]
     fn new(
         center_mm: (f64, f64, f64),
         half_span_mm: f64,
@@ -74,18 +82,22 @@ impl FacetSpec {
         normal: (f64, f64, f64),
         in_plane: (f64, f64, f64),
         coating: &Coat,
+        side: Option<&CoatingSide>,
     ) -> PyResult<Self> {
-        Ok(Self {
-            inner: SeqFacetSpec::new(
-                vec3(center_mm),
-                half_span_mm,
-                half_length_mm,
-                vec3(normal),
-                vec3(in_plane),
-                coating.engine(),
-            )
-            .map_err(error::parameter)?,
-        })
+        let spec = SeqFacetSpec::new(
+            vec3(center_mm),
+            half_span_mm,
+            half_length_mm,
+            vec3(normal),
+            vec3(in_plane),
+            coating.engine(),
+        )
+        .map_err(error::parameter)?;
+        let spec = match side {
+            Some(side) => spec.with_side(side.engine()),
+            None => spec,
+        };
+        Ok(Self { inner: spec })
     }
 
     /// The centre in the plate's frame, mm.
@@ -106,7 +118,8 @@ impl FacetSpec {
         self.inner.half_length_mm
     }
 
-    /// The face normal: the coating's front points this way.
+    /// The facet's local `+z`: the axis the aperture spans, and the direction
+    /// from the side the coating calls its front to its back.
     #[getter]
     fn normal(&self) -> (f64, f64, f64) {
         tuple(self.inner.normal)
@@ -116,6 +129,21 @@ impl FacetSpec {
     #[getter]
     fn in_plane(&self) -> (f64, f64, f64) {
         tuple(self.inner.in_plane)
+    }
+
+    /// The side the coating's stack is listed from.
+    #[getter]
+    fn side(&self) -> CoatingSide {
+        CoatingSide::from_engine(self.inner.side)
+    }
+
+    /// The same facet with its coating listed from `side`; the geometry does not
+    /// move.
+    #[must_use]
+    fn with_side(&self, side: &CoatingSide) -> Self {
+        Self {
+            inner: self.inner.clone().with_side(side.engine()),
+        }
     }
 
     fn __repr__(&self) -> String {
@@ -136,6 +164,10 @@ impl FacetSpec {
 /// each with its own coating, spaced `pitch_mm` apart from `first_center_mm` along
 /// `step`. A row is a 1-D out-coupler; two rows at right angles in one plate are
 /// the 2-D expander.
+///
+/// Every facet of a row shares its `normal`, so they share a front as well: `side`
+/// is one [`CoatingSide`] for the whole row, and the default leaves each stack as
+/// given.
 #[pyclass(module = "taffeta", name = "FacetRow")]
 #[derive(Clone)]
 pub struct FacetRow {
@@ -154,7 +186,7 @@ impl FacetRow {
     /// `ValueError` if the pitch or the half-length is not positive and finite, if
     /// `step` or `normal` is degenerate, or if `coatings` is empty.
     #[new]
-    #[pyo3(signature = (first_center_mm, step, pitch_mm, normal, half_length_mm, coatings))]
+    #[pyo3(signature = (first_center_mm, step, pitch_mm, normal, half_length_mm, coatings, side = None))]
     fn new(
         first_center_mm: (f64, f64, f64),
         step: (f64, f64, f64),
@@ -162,21 +194,25 @@ impl FacetRow {
         normal: (f64, f64, f64),
         half_length_mm: f64,
         coatings: Vec<PyRef<'_, Coat>>,
+        side: Option<&CoatingSide>,
     ) -> PyResult<Self> {
         let count = coatings.len();
         let stacks = coatings.iter().map(|coat| coat.engine()).collect();
-        Ok(Self {
-            inner: SeqFacetRow::new(
-                vec3(first_center_mm),
-                vec3(step),
-                pitch_mm,
-                count,
-                vec3(normal),
-                half_length_mm,
-                stacks,
-            )
-            .map_err(error::parameter)?,
-        })
+        let row = SeqFacetRow::new(
+            vec3(first_center_mm),
+            vec3(step),
+            pitch_mm,
+            count,
+            vec3(normal),
+            half_length_mm,
+            stacks,
+        )
+        .map_err(error::parameter)?;
+        let row = match side {
+            Some(side) => row.with_side(side.engine()),
+            None => row,
+        };
+        Ok(Self { inner: row })
     }
 
     /// The centre of the first facet in the plate's frame, mm.
@@ -197,7 +233,8 @@ impl FacetRow {
         self.inner.pitch_mm
     }
 
-    /// The facets' shared face normal; the coating's front points this way.
+    /// The facets' shared local `+z`: each facet's front is the side this points
+    /// away from.
     #[getter]
     fn normal(&self) -> (f64, f64, f64) {
         tuple(self.inner.normal)
@@ -207,6 +244,20 @@ impl FacetRow {
     #[getter]
     fn half_length_mm(&self) -> f64 {
         self.inner.half_length_mm
+    }
+
+    /// The side every stack in the row is listed from.
+    #[getter]
+    fn side(&self) -> CoatingSide {
+        CoatingSide::from_engine(self.inner.side)
+    }
+
+    /// The same row with every stack listed from `side`.
+    #[must_use]
+    fn with_side(&self, side: &CoatingSide) -> Self {
+        Self {
+            inner: self.inner.clone().with_side(side.engine()),
+        }
     }
 
     /// How many facets the row holds.
@@ -226,64 +277,172 @@ impl FacetRow {
     }
 }
 
-/// The in-coupling prism of a reflective waveguide.
+/// The guided beam an in-coupler is designed for, in whichever form a design
+/// quotes it.
 ///
-/// A medium of its own on the outside of the `−x` end face of the plate, which is
-/// what lets the guided beam exceed the ambient critical angle: air can carry
-/// `n sin θ ≤ 1` into the plate and a real design wants more. The builder installs
-/// a refractive face between the prism and the plate and derives the direction the
-/// launch rays must have inside the prism (`FacetArray.input_direction`); the
-/// prism's own entrance face is a flat window and is not modelled.
-#[pyclass(module = "taffeta", name = "CouplingFace")]
-#[derive(Clone)]
-pub struct CouplingFace {
-    /// The engine's coupling face.
-    inner: SeqCouplingFace,
+/// An in-plane momentum `n sin θ` and an angle from the plate normal `θ` are the
+/// same family, differing by the plate's index. The momentum is what the
+/// waveguide literature uses, because the guided loop's period along the plate is
+/// `λ / (n sin θ)` and does not move with the index; the angle is what a drawing
+/// quotes.
+#[pyclass(module = "taffeta", name = "GuidedBeam", frozen)]
+#[derive(Clone, Copy)]
+pub struct GuidedBeam {
+    /// The engine's guided beam.
+    inner: SeqGuidedBeam,
 }
 
 #[pymethods]
-impl CouplingFace {
-    /// A prism of `prism` on the `−x` end face, guiding at `guided_momentum`.
-    ///
-    /// Nothing is checked here: the builder refuses a momentum that does not fit
-    /// the plate, or a prism that cannot carry the refracted beam, and names which
-    /// of the two it was.
-    #[new]
-    #[pyo3(signature = (prism, guided_momentum, wavelength_nm, tilt_deg = 0.0))]
-    fn new(prism: &Material, guided_momentum: f64, wavelength_nm: f64, tilt_deg: f64) -> Self {
+impl GuidedBeam {
+    /// A beam carrying the in-plane momentum `n sin θ` inside the plate.
+    #[staticmethod]
+    fn momentum(value: f64) -> Self {
         Self {
-            inner: SeqCouplingFace {
-                prism: prism.handle(),
-                tilt_deg,
-                guided_momentum,
-                wavelength_nm,
-            },
+            inner: SeqGuidedBeam::Momentum(value),
         }
     }
 
-    /// Wedge tilt of the end face about y, degrees: 0 is a square-cut end.
-    #[getter]
-    fn tilt_deg(&self) -> f64 {
-        self.inner.tilt_deg
+    /// A beam at `radians` from the plate normal inside the plate.
+    #[staticmethod]
+    fn angle(radians: f64) -> Self {
+        Self {
+            inner: SeqGuidedBeam::Angle(radians),
+        }
     }
 
-    /// The guided beam's in-plane momentum `n sin θ` inside the plate.
+    /// The number the beam was quoted as: the momentum, or the angle in radians.
     #[getter]
-    fn guided_momentum(&self) -> f64 {
-        self.inner.guided_momentum
+    fn value(&self) -> f64 {
+        match self.inner {
+            SeqGuidedBeam::Momentum(momentum) => momentum,
+            SeqGuidedBeam::Angle(angle) => angle,
+        }
+    }
+
+    /// The sine of the guided angle inside a plate of `plate_index`.
+    ///
+    /// # Errors
+    /// `ValueError` if the momentum does not fit the plate, or if the angle does
+    /// not lie between the plate normal and its face.
+    fn sine(&self, plate_index: f64) -> PyResult<f64> {
+        self.inner.sine(plate_index).map_err(error::parameter)
+    }
+
+    fn __repr__(&self) -> String {
+        match self.inner {
+            SeqGuidedBeam::Momentum(momentum) => format!("<GuidedBeam n sin θ = {momentum}>"),
+            SeqGuidedBeam::Angle(angle) => format!("<GuidedBeam θ = {angle} rad>"),
+        }
+    }
+}
+
+/// A prism on the outside of one end face of a plate: the in-coupler of a
+/// reflective waveguide.
+///
+/// A medium of its own, which is what lets the guided beam exceed the ambient
+/// critical angle: air can carry `n sin θ ≤ 1` into the plate and a real design
+/// wants more. The one surface it contributes is the *shared* refractive
+/// interface between prism and plate, standing in the end face; the prism's own
+/// entrance face is a flat window and is not modelled, because the launch rays
+/// are quoted inside the prism (`IncouplingPrism.launch` and
+/// `FacetArray.input_direction`).
+///
+/// It is a part, not a builder option: build the array first and hand the prism
+/// to `FacetArray.attach`, which puts it in place of that edge's wall.
+#[pyclass(module = "taffeta", name = "IncouplingPrism")]
+#[derive(Clone)]
+pub struct IncouplingPrism {
+    /// The engine's prism.
+    inner: SeqIncouplingPrism,
+}
+
+#[pymethods]
+impl IncouplingPrism {
+    /// A prism of `prism` on `edge` (the `−x` end face by default), guiding the
+    /// beam `guided`, with the interface tilted `tilt_deg` and the indices taken
+    /// at `wavelength_nm`.
+    ///
+    /// Nothing is checked here: `FacetArray.attach` refuses a momentum that does
+    /// not fit the plate, or a prism that cannot carry the refracted beam, and
+    /// names which of the two it was.
+    #[new]
+    #[pyo3(signature = (prism, guided, wavelength_nm, tilt_deg = 0.0, edge = None))]
+    fn new(prism: &Material, guided: &GuidedBeam, wavelength_nm: f64, tilt_deg: f64, edge: Option<&Edge>) -> Self {
+        Self {
+            inner: SeqIncouplingPrism::at_face(
+                edge.map_or(SeqEdge::MinusX, Edge::engine),
+                prism.handle(),
+                guided.inner,
+                tilt_deg,
+                wavelength_nm,
+            ),
+        }
+    }
+
+    /// The edge of the plate the prism sits on.
+    #[getter]
+    fn edge(&self) -> Edge {
+        Edge::from_engine(self.inner.edge())
+    }
+
+    /// The guided beam the launch is derived for.
+    #[getter]
+    fn guided(&self) -> GuidedBeam {
+        GuidedBeam {
+            inner: self.inner.guided(),
+        }
+    }
+
+    /// Wedge tilt of the interface about the plate's mid-plane, degrees: 0 is a
+    /// square-cut end face.
+    #[getter]
+    fn tilt_deg(&self) -> f64 {
+        self.inner.tilt_deg()
     }
 
     /// The design wavelength, nm.
     #[getter]
     fn wavelength_nm(&self) -> f64 {
-        self.inner.wavelength_nm
+        self.inner.wavelength_nm()
+    }
+
+    /// The interface's outward normal in the plate's frame: the edge's own
+    /// normal, leaned `tilt_deg` up out of the mid-plane.
+    #[getter]
+    fn outward(&self) -> Triple {
+        tuple(self.inner.outward())
+    }
+
+    /// The launch directions for a plate of `plate_index`: `(input, guided)`,
+    /// where `input` is the direction a ray has inside the prism and `guided` is
+    /// where it ends up inside the plate.
+    ///
+    /// # Errors
+    /// `ValueError` if the guided beam does not fit the plate, or if the prism
+    /// cannot carry the refracted beam.
+    fn launch(&self, plate_index: f64) -> PyResult<(Triple, Triple)> {
+        let launch = self.inner.launch(plate_index).map_err(error::parameter)?;
+        Ok((tuple(launch.input), tuple(launch.guided)))
     }
 
     fn __repr__(&self) -> String {
+        let guided = match self.inner.guided() {
+            SeqGuidedBeam::Momentum(momentum) => format!("n sin θ = {momentum}"),
+            SeqGuidedBeam::Angle(angle) => format!("θ = {angle} rad"),
+        };
         format!(
-            "<CouplingFace n sin θ = {}, λ = {} nm, tilt {}°>",
-            self.inner.guided_momentum, self.inner.wavelength_nm, self.inner.tilt_deg
+            "<IncouplingPrism on {} {guided}, λ = {} nm, tilt {}°>",
+            self.inner.edge().label(),
+            self.inner.wavelength_nm(),
+            self.inner.tilt_deg()
         )
+    }
+}
+
+impl IncouplingPrism {
+    /// The engine's prism, for the built array's `attach`.
+    fn engine(&self) -> SeqIncouplingPrism {
+        self.inner.clone()
     }
 }
 
@@ -363,20 +522,37 @@ impl FacetArrayBuilder {
         })
     }
 
-    /// Puts an in-coupling prism on the `−x` end face.
-    #[must_use]
-    fn coupler(&self, spec: &CouplingFace) -> Self {
-        Self {
-            inner: self.inner.clone().coupler(spec.inner.clone()),
-        }
-    }
-
-    /// Coats both large faces (an AR stack, or an ideal splitter for a study that
-    /// should see only the facets).
+    /// Coats both large faces with one stack, each listed from **its own face's
+    /// front**: the bottom face's front is the ambient side and the top face's is
+    /// the plate's inside, so one stack written air first is right on the bottom
+    /// and met reversed from the top's front side. An AR stack, or an ideal
+    /// splitter for a study that should see only the facets.
+    ///
+    /// A stack that must be listed from the ambient side on both faces wants
+    /// `coat_bottom` and `coat_top`, which apply the reversal the top face needs.
     #[must_use]
     fn coat_faces(&self, coating: &Coat) -> Self {
         Self {
             inner: self.inner.clone().coat_faces(coating.engine()),
+        }
+    }
+
+    /// Coats the bottom face with a stack **listed from the ambient side**: the
+    /// first layer is the one the ambient material meets.
+    #[must_use]
+    fn coat_bottom(&self, coating: &Coat) -> Self {
+        Self {
+            inner: self.inner.clone().coat_bottom(coating.engine()),
+        }
+    }
+
+    /// Coats the top face with a stack **listed from the ambient side**, the same
+    /// way round as `coat_bottom`: the reversal the top face's frame needs is
+    /// applied for you.
+    #[must_use]
+    fn coat_top(&self, coating: &Coat) -> Self {
+        Self {
+            inner: self.inner.clone().coat_top(coating.engine()),
         }
     }
 
@@ -388,11 +564,14 @@ impl FacetArrayBuilder {
         }
     }
 
-    /// Builds the array.
+    /// Builds the array: the slab, its facets and the rim `walls` asked for,
+    /// minus any edge opened with `EdgeWalls.open_edge`.
+    ///
+    /// It has no in-coupler. That is a part of its own: build the array, then
+    /// `attach` a prism.
     ///
     /// # Errors
-    /// `ValueError` if the coupling face cannot be built from its prism and
-    /// momentum, or `WaveguideError` for a scene the engine refuses.
+    /// `WaveguideError` for a scene the engine refuses.
     fn build(&self) -> PyResult<FacetArray> {
         Ok(FacetArray {
             inner: self.inner.clone().build().map_err(error::parameter)?,
@@ -427,14 +606,33 @@ impl FacetArray {
         self.inner.facets.clone()
     }
 
-    /// Surface id of the in-coupling face, or `None` when there is no prism.
+    /// Surface id of the in-coupler's face, or `None` when no prism is attached.
     #[getter]
     fn coupler(&self) -> Option<usize> {
         self.inner.coupler
     }
 
+    /// Attaches an in-coupler and returns the id of its face.
+    ///
+    /// The part takes over the edge it names: its face goes **in place of** the
+    /// wall standing there, keeping that wall's id, or into the slot if the edge
+    /// was opened with `EdgeWalls.open_edge`. Either way the edge carries one
+    /// surface and not two, and no gap is left for a ray to slip through.
+    ///
+    /// The launch directions follow from the plate's own index at the prism's
+    /// design wavelength, and are read back from `input_direction` and
+    /// `guided_direction`.
+    ///
+    /// # Errors
+    /// `ValueError` if this array already has an in-coupler, or if the prism
+    /// cannot couple the beam it was built for.
+    fn attach(&mut self, prism: &IncouplingPrism) -> PyResult<usize> {
+        self.inner.attach(prism.engine()).map_err(error::parameter)
+    }
+
     /// Surface ids of the edge walls, in `Edge` order; `None` where no wall was
-    /// built, which is the launch end when a coupling face replaces it.
+    /// built, which is an edge opened with `EdgeWalls.open_edge` and an edge an
+    /// attached prism closed.
     #[getter]
     fn walls(&self) -> Vec<Option<usize>> {
         self.inner.walls.to_vec()
@@ -446,10 +644,10 @@ impl FacetArray {
     }
 
     /// The direction the launch rays must have inside the prism, or `None` without
-    /// a coupling face.
+    /// an attached prism.
     ///
     /// This is the launch: the eye-side bundle starts inside the prism looking
-    /// along it, and the coupling face refracts it to the guided angle.
+    /// along it, and the interface refracts it to the guided angle.
     #[getter]
     fn input_direction(&self) -> Option<(f64, f64, f64)> {
         self.inner.input_direction.map(tuple)
@@ -483,7 +681,7 @@ impl FacetArray {
     }
 
     /// The number of surfaces in the scene: the two faces, the facets, the
-    /// coupling face and the walls, plus any detector.
+    /// attached prism's face and the walls, plus any detector.
     fn __len__(&self) -> usize {
         self.inner.scene.len()
     }
@@ -602,7 +800,8 @@ fn equal_output_reflectances(n: usize) -> Vec<f64> {
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<FacetSpec>()?;
     m.add_class::<FacetRow>()?;
-    m.add_class::<CouplingFace>()?;
+    m.add_class::<GuidedBeam>()?;
+    m.add_class::<IncouplingPrism>()?;
     m.add_class::<FacetArrayBuilder>()?;
     m.add_class::<FacetArray>()?;
     m.add_class::<OutCouplingFacet>()?;

@@ -35,10 +35,10 @@ use taffeta_core::material::Constant;
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    BeamConfig, BeamLaunch, BeamTracer, ControlMap, CouplingFace, CutoffPolicy, CvCoefficient, EdgeWalls, Eyebox, Face,
-    FacetArrayBuilder, FacetRow, FieldDomain, GratingSpec, MergePolicy, PupilDomain, PupilGrid, RouletteSampling,
-    Scene, SceneSurface, Sequence, SlabBuilder, SourceGrid, StochasticSource, TargetError, TraceConfig, Tracer,
-    Uniformity, WavelengthDomain, out_coupling_facet,
+    BeamConfig, BeamLaunch, BeamTracer, ControlMap, CutoffPolicy, CvCoefficient, Edge, EdgeWalls, Eyebox, Face,
+    FacetArrayBuilder, FacetRow, FieldDomain, GratingSpec, GuidedBeam, IncouplingPrism, MergePolicy, PupilDomain,
+    PupilGrid, RouletteSampling, Scene, SceneSurface, Sequence, SlabBuilder, SourceGrid, StochasticSource, TargetError,
+    TraceConfig, Tracer, Uniformity, WavelengthDomain, out_coupling_facet,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -115,14 +115,16 @@ fn facet_array_fixture(
         .size(half_width, HALF_HEIGHT)?
         .named("array")
         .row(row)?
-        .coupler(CouplingFace {
-            prism: prism(),
-            tilt_deg: 0.0,
-            guided_momentum: MOMENTUM,
-            wavelength_nm: LAMBDA_NM,
-        })
         .walls(walls)
         .build()?;
+
+    array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        prism(),
+        GuidedBeam::Momentum(MOMENTUM),
+        0.0,
+        LAMBDA_NM,
+    ))?;
     let eye = array.scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))

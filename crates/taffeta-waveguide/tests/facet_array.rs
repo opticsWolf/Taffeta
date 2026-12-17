@@ -17,9 +17,9 @@
 //! | guidance | `n sin θ = 1.40` in the plate → θ = 53.13° from the plate normal, critical angle 34.85°, a face hit every `2 t tan θ = 4.00 mm` |
 //! | in-coupling | a prism of n = 1.70 on the −x end face; its beam arrives 61.04° from that face's normal and refracts to the guided angle, losing 0.1 % there |
 //! | facets | 40 parallel planes tilted **26.57° from the plate normal** — exactly θ/2, the tilt that out-couples a guided beam to the plate normal ([`out_coupling_facet`]) — 1.2 mm apart along x, from x = −24 to +22.8 mm, each spanning the plate thickness and 16 mm across |
-//! | facet coating | one SiO₂ film (n = 1.46) between plate glass, listed from the side the guided beam meets first, 20 nm at the −x end of the array to 50 nm at the +x end |
-//! | out-coupling band | the up-pass meets each facet at **63.43°** from its normal, which is past the glass/SiO₂ critical angle (56.5°), so the film is a barrier whose reflectance rises monotonically with thickness: **1.85 % → 10.84 %** across the array (s 1.95 → 11.36 %, p 1.76 → 10.32 %) |
-//! | ghost band | the down-pass meets the same facet at **10.30°**, far below critical and nearly transparent: **0.36 % → 1.80 %** |
+//! | facet coating | one SiO₂ film (n = 1.46) between plate glass, listed from the side the guided beam meets first, 30 nm at the −x end of the array to 60 nm at the +x end |
+//! | out-coupling band | the up-pass meets each facet at **63.43°** from its normal, which is past the glass/SiO₂ critical angle (56.5°), so the film is a barrier whose reflectance rises monotonically with thickness: **4.10 % → 15.11 %** across the array (s 4.31 → 15.77 %, p 3.90 → 14.44 %) |
+//! | ghost band | the down-pass meets the same facet at **10.30°**, far below critical and nearly transparent: **0.77 % → 2.33 %** |
 //! | eye | a detector 8 mm above the top face over the array, 8 × 1 bins |
 //! | input | a 5 × 5 bundle on the coupling face, 0.04 of the flux each |
 //!
@@ -53,8 +53,8 @@ use taffeta_core::material::Constant;
 use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    CouplingFace, CutoffPolicy, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, FieldDomain, MapError,
-    PupilDomain, RouletteGuide, RouletteSampling, Scene, SceneSurface, Sequence, StochasticSource, StopRule,
+    CutoffPolicy, Edge, EdgeWalls, Eyebox, FacetArrayBuilder, FacetRow, FieldDomain, GuidedBeam, IncouplingPrism,
+    MapError, PupilDomain, RouletteGuide, RouletteSampling, Scene, SceneSurface, Sequence, StochasticSource, StopRule,
     TargetError, TargetOutcome, TraceConfig, TraceMode, Tracer, Uniformity, WavelengthDomain, out_coupling_facet,
     turning_normal,
 };
@@ -92,9 +92,9 @@ const PITCH: f64 = 1.2;
 /// Centre of the first facet, mm.
 const FIRST_X: f64 = -24.0;
 /// Film thickness at the −x end of the array, nm.
-const FILM_NEAR_NM: f64 = 20.0;
+const FILM_NEAR_NM: f64 = 30.0;
 /// Film thickness at the +x end of the array, nm.
-const FILM_FAR_NM: f64 = 50.0;
+const FILM_FAR_NM: f64 = 60.0;
 /// Eye-relief plane above the top face, mm.
 const EYE_RELIEF: f64 = 8.0;
 /// Eyebox bins across the detector: the array's own axis.
@@ -297,14 +297,16 @@ fn fixture(design: &ArrayDesign) -> core::result::Result<Fixture, Boxed> {
         .size(design.half_width, HALF_HEIGHT)?
         .named("array")
         .row(row)?
-        .coupler(CouplingFace {
-            prism: prism(),
-            tilt_deg: 0.0,
-            guided_momentum: MOMENTUM,
-            wavelength_nm: LAMBDA_NM,
-        })
         .walls(EdgeWalls::absorbing())
         .build()?;
+
+    array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        prism(),
+        GuidedBeam::Momentum(MOMENTUM),
+        0.0,
+        LAMBDA_NM,
+    ))?;
     let eye = array.scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
@@ -601,7 +603,7 @@ fn the_facet_array_is_a_reflective_waveguide() -> TestResult {
     assert!(out > critical && ghost < critical);
 
     // And the stacks the design states.
-    for (film_nm, expect) in [(FILM_NEAR_NM, 1.85), (FILM_FAR_NM, 10.84)] {
+    for (film_nm, expect) in [(FILM_NEAR_NM, 4.10), (FILM_FAR_NM, 15.11)] {
         let (s, p) = reflectance(film(film_nm).as_ref(), cos_out());
         let (gs, gp) = reflectance(film(film_nm).as_ref(), cos_ghost());
         println!(
@@ -614,12 +616,9 @@ fn the_facet_array_is_a_reflective_waveguide() -> TestResult {
             100.0 * gp
         );
         assert!((50.0 * (s + p) - expect).abs() < 0.01, "film {film_nm}: R out");
-        // A fifth of the out-coupling at worst: the ghost is weak, and not zero.
+        // A quarter of the out-coupling at worst: the ghost is weak, not zero.
         assert!(gs + gp > 1e-3, "the ghost band must not be a pass-through");
-        assert!(
-            gs + gp < 0.4 * (s + p) || film_nm < 30.0,
-            "the ghost band must be weaker"
-        );
+        assert!(gs + gp < 0.4 * (s + p), "the ghost band must be weaker");
     }
 
     // The trace: the array is a waveguide that delivers.
@@ -868,13 +867,15 @@ fn fixture_with(
     let mut array = FacetArrayBuilder::new(glass(), air(), THICKNESS)?
         .size(design.half_width, HALF_HEIGHT)?
         .row(row)?
-        .coupler(CouplingFace {
-            prism: prism(),
-            tilt_deg: 0.0,
-            guided_momentum: MOMENTUM,
-            wavelength_nm: LAMBDA_NM,
-        })
         .build()?;
+
+    array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        prism(),
+        GuidedBeam::Momentum(MOMENTUM),
+        0.0,
+        LAMBDA_NM,
+    ))?;
     let eye = array.scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
@@ -1278,13 +1279,15 @@ fn two_axis_fixture(design: &TwoAxisDesign) -> core::result::Result<Fixture, Box
         .named("two_axis")
         .row(turn_row)?
         .row(out_row)?
-        .coupler(CouplingFace {
-            prism: prism(),
-            tilt_deg: 0.0,
-            guided_momentum: MOMENTUM,
-            wavelength_nm: LAMBDA_NM,
-        })
         .build()?;
+
+    array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        prism(),
+        GuidedBeam::Momentum(MOMENTUM),
+        0.0,
+        LAMBDA_NM,
+    ))?;
     // The second array expands along y, so the eyebox map is binned along y: the
     // detector is the same plane turned a quarter turn about z.
     let eye = array.scene.push(

@@ -11,8 +11,8 @@ each carries one SiO2 film between the plate glass.
 The film is what makes the array angle-selective, and it is the whole design:
 the up-pass meets a facet at 63.43 degrees from its normal, past the glass/SiO2
 critical angle, so the film is a barrier whose reflectance rises with thickness
-(1.85 % at 20 nm to 10.84 % at 50 nm), while the down-pass meets the same facet
-at 10.30 degrees and passes through it (0.36 % to 1.82 %). Grading the thickness
+(4.10 % at 30 nm to 15.11 % at 60 nm), while the down-pass meets the same facet
+at 10.30 degrees and passes through it (0.77 % to 2.33 %). Grading the thickness
 along the row grades the delivery, which is what a depleting beam wants: a
 linear film is a quadratic reflectance ramp.
 
@@ -36,7 +36,7 @@ import numpy as np
 import taffeta
 
 #: The plate's index at the design wavelength, and the prism's: nearly matched,
-#: so the coupling face costs 0.1 % and the launch is not a design problem.
+#: so the in-coupling interface costs 0.1 % and the launch is not a design problem.
 N_PLATE = 1.75
 N_PRISM = 1.70
 #: The film's index, and a high index the registry carries for other stacks
@@ -57,12 +57,12 @@ FACETS = 40
 PITCH_MM = 1.2
 FIRST_X_MM = -24.0
 #: The film at the near end of the array, and at the far end, nm.
-FILM_NEAR_NM = 20.0
-FILM_FAR_NM = 50.0
+FILM_NEAR_NM = 30.0
+FILM_FAR_NM = 60.0
 #: The eye plane above the top face, mm, and the eyebox bins across x.
 EYE_RELIEF_MM = 8.0
 EYEBOX_BINS = (8, 1)
-#: The launch bundle on the coupling face: a 5 x 5 pupil of equal shares.
+#: The launch bundle on the in-coupling interface: a 5 x 5 pupil of equal shares.
 PUPIL = (5, 5)
 #: The bench's cutoff: the coarsest one the fixture uses.
 CUTOFF = 1e-4
@@ -91,7 +91,7 @@ def film_nm(index: int) -> float:
 
 
 def graded_coatings(registry: taffeta.MaterialRegistry) -> list[taffeta.Coating]:
-    """One SiO2 film per facet, 20 nm at the -x end of the array to 50 nm at +x."""
+    """One SiO2 film per facet, 30 nm at the -x end of the array to 60 nm at +x."""
     return [
         taffeta.Coating(
             taffeta.LayerStack([taffeta.Layer("SiO2", film_nm(index))]), registry
@@ -118,12 +118,16 @@ def array_and_eye() -> tuple[taffeta.FacetArray, int]:
         .size(HALF_WIDTH_MM, HALF_HEIGHT_MM)
         .named("array")
         .row(row)
-        .coupler(taffeta.CouplingFace(prism, MOMENTUM, LAMBDA_NM))
         .walls(taffeta.EdgeWalls.absorbing())
         .build()
     )
+    # The prism is a part, not a builder option: it goes on the -x end face in
+    # place of that edge's wall.
+    array.attach(
+        taffeta.IncouplingPrism(prism, taffeta.GuidedBeam.momentum(MOMENTUM), LAMBDA_NM)
+    )
     if array.input_direction is None:
-        raise RuntimeError("a coupling face must derive the launch direction")
+        raise RuntimeError("an in-coupling prism must derive the launch direction")
     eye = array.add_detector(
         taffeta.Detector("eye", THICKNESS_MM + EYE_RELIEF_MM, HALF_WIDTH_MM, HALF_HEIGHT_MM)
     )
@@ -133,7 +137,7 @@ def array_and_eye() -> tuple[taffeta.FacetArray, int]:
 def launch(array: taffeta.FacetArray) -> tuple[np.ndarray, np.ndarray, float]:
     """The 5 x 5 bundle inside the coupling prism, each ray carrying 0.04."""
     if array.input_direction is None:
-        raise RuntimeError("a coupling face must derive the launch direction")
+        raise RuntimeError("an in-coupling prism must derive the launch direction")
     direction = np.array(array.input_direction)
     starts = [
         np.array([-HALF_WIDTH_MM, -1.0 + 2.0 * (j + 0.5) / PUPIL[1], 0.30 + 0.90 * (i + 0.5) / PUPIL[0]])
@@ -202,7 +206,7 @@ def main() -> None:
     array, eye = array_and_eye()
     origins, directions, energy = launch(array)
     if array.input_direction is None or array.guided_angle_rad is None:
-        raise RuntimeError("a coupling face must derive the guided angle")
+        raise RuntimeError("an in-coupling prism must derive the guided angle")
     theta = array.guided_angle_rad
     tilt = np.degrees(taffeta.out_coupling_facet(MOMENTUM / N_PLATE).tilt_rad)
     print(

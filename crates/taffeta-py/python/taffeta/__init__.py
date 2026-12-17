@@ -44,6 +44,7 @@ from ._taffeta import (
     CoatingDesign,
     CoatingError,
     CoatingLut,
+    CoatingSide,
     CoatingLutBuilder,
     CoatingSample,
     ColourEstimator,
@@ -56,7 +57,6 @@ from ._taffeta import (
     ControlMap,
     CoreError,
     CouplerRegion,
-    CouplingFace,
     CutoffPolicy,
     CvCoefficient,
     CvTrace,
@@ -74,6 +74,8 @@ from ._taffeta import (
     FacetArrayBuilder,
     FacetRow,
     FacetSpec,
+    GuidedBeam,
+    IncouplingPrism,
     Field,
     FieldDomain,
     FieldGrid,
@@ -289,10 +291,12 @@ __all__ = [
     "RoofPrism",
     "amici_roof",
     "roof_pentaprism",
-    # The facet array: the reflective family.
+    # The facet array: the reflective family, and the in-coupling prism that is
+    # a part of its own.
     "FacetSpec",
     "FacetRow",
-    "CouplingFace",
+    "GuidedBeam",
+    "IncouplingPrism",
     "FacetArrayBuilder",
     "FacetArray",
     "OutCouplingFacet",
@@ -397,6 +401,7 @@ __all__ = [
     "Coating",
     "CoatingLutBuilder",
     "CoatingLut",
+    "CoatingSide",
     "quarter_wave",
     # Studies.
     "SingletSpec",

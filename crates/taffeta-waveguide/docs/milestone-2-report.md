@@ -2023,13 +2023,25 @@ crossing splits it. This section is that fixture, its physics, its tree, its
 bench, and the estimator change the bench needed.
 
 **The short answer, stated up front because it is the finding.** The facet array
-does what it was built to do — at 40 facets the deterministic tree is 794 → 6 660
-→ 102 681 → 924 471 interactions per ray at cutoffs `1e-4`, `1e-6`, `1e-8`,
-`1e-10`: 12.7× the F3 plate's saturated 8 114 at `1e-8`, and within a factor of
-3.5 of the G2 plate's 3.2e6 at a quarter of its cutoff. On it the eyebox-aware draw
+does what it was built to do — at 40 facets the deterministic tree is 880 → 12 238
+→ 200 820 → 2 914 973 interactions per ray at cutoffs `1e-4`, `1e-6`, `1e-8`,
+`1e-10` (re-measured 2026-12-17; it was 794 → 6 660 → 102 681 → 924 471 at the
+pre-fix launch): 24.7× the F3 plate's saturated 8 114 at `1e-8`, and just under the
+G2 plate's 3.2e6 at a quarter of its cutoff. On it the eyebox-aware draw
 reaches 1 % RMS in **5.2 ms against the deterministic trace's 14.7 ms: the draw
 is 2.8× cheaper**, and the 10× target is **missed by 3.6×**. The crossover in `N`
 is **30**: below it the deterministic trace wins (at 20 facets by 50×), at 30 the
+**Two numbers in this section were re-measured on 2026-12-17 and are marked where
+they appear.** Putting the in-coupler's two media the right way round
+(`docs/coating-side-report.md` §6) moved the guided beam from the 50.56° this
+section was measured at to its design 53.13°, which changes the tree (§17.2) and
+the reference's ledger (§17.3); both are re-run here, with the old rows kept beside
+them. The wall-clock tables (§17.3's error against time, §17.4, §17.5 and §17.9)
+are **as first measured**, at the pre-fix launch, because re-benching is a
+measurement session of its own and this machine is no longer idle; the design
+table of §17.1 and the fixture's film are updated in place, since the film itself
+had to be re-graded for the corrected launch.
+
 two are level (1.00) and at 40 the draw leads. §17.6 puts that against §16.6's
 criterion, which is now the sharpest statement in this report: the fixture offers
 **1.9e4** interactions per ray at the 1 % cutoff where the criterion wants
@@ -2073,9 +2085,9 @@ tall, λ = 532 nm, on an absorbing rim:
 | in-coupling | a prism of n = 1.70 cemented on the −x end face; its beam arrives 61.04° from that face's normal and refracts to the guided angle. The face loses 0.1 % (Fresnel, `R_s` 0.18 %, `R_p` 0.017 %), which is why the prism is nearly index-matched |
 | facets | **40** parallel planes tilted **26.57° from the plate normal** — exactly θ/2, the tilt that out-couples to the plate normal, and inside the 25–30° band the workstream named — pitched 1.2 mm along x from x = −24 to +22.8 mm, each spanning the plate's thickness with a 0.05 mm overshoot past both faces (`FACET_EDGE_MARGIN_MM`) and 16 mm across |
 | facet reflection | `Reflective { branching: true }` with a coating each: the reflected branch is a delivery, the transmitted branch keeps going |
-| stacks | **one SiO₂ film** (n = 1.46, non-dispersive) between plate glass, listed from the side the guided beam meets first, **20 nm** at the −x end of the array **to 50 nm** at the +x end, one stack per facet, 20 of them designed and 20 interpolated between them |
-| out-coupling band | the up-pass meets a facet at **63.43°** from its normal — 53° from the plate plane — which is *past* the glass/SiO₂ critical angle of **56.54°**, so the film is a barrier there and its reflectance rises monotonically with thickness: **1.85 % → 10.84 %** (s 1.95 → 11.36 %, p 1.76 → 10.32 %) |
-| ghost band | the down-pass meets the *same* facet at **10.30°**, far below critical, and the film is nearly transparent there: **0.36 % → 1.82 %** |
+| stacks | **one SiO₂ film** (n = 1.46, non-dispersive) between plate glass, listed from the side the guided beam meets first, **30 nm** at the −x end of the array **to 60 nm** at the +x end, one stack per facet, 20 of them designed and 20 interpolated between them. Re-graded on 2026-12-17: the interface fix below put the launch at its design angle, and at that angle the old 20 → 50 nm grade was worse than a flat film (see `docs/coating-side-report.md` §6) |
+| out-coupling band | the up-pass meets a facet at **63.43°** from its normal — 53° from the plate plane — which is *past* the glass/SiO₂ critical angle of **56.54°**, so the film is a barrier there and its reflectance rises monotonically with thickness: **4.10 % → 15.11 %** (s 4.31 → 15.77 %, p 3.90 → 14.44 %) |
+| ghost band | the down-pass meets the *same* facet at **10.30°**, far below critical, and the film is nearly transparent there: **0.77 % → 2.33 %** |
 | eye | a detector 8 mm above the top face over the array, `8 × 1` bins |
 | input | a 5 × 5 bundle on the coupling face, 0.04 of the flux each, launched inside the prism |
 | limits | cutoff `1e-4`, `max_depth` 1 048 576 |
@@ -2092,40 +2104,68 @@ thickness), which is what a depleting beam wants. The film is lossless
 
 One ray — the first of the bundle, within 2 % of the 25-ray mean — deterministic,
 from `the_tree_size_table`. The interaction count is fixed by the geometry and
-repeats exactly:
+repeats exactly. **Re-measured 2026-12-17**, after the in-coupler's media were put
+the right way round (`docs/coating-side-report.md` §6): the launch is now at its
+design angle, and the table is the same test on this tree.
 
 | layout | facets | `1e-4` | `1e-6` | `1e-8` | `1e-10` | deepest at `1e-10` |
 |---|---|---|---|---|---|---|
-| 1-D | 10 | 107 | 665 | 1 995 | 9 703 | 81 |
-| 1-D | 20 | 264 | 2 473 | 15 233 | 117 420 | 128 |
-| 1-D | 30 | 507 | 4 862 | 51 300 | 436 188 | 184 |
-| 1-D | 40 | **794** | **6 660** | **102 681** | **924 471** | 238 |
-| 2-D | 26 (16 + 10) | 2 109 | 28 079 | 339 799 | 5 647 679 | 90 |
+| 1-D | 10 | 117 | 888 | 2 545 | 18 096 | 94 |
+| 1-D | 20 | 285 | 3 609 | 20 200 | 260 114 | 153 |
+| 1-D | 30 | 539 | 7 840 | 80 108 | 1 177 374 | 181 |
+| 1-D | 40 | **880** | **12 238** | **200 820** | **2 914 973** | 235 |
+| 2-D | 26 (16 + 10) | 2 118 | 29 605 | 359 499 | 6 191 992 | 150 |
+
+Against the same test at the *pre-fix* launch (20 → 50 nm, 50.56° instead of
+53.13°), which is what this section printed before:
+
+| layout | facets | `1e-4` | `1e-6` | `1e-8` | `1e-10` | ratio at `1e-10` |
+|---|---|---|---|---|---|---|
+| 1-D | 10 | 107 | 665 | 1 995 | 9 703 | 1.86× |
+| 1-D | 20 | 264 | 2 473 | 15 233 | 117 420 | 2.22× |
+| 1-D | 30 | 507 | 4 862 | 51 300 | 436 188 | 2.70× |
+| 1-D | 40 | 794 | 6 660 | 102 681 | 924 471 | 3.15× |
+| 2-D | 26 | 2 109 | 28 079 | 339 799 | 5 647 679 | 1.10× |
+
+The tree is two to three times larger at 40 facets, and it is the *fix* that did
+it rather than the grade: a guided beam at 53.13° meets a facet every 4.00 mm of
+travel instead of 3.65, so each up- and down-pass crosses the same facet at the
+design's 63.43° barrier reflectance instead of 2.57° off it, and more of every
+crossing comes back into the guide. (The counts printed by the *debug* build of
+`the_branch_count_against_the_cutoff` are a few percent lower — 873 against 880 at
+40 facets and `1e-4` — because the release build contracts some of the geometry's
+float arithmetic; both are exact and repeat exactly, and the tables here are the
+release ones.)
 
 Read against the two earlier fixtures:
 
 | cutoff | F3 expander (§13) | returning fold (§16) | this array, 40 facets | 2-D array |
 |---|---|---|---|---|
-| `1e-4` | 1 425 | 1 795 | 794 | 2 109 |
-| `1e-6` | 3 558 | 7 295 | 6 660 | 28 079 |
-| `1e-8` | 8 114 (saturated) | 117 455 | 102 681 | 339 799 |
-| `1e-10` | — | 3 219 974 | 924 471 | 5 647 679 |
+| `1e-4` | 1 425 | 1 795 | 880 | 2 118 |
+| `1e-6` | 3 558 | 7 295 | 12 238 | 29 605 |
+| `1e-8` | 8 114 (saturated) | 117 455 | 200 820 | 359 499 |
+| `1e-10` | — | 3 219 974 | 2 914 973 | 6 191 992 |
 
 Two things are worth naming. The array **grows 9–17× per decade** and is still
 growing at `1e-10`, where the F3 plate had long saturated: more facets buy the
 growth, and the 2-D layout buys it far more, because a *turn* facet's two branches
 both stay guided where an out-coupling facet's reflected branch leaves the plate.
-The 2-D tree at `1e-10` is 5.6e6 per ray — 1.75× the G2 plate's — and its deepest
-branch is only 90 interactions, i.e. it is wide, not deep.
+The 2-D tree at `1e-10` is 6.2e6 per ray — 1.9× the G2 plate's — and its deepest
+branch is only 150 interactions, i.e. it is wide, not deep.
 
 ### 17.3 Error against time
 
 The reference is the deterministic map at `1e-9`, and it is converged: at `1e-10`
-the same run's map is **0.0093 % RMS** and 0.0150 % worst bin from it. Its ledger
-is `delivered 0.505670 | edge 0.297363 | escaped 0.196500 | cutoff 4.67e-4`,
-at 232 522 interactions per ray and 3 350 deliveries per ray — the array is not
-just a tree, it delivers 3 350 times per ray, so the map is well determined even
-at the finest cutoff.
+the same run's map is **0.0142 % RMS** and 0.0228 % worst bin from it — the same
+row as first measured (0.0093 / 0.0150 %) to within the sampler's own scatter.
+Its ledger, re-measured 2026-12-17 on the corrected launch and the 30 → 60 nm
+grade, is
+`delivered 0.542184 | edge 0.218980 | escaped 0.237418 | cutoff 1.42e-3`, at
+**340 246 interactions per ray** and **4 939.6 deliveries per ray**. It read
+`delivered 0.505670 | edge 0.297363 | escaped 0.196500 | cutoff 4.67e-4` at
+232 522 interactions and 3 350 deliveries before: the array is not just a tree, it
+delivers nearly five thousand times per ray at the finest cutoff, so the map is
+well determined there.
 
 Rows are `batches × 25` rays, so a row's error is the error of an estimate over
 its rays and its time is what that estimate cost, best of that row's passes:

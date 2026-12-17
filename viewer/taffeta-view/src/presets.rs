@@ -13,8 +13,8 @@ use taffeta_core::material::{Constant, lines};
 use taffeta_core::{Aperture, Coating, Conic, Frame, Material, Ray, Surface, Vec3};
 use taffeta_seq::SequentialSystem;
 use taffeta_waveguide::{
-    CascadeBuilder, CouplingFace, EdgeWalls, FacetArrayBuilder, FacetRow, MirrorSpec, Scene,
-    SceneSurface, out_coupling_facet,
+    CascadeBuilder, Edge, EdgeWalls, FacetArray, FacetArrayBuilder, FacetRow, GuidedBeam, IncouplingPrism,
+    MirrorSpec, Scene, SceneSurface, out_coupling_facet,
 };
 
 use crate::{RaySet, ViewScene};
@@ -129,6 +129,7 @@ pub fn facets() -> PresetResult<Prescription> {
         coatings,
     )?;
     let mut array = facet_builder(32.0, 8.0, "array")?.row(row)?.build()?;
+    couple(&mut array)?;
     detector(
         &mut array.scene,
         Frame::translation(Vec3::z() * 9.5)?,
@@ -177,19 +178,29 @@ fn film(thickness_nm: f64, registry: &Arc<MaterialRegistry>) -> Arc<dyn Coating>
     Arc::new(NavetteCoating::new(layers, Arc::clone(registry)))
 }
 
+/// The slab of the reflective-waveguide presets, with its rim.
+///
+/// The launch end is left open here and closed by [`couple`], which is where the
+/// in-coupling prism goes: a coupler is a part in its own right, not a field of
+/// the slab.
 fn facet_builder(x: f64, y: f64, name: &str) -> PresetResult<FacetArrayBuilder> {
     Ok(
         FacetArrayBuilder::new(constant("plate", PLATE_N), air(), FACET_THICKNESS)?
             .size(x, y)?
             .named(name)
-            .coupler(CouplingFace {
-                prism: constant("prism", 1.70),
-                tilt_deg: 0.0,
-                guided_momentum: MOMENTUM,
-                wavelength_nm: GREEN_NM,
-            })
-            .walls(EdgeWalls::absorbing()),
+            .walls(EdgeWalls::absorbing().open_edge(Edge::MinusX)),
     )
+}
+
+/// Puts the in-coupling prism on a built array's launch end.
+fn couple(array: &mut FacetArray) -> PresetResult<usize> {
+    Ok(array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        constant("prism", 1.70),
+        GuidedBeam::Momentum(MOMENTUM),
+        0.0,
+        GREEN_NM,
+    ))?)
 }
 
 fn facet_pupil(direction: Vec3, half_width: f64, samples: i32) -> taffeta_core::Result<Vec<Ray>> {

@@ -9,11 +9,11 @@ use taffeta_core::coating::{Coating, FresnelCoating};
 use taffeta_core::fresnel::{self, Index, Power};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{BranchKind, Reflective};
-use taffeta_core::material::Constant;
+use taffeta_core::material::{Constant, Material};
 use taffeta_core::{Ray, Surface, Vec3};
 
 use crate::oracle::{Film, film_power};
-use crate::{CoatingError, LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
+use crate::{CoatingError, CoatingLut, LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -527,5 +527,170 @@ fn registry_serves_the_solver() -> TestResult {
     );
     let nk = MaterialProvider::nk(&registry, "TiO2", &[550.0])?;
     assert!((nk[0].re - 2.35).abs() < 1e-15);
+    Ok(())
+}
+
+/// A registry with one absorbing film, for the side-of-the-stack tests.
+fn lossy_registry() -> MaterialRegistry {
+    let mut registry = two_oxide_registry();
+    registry.insert(Arc::new(Constant {
+        name: "absorber".to_string(),
+        index: cplx(1.9, 0.35),
+    }));
+    registry
+}
+
+/// The stack these tests use: three films that are not their own reverse, with an
+/// absorbing one in the middle, written first layer first.
+fn one_sided_stack() -> LayerStack {
+    LayerStack::new(vec![
+        LayerSpec::new("SiO2", 120.0),
+        LayerSpec::new("absorber", 40.0),
+        LayerSpec::new("TiO2", 60.0),
+    ])
+}
+
+#[test]
+fn the_back_port_is_the_reversed_stack_listed_from_its_front() -> TestResult {
+    // `front = false` means the *far* side of the same structure: the films seen
+    // in reverse and the two media swapped, with the ray's own medium as the new
+    // incident one. That is exactly the reversed stack listed from its front with
+    // `n1` the arrival medium — which is the statement a tracer relies on when it
+    // passes the medium it arrives from.
+    let registry = lossy_registry();
+    let stack = one_sided_stack();
+    let forward = NavetteCoating::new(stack.clone(), registry.clone());
+    let flipped = NavetteCoating::new(stack.reversed(), registry.clone());
+    let (air, glass) = (re(1.0), re(1.5));
+    let mut asymmetry = 0.0_f64;
+    for cos in [1.0, 0.95, 0.87, 0.71, 0.5] {
+        let back = forward.response(cos, 550.0, glass, air, false);
+        let want = flipped.response(cos, 550.0, glass, air, true);
+        assert_eq!(back, want, "cos = {cos}: the back port is not the reversed stack");
+        // The same, in the field: the four amplitudes and the exit cosine. The
+        // trait's door is the field a tracer sees, in the field normalization,
+        // rather than the inherent one, which is navette's tangential `t_p`.
+        let got =
+            Coating::amplitudes(&forward, cos, 550.0, glass, air, false).ok_or("a solved stack has amplitudes")?;
+        let other =
+            Coating::amplitudes(&flipped, cos, 550.0, glass, air, true).ok_or("a solved stack has amplitudes")?;
+        for (name, a, b) in [
+            ("rs", got.rs, other.rs),
+            ("rp", got.rp, other.rp),
+            ("ts", got.ts, other.ts),
+            ("tp", got.tp, other.tp),
+            ("cos_t", got.cos_t, other.cos_t),
+        ] {
+            assert!((a - b).norm() < 1e-15, "cos = {cos}, {name}: {a} against {b}");
+        }
+        assert!((got.rs.norm_sqr() - back.rs).abs() < 1e-12);
+        asymmetry = asymmetry.max((back.r() - forward.response(cos, 550.0, air, glass, true).r()).abs());
+    }
+    assert!(
+        asymmetry > 0.02,
+        "the stack must be visibly one-sided, got {asymmetry:.4}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_lossy_stack_transmits_alike_both_ways_at_snell_related_angles() -> TestResult {
+    // The exact statement, with different media on the two sides and absorption in
+    // the stack: **power** transmittance — the `Re(n cos θ)` flux factor already in
+    // it — is the same for the same ray taken either way round, while reflectance
+    // is not. The catch is the angle: a ray is the same ray when the two
+    // incidences are Snell-related, `n_a sin θ_a = n_b sin θ_b`, so comparing
+    // `front` and `back` at one cosine compares two different rays and shows a
+    // difference that is geometry, not physics.
+    let registry = lossy_registry();
+    let coating = NavetteCoating::new(one_sided_stack(), registry);
+    let bare: Arc<dyn Coating> = Arc::new(FresnelCoating);
+    let (air, glass) = (1.0_f64, 1.5_f64);
+    let mut least_asymmetry = f64::INFINITY;
+    for deg in [0.0_f64, 10.0, 20.0, 30.0, 38.0] {
+        let (sin_a, cos_a) = (deg.to_radians().sin(), deg.to_radians().cos());
+        let sin_b = air * sin_a / glass;
+        let cos_b = (1.0 - sin_b * sin_b).sqrt();
+        let forward = coating.response(cos_a, 550.0, re(air), re(glass), true);
+        let backward = coating.response(cos_b, 550.0, re(glass), re(air), false);
+        for (name, a, b) in [
+            ("ts", forward.ts, backward.ts),
+            ("tp", forward.tp, backward.tp),
+            ("t", forward.t(), backward.t()),
+        ] {
+            assert!(
+                (a - b).abs() < 1e-12,
+                "air {deg}°: {name} {a} forward against {b} backward is not reciprocal"
+            );
+        }
+        // Lossy, and one-sided: the absorber sits between two different films.
+        least_asymmetry = least_asymmetry.min((forward.r() - backward.r()).abs());
+        assert!(forward.r() + forward.t() < 1.0 - 1e-3, "air {deg}°: the stack absorbs");
+        // The bare interface of the same two media *is* reciprocal at these
+        // angles — Fresnel's two reflection coefficients differ only in sign and
+        // their moduli agree — so the difference above is the stack's.
+        let bare_forward = bare.response(cos_a, 550.0, re(air), re(glass), true);
+        let bare_backward = bare.response(cos_b, 550.0, re(glass), re(air), false);
+        assert!(
+            (bare_forward.r() - bare_backward.r()).abs() < 1e-15,
+            "air {deg}°: the bare interface's R is reciprocal, {} against {}",
+            bare_forward.r(),
+            bare_backward.r()
+        );
+        assert!((bare_forward.t() - bare_backward.t()).abs() < 1e-15);
+    }
+    assert!(
+        least_asymmetry > 0.05,
+        "the lossy stack must reflect visibly unequally, got {least_asymmetry:.4}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_lut_back_side_is_the_back_port() -> TestResult {
+    // The table is built with its two sides solved separately, side 1 being
+    // `n_back → n_front`. This checks that its back side is the back port the
+    // exact path answers, to the error the build measured, and that it lands on
+    // the reversed stack's front side too.
+    let registry = Arc::new(lossy_registry());
+    let stack = one_sided_stack();
+    let air: Arc<dyn Material> = Arc::new(Constant::real("air", 1.0));
+    let glass: Arc<dyn Material> = Arc::new(Constant::real("glass", 1.5));
+    let lut = CoatingLut::builder(stack.clone(), Arc::clone(&registry), air.as_ref(), glass.as_ref())
+        .target_error(2e-3)
+        .build()?;
+    let exact = NavetteCoating::new(stack.clone(), Arc::clone(&registry));
+    let flipped = NavetteCoating::new(stack.reversed(), Arc::clone(&registry));
+    let (n_air, n_glass) = (re(1.0), re(1.5));
+    let tolerance = lut.max_power_error().max(1e-3);
+    let mut compared = 0;
+    // Above the critical cosine of glass into air (0.745), where a wave still
+    // propagates out of the stack on both sides.
+    for cos in [0.99, 0.94, 0.86, 0.78] {
+        for nm in [500.0, 550.0, 600.0] {
+            let table = lut
+                .lookup(cos, nm, n_glass, n_air, false)
+                .ok_or_else(|| format!("the table must cover cos = {cos}, λ = {nm} nm"))?;
+            let want = exact.response(cos, nm, n_glass, n_air, false);
+            let other = flipped.response(cos, nm, n_glass, n_air, true);
+            for (name, table, want) in [
+                ("rs", table.rs, want.rs),
+                ("rp", table.rp, want.rp),
+                ("ts", table.ts, want.ts),
+                ("tp", table.tp, want.tp),
+            ] {
+                assert!(
+                    (table - want).abs() <= tolerance,
+                    "cos = {cos}, λ = {nm}, {name}: the table says {table}, the solve {want}"
+                );
+            }
+            // And the swapped-media front side of the reversed stack is the same
+            // number the table's back side carries.
+            assert!((want.r() - other.r()).abs() < 1e-15);
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 12, "every query must have been compared");
+    let _ = n_air;
     Ok(())
 }

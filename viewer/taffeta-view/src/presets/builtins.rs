@@ -203,6 +203,7 @@ fn facets_2d() -> PresetResult<Prescription> {
         .row(turn)?
         .row(out)?
         .build()?;
+    couple(&mut array)?;
     detector(
         &mut array.scene,
         Frame::from_tilts_deg(Vec3::z() * 9.5, 0.0, 0.0, 90.0)?,

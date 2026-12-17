@@ -18,10 +18,10 @@ use taffeta_core::{Aperture, Coating, Frame, Material, Surface, Vec3};
 use taffeta_materials::presets;
 use taffeta_waveguide::beam::eyebox::cell_map;
 use taffeta_waveguide::{
-    BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, CoatingDesign, ColourReportConfig, CouplingFace, EdgeWalls,
-    FacetArrayBuilder, FacetRow, MergePolicy, MirrorSpec, Pentaprism, PentaprismFace, PolarizedReweightTable,
-    PrismBuilder, PrismSection, RoofPrism, RoofPrismBuilder, RoofedFace, ScalarDesign, Scene, SceneSurface,
-    SourcePolarization, WallBehaviour, out_coupling_facet, roof_pentaprism,
+    BeamConfig, BeamLaunch, BeamTracer, CascadeBuilder, CoatingDesign, ColourReportConfig, Edge, EdgeWalls,
+    FacetArrayBuilder, FacetRow, GuidedBeam, IncouplingPrism, MergePolicy, MirrorSpec, Pentaprism, PentaprismFace,
+    PolarizedReweightTable, PrismBuilder, PrismSection, RoofPrism, RoofPrismBuilder, RoofedFace, ScalarDesign, Scene,
+    SceneSurface, SourcePolarization, WallBehaviour, out_coupling_facet, roof_pentaprism,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -80,14 +80,16 @@ fn build_facet_scene(
         .size(half_width, HALF_H)?
         .named("array")
         .row(row)?
-        .coupler(CouplingFace {
-            prism,
-            tilt_deg: 0.0,
-            guided_momentum: MOMENTUM,
-            wavelength_nm: LAMBDA_NM,
-        })
         .walls(EdgeWalls::absorbing())
         .build()?;
+
+    array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        prism,
+        GuidedBeam::Momentum(MOMENTUM),
+        0.0,
+        LAMBDA_NM,
+    ))?;
     let eye = array.scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
@@ -337,6 +339,21 @@ fn assert_stokes_maps_close(got: &[Stokes], expected: &[Stokes], rel_tol: f64, l
 // 1. Scalar re-weighting exactness (1e-12 relative)
 // ============================================================================
 
+/// Depth the **scalar** half of the 8-facet fixture is traced to.
+///
+/// The scalar table keys a branch weight on `(surface, region, branch_kind)` and
+/// stores the first weight it observes for that key, so it is exact only while
+/// every *delivered* path meets each key at a single incidence angle (see
+/// `BeamResult::observed_weights`). The in-coupler media, once they are the right
+/// way round (`docs/coating-side-report.md` §6), launch the design beam at its
+/// true 53.13° instead of 50.56°, and the deeper ghosts that adds — facet
+/// back-reflections that cross the plate's faces at a second angle — leave that
+/// domain above depth 11; the delivered map is unchanged at 10 and below. The
+/// polarized table keys its coating queries on `cos θ_i` as well and has no such
+/// limit: `polarized_reweight_matches_full_retrace_to_1e_12_on_facet_array_and_cascade`
+/// covers this same fixture and design pair at depth 14.
+const FACET_SCALAR_DEPTH: u32 = 11;
+
 #[test]
 fn scalar_reweight_matches_full_retrace_to_1e_12_on_cascade_and_facets() -> TestResult {
     // --- A. 40-mirror cascade ---
@@ -409,7 +426,7 @@ fn scalar_reweight_matches_full_retrace_to_1e_12_on_cascade_and_facets() -> Test
     let f_cfg = BeamConfig::default()
         .with_eyebox(f_base.eye)
         .with_merge(MergePolicy::Signature)
-        .with_max_depth(14)
+        .with_max_depth(FACET_SCALAR_DEPTH)
         .with_energy_cutoff(0.0);
     let f_table = BeamTracer::new(&f_base.scene, &f_cfg)?.trace_scalar_reweight(
         &f_launch,
@@ -447,7 +464,7 @@ fn scalar_reweight_matches_full_retrace_to_1e_12_on_cascade_and_facets() -> Test
         &BeamConfig::default()
             .with_eyebox(f_new.eye)
             .with_merge(MergePolicy::None)
-            .with_max_depth(14)
+            .with_max_depth(FACET_SCALAR_DEPTH)
             .with_energy_cutoff(0.0),
     )?
     .trace_field(&f_launch)?;
@@ -1260,10 +1277,10 @@ fn mirrored_pentaprism(
 ) -> core::result::Result<Pentaprism, Box<dyn std::error::Error>> {
     let mut builder = PrismBuilder::pentaprism(n_glass(PENTA_N), air(), PENTA_FACE_MM)?.length_mm(PENTA_LENGTH_MM)?;
     if let Some(coating) = entrance {
-        builder = builder.face(PentaprismFace::Entrance.index(), WallBehaviour::Coated(coating))?;
+        builder = builder.face(PentaprismFace::Entrance.index(), WallBehaviour::coated(coating))?;
     }
     if let Some(coating) = exit {
-        builder = builder.face(PentaprismFace::Exit.index(), WallBehaviour::Coated(coating))?;
+        builder = builder.face(PentaprismFace::Exit.index(), WallBehaviour::coated(coating))?;
     }
     Ok(Pentaprism::from_prism(builder.build()?)?)
 }
@@ -1286,10 +1303,10 @@ fn roof_pentaprism_with(
         .role(PentaprismFace::Truncation.index(), RoofedFace::Truncation)?
         .named("roof_pentaprism");
     if let Some(coating) = entrance {
-        builder = builder.face(PentaprismFace::Entrance.index(), WallBehaviour::Coated(coating))?;
+        builder = builder.face(PentaprismFace::Entrance.index(), WallBehaviour::coated(coating))?;
     }
     if let Some(coating) = exit {
-        builder = builder.face(PentaprismFace::Exit.index(), WallBehaviour::Coated(coating))?;
+        builder = builder.face(PentaprismFace::Exit.index(), WallBehaviour::coated(coating))?;
     }
     Ok(builder.build()?)
 }

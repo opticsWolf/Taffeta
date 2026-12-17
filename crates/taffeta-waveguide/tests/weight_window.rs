@@ -34,12 +34,12 @@ use taffeta_core::material::Constant;
 use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    AdjointImportance, BeamAdjointImportance, BeamConfig, BeamLaunch, BeamTracer, ControlMap, CouplingFace,
-    CvCoefficient, EdgeWalls, Eyebox, Face, FacetArrayBuilder, FacetRow, FieldDomain, GradedEfficiency, GratingSpec,
-    GuideAdjointImportance, ImportanceQuery, LinearRamp, MapError, MergePolicy, PupilDomain, PupilGrid,
-    RouletteSampling, Scene, SceneSurface, Sequence, SlabBuilder, SourceGrid, StochasticSource, StopMetric,
-    TargetError, TraceConfig, Tracer, UniformityMetric, WavelengthDomain, WeightWindowConfig, out_coupling_facet,
-    turning_normal,
+    AdjointImportance, BeamAdjointImportance, BeamConfig, BeamLaunch, BeamTracer, ControlMap, CvCoefficient, Edge,
+    EdgeWalls, Eyebox, Face, FacetArrayBuilder, FacetRow, FieldDomain, GradedEfficiency, GratingSpec,
+    GuideAdjointImportance, GuidedBeam, ImportanceQuery, IncouplingPrism, LinearRamp, MapError, MergePolicy,
+    PupilDomain, PupilGrid, RouletteSampling, Scene, SceneSurface, Sequence, SlabBuilder, SourceGrid, StochasticSource,
+    StopMetric, TargetError, TraceConfig, Tracer, UniformityMetric, WavelengthDomain, WeightWindowConfig,
+    out_coupling_facet, turning_normal,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -117,14 +117,16 @@ fn build_facet_fixture(
         .size(half_width, HALF_HEIGHT)?
         .named("array")
         .row(row)?
-        .coupler(CouplingFace {
-            prism: prism(),
-            tilt_deg: 0.0,
-            guided_momentum: MOMENTUM,
-            wavelength_nm: LAMBDA_NM,
-        })
         .walls(EdgeWalls::absorbing())
         .build()?;
+
+    array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        prism(),
+        GuidedBeam::Momentum(MOMENTUM),
+        0.0,
+        LAMBDA_NM,
+    ))?;
     let eye = array.scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
@@ -238,14 +240,16 @@ fn build_2d_facet_fixture(pupil: (usize, usize)) -> core::result::Result<FacetFi
         .named("array2d")
         .row(row1)?
         .row(row2)?
-        .coupler(CouplingFace {
-            prism: prism(),
-            tilt_deg: 0.0,
-            guided_momentum: MOMENTUM,
-            wavelength_nm: LAMBDA_NM,
-        })
         .walls(EdgeWalls::absorbing())
         .build()?;
+
+    array.attach(IncouplingPrism::at_face(
+        Edge::MinusX,
+        prism(),
+        GuidedBeam::Momentum(MOMENTUM),
+        0.0,
+        LAMBDA_NM,
+    ))?;
     let eye = array.scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))

@@ -28,8 +28,9 @@ use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::{Absorbing, Coated, OrderEfficiency, Reflective, Refractive};
 use taffeta_core::nalgebra::Rotation3;
 use taffeta_core::phase::LinearGrating;
-use taffeta_core::{Aperture, Coating, Frame, Interaction, Material, Surface, Vec3};
+use taffeta_core::{Aperture, Coating, CoatingSide, Frame, Interaction, Material, Reversed, Surface, Vec3};
 
+use crate::coupler::{Coupler, PlateView};
 use crate::error::{Error, Result, positive};
 use crate::grating::{GuidedGrating, Regional};
 use crate::scene::{Scene, SceneSurface, SurfaceRole};
@@ -41,6 +42,52 @@ pub enum Face {
     Bottom,
     /// The face at local z = `thickness`.
     Top,
+}
+
+/// The stacks on the two large faces of a slab, each already oriented for its
+/// own face.
+///
+/// Both faces have the plate's `+z` as their local `+z`, so the bottom face's
+/// front (local −z) is the ambient side and the top face's front is the plate's
+/// inside. A stack written from the ambient side therefore needs a [`Reversed`]
+/// wrapper on the top face and none on the bottom, and this type is what
+/// applies that once, at build time, instead of at every hit.
+#[derive(Debug, Clone, Default)]
+struct FaceCoating {
+    /// The stack on the bottom face, oriented for that face's frame.
+    bottom: Option<Arc<dyn Coating>>,
+    /// The stack on the top face, oriented for that face's frame.
+    top: Option<Arc<dyn Coating>>,
+}
+
+impl FaceCoating {
+    /// One stack on both faces, each listed from its own face's front.
+    fn both(coating: Arc<dyn Coating>) -> Self {
+        Self {
+            bottom: Some(coating.clone()),
+            top: Some(coating),
+        }
+    }
+
+    /// `coating`, listed **from the ambient side**, on `face`.
+    fn with_ambient_side(mut self, face: Face, coating: Arc<dyn Coating>) -> Self {
+        match face {
+            // The bottom face's front is the ambient side already.
+            Face::Bottom => self.bottom = Some(coating),
+            // The top face's front is the plate's inside, so a stack written
+            // from the ambient side is listed from its back.
+            Face::Top => self.top = Some(Arc::new(Reversed::new(coating))),
+        }
+        self
+    }
+
+    /// The stack on one face, oriented for it.
+    fn on(&self, face: Face) -> Option<&Arc<dyn Coating>> {
+        match face {
+            Face::Bottom => self.bottom.as_ref(),
+            Face::Top => self.top.as_ref(),
+        }
+    }
 }
 
 /// One of the four edge faces of a rectangular slab.
@@ -117,7 +164,24 @@ pub enum WallBehaviour {
     Polished,
     /// A coated rim: the split between reflection and transmission is the
     /// coating's, and the light it reflects stays in the plate.
-    Coated(Arc<dyn Coating>),
+    ///
+    /// The stack is listed **from the plate's side** by default, because that is
+    /// the side a rim is asked about: a wall's local `+z` is its outward normal
+    /// (see `EdgeWalls::surface`), so the wall's **front** — the local `−z` side
+    /// a [`Coating`] means — is the plate's inside, and a stack written from the
+    /// inside is the raw stack. [`WallBehaviour::coated`] is that default;
+    /// [`WallBehaviour::with_side`] says otherwise for a stack written from the
+    /// outside, installing it behind [`Reversed`].
+    ///
+    /// Nothing about a rim's numbers changes by default: `Front` hands the
+    /// interaction the coating itself, unwrapped, so a scene built before this
+    /// field existed is built the same way now.
+    Coated {
+        /// The stack the rim carries.
+        coating: Arc<dyn Coating>,
+        /// The side of the wall the stack is listed from.
+        side: CoatingSide,
+    },
     /// A mirrored face: an **ideal** reflector, `R = 1` for every angle,
     /// wavelength and polarization, so the ray leaves by specular reflection and
     /// nothing is lost here.
@@ -137,13 +201,69 @@ pub enum WallBehaviour {
 }
 
 impl WallBehaviour {
-    /// The interaction this behaviour installs.
-    pub fn interaction(&self) -> Arc<dyn Interaction> {
+    /// A coated rim whose stack is listed **from the plate's side**: the reading
+    /// a rim's stack has always had here, and the one
+    /// [`WallBehaviour::Coated`] carries.
+    #[must_use]
+    pub fn coated(coating: Arc<dyn Coating>) -> Self {
+        Self::Coated {
+            coating,
+            side: CoatingSide::Front,
+        }
+    }
+
+    /// A coated rim whose stack is listed from `side`.
+    ///
+    /// [`CoatingSide::Back`] is the reading for a stack written from the
+    /// **outside** of the plate: a wall's front is the plate's inside, so the
+    /// outside is its back and the stack goes in behind
+    /// [`Reversed`]. `FacingDirection(v)` resolves
+    /// against the wall's outward normal the same way.
+    #[must_use]
+    pub fn coated_from(side: CoatingSide, coating: Arc<dyn Coating>) -> Self {
+        Self::Coated { coating, side }
+    }
+
+    /// The same behaviour with its stack listed from `side`; a behaviour with no
+    /// stack of its own comes back unchanged.
+    #[must_use]
+    pub fn with_side(self, side: CoatingSide) -> Self {
+        match self {
+            Self::Coated { coating, .. } => Self::Coated { coating, side },
+            other => other,
+        }
+    }
+
+    /// The stack this behaviour carries, if it carries one.
+    #[must_use]
+    pub fn coating(&self) -> Option<&Arc<dyn Coating>> {
+        match self {
+            Self::Coated { coating, .. } => Some(coating),
+            Self::Absorbing | Self::Polished | Self::Mirror => None,
+        }
+    }
+
+    /// The side this behaviour's stack is listed from, if it carries one.
+    #[must_use]
+    pub const fn side(&self) -> Option<CoatingSide> {
+        match self {
+            Self::Coated { side, .. } => Some(*side),
+            Self::Absorbing | Self::Polished | Self::Mirror => None,
+        }
+    }
+
+    /// The interaction this behaviour installs on a surface whose local `+z` is
+    /// `axis`, which is what tells a stack listed from the plate's side that the
+    /// surface's front is the inside.
+    pub fn interaction(&self, axis: Vec3) -> Arc<dyn Interaction> {
         match self {
             // No branches at all, which is how an interaction says "absorbed".
             Self::Absorbing => Arc::new(Absorbing),
             Self::Polished => Arc::new(Refractive { branching: true }),
-            Self::Coated(coating) => Arc::new(Coated::new(Arc::new(Refractive { branching: true }), coating.clone())),
+            Self::Coated { coating, side } => Arc::new(Coated::new(
+                Arc::new(Refractive { branching: true }),
+                side.orient(coating.clone(), axis),
+            )),
             Self::Mirror => Arc::new(Reflective { branching: false }),
         }
     }
@@ -152,7 +272,7 @@ impl WallBehaviour {
     pub fn role(&self) -> SurfaceRole {
         match self {
             Self::Absorbing => SurfaceRole::Edge,
-            Self::Polished | Self::Coated(_) | Self::Mirror => SurfaceRole::Optical,
+            Self::Polished | Self::Coated { .. } | Self::Mirror => SurfaceRole::Optical,
         }
     }
 
@@ -161,7 +281,7 @@ impl WallBehaviour {
         match self {
             Self::Absorbing => "absorbing",
             Self::Polished => "polished",
-            Self::Coated(_) => "coated",
+            Self::Coated { .. } => "coated",
             Self::Mirror => "mirror",
         }
     }
@@ -177,10 +297,16 @@ impl WallBehaviour {
 /// [`TraceResult::escaped`](crate::TraceResult::escaped).
 #[derive(Debug, Clone)]
 pub struct EdgeWalls {
-    /// Behaviour per edge, indexed by [`Edge::index`].
+    /// Behaviour per edge, indexed by [`Edge::index`]. Ignored on an edge that
+    /// is open, which has no surface for it to describe.
     behaviours: [WallBehaviour; 4],
-    /// Whether the walls exist at all.
-    open: bool,
+    /// Which edges have no wall, indexed by [`Edge::index`].
+    ///
+    /// This is a flag per edge rather than a variant of [`WallBehaviour`]: an
+    /// open edge has no surface at all, so there is no interaction, role or
+    /// label for it to answer with, and a behaviour that answered anyway would
+    /// be a fifth variant every match had to carry without ever using.
+    open: [bool; 4],
 }
 
 impl Default for EdgeWalls {
@@ -194,7 +320,7 @@ impl EdgeWalls {
     fn uniform(behaviour: WallBehaviour, open: bool) -> Self {
         Self {
             behaviours: core::array::from_fn(|_| behaviour.clone()),
-            open,
+            open: [open; 4],
         }
     }
 
@@ -211,10 +337,20 @@ impl EdgeWalls {
         Self::uniform(WallBehaviour::Polished, false)
     }
 
-    /// Four walls carrying the same coating.
+    /// Four walls carrying the same coating, each stack listed from the plate's
+    /// side (see [`WallBehaviour::Coated`]).
     #[must_use]
     pub fn coated(coating: Arc<dyn Coating>) -> Self {
-        Self::uniform(WallBehaviour::Coated(coating), false)
+        Self::uniform(WallBehaviour::coated(coating), false)
+    }
+
+    /// Four walls carrying the same coating, each stack listed from `side`.
+    ///
+    /// [`CoatingSide::Back`] is the reading for stacks written from the
+    /// **outside** of the plate.
+    #[must_use]
+    pub fn coated_from(side: CoatingSide, coating: Arc<dyn Coating>) -> Self {
+        Self::uniform(WallBehaviour::coated_from(side, coating), false)
     }
 
     /// No walls at all: the slab outline is open, as it was before walls
@@ -231,16 +367,57 @@ impl EdgeWalls {
         self
     }
 
+    /// Leaves one edge without a wall, keeping the others.
+    ///
+    /// This is how a part that goes on an end face — an in-coupling prism
+    /// ([`IncouplingPrism`](crate::IncouplingPrism)), or a face of the user's
+    /// own — takes that edge over: the rim is shut on the other three sides and
+    /// the fourth is where the light goes in, with no wall cut through it. A
+    /// [`FacetArray`] keeps its slots per edge, so the wall is simply absent and
+    /// a later [`FacetArray::attach`] either fills the hole or replaces the wall
+    /// it finds there.
+    ///
+    /// [`SlabBuilder`] and [`CascadeBuilder`] publish their walls as a list in
+    /// [`Edge::ALL`] order, which cannot hold a hole without renumbering the
+    /// walls after it, so both refuse a partly open rim.
+    #[must_use]
+    pub fn open_edge(mut self, edge: Edge) -> Self {
+        self.open[edge.index()] = true;
+        self
+    }
+
     /// The behaviour of one edge.
+    ///
+    /// Meaningful only where the edge has a wall
+    /// ([`EdgeWalls::edge_is_open`]); an open edge's behaviour is never asked
+    /// for a surface.
     #[must_use]
     pub fn behaviour(&self, edge: Edge) -> &WallBehaviour {
         &self.behaviours[edge.index()]
     }
 
-    /// Whether the slab has no edge surfaces.
+    /// Whether one edge has no wall.
     #[must_use]
-    pub const fn is_open(&self) -> bool {
-        self.open
+    pub const fn edge_is_open(&self, edge: Edge) -> bool {
+        self.open[edge.index()]
+    }
+
+    /// Whether the slab has no edge surfaces at all.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.open.iter().all(|open| *open)
+    }
+
+    /// The first edge with no wall, when only some of the rim is open.
+    ///
+    /// `None` both for a closed rim and for one that is open all round, which
+    /// are the two shapes the walls of a [`Plate`] or a [`Cascade`] can be.
+    #[must_use]
+    pub(crate) fn gap(&self) -> Option<Edge> {
+        if self.is_open() {
+            return None;
+        }
+        Edge::ALL.into_iter().find(|edge| self.edge_is_open(*edge))
     }
 
     /// One edge wall of a slab of the given outline: a plane on the outline
@@ -284,10 +461,13 @@ impl EdgeWalls {
             ),
         };
         let behaviour = self.behaviour(edge);
-        let surface = Surface::new(Arc::new(Conic::plane()), behaviour.interaction())
-            // Local +z points out of the plate, so the plate material is on
-            // the wall's front (−z, inward) side and the ambient behind it.
-            .with_frame(Frame::looking_along(origin, edge.outward())?)
+        let frame = Frame::looking_along(origin, edge.outward())?;
+        // Local +z points out of the plate, so the plate material is on
+        // the wall's front (−z, inward) side and the ambient behind it — and a
+        // stack listed from the plate's side is the raw stack, because that
+        // front is the side it was written from.
+        let surface = Surface::new(Arc::new(Conic::plane()), behaviour.interaction(frame.axis()))
+            .with_frame(frame)
             .with_aperture(aperture);
         Ok(SceneSurface::new(surface, plate_material.clone(), ambient.clone())
             .with_role(behaviour.role())
@@ -302,13 +482,35 @@ impl EdgeWalls {
 /// Both builders size their edge walls from it, so a wall of a cascade is the
 /// same surface as a wall of a grating plate.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Outline {
+pub(crate) struct Outline {
     /// Face half-width in mm.
-    half_width_mm: f64,
+    pub(crate) half_width_mm: f64,
     /// Face half-height in mm.
-    half_height_mm: f64,
+    pub(crate) half_height_mm: f64,
     /// Distance between the faces in mm.
-    thickness_mm: f64,
+    pub(crate) thickness_mm: f64,
+}
+
+/// Refuses a rim with a hole in it, where the built type keeps its walls as a
+/// flat list.
+///
+/// A [`Plate`] and a [`Cascade`] publish the walls they built in [`Edge::ALL`]
+/// order, which cannot hold a hole without silently renumbering the walls after
+/// it — so an end face that a part is going to take over must be attached with
+/// [`FacetArray::attach`], whose slots are per edge. Both builders close all
+/// four edges or none.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] naming the edge that is open.
+fn closed_or_absent(walls: &EdgeWalls, what: &str) -> Result<()> {
+    match walls.gap() {
+        None => Ok(()),
+        Some(edge) => Err(Error::InvalidParameter(format!(
+            "a {what} closes all four edges or none, and the {} edge is open; use an open rim or an \
+             EdgeWalls::open_edge on a FacetArray instead",
+            edge.label()
+        ))),
+    }
 }
 
 /// A grating patch on a face.
@@ -429,8 +631,8 @@ pub struct SlabBuilder {
     bottom: Vec<GratingSpec>,
     /// Regions on the top face, in insertion order.
     top: Vec<GratingSpec>,
-    /// Coating on both faces, if any.
-    face_coating: Option<Arc<dyn Coating>>,
+    /// Stacks on the two faces, oriented for each.
+    face_coating: FaceCoating,
     /// Edge treatment of the four side walls.
     walls: EdgeWalls,
     /// Name prefix for the faces.
@@ -455,7 +657,7 @@ impl SlabBuilder {
             half_height_mm: 5.0,
             bottom: Vec::new(),
             top: Vec::new(),
-            face_coating: None,
+            face_coating: FaceCoating::default(),
             walls: EdgeWalls::default(),
             name: "slab".to_string(),
         })
@@ -488,10 +690,47 @@ impl SlabBuilder {
         self
     }
 
-    /// Coats both faces (an AR stack, or a partial mirror for a test).
+    /// Coats both faces with one stack, each listed from **its own face's
+    /// front**.
+    ///
+    /// The bottom face's front is the ambient side and the top face's front is
+    /// the plate's inside, so one stack written air → glass is right on the
+    /// bottom and met reversed from the top's front side. That is what lets a
+    /// single [`Arc`] — and so a single tabulated stack — serve both faces, and
+    /// it is unchanged from when it was the only way to coat a face.
+    ///
+    /// A stack that must be listed from the ambient side on both faces wants
+    /// [`SlabBuilder::coat_bottom`] and [`SlabBuilder::coat_top`], which apply
+    /// the reversal the top face needs.
     #[must_use]
     pub fn coat_faces(mut self, coating: Arc<dyn Coating>) -> Self {
-        self.face_coating = Some(coating);
+        self.face_coating = FaceCoating::both(coating);
+        self
+    }
+
+    /// Coats the bottom face with a stack **listed from the ambient side**: the
+    /// first layer is the one the ambient material meets.
+    #[must_use]
+    pub fn coat_bottom(mut self, coating: Arc<dyn Coating>) -> Self {
+        let face_coating = self.face_coating;
+        self.face_coating = face_coating.with_ambient_side(Face::Bottom, coating);
+        self
+    }
+
+    /// Coats the top face with a stack **listed from the ambient side**, the
+    /// same way round as [`SlabBuilder::coat_bottom`].
+    ///
+    /// The top face's front is the plate's inside, so the stack is installed
+    /// behind a [`Reversed`] wrapper: written once, air first, and read the same
+    /// from either side of the plate.
+    ///
+    /// Each of the three calls sets one face, so a call after
+    /// [`SlabBuilder::coat_faces`] replaces that face's stack: coating the two
+    /// faces differently is `coat_bottom` and `coat_top`, in either order.
+    #[must_use]
+    pub fn coat_top(mut self, coating: Arc<dyn Coating>) -> Self {
+        let face_coating = self.face_coating;
+        self.face_coating = face_coating.with_ambient_side(Face::Top, coating);
         self
     }
 
@@ -529,7 +768,7 @@ impl SlabBuilder {
         let mut surface = Surface::new(Arc::new(Conic::plane()), interaction)
             .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z_mm))?)
             .with_aperture(Aperture::rectangular(self.half_width_mm, self.half_height_mm));
-        if let Some(coating) = &self.face_coating {
+        if let Some(coating) = self.face_coating.on(face) {
             surface = surface.with_coating(coating.clone());
         }
         let side = match face {
@@ -559,6 +798,7 @@ impl SlabBuilder {
     /// # Errors
     /// Propagates frame construction errors.
     pub fn build(self) -> Result<Plate> {
+        closed_or_absent(&self.walls, "slab")?;
         let mut scene = Scene::new();
         let bottom = scene.push(self.face_surface(Face::Bottom)?);
         let top = scene.push(self.face_surface(Face::Top)?);
@@ -591,6 +831,13 @@ pub struct MirrorSpec {
     pub tilt_deg: (f64, f64, f64),
     /// The stack that splits the beam at this mirror.
     pub coating: Arc<dyn Coating>,
+    /// Which side of the mirror [`MirrorSpec::coating`] is listed from.
+    ///
+    /// The mirror's local `+z` comes from its Euler tilts, and a [`Coating`]
+    /// calls the local `−z` side its front, so the side the tilted normal points
+    /// to is the **back**. [`CoatingSide::Front`] — the default — leaves the
+    /// stack as given; see [`FacetSpec`] for the convention in full.
+    pub side: CoatingSide,
 }
 
 impl MirrorSpec {
@@ -611,7 +858,50 @@ impl MirrorSpec {
             half_height_mm: positive(half_height_mm, "mirror half-height")?,
             tilt_deg,
             coating,
+            side: CoatingSide::Front,
         })
+    }
+
+    /// The side [`MirrorSpec::coating`] is listed from.
+    ///
+    /// [`CoatingSide::Front`] is the mirror's own front, the side the tilted
+    /// normal points away from, and any other side wraps the coating so it is
+    /// read the other way round. The mirror does not move.
+    #[must_use]
+    pub fn with_side(mut self, side: CoatingSide) -> Self {
+        self.side = side;
+        self
+    }
+
+    /// The same surface as a [`FacetSpec`]: the mirror's frame, its two
+    /// half-sizes and its coating, and the same side.
+    ///
+    /// The Euler tilts give a [`Frame`], and the facet takes that frame's axes —
+    /// local `+z` as its normal and local `+x` as its in-plane axis — so the two
+    /// place one surface in one place: the frame the facet rebuilds is the frame
+    /// the tilts gave, to the last bit for a single-axis tilt and to rounding
+    /// otherwise. `half_width_mm` is the span along local `+x` and
+    /// `half_height_mm` the length along local `+y`, the same way round in a
+    /// [`FacetSpec`].
+    ///
+    /// This is what lets [`CascadeBuilder`] be a [`FacetArrayBuilder`] with a
+    /// cascade's defaults: a mirror is a facet whose frame was written as tilts.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] or a frame error if the tilts are not finite,
+    /// and the facet's own validation of the half-sizes and axes.
+    pub fn to_facet(&self) -> Result<FacetSpec> {
+        let (tilt_x, tilt_y, tilt_z) = self.tilt_deg;
+        let rotation = Frame::from_tilts_deg(self.center, tilt_x, tilt_y, tilt_z)?.rotation_matrix();
+        Ok(FacetSpec::new(
+            self.center,
+            self.half_width_mm,
+            self.half_height_mm,
+            rotation.column(2).into_owned(),
+            rotation.column(0).into_owned(),
+            self.coating.clone(),
+        )?
+        .with_side(self.side))
     }
 }
 
@@ -655,8 +945,8 @@ pub struct CascadeBuilder {
     half_height_mm: f64,
     /// Mirrors, in insertion order.
     mirrors: Vec<MirrorSpec>,
-    /// Coating on both faces, if any.
-    face_coating: Option<Arc<dyn Coating>>,
+    /// Stacks on the two faces, oriented for each.
+    face_coating: FaceCoating,
     /// Edge treatment of the four side walls.
     walls: EdgeWalls,
     /// Name prefix.
@@ -677,7 +967,7 @@ impl CascadeBuilder {
             half_width_mm: 10.0,
             half_height_mm: 5.0,
             mirrors: Vec::new(),
-            face_coating: None,
+            face_coating: FaceCoating::default(),
             walls: EdgeWalls::open(),
             name: "cascade".to_string(),
         })
@@ -707,11 +997,32 @@ impl CascadeBuilder {
         self
     }
 
-    /// Coats both faces (an AR stack, or an ideal `IdealCoating::splitter(0.0)`
-    /// for a design study that should see only the mirrors).
+    /// Coats both faces with one stack, each listed from **its own face's
+    /// front**: the bottom face's front is the ambient side, the top face's is
+    /// the plate's inside (see [`SlabBuilder::coat_faces`]). An AR stack, or an
+    /// ideal `IdealCoating::splitter(0.0)` for a design study that should see
+    /// only the mirrors.
     #[must_use]
     pub fn coat_faces(mut self, coating: Arc<dyn Coating>) -> Self {
-        self.face_coating = Some(coating);
+        self.face_coating = FaceCoating::both(coating);
+        self
+    }
+
+    /// Coats the bottom face with a stack **listed from the ambient side**.
+    #[must_use]
+    pub fn coat_bottom(mut self, coating: Arc<dyn Coating>) -> Self {
+        let face_coating = self.face_coating;
+        self.face_coating = face_coating.with_ambient_side(Face::Bottom, coating);
+        self
+    }
+
+    /// Coats the top face with a stack **listed from the ambient side**, the
+    /// same way round as [`Self::coat_bottom`]; the reversal the top face's
+    /// frame needs is applied here.
+    #[must_use]
+    pub fn coat_top(mut self, coating: Arc<dyn Coating>) -> Self {
+        let face_coating = self.face_coating;
+        self.face_coating = face_coating.with_ambient_side(Face::Top, coating);
         self
     }
 
@@ -729,65 +1040,52 @@ impl CascadeBuilder {
         self
     }
 
-    /// Builds the scene. The faces are refractive surfaces that branch: an
-    /// uncoated face reflects its Fresnel part and the tracer follows it, a
-    /// coated one ([`Self::coat_faces`]) splits by its coating.
+    /// Builds the scene, through [`FacetArrayBuilder`].
+    ///
+    /// The faces are refractive surfaces that branch: an uncoated face reflects
+    /// its Fresnel part and the tracer follows it, a coated one
+    /// ([`Self::coat_faces`], [`Self::coat_top`], [`Self::coat_bottom`]) splits
+    /// by its coating.
+    ///
+    /// A cascade is a [`FacetArrayBuilder`] holding two of that builder's
+    /// defaults differently — no rim unless [`Self::walls`] asks for one, and no
+    /// in-coupling face at all — and every mirror is a facet by
+    /// [`MirrorSpec::to_facet`]. The surfaces are therefore the ones a cascade
+    /// has always built, in the same order and under the same names: the two
+    /// faces, then `name.mirror<i>` in insertion order, then the walls.
     ///
     /// # Errors
-    /// Propagates frame construction errors.
+    /// Propagates a mirror whose tilts make no frame, and frame construction
+    /// errors from the faces.
     pub fn build(self) -> Result<Cascade> {
-        let aperture = Aperture::rectangular(self.half_width_mm, self.half_height_mm);
-        let mut scene = Scene::new();
-        let face_coating = self.face_coating.clone();
-        let mut face = |z_mm: f64, front: &Arc<dyn Material>, back: &Arc<dyn Material>, side: &str| -> Result<usize> {
-            let mut surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
-                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z_mm))?)
-                .with_aperture(aperture.clone());
-            if let Some(coating) = &face_coating {
-                surface = surface.with_coating(coating.clone());
-            }
-            Ok(scene
-                .push(SceneSurface::new(surface, front.clone(), back.clone()).named(format!("{}.{side}", self.name))))
-        };
-        let bottom = face(0.0, &self.ambient, &self.plate_material, "bottom")?;
-        let top = face(self.thickness_mm, &self.plate_material, &self.ambient, "top")?;
-        let mut mirrors = Vec::with_capacity(self.mirrors.len());
-        for (index, spec) in self.mirrors.iter().enumerate() {
-            let (tx, ty, tz) = spec.tilt_deg;
-            let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Reflective { branching: true }))
-                .with_frame(Frame::from_tilts_deg(spec.center, tx, ty, tz)?)
-                .with_aperture(Aperture::rectangular(spec.half_width_mm, spec.half_height_mm))
-                .with_coating(spec.coating.clone());
-            mirrors.push(
-                scene.push(
-                    SceneSurface::new(surface, self.plate_material.clone(), self.plate_material.clone())
-                        .named(format!("{}.mirror{index}", self.name)),
-                ),
-            );
+        closed_or_absent(&self.walls, "cascade")?;
+        let facets = self
+            .mirrors
+            .iter()
+            .map(MirrorSpec::to_facet)
+            .collect::<Result<Vec<_>>>()?;
+        let array = FacetArrayBuilder {
+            plate_material: self.plate_material,
+            ambient: self.ambient,
+            thickness_mm: self.thickness_mm,
+            half_width_mm: self.half_width_mm,
+            half_height_mm: self.half_height_mm,
+            facets,
+            face_coating: self.face_coating,
+            walls: self.walls,
+            name: self.name,
+            facet_label: "mirror",
         }
-        let mut walls = Vec::new();
-        if !self.walls.is_open() {
-            let outline = Outline {
-                half_width_mm: self.half_width_mm,
-                half_height_mm: self.half_height_mm,
-                thickness_mm: self.thickness_mm,
-            };
-            for edge in Edge::ALL {
-                walls.push(scene.push(self.walls.surface(
-                    edge,
-                    &self.name,
-                    outline,
-                    &self.plate_material,
-                    &self.ambient,
-                )?));
-            }
-        }
+        .build()?;
         Ok(Cascade {
-            scene,
-            bottom,
-            top,
-            mirrors,
-            walls,
+            scene: array.scene,
+            bottom: array.bottom,
+            top: array.top,
+            mirrors: array.facets,
+            // The rim was refused upstairs if it had a hole in it, so every wall
+            // the cascade asked for is there and the array's slots are in
+            // `Edge::ALL` order.
+            walls: array.walls.iter().flatten().copied().collect(),
         })
     }
 }
@@ -796,10 +1094,29 @@ impl CascadeBuilder {
 /// crosses, and the beam it crosses is split by `coating`.
 ///
 /// The facet is a rectangle in its own frame: `half_span_mm` along
-/// [`FacetSpec::in_plane`] and `half_length_mm` along `normal × in_plane`. Which
-/// side the coating calls its front is the side [`FacetSpec::normal`] points
-/// along, so a facet whose normal faces the guided beam has its stack listed
-/// from the side the guided beam meets first.
+/// [`FacetSpec::in_plane`] and `half_length_mm` along `normal × in_plane`.
+///
+/// # Which side the stack is listed from
+///
+/// The facet's local `+z` is [`FacetSpec::normal`], and a [`Coating`] calls the
+/// surface's **front** its local `−z` side — the side a ray travelling along
+/// local `+z` arrives from. So the facet's front is the side its normal points
+/// *away* from, and a beam that arrives from the side the normal points to
+/// meets the **back** of the stack and sees the layers reversed. That is the
+/// convention, and it is the same one every surface of every family below
+/// follows: flipping a normal moves the coating's front with it.
+///
+/// A stack is listed from the incident medium toward the exit, first layer
+/// first — [`taffeta_core::coating`] states that once for every door — so the
+/// side a facet's stack is listed from is the medium on its local `−z` side.
+///
+/// A stack written for a beam arriving from the normal's own side must
+/// therefore say so, and [`FacetSpec::side`] is where it does:
+/// [`CoatingSide::Back`] — or, equivalently, `FacingDirection(normal)` — lists
+/// the stack from the side the normal points to, and
+/// [`CoatingSide::FacingDirection`] of the beam's own direction lists it from
+/// the side that beam arrives from. The default, [`CoatingSide::Front`], leaves
+/// the coating exactly as it was given: the side `normal` points away from.
 #[derive(Debug, Clone)]
 pub struct FacetSpec {
     /// Centre in the plate's frame, mm.
@@ -808,7 +1125,8 @@ pub struct FacetSpec {
     pub half_span_mm: f64,
     /// Half-extent along `normal × in_plane`, mm.
     pub half_length_mm: f64,
-    /// The face normal: the coating's front points this way.
+    /// The facet's local `+z`: the axis the aperture spans, and the direction
+    /// from the face the coating calls its front (`−z`) to its back (`+z`).
     pub normal: Vec3,
     /// An in-plane direction, the axis of [`FacetSpec::half_span_mm`]. It is
     /// projected onto the facet's plane, so it only has to be transverse
@@ -816,10 +1134,15 @@ pub struct FacetSpec {
     pub in_plane: Vec3,
     /// What splits the beam where the guided light crosses this facet.
     pub coating: Arc<dyn Coating>,
+    /// Which side of the facet [`FacetSpec::coating`] is listed from;
+    /// [`CoatingSide::Front`] leaves it as given, the facet's own front.
+    pub side: CoatingSide,
 }
 
 impl FacetSpec {
-    /// A facet at `center` of the given half-sizes and orientation.
+    /// A facet at `center` of the given half-sizes and orientation, with its
+    /// coating listed from the facet's own front
+    /// ([`CoatingSide::Front`]).
     ///
     /// # Errors
     /// [`Error::InvalidParameter`] if a half-size is not positive and finite,
@@ -839,7 +1162,20 @@ impl FacetSpec {
             normal: unit(normal, "facet normal")?,
             in_plane: unit(in_plane, "facet in-plane axis")?,
             coating,
+            side: CoatingSide::Front,
         })
+    }
+
+    /// The side [`FacetSpec::coating`] is listed from.
+    ///
+    /// See the type documentation: [`CoatingSide::Front`] is the facet's own
+    /// front, the side the normal points away from, and any other side wraps
+    /// the coating so it is read the other way round. The geometry does not
+    /// move.
+    #[must_use]
+    pub fn with_side(mut self, side: CoatingSide) -> Self {
+        self.side = side;
+        self
     }
 
     /// The facet's frame: local +z is the normal, local x is `in_plane`
@@ -858,13 +1194,19 @@ impl FacetSpec {
 
     /// The scene surface this facet becomes.
     ///
+    /// The coating is oriented for the frame this builds: the side
+    /// [`FacetSpec::side`] names is turned into the `front` flag by
+    /// [`CoatingSide::orient`], so a stack listed from the back is read the
+    /// right way round without the facet turning over.
+    ///
     /// # Errors
     /// Propagates frame construction errors.
     fn surface(&self, name: &str, plate_material: &Arc<dyn Material>) -> Result<SceneSurface> {
+        let frame = self.frame()?;
         let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Reflective { branching: true }))
-            .with_frame(self.frame()?)
+            .with_frame(frame)
             .with_aperture(Aperture::rectangular(self.half_span_mm, self.half_length_mm))
-            .with_coating(self.coating.clone());
+            .with_coating(self.side.orient(self.coating.clone(), frame.axis()));
         Ok(SceneSurface::new(surface, plate_material.clone(), plate_material.clone()).named(name))
     }
 }
@@ -885,13 +1227,18 @@ pub struct FacetRow {
     pub pitch_mm: f64,
     /// Facets in the row.
     pub count: usize,
-    /// The facets' shared face normal; the coating's front points this way.
+    /// The facets' shared local `+z`. Each facet's front is the side this
+    /// points away from; see [`FacetSpec`] for the convention and
+    /// [`FacetRow::side`] for listing a stack the other way round.
     pub normal: Vec3,
     /// Half-extent across the row, along `normal × through`, mm. (`through` is
     /// the plate's thickness direction projected onto the facet.)
     pub half_length_mm: f64,
     /// One coating per facet, in row order.
     pub coatings: Vec<Arc<dyn Coating>>,
+    /// Which side of each facet the stacks in [`FacetRow::coatings`] are listed
+    /// from: the same side for every facet in the row.
+    pub side: CoatingSide,
 }
 
 impl FacetRow {
@@ -927,7 +1274,20 @@ impl FacetRow {
             normal: unit(normal, "facet normal")?,
             half_length_mm: positive(half_length_mm, "facet half-length")?,
             coatings,
+            side: CoatingSide::Front,
         })
+    }
+
+    /// The side every stack in the row is listed from.
+    ///
+    /// The facets of a row share a normal, so they share a front as well: this
+    /// is [`FacetSpec::with_side`] for the whole row, and
+    /// [`CoatingSide::Front`] — the facets' own front, the side the normal
+    /// points away from — unless it is called.
+    #[must_use]
+    pub fn with_side(mut self, side: CoatingSide) -> Self {
+        self.side = side;
+        self
     }
 
     /// The row's facets, each spanning the plate's thickness.
@@ -956,14 +1316,17 @@ impl FacetRow {
         for (index, coating) in self.coatings.iter().enumerate() {
             #[allow(clippy::cast_precision_loss)]
             let offset = self.pitch_mm * index as f64;
-            facets.push(FacetSpec::new(
-                self.first_center + self.step * offset,
-                half_span,
-                self.half_length_mm,
-                self.normal,
-                through,
-                coating.clone(),
-            )?);
+            facets.push(
+                FacetSpec::new(
+                    self.first_center + self.step * offset,
+                    half_span,
+                    self.half_length_mm,
+                    self.normal,
+                    through,
+                    coating.clone(),
+                )?
+                .with_side(self.side),
+            );
         }
         Ok(facets)
     }
@@ -976,33 +1339,17 @@ impl FacetRow {
 /// reach, because the parts of the facet beyond a face are outside the slab.
 pub const FACET_EDGE_MARGIN_MM: f64 = 0.05;
 
-/// The in-coupling prism of a reflective waveguide.
-///
-/// The prism is a medium of its own on the outside of one end face of the
-/// plate, which is what lets the guided beam exceed the ambient critical angle:
-/// air can carry `n sin θ ≤ 1` into the plate and the design wants more. The
-/// builder installs a refractive face between the prism and the plate and
-/// derives the direction the launch rays must have inside the prism
-/// ([`FacetArray::input_direction`]); the prism's own entrance face is a flat
-/// window and is not modelled.
-#[derive(Debug, Clone)]
-pub struct CouplingFace {
-    /// The prism's material, on the outside of the end face.
-    pub prism: Arc<dyn Material>,
-    /// Wedge tilt of the end face about y, degrees: 0 is a square-cut end, a
-    /// positive tilt leans the face's normal up.
-    pub tilt_deg: f64,
-    /// The guided beam's in-plane momentum `n sin θ` inside the plate.
-    pub guided_momentum: f64,
-    /// Design wavelength, nm: the index the launch direction is derived at.
-    pub wavelength_nm: f64,
-}
-
 /// A built facet-array waveguide.
+///
+/// The arrays the builder makes have no in-coupler: a part that puts light in
+/// is a value of its own ([`Coupler`]), and [`FacetArray::attach`] is where it
+/// meets the plate. A built array therefore describes a slab with its faces, its
+/// facets and its rim — and, once a coupler is attached, an end face instead of
+/// that edge's wall.
 #[derive(Debug)]
 pub struct FacetArray {
-    /// The scene: the two large faces, the facets, the in-coupling face and the
-    /// edge walls.
+    /// The scene: the two large faces, the facets, the edge walls and, once one
+    /// is attached, the in-coupler's face.
     pub scene: Scene,
     /// Surface id of the bottom face.
     pub bottom: usize,
@@ -1010,19 +1357,29 @@ pub struct FacetArray {
     pub top: usize,
     /// Surface ids of the facets, in the order they were added.
     pub facets: Vec<usize>,
-    /// Surface id of the in-coupling face, when one was asked for.
+    /// Surface id of the in-coupler's face, once [`FacetArray::attach`] has put
+    /// one on.
     pub coupler: Option<usize>,
     /// Surface ids of the edge walls, indexed by [`Edge::index`]; `None` where
-    /// no wall was built, which is the launch end when a coupler replaces it.
+    /// no wall was built, which is an edge opened with
+    /// [`EdgeWalls::open_edge`] and an edge an attached coupler closed.
     pub walls: [Option<usize>; 4],
-    /// The direction the launch rays must have inside the prism, when a
-    /// [`CouplingFace`] was built.
+    /// The direction the launch rays must have inside the prism, once a coupler
+    /// is attached.
     pub input_direction: Option<Vec3>,
     /// The guided beam's design direction inside the plate (unit, in the plate's
-    /// frame), when a [`CouplingFace`] was built.
+    /// frame), once a coupler is attached.
     pub guided_direction: Option<Vec3>,
     /// Plate thickness, mm.
     pub thickness_mm: f64,
+    /// Material between the two faces.
+    pub plate_material: Arc<dyn Material>,
+    /// Face half-width, mm.
+    pub half_width_mm: f64,
+    /// Face half-height, mm.
+    pub half_height_mm: f64,
+    /// The name prefix the surfaces carry, `name.bottom` and so on.
+    pub name: String,
 }
 
 impl FacetArray {
@@ -1032,11 +1389,65 @@ impl FacetArray {
         self.walls[edge.index()]
     }
 
-    /// The guided beam's design angle from the plate normal, radians, when a
-    /// [`CouplingFace`] was built.
+    /// The guided beam's design angle from the plate normal, radians, once a
+    /// coupler is attached.
     #[must_use]
     pub fn guided_angle_rad(&self) -> Option<f64> {
         self.guided_direction.map(|d| d.z.clamp(-1.0, 1.0).acos())
+    }
+
+    /// Attaches an in-coupler to this plate, and returns the id of its face.
+    ///
+    /// The part takes over the edge it names ([`Coupler::edge`]): its face goes
+    /// **in place of** the wall standing there, keeping that wall's id, or into
+    /// the slot if the edge was opened with [`EdgeWalls::open_edge`]. Either way
+    /// the plate closes on its other three edges as it did, the edge carries one
+    /// surface and not two, and no gap is left for a ray to slip through. The
+    /// edge's slot in [`FacetArray::walls`] becomes `None` in both cases, because
+    /// what closes it is a coupler and not a wall; the id is in
+    /// [`FacetArray::coupler`].
+    ///
+    /// The launch directions follow from the plate's own index at the coupler's
+    /// design wavelength ([`Coupler::launch`]), and are recorded in
+    /// [`FacetArray::input_direction`] and [`FacetArray::guided_direction`]. The
+    /// geometry does not move: this decides how the part is launched, not what
+    /// the part is.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if this array already has a coupler — a plate
+    /// has one way in — or if the part cannot couple the beam it was built for,
+    /// which [`Coupler::launch`] reports.
+    pub fn attach(&mut self, coupler: impl Into<Coupler>) -> Result<usize> {
+        let coupler = coupler.into();
+        if self.coupler.is_some() {
+            return Err(Error::InvalidParameter(
+                "this array already has an in-coupler, and a plate has one way in".into(),
+            ));
+        }
+        let plate_index = self.plate_material.nk(coupler.wavelength_nm()).re;
+        let launch = coupler.launch(plate_index)?;
+        let view = PlateView {
+            outline: Outline {
+                half_width_mm: self.half_width_mm,
+                half_height_mm: self.half_height_mm,
+                thickness_mm: self.thickness_mm,
+            },
+            plate_material: &self.plate_material,
+            name: &self.name,
+        };
+        let face = coupler.surface(&view)?;
+        let edge = coupler.edge();
+        let id = match self.walls[edge.index()].take() {
+            Some(wall) => {
+                self.scene.replace(wall, face);
+                wall
+            }
+            None => self.scene.push(face),
+        };
+        self.coupler = Some(id);
+        self.input_direction = Some(launch.input);
+        self.guided_direction = Some(launch.guided);
+        Ok(id)
     }
 }
 
@@ -1078,14 +1489,14 @@ pub struct FacetArrayBuilder {
     half_height_mm: f64,
     /// Facets, in insertion order.
     facets: Vec<FacetSpec>,
-    /// The in-coupling face, if any.
-    coupler: Option<CouplingFace>,
-    /// Coating on both faces, if any.
-    face_coating: Option<Arc<dyn Coating>>,
+    /// Stacks on the two faces, oriented for each.
+    face_coating: FaceCoating,
     /// Edge treatment of the side walls.
     walls: EdgeWalls,
     /// Name prefix.
     name: String,
+    /// The word the facets' names carry: `facet`, or `mirror` for a cascade.
+    facet_label: &'static str,
 }
 
 impl FacetArrayBuilder {
@@ -1101,10 +1512,10 @@ impl FacetArrayBuilder {
             half_width_mm: 10.0,
             half_height_mm: 5.0,
             facets: Vec::new(),
-            coupler: None,
-            face_coating: None,
+            face_coating: FaceCoating::default(),
             walls: EdgeWalls::default(),
             name: "facets".to_string(),
+            facet_label: "facet",
         })
     }
 
@@ -1142,20 +1553,31 @@ impl FacetArrayBuilder {
         self.facets.extend(row.facets(self.thickness_mm)?);
         Ok(self)
     }
-
-    /// Puts an in-coupling prism on the `−x` end face: a refractive face
-    /// between the prism and the plate, in place of that edge's wall.
+    /// Coats both large faces with one stack, each listed from **its own face's
+    /// front**: the bottom face's front is the ambient side, the top face's is
+    /// the plate's inside (see [`SlabBuilder::coat_faces`]). An AR stack, or an
+    /// ideal splitter for a study that should see only the facets.
     #[must_use]
-    pub fn coupler(mut self, spec: CouplingFace) -> Self {
-        self.coupler = Some(spec);
+    pub fn coat_faces(mut self, coating: Arc<dyn Coating>) -> Self {
+        self.face_coating = FaceCoating::both(coating);
         self
     }
 
-    /// Coats both large faces (an AR stack, or an ideal splitter for a study
-    /// that should see only the facets).
+    /// Coats the bottom face with a stack **listed from the ambient side**.
     #[must_use]
-    pub fn coat_faces(mut self, coating: Arc<dyn Coating>) -> Self {
-        self.face_coating = Some(coating);
+    pub fn coat_bottom(mut self, coating: Arc<dyn Coating>) -> Self {
+        let face_coating = self.face_coating;
+        self.face_coating = face_coating.with_ambient_side(Face::Bottom, coating);
+        self
+    }
+
+    /// Coats the top face with a stack **listed from the ambient side**, the
+    /// same way round as [`Self::coat_bottom`]; the reversal the top face's
+    /// frame needs is applied here.
+    #[must_use]
+    pub fn coat_top(mut self, coating: Arc<dyn Coating>) -> Self {
+        let face_coating = self.face_coating;
+        self.face_coating = face_coating.with_ambient_side(Face::Top, coating);
         self
     }
 
@@ -1163,8 +1585,9 @@ impl FacetArrayBuilder {
     ///
     /// A built array has an absorbing rim unless told otherwise, as
     /// [`SlabBuilder`] does, because a plate whose guided light leaves silently
-    /// through the rim reports an efficiency no part would have. The launch end
-    /// has no wall when a [`CouplingFace`] is set: the coupling face closes it.
+    /// through the rim reports an efficiency no part would have. An edge can be
+    /// left out of the rim with [`EdgeWalls::open_edge`]: that is the edge an
+    /// in-coupler is going on, and [`FacetArray::attach`] fills it.
     #[must_use]
     pub fn walls(mut self, walls: EdgeWalls) -> Self {
         self.walls = walls;
@@ -1182,7 +1605,7 @@ impl FacetArrayBuilder {
         let mut surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
             .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z_mm))?)
             .with_aperture(Aperture::rectangular(self.half_width_mm, self.half_height_mm));
-        if let Some(coating) = &self.face_coating {
+        if let Some(coating) = self.face_coating.on(face) {
             surface = surface.with_coating(coating.clone());
         }
         let side = match face {
@@ -1191,45 +1614,12 @@ impl FacetArrayBuilder {
         };
         Ok(SceneSurface::new(surface, front, back).named(format!("{}.{side}", self.name)))
     }
-
-    /// The in-coupling face and the directions it implies.
-    ///
-    /// # Errors
-    /// [`Error::InvalidParameter`] if the momentum does not fit the plate, or
-    /// if the prism cannot carry the refracted beam.
-    fn coupler_surface(&self, spec: &CouplingFace) -> Result<(SceneSurface, Vec3, Vec3)> {
-        let n_plate = self.plate_material.nk(spec.wavelength_nm).re;
-        let n_prism = spec.prism.nk(spec.wavelength_nm).re;
-        if !(0.0..1.0).contains(&(spec.guided_momentum / n_plate)) {
-            return Err(Error::InvalidParameter(format!(
-                "a guided momentum of {} does not fit a plate of index {n_plate}",
-                spec.guided_momentum
-            )));
-        }
-        let sine = spec.guided_momentum / n_plate;
-        let guided = Vec3::new(sine, 0.0, (1.0 - sine * sine).sqrt());
-        let tilt = spec.tilt_deg.to_radians();
-        let outward = Vec3::new(-tilt.cos(), 0.0, tilt.sin());
-        let input = taffeta_core::snell::refract(&guided, &outward, n_plate, n_prism).ok_or_else(|| {
-            Error::InvalidParameter(format!(
-                "a prism of index {n_prism} cannot carry the beam the plate's {n_plate} refracts"
-            ))
-        })?;
-        // The face spans the thickness, centred on the plate's mid-plane.
-        let half_span = self.thickness_mm / 2.0 / tilt.cos() + FACET_EDGE_MARGIN_MM;
-        let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
-            .with_frame(Frame::looking_along(
-                Vec3::new(-self.half_width_mm, 0.0, self.thickness_mm / 2.0),
-                outward,
-            )?)
-            .with_aperture(Aperture::rectangular(half_span, self.half_height_mm));
-        // The prism is outside, so it is on the face's front (−z) side.
-        let face = SceneSurface::new(surface, spec.prism.clone(), self.plate_material.clone())
-            .named(format!("{}.coupler", self.name));
-        Ok((face, input, guided))
-    }
-
     /// Builds the scene.
+    ///
+    /// The array is the slab and its optics: the two faces, the facets, and the
+    /// rim [`FacetArrayBuilder::walls`] asked for, minus any edge opened with
+    /// [`EdgeWalls::open_edge`]. It has no in-coupler, which is a part of its own
+    /// ([`FacetArray::attach`]).
     ///
     /// # Errors
     /// Propagates frame construction errors.
@@ -1239,49 +1629,41 @@ impl FacetArrayBuilder {
         let top = scene.push(self.face_surface(Face::Top)?);
         let mut facets = Vec::with_capacity(self.facets.len());
         for (index, spec) in self.facets.iter().enumerate() {
-            facets.push(scene.push(spec.surface(&format!("{}.facet{index}", self.name), &self.plate_material)?));
-        }
-        let mut coupler = None;
-        let mut input_direction = None;
-        let mut guided_direction = None;
-        if let Some(spec) = &self.coupler {
-            let (face, input, guided) = self.coupler_surface(spec)?;
-            coupler = Some(scene.push(face));
-            input_direction = Some(input);
-            guided_direction = Some(guided);
+            let name = format!("{}.{}{index}", self.name, self.facet_label);
+            facets.push(scene.push(spec.surface(&name, &self.plate_material)?));
         }
         let mut walls = [None; 4];
-        if !self.walls.is_open() {
-            let outline = Outline {
-                half_width_mm: self.half_width_mm,
-                half_height_mm: self.half_height_mm,
-                thickness_mm: self.thickness_mm,
-            };
-            for edge in Edge::ALL {
-                // The coupling face closes the launch end; a wall there would be
-                // a second surface in the same place.
-                if edge == Edge::MinusX && coupler.is_some() {
-                    continue;
-                }
-                walls[edge.index()] = Some(scene.push(self.walls.surface(
-                    edge,
-                    &self.name,
-                    outline,
-                    &self.plate_material,
-                    &self.ambient,
-                )?));
+        let outline = Outline {
+            half_width_mm: self.half_width_mm,
+            half_height_mm: self.half_height_mm,
+            thickness_mm: self.thickness_mm,
+        };
+        for edge in Edge::ALL {
+            if self.walls.edge_is_open(edge) {
+                continue;
             }
+            walls[edge.index()] = Some(scene.push(self.walls.surface(
+                edge,
+                &self.name,
+                outline,
+                &self.plate_material,
+                &self.ambient,
+            )?));
         }
         Ok(FacetArray {
             scene,
             bottom,
             top,
             facets,
-            coupler,
+            coupler: None,
             walls,
-            input_direction,
-            guided_direction,
+            input_direction: None,
+            guided_direction: None,
             thickness_mm: self.thickness_mm,
+            plate_material: self.plate_material,
+            half_width_mm: self.half_width_mm,
+            half_height_mm: self.half_height_mm,
+            name: self.name,
         })
     }
 }
@@ -1451,10 +1833,10 @@ mod tests {
         let coating: Arc<dyn Coating> = Arc::new(taffeta_core::coating::IdealCoating::splitter(0.5));
         let walls = EdgeWalls::polished()
             .edge(Edge::PlusX, WallBehaviour::Absorbing)
-            .edge(Edge::MinusY, WallBehaviour::Coated(coating));
+            .edge(Edge::MinusY, WallBehaviour::coated(coating));
         assert!(matches!(walls.behaviour(Edge::MinusX), WallBehaviour::Polished));
         assert!(matches!(walls.behaviour(Edge::PlusX), WallBehaviour::Absorbing));
-        assert!(matches!(walls.behaviour(Edge::MinusY), WallBehaviour::Coated(_)));
+        assert!(matches!(walls.behaviour(Edge::MinusY), WallBehaviour::Coated { .. }));
         assert!(!walls.is_open());
         // The default rim is absorbing on all four edges.
         let default = EdgeWalls::default();
@@ -1514,6 +1896,63 @@ mod tests {
             beam *= 1.0 - reflectance;
         }
         assert!(beam.abs() < 1e-15);
+    }
+
+    #[test]
+    fn a_mirror_becomes_the_facet_its_tilts_describe() -> Result<()> {
+        // What makes the cascade a facet array: the facet has to rebuild the
+        // frame the Euler tilts gave, or every surface of the cascade would move
+        // by rounding. A mirror's normal is that frame's local +z and its
+        // in-plane axis its local +x.
+        let center = Vec3::new(1.0, 2.0, 3.0);
+        for tilts in [
+            (0.0, 0.0, 0.0),
+            (0.0, 45.0, 0.0),
+            (10.0, 20.0, 30.0),
+            (-7.5, 33.0, 12.25),
+            (90.0, 0.0, 0.0),
+            (0.0, 90.0, 0.0),
+        ] {
+            let spec = MirrorSpec::new(
+                center,
+                2.0,
+                4.0,
+                tilts,
+                Arc::new(taffeta_core::coating::IdealCoating::splitter(0.3)),
+            )?;
+            let facet = spec.to_facet()?;
+            // The half-sizes keep their axes: width along local x, height along y.
+            assert!((facet.half_span_mm - 2.0).abs() < 1e-15, "{tilts:?} span");
+            assert!((facet.half_length_mm - 4.0).abs() < 1e-15, "{tilts:?} length");
+            let want = Frame::from_tilts_deg(center, tilts.0, tilts.1, tilts.2)?;
+            let got = facet.frame()?;
+            let (want_origin, got_origin) = (want.origin(), got.origin());
+            for axis in 0..3 {
+                assert!(
+                    (want_origin[axis] - got_origin[axis]).abs() < 1e-15,
+                    "{tilts:?}: origin {want_origin:?} against {got_origin:?}"
+                );
+            }
+            let (want_rotation, got_rotation) = (want.rotation_matrix(), got.rotation_matrix());
+            let worst = want_rotation
+                .iter()
+                .zip(got_rotation.iter())
+                .fold(0.0_f64, |worst, (want, got)| worst.max((want - got).abs()));
+            assert!(worst < 1e-15, "{tilts:?}: the frames differ by {worst:e}");
+            // The cascade's own geometry is a single tilt about y, and there the
+            // two frames agree bit for bit — which is why the 40-mirror trace
+            // does not move.
+            if tilts == (0.0, 45.0, 0.0) {
+                assert!(
+                    want_rotation
+                        .iter()
+                        .zip(got_rotation.iter())
+                        .all(|(want, got)| want.to_bits() == got.to_bits()),
+                    "a 45° tilt must rebuild the same frame to the last bit"
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

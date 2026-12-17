@@ -57,7 +57,7 @@ pub mod surface;
 pub mod types;
 
 pub use aperture::Aperture;
-pub use coating::Coating;
+pub use coating::{Coating, CoatingSide, Reversed};
 pub use differential::{DifferentialKind, Footprint2D, RayDifferential, ReducedDifferential};
 pub use error::{Error, Result};
 pub use frame::{CoordinateBreak, Frame};
