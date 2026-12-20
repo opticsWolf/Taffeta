@@ -76,7 +76,9 @@ citation, a test as `path::test_name`, the plan by the word — so the numbers c
 be checked against the file; they were recounted for this revision by exactly
 that rule. The worker reports are the richest
 source; the plan review tables are the authority where the two disagree, because
-they were re-measured on a quiet machine.
+they were re-measured on a quiet machine. The counts in the table and the
+722-row figure are the 2026-12-14 revision's snapshot; the 2026-12-20 amendment
+adds rows in §5.23–§5.29 and leaves the raw-data files unchanged (§8).
 
 ### Layout
 
@@ -84,7 +86,7 @@ they were re-measured on a quiet machine.
 impact graph: which change moved which metric. §4 is the solution paths: for
 each problem, the alternatives that were tried and why the winner won. §5 is
 the per-subsystem reference material, three tables each, closing with a
-"which method when" table (§5.23). §6 lists the targets still open. §7 collects
+"which method when" table (§5.29). §6 lists the targets still open. §7 collects
 the contradictions between sources and the sources that could not be read. §8
 indexes the raw data. §9 records this document's own changes.
 
@@ -152,6 +154,9 @@ Gaps recorded on day one, both later closed:
 | 36 | I5 conservative sag-slab miss cull | 0 false negatives in ~510 000 trials; saves 7–51 % of Newton calls over the shape's domain, and 72–74 % (freeform) / 95–99 % (stray rays) in the aperture-clipped waveguide search | accepted, split per caller by the owner | `6c41af4` | same report |
 | 37 | I3 compensated path length, I4 self-intersection by identity | Neumaier OPL; eight-ULP origin floor closes the 1e-10 mm thin-gap failure; waveguide traces 11–14 % faster | accepted | `6c41af4` | [`2026-12-11_task-i-num-of-docs-plan-2026-12-md-phase-i-items-i3-compensa_7a5957.md`](results-data/worker-reports/2026-12-11_task-i-num-of-docs-plan-2026-12-md-phase-i-items-i3-compensa_7a5957.md) |
 | 38 | I1 build settings: `codegen-units = 1`, `x86-64-v3`, PGO | `codegen-units = 1` rejected (−13 % on seq); v3 +3–14 % on the waveguide, neutral elsewhere; PGO +5–22 %; PGO+v3 +18–34 % waveguide/facet | default profile kept; `scripts/pgo-v3.sh` added | `64f41cc`, `1fc8ce5` | no worker report; plan §"Phase I review (I1)" and the table in §5.7 |
+
+The H2 facet-array numbers in row 31 were measured on the swapped-media launch;
+the regenerated film grade, reflectance, ledger and tree values are in §5.25.
 
 ### 2026-12-12 — Phases J and K, and the two experiments
 
@@ -259,6 +264,30 @@ touches only `viewer/`.
 | 94 | The same mirror guard in M1c's estimator, `normalize_channel_pair`, left open by the roof review and sent back | re-weighting the mirrored pentaprism was out by `0.9996` relative — the delivered map `2.6e-4` of the retrace's, `2.4e3` low, and `2.7e-2` on the roofed part — and now matches a full polarized retrace to `3.5e-16` and `1.0e-15` for five input states; a design aimed at an uncoated ideal mirror is refused by name; existing M1c numbers are bit-for-bit unchanged | accepted | `707f6e6`, landed as `2bd2ae7` | [`2026-12-14_close-the-reweight-mirror-guard-now_d2a419.md`](results-data/worker-reports/2026-12-14_close-the-reweight-mirror-guard-now_d2a419.md) |
 | 95 | Plan: P1–P4 after the roof prisms, every one opt-in | no measurement of its own: the roof's pupil split and ridge width through a Jones pupil into the existing PSF/MTF (P1), phase-correcting roof coatings and a P-coating design helper, after checking thin films past the critical angle (P2), compound prisms of convex parts, cemented or air-spaced (P3), and concave solids only if a need appears (P4) | recorded; the default stays the bare TIR roof, ideal mirrors, convex solids and no diffraction | `11f7ac2` | plan §"After the roof prisms: pupil splitting, roof coatings, compound solids" |
 
+### 2026-12-15 — the viewer refinement
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 96 | Viewer refinement: four viewports (perspective, top, side, front) with maximize and per-cell fit, a ray-tracer config pane, a docked colour/sources/hero pane, an RGB source editor with a locked catalogue, a hero batch table and plot, tooltips, light and dark themes, and inspector edits with undo/redo | 40-mirror cascade frame median `3.26 ms` for one maximized cell and `2.51 ms` for four cells; 64 edits per design with undo/redo; 38 workspace tests pass with formatting, Clippy and release build | accepted | `b07b717` | [`viewer/taffeta-viewer/refine-report.md`](../viewer/taffeta-viewer/refine-report.md) |
+
+### 2026-12-16 — the wide BVH experiment
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 97 | `obvhs` 0.4.0 eight-wide BVH as `ObvhsBroadPhase` behind `BroadPhase`, default-off cargo feature `obvhs`, bit-identical to `LinearScan` and `Bvh` | 1.2–1.4× faster than `Bvh` above ~250 surfaces (`1.39×` at 5 006 surfaces), half the memory, but **3.2× slower on the 40-mirror cascade** (`0.31×`) | kept opt-in; `Bvh` stays the default; no surface-count threshold | `602e3b1` | [`docs/obvhs-broadphase-report.md`](obvhs-broadphase-report.md) |
+
+### 2026-12-17 — coating side, incidence-aware re-weighting and detector Stokes
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 98 | `CoatingSide` and `Reversed`, facets/rows/mirrors/rims sides, `coat_top`/`coat_bottom` from the ambient side; the in-coupling prism as its own part (`coupler.rs`); `CascadeBuilder` through `FacetArrayBuilder` | media swap fixed: 1.40 design momentum arrived at `1.3507252762758684`, now `1.3999999999999997`; film grade 20 → 50 nm became 30 → 60 nm; cascade bit-identical (`0.998×` median, paired `−0.0007 ± 0.0158 ms`); Python suite 137 passed | accepted; facet-array numbers regenerated | `bd4f01d` | [`docs/coating-side-report.md`](coating-side-report.md) |
+| 99 | Audit of coating side: wedge launch validation, Sobol H2 reference, honest film-grade and tube-sheet fixtures, two open bugs recorded | launch that cannot cross into the plate now refused on every edge; H2 reference on 16,384 Sobol points reads `0.135580` against roulette `0.137300 ± 0.001287`; scalar table ambiguous past depth 11; detector Stokes summed in hit bases | wedge/Sobol/fixtures fixed; two bugs opened and closed in rows 100 and 103 | `d5b98f6` | [`docs/coating-side-audit.md`](coating-side-audit.md) |
+| 100 | Scalar/spectral re-weight tables keyed on incidence cosine and side; detector Stokes carried into detector x/y before summing | depth 10–14 exact: scalar cell errors `1.73e-18` (None), `3.64e-17` (Signature), XYZ `2.60e-18`; `FACET_SCALAR_DEPTH` back to 14; two y-polarized beams give `(1, −1, 0, 0)`; 40-facet weight-window S1/S2/S3 `1.04/0.52/0.49 SE` on 512 seeds | accepted | `acb5f6b` | [`docs/reweight-stokes-report.md`](reweight-stokes-report.md) |
+| 101 | Cost benchmark of incidence-aware re-weighting and detector-frame Stokes against `d5b98f6` | scalar build +4–27 %, facet evaluation +31–78 % (about `0.37–1.14 µs`), polarized and M1c within 9 %; Stokes deposit `3.916 → 9.095 µs` per 366 hits (`+5.18 µs`, `14.2 ns/hit`) | accepted; optimization followed | `891c48a` | [`docs/reweight-perf-report.md`](reweight-perf-report.md) |
+| 102 | Optimize incidence-aware re-weighting and detector Stokes: compact scalar table, shared signature history, closed-form cached detector axes | scalar evaluation `0.47–0.76×` baseline, retained bytes `−17…26 %`, 8-facet Signature build `0.946×`; Stokes deposit `0.838×` (`9.709 → 8.133 µs`); net vs `d5b98f6` scalar eval `0.68–0.96×`, build `1.03–1.21×`, bytes `1.05–1.25×` | accepted | `b12f53d` | [`docs/reweight-optimize-assessment.md`](reweight-optimize-assessment.md) |
+| 103 | Detector Stokes: rotate the incidence Stokes vector by a cached 2×2 basis rotation instead of per-hit field projection | `6,144` hits match the field-projection oracle: S0 bit-identical, worst component `1.14e-15`; Stokes deposit `8.1448 → 6.1348 µs` per 366 hits (`0.7532×`, about −25 %) | accepted; old path kept only as test oracle | `736a146` | [`docs/stokes-rotation-report.md`](stokes-rotation-report.md) |
+| 104 | Plan: D1 projecting sensor response, D2 coherent and partially coherent detection, and optional cheaper Stokes deposit (O1 per-beam rotation, O2 exact normal skip) | no measurement of its own; current detector stays the incoherent power-preserving rotation model, plan order D2 before D1 | recorded; D1/D2 and O1 opened in §6 | `89b47a2`, `027cbf6` | plan §"Detector response and coherence" |
+
 ## 3. Impact graph
 
 Which change moved which metric, by how much, and what it enabled or blocked.
@@ -297,6 +326,8 @@ Every row is measured; the deltas are the ones the sources quote.
 | K1 cutoff roulette (`e525c41`) | 1 % ray count, 40 facets | −6.8 % with the bias floor removed | J3, J2 and H2b measurements become meaningful |
 | L4 waveguide differentials (`11c9f60`) | expansion plate, 4 096 rays | 1.634 ms against 1.450 ms off (1.13×), estimator 0.158 ms | `Tracer::with_differentials` on the scalar and the polarized loop |
 | L4 off-path A/B, waveguide rows (`11c9f60`) | H2 40-facet and 2-D plate, six workloads | −6.6 … +3.2 %, except one −17.5 % that is unexplained and not claimed (§7) | `trace_diff.rs` as its own CGU, `DetectorHit` and `LoopScratch` at their `main` layouts |
+| `obvhs` wide BVH (`602e3b1`) | synthetic slab vs 40-mirror cascade | 1.2–1.4× over `Bvh` above ~250 surfaces and half the memory, but 3.2× slower on the 43-surface cascade | kept opt-in (`obvhs` feature off); §5.23 |
+| Coating side and cascade on the facet builder (`bd4f01d`) | 40-mirror cascade `trace_field` | 0.9120 → 0.9105 ms median (0.998×), extraction 0.9432 → 0.9327 ms (0.989×), within noise | cascade bit-identical; §5.25 |
 
 ### 3.3 Polarization
 
@@ -309,6 +340,7 @@ Every row is measured; the deltas are the ones the sources quote.
 | G1 per-thread branch buffer (`e63f13f`) | seq polarized/scalar | 1.45× → 1.40× | boundary of the 1.4× goal |
 | H1 fused `Coating::answer` (`d1f754b`) | navette uncached polarized/scalar | ≈ 2× → 1.05× | real coatings are now nearly free |
 | G1 invariants + F's `turning_pair` (`d0c490d`, `e63f13f`) | energy lost on conical orders | up to 60 % of one state, now 0 | 12 fixtures × 3 invariants pin it |
+| Detector Stokes frame (`acb5f6b`, `736a146`) | eyebox Stokes deposit, 366 hits | incidence basis 3.916 → detector axes 9.095 µs (2.323×), cached closed-form axes 0.838× to 8.133, rotation 8.1448 → 6.1348 µs (0.7532×) | S0 byte-identical; orthogonal pair stays unpolarized; §5.28 |
 
 ### 3.4 Sampling and statistics
 
@@ -328,6 +360,7 @@ Every row is measured; the deltas are the ones the sources quote.
 | M3 + M2 (`1e3dcee`) | variance per ray, polarized H2 | 38.5× efficiency and 39.7× map RMS lower than M2 alone (2.611e-7 against 1.006e-5; 6.523e-6 against 2.589e-4) | wins in wall clock below about 0.05 % |
 | M3 splitting (`1e3dcee`) | splits per path on the three scenes | 1.00 mean, 1 maximum, 0 cap hits; the adversarial table with `max_splits = 2` is the only place it fires (15.10 mean) | all of the measured gain is roulette |
 | M3 `TraceConfig` (`1e3dcee`) | configuration type | `weight_window` moved to `Tracer::with_weight_window`; `TraceConfig` keeps all-`Copy` fields, three test files reverted to zero diff | no public break for existing callers |
+| Incidence-aware scalar re-weighting (`acb5f6b`, `b12f53d`) | scalar table build, evaluation and bytes | against `d5b98f6`: build 1.03–1.21× and bytes 1.05–1.25×; evaluation after optimization 0.68–0.96× (was 1.31–1.78×) | exact at depth 10–14; §5.27 |
 
 ### 3.5 Light levels and beams
 
@@ -451,7 +484,9 @@ added ten more rows below: seven of those were silent, and again none of the ten
 was found by a test already in place — what found them was a 3-D field oracle
 written against the solid's own planes, a review doing the arithmetic on a
 textbook ratio, an ablation table whose two rows contradicted each other, and the
-owner reading a colour map that was really a luminance map.
+owner reading a colour map that was really a luminance map. The coating-side,
+re-weighting and detector-Stokes work added six more rows: all were silent until
+a fixture or an audit compared the code with an independent reference.
 
 | Defect | Metric it corrupted | Before → after | Caught by |
 |---|---|---|---|
@@ -476,6 +511,12 @@ owner reading a colour map that was really a luminance map.
 | An uncoated ideal mirror between two different media given a window's amplitudes (`42c5261`) | every polarized trace through a mirrored prism face | Fresnel's `r` for a glass–air window instead of the mirror's own weight — 2 % of the power at 22.5°, `0.0199` delivered of a `0.9578` beam → the branch's own `√weight`, pinned to `1e-16`; the existing test used equal indices, where `r = 0` and a zero-power guard returned the ideal answer | the 3-D oracle, which disagreed on the one face no test covered |
 | The same defect in M1c's `normalize_channel_pair` (`707f6e6`) | every re-weighted design on a mirrored face | the mirrored pentaprism `0.9996` relative out — its delivered map `2.6e-4` of the retrace's (`2.4e3` low, two mirrors each given a window's reflection) and the roofed part `2.7e-2` of it → `3.5e-16` and `1.0e-15` against a full polarized retrace, and a design aimed at an uncoated mirror refused by name | the roof review's follow-up list; the first pass left it open on purpose and the coordinator sent it back, the only row here caught by a person rather than by a test or a table |
 | The first ΔE00 view dominated by lightness (`a272d66`) | the chroma the colour dashboard exists to show | every cell compared with the white at the scene's luminance, so a cascade spanning about 40× in Y read 48.7 of full ΔE00 against a 0.0031 Δu′v′ → the default compares each cell with the white scaled to that cell's Y, chroma only, reading 3.89 with the lightness difference zero by construction | the owner's read of the first dashboard: the map was the luminance map again |
+| The in-coupling interface media were swapped (`bd4f01d`) | every traced facet-array number | a design momentum of `1.40` arrived at `1.3507252762758684` (50.56° against 53.13°) because the prism sat on the front; swapped to plate front / prism back → `1.3999999999999997` over five launch rays; grade `20 → 50 nm` became `30 → 60 nm`, delivered `0.4970 → 0.5270` | the ignored `the_interface_refracts_the_launch_onto_the_guided_beam` un-ignored and failing |
+| An in-coupling launch allowed when `g·a ≥ 0` (`d5b98f6`) | every tilted prism bench | equal indices, 60° wedge, 53.13° design: the solver returned the guided ray unchanged with `g·a ≈ +0.1196`, so a back-side launch could not hit the face → tilt range and crossing into the plate validated on every edge | the audit checking `launch` against the face normal |
+| Tensor-grid deterministic reference for polarized H2 (`d5b98f6`) | the H2 differential reference's convergence | 16² read `0.146107`, 32² dipped to `0.127285`, 64² `0.137028`, 128² `0.137057`, while all-detector barely moved; raw in-box dipped with spreading off → 16,384 fixed Sobol points with scaled cutoff read `0.135580` against roulette `0.137300 ± 0.001287` | the audit sweeping differential and raw maps together |
+| Scalar table applied the first observed weight to every incidence (`d5b98f6`, fixed `acb5f6b`) | scalar re-weighting of any path meeting one key at two angles | depth 12–14 cell errors `1.70e-6`, `1.70e-6`, `2.42e-6`; a depth-12 beam reconstructed `5.203704853e-5` against traced `5.544423719e-5` → incidence cosine and side per query, depth 14 errors `1.73e-18` (None) and `3.64e-17` (Signature); conflicting delivered queries refused by name | the audit comparing table power against a full retrace by depth |
+| Detector Stokes summed in each hit's incidence basis (`d5b98f6`, fixed `acb5f6b`) | every eyebox Stokes map mixing normal and oblique hits | the same y field read `(0.5, −0.5, 0, 0)` at normal and `(0.5, +0.5, 0, 0)` at oblique; the old deposit gave `(1, 0, 0, 0)` instead of `(1, −1, 0, 0)`; Python S1 deficit `0.000237369886` → transport to detector x/y before summing restores `(1, −1, 0, 0)` and `S1 = -S0`; `736a146` rotates with a cached 2×2 basis matrix | the audit's two-ray probe; Python facet test |
+| The old film grade read "worse than doing nothing" (`d5b98f6`) | the film-grade justification | old `20 → 50 nm` min/max `0.314748` beats old flat-50 `0.206266`; it loses on nine-point (`0.314748` against `0.502444`) → comparison narrowed to min/max at equal mean film thickness, nine-point floors kept separate | the audit re-running the old fixture |
 
 The thread is the one §3.7 records too: the gates were green. L4's Coddington
 check, its finite-difference table and its tube comparison all passed with the
@@ -901,7 +942,7 @@ from and the commit it belongs to.
 | An uncached per-leaf walk instead of the prefix cache | every detector leaf walks its own path again | `1.2427 ms` and `7.3843 ms`; the cache is **14.48×** at `1e-4` and **15.74×** at `1e-6` faster | rejected; the first version lost this comparison, `0.0618` against `0.0517 ms`, to an allocation |
 | One trace per wavelength whether the scene disperses or not | the simple spectral rule: N traces for N wavelengths | 64 λ: `222.34 ms` of building against `0.7097 ms` of evaluation | **rejected for a non-dispersive scene**: one shared trace (`traced_per_wavelength == false`), per-λ only where a grating or a dispersive glass separates the wavelengths |
 | A default `Auto` merge result as the table's source | no second trace; the default result already exists | a merged arrangement has no per-piece `PathSignature`, so the table cannot be built at all | rejected: `MergePolicy::Signature` — which `trace_scalar_reweight` uses by default — `Auto { preserve_signature: true }`, or `None` |
-| The re-weighted estimate as the final answer, with no bound | whatever the cutoff dropped is simply not counted | a design that amplifies a culled ghost reads low with nothing to show it; the depth-cut case carries a bound of `0.90` for a `7.6e-6` delivered difference | rejected: every evaluation reports `culled_power_bound`, and a bound above tolerance means retrace (§5.23) |
+| The re-weighted estimate as the final answer, with no bound | whatever the cutoff dropped is simply not counted | a design that amplifies a culled ghost reads low with nothing to show it; the depth-cut case carries a bound of `0.90` for a `7.6e-6` delivered difference | rejected: every evaluation reports `culled_power_bound`, and a bound above tolerance means retrace (§5.29) |
 
 Why it won: a design search is one geometry and hundreds of coating sets, so the
 trace is the expensive part and the answer is a function of amplitudes alone.
@@ -943,6 +984,75 @@ walk of the solid's own planes, which is how a phase error that loss and DOP
 could not see, and a mirror that had been given a window's amplitudes, both
 surfaced. The textbook ratio lost to arithmetic, and that is the rule: a number
 that cannot state its own geometry is not a reference.
+
+### 4.21 Wide BVH: keep `obvhs` as an opt-in beside `Bvh`
+
+Every number in this table is §5.23's.
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| `LinearScan` | tests every surface | wins below 7 surfaces; `Bvh` is 2.05× faster at 56 and 420× at 10 006 | reference and fallback; crossover unchanged |
+| `Bvh` default | binary BVH with front-to-back entry ordering | 1.2–1.4× slower than the wide tree above ~250 surfaces, but 3.2× faster than it on the 40-mirror cascade | **kept as the default**, because the crate's current scenes are 3–45 surfaces |
+| `ObvhsBroadPhase` (`obvhs` 0.4.0, feature `obvhs`) | eight-wide compressed `f32` CWBVH, SSE traversal, same `surface_bounds` boxes | 1.2–1.4× faster than `Bvh` above ~250 surfaces, `36–44 %` cheaper query and `70 %` fewer candidates on slabs, half the memory; bit-identical answers | **kept as an option**, off by default; no surface-count threshold, because shape matters more than size |
+| Hybrid wide walk with entry-distance child order | wide node test with the cascade's missing distance ordering | not built | deferred: the one experiment worth a second day |
+
+Why it won: the wide tree is the better tree on a deep slab — smaller nodes,
+fewer candidates, half the bytes — but its flat per-node cost and octant order
+lose on the shallow, distance-ordered cascade the crate actually traces. A
+feature flag keeps the measured win available for a future large facet array
+without making today's default scene slower.
+
+### 4.22 Coating side and the in-coupling interface
+
+Every number in this table is §5.25's or §5.26's.
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| Treat every stack as listed from the normal's own side | the old `FacetSpec` documentation | side-symmetric fixtures hid the error; an asymmetric lossy stack reflects differently from each side (`R` differs `0.030–0.048`) while power `T` agrees to `1.2e-15` | rejected: front is local `−z`; `CoatingSide` states the side explicitly |
+| Flip the geometry to change a coating's side | rotate the surface frame | would move ids and frames | rejected: `Reversed` flips `front` in all four doors, `orient` returns the same `Arc` when sides agree |
+| Keep `CouplingFace` as a builder option, or add a second interface face | a builder field and a coincident face | `attach` replaces the wall or fills an open-edge hole, keeps the wall's id and length, and a 5 × 5 launch grid sees one interface with no double hit | rejected: the prism is a part (`IncouplingPrism`), one interface, one way in |
+| Keep prism front / plate back | the inherited `SceneSurface::new(surface, prism, plate)` | a 1.40 momentum became `1.3507252762758684`; plate front / prism back gives `1.3999999999999997` over five launch rays | corrected; every reflective facet-array number regenerated, grade `20 → 50` to `30 → 60 nm` |
+| Trust the old launch for the H2 differential reference | 16 × 16 tensor grid of the old launch | 16² `0.146107`, 32² `0.127285`, 64² `0.137028`; eliminated by a 16,384-point Sobol reference at `0.135580` against roulette `0.137300 ± 0.001287` | rejected: tensor grid aliased facet path cuts |
+| Let `launch` accept a wedge whose ray cannot cross into the plate | no crossing check on the outward tilt | equal indices, 60° wedge, 53.13° design returned the guided ray unchanged with `g·a ≈ +0.1196` | rejected: tilt and crossing validated on every edge |
+
+Why it won: a coating side and an interface's two media are geometry, not
+convention. Stating the side on the surface and making the prism a part that
+replaces one wall fixes both the silent reversal and the double-interface risk,
+while leaving the cascade bit-identical and every existing frame where it was.
+
+### 4.23 Incidence-aware scalar re-weighting
+
+Every number in this table is §5.27's.
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| One default weight per `(surface, region, branch)` | the original scalar table (first observed weight) | exact through depth 11; depth 12–14 cell errors `1.70e-6`, `1.70e-6`, `2.42e-6` on paths meeting a face at a second angle | rejected: incidence cosine and side tracked per query, depth 14 errors `1.73e-18` (None), `3.64e-17` (Signature), XYZ `2.60e-18` |
+| Refuse every multi-angle key, or cut the test depth to 11 | avoids the ambiguity | discards valid ghost deliveries from depth 12 on | rejected: conflict checked only on delivered queries, only genuine conflicting weights (> 32 eps) refused with key named |
+| Coarser cosine bins or delayed incidence storage | cheaper trace-side history | can conflate valid defaults or lose earlier observations after merges | rejected: full cosine bits kept; exact history |
+| Compact table with extra defaults only for multi-angle keys, and `Rc` signature history | remove evaluation and byte cost of the new history | evaluation `0.47–0.76×` baseline, retained bytes `−17…26 %`, 8-facet Signature build `0.946×`; net vs `d5b98f6`: build `1.03–1.21×`, eval `0.68–0.96×`, bytes `1.05–1.25×` | **adopted**; exactness and multiplication order unchanged |
+
+Why it won: the scalar table's contract is exactness against a retrace, and a
+delivered path can meet the same public event at two incidence angles. Keying
+the history on the exact angle and side restores depth 14 and turns an ambiguity
+into a named refusal, while the compact representation buys back the evaluation
+regression and most of the byte cost.
+
+### 4.24 Detector Stokes: which frame to sum in
+
+Every number in this table is §5.28's.
+
+| Alternative | What it does | Best measured result | Verdict |
+|---|---|---|---|
+| Sum each hit's incidence-basis Stokes | the original eyebox deposit | two y-polarized beams gave `(1, 0, 0, 0)` instead of `(1, −1, 0, 0)`; Python S1 deficit `0.000237369886` | rejected: bases differ between normal and oblique hits |
+| Fixed detector-plane field projection | project the field onto detector x/y with a response model | not implemented as the default; favours one transverse polarization at oblique incidence | left as opt-in D1; default is the power-preserving rotation model |
+| Shortest rotation of the field to detector `+z`, recomputed per hit | carry the complex field into detector axes | `(1, −1, 0, 0)` to round-off; S0 byte-identical | replaced by the cached rotation below, kept as test oracle |
+| Closed-form cached 2×2 rotation of the incidence Stokes, exact `+z` skipped | apply `cos 2α`, `sin 2α` and the handedness sign from a 16-entry exact-direction cache | projection cost `2.323×` `d5b98f6`; cached axes `0.838×`; final rotation `8.1448 → 6.1348 µs` per 366 hits (`0.7532×`), matching the field oracle to `1.14e-15` on `6,144` hits with S0 bit-identical | **adopted** (`736a146`); broad near-normal skip rejected |
+
+Why it won: a detector measures in its own axes, so the sum has to be taken
+there — but once the incidence Stokes exists, rotating it by a cached 2×2 matrix
+gives the same answer as re-projecting the field and removes the per-hit complex
+projection. S0 stays untouched, which is what consumers using the scalar power
+depend on.
 
 ## 5. Reference material, by subsystem
 
@@ -1150,6 +1260,10 @@ Optiland's surface 4; 0.5876 µm primary; fields 0°, 14°, 20°.
 | Guided roulette, 40 facets at 1 % | 26.1 ms / 1 564 rays | deterministic 13.4 ms; eyebox-aware 22.4–24.9 ms | — | Phase H configuration, 5 seeds | J3 report; K1 review |
 | Guided roulette, 2-D at 1 % | 21 961 rays, 355.5 ms | eyebox-aware 21 789 rays, 405.3 ms | 11 % faster in wall time | round 2 | J3 round 2 report |
 | RQMC on the draws (J2), 40 facets / 2-D / fold | 1 350 vs 1 475; 7 803 vs 9 351; 3 275 vs 3 150 rays | — | 1.09× / 1.20× / 0.96× | 24 seeds, Phase H configuration | J2 report; plan §"J2 review" |
+
+Note (2026-12-20): the 40-facet tree-size row above was measured on the
+pre-fix coupler launch; the regenerated counts, with 30/20/10 facets and the
+2-D array, are in §5.25.
 
 #### Rejected or missed
 
@@ -1379,6 +1493,11 @@ Source for every row: plan §"Phase I review (I1: build settings)", measured
 | Platforms with a wheel | Linux x86_64, Linux aarch64, macOS universal2, Windows | — | artifacts-only CI | `e63f13f` |
 | Publishing | nothing published; no token, no `id-token`, no environment in the workflow | — | workflow file | `e63f13f` |
 
+Note (2026-12-20): the wheel's suite count reaches 137 passed at `bd4f01d`
+(`test_coating_side.py` 8, `test_facets.py` 11, `test_reweight.py` with
+`test_coatings.py` 12) and again at the reweight-stokes branch; §5.25 and §5.28
+carry the binding checks.
+
 #### Benchmarks
 
 | Case | Measurement | Baseline | Ratio | Conditions | Source |
@@ -1413,6 +1532,7 @@ captures are the viewer's numbers and are in §5.22.
 | Move to `viewer/` with its own workspace and lock file | `gpui-kit` and `wgpu` never enter the engine build, tests or `Cargo.lock` | accepted | `e5a5943`, `9622248` |
 | Ray colours | replaced the hand-made ramp with `taffeta-color` | accepted | `91448fd` |
 | V colour dashboard: spectral display through navette, a cancellable hero trace, the heatmaps, u′v′ diagram and summary | the cascade's chroma-only ΔE00 maximum `3.89` against `48.7` full; §5.22 carries the reference values and captures | accepted; the native shell moved to `gpui` 0.2.2 + `gpui-component` 0.5.1 by the owner's decision | `a272d66` |
+| Refinement: 2×2 viewports, ray-tracer config pane, docked colour/sources/hero pane, RGB source editor, hero batch table and plot, inspector edits with undo/redo | frame median `3.26 ms` for one maximized cell and `2.51 ms` for four; 64 edits per design; §5.24 carries the tests | accepted | `b07b717` |
 
 Rejected: an `egui` shell (the plan records `gpui-kit` chosen instead, and the
 window/render split that follows from it), keeping the viewer crates in
@@ -1456,6 +1576,11 @@ under a finite-distance point source (d = 10 mm), which M1 refuses by name.
 | M1 against that scene | refuses, naming the reason | exact | `…::m1_refuses_curved_plate_and_point_source_by_name_while_l3_maps_both` | `0c3a228` |
 | Caustic fold on the curved plate | warned; flipped tubes and flipped energy > 0 | — | `…::curved_plate_caustic_fold_is_detected_and_reported` | `0c3a228` |
 | Tube map at 1, 4 and 8 threads | bit-identical values, energy, sheet count and fold report | exact | `…::tube_map_is_bit_identical_across_1_4_and_8_threads` | `0c3a228` |
+
+Note (2026-12-20): the 40-facet sheet bookkeeping row above was measured on the
+pre-fix coupler launch. On the corrected launch the 12² fixture gives 30 sheets
+for 30 delivered path keys (66 at 24²), and the test now checks
+`sheet_count == paths.len()`; §5.26 has the table.
 
 #### Benchmarks
 
@@ -1543,6 +1668,11 @@ M3 rows are opt-in; the default loops are compiled out and bit-identical.
 |---|---|---|---|---|
 | 256-seed unbiasedness, 40-facet array | scalar 1.39 SE, S0 1.55 SE, S1/S2/S3 0.55/0.45/1.01 SE | 3 SE | `crates/taffeta-waveguide/tests/weight_window.rs::unbiased_256_seeds_scalar_and_stokes_on_40_facet_array` | `1e3dcee` |
 | … 2-D expansion plate | scalar 2.90 SE, S0 2.90 SE, S1/S2/S3 0.06/0.26/0.73 SE | 3 SE | `…::unbiased_256_seeds_scalar_and_stokes_on_2d_plate` | `1e3dcee` |
+
+Note (2026-12-20): the 40-facet Stokes row above was taken in per-hit incidence
+bases. The check is now `unbiased_scalar_and_stokes_on_40_facet_array`, uses 512
+seeds for S1–S3 and sums in detector axes, reading S1/S2/S3 `1.04 / 0.52 / 0.49 SE`
+(scalar `1.82 SE` and S0 `2.04 SE` stay at 256 seeds); §5.28 has the correction.
 | Adversarial importance table with `max_splits = 2` | scalar 1.18 SE; 15.10 mean splits per ray, 15 maximum, 3 780 cap hits recorded | 3 SE, cap enforced | `…::adversarial_importance_stays_unbiased_and_records_split_cap` | `1e3dcee` |
 | M1 adjoint importance against a brute-force forward + backprop reference; refuses a curved scene | launch importance to 1e-10, ≥ 4 per-entry values to 1e-9; the refusal is by name | 1e-10 / 1e-9 | `…::m1_adjoint_importance_matches_bruteforce_and_refuses_curved` | `1e3dcee` |
 | Splitting at different thread counts | identical results | exact | `…::weight_window_splitting_is_thread_count_independent` | `1e3dcee` |
@@ -1653,6 +1783,11 @@ M1, and the H2 8-facet array for the polarized coverage.
 | M3 weight windows with a Sobol `StochasticSource` | mean energy `1.000000` (the M1 value, exactly) | — | `…::weight_window_and_sobol_differential_map` | `11c9f60` |
 | Polarized against scalar differential maps, H / V / RCP, deterministic and roulette, polarization-independent coatings | `< 1e-12` | 1e-12 | `…::polarized_and_scalar_differential_maps_agree_on_polarization_independent_scene` | `11c9f60` |
 | Polarized H2 8-facet array (SiO₂ `NavetteCoating`), 30 seeds × 100 batches × 128 Sobol rays, against the 10⁷-ray polarized binned `0.683437` | mean `0.683410`, 28/30 = 93.3 % 95 % t-CI coverage | ≥ 95 % − 2σ | `…::polarized_h2_facet_array_differentials_match_roulette_ci`; the reference from the `#[ignore]`d `…::bench_polarized_h2_10m_reference` | `11c9f60` |
+
+Note (2026-12-20): the deterministic reference in the H2 row above was a
+16 × 16 tensor grid aliased by facet path cuts. The test now uses a
+16,384-point fixed Sobol reference (`det = 0.135580`) against roulette
+`0.137300 ± 0.001287` (`rel = 1.269 %`); §5.26 has the sweep and the correction.
 
 #### Benchmarks
 
@@ -1959,6 +2094,11 @@ power the cutoff, depth or interaction limit removed.
 | A pentaprism's mirror faces keep their own weight under a design that varies only the entrance and exit coatings | `3.5e-16` (mirrored pentaprism) and `1.0e-15` (roof pentaprism) against a full polarized retrace, five input states each | 1e-12 | `…/beam_reweight.rs::a_pentaprisms_mirror_faces_keep_their_weight_under_a_coating_design` | `707f6e6` |
 | The wheel's counts | 122 pytest and 184/184 stub names at the M1c branch; 129 pytest and 188/188 names at `2bd2ae7` | all pass, `mypy --strict` clean | `crates/taffeta-py/tests/test_reweight.py`, `render_api_reference.py` | `a754dce`, `2bd2ae7` |
 
+Note (2026-12-20): the scalar table is now incidence-aware (§5.27), keyed on
+cosine and side per query, with conflicting delivered queries refused by name
+and `FACET_SCALAR_DEPTH = 14`. The interim depth-11 truncation and its
+resolution are in §5.26 and §5.27; the M1c timings above are unchanged.
+
 #### Benchmarks
 
 Measured in release with
@@ -1990,7 +2130,7 @@ Measured in release with
 | Monomials only, polarized left out (the plan's original scope) | overruled by the owner before review: every real waveguide projector is polarized | the scalar table cannot carry a Jones phase, so the polarized trie is what the estimator is | scope changed in `docs/plan-2026-12.md` §"M1c" | plan §"M1c" |
 | Re-weighting a default `Auto` merge result | a merged arrangement has no per-piece `PathSignature` | the table needs `Signature` (the default in `trace_scalar_reweight`), `Auto { preserve_signature: true }` or `None` | refused by construction, documented | M1b follow-up, `af2044c`; plan §"M1b" |
 | Cold-cache `NavetteCoating` on a brand-new stack | `~1–2 µs` per unique query, `~0.3 ms` for 172 queries | still far below the `< 10 ms` target; a `CoatingLut` removes the TMM solves entirely | accepted with the note | `report §6` |
-| A tight bound when `max_depth` cuts the guided beam | `0.90` at a cut where `7.6e-6` is delivered to the eyebox | the bound is conservative by construction, not wrong; a `max_depth` that lets the guided beam exit keeps it tight | accepted, documented, §5.23 | `report §6` |
+| A tight bound when `max_depth` cuts the guided beam | `0.90` at a cut where `7.6e-6` is delivered to the eyebox | the bound is conservative by construction, not wrong; a `max_depth` that lets the guided beam exit keeps it tight | accepted, documented, §5.29 | `report §6` |
 | The first version's speeds | `0.0037 ms` scalar; `0.0618` and `0.1322 ms` polarized; `0.54` and `1.11 ms` spectral at 16 and 64 λ | superseded by `0.0051`; `0.0858` and `0.4691`; `0.3600` and `0.7097` — the cut leaves cost the polarized rows, the reusable workspace saved the spectral ones | the landed numbers are these, and §7 item 29 keeps the pair | [`2026-12-14_m1c-trace-once-re-weight-scalar-and-polarized_d1fcf1.md`](results-data/worker-reports/2026-12-14_m1c-trace-once-re-weight-scalar-and-polarized_d1fcf1.md) |
 
 ### 5.21 Roof prisms and the pentaprism
@@ -2106,7 +2246,586 @@ are read off the D65 capture, not asserted by a test.
 | Invalidation requested outside a rendered view, and a viewport-only capture | the stock-GPUI capture failed | — | the shared native configuration with a window refresh callback, and `xcap` 0.10.1 for the whole window | same |
 | Frame-cadence measurement | no complete interval on either cascade capture, 2 intervals on the facets | **a gap**: too few to characterize pacing | no claim made | `report` §"Captures and measurements" |
 
-### 5.23 Which method when
+### 5.23 `obvhs` wide BVH behind `BroadPhase`, opt-in
+
+Commit `602e3b1`; report [`docs/obvhs-broadphase-report.md`](obvhs-broadphase-report.md).
+`obvhs` 0.4.0 (MIT OR Apache-2.0) is an optional dependency of
+`taffeta-waveguide` behind the default-off cargo feature `obvhs`.
+`ObvhsBroadPhase` (`src/cwbvh.rs`) is a `BroadPhase` over `obvhs`'s eight-wide
+compressed BVH (CWBVH, PLOC/SAH build with reinsertion, `f32` boxes, SSE
+traversal) built from the same `surface_bounds` boxes `Bvh` uses, with two
+recipes: `with_min_surfaces` indexes every box and `with_span_split` also applies
+the crate's rule for boxes that span the scene. `Bvh` stays the default; the
+default build, search and public API are unchanged. `examples/obvhs_bench` is
+the synthetic slab and 40-mirror cascade harness, and `tests/broad_phase.rs`
+plus `tests/obvhs.rs` hold both recipes to the same bit-exact standard as `Bvh`.
+
+Four guards keep the `f32` tree exact: boxes are grown by `2e-6` of the scene's
+largest coordinate (about `0.6 µm` on a 300 mm slab, some sixteen times `f32`'s
+resolution there); the ray is shifted back by `obvhs`'s `1e-4` floor; the walk
+cut-off is loosened by `1e-5` relative and `1e-4` absolute; and non-finite
+coordinates, a direction component in the band below `1e-6`, or a search more
+than 10 m behind its origin falls back to `LinearScan`.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Hits, ties and ledgers against `LinearScan`, both recipes, every crate fixture, at `t_min` −5, 0, 1e-9 and 2 mm | same surface, same `t`, same hit, same ledger | bit for bit | `crates/taffeta-waveguide/tests/broad_phase.rs::the_wide_tree_answers_exactly_what_the_linear_scan_answers` | `602e3b1` |
+| Trace ledger under the wide tree against the linear scan, every fixture | same ledger, detector hits, interactions, TIRs and depth | bit for bit | `…/broad_phase.rs::the_ledger_is_bitwise_the_same_under_the_wide_tree` | `602e3b1` |
+| A tie at the same `t` keeps the lower surface id | lowest id | exact | `…/broad_phase.rs::the_wide_tree_keeps_a_tie_for_the_lower_surface_id` | `602e3b1` |
+| A direction component in the band `obvhs` refuses is answered by the scan | same surface and `t` | exact | `…/broad_phase.rs::the_wide_tree_leaves_a_hairline_direction_to_the_scan` | `602e3b1` |
+| Generated 250-facet slab: every ray's hit and candidate list | scanned hit is offered by the wide tree | exact | `crates/taffeta-waveguide/tests/obvhs.rs::the_wide_tree_answers_a_generated_slab_exactly`, `…::the_wide_tree_never_leaves_a_hit_out_of_its_candidates`, `…::the_ledger_of_a_generated_slab_is_bitwise_the_same` | `602e3b1` |
+| Ignored soak, 2 500-facet slab | same hit, tie and ledger | exact | `…/obvhs.rs::the_wide_tree_answers_a_large_generated_slab_exactly` | `602e3b1` |
+
+#### Benchmarks
+
+Two full runs on an idle AMD Ryzen 9 5950X (16 cores / 32 threads), 32 GB,
+Windows 11, `rustc 1.100.0`, release, default `target-cpu`, 32 rayon threads;
+the second run is quoted (the two agreed within `0.08×`, worst `1.27` against
+`1.35` on slab 10 000). Protocol: deterministic config, fixed seed, one ray count
+per scene (2048 down to 192), 7 repetitions per cell, median, four searches
+interleaved and rotated; a trace was counted only when every search booked a
+bit-identical ledger. Reproduce with
+`cargo run --release -p taffeta-waveguide --features obvhs --example obvhs_bench`.
+
+| Scene | Surfaces | `bvh` rays/s | `obvhs` rays/s | `obvhs-wide` rays/s | `obvhs / bvh` | `obvhs-wide / bvh` | `bvh / linear` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| slab 50 | 56 | 1 716 k | 1 766 k | 1 744 k | 1.03× | 1.02× | 2.05× |
+| slab 100 | 106 | 1 774 k | 1 815 k | 1 780 k | 1.02× | 1.00× | 4.62× |
+| slab 250 | 256 | 1 303 k | 1 494 k | 1 550 k | 1.15× | 1.19× | 11.3× |
+| slab 500 | 506 | 1 036 k | 1 312 k | 1 265 k | 1.27× | 1.22× | 22.4× |
+| slab 1000 | 1 006 | 818 k | 981 k | 926 k | 1.20× | 1.13× | 52.6× |
+| slab 2500 | 2 506 | 585 k | 727 k | 683 k | 1.24× | 1.17× | 131× |
+| slab 5000 | 5 006 | 353 k | 492 k | 452 k | 1.39× | 1.28× | 219× |
+| slab 10000 | 10 006 | 331 k | 422 k | 391 k | 1.27× | 1.18× | 420× |
+| cascade 40 | 43 | 1 607 k | 492 k | 495 k | 0.31× | 0.31× | 3.41× |
+
+Nanoseconds per interaction: our tree 55–70 ns on the slabs (93 ns at 56
+surfaces), the wide tree 45–55 ns (67 ns at 106 and 91 ns at 56), and on the
+cascade 64 ns against 210 ns. Tree only (one `candidates` call per ray, no
+trace): the wide query costs 36–44 % less and hands over 70 % fewer surfaces on
+every slab (`2.0` against `7.0`), while on the cascade it hands over the same
+43 surfaces and costs 12 % more. Memory is about half: `77` bytes per surface
+against 136–149, and `775 128` against `1 490 632` bytes at 10 006 surfaces.
+Build is not a differentiator at these sizes (`128 ms` against `112 ms` total at
+10 006 surfaces; both are dwarfed by the shared `surface_bounds` pass).
+
+Against our `Bvh` the wide tree wins 10–39 % above ~250 surfaces, is level below
+~100, and loses by **3.2× on the cascade**. The span split changes nothing
+beyond spread (`1.19×` against `1.15×` at 256 surfaces) and is neither the remedy
+nor the cause of the cascade loss (`0.31×` with and without). The crossover is
+about **200–250 surfaces**, with a ceiling of ~1.3×; scene shape matters more
+than size, because at 43 surfaces the wide tree is 3.2× slower and at 56 it is
+level.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Adopting `obvhs` as the default broad phase | 1.2–1.4× faster than `Bvh` above ~250 surfaces, but 3.2× slower on the crate's own 40-mirror cascade (43 surfaces) | would need a per-scene-shape heuristic nobody has a measurement for | **kept opt-in**: feature `obvhs` off, default search `Bvh` | `report §9` |
+| Putting the wide tree behind a surface-count threshold | the cascade at 43 surfaces would fall on the wrong side of a rule meant to help | a threshold in `N` alone is wrong | no threshold; `ObvhsBroadPhase` is explicit | `report §8` |
+| The span split as the cascade remedy | `0.31×` with and without; no change beyond spread | not the cause | kept as a second recipe only | `report §3`, §4, §7 |
+| A higher `obvhs` share under `x86-64-v3` (AVX2/FMA) | everything measured on plain SSE2 | the split between PGO and `v3` is not known | **not measured**, first thing to test if a profile puts `Bvh` at the top | `report §9` |
+| A hybrid walk: wide node test with children popped by entry distance | the cascade loss is an ordering loss (CWBVH orders by octant), the slab win a breadth loss | both could be had | **not built**; the one experiment worth a second day | `report §7`, §9 |
+| Linear scan below 7 surfaces, `Bvh` at 7 and above | our own crossover holds here (`DEFAULT_MIN_SURFACES`) | nothing argues for moving it | kept | `report §8` |
+
+### 5.24 Viewer refinement
+
+The viewer's second pass in its own workspace (`viewer/`), commit `b07b717`;
+report [`viewer/taffeta-viewer/refine-report.md`](../viewer/taffeta-viewer/refine-report.md)
+and plan [`docs/viewer-plan.md`](viewer-plan.md). No engine number depends on
+it.
+
+The window shows four viewports — perspective, top (XY), side (XZ) and front
+(YZ) — with maximize and a per-cell fit; orthographic cells use parallel rays
+for picking and fit the mesh bounds in their own screen plane with separate
+depth and zoom ranges, and the side view puts the optical Z axis horizontal.
+All four share the scene buffers, device and queue; a view redraws only when its
+camera, dimensions, render options or scene change, and the offscreen backend
+reuses a bounded cache of render targets keyed by pixel dimensions. The right
+pane configures the waveguide stochastic, beam and hero colour solvers,
+converting to `TraceConfig`, `BeamConfig` and `HeroConfig` with solver-specific
+enablement and validated ranges; **Reset defaults** restores the library limits
+and **Run** bypasses the 300 ms input debounce. Colour, Sources and Hero batches
+share a resizable bottom dock. Sources are Navette's D65 and named CIE
+illuminants plus LED/laser RGB presets and custom RGB entries (peak wavelength,
+FWHM, optional long-wavelength FWHM for a split Gaussian, relative integrated
+power), with locked catalogue entries kept separate and duplicable by shifting
+the table. The hero pane shows wavelength, PDF and weight per unit launch flux,
+eight rows at a time with separate tick lanes and bidirectional table/plot
+hover, 80-bin histograms for large schedules, and a fixed wavelength as a delta.
+Inspector edits validate and rebuild geometry before committing, cover rigid
+placement, conic and radial-asphere radius and conic constant, analytic
+apertures, catalogue materials, simple-surface coatings and prism wall
+behaviour (the pentaprism preset exposes it), and keep up to 64 edits per loaded
+design with undo and redo. One token set drives light and dark themes;
+`--check-glyphs` lists non-ASCII labels and checks font coverage. The per-user
+configuration directory stores split fractions, theme, named trace presets and
+custom sources.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Undo/redo depth per loaded design | 64 edits, redo cleared after a branch | exact | `viewer/taffeta-view/src/editing.rs::retains_64_edits_and_clears_redo_after_a_branch` | `b07b717` |
+| Sequential inspector edits reach geometry and reject invalid values | geometry rebuilt before commit | exact | `…/editing.rs::sequential_edits_reach_geometry_and_reject_invalid_values` | `b07b717` |
+| Prism wall-behaviour edit | rebuilds the analytic interaction | exact | `…/editing.rs::prism_wall_edit_rebuilds_the_analytic_interaction` | `b07b717` |
+| Orthographic fit uses projected extent and margin; orthographic rays are parallel and project to the cursor | exact | exact | `…/camera.rs::orthographic_fit_uses_projected_extent_and_margin`, `…::orthographic_rays_are_parallel_and_project_to_the_cursor` | `b07b717` |
+| Hero table matches the engine's hero wavelengths; preview normalizes both curves over the display band | exact | exact | `…/hero.rs::table_matches_engine_hero_wavelengths`, `…::preview_normalizes_both_curves_on_the_display_band` | `b07b717` |
+| Source editor round trip and catalogue/custom flag resolution | exact | exact | `…/sources.rs::sources_round_trip`, `…::flags_resolve_to_catalogue_or_custom_entries` | `b07b717` |
+| Viewer workspace tests and gates | 38 workspace tests; formatting, Clippy with warnings denied and the release build pass | — | `viewer/` workspace | `b07b717` |
+
+#### Benchmarks
+
+Release build on Windows, Ryzen 9 5950X and RTX 3090; 40-mirror cascade; median
+of 21 forced redraws per layout after five warmup frames. Each timing includes
+wgpu submission, synchronous readback and creation of the GPUI image for every
+visible cell; display presentation is outside the timer. Reproduce with
+`taffeta-viewer --preset cascade --dark --benchmark-views`.
+
+| Visible cells | Median redraw |
+|---|---:|
+| 1 maximized | 3.26 ms |
+| 4 cells | 2.51 ms |
+
+The `refine-*` dark and light screenshot pairs in
+`viewer/taffeta-viewer/screenshots/` record the four cells, a maximized
+perspective cell, the ray-tracer config, docked colour maps, the source editor,
+a 64-batch hero plot and table, Cooke triplet inspector fields and pentaprism
+wall controls.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Separate light and dark palettes | one token set now drives native controls, pane headers, chart axes, spectra, chromaticity curves, viewport background and grid; the title bar follows the palette, including on Windows | data-driven wavelength, detector sRGB and metric colours stay as data | one shared light/dark token set | `report` intro |
+| Editing imported coating stacks or polygon vertices in the inspector | simple coatings are bare interfaces or ideal reflection fractions; imported stacks and polygon vertices retain their library representations | the inspector cannot change an imported stack | documented limit | `report` "Verification and limits" |
+| Re-importing the same file as an undo source | importing the same file reloads the prescription from disk | — | documented behaviour; undo/redo covers in-memory edits | same |
+| Automating the Windows capture through Orca's accessibility provider | the provider failed to start the executable | verification path failed | `xcap` captures the viewer; reviewed captures show both themes, dock and editable fields | same |
+| Zero-copy GPUI viewport and STEP export | readback path stays; no `truck` dependency | not built | left in plan V6 | `docs/viewer-plan.md` V6 |
+
+### 5.25 Coating side, the in-coupling prism as a part, and the cascade on the facet builder
+
+Commit `bd4f01d`; report [`docs/coating-side-report.md`](coating-side-report.md).
+A `Coating` calls the surface's **front** its local `−z` side, the side a ray
+travelling along local `+z` arrives from; that is what `Hit::front_face` means,
+set from `ray.direction · geometric_normal < 0` with the geometric normal
+pointing toward local `−z`. Layer stacks are listed first layer first from the
+front, so a ray from the back sees the films reversed and asks
+`Coating::response(..., front = false)`. `FacetSpec`'s documentation had said the
+opposite ("the coating's front points this way") and was corrected in place;
+nothing caught it because every earlier fixture was side-symmetric.
+
+Navette lists layers from the incident medium toward the exit along its own
+`+z`, so a stack's front is `S11`/`S21` and its back `S22`/`S12` of the same
+matrix with the two media swapped. `LayerStack::to_navette(front = false, ..)`
+reverses the films and `CoatingLut` keeps sides 0 and 1; the audit of that
+mapping came out clean, pinned for the exact solve and the table.
+
+`CoatingSide` is `Front`, `Back` or `FacingDirection(Vec3)` (the `−v` side);
+`is_reversed`, `orient` and `flipped` resolve it, and `Reversed` flips `front` in
+all four doors — `response`, `amplitudes`, `try_response`, `answer` — passing
+`is_bare_fresnel` and `name` through. `orient` returns the coating itself, the
+same `Arc`, when the sides agree, so `Front` costs what it did and geometry is
+never flipped. `FacetSpec` and `FacetRow` carry `side` (default `Front`), cascade
+mirrors and `MirrorSpec` do too, and `WallBehaviour::Coated { coating, side }`
+gives a rim its side. `coat_faces` keeps one stack read from each face's own
+front; `coat_bottom` and `coat_top` take a stack listed from the ambient side,
+the top face installing it behind `Reversed`.
+
+The in-coupling prism is now a part in `crates/taffeta-waveguide/src/coupler.rs`:
+`GuidedBeam::{Momentum, Angle}`, `IncouplingPrism::at_face(edge, prism,
+guided, tilt_deg, wavelength_nm)` with `launch(plate_index)`, a non-exhaustive
+`Coupler` enum and `FacetArray::attach`. `attach` replaces the wall standing on
+that edge — or fills the hole left by `EdgeWalls::open_edge` — keeping the wall's
+surface id and scene length, and a second attach is refused. It is one
+refractive interface with the plate on its front (local `−z`, the plate's
+inside) and the prism on its back; `Scene::replace` is the primitive beneath it.
+`CascadeBuilder` now builds through `FacetArrayBuilder`, overriding only no rim
+unless `.walls(..)`, no in-coupler and `facet_label: "mirror"`; fields, ids,
+names and order are unchanged, and the 40-mirror cascade is bit-identical.
+
+**Correction: the interface media.** `IncouplingPrism::surface` had been built
+`SceneSurface::new(surface, prism, plate)` since `d1f754b`, putting the prism on
+the front; the fix swaps the two `Arc`s to plate-front / prism-back. A launch
+ray inside the prism arrives on the back, so the tracer takes `media(false) =
+(prism, plate)` with `n1 = 1.70, n2 = 1.75` — the inverse of `launch`'s map.
+With the media swapped the interface composed the refraction with itself, and a
+design momentum of **1.40 arrived at 1.3507252762758684** (50.56° against
+53.13°); it now arrives at **1.3999999999999997** over five launch rays, two
+ulps of 1.40. The face's media are `(1.75, 1.70)` front/back. Every traced
+number of the reflective facet family was regenerated, and the bench film grade
+moved from **20 → 50 nm to 30 → 60 nm**.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Asymmetric lossy stack: `R` differs by side, power `T` agrees (SiO2 k = 0.03 / TiO2 / SiO2, cos θ = 1 … 0.5) | `R` differs by `0.030–0.048`; `T` agrees to `1.2e-15`; `R + T < 1` both sides | 1e-12 | `crates/taffeta-waveguide/tests/coating_side.rs::an_asymmetric_lossy_stack_reflects_differently_from_each_side_and_transmits_alike` | `bd4f01d` |
+| A facet asks its stack from the arriving side | traced `delivered` = stack `R`, `escaped` = stack `T` at the flag geometry implies; `Back` uses `front = false` | exact | `…/coating_side.rs::a_facet_asks_its_stack_from_the_side_the_beam_arrives_from` | `bd4f01d` |
+| A facet row carries its side to every facet | two-facet eye reads `R + T·R` | 1e-12 | `…/coating_side.rs::a_facet_row_carries_its_side_to_every_facet` | `bd4f01d` |
+| A cascade mirror asks its stack from the side its tilted normal implies | `Back` and both `FacingDirection`s agree with `Front`/`Back` bit for bit | exact | `…/coating_side.rs::a_cascade_mirror_asks_its_stack_from_the_side_the_beam_arrives_from` | `bd4f01d` |
+| `FacingDirection(normal)` ≡ `Front`, `FacingDirection(−normal)` ≡ `Back` | all ledger buckets and hits equal | bit for bit | `…/coating_side.rs::facing_direction_matches_front_and_back_bit_for_bit` | `bd4f01d` |
+| Faces list their stack from the ambient side; `coat_faces` still reads the raw stack on the top face; array faces bit-identical to the slab's | matches direct evaluation at normal incidence | exact | `…/coating_side.rs::the_faces_list_their_stack_from_the_ambient_side` | `bd4f01d` |
+| Cascade forwards its face coatings | answers with the slab's numbers | exact | `…/coating_side.rs::the_cascade_forwards_its_face_coatings` | `bd4f01d` |
+| A polarized trace reads the same side | s and p deliver `rs`/`rp` from both sides; scalar reads `(rs+rp)/2` | exact | `…/coating_side.rs::a_polarized_trace_reads_the_same_side` | `bd4f01d` |
+| `CoatingSide::Front` default leaves the coating alone | same `Arc`, bit-identical to before | exact | `…/coating_side.rs::a_facet_specs_side_defaults_to_leaving_the_coating_alone` | `bd4f01d` |
+| Slab face between different media: power `T` equal at conjugate angles, `R` differs | `T` to `1e-12`, `R` differs by `0.055` at normal and never below `0.02`, field powers differ by `> 0.1` and flux factors by `> 0.1`; top-face hit is back, media `(air, glass)`, amplitudes equal Navette's back port | 1e-12 | `…/coating_side.rs::a_slab_face_with_different_media_transmits_alike_and_reflects_differently` | `bd4f01d` |
+| Back-side hit is Navette's back port for exact coating and `CoatingLut` | exact bit for bit; LUT side 1 at 4 off-node cosines × 3 off-node wavelengths within `1.1e-4` against `2.6e-3` amplitude and `2.2e-5` against `5.2e-3` power, `fallbacks() == 0` | LUT's stated error | `…/coating_side.rs::a_back_side_hit_is_navettes_back_port_for_the_exact_coating_and_the_lut` | `bd4f01d` |
+| A coated rim defaults to the plate's side | default equals `Front` bit for bit; asymmetric stack `R = 0.18242830502655918` plate side against `0.1717875203153403` outside | 1e-12 | `…/coating_side.rs::a_rim_carries_its_stack_from_the_plate_side_by_default` | `bd4f01d` |
+| A `MirrorSpec` becomes the facet its tilts describe | six tilts match `Frame::from_tilts_deg` to `< 1e-15`; the cascade's single tilt bit for bit | 1e-15 | `crates/taffeta-waveguide/src/plate.rs::tests::a_mirror_becomes_the_facet_its_tilts_describe` | `bd4f01d` |
+| Coupler interface takes the wall's slot; scene keeps length; face is plate front / prism back | front `1.75`, back `1.70`; other three walls untouched | exact | `crates/taffeta-waveguide/tests/coupler.rs::the_interface_takes_the_wall_s_slot_and_the_scene_keeps_its_length` | `bd4f01d` |
+| One surface in the end face; 5 × 5 grid launches meet it first, next hit is a face or facet | one surface, no double hit, no gap | exact | `…/coupler.rs::a_launch_ray_meets_the_interface_once_with_no_twin_behind_it` | `bd4f01d` |
+| Nine traced launch rays cross the interface once per path; ledger closes | no same-point double hit, imbalance `< 1e-12`, guided beam reaches the eye | 1e-12 | `…/coupler.rs::a_traced_launch_crosses_the_interface_once_and_keeps_its_ledger` | `bd4f01d` |
+| `open_edge` hole takes the interface; second attach refused; slab/cascade refuse a partial rim naming the edge | — | exact | `…/coupler.rs::an_open_edge_takes_the_interface_into_its_hole`, `…::a_plate_has_one_way_in`, `…::a_slab_and_a_cascade_refuse_a_rim_with_a_hole_in_it` | `bd4f01d` |
+| Launch maths against the old coupling-face expressions, 24 (momentum × tilt) cells | 20 succeed bit for bit, 4 refused by both with unchanged messages; `Momentum(m)` ≡ `Angle(asin(m/n))` to `1e-15`; follows all four edges | 1e-15 | `…/coupler.rs::the_launch_is_the_maths_the_coupling_face_used`, `…::the_angle_and_the_momentum_are_the_same_beam`, `…::the_interface_follows_the_edge_it_is_put_on` | `bd4f01d` |
+| Launch must cross from the prism into the plate, all edges | valid tilt crosses; `θ`, `θ + 5°`, `±90°`, `NaN` refused with `InvalidParameter` | exact | `…/coupler.rs::a_launch_must_cross_from_the_prism_into_the_plate` | `d5b98f6` |
+| Design momentum survives the interface | `1.3999999999999997` over five launch rays (two ulps); was `1.3507252762758684` (50.56° against 53.13°) | 1e-12 in the test | `…/coupler.rs::the_interface_refracts_the_launch_onto_the_guided_beam` | `bd4f01d` |
+| Python `Material.constant(name, index, extinction = 0.0)` and asymmetric stack | front `R = 0.233157936890813` against back `0.310862342374130` (difference `0.0777`); `T = 0.633648431090172` both ways to `6e-16` | 1e-12 | `crates/taffeta-py/tests/test_coating_side.py` (8 passed); full suite `137 passed` | `bd4f01d` |
+
+#### Benchmarks
+
+The cascade's `BeamTracer::trace_field`, release, median of 7 timed runs per
+invocation, 16 interleaved invocations of each binary (before, after, before,
+after …):
+
+| Build | Median (ms) | Mean (ms) | sd (ms) | Min | Max |
+|---|---:|---:|---:|---:|---:|
+| before | 0.9120 | 0.9154 | 0.0404 | 0.8740 | 1.0380 |
+| after | 0.9105 | 0.9147 | 0.0374 | 0.8560 | 1.0060 |
+| `01d8b3f` (extraction) | 0.9432 | 0.9360 | 0.0272 | 0.8693 | 0.9689 |
+| this tree (extraction) | 0.9327 | 0.9317 | 0.0318 | 0.8727 | 0.9942 |
+
+Median ratio after/before `0.998` (paired difference `−0.0007 ± 0.0158 ms`) and
+`0.989` for the extraction (`−0.0043 ± 0.0111 ms`) — within noise. The cascade
+fingerprints are identical to the character apart from timing fields: 47
+surfaces, same ids, names, roles, media, frames bit for bit; scalar trace
+`delivered 0.00150230124989143`, `abs 2e-19` (first probe), 83 interactions,
+polygon signature `0x4d62ba432b93f878`; the extraction's 2 × 2 mm launch probe
+gave `delivered 0.293955506214636`, 2 detector beams, signature
+`0x9354e9b15e8642fd`, and the facet-array probe kept the same 14 surfaces, frames,
+coupler id `10` and path fold `0xb57b620b59273551`.
+
+The corrected film grade was chosen on the corrected launch (`min/max` /
+nine-point): old `20 → 50 nm` `0.315 / 0.315`; `25 → 55` `0.386 / 0.386`;
+`25 → 60` `0.374 / 0.374`; **`30 → 60`** `0.466 / 0.466`; `30 → 65`
+`0.456 / 0.456`; `35 → 65` `0.386 / 0.559`. The old grade delivers `0.4102`
+with nine-point `0.315`, where a flat 50 nm film reads `0.502`.
+
+**Correction: what the media swap moved (old → new).**
+
+| Where | What | Before | After |
+|---|---|---|---|
+| `tests/facet_array.rs` | film grade | `20 → 50 nm` | `30 → 60 nm` |
+| same | `R` in the 63.43° out-coupling band | `1.85 → 10.84 %` (s 1.95 → 11.35, p 1.76 → 10.34) | `4.10 → 15.11 %` (s 4.31 → 15.77, p 3.90 → 14.44) |
+| same | `R` in the 10.30° ghost band | `0.36 → 1.82 %` | `0.77 → 2.33 %` |
+| `the_facet_array_is_a_reflective_waveguide` | 40 facets, 25 rays at `1e-4`: delivered / edge / escaped / cutoff | `0.4970 / 0.2912 / 0.1785 / 3.34e-2` | `0.5270 / 0.2102 / 0.2068 / 5.59e-2` |
+| same | interactions per ray; deliveries per ray | `836`; `11.8` | `884`; `12.0` |
+| `the_out_coupled_pupil_is_roughly_uniform` | min/max; nine-point | `0.358`; `0.464` | `0.466`; `0.466` |
+| same | ungraded min/max; nine-point | `0.088`; `0.323` | `0.112`; `0.321` |
+| `the_tree_size_table` (release) | 40 facets, interactions/ray at `1e-4 / 1e-6 / 1e-8 / 1e-10` | `794 / 6 660 / 102 681 / 924 471` | `880 / 12 238 / 200 820 / 2 914 973` |
+| same | 30 facets | `507 / 4 862 / 51 300 / 436 188` | `539 / 7 840 / 80 108 / 1 177 374` |
+| same | 20 facets | `264 / 2 473 / 15 233 / 117 420` | `285 / 3 609 / 20 200 / 260 114` |
+| same | 10 facets | `107 / 665 / 1 995 / 9 703` | `117 / 888 / 2 545 / 18 096` |
+| same | 2-D array, 26 facets | `2 109 / 28 079 / 339 799 / 5 647 679` | `2 118 / 29 605 / 359 499 / 6 191 992` |
+| `tests/differentials.rs`, polarized H2 | deterministic pupil grid | `16 × 16` | `64 × 64` (then superseded by §5.26) |
+| same | reference differential energy; roulette 24 batches × 64 rays | `0.146107`; `0.146331 ± 0.000079` | `0.137028`; `0.137300 ± 0.001287` |
+| `tests/irradiance_tubes.rs`, 40-facet case | sheets | `≥ 40` (bound passed) | `30` (then tightened in §5.26) |
+| `taffeta-py/tests/test_facets.py` | delivered / edge / escaped / cutoff | `0.496964 / 0.291155 / 0.178462 / 3.342e-2` | `0.527050 / 0.210240 / 0.206799 / 5.591e-2` |
+| same | interactions per ray; uniformity min/max, nine-point | `836.2`; `0.358, 0.464` | `883.6`; `0.466, 0.466` |
+| same | ungraded min/max, nine-point; stacks' `R` out band; ghost band | `0.088, 0.323`; `0.0185, 0.1084`; `0.0036, 0.0182` | `0.112, 0.321`; `0.0410, 0.1511`; `0.0077, 0.0233` |
+| `facet_waveguide.py` | uniformity line | `min 0.0354 max 0.0988, min/max 0.358` | `min 0.0450 max 0.0966, min/max 0.4658` |
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| A facet whose front is the normal's own side | `FacetSpec`'s doc said so, but `Hit::front_face` is the local `−z` side; side-symmetric fixtures hid the error | a flipped `front` changes no number until a stack is asymmetric | documentation and rule corrected in place | `report §1` |
+| The in-coupling face with prism on the front and plate on the back | a 1.40 design momentum arrived at 1.3507 because the refraction composed with itself | every traced number of the reflective facet family | swapped to plate front / prism back; facet numbers regenerated | `report §6` |
+| Keeping the old `20 → 50 nm` film grade on the corrected launch | delivers `0.4102` with nine-point `0.315` against `0.502` for flat 50 nm | the fixture's own "grading is what does it" claim would fail | replaced by `30 → 60 nm` | `report §6` |
+| Reversing geometry to change a coating's side | would move surface frames and ids | — | `orient` wraps the coating (`Reversed`) or returns the same `Arc`; geometry never flips | `report §2` |
+| A second coincident face for the in-coupler | a launch ray would see a double hit or a gap | — | `attach` replaces the wall, or fills an `open_edge` hole | `report §2`, §5 |
+| Silently renumbering walls when a rim has a hole | `SlabBuilder`/`CascadeBuilder` walls are a flat `Vec` | would mis-index ids | refuse a partly open rim and name the edge | `report §2`, §3 |
+| `Material.constant` taking a real index only | the binding fixture's lossless stack between equal media is symmetric, so both sides read the same `R` to `3e-16` | a side test that could not fail | added `extinction = 0.0`; fixture uses `k = 0.03` | `report §7` |
+
+### 5.26 Coating-side audit: wedge check, Sobol reference and honest fixtures
+
+Commit `d5b98f6`; report [`docs/coating-side-audit.md`](coating-side-audit.md),
+auditing `bd4f01d` with release Rust 1.100.0 on Windows and a rebuilt release
+Python wheel. The audit found the corrected media order right, and needed
+changes in the wedge launch validation, the tensor-grid H2 reference, the
+film-grade uniformity claim and the tube-sheet and Stokes-parity tests, plus two
+open bugs that the next commit closed — scalar re-weighting ambiguous past
+depth 11 and detector Stokes summed in per-hit bases (§5.27, §5.28).
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Coupler launch validation: equal indices, 60° wedge at the 53.13° design | old solver returned the guided ray unchanged with `g·a ≈ +0.1196`, so a back-side launch could not hit the face; fix validates the outward tilt range and requires both prism and guided directions to cross toward the plate | refusal is `Error::InvalidParameter` | `crates/taffeta-waveguide/tests/coupler.rs::a_launch_must_cross_from_the_prism_into_the_plate` (all edges, valid/grazing/reversed/invalid tilts) | `d5b98f6` |
+| Corrected geometry of the facet bench (`t = 1.5 mm`, facet tilted 26.5651°) | same-face bounce pitch `2 t tan θ` = `4.0000 mm` at 53.1301° against `3.64184 mm` at 50.5197°; main-pass incidence 63.43495° against 66.04537°; glass–SiO2 critical angle `asin(1.46/1.75) ≈ 56.54°`; rise sweeps `1.250 mm` against `1.071 mm` | — | `docs/coating-side-audit.md` §1 | `d5b98f6` |
+| Single-layer power averages at 20 / 30 / 50 / 60 nm at the design angle | `1.852 % / 4.102 % / 10.844 % / 15.108 %`, against `2.438 % / 5.374 % / 13.999 % / 19.322 %` at the old main-pass angle | — | audit §1 | `d5b98f6` |
+| Film-grade fixture now compares worst-bin uniformity at the same mean film thickness (`45 nm`) | `30 → 60 nm` min/max `0.465841` beats flat-45 `0.272844`; its nine-point `0.466365` is below flat-45's `0.552154`; the separate nine-point floors stay (`min/max > 0.3`, nine-point `> 0.4`) | test assertion | `crates/taffeta-waveguide/tests/facet_array.rs::the_out_coupled_pupil_is_roughly_uniform` | `d5b98f6` |
+| Polarized H2 differential reference, fixed Sobol pupil | 16,384 fixed Sobol launch points, cutoff `6.4e-6` of each input ray's weight; `roulette=0.137300 +/- 0.001287 vs det=0.135580 (rel=1.269%)`, inside the existing tolerance | existing tolerance | `crates/taffeta-waveguide/tests/differentials.rs::polarized_h2_facet_array_differentials_match_roulette_ci` | `d5b98f6` |
+| Scalar table's old single-weight default on the depth-12–14 deliveries (found by audit) | depth 10/11 exact `1.74e-18`; depth 12 `0.074743653480074` against trace `0.074747060668729` (error `1.70e-6`); depth 13 `0.088136717716977` against `0.088140124905633` (`1.70e-6`); depth 14 `0.088304054018184` against `0.088308894054540` (`2.42e-6`) | — | audit §3; fixed in §5.27 | `d5b98f6` |
+| One depth-12 delivered beam under the old table | traced `5.544423719e-5`, reconstructed from first-observed weights `5.203704853e-5`; Fresnel `R = 0.0743801653` normal against `0.0797092035` at `cos θ = 0.936`, and `R·(1 − R)` ratio `0.93854747` matches the power ratio | — | audit §3 | `d5b98f6` |
+| Tube sheets on the 40-facet fixture, 12²/24² grids, cutoff `1e-5` | corrected: `30/30` and `66/66` keys/sheets; swapped old launch: `53/53` and `84/84`; 12² corrected delivered `0.367661125029`, swapped `0.420720982822`; 24² corrected `0.355380007476`, swapped `0.420795914291` | exact key count | `crates/taffeta-waveguide/tests/irradiance_tubes.rs::forty_facet_cascade_reports_sheets_torn_tubes_and_closes_energy` asserts `sheet_count == paths.len()` and a `>= 25` coverage floor | `d5b98f6` |
+| Detector Stokes mixed-basis probe (found by audit) | normal hit `(0.5, −0.5, 0, 0)`, oblique hit `(0.5, +0.5, 0, 0)` for the same y field; old deposit `(1, 0, 0, 0)`, recomputed in detector axes `(1, −1, 0, 0)` to round-off | 1e-14 | audit §5; fixed in §5.28 | `d5b98f6` |
+| Python facet Stokes test's old S1 deficit | maximum absolute deficit `0.000237369886`, about `0.155 %` of the brightest-bin `S0`; largest per-bin relative deficit `77.7 %` in a dim bin | — | audit §5; fixed in §5.28 | `d5b98f6` |
+
+#### Benchmarks
+
+No timing benchmark in this audit; it re-ran the targeted fixtures and the
+ignored release `the_tree_size_table`, which reproduced all 20 corrected
+interaction counts including `2 914 973` (40 facets, `1e-10`) and `6 191 992`
+(the two-axis fixture, `1e-10`). The two measured sweeps it reports:
+
+| Film (nm) | Delivered, cutoff `1e-6` | Min/max | Nine-point |
+|---|---:|---:|---:|
+| `20 → 50` | 0.410155 | 0.314748 | 0.314748 |
+| `30 → 60` | 0.529483 | 0.465841 | 0.466365 |
+| `30 → 65` | 0.554422 | 0.455548 | 0.455548 |
+| flat 45 (matched mean) | 0.537400 | 0.272844 | 0.552154 |
+| flat 50 | 0.587103 | 0.206266 | 0.502444 |
+| flat 60 (previous control) | 0.665414 | 0.111358 | 0.316361 |
+
+| Pupil samples | Differential map | Raw in-box | All-detector |
+|---|---:|---:|---:|
+| `8²`, fixed cutoff | 0.146463 | 0.164831 | 0.683188 |
+| `16²`, fixed cutoff | 0.146107 | 0.164831 | 0.683216 |
+| `32²`, fixed cutoff | 0.127285 | 0.123683 | 0.682798 |
+| `64²`, fixed cutoff | 0.137028 | 0.133955 | 0.682995 |
+| `128²`, fixed cutoff | 0.137057 | 0.133971 | 0.682205 |
+| `256²`, fixed cutoff | 0.134646 | 0.133925 | 0.682115 |
+| `32²`, scaled cutoff | 0.127288 | 0.123685 | 0.682827 |
+| `256²`, scaled cutoff | 0.134686 | 0.133965 | 0.682973 |
+| `512²`, scaled cutoff | 0.135879 | 0.133968 | 0.682999 |
+| Sobol 1,024, fixed cutoff, seeds 9/10/11 | `0.135253–0.135867` | `0.133963–0.133965` | `0.682957–0.682969` |
+| Sobol 16,384, scaled cutoff, seeds 9/10/11 | `0.135579–0.135582` | `0.134167–0.134207` | 0.682992 |
+
+With a fixed absolute cutoff, 512² samples lost real paths: all-detector power
+fell to `0.659071`; the test now scales the cutoff with the launched power per
+ray.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| A tensor-grid deterministic reference for polarized H2 | 16² read `0.146107`, 32² dipped to `0.127285`, while all-detector barely moved (`0.682995` at 64²); raw in-box sum dipped even with differential spreading bypassed | the grid repeated the same transverse samples across the facet span against abrupt path cuts | replaced by 16,384 fixed Sobol points with scaled cutoff | `audit §2` |
+| Keeping the old film grade after the launch fix | old `20 → 50 nm` read `0.4102`, nine-point `0.315`, against flat-50 `0.502`; the fixture's claim would be false | — | `30 → 60 nm` adopted; audit narrows the claim to worst-bin uniformity | `audit §1` |
+| Calling the old grade "worse than doing nothing" | old `20 → 50` min/max `0.314748` beats old flat-50 `0.206266`; it loses on nine-point (`0.314748` against `0.502444`) | blanket reading unsupported | tests compare min/max at equal mean film thickness and keep the separate nine-point floor | `audit §1` |
+| Keeping `FACET_SCALAR_DEPTH = 11` as the fix for the ambiguous table | avoids a real silent error, but discards valid ghost deliveries from depth 12 on | coverage would stay truncated | fixed properly by incidence-aware keys in `acb5f6b`, depth back to 14 (§5.27) | `audit §3` |
+| Leaving the Stokes test at an inequality `\|S1\| ≤ S0` | the inequality is valid for sums of physical Stokes vectors, but cancellation is a coordinate artefact of summing mixed bases | does not give a detector frame | fixed by detector-axis rotation in `acb5f6b` (§5.28) | `audit §5` |
+| Reading `sheets` as bounded by the facet count | 24² corrected launch finds `66` sheets on 40 facets | the overlap explanation needed changing | test checks keys and uses `>= 25` only as a coverage floor | `audit §4` |
+| A fixed absolute `energy_cutoff` while raising pupil sample count | at 512² all-detector power fell to `0.659071`; the cutoff removed more real paths | the sample sweep measured the cutoff, not the map | scale cutoff with launched power per ray | `audit §2` |
+| A launch with `g·a ≥ 0` allowed through | `launch` could return a ray that cannot cross into the plate | a wrong launch direction on a tilted wedge | tilt-range and crossing validation added for every edge | `audit §0` |
+
+### 5.27 Incidence-aware scalar re-weighting
+
+Commits `acb5f6b` (incidence keys), `891c48a` (cost benchmark), `b12f53d`
+(compact table and shared signature history); reports
+[`docs/reweight-stokes-report.md`](reweight-stokes-report.md),
+[`docs/reweight-perf-report.md`](reweight-perf-report.md) and
+[`docs/reweight-optimize-assessment.md`](reweight-optimize-assessment.md).
+
+The scalar and spectral re-weight tables now track incidence cosine and side
+per query through tracing, merging and evaluation, so a delivered path that
+meets one `EventKey` at two angles is exact. Cosines use their full
+floating-point bits. Public `ScalarDesign` still assigns one absolute weight to
+all queries under an `EventKey`, so overrides broadcast to every incidence query
+of that event; the Rust event list and Python design keys/diagnostics keep the
+public events, `default_weights()` reports a representative delivered weight per
+event, and each query retains its own default internally. Construction checks
+only delivered queries, refuses conflicting delivered weights above 32 machine
+epsilons relative with the public key named, and also checks that the signature
+reconstructs the traced detector power. `FACET_SCALAR_DEPTH` is back to 14.
+
+The optimization leaves exactness unchanged: compact storage keeps extra
+incidence defaults only for multi-angle keys, maps public events to default
+slots and remaps term indices to compact weight slots, while preserving the
+conflict/reconstruction checks, cell entries and multiplication order; signature
+history is shared as `Rc<Vec<(SignatureEvent, u32)>>` across worklist clones with
+content-based `Hash`/`PartialEq`.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Eight-facet depth sweep, 10–14 | beams `2 / 3 / 7 / 13 / 22`; scalar power `0.047183619088395` (10), `0.047414634673160` (11), `0.074747060668729` (12; old table `0.074743653480074`), `0.088140124905633` (13; old `0.088136717716977`), `0.088308894054540` (14; old `0.088304054018184`) | 1e-12 | `crates/taffeta-waveguide/tests/beam_reweight.rs::eight_facet_scalar_and_spectral_reweight_match_the_depth_sweep`, `…::scalar_reweight_matches_full_retrace_to_1e_12_on_cascade_and_facets` | `acb5f6b` |
+| Scalar cell error, `MergePolicy::None`; `MergePolicy::Signature`; spectral XYZ cell error, depth 10–14 | max `1.73e-18`; max `3.64e-17` (`2.05e-17` at depth 10); max `2.60e-18` (`8.67e-19` at depth 10) | 1e-12 (test tolerance) | same | `acb5f6b` |
+| A delivered query that needs two weights is refused | custom interaction emits `0.25` and `0.75` transmitted branches; error contains `conflicting scalar weights` and the public `EventKey` | 32 machine epsilons relative | `…/beam_reweight.rs::scalar_reweight_refuses_a_conflicting_delivered_query` | `acb5f6b` |
+| Exactness after compact table and shared history | depth sweep 10–14 against full retrace: cell errors `1.73e-18` (None), `3.64e-17` (Signature), spectral XYZ `2.60e-18`; conflict refusal and polarized six-state `1e-12` checks pass | 1e-12 | same family | `b12f53d` |
+| Compact table shape and bytes, baseline `891c48a` → Share | 40 mirrors None/Signature `26 / 26 / 0` queries/events/extras, `6 328 → 5 272` bytes; 8 facets both `54 / 15 / 2`, `8 808 → 6 536`; 40 facets None `25 / 12 / 9`, `4 024 → 3 112`; Signature `25 / 12 / 8`, `4 024 → 2 984` | — | `docs/reweight-optimize-assessment.md` §"Scalar construction and retained storage" | `b12f53d` |
+| Cell entries and multiplication order preserved | cell entries `40`, `66`, `16` unchanged; conflict, reconstruction and S0 results preserved | exact | same | `b12f53d` |
+
+#### Benchmarks
+
+Incidence-aware cost, A = `d5b98f6`, B = `acb5f6b`; release, nine fresh processes
+per revision with alternating AB/BA order, `RAYON_NUM_THREADS=1`, median
+`[min, max]`; values are medians, B/A from unrounded medians.
+
+| Fixture / policy | Build A → B (µs) (B/A) | Evaluation A → B (µs/design) (B/A) | Table bytes A → B (B/A) |
+|---|---|---|---|
+| 40 mirrors / None | `369.306 → 391.988` (1.061×) | `2.151 → 2.120` (0.986×) | `5 024 → 6 328` (1.260×) |
+| 40 mirrors / Signature | `400.128 → 453.672` (1.134×) | `2.135 → 2.167` (1.015×) | `5 024 → 6 328` (1.260×) |
+| 8 facets / None | `1 182.319 → 1 318.159` (1.115×) | `1.483 → 2.593` (1.748×) | `5 232 → 8 808` (1.683×) |
+| 8 facets / Signature | `1 765.581 → 2 249.928` (1.274×) | `1.453 → 2.590` (1.782×) | `5 232 → 8 808` (1.683×) |
+| 40 facets / None | `920.350 → 957.516` (1.040×) | `1.189 → 1.582` (1.331×) | `2 720 → 4 024` (1.479×) |
+| 40 facets / Signature | `882.681 → 1 030.831` (1.168×) | `1.179 → 1.545` (1.311×) | `2 720 → 4 024` (1.479×) |
+
+The scalar build rose 4–27 % and facet evaluation 31–78 % (about `0.37–1.14 µs`);
+the cascade evaluation stayed within 2 %, the three-wavelength sweep followed the
+same pattern, and polarized and native M1c spectral tables matched in size with
+median build and evaluation within 9 %. The trace accounts for `436 µs` of the
+`484 µs` eight-facet Signature build increase and `141 µs` of the `148 µs`
+40-facet increase; `FACET_SCALAR_DEPTH` tests see 66 entries at 8 facets against
+54 before.
+
+Optimization against `891c48a` (release, nine fresh processes per revision,
+paired blocks, pinned to logical CPU 31, medians):
+
+| Fixture / policy | Baseline (µs) | Weights (×) | Share (×) |
+|---|---:|---:|---:|
+| 40 mirrors / None | 2.198 | 1.664 (0.759) | 1.669 (0.759) |
+| 40 mirrors / Signature | 2.287 | 1.533 (0.669) | 1.542 (0.674) |
+| 8 facets / None | 2.764 | 1.296 (0.467) | 1.373 (0.497) |
+| 8 facets / Signature | 2.723 | 1.289 (0.470) | 1.408 (0.517) |
+| 40 facets / None | 1.687 | 1.188 (0.711) | 1.189 (0.705) |
+| 40 facets / Signature | 1.636 | 1.166 (0.706) | 1.195 (0.731) |
+
+The Axes-only block moved scalar evaluation only by rule-out noise (0.98–1.04).
+Weights reduces evaluation to `0.47–0.76×` of baseline; Share keeps the same
+evaluation code and its `5–9 %` shift on eight facets is code placement. Share's
+build ratio: 40 mirrors None `407.36 → 405.03 µs` (0.994), Signature
+`478.95 → 464.78` (0.970); 8 facets None `1 440.23 → 1 401.41` (0.973),
+Signature `2 418.74 → 2 287.70` (0.946); 40 facets None `1 030.31 → 1 019.46`
+(0.990), Signature `1 107.03 → 1 085.14` (0.980). Signature trace falls 5.4 %
+(8 facets), 2.0 % (40 facets) and 2.6 % (cascade); unmerged None stays within
+noise. Net against `d5b98f6`: scalar build `1.03–1.21×` (down from
+`1.04–1.27×`), scalar evaluation `0.68–0.96×` (down from `1.31–1.78×`), retained
+bytes `1.05–1.25×` (down from `1.26–1.68×`).
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Quantized cosine keys or coarser cosine bins | coarser keys could conflate valid defaults or cause false conflict refusals | less exact history | exact cosine bits used; scalar incidence keys use the bits directly | `audit §3`, assessment |
+| Delaying trace-side incidence storage until a key has multiple angles | late promotion must preserve earlier observations and conflicts after merges; a single angle can still have conflicting weights | high exactness risk | not adopted | assessment "Candidates" |
+| Dense scalar weight precompute / SIMD reassociation or fused multiply-add | lookup savings small; reassociation can change results | exactness risk on short products | not adopted; compact table keeps multiplication order | assessment "Candidates" |
+| Fixing the ambiguous table by cutting `FACET_SCALAR_DEPTH` to 11 | avoids the bug but discards valid deliveries from depth 12 | loses coverage | rejected; incidence-aware table restores depth 14 | `audit §3`; `acb5f6b` |
+| Checking only a trace-wide collision, or only a nondelivered path | a nondelivered path can win first insertion | wrong refusal or silent wrong weight | construction checks only delivered queries, refuses conflicts, reconstructs traced power | `audit §3` resolution |
+| Memoizing a `Signature` extension at an optical hit | reuse must key the whole observation including position, side and weight | medium risk | not adopted | assessment "Candidates" |
+
+### 5.28 Detector Stokes in detector axes
+
+Commits `acb5f6b` (detector axes), `891c48a` (benchmark), `b12f53d` (cached
+closed-form axis rotation) and `736a146` (rotate the incidence Stokes vector
+instead of re-projecting the field); reports
+[`docs/reweight-stokes-report.md`](reweight-stokes-report.md),
+[`docs/reweight-perf-report.md`](reweight-perf-report.md),
+[`docs/reweight-optimize-assessment.md`](reweight-optimize-assessment.md) and
+[`docs/stokes-rotation-report.md`](stokes-rotation-report.md).
+
+The eyebox sums Stokes only after carrying each hit into the detector's
+right-handed local x/y frame: the field is carried by the shortest rotation from
+the incident direction to detector `+z` and read on detector x/y, with a
+half-turn about x for incidence along `−z`. This power-preserving wide-angle
+model leaves an incoherent orthogonal pair unpolarized; a fixed detector-plane
+projection would favour one transverse polarization at oblique incidence and
+would need a detector response model. `DetectorHit` carries the incident world
+direction, `DetectorHit::stokes` stays in each hit's own incidence pair, the map
+adds the transported Stokes incoherently, and each hit's original `S0` is
+preserved.
+
+`b12f53d` made the axis mapping closed form plus a 16-entry direct-mapped cache
+keyed by all three exact direction bits; `736a146` replaced field projection
+with a cached 2×2 basis rotation. The map is
+
+```
+S0' = S0
+S1' = cos(2α) S1 + sin(2α) S2
+S2' = sin(2α) S1 - cos(2α) S2
+S3' = -S3
+```
+
+for the tracer's `(ŝ, p̂)` convention (`h = -1`), with `cos(2α)`, `sin(2α)` and
+handedness cached per exact direction beside the detector axes. `S0` is copied
+from `hit.stokes.s0` without arithmetic and stays byte-identical. Exact `+z`
+skips the rotation; an aligned normal with `h = -1` skips the arithmetic and
+applies only the handedness sign. The old field-projection path survives only
+as the test-only oracle `stokes_by_field_projection`.
+
+#### Reference values
+
+| Quantity | Value | Tolerance | Test | Commit |
+|---|---|---|---|---|
+| Two-beam audit probe: y-polarized field at normal and oblique hits | audit before: normal `(0.5, −0.5, 0, 0)`, oblique `(0.5, +0.5, 0, 0)`, old deposit `(1, 0, 0, 0)`; after `(1, −1, 0, 0)`; Rust probe prints `[1.0000000000000002, -1.0000000000000002, 0.0, 0.0]` | 1e-14 | `crates/taffeta-waveguide/tests/polarized.rs::detector_stokes_aligns_y_polarized_normal_and_oblique_hits` | `acb5f6b` |
+| Malus law and unpolarized light at wide angles, tilted detector frame, incidence `0°, 15°, 70°, 125°, 180°` | `S0 = cos² θ`, `S1 = S0 cos(2θ)`, `S2 = S0 sin(2θ)` for polarizer angle θ; orthogonal pairs keep `\|S1\|, \|S2\|, \|S3\| < 1e-14` | 1e-14 | `…/polarized.rs::detector_stokes_obeys_malus_law_and_preserves_unpolarized_light_at_wide_angles` | `acb5f6b` |
+| Python facet Stokes check | total `S0 = 0.41199568374914625`; S0 array SHA-256 `7cb373b3b6b021870412a18bfcb9aca32f0003c083f4401cbe6b452cefba0cdd` same as `d5b98f6`; max absolute S1 deficit `0.0002373698858990081 → 0.0`, then `S1 = -S0` asserted to `1e-15` | 1e-15 | `crates/taffeta-py/tests/test_facets.py::test_the_polarized_draw_keeps_the_stokes_mean` | `acb5f6b` |
+| 40-facet weight-window unbiasedness in detector axes | 512 seeds for S1–S3: `1.04 / 0.52 / 0.49 SE` (was `0.60 / 2.99 / 0.59` in hit bases; S2 was `2.99 SE` at the original incidence readout and `3.04` in the detector frame over the same 256 seeds); scalar `1.82 SE` and S0 `2.04 SE` stay at 256 seeds | 3.0 SE | `crates/taffeta-waveguide/tests/weight_window.rs::unbiased_scalar_and_stokes_on_40_facet_array` | `acb5f6b` |
+| Rotating incidence Stokes matches the field-projection oracle | 3 detector frames × 256 directions × 8 random complex states = `6,144` hits, including exact `±z`, near-normal and tilted; S0 bits match on every hit; worst S0-scaled component difference `1.14e-15` | `1e-14` | `crates/taffeta-waveguide/src/eyebox.rs::tests::rotating_incidence_stokes_matches_field_projection_for_random_states` | `736a146` |
+| Exact-field hand check of the rotation sign | `S0' = S0`, `S1' = c S1 − h s S2`, `S2' = s S1 + h c S2`, `S3' = h S3`; tracer convention `h = −1` | derivation checked against oracle | `docs/stokes-rotation-report.md` "Sign convention" | `736a146` |
+
+#### Benchmarks
+
+Incidence-aware cost, A = `d5b98f6`, B = `acb5f6b`, 40-facet fixture, nine
+fresh processes per revision, `RAYON_NUM_THREADS=1`, medians `[min, max]`:
+
+| Operation | A (µs) | B (µs) | B/A |
+|---|---:|---:|---:|
+| Polygon beam trace, scalar | `925.559 [918.966, 936.125]` | `954.833 [951.333, 979.739]` | 1.032× |
+| Polygon beam trace, polarized | `944.870 [937.841, 953.444]` | `968.380 [958.934, 985.666]` | 1.025× |
+| Point ray trace, scalar | `1 408.420 [1 399.397, 1 433.309]` | `1 419.603 [1 411.086, 1 460.162]` | 1.008× |
+| Point ray trace, polarized | `2 335.177 [2 305.886, 2 390.458]` | `2 327.738 [2 321.442, 2 349.334]` | 0.997× |
+| Eyebox deposit, scalar (321 hits) | `2.932 [2.878, 3.203]` | `2.550 [2.510, 3.144]` | 0.870× |
+| Eyebox deposit, Stokes (366 hits) | `3.916 [3.838, 4.143]` | `9.095 [8.979, 9.358]` | 2.323× |
+
+The Stokes deposit added `5.18 µs` for 366 hits (`14.2 ns` per hit) to a
+polarized point trace of about `2.33 ms`; polygon beam traces rose `2.5–3.2 %`
+and point trace medians were within 1 %.
+
+Optimization against `891c48a` (release, medians over nine processes, pinned to
+logical CPU 31):
+
+| Operation | Baseline | Axes | Weights | Share | Share / baseline |
+|---|---:|---:|---:|---:|---:|
+| Point trace, scalar, 321 hits (µs) | 1 510.5 | 1 498.6 | 1 512.6 | 1 521.1 | 1.007 (noise) |
+| Point trace, polarized, 366 hits (µs) | 2 485.6 | 2 484.4 | 2 492.4 | 2 482.9 | 0.999 |
+| Deposit scalar, 321 hits (µs) | 2.712 | 2.695 | 2.685 | 2.699 | 0.995 |
+| Deposit Stokes, 366 hits (µs) | 9.709 | 8.137 | 8.065 | 8.133 | 0.838 |
+
+Axes alone accounted for the `16 %` (`0.84×`) deposit reduction; against
+`d5b98f6`'s `3.9 µs` deposit the optimized path was still about `2.1×`.
+
+Stokes rotation, baseline `b12f53d` against `736a146`, existing ignored
+`reweight_incidence_perf` harness (`beam_reweight`), release, fresh process per
+sample, `RAYON_NUM_THREADS=1`, pinned to logical CPU 31 at high priority; nine
+interleaved paired samples, medians `[min, max]`:
+
+| Operation | Baseline `b12f53d` (µs) | After (µs) | After / baseline |
+|---|---:|---:|---:|
+| Stokes deposit, 366 hits | `8.1448 [8.0908, 8.9033]` | `6.1348 [6.0175, 6.2182]` | 0.7532 |
+| Scalar deposit, 321 hits (control) | `2.7094 [2.6890, 4.5268]` | `2.7673 [2.7511, 2.9066]` | 1.0214 |
+
+The Stokes deposit fell by about `25 %` (`−2.01 µs` per 366-hit batch); the
+scalar control moved about `2 %` within noise (one baseline sample was a
+`4.53 µs` host outlier). Point-trace medians were `2 505.4 → 2 474.6 µs`
+polarized and `1 515.1 → 1 490.5 µs` scalar, unchanged within code-placement
+noise.
+
+#### Rejected or missed
+
+| What was tried | Result | Impact | Decision | Source |
+|---|---|---|---|---|
+| Summing hit-basis Stokes in the eyebox | the two-ray probe gave `(1, 0, 0, 0)` instead of `(1, −1, 0, 0)`; Python S1 deficit `0.000237369886` | all mixed-angle Stokes maps | replaced by transport to detector x/y before summing | `audit §5`; `acb5f6b` |
+| Fixed detector-plane field projection as the on-axis model | favours one transverse polarization at oblique incidence and needs a detector response model | wrong for the wide-angle eyebox | power-preserving shortest-rotation model kept; a projecting response is left as opt-in D1 | `reweight-stokes-report` "Detector Stokes"; plan §D1 |
+| Per-hit field re-projection | complex dot product and rescaling division for every hit | the deposit cost that `b12f53d` still paid | replaced by cached 2×2 rotation of the incidence Stokes; old path test-only oracle | `stokes-rotation-report` |
+| Broad near-normal skip instead of exact `+z` | would change S1–S3 | result drift near normal | only exact `+z` skips; exact `−z` applies the handedness sign only | assessment "Candidates"; `stokes-rotation-report` |
+| Keeping the audit's `\|S1\| ≤ S0` assertion as the final fix | valid inequality, but cancellation came from mixed bases | hid the real frame error | restored `S1 = -S0` to round-off in Python | `audit §5`; `acb5f6b` |
+| 256 seeds for S1–S3 in the 40-facet weight-window check | S2 read `2.99 SE` at the original incidence readout, `3.04` in the detector frame over the same 256 seeds | too close to the 3 SE gate | 512 seeds for S1–S3; scalar and S0 keep 256 | `reweight-stokes-report` |
+
+### 5.29 Which method when
 
 The plan's rule, with the numbers this document records behind it. "Planar"
 means a plate or facet array whose surfaces the beam tracer accepts.
@@ -2139,6 +2858,12 @@ means a plate or facet array whose surfaces the beam tracer accepts.
 | A reflecting face that polishing cannot turn | `WallBehaviour::Mirror` for an ideal reflector, or `WallBehaviour::Coated` with a real stack where a partial mirror is wanted | 22.5° is far below the critical angle, so a polished face passes the beam; an uncoated ideal mirror books no loss and is not a design variable (§5.21) |
 | A roof's polarization or image quality | the 3-D field oracle in `tests/support/oracle.rs` as the reference, and P1/P2 before any image budget is claimed | a loss/DOP test passes for a field with the wrong phase; an uncoated roof retards 139° per face and leaves a linear image at `S₃/S₀ = 0.352` (§5.21, `report §4`) |
 | A colour map in the viewer | chroma-only ΔE00 by default (the white matched to each cell's Y), full ΔE00 when brightness is the question; `Nearest` at a step, CIC or the shared-bandwidth KDE on a gradient | `48.7` full against `3.89` chroma-only on the same cascade; `0.0058` against `0.0628` for Nearest on a wall and mid-cell (§4.18, §5.22) |
+| Above about 250 surfaces of many small facets, or a profile that puts `Bvh` at the top | opt-in `ObvhsBroadPhase` behind the default-off `obvhs` feature; never a threshold in surface count alone | 1.2–1.4× faster than `Bvh` above ~250 surfaces, half the memory (`77` against 136–149 B/surface), but 3.2× slower on the 43-surface 40-mirror cascade; crossover ~200–250 surfaces, ceiling ~1.3× (§5.23) |
+| A facet, cascade mirror, slab face or coated rim whose stack is not symmetric | state the side the stack is written from with `CoatingSide` / `coat_top` / `coat_bottom` / `WallBehaviour::Coated { side }`; never flip the geometry | front is local `−z`; the back sees films reversed; `Front` returns the same `Arc` and is bit-identical to before; `R` differs by `0.030–0.048` on the asymmetric fixture while power `T` agrees to `1.2e-15` (§5.25) |
+| Launching a beam through an in-coupling prism | `IncouplingPrism::at_face(..)` + `FacetArray::attach`, with `GuidedBeam::Momentum` or `Angle`; one refractive interface that replaces the wall or fills an open edge and keeps its id | plate front / prism back; a 1.40 design momentum arrives at `1.3999999999999997` over five launch rays; a tilted launch that cannot cross into the plate is refused by name (§5.25, §5.26) |
+| A scalar or spectral re-weight table whose delivered paths meet one event key at more than one incidence angle | incidence-aware scalar table: defaults per cos θ and side, overrides still broadcast per `EventKey`, conflicting delivered queries refused by name, `FACET_SCALAR_DEPTH = 14` | depth 10–14 exact: scalar cell errors `1.73e-18` (None) and `3.64e-17` (Signature), spectral XYZ `2.60e-18`; compact table evaluation `0.47–0.76×` baseline, bytes reduced `17–26 %`, build `1.03–1.21×` and bytes `1.05–1.25×` against `d5b98f6` (§5.27) |
+| Polarization summed at a detector or eyebox | transport each hit to the detector x/y frame before summing: cached 2×2 rotation of the incidence Stokes with the handedness sign; exact `+z` skips it | two y-polarized beams give `(1, −1, 0, 0)`; Malus law to `1e-14`; S0 byte-identical; rotation matches field projection to `1.14e-15` on `6,144` hits; deposit `6.1348 µs` per 366 hits against `8.1448` before (§5.28) |
+| Coherent or partially coherent detection, or a projecting sensor | not built: the detector accumulates incoherent power and preserves each hit's S0; D2 (coherent/partially coherent summation) before D1 (projecting response) in the plan | current default is the power-preserving rotation model; the fixed-plane projection is an opt-in extension, not a replacement (§5.28, §6) |
 
 ## 6. Open targets
 
@@ -2165,7 +2890,11 @@ what would move them.
 | A shared-bandwidth colour KDE on a sharp colour or aperture edge | the colour review | `1.58–4.72` ΔE00 RMS of smoothing bias across the coated/uncoated step, against `0.0237` for CIC mid-cell and `0.0058` for Nearest on a wall | **open, and not closable inside a KDE** | `Nearest` or `CloudInCell` when a step is present, M1 when the scene is planar; the shared bandwidth cannot fix it, because the smoothing that removes the false chroma is the same smoothing that blurs the step |
 | `HeroDensity::Color` and `Photometry` ignore UV and IR | hero report §8 | the density samples only where `x̄ + ȳ + z̄ > 0` or `V(λ) > 0` (360–830 nm); that is the whole `7.90 %` raw radiant-energy difference against the beam tracer on D65, and `ȳ = 0` there, so no colour is wrong — but a UV or IR flux budget is short | **open, by design** | `HeroDensity::Radiometry` (`S` alone) for a radiometric budget; a product density over the full source support is the alternative, and it needs a detector response that reaches there |
 | Order-statistic confidence intervals need `B ≥ 8` batches | colour report §6 | the delete-one jackknife is asymptotically exact for smooth means and noisy on `max`, `p95` and `fraction_under_jnd` when a cell sits on the JND threshold; the coverage study ran `B = 16` | **open, with a stated floor** | more batches, or a per-metric estimator for the three order statistics |
-| M4's deferred dependencies | plan §M4 | not started; today's scenes have 10–100 surfaces, so the wide BVH is not needed yet | **deferred with a trigger** | `kiddo` (L5, `e69cf62`) and `spade` (the Sobol tube meshes) are in the tree; `obvhs` past ~10³ surfaces is what is left |
+| M4's deferred dependencies | plan §M4 | `obvhs` 0.4.0 is now in the tree behind the default-off `obvhs` feature and measured (`602e3b1`, §5.23): 1.2–1.4× over `Bvh` above ~250 surfaces and half the memory, but 3.2× slower on the 43-surface cascade, so `Bvh` stays the default | **deferred; wide tree opt-in only** | a per-scene-shape trigger (not size alone) and a hybrid distance-ordered wide walk; `kiddo` (L5, `e69cf62`) and `spade` are already in the tree |
+| `obvhs` above ~250 surfaces as a default broad phase | `602e3b1`, report §9 | feature `obvhs` off and `Bvh` default; 1.2–1.4× faster above ~250 surfaces, half memory, 3.2× slower on the 43-surface cascade; hybrid walk and `x86-64-v3` not measured | **opt-in experiment; not default** | a per-scene-shape selector, a hybrid walk (wide node test, children popped by entry distance), then `target-cpu=x86-64-v3` |
+| Incidence-aware scalar table's build cost and retained bytes | `acb5f6b`, `b12f53d` | against `d5b98f6`: build 1.03–1.21× and bytes 1.05–1.25× after optimization; evaluation is 0.68–0.96× | **open overhead, accepted for exactness** | a cheaper representation of the exact per-incidence history; coarser keys and delayed promotion were rejected for exactness (§5.27) |
+| Detector Stokes deposit cost after the cached rotation | `736a146` | `6.1348 µs` per 366 hits against `d5b98f6`'s `3.916 µs`; the plan's optional O1 per-beam rotation is not implemented | **open, optional** | rotate once per (beam, bin) in the incidence basis (plan O1), checked per hit against per beam and benchmarked with `reweight_incidence_perf`; exact `+z` skip already landed |
+| D1 projecting sensor response, D2 coherent and partially coherent detection | plan 2026-12-17 (`89b47a2`) | not started; the eyebox sums incoherent power in detector x/y and preserves each hit's S0; plan order is D2 before D1 | **open, opt-in extension** | D2: two-beam fringe visibility and period, Michelson sweep through the coherence length, orthogonal polarizations never interfere, energy conserved on average; then D1: reduces to the rotation model at normal incidence, Malus with a plane-fixed analyzer |
 | Monte Carlo manufacturing tolerances (T1–T5) | after Phase K (design) | designed only; the ISO 10110 fields it needs are in place (`d5b2e4c`–`c30a9b2`) | **not started** | T1 perturbation model, then the Sobol sampler already in core |
 | Ghost analysis, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | designed only; T7a (the Format 1 gaps) is done, and the multi-line spectral source with hero wavelengths that was deferred beside them now lands as `092b8c5` | **not started** | — |
 | Laser gain models G1–G4 | deferred stage | designed only | **deferred by the owner** | — |
@@ -2196,7 +2925,11 @@ The hero and colour branches pass the same five gates and also quote no count �
 Earlier revisions of this document measured 1 079 passed, 0 failed, 58 ignored
 across 92 test binaries at `af2044c` with `cargo test --release --workspace`
 (raw output not kept). The M1c branch's own count is not quoted; §7 lists
-the per-stream counts.
+the per-stream counts. The 2026-12-17 work raised the count: the coating-side
+gate at `bd4f01d` read 1 226 passed, 0 failed, 79 ignored with 137 pytest; the
+audit at `d5b98f6` read 1 227 passed; `acb5f6b` 1 231 passed, 79 ignored;
+`b12f53d` 1 231 passed, 80 ignored; `736a146` 1 232 passed, 80 ignored; and the
+viewer's own workspace passed 38 tests at `b07b717`.
 
 ## 7. Where the sources disagree, and what could not be read
 
@@ -2465,6 +3198,61 @@ Two sources that disagree are both shown, with an explanation where one exists.
     and adds the dashboard around it. The record is
     `viewer/taffeta-viewer/colour-report.md`; §6 marks the item met and says
     where the record lives. A gap in the sources, not a contradiction.
+39. **The coupler media order moved every reflective facet-array number.** The
+    interface had prism on the front / plate on the back since `d1f754b`, so a
+    design momentum of 1.40 arrived at `1.3507252762758684` (50.56° against
+    53.13°). `bd4f01d` swapped to plate front / prism back: `1.3999999999999997`
+    over five launch rays. The film grade moved `20 → 50 nm` to `30 → 60 nm`,
+    delivered `0.4970 → 0.5270`, and every old→new value is in §5.25; the old
+    numbers in §2 row 31, §5.3 and §5.11 are kept as measured and flagged there.
+40. **The wedge-launch validation was a second defect in the same interface.**
+    §6 of the coating-side report fixed the media; the audit then showed that
+    `launch` accepted tilts where the ray cannot cross into the plate. For equal
+    indices, a 60° wedge and the 53.13° design, the old solver returned the
+    guided ray unchanged with `g·a ≈ +0.1196`. `d5b98f6` validates the tilt and
+    both crossing directions on every edge; §5.26 carries the check.
+41. **The polarized H2 differential reference was aliased.** The 16 × 16 tensor
+    grid read `0.146107`, 32² dipped to `0.127285`, 64² read `0.137028` and
+    128² `0.137057`; the raw in-box sum dipped even with differential spreading
+    bypassed, while all-detector energy barely moved. A fixed 16,384-point Sobol
+    reference reads `0.135580` against the roulette's `0.137300 ± 0.001287`
+    (`rel = 1.269 %`); the table is in §5.26 and the old §5.15 row keeps its
+    note.
+42. **The scalar table's "exact" claim stopped at depth 11 until incidence was
+    keyed.** The old table stored the first weight it saw for each
+    `(surface, region, branch)` and applied it at every incidence, so the
+    eight-facet depth 12–14 cells were wrong by `1.70e-6`, `1.70e-6` and
+    `2.42e-6` (one depth-12 beam reconstructed `5.203704853e-5` against traced
+    `5.544423719e-5`). The report first cut the scalar test to depth 11; the
+    audit called that avoiding a real error, and `acb5f6b` keyed the table on
+    incidence cosine and side, restoring depth 14 with errors `1.73e-18` (None),
+    `3.64e-17` (Signature) and `2.60e-18` (XYZ), and refusing genuinely
+    conflicting delivered queries by name (§5.27).
+43. **Detector Stokes had been summed in mixed bases.** The tracer records each
+    hit's Stokes in that hit's incidence pair; normal and oblique hits label the
+    same y field oppositely (`(0.5, −0.5, 0, 0)` against `(0.5, +0.5, 0, 0)`),
+    so the old eyebox deposit gave `(1, 0, 0, 0)` where the detector-frame sum
+    is `(1, −1, 0, 0)`. The audit loosened the Python assertion to
+    `|S1| ≤ S0` (`0.000237369886` deficit at worst); `acb5f6b` carries each hit
+    to detector x/y before summing and restores `S1 = -S0`, and `736a146`
+    applies the cached 2×2 rotation instead of re-projecting the field (§5.28).
+44. **"The old film grade is worse than doing nothing" was too broad.** The
+    audit shows old `20 → 50 nm` min/max `0.314748` beats old flat-50
+    `0.206266`; it loses on nine-point (`0.314748` against `0.502444`). The
+    fixture claim is narrowed to worst-bin uniformity at equal mean film
+    thickness; the audit's sweep and test are in §5.26.
+45. **The optimization assessment's prose turns a ratio into a percentage
+    reduction on 40 facets.** Its table gives Weights evaluation `0.467–0.517`
+    on eight facets, `0.706–0.711` on 40 facets and `0.669–0.759` on the
+    cascade, and the commit and recommendation quote `0.47–0.76×`. The prose
+    says Weights "reduces evaluation by ... 70–73 % on 40 facets", but the
+    `0.70–0.71×` ratio is a 29–30 % cut; its `47–53 %` on eight facets and
+    `24–33 %` on the cascade match the table's reductions. §5.27 quotes the
+    ratios from the table.
+46. **The coating-side report's §3 table still reads `(front 1.70, back 1.75)`
+    for the coupler interface.** Its §6 and the test compare plate front (1.75)
+    and prism back (1.70), which is the final code; the §3 line predates the
+    swap. §5.25 follows §6 and the test.
 
 ### What could not be read
 
@@ -2529,6 +3317,19 @@ Two sources that disagree are both shown, with an explanation where one exists.
   `viewer/taffeta-view/{src,tests}/colour.rs`. The viewer's numbers are its own
   workspace's quick-look captures, not engine benchmarks, and the M1c table's
   `[min..max]` ranges are the report's 15-run ablation, not a re-run here.
+- **The 2026-12-20 amendment ran no bench and no test either.** Every number in
+  §5.23–§5.28 is quoted from `docs/obvhs-broadphase-report.md`,
+  `docs/coating-side-report.md`, `docs/coating-side-audit.md`,
+  `docs/reweight-stokes-report.md`, `docs/reweight-perf-report.md`,
+  `docs/reweight-optimize-assessment.md`, `docs/stokes-rotation-report.md`,
+  `viewer/taffeta-viewer/refine-report.md`, the eight commit bodies and the plan
+  entries for D1/D2 and the optional Stokes deposit, and every test name was
+  checked against the source at `736a146`:
+  `crates/taffeta-waveguide/tests/{obvhs,broad_phase,coating_side,coupler,facet_array,differentials,irradiance_tubes,beam_reweight,polarized,weight_window}.rs`,
+  `crates/taffeta-waveguide/src/{cwbvh,plate,coupler,eyebox,beam/reweight}.rs`,
+  `crates/taffeta-py/tests/{test_coating_side,test_facets,test_reweight,test_coatings}.py`
+  and `viewer/taffeta-view/src/{camera,editing,hero,sources}.rs`. The raw-data
+  files in `docs/results-data/` were not touched by this amendment (§8).
 - One of the seven copied reports,
   [`2026-12-13_scope-expansion-all-branches-worker-reports-timeline-solutio_4236e4.md`](results-data/worker-reports/2026-12-13_scope-expansion-all-branches-worker-reports-timeline-solutio_4236e4.md),
   is not a worker's completion message: it is the owner's scope-expansion brief
@@ -2592,10 +3393,23 @@ test files, and the viewer's captures are in
 the 17 `m1c`, 24 `roof` and 12 `viewer` rows that §5.20, §5.21 and §5.22
 tabulate.
 
+The 2026-12-20 amendment adds no file to `docs/results-data/` and changes
+nothing there: it edits only `docs/results.md`. The worker-report directory
+stays at 104 files, the reference index at 276 rows and the main log at 93
+commits; the new work's sources are the crate reports on `main` —
+`docs/obvhs-broadphase-report.md`, `docs/coating-side-report.md`,
+`docs/coating-side-audit.md`, `docs/reweight-stokes-report.md`,
+`docs/reweight-perf-report.md`, `docs/reweight-optimize-assessment.md`,
+`docs/stokes-rotation-report.md` and `viewer/taffeta-viewer/refine-report.md` —
+plus the commit bodies and the tests read for names and tolerances. No bench
+output was copied because the new tables are printed tables inside those reports
+and tests.
+
 ## 9. Change log of this document
 
 | Date | Change |
 |---|---|
+| 2026-12-20 | Work since `1ada628`: `602e3b1` (`obvhs` wide BVH behind `BroadPhase`, opt-in), `b07b717` (viewer refinement), `bd4f01d` (coating side, standalone in-coupling prism, cascade on the facet builder), `d5b98f6` (coating-side audit), `acb5f6b` (incidence-aware scalar re-weighting, detector Stokes in detector axes), `891c48a` (cost benchmark), `b12f53d` (optimizations), `736a146` (Stokes rotation), with the plan entries for D1/D2 and the optional Stokes deposit. §2 gains rows 96–104 in three new dated subsections (2026-12-15, 2026-12-16, 2026-12-17) and a note on the old H2 numbers; §3.2–§3.4 gain impact rows and §3.8 six defects; §4 gains 4.21–4.24; §5.23–§5.28 are the new reference sections (three tables each) with "which method when" renumbered from §5.23 to §5.29 and six rows added for wide-BVH selection, coating side, the in-coupling prism, incidence-aware scalar tables, detector-frame Stokes and the unbuilt coherent/projecting detectors; §6 updates M4 and the suite context and opens rows for the `obvhs` default, scalar build/bytes overhead, the Stokes deposit cost/O1, and D1/D2; §7 gains items 39–46; §8 records that this amendment edits only `docs/results.md` and leaves the raw-data files untouched; §1 flags its counts as the 2026-12-14 snapshot. Corrections recorded as corrections: the coupler media swap (1.40 had arrived at 1.3507; facet numbers regenerated and film grade 20 → 50 nm became 30 → 60 nm), the wedge rejection, the Sobol H2 reference replacing the aliased grid, the refused ambiguous scalar tables, the mixed-basis Stokes sums, and the narrowed film-grade claim; earlier sections keep their old numbers with notes pointing to §5.25–§5.28. Sources: `docs/obvhs-broadphase-report.md`, `docs/coating-side-report.md`, `docs/coating-side-audit.md`, `docs/reweight-stokes-report.md`, `docs/reweight-perf-report.md`, `docs/reweight-optimize-assessment.md`, `docs/stokes-rotation-report.md`, `viewer/taffeta-viewer/refine-report.md`, `docs/viewer-plan.md`, the commit bodies and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 | 2026-12-14 | The viewer's colour dashboard (`a272d66`), M1c re-weighting (`a754dce`), the roof prisms and the pentaprism (`2bd2ae7`), and the plan after them (`11f7ac2`), with each review folded in: §2 gains rows 88–95 in a new 2026-12-14 subsection, §3.6 the M1c entry that replaces "M1c is still not started" plus two rows on what the roof work fed back and unblocked, §3.8 ten more first-version defects, §4.18–§4.20 the three solution paths, §5.20–§5.22 the reference material (three tables each) with "which method when" renumbered from §5.20 to §5.23 and nine rows added for re-weighting, the merge policy the table needs, the three tables, the culled bound, the depth caveat, the prisms, the mirror wall, the roof oracle and the viewer's ΔE00, §6 the M1c, viewer-colour and roof rows closed and P1–P4 plus the sequential dispersing-wedge presets opened, §7 items 29–38, and §8 seven reports, 53 index rows and the commit log refreshed from 88 to 93 commits, with §1's source counts recounted by its own rule. Sources: `docs/m1c-reweighting-report.md`, `docs/roof-pentaprism-report.md`, `viewer/taffeta-viewer/colour-report.md`, four commit bodies, seven worker reports, and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 | 2026-12-14 | Hero wavelengths (`092b8c5`) and colour per eyebox cell (`5980505`), with the corrections each review folded in: §2 gains rows 82–87 in a new 2026-12-14 subsection, §3.8 seven first-version defects, §4.16 and §4.17 the two solution paths, §5.18 and §5.19 the reference material (three tables each), §5.20 (the "which method when" table, renumbered from §5.17, with six rows added for the hero density and Split against Terminate, M1 at 64 λ, Nearest against CIC at an edge, the shared-bandwidth KDE and the monochromatic path), §6 the colour-per-cell row closed and four rows opened, §7 items 23–28 plus the Python counts in item 10, and §8 two reports, 41 index rows and the commit log refreshed from 85 to 88 commits, with §1's source counts recounted by its own rule. Sources: `docs/hero-wavelengths-report.md` and `docs/colour-eyebox-report.md` on `main`, the two worker reports, the two commit bodies, the plan's "After Phase K: multi-line spectral source and hero wavelengths", and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
 | 2026-12-14 | L4 ray differentials (`11c9f60`) and L5 adaptive KDE (`e69cf62`), with the reviews that followed each: §2 gains rows 74–81, §3.1 and §3.2 the differentials-on costs and the off-path A/B rows, §3.5 seven estimator rows, §3.8 the four first-version defects, §4.2 the two rows that read "designed, not built", §4.14 and §4.15 the solution paths, §5.15 and §5.16 the reference material, §5.8 the wheel's counts (111 pytest, 152 names), §5.17 (renumbered from §5.14, with six estimator rows added) the decision table, §6 the L-series row closed plus three new rows, §7 items 18–22, and §8 five reports and 41 index rows with the commit log refreshed to 85 commits. Sources: the two crate reports on `main`, the four L4 and L5 worker reports, two commit messages with bodies, and a read of the test files for names and tolerances. No bench and no test was run for this amendment. |
@@ -2626,3 +3440,12 @@ Things a later revision should pick up:
   sequential dispersing-wedge presets in §6, none of which is started. P2 holds
   the per-face coated mirrors the plan deferred after the prism builder, and P1
   is what would make a roof's optical quality measurable at all.
+- The viewer refinement (`b07b717`) is in §5.24; the zero-copy GPUI viewport,
+  STEP export and side-panel spot/eyebox maps remain plan V6 items.
+- `obvhs` is opt-in only (`602e3b1`, §5.23): what is left is a per-scene-shape
+  trigger, a hybrid distance-ordered wide walk and a measurement under
+  `x86-64-v3`. The rest of §6's deferred dependency rows stay open.
+- The incidence-aware scalar table is exact at depth 14 but still pays build
+  `1.03–1.21×` and bytes `1.05–1.25×` against `d5b98f6`; the detector Stokes
+  deposit is `6.1348 µs` per 366 hits against `3.916 µs`, with per-beam rotation
+  O1 unbuilt. D1/D2 are the new opt-in detector extensions, D2 before D1.
