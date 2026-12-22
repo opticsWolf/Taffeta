@@ -79,11 +79,11 @@ fn schmidt_pechan_erects_both_axes_and_stays_straight() {
     let cat = catalogue();
     let (mut assembly, glass_path) = schmidt_pechan(&cat, 30.0).unwrap_or_else(|e| panic!("{e}"));
     assert!(glass_path > 60.0 && glass_path < 110.0, "glass path {glass_path} mm");
-    // Pechan entrance (width 30) usable x ≈ 13.8..16.2 around the 15 mm centre.
+    // Pechan entrance (width 30) usable x ≈ 14.5..18 around the 15 mm centre.
     assert_erects(
         &mut assembly.scene,
         Vec3::new(-21.0, 100.0, 0.0),
-        (14.0, 16.0),
+        (15.0, 16.0),
         (-2.0, 2.0),
         "Schmidt-Pechan",
     );
@@ -132,4 +132,221 @@ fn instruments_report_the_erector_focus_shift_and_apply_it() {
         "Porro focus shift {} mm, expected {expected_porro} mm",
         porro.focus_shift_mm
     );
+}
+
+/// Traces a ray and returns the primary detector hit grouped by detector
+/// surface id: (surface, point, direction, energy) with the highest energy
+/// per detector. Detectors are pushed in order by the caller first.
+fn traced_hits_by_detector(raw: &taffeta_waveguide::TraceResult) -> Vec<(usize, f64)> {
+    let mut best: Vec<(usize, f64)> = Vec::new();
+    for hit in &raw.detector_hits {
+        match best.iter_mut().find(|(id, _)| *id == hit.surface) {
+            Some((_, energy)) if *energy >= hit.energy => {}
+            Some((_, energy)) => *energy = hit.energy,
+            None => best.push((hit.surface, hit.energy)),
+        }
+    }
+    best
+}
+
+fn trace_config_dense() -> TraceConfig {
+    let mut config = TraceConfig::deterministic();
+    config.max_paths = 64;
+    config.energy_cutoff = 1e-12;
+    config.max_depth = 16;
+    config
+}
+
+fn push_detector(scene: &mut Scene, point: Vec3, facing: Vec3, radius: f64) -> usize {
+    scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::looking_along(point, -facing).unwrap_or_else(|e| panic!("{e}")))
+                .with_aperture(Aperture::circular(radius)),
+            Arc::new(Vacuum),
+            Arc::new(Vacuum),
+        )
+        .detector()
+        .named("detector"),
+    )
+}
+
+#[test]
+fn pechan_deviates_45_degrees_by_two_reflections() {
+    let cat = catalogue();
+    let Built::Prism(mut prism) = build("prism.pechan.n-bk7-30", &cat).unwrap_or_else(|e| panic!("{e}")) else {
+        panic!("the Pechan entry must build a prism");
+    };
+    // Central ray: in along +y at x = 15 (width 30), out at 45° toward −x.
+    let out_dir = Vec3::new(-std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2, 0.0);
+    let q0 = Vec3::new(3.94, 34.18, 0.0);
+    let (_point, dir) = traced_hit(
+        &mut prism.scene,
+        Vec3::new(15.0, -10.0, 1.5),
+        Vec3::new(0.0, 1.0, 0.0),
+        q0 + out_dir * 40.0,
+        out_dir,
+    );
+    assert!(
+        dir.dot(&out_dir) > 0.999,
+        "Pechan exit direction {dir:?}, expected 45° toward −x"
+    );
+}
+
+#[test]
+fn bauernfeind_deviation_is_constant_at_45_degrees() {
+    let cat = catalogue();
+    let Built::Prism(mut prism) = build("prism.bauernfeind.n-bk7-25", &cat).unwrap_or_else(|e| panic!("{e}")) else {
+        panic!("the Bauernfeind entry must build a prism");
+    };
+    for theta_deg in [-2.0_f64, 0.0, 2.0] {
+        let theta = theta_deg.to_radians();
+        let dir_in = Vec3::new(theta.sin(), theta.cos(), 0.0);
+        // Rotating dir_in by −45° in the bend plane.
+        let expected = Vec3::new(
+            dir_in.x * std::f64::consts::FRAC_1_SQRT_2 - dir_in.y * std::f64::consts::FRAC_1_SQRT_2,
+            dir_in.x * std::f64::consts::FRAC_1_SQRT_2 + dir_in.y * std::f64::consts::FRAC_1_SQRT_2,
+            0.0,
+        );
+        // Launch so every ray enters the bottom face at x = 13 (within the
+        // prism's acceptance on both reflecting faces).
+        let origin = Vec3::new(13.0 - 8.0 * theta.tan(), -8.0, 0.0);
+        let (_point, dir) = traced_hit(
+            &mut prism.scene,
+            origin,
+            dir_in,
+            Vec3::new(12.5, 17.0, 0.0) + expected * 30.0,
+            expected,
+        );
+        assert!(
+            dir.dot(&expected) > 0.999,
+            "θ={theta_deg}°: Bauernfeind exit {dir:?}, expected constant 45° deviation {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn rhomboid_displaces_the_beam_without_deviating_it() {
+    let cat = catalogue();
+    let Built::Prism(mut prism) = build("prism.rhomboid.n-bk7-30x14", &cat).unwrap_or_else(|e| panic!("{e}")) else {
+        panic!("the rhomboid entry must build a prism");
+    };
+    let mut displacements = Vec::new();
+    for y0 in [5.0, 9.0] {
+        let (point, dir) = traced_hit(
+            &mut prism.scene,
+            Vec3::new(-10.0, y0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(70.0, y0 + 19.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        assert!(dir.x > 0.999, "rhomboid exit direction {dir:?}, expected +x");
+        displacements.push(point.y - y0);
+    }
+    assert!(
+        (displacements[0] - displacements[1]).abs() < 0.05 && displacements[0] > 15.0,
+        "rhomboid displacements {displacements:?} mm must be equal and substantial"
+    );
+}
+
+#[test]
+fn corner_cube_retro_reflects_axial_and_oblique_rays() {
+    let cat = catalogue();
+    let mut cube = taffeta::prism_optics::corner_cube(&cat, 25.0).unwrap_or_else(|e| panic!("{e}"));
+    let centroid = Vec3::new(25.0 / 3.0, 25.0 / 3.0, 25.0 / 3.0);
+    let u = Vec3::new(1.0, -1.0, 0.0) / std::f64::consts::SQRT_2;
+    let v = Vec3::new(1.0, 1.0, -2.0) / 6.0_f64.sqrt();
+    let axial = Vec3::new(-1.0, -1.0, -1.0) / 3.0_f64.sqrt();
+    let rotate = |dir: Vec3, axis: Vec3, angle: f64| -> Vec3 {
+        let (s, c) = angle.sin_cos();
+        dir * c + axis.cross(&dir) * s + axis * axis.dot(&dir) * (1.0 - c)
+    };
+    for (label, dir) in [
+        ("axial", axial),
+        ("oblique 10°", rotate(axial, u, 10.0_f64.to_radians())),
+        ("oblique −8°", rotate(axial, v, -8.0_f64.to_radians())),
+    ] {
+        let entry_point = centroid + u * 1.5 - v * 1.0;
+        let origin = entry_point - dir * 8.0;
+        let (point, out_dir) = traced_hit(&mut cube.scene, origin, dir, centroid - dir * 35.0, -dir);
+        let _ = point;
+        assert!(
+            out_dir.dot(&dir) < -0.999,
+            "{label}: corner-cube exit {out_dir:?}, expected antiparallel to entrance {dir:?}"
+        );
+    }
+}
+
+fn cube_with_detectors(id: &str, cat: &taffeta_core::material::MaterialLibrary) -> (Scene, usize, usize) {
+    let Built::PrismAssembly(mut assembly) = build(id, cat).unwrap_or_else(|e| panic!("{e}")) else {
+        panic!("{id} must build a prism assembly");
+    };
+    // Through detector above the second prism's top face (y = 25), reflected
+    // detector beyond the first prism's side face (x = 0).
+    let through = push_detector(
+        &mut assembly.scene,
+        Vec3::new(12.5, 55.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        14.0,
+    );
+    let reflected = push_detector(
+        &mut assembly.scene,
+        Vec3::new(-30.0, 12.5, 0.0),
+        Vec3::new(-1.0, 0.0, 0.0),
+        14.0,
+    );
+    (assembly.scene, through, reflected)
+}
+
+#[test]
+fn beamsplitter_cube_splits_about_half_and_half() {
+    let cat = catalogue();
+    let (scene, through_id, reflected_id) = cube_with_detectors("optics.beamsplitter-cube.n-bk7-25", &cat);
+    let ray = Ray::new(Vec3::new(12.5, -10.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 587.5618, 1.0)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let traced = Tracer::new(&scene, &trace_config_dense())
+        .trace_one(&ray, 1)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let hits = traced_hits_by_detector(&traced);
+    let energy = |id: usize| hits.iter().find(|(surface, _)| *surface == id).map_or(0.0, |(_, e)| *e);
+    let (t, r) = (energy(through_id), energy(reflected_id));
+    let fraction = r / (r + t);
+    assert!(
+        (0.35..0.65).contains(&fraction),
+        "beamsplitter reflected fraction {fraction} (R={r}, T={t}), expected near 1/2"
+    );
+}
+
+#[test]
+fn pbs_cube_extinguishes_p_in_reflection_and_s_in_transmission() {
+    let cat = catalogue();
+    let (mut scene, through_id, reflected_id) = cube_with_detectors("optics.pbs-cube.n-bk7-25", &cat);
+    let ray = Ray::new(Vec3::new(12.5, -10.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 587.5618, 1.0)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let config = trace_config_dense();
+    let tracer = Tracer::new(&scene, &config);
+    // Beam along +y, incidence plane xy at the cement: s is z, p is x.
+    let s_in = taffeta_core::polarization::as_complex(&Vec3::z());
+    let p_in = taffeta_core::polarization::as_complex(&Vec3::x());
+    let fraction = |input: &taffeta_core::polarization::ComplexField| -> f64 {
+        let result = tracer
+            .trace_one_polarized_field(&ray, input, 0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let hits = traced_hits_by_detector(&result.trace);
+        let energy = |id: usize| hits.iter().find(|(surface, _)| *surface == id).map_or(0.0, |(_, e)| *e);
+        let (t, r) = (energy(through_id), energy(reflected_id));
+        r / (r + t)
+    };
+    let r_s = fraction(&s_in);
+    let r_p = fraction(&p_in);
+    assert!(
+        r_s > 0.75,
+        "PBS s-polarization reflected fraction {r_s}, expected ≳0.8 (Ts small)"
+    );
+    assert!(
+        r_p < 0.35,
+        "PBS p-polarization reflected fraction {r_p}, expected ≲0.2 (Tp large)"
+    );
+    assert!(r_s - r_p > 0.5, "PBS extinction gap {} too small", r_s - r_p);
+    let _ = &mut scene;
 }

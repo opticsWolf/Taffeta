@@ -406,6 +406,75 @@ pub const ENTRIES: &[CatalogueEntry] = &[
         description: "Right-angle roof (Amici) prism: turns and erects by one TIR roof, extruded 20 mm.",
         provenance: "original (`taffeta_waveguide::amici_roof`)",
     },
+    CatalogueEntry {
+        id: "prism.schmidt-pechan.n-bk7-30",
+        name: "Schmidt-Pechan roof prism, N-BK7, 30 mm width",
+        kind: EntryKind::Prism,
+        description: "Straight-through roof erector: a Pechan prism bends the beam 45° by two total \
+                      internal reflections, a roof prism bends it back parallel — erect in both axes. \
+                      Extruded 24 mm. The binoculars' and spotting scope's erector.",
+        provenance: "original assembly (`roof_systems::schmidt_pechan`); N-BK7 chosen deliberately as the modern prism glass",
+    },
+    CatalogueEntry {
+        id: "prism.abbe-koenig.n-bk7-30",
+        name: "Abbe-König roof prism, N-BK7, 30 mm face",
+        kind: EntryKind::Prism,
+        description: "Straight-through roof erector: a pentaprism bends the beam 90° by two reflections, \
+                      a roof prism bends it back parallel — erect in both axes, longer glass path than \
+                      Schmidt-Pechan. Extruded 24 mm.",
+        provenance: "original assembly (`roof_systems::abbe_koenig`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "prism.pechan.n-bk7-30",
+        name: "Pechan prism, N-BK7, 30 mm width",
+        kind: EntryKind::Prism,
+        description: "Two total-internal-reflection faces bend the beam 45° (image inverted in the \
+                      bend plane); usable entrance width about 13 % of the prism width. Extruded 30 mm.",
+        provenance: "original generator (`roof_systems::pechan_prism`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "prism.bauernfeind.n-bk7-25",
+        name: "Bauernfeind prism, N-BK7, 25 mm width",
+        kind: EntryKind::Prism,
+        description: "Constant-deviation 45° prism: two mirrored reflecting faces bend the beam 45° \
+                      whatever the incidence in the bend plane (the pentaprism principle at half the \
+                      deviation) — the Pechan section with silvered reflectors instead of TIR. Extruded 25 mm.",
+        provenance: "original generator (`prism_optics::bauernfeind_prism`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "prism.rhomboid.n-bk7-30x14",
+        name: "Rhomboid prism, N-BK7, 30 × 14 mm",
+        kind: EntryKind::Prism,
+        description: "Beam enters an end face perpendicularly, reflects off both long faces at the \
+                      magic angle (54.7° incidence) and leaves parallel, laterally displaced. Extruded 20 mm.",
+        provenance: "original generator (`prism_optics::rhomboid_prism`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "prism.corner-cube.n-bk7-25",
+        name: "Corner-cube retroreflector, N-BK7, 25 mm",
+        kind: EntryKind::Prism,
+        description: "Three mutually perpendicular polished faces in a glass tetrahedron: a ray hitting \
+                      all three returns antiparallel to its entrance direction within the acceptance cone.",
+        provenance: "original generator (`prism_optics::corner_cube`, half-space solid); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "optics.beamsplitter-cube.n-bk7-25",
+        name: "Beamsplitter cube, N-BK7, 25 mm, 50:50",
+        kind: EntryKind::Prism,
+        description: "Two cemented right-angle prisms sharing one coated hypotenuse: a navette-solved \
+                      detuned quarter-wave ladder targets 50 % reflectance at 587.5618 nm, 45° incidence \
+                      in the glass. Cemented — one coated interface surface.",
+        provenance: "original generator (`prism_optics::beamsplitter_cube`); stack solved with taffeta-coatings (navette)",
+    },
+    CatalogueEntry {
+        id: "optics.pbs-cube.n-bk7-25",
+        name: "Polarizing beamsplitter cube, N-BK7, 25 mm",
+        kind: EntryKind::Prism,
+        description: "Two cemented right-angle prisms sharing one coated hypotenuse: a quarter-wave \
+                      ladder searched through navette for s/p extinction at 45° in the glass at \
+                      587.5618 nm (s reflected, p transmitted). Cemented — one coated interface surface.",
+        provenance: "original generator (`prism_optics::polarizing_beamsplitter_cube`); stack solved with taffeta-coatings (navette)",
+    },
 ];
 
 /// Every catalogue entry, in listed order.
@@ -440,6 +509,9 @@ pub enum Built {
     Instrument(Instrument),
     /// A compound microscope: objective, optional tube lens and eyepiece.
     Microscope(Microscope),
+    /// A scene-based unit with no prism/sequential wrapper of its own (corner
+    /// cube, tapered pipe, mirror tunnel, fly's-eye homogenizer).
+    Scene(Scene),
 }
 
 impl Built {
@@ -461,7 +533,9 @@ impl Built {
                 microscope.objective.len()
                     + microscope.eyepiece.len()
                     + microscope.tube_lens.as_ref().map_or(0, SequentialSystem::len)
+                    + microscope.condenser.as_ref().map_or(0, SequentialSystem::len)
             }
+            Self::Scene(scene) => scene.len(),
         }
     }
 }
@@ -559,6 +633,22 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         "prism.wedge-pair.bk7-25" => Ok(Built::PrismAssembly(wedge_pair(catalogue, 25.0, 2.5, 5.0, false)?)),
         "prism.amici-compound.bk7-sf11-25" => Ok(Built::PrismAssembly(amici_compound_prism(catalogue, 25.0)?)),
         "prism.amici-roof.bk7-25" => Ok(Built::RoofPrism(amici_roof(25.0, 20.0)?)),
+        "prism.schmidt-pechan.n-bk7-30" => Ok(Built::PrismAssembly(schmidt_pechan(catalogue, 30.0)?.0)),
+        "prism.abbe-koenig.n-bk7-30" => Ok(Built::PrismAssembly(
+            crate::roof_systems::abbe_koenig(catalogue, 30.0)?.0,
+        )),
+        "prism.pechan.n-bk7-30" => Ok(Built::Prism(crate::roof_systems::pechan_prism(catalogue, 30.0)?)),
+        "prism.bauernfeind.n-bk7-25" => Ok(Built::Prism(crate::prism_optics::bauernfeind_prism(catalogue, 25.0)?)),
+        "prism.rhomboid.n-bk7-30x14" => Ok(Built::Prism(crate::prism_optics::rhomboid_prism(
+            catalogue, 30.0, 14.0, 20.0,
+        )?)),
+        "prism.corner-cube.n-bk7-25" => Ok(Built::Scene(crate::prism_optics::corner_cube(catalogue, 25.0)?.scene)),
+        "optics.beamsplitter-cube.n-bk7-25" => Ok(Built::PrismAssembly(crate::prism_optics::beamsplitter_cube(
+            catalogue, 25.0,
+        )?)),
+        "optics.pbs-cube.n-bk7-25" => Ok(Built::PrismAssembly(crate::prism_optics::polarizing_beamsplitter_cube(
+            catalogue, 25.0,
+        )?)),
         other => Err(Error::InvalidParameter(format!(
             "unknown catalogue entry `{other}`; the catalogue holds {} entries",
             ENTRIES.len()
@@ -695,7 +785,7 @@ pub fn plossl_eyepiece(catalogue: &MaterialLibrary, nominal_f_mm: f64) -> Result
 }
 
 /// A nominal eyepiece focal length must be positive and finite.
-fn positive_nominal(nominal_f_mm: f64, what: &str) -> Result<f64> {
+pub(crate) fn positive_nominal(nominal_f_mm: f64, what: &str) -> Result<f64> {
     if !(nominal_f_mm.is_finite() && nominal_f_mm > 0.0) {
         return Err(Error::InvalidParameter(format!(
             "a {what} needs a positive finite nominal focal length, got {nominal_f_mm} mm"
@@ -1541,6 +1631,9 @@ pub struct Microscope {
     pub tube_lens: Option<SequentialSystem>,
     /// The eyepiece system.
     pub eyepiece: SequentialSystem,
+    /// The condenser system under the stage (see `illumination::abbe_condenser`);
+    /// `None` until the illumination build plugs one in.
+    pub condenser: Option<SequentialSystem>,
     /// Tube length in mm: 160 for the finite form, the tube lens focal length for
     /// the infinity form.
     pub tube_length_mm: f64,
@@ -1569,6 +1662,7 @@ fn microscope(
         objective,
         tube_lens,
         eyepiece,
+        condenser: None,
         tube_length_mm,
         objective_efl_mm,
         eyepiece_efl_mm,
