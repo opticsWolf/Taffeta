@@ -1,0 +1,19 @@
+[package]
+name         = "taffeta-glasscat"
+description  = "Convert Zemax AGF glass catalogues and vendor workbooks into Taffeta glass files"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+
+[dependencies]
+taffeta-core      = { workspace = true }
+taffeta-io        = { workspace = true }
+taffeta-materials = { workspace = true }
+calamine          = "0.38"
+serde             = { workspace = true }
+serde_json        = { workspace = true }
+thiserror         = { workspace = true }
+
+[lints]
+workspace = true

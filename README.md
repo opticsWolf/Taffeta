@@ -17,6 +17,7 @@ diffractive and reflective systems, prismatic components, and any combination of
 | `taffeta-seq` | Sequential tracer: system model with mirror folds, paraxial optics (EFL, BFL, pupils, ABCD), a real-ray trace with TIR and diffraction, fields and ray aiming, spot diagrams, ray fans and OPD. |
 | `taffeta-waveguide` | Branching (non-sequential) tracer for planar and guided-wave systems: grating regions, guided order 0, graded out-couplers, partial-mirror cascades, Russian roulette, eyebox efficiency and uniformity. |
 | `taffeta-io` | File formats: Zemax `.zmx` reader and writer into a format-neutral model. |
+| `taffeta-glasscat` | Command-line converter from Zemax AGF catalogues and the Excel workbooks of Schott, Ohara, HOYA, CDGM, NHG, Hikari and Sumita to one JSON file per glass, see [docs/glass-format.md](docs/glass-format.md). |
 | `taffeta` | Top-level crate: system builders for lens, planar, diffractive and combined systems (in progress). |
 
 ## Conventions

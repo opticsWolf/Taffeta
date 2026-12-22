@@ -29,6 +29,7 @@
 //!   [`model_glass`] fits a glass from `n_d` and `V_d` alone.
 //! - [`refindex`] reads refractiveindex.info YAML and [`agf`] reads Zemax
 //!   `.agf` catalogs into a [`taffeta_core::material::MaterialLibrary`].
+//! - [`glass_record`] is Taffeta's own glass format, one JSON file per glass.
 //! - [`presets()`] is the small built-in reference set.
 //!
 //! Core keeps the dependency-free half — the `Material` trait, `Environment`,
@@ -64,6 +65,7 @@ pub mod adapter;
 pub mod agf;
 pub mod air;
 pub mod dispersion;
+pub mod glass_record;
 pub mod model_glass;
 pub mod presets;
 pub mod refindex;
@@ -74,6 +76,7 @@ pub use adapter::{BoxedDispersion, ConstantIndex, NavetteMaterial};
 pub use agf::{AgfCatalog, AgfError, AgfGlass, load_agf, parse_agf, parse_agf_named};
 pub use air::{Air, AirMaterial, air_index};
 pub use dispersion::{Cauchy, Conrady, DrudeLorentz, Herzberger, Oscillator, RefindexFormula, SellmeierN};
+pub use glass_record::{GlassDirectory, GlassRecord, load_glass, load_glass_dir};
 pub use model_glass::ModelGlass;
 pub use presets::presets;
 pub use refindex::{Directory, RefindexSource, load_refindex, load_refindex_dir, load_refindex_dir_in, parse_refindex};
