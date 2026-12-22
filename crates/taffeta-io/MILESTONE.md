@@ -42,7 +42,7 @@ below is now either applied or an error naming the line.
 
 | # | Defect | Where | Now |
 |---|---|---|---|
-| 1 | `UNIT` parsed and never applied, so a CM/M/IN file read as millimetres and gave quietly wrong geometry | OpticsLab `parser.rs` | lengths × unit, curvatures ÷ unit, even-asphere `PARM k` × unit^−(2k+1), all converted to mm once at the edge (tpt's rule) |
+| 1 | `UNIT` parsed and never applied, so a CM/M/IN file read as millimetres and gave quietly wrong geometry | OpticsLab `parser.rs` | lengths × unit, curvatures ÷ unit, even-asphere `PARM k` × unit^−(2k−1) (r² first), all converted to mm once at the edge (tpt's rule) |
 | 2 | `UNIT` accepted after the first `SURF`, where the scale has no single value | OpticsLab, tpt (tpt errors) | `UnitAfterSurface`, line of the record |
 | 3 | Unknown surface `TYPE` silently became `Standard` (`FromStr` with `type Err = Infallible`), i.e. a grating or a freeform traced as a sphere | OpticsLab `model.rs` | `UnsupportedSurfaceType`, with the mnemonic read; (`DGRATING` itself is now read, §7) |
 | 4 | Non-zero `PARM` on a `STANDARD` surface stored as if it meant something | OpticsLab | `UnsupportedParameter` (tpt's policy) |

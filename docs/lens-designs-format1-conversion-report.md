@@ -113,8 +113,8 @@ literature/lens-designs/format1/<source>/<slug>_<fnv1a64-hash>/
 
 ### 4.2 ZMX-specific handling
 
-- **EVENASPH ordering:** real Zemax/LensLibrary convention is `PARM 1` = coefficient of r², `PARM 2` = r⁴, etc. The workspace `taffeta-io` reader describes `PARM 1..8` as r⁴…r¹⁸, so the converter patches EVENASPH geometry after import. This affected 401 output findings.
-- **XOSPHERE / XASPHERE:** `XDAT`-based extended aspheres and PARM-based XASPHERE aliases are normalized before reading. The converter repairs the resulting geometry with complete even and odd terms, including terms beyond r¹⁶. This produced 127 extended-asphere findings.
+- **EVENASPH ordering:** the `taffeta-io` reader treats `PARM 1` = coefficient of r², `PARM 2` = r⁴, and so on (`PARM 8` = r¹⁶), rescales each term for the file's length unit, and the importer passes the coefficients straight to `Row::even_asphere`. The converter no longer patches EVENASPH rows; its former 401 correction findings are gone.
+- **XOSPHERE / XASPHERE:** the `taffeta-io` reader normalizes `XDAT`-based extended aspheres (including the normalization radius and `XASPHERE` even-power term indexing) and `PARM`-based `XASPHERE` aliases into even and odd coefficients in `FormatSurface::extended_asphere`. The ZMX writer emits canonical `XOSPHERE`/`XDAT` text that round trips, and the importer carries both term sets through `Row::even_asphere` and `Row::odd_asphere`. The converter no longer normalizes or rebuilds these surfaces; its former 127 extended-asphere findings are gone.
 - **Missing object row:** if a file starts directly with a glass/curved surface and a finite thickness, a plane object at infinity is inserted before it. This affected 24 output findings.
 - **Missing wavelengths:** files with no WAVM/WAVL fall back to the helium d-line, 587.5618 nm, with a finding (17 occurrences).
 - **Final glass-closing plane:** a final plane whose preceding medium is glass is restored to an optical exit surface instead of being left as an image plane.
@@ -167,16 +167,14 @@ The converter-local AGF parser supports formula codes 1–13, including Extended
 
 ## 5. Findings in converted outputs
 
-Across 4,469 output records there are 6,713 recorded findings:
+Across 4,469 output records there are 6,185 recorded findings:
 
 | Finding category | Occurrences |
 |---|---:|
 | Stop role represented by aperture + `meta.stop` | 4,325 |
 | Trailing image plane dropped | 1,403 |
-| ZMX EVENASPH r²-ordering correction | 401 |
 | Source coatings omitted or unavailable | 217 |
 | Air-spaced plane kept as standalone component | 178 |
-| Extended XOSPHERE/XASPHERE rebuilt with full terms | 127 |
 | Missing ZMX object row restored | 24 |
 | Missing ZMX wavelength defaulted to d-line | 17 |
 | Other | 14 |
@@ -260,8 +258,8 @@ One converted `ZemaxSims` entry, `ZemaxSims:Jupiter/Jupiter-12`, has one failed 
 
 ### 9.2 Source parsing and conversion gaps
 
-1. **`taffeta-io` ZMX EVENASPH convention mismatch** is worked around in the converter. The upstream reader documents `PARM 1` as r⁴; Zemax files and LensLibrary text use `PARM 1` as r². This should be resolved with coordinated upstream tests and documentation.
-2. **Extended asphere workaround is converter-local.** Normalization and post-import geometry repair would be more robust in the ZMX reader/importer so other callers benefit.
+1. ~~`taffeta-io` ZMX EVENASPH convention mismatch.~~ Resolved upstream: the reader and writer now use `PARM 1` as r² through `PARM 8` as r¹⁶ and rescale by `unit^-(2k-1)`.
+2. ~~Extended asphere workaround is converter-local.~~ Resolved upstream: `XOSPHERE`/`XASPHERE` `XDAT` normalization and the `PARM` alias live in `taffeta-io` and the importer carries even and odd terms.
 3. **ZMX mirror/double-pass geometry** is partially rejected because negative gaps and return-path legs do not map to a simple positive-gap Format 1 stack. Folded or multi-pass representation remains an open design problem.
 4. **Warnings expose unimplemented ZMX semantics.** Solves/pickups (`CURV`, `DIAM`), `MIRR`, `POPS`, `SLAB`, and display-unit fields are preserving-only. If any of these affect the manufactured prescription in a given file, the converted geometry may not match the evaluated source design. This is not detectable from the warning list alone.
 5. **Malformed source files are not repaired.** Operator/OCR-damaged numbers cause whole-file failures; only the AGF parser skips malformed individual records.
@@ -308,8 +306,9 @@ Test coverage added:
   - assembly with air-plane component, gaps, stop metadata, and EFL round trip;
   - helper smoke test.
 - 9 converter integration tests:
-  - ZMX EVENASPH ordering;
-  - XOSPHERE / XASPHERE alias and extended terms;
+  - ZMX EVENASPH r² ordering and unit scaling;
+  - XOSPHERE / XASPHERE alias and extended terms, including reader/writer round trips;
+  - independent check of a real local-corpus EVENASPH LensLibrary prescription against its stated EFL;
   - `.optc` glasses and spacing;
   - LensLibrary text tables;
   - lensed JSON with stop/asphere/modelled glass and cylinder refusal;

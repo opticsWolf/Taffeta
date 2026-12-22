@@ -47,8 +47,9 @@ builds exactly as before.
 - **Rows.** The object surface becomes the `Conjugate` and the object medium; each
   later surface becomes one `Row`, so a row index is `SURF` − 1.
 - **Radii, conics, aspheres.** A zero curvature is the plane the row writes as
-  `0.0`. `EVENASPH` `PARM 1 … 8` (r⁴ … r¹⁸) go to `Row::even_asphere` behind one
-  leading zero.
+  `0.0`. `EVENASPH` `PARM 1 … 8` are the r² … r¹⁶ coefficients and go straight
+  to `Row::even_asphere`; `XOSPHERE`/`XASPHERE` terms are resolved by
+  `taffeta-io` and reach `Row::even_asphere` and `Row::odd_asphere`.
 - **Glasses.** Looked up in the catalogue (case-insensitive, through its aliases);
   a name the catalogue lacks is modelled from the file's `n_d`/`V_d` — a
   `ModelGlass` fit with a declared 400–700 nm range — or as a constant index when

@@ -142,6 +142,12 @@ pub struct Row {
     /// the ordering of [`taffeta_core::geometry::Asphere::even_coefficients`].
     /// Empty is a plain [`Conic`].
     pub even_asphere: Vec<f64>,
+    /// Odd polynomial terms added to the base conic, in `1/mm^(2j−2)`.
+    ///
+    /// The first entry is the coefficient of r¹, the second of r³, and so on —
+    /// the ordering of [`taffeta_core::geometry::Asphere::odd_coefficients`].
+    /// Empty is an even asphere.
+    pub odd_asphere: Vec<f64>,
     /// Whether the surface is a mirror (the axis folds after it).
     pub mirror: bool,
     /// Whether the row is a reference plane: a `PassThrough` face that does
@@ -179,6 +185,7 @@ impl Row {
             semi_diameter_solved: false,
             conic_constant: 0.0,
             even_asphere: Vec::new(),
+            odd_asphere: Vec::new(),
             mirror: false,
             pass_through: false,
             grating: None,
@@ -260,10 +267,21 @@ impl Row {
         self
     }
 
-    /// Whether the row carries even asphere terms.
+    /// Adds odd polynomial terms to the row, making it an odd or extended
+    /// asphere.
+    ///
+    /// The coefficients are those of r¹, r³, r⁵, … in `1/mm^(2j−2)`, the
+    /// ordering of [`taffeta_core::geometry::Asphere::odd_coefficients`].
+    #[must_use]
+    pub fn odd_asphere(mut self, coefficients: impl Into<Vec<f64>>) -> Self {
+        self.odd_asphere = coefficients.into();
+        self
+    }
+
+    /// Whether the row carries even or odd asphere terms.
     #[must_use]
     pub fn is_asphere(&self) -> bool {
-        !self.even_asphere.is_empty()
+        !self.even_asphere.is_empty() || !self.odd_asphere.is_empty()
     }
 
     /// Makes the row a mirror.
@@ -440,11 +458,17 @@ impl SystemBuilder {
                 } else {
                     1.0 / row.radius_mm
                 };
-                Arc::new(taffeta_core::geometry::Asphere::from_curvature(
+                let asphere = taffeta_core::geometry::Asphere::from_curvature(
                     curvature,
                     row.conic_constant,
                     row.even_asphere.clone(),
-                )?)
+                )?;
+                let asphere = if row.odd_asphere.is_empty() {
+                    asphere
+                } else {
+                    asphere.with_odd_terms(row.odd_asphere.clone())?
+                };
+                Arc::new(asphere)
             } else if row.radius_mm == 0.0 || row.radius_mm.is_infinite() {
                 Arc::new(Conic::plane())
             } else {

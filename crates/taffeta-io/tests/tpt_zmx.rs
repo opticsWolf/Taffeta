@@ -113,16 +113,16 @@ fn curv_is_read_as_curvature_in_inverse_millimetres() {
 
 #[test]
 fn asphere_terms_follow_the_unit_exponent_rule() {
-    // z = a·r⁴ with z and r in inches: in millimetres a_mm = a·25.4⁻³.
+    // z = a·r² with z and r in inches: in millimetres a_mm = a·25.4⁻¹.
     let inches = common::parse(b"MODE SEQ\nUNIT IN\nSURF 0\nTYPE EVENASPH\nPARM 1 1\n");
-    common::assert_close(inches.surfaces[0].parameters[&1], 25.4_f64.powi(-3));
-    // The same coefficient in a metre file: a_mm = a·1000⁻³.
+    common::assert_close(inches.surfaces[0].parameters[&1], 25.4_f64.powi(-1));
+    // The same coefficient in a metre file: a_mm = a·1000⁻¹.
     let metres = common::parse(b"MODE SEQ\nUNIT M\nSURF 0\nTYPE EVENASPH\nPARM 1 1\n");
-    common::assert_close(metres.surfaces[0].parameters[&1], 1000_f64.powi(-3));
-    // And z = a·r⁴ keeps its value: a·r⁴ in inches equals a_mm·(r·25.4)⁴.
+    common::assert_close(metres.surfaces[0].parameters[&1], 1000_f64.powi(-1));
+    // And z = a·r² keeps its value: a·r² in inches equals a_mm·(r·25.4)².
     let radius_mm = 6.0_f64;
-    let sag_in = 1.0 * (radius_mm / 25.4).powi(4);
-    let sag_mm = inches.surfaces[0].parameters[&1] * radius_mm.powi(4);
+    let sag_in = 1.0 * (radius_mm / 25.4).powi(2);
+    let sag_mm = inches.surfaces[0].parameters[&1] * radius_mm.powi(2);
     common::assert_close(sag_mm, sag_in * 25.4);
 }
 
@@ -153,7 +153,8 @@ fn mirror_marks_the_surface() {
 
 #[test]
 fn even_asphere_coefficients_are_read_from_parm() {
-    // PARM k is the coefficient of r^(2k+2), so PARM 1 is the r⁴ term.
+    // PARM k is the coefficient of r^(2k), so PARM 1 is the r² term and PARM
+    // 2 the r⁴ term.
     let system = common::parse(b"MODE SEQ\nSURF\nTYPE EVENASPH\nCURV 0.01\nPARM 1 0.5\nPARM 2 -2e-4\n");
     let coefficients = system.surfaces[0].even_asphere_coefficients();
     assert_eq!(coefficients[0], 0.5);
@@ -197,7 +198,7 @@ fn unit_inches_scales_lengths_and_curvature() {
 #[test]
 fn unit_inches_scales_asphere_coefficients_to_mm() {
     let system = common::parse(b"MODE SEQ\nUNIT IN\nSURF\nTYPE EVENASPH\nPARM 1 2.0\n");
-    common::assert_close(system.surfaces[0].parameters[&1], 2.0 / 25.4_f64.powi(3));
+    common::assert_close(system.surfaces[0].parameters[&1], 2.0 / 25.4_f64);
 }
 
 #[test]
@@ -337,4 +338,58 @@ fn infinite_object_thickness_is_kept() {
     let text = zmx::write(&system);
     assert!(text.contains("  DISZ INFINITY\n"), "{text}");
     assert_eq!(zmx::read(&text), Ok(system));
+}
+
+#[test]
+fn xosphere_xdat_normalises_to_even_and_odd_terms_and_round_trips() {
+    // XDAT 2 is the normalisation radius 2 mm; terms 3.. are powers r¹, r²,
+    // r³ and r⁴ of (r / Rn). A coefficient of 0.064 in `(r/2)⁴` is 0.064/16 =
+    // 0.004 in `r⁴`, and 0.008 in `(r/2)³` is 0.001 in `r³`.
+    let system = common::parse(
+        b"MODE SEQ\nUNIT MM\nSURF 0\nTYPE XOSPHERE\nCURV 0.02\n\
+          XDAT 1 4\nXDAT 2 2\nXDAT 3 0\nXDAT 4 0.016\nXDAT 5 0.008\nXDAT 6 0.064\n",
+    );
+    let surface = &system.surfaces[0];
+    assert_eq!(surface.surface_type, SurfaceType::ExtendedAsphere);
+    let extended = surface.extended_asphere.as_ref().expect("extended terms");
+    assert_eq!(extended.even_coefficients.len(), 2);
+    common::assert_close(extended.even_coefficients[0], 0.004);
+    common::assert_close(extended.even_coefficients[1], 0.004);
+    assert_eq!(extended.odd_coefficients.len(), 2);
+    common::assert_close(extended.odd_coefficients[0], 0.0);
+    common::assert_close(extended.odd_coefficients[1], 0.001);
+    let reread = common::round_trip(&system);
+    assert_eq!(reread.surfaces[0].extended_asphere, surface.extended_asphere);
+}
+
+#[test]
+fn xasphere_xdat_terms_are_even_powers() {
+    // XASPHERE XDAT terms 3.. are r², r⁴, … rather than consecutive powers.
+    let system = common::parse(
+        b"MODE SEQ\nUNIT MM\nSURF 0\nTYPE XASPHERE\nCURV 0.02\n\
+          XDAT 1 2\nXDAT 2 1\nXDAT 3 0.004\nXDAT 4 0.0005\n",
+    );
+    let extended = system.surfaces[0].extended_asphere.as_ref().expect("extended terms");
+    assert_eq!(extended.even_coefficients, [0.004, 0.0005]);
+    assert!(extended.odd_coefficients.is_empty());
+    common::round_trip(&system);
+}
+
+#[test]
+fn xasphere_parm_alias_uses_the_zemax_ordering() {
+    let system = common::parse(b"MODE SEQ\nSURF 0\nTYPE XASPHERE\nPARM 1 0.001\nPARM 2 2e-6\n");
+    let extended = system.surfaces[0].extended_asphere.as_ref().expect("extended terms");
+    assert_eq!(extended.even_coefficients, [0.001, 2e-6]);
+    assert!(extended.odd_coefficients.is_empty());
+    common::round_trip(&system);
+}
+
+#[test]
+fn xdat_needs_an_extended_asphere_surface() {
+    let error = common::parse_error(b"MODE SEQ\nSURF 0\nTYPE STANDARD\nXDAT 3 0.1\n");
+    assert!(
+        matches!(error, FormatParseError::UnsupportedParameter { line: 4, .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("XDAT"), "{error}");
 }

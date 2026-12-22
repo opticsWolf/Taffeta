@@ -11,9 +11,16 @@
 //! System records: `MODE`, `UNIT`, `NAME`, `ENPD`, `FNUM`, `FTYP`, the
 //! `XFLD`/`XFLN` and `YFLD`/`YFLN` field columns, `WWGT`, `WAVL`, `WAVM`,
 //! `PWAV` and `GCAT`. Surface records: `SURF`, `TYPE`, `CURV`, `DISZ`, `CONI`,
-//! `DIAM`, `GLAS`, `STOP`, `COAT`, `PARM`, `COMM`, `NAME`, the clear-aperture
-//! operands `CLAP`, `OBSC`, `FLAP`, `SQAP`, `SQOB`, `ELAP` and `ELOB`, and the
-//! aperture decenter `OBDC`.
+//! `DIAM`, `GLAS`, `STOP`, `COAT`, `PARM`, `XDAT`, `COMM`, `NAME`, the
+//! clear-aperture operands `CLAP`, `OBSC`, `FLAP`, `SQAP`, `SQOB`, `ELAP` and
+//! `ELOB`, and the aperture decenter `OBDC`.
+//!
+//! `EVENASPH` `PARM 1` to `PARM 8` are the coefficients of r² to r¹⁶, as
+//! Zemax writes them. `XOSPHERE`/`XASPHERE` `XDAT` terms are normalised into
+//! even and odd coefficients in millimetres on
+//! [`FormatSurface::extended_asphere`](crate::model::FormatSurface::extended_asphere);
+//! a `PARM`-only `XASPHERE` is read in the `EVENASPH` r²-first ordering.
+//!
 //!
 //! A `DGRATING` surface's two `PARM` records are read as its grating data:
 //! `PARM 1` is the line density in lines per micrometre — per micrometre
@@ -54,8 +61,9 @@ use taffeta_core::Aperture;
 
 use crate::error::FormatParseError;
 use crate::model::{
-    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatDiffractionGrating, FormatField, FormatFieldType,
-    FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit, SurfaceType, Warning, WarningKind,
+    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatDiffractionGrating, FormatExtendedAsphere,
+    FormatField, FormatFieldType, FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit,
+    SurfaceType, Warning, WarningKind,
 };
 
 /// Operands that can change the ray path but that this reader does not apply.
@@ -78,6 +86,10 @@ struct InProgress {
     surface: FormatSurface,
     /// `PARM` records, in file order, with the line they came from.
     parameters: Vec<PendingParameter>,
+    /// `XDAT` records, in file order, with the line they came from.
+    xdat: Vec<PendingXdat>,
+    /// Whether `TYPE` named the even-only `XASPHERE` rather than `XOSPHERE`.
+    xasphere_type: bool,
     /// Decenter of the clear aperture, from `OBDC`.
     aperture_decenter: Option<(f64, f64)>,
     /// The `OBDC` record as written and its line, kept in case no aperture
@@ -95,6 +107,16 @@ struct PendingParameter {
     value: f64,
     /// Solve and pickup fields trailing the value.
     solve: Vec<String>,
+}
+
+/// An `XDAT` record waiting for its surface type and dialect to be known.
+struct PendingXdat {
+    /// 1-based line the record came from, for errors.
+    line: usize,
+    /// 1-based term slot.
+    term: usize,
+    /// The coefficient as the file writes it.
+    value: f64,
 }
 
 /// Everything the reader accumulates across the whole file.
@@ -196,11 +218,22 @@ impl Reader {
         let InProgress {
             mut surface,
             parameters,
+            xdat,
+            xasphere_type,
             aperture_decenter,
             aperture_decenter_record,
         } = block;
         let unit_mm = self.unit.mm_per_unit();
         let mut parameter_solves = std::mem::take(&mut surface.solves.parameters);
+        if !xdat.is_empty() && surface.surface_type != SurfaceType::ExtendedAsphere {
+            return Err(FormatParseError::UnsupportedParameter {
+                line: xdat[0].line,
+                message: format!(
+                    "XDAT supplies asphere terms and needs TYPE XOSPHERE or XASPHERE, not {}",
+                    surface.surface_type
+                ),
+            });
+        }
         match surface.surface_type {
             SurfaceType::Standard => {
                 for parameter in &parameters {
@@ -229,21 +262,122 @@ impl Reader {
                         return Err(FormatParseError::UnsupportedParameter {
                             line: parameter.line,
                             message: format!(
-                                "PARM index {} is out of range (1 to 8 are the r^4 to r^18 terms)",
+                                "PARM index {} is out of range (1 to 8 are the r^2 to r^16 terms)",
                                 parameter.index
                             ),
                         });
                     }
-                    // PARM k is the coefficient of r^(2k+2) in file units. In
-                    // mm it is a_mm = a * unit_mm^(-(2k+1)), because z = a*r^(2k+2)
+                    // PARM k is the coefficient of r^(2k) in file units. In
+                    // mm it is a_mm = a * unit_mm^(-(2k-1)), because z = a*r^(2k)
                     // must keep its meaning when both z and r are rescaled.
-                    let exponent = -(2 * parameter.index as i32 + 1);
+                    let exponent = -(2 * parameter.index as i32 - 1);
                     surface
                         .parameters
                         .insert(parameter.index, parameter.value * unit_mm.powi(exponent));
                     if !parameter.solve.is_empty() {
                         parameter_solves.insert(parameter.index, parameter.solve.clone());
                     }
+                }
+            }
+            SurfaceType::ExtendedAsphere => {
+                if xdat.is_empty() {
+                    // A PARM-based XASPHERE alias: PARM 1..8 are the even
+                    // r²..r¹⁶ terms, exactly as on EVENASPH.
+                    let mut even = Vec::new();
+                    for parameter in &parameters {
+                        if !(1..=8).contains(&parameter.index) {
+                            return Err(FormatParseError::UnsupportedParameter {
+                                line: parameter.line,
+                                message: format!(
+                                    "PARM index {} is out of range (1 to 8 are the r^2 to r^16 terms)",
+                                    parameter.index
+                                ),
+                            });
+                        }
+                        let slot = parameter.index - 1;
+                        if even.len() <= slot {
+                            even.resize(slot + 1, 0.0);
+                        }
+                        let exponent = -(2 * parameter.index as i32 - 1);
+                        even[slot] = parameter.value * unit_mm.powi(exponent);
+                        if !parameter.solve.is_empty() {
+                            parameter_solves.insert(parameter.index, parameter.solve.clone());
+                        }
+                    }
+                    trim_trailing_zeros(&mut even);
+                    surface.extended_asphere = Some(FormatExtendedAsphere {
+                        even_coefficients: even,
+                        odd_coefficients: Vec::new(),
+                    });
+                } else {
+                    if !parameters.is_empty() {
+                        return Err(FormatParseError::UnsupportedParameter {
+                            line: parameters[0].line,
+                            message: "XDAT owns the polynomial terms of an extended asphere; PARM is not allowed on the same surface"
+                                .to_string(),
+                        });
+                    }
+                    // XDAT 1 is the number of terms and XDAT 2 the
+                    // normalisation radius; term 3 onwards carries the
+                    // coefficients in `(r/Rn)^p`. `XOSPHERE` terms are the
+                    // consecutive powers r¹, r², …; `XASPHERE` terms are the
+                    // even powers r², r⁴, ….
+                    let mut map = BTreeMap::new();
+                    for record in &xdat {
+                        map.insert(record.term, record.value);
+                    }
+                    let radius = map
+                        .get(&2)
+                        .copied()
+                        .filter(|value| value.is_finite() && *value > 0.0)
+                        .unwrap_or(1.0);
+                    let mut even: Vec<f64> = Vec::new();
+                    let mut odd: Vec<f64> = Vec::new();
+                    for (&term, &raw) in &map {
+                        if term < 3 {
+                            continue;
+                        }
+                        let power = if xasphere_type { 2 * (term - 2) } else { term - 2 };
+                        if power == 0 {
+                            continue;
+                        }
+                        if power > 512 {
+                            return Err(FormatParseError::UnsupportedParameter {
+                                line: xdat.iter().find(|record| record.term == term).map_or(0, |r| r.line),
+                                message: format!(
+                                    "XDAT term {term} implies r^{power}, beyond the 512th power this reader accepts"
+                                ),
+                            });
+                        }
+                        let value = raw / radius.powi(i32::try_from(power).unwrap_or(i32::MAX));
+                        if power % 2 == 0 {
+                            let slot = power / 2 - 1;
+                            if even.len() <= slot {
+                                even.resize(slot + 1, 0.0);
+                            }
+                            even[slot] += value;
+                        } else {
+                            let slot = (power - 1) / 2;
+                            if odd.len() <= slot {
+                                odd.resize(slot + 1, 0.0);
+                            }
+                            odd[slot] += value;
+                        }
+                    }
+                    for (slot, value) in even.iter_mut().enumerate() {
+                        let exponent = 1 - i32::try_from(2 * (slot + 1)).unwrap_or(i32::MAX);
+                        *value *= unit_mm.powi(exponent);
+                    }
+                    for (slot, value) in odd.iter_mut().enumerate() {
+                        let exponent = -i32::try_from(2 * slot).unwrap_or(i32::MAX);
+                        *value *= unit_mm.powi(exponent);
+                    }
+                    trim_trailing_zeros(&mut even);
+                    trim_trailing_zeros(&mut odd);
+                    surface.extended_asphere = Some(FormatExtendedAsphere {
+                        even_coefficients: even,
+                        odd_coefficients: odd,
+                    });
                 }
             }
             SurfaceType::CoordinateBreak => {
@@ -457,6 +591,7 @@ impl Reader {
                 block.surface.coating = if name.is_empty() { None } else { Some(name) };
             }
             "PARM" => self.read_parameter(line_no, &args)?,
+            "XDAT" => self.read_xdat(line_no, &args)?,
             "APER" => self.read_aperture(line_no, &args)?,
             "CLAP" => self.read_circular_aperture(line_no, &args, false)?,
             "OBSC" => self.read_circular_aperture(line_no, &args, true)?,
@@ -695,6 +830,31 @@ impl Reader {
                 surface_type: token.to_string(),
             })?;
         self.surface_mut(line, "TYPE")?.surface.surface_type = surface_type;
+        let block = self.current.as_mut().ok_or_else(|| FormatParseError::SyntaxError {
+            line,
+            operand: "TYPE".to_string(),
+            message: "this record must appear after a SURF record".to_string(),
+        })?;
+        block.xasphere_type = token.eq_ignore_ascii_case("XASPHERE");
+        Ok(())
+    }
+
+    /// `XDAT <term> <value>` is a polynomial term of an extended asphere; its
+    /// meaning depends on the surface type and dialect, so it is resolved when
+    /// the surface block ends.
+    fn read_xdat(&mut self, line: usize, args: &[&str]) -> Result<(), FormatParseError> {
+        let term = parse_usize(args, 0, line, "XDAT")?;
+        if term == 0 {
+            return Err(FormatParseError::InvalidInteger {
+                line,
+                operand: "XDAT",
+                token: "0".to_string(),
+            });
+        }
+        let value = parse_f64(args, 1, line, "XDAT")?;
+        self.surface_mut(line, "XDAT")?
+            .xdat
+            .push(PendingXdat { line, term, value });
         Ok(())
     }
 
@@ -1009,6 +1169,13 @@ fn read_grating(parameters: &[PendingParameter]) -> Result<FormatDiffractionGrat
         });
     };
     Ok(FormatDiffractionGrating { lines_per_um, order })
+}
+
+/// Drop zero coefficients from the high-order end of a power series.
+fn trim_trailing_zeros(values: &mut Vec<f64>) {
+    while values.last().is_some_and(|value| *value == 0.0) {
+        values.pop();
+    }
 }
 
 /// Strip one pair of surrounding double quotes, as Zemax writes them around

@@ -332,12 +332,12 @@ fn an_even_asphere_imports_its_terms() {
     let geometry = &resolved.surfaces()[0].surface.geometry;
     assert!(geometry.is_rotationally_symmetric());
     // The file's surface 1 is `CURV 0.02`, `CONI -0.5`, `PARM 1 1.5e-05`,
-    // `PARM 2 -2.25e-08`: z = c·r²/(1 + √(1 − (1+k)c²r²)) + A₄r⁴ + A₆r⁶.
-    let (c, k, a4, a6) = (0.02_f64, -0.5_f64, 1.5e-5, -2.25e-8);
+    // `PARM 2 -2.25e-08`: z = c·r²/(1 + √(1 − (1+k)c²r²)) + A₂r² + A₄r⁴.
+    let (c, k, a2, a4) = (0.02_f64, -0.5_f64, 1.5e-5, -2.25e-8);
     for height in [1.0, 3.0, 5.0] {
         let r2 = height * height;
         let root = (1.0 - (1.0 + k) * c * c * r2).sqrt();
-        let expected = c * r2 / (1.0 + root) + a4 * r2 * r2 + a6 * r2 * r2 * r2;
+        let expected = c * r2 / (1.0 + root) + a2 * r2 + a4 * r2 * r2;
         let sag = geometry.sag(height, 0.0).expect("a sag");
         assert_relative(sag, expected, 1e-12, "the asphere's sag");
     }

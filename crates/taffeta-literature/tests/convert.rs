@@ -15,6 +15,7 @@ use taffeta_literature::{
 };
 use taffeta_materials::presets;
 use taffeta_seq::SurfaceRole;
+use taffeta_seq::paraxial::ParaxialSystem;
 
 static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
 
@@ -414,7 +415,6 @@ fn zmx_evenasphere_terms_use_zemax_r2_ordering() {
         }
         other => panic!("expected EVENASPH asphere, got {other:?}"),
     }
-    assert!(parsed.findings.iter().any(|finding| finding.contains("EVENASPH")));
 }
 
 #[test]
@@ -438,12 +438,6 @@ fn zmx_extended_aspheres_keep_even_odd_and_higher_terms() {
         }
         other => panic!("expected extended asphere, got {other:?}"),
     }
-    assert!(
-        parsed
-            .findings
-            .iter()
-            .any(|finding| finding.contains("XOSPHERE/XASPHERE"))
-    );
 
     let alias = parse_zmx_bytes(ZMX_XASPHERE_ALIAS.as_bytes(), &catalogue).expect("parse XASPHERE alias");
     match alias.system.surfaces[0].surface.geometry.radial_profile() {
@@ -451,15 +445,36 @@ fn zmx_extended_aspheres_keep_even_odd_and_higher_terms() {
             assert_eq!(asphere.even_coefficients.len(), 2);
             assert!((asphere.even_coefficients[0] - 0.001).abs() < 1e-12);
             assert!((asphere.even_coefficients[1] - 2.0e-6).abs() < 1e-15);
+            assert!(asphere.odd_coefficients.is_empty());
         }
         other => panic!("expected aliased XASPHERE asphere, got {other:?}"),
     }
-    assert!(
-        alias
-            .findings
-            .iter()
-            .any(|finding| finding.contains("XASPHERE surface(s) stored PARM"))
-    );
+}
+
+#[test]
+fn real_corpus_lenslibrary_evenasphere_matches_its_stated_efl() {
+    // `9201224a.txt` is a real LensLibrary prescription in the local corpus:
+    // EVENASPH rows with explicit r²-first coefficient tables, and a stated
+    // EFL of 19.95679 mm and BFL of -0.1511837 mm. The test skips when the
+    // intentionally untracked local corpus is not present.
+    let data_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../literature/lens-designs");
+    let text_path = data_root.join("sources/LensLibrary/prescription_files/9201224a.txt");
+    if !text_path.is_file() {
+        return;
+    }
+    let catalogue = load_catalogue(&data_root)
+        .expect("load the local corpus catalogues")
+        .library;
+    let text = fs::read_to_string(&text_path).expect("read the real LensLibrary prescription");
+    let parsed = parse_lenslibrary_txt(&text, &catalogue).expect("convert the real prescription");
+    let reference = parsed.reference_wavelength_nm.unwrap_or(587.5618);
+    let resolved = parsed.system.resolve().expect("resolve the real lens");
+    let paraxial = ParaxialSystem::new(&resolved, reference).expect("paraxial model");
+    // This prescription declares a finite object distance in its summary, so
+    // its paraxial BFL is not the infinite-conjugate BFL in the report; the
+    // EFL is directly comparable.
+    let efl = paraxial.efl().expect("EFL");
+    assert!((efl - 19.95679).abs() < 1e-3, "EFL {efl} vs stated 19.95679");
 }
 
 #[test]

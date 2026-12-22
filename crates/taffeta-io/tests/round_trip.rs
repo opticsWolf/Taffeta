@@ -172,6 +172,26 @@ fn a_model_built_by_hand_writes_text_that_reads_back() {
 }
 
 #[test]
+fn an_extended_asphere_built_by_hand_round_trips_its_terms() {
+    use taffeta_io::model::{FormatExtendedAsphere, FormatSurface, SurfaceType};
+
+    let mut system = FormatOpticalSystem::default();
+    let mut surface = FormatSurface::new(0);
+    surface.surface_type = SurfaceType::ExtendedAsphere;
+    surface.curvature_per_mm = 0.02;
+    surface.extended_asphere = Some(FormatExtendedAsphere {
+        even_coefficients: vec![1.5e-5, -2.25e-8],
+        odd_coefficients: vec![0.0, 3.0e-7],
+    });
+    system.surfaces.push(surface);
+    let text = zmx::write(&system);
+    assert!(text.contains("  TYPE XOSPHERE\n"), "{text}");
+    assert!(text.contains("  XDAT 4 "), "{text}");
+    let reread = common::round_trip(&system);
+    assert_eq!(reread.surfaces[0].extended_asphere, system.surfaces[0].extended_asphere);
+}
+
+#[test]
 fn a_polygonal_aperture_is_written_as_its_covering_circle() {
     // The one documented loss of the writer: a .zmx file has no polygon
     // aperture record.

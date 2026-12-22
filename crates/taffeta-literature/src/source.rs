@@ -11,7 +11,6 @@ use std::sync::Arc;
 use serde_json::Value;
 use taffeta::import::ImportReport;
 use taffeta_core::fresnel::Index;
-use taffeta_core::geometry::{Asphere, Conic, Geometry};
 use taffeta_core::material::{Constant, Environment, Material, MaterialLibrary, lines};
 use taffeta_materials::dispersion::{PowerSeries, SellmeierN};
 use taffeta_materials::{ModelGlass, NavetteMaterial, air};
@@ -123,245 +122,19 @@ fn canonical_catalogue_material(catalogue: &MaterialLibrary, name: &str) -> Resu
 
 // ---- ZMX ---------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Default)]
-struct ExtendedAsphereSurface {
-    /// Even coefficients `[A₂, A₄, …]` in mm units.
-    even_mm: Vec<f64>,
-    /// Odd coefficients `[B₁, B₃, …]` in mm units.
-    odd_mm: Vec<f64>,
-}
-
-fn trim_coefficients(values: &mut Vec<f64>) {
-    while values.last().is_some_and(|value| *value == 0.0) {
-        values.pop();
-    }
-}
-
-fn zmx_unit_mm(lines: &[&str]) -> f64 {
-    for line in lines {
-        let mut tokens = line.split_whitespace();
-        if tokens.next().is_some_and(|token| token.eq_ignore_ascii_case("UNIT")) {
-            return match tokens.next().unwrap_or("MM").to_ascii_uppercase().as_str() {
-                "CM" => 10.0,
-                "IN" | "INCH" => 25.4,
-                "M" => 1000.0,
-                _ => 1.0,
-            };
-        }
-    }
-    1.0
-}
-
-/// Rewrite `XOSPHERE` and `XASPHERE` surface blocks into `EVENASPH` blocks the workspace ZMX
-/// reader accepts, returning the full coefficients (including odd terms and terms beyond r¹⁶)
-/// keyed by the file's `SURF` index.
-///
-/// `XASPHERE` also appears in two dialects: PARM 1..8 carries the even terms directly, or
-/// `XDAT 1..N` stores `N`, normalization radius and the even coefficients. `XOSPHERE` uses
-/// `XDAT` and stores every power `r¹, r², …`; both XDAT forms normalize the radius by `Rn` and
-/// write coefficients against `(r/Rn)^p`. The line count is preserved so warning line numbers
-/// still match the source file.
-fn normalize_zmx_extended_aspheres(text: &str) -> (String, BTreeMap<usize, ExtendedAsphereSurface>, usize, usize) {
-    let lines: Vec<&str> = text.lines().collect();
-    let unit_mm = zmx_unit_mm(&lines);
-    let mut output = String::with_capacity(text.len() + 256);
-    let mut extended: BTreeMap<usize, ExtendedAsphereSurface> = BTreeMap::new();
-    let mut xdat_surfaces = 0usize;
-    let mut alias_surfaces = 0usize;
-    let is_surf = |line: &str| {
-        line.split_whitespace()
-            .next()
-            .is_some_and(|token| token.eq_ignore_ascii_case("SURF"))
-    };
-
-    let mut index = 0usize;
-    while index < lines.len() {
-        if !is_surf(lines[index]) {
-            output.push_str(lines[index]);
-            output.push('\n');
-            index += 1;
-            continue;
-        }
-        let start = index;
-        index += 1;
-        while index < lines.len() && !is_surf(lines[index]) {
-            index += 1;
-        }
-        let block = &lines[start..index];
-        let surf_index = block[0]
-            .split_whitespace()
-            .nth(1)
-            .and_then(|token| token.parse::<usize>().ok());
-        let type_token = block.iter().find_map(|line| {
-            let mut tokens = line.split_whitespace();
-            if tokens.next()?.eq_ignore_ascii_case("TYPE") {
-                tokens.next().map(str::to_ascii_uppercase)
-            } else {
-                None
-            }
-        });
-        let type_name = type_token.as_deref().unwrap_or_default();
-        let is_extended = type_name == "XOSPHERE" || type_name == "XASPHERE";
-        let has_xdat = block.iter().any(|line| {
-            line.split_whitespace()
-                .next()
-                .is_some_and(|token| token.eq_ignore_ascii_case("XDAT"))
-        });
-
-        if !is_extended {
-            for line in block {
-                output.push_str(line);
-                output.push('\n');
-            }
-            continue;
-        }
-
-        if !has_xdat {
-            alias_surfaces += 1;
-            for line in block {
-                let mut tokens = line.split_whitespace();
-                if tokens.next().is_some_and(|token| token.eq_ignore_ascii_case("TYPE")) {
-                    let indent = &line[..line.len() - line.trim_start().len()];
-                    output.push_str(indent);
-                    output.push_str("TYPE EVENASPH\n");
-                } else {
-                    output.push_str(line);
-                    output.push('\n');
-                }
-            }
-            continue;
-        }
-
-        let mut xdat: BTreeMap<usize, f64> = BTreeMap::new();
-        for line in block {
-            let mut tokens = line.split_whitespace();
-            if !tokens.next().is_some_and(|token| token.eq_ignore_ascii_case("XDAT")) {
-                continue;
-            }
-            if let (Some(term), Some(value)) = (
-                tokens.next().and_then(|token| token.parse::<usize>().ok()),
-                tokens.next().and_then(|token| token.parse::<f64>().ok()),
-            ) && value.is_finite()
-            {
-                xdat.insert(term, value);
-            }
-        }
-        let radius = xdat
-            .get(&2)
-            .copied()
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .unwrap_or(1.0);
-        let normalized_value = |term: usize| -> Option<(usize, f64)> {
-            if term < 3 {
-                return None;
-            }
-            let power = if type_name == "XOSPHERE" {
-                term - 2
-            } else {
-                2 * (term - 2)
-            };
-            if power == 0 {
-                return None;
-            }
-            let raw = *xdat.get(&term)?;
-            Some((power, raw / radius.powi(i32::try_from(power).unwrap_or(i32::MAX))))
-        };
-        let mut even_file: Vec<f64> = Vec::new();
-        let mut odd_file: Vec<f64> = Vec::new();
-        for &term in xdat.keys() {
-            let Some((power, value)) = normalized_value(term) else {
-                continue;
-            };
-            if power.is_multiple_of(2) {
-                let slot = power / 2 - 1;
-                if even_file.len() <= slot {
-                    even_file.resize(slot + 1, 0.0);
-                }
-                even_file[slot] += value;
-            } else {
-                let slot = (power - 1) / 2;
-                if odd_file.len() <= slot {
-                    odd_file.resize(slot + 1, 0.0);
-                }
-                odd_file[slot] += value;
-            }
-        }
-        trim_coefficients(&mut even_file);
-        trim_coefficients(&mut odd_file);
-        let mut even_mm = Vec::with_capacity(even_file.len());
-        for (slot, &value) in even_file.iter().enumerate() {
-            let exponent = 1 - i32::try_from(2 * (slot + 1)).unwrap_or(i32::MAX);
-            even_mm.push(value * unit_mm.powi(exponent));
-        }
-        let mut odd_mm = Vec::with_capacity(odd_file.len());
-        for (slot, &value) in odd_file.iter().enumerate() {
-            let exponent = 1 - i32::try_from(2 * slot + 1).unwrap_or(i32::MAX);
-            odd_mm.push(value * unit_mm.powi(exponent));
-        }
-        trim_coefficients(&mut even_mm);
-        trim_coefficients(&mut odd_mm);
-        if let Some(surface_index) = surf_index {
-            extended.insert(surface_index, ExtendedAsphereSurface { even_mm, odd_mm });
-        }
-        xdat_surfaces += 1;
-
-        for line in block {
-            let mut tokens = line.split_whitespace();
-            let key = tokens.next().unwrap_or_default();
-            if key.eq_ignore_ascii_case("TYPE") {
-                let indent = &line[..line.len() - line.trim_start().len()];
-                output.push_str(indent);
-                output.push_str("TYPE EVENASPH\n");
-            } else if key.eq_ignore_ascii_case("XDAT") {
-                let term = tokens.next().and_then(|token| token.parse::<usize>().ok());
-                if let Some(term) = term
-                    && let Some((power, value)) = normalized_value(term)
-                    && power.is_multiple_of(2)
-                    && (2..=16).contains(&power)
-                {
-                    output.push_str(&format!("  PARM {} {value:.17E}\n", power / 2));
-                } else {
-                    // Keep the line count unchanged for warning line numbers.
-                    output.push('\n');
-                }
-            } else if key.eq_ignore_ascii_case("PARM") {
-                // The XDAT list owns the coefficients on these surfaces; a conflicting PARM line
-                // would be rejected or override the normalized terms.
-                output.push('\n');
-            } else {
-                output.push_str(line);
-                output.push('\n');
-            }
-        }
-    }
-    (output, extended, xdat_surfaces, alias_surfaces)
-}
-
 /// Parse a `.zmx` file from bytes.
 ///
-/// The workspace `taffeta-io` model treats `PARM 1` as an r⁴ coefficient and inserts a zero r²
-/// term. Real Zemax `EVENASPH` records, and the LensLibrary text transcriptions, put the r²
-/// coefficient in `PARM 1`. This converter therefore patches every `EVENASPH` row after the
-/// importer builds the system, preserving the exported row order and all other imported data.
+/// The reader in `taffeta-io` applies the file's units, the Zemax EVENASPH r²
+/// ordering and the XOSPHERE/XASPHERE extension conventions before this
+/// converter sees the model.
 ///
 /// # Errors
 /// Returns an error when the bytes do not decode, the ZMX parser refuses the file, or the
 /// importer/builders refuse its geometry or glasses.
 pub fn parse_zmx_bytes(bytes: &[u8], catalogue: &MaterialLibrary) -> Result<Prescription> {
     let text = taffeta_io::text::decode(bytes).map_err(|error| Error::Invalid(format!("text decode: {error}")))?;
-    let (normalized_text, extended_aspheres, xdat_surfaces, alias_surfaces) = normalize_zmx_extended_aspheres(&text);
-    let mut model = taffeta_io::zmx::read(&normalized_text).map_err(|error| Error::Invalid(format!("zmx: {error}")))?;
+    let mut model = taffeta_io::zmx::read(&text).map_err(|error| Error::Invalid(format!("zmx: {error}")))?;
     let mut findings = Vec::new();
-    if xdat_surfaces > 0 {
-        findings.push(format!(
-            "{xdat_surfaces} XOSPHERE/XASPHERE surface(s) with XDAT coefficients were converted to Format 1 even/odd polynomial aspheres"
-        ));
-    }
-    if alias_surfaces > 0 {
-        findings.push(format!(
-            "{alias_surfaces} XASPHERE surface(s) stored PARM coefficients in even-asphere order and were read as such"
-        ));
-    }
     // Some older or hand-written ZMX files omit the vacuum object row and start directly with the
     // first glass surface. `taffeta_io::zmx` keeps the rows as written; the sequential importer
     // treats the first row as the object, so restore the missing plane object at infinity here.
@@ -418,25 +191,8 @@ pub fn parse_zmx_bytes(bytes: &[u8], catalogue: &MaterialLibrary) -> Result<Pres
     let reference_wavelength_nm = imported.primary_wavelength_nm();
     let report = imported.report;
     let mut system = imported.system;
-    let mut warnings = import_warnings(&report);
+    let warnings = import_warnings(&report);
 
-    let mut row_surfaces: Vec<Option<&taffeta_io::FormatSurface>> = Vec::new();
-    for surface in model.surfaces.iter().skip(1) {
-        if surface.surface_type == taffeta_io::SurfaceType::CoordinateBreak {
-            if surface.thickness_mm != 0.0 {
-                row_surfaces.push(None);
-            }
-        } else {
-            row_surfaces.push(Some(surface));
-        }
-    }
-    if row_surfaces.len() != system.surfaces.len() {
-        warnings.push(format!(
-            "internal note: ZMX row map has {} entries for {} built rows",
-            row_surfaces.len(),
-            system.surfaces.len()
-        ));
-    }
     // A final flat surface with no glass closes the last element when the preceding medium is
     // glass; the importer only sees "flat and air after" and would mark it as the image plane,
     // which the exporter then drops and leaves that element open. Restore its optical-row role.
@@ -450,68 +206,6 @@ pub fn parse_zmx_bytes(bytes: &[u8], catalogue: &MaterialLibrary) -> Result<Pres
                     .to_string(),
             );
         }
-    }
-    let mut corrected_aspheres = 0usize;
-    let mut extended_corrected = 0usize;
-    for (row_index, maybe_surface) in row_surfaces.iter().enumerate() {
-        let Some(surface) = *maybe_surface else {
-            continue;
-        };
-        let Some(row) = system.surfaces.get_mut(row_index) else {
-            continue;
-        };
-        if surface.surface_type != taffeta_io::SurfaceType::EvenAsphere {
-            continue;
-        }
-        if let Some(extended) = surface.index.and_then(|index| extended_aspheres.get(&index)) {
-            let asphere = Asphere::from_curvature(
-                surface.curvature_per_mm,
-                surface.conic_constant,
-                extended.even_mm.clone(),
-            )
-            .map_err(|error| Error::Invalid(format!("ZMX extended asphere: {error}")))?
-            .with_odd_terms(extended.odd_mm.clone())
-            .map_err(|error| Error::Invalid(format!("ZMX extended odd asphere: {error}")))?;
-            row.surface.geometry = Arc::new(asphere);
-            extended_corrected += 1;
-            continue;
-        }
-        // In Zemax, EVENASPH PARM 1..8 are the coefficients of r^2, r^4, ... r^16.
-        let mut terms: Vec<f64> = (1..=8)
-            .map(|parameter| surface.parameters.get(&parameter).copied().unwrap_or(0.0))
-            .collect();
-        while terms.last().is_some_and(|coefficient| *coefficient == 0.0) {
-            terms.pop();
-        }
-        let geometry: Arc<dyn Geometry> = if terms.is_empty() {
-            if surface.curvature_per_mm == 0.0 && surface.conic_constant == 0.0 {
-                Arc::new(Conic::plane())
-            } else {
-                Arc::new(
-                    Conic::from_curvature(surface.curvature_per_mm, surface.conic_constant)
-                        .map_err(|error| Error::Invalid(format!("ZMX EVENASPH radius: {error}")))?,
-                )
-            }
-        } else {
-            Arc::new(
-                Asphere::from_curvature(surface.curvature_per_mm, surface.conic_constant, terms)
-                    .map_err(|error| Error::Invalid(format!("ZMX EVENASPH: {error}")))?,
-            )
-        };
-        row.surface.geometry = geometry;
-        corrected_aspheres += 1;
-    }
-    if corrected_aspheres > 0 {
-        findings.push(format!(
-            "{corrected_aspheres} ZMX EVENASPH surface(s): PARM 1..8 carried as the r^2..r^16 \
-             coefficients (Zemax convention)"
-        ));
-    }
-    if extended_corrected > 0 {
-        findings.push(format!(
-            "{extended_corrected} XOSPHERE/XASPHERE surface(s) rebuilt with their complete even \
-             and odd coefficients"
-        ));
     }
 
     Ok(Prescription {

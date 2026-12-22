@@ -18,8 +18,9 @@
 //!   file's `SURF` number minus one.
 //! - **Radii, thicknesses, conics, aspheres.** A zero curvature is the plane the
 //!   row model writes as `0.0`. An `EVENASPH` surface's `PARM 1` … `PARM 8` are
-//!   the coefficients of r⁴ … r¹⁸ and go to [`Row::even_asphere`] behind a
-//!   leading zero, because that setter's terms start at r².
+//!   the coefficients of r² … r¹⁶ and go to [`Row::even_asphere`]. An extended
+//!   asphere's normalised even and odd terms go to [`Row::even_asphere`] and
+//!   [`Row::odd_asphere`].
 //! - **Gratings.** A `DGRATING` surface becomes a row carrying
 //!   [`Grating::new`] with the period its line density implies (`PARM 1` in
 //!   lines per micrometre) and the order the file asks for (`PARM 2`), so the
@@ -679,13 +680,22 @@ fn row_for(
         SurfaceType::Standard | SurfaceType::CoordinateBreak => {}
         SurfaceType::EvenAsphere => {
             let coefficients = surface.even_asphere_coefficients();
-            if coefficients.iter().any(|coefficient| *coefficient != 0.0) {
-                // `PARM 1` is the coefficient of r⁴ and the row's terms start
-                // at r², so the list is one zero longer.
-                let mut terms = Vec::with_capacity(coefficients.len() + 1);
-                terms.push(0.0);
-                terms.extend_from_slice(&coefficients);
-                row = row.even_asphere(terms);
+            let end = coefficients
+                .iter()
+                .rposition(|coefficient| *coefficient != 0.0)
+                .map_or(0, |index| index + 1);
+            if end > 0 {
+                row = row.even_asphere(coefficients[..end].to_vec());
+            }
+        }
+        SurfaceType::ExtendedAsphere => {
+            if let Some(extended) = &surface.extended_asphere {
+                if !extended.even_coefficients.is_empty() {
+                    row = row.even_asphere(extended.even_coefficients.clone());
+                }
+                if !extended.odd_coefficients.is_empty() {
+                    row = row.odd_asphere(extended.odd_coefficients.clone());
+                }
             }
         }
         SurfaceType::DiffractionGrating => {

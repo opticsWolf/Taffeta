@@ -210,13 +210,11 @@ fn surface_row(
         ..
     } = &surface.geometry
     {
-        if !odd_coefficients_mm.is_empty() {
-            return Err(Error::InvalidParameter(format!(
-                "{path}: odd asphere terms are not a surface the sequential row model carries"
-            )));
-        }
         if !even_coefficients_mm.is_empty() {
             row = row.even_asphere(even_coefficients_mm.clone());
+        }
+        if !odd_coefficients_mm.is_empty() {
+            row = row.odd_asphere(odd_coefficients_mm.clone());
         }
     }
 

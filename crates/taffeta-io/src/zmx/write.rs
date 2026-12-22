@@ -6,7 +6,9 @@ use std::fmt::Write as _;
 
 use taffeta_core::aperture::ApertureShape;
 
-use crate::model::{CoordinateBreakOrder, FormatCoordinateBreak, FormatOpticalSystem, FormatSurface, SurfaceType};
+use crate::model::{
+    CoordinateBreakOrder, FormatCoordinateBreak, FormatExtendedAsphere, FormatOpticalSystem, FormatSurface, SurfaceType,
+};
 
 /// Write a system as `.zmx` text, in millimetres.
 ///
@@ -22,8 +24,8 @@ use crate::model::{CoordinateBreakOrder, FormatCoordinateBreak, FormatOpticalSys
 ///
 /// `SURF`, then the records this crate models in a fixed order (`NAME`,
 /// `COMM`, `STOP`, `TYPE`, `CURV`, `DISZ`, `CONI`, `DIAM`, `GLAS`, `COAT`,
-/// `PARM`, the clear aperture, `OBDC`), then the surface's `extra_lines` in the
-/// order they were read.
+/// `PARM`, `XDAT`, the clear aperture, `OBDC`), then the surface's
+/// `extra_lines` in the order they were read.
 ///
 /// # Polygonal apertures
 ///
@@ -156,6 +158,9 @@ fn write_surface(out: &mut String, surface: &FormatSurface) {
         let _ = writeln!(out, "  COAT {coating}");
     }
     write_parameters(out, surface);
+    if let Some(extended) = &surface.extended_asphere {
+        write_extended_asphere(out, extended);
+    }
     write_aperture(out, surface);
     for line in &surface.extra_lines {
         let _ = writeln!(out, "  {line}");
@@ -171,9 +176,12 @@ fn write_surface(out: &mut String, surface: &FormatSurface) {
 /// those are written first, and a break's only where they are non-zero, which
 /// reads back as the same structure.
 fn write_parameters(out: &mut String, surface: &FormatSurface) {
-    if surface.surface_type == SurfaceType::Standard {
-        // A standard surface takes no shape parameters, so there is nothing to
-        // write; a reader that meets one refuses it unless it is zero.
+    if matches!(
+        surface.surface_type,
+        SurfaceType::Standard | SurfaceType::ExtendedAsphere
+    ) {
+        // A standard surface takes no shape parameters, and an extended
+        // asphere's terms are the `XDAT` records written separately.
         return;
     }
     let mut written: Vec<usize> = Vec::new();
@@ -196,6 +204,51 @@ fn write_parameters(out: &mut String, surface: &FormatSurface) {
             continue;
         }
         write_parameter(out, surface, *index, *value);
+    }
+}
+
+/// The `XDAT` records of a canonical `XOSPHERE` extended asphere.
+///
+/// The writer works in millimetres and uses a unit normalisation radius, so
+/// the stored coefficients are written as the powers r¹, r², … directly.
+/// `XDAT 1` carries the number of consecutive powers and `XDAT 2` the
+/// normalisation radius; the records that follow are the coefficients.
+fn write_extended_asphere(out: &mut String, extended: &FormatExtendedAsphere) {
+    let even_max = extended.even_coefficients.len() * 2;
+    let odd_max = if extended.odd_coefficients.is_empty() {
+        0
+    } else {
+        extended.odd_coefficients.len() * 2 - 1
+    };
+    let mut max_power = even_max.max(odd_max);
+    while max_power > 0 {
+        let coefficient = if max_power % 2 == 0 {
+            extended
+                .even_coefficients
+                .get(max_power / 2 - 1)
+                .copied()
+                .unwrap_or(0.0)
+        } else {
+            extended
+                .odd_coefficients
+                .get((max_power - 1) / 2)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        if coefficient != 0.0 {
+            break;
+        }
+        max_power -= 1;
+    }
+    let _ = writeln!(out, "  XDAT 1 {max_power}");
+    let _ = writeln!(out, "  XDAT 2 1");
+    for power in 1..=max_power {
+        let coefficient = if power % 2 == 0 {
+            extended.even_coefficients.get(power / 2 - 1).copied().unwrap_or(0.0)
+        } else {
+            extended.odd_coefficients.get((power - 1) / 2).copied().unwrap_or(0.0)
+        };
+        let _ = writeln!(out, "  XDAT {} {}", power + 2, number(coefficient));
     }
 }
 

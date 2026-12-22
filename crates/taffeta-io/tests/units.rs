@@ -20,10 +20,10 @@ const UNIT_IN: &str = include_str!("fixtures/unit_in.zmx");
 /// The curvature, thickness and asphere terms the millimetre file gives.
 const CURVATURE: f64 = 0.02;
 const THICKNESS: f64 = 5.0;
-/// `PARM 1`: the coefficient of r⁴, in mm.
-const R4: f64 = 1.5e-5;
-/// `PARM 2`: the coefficient of r⁶, in mm.
-const R6: f64 = -2.25e-8;
+/// `PARM 1`: the coefficient of r², in mm.
+const R2: f64 = 1.5e-5;
+/// `PARM 2`: the coefficient of r⁴, in mm.
+const R4: f64 = -2.25e-8;
 
 /// Compare two systems that differ only in the unit they were written in.
 #[track_caller]
@@ -103,9 +103,9 @@ fn the_unit_applies_to_curvature_thickness_and_asphere_terms() {
         common::assert_close(lens.thickness_mm, THICKNESS);
         common::assert_close(lens.semi_diameter_mm, 12.5);
         common::assert_close(system.entrance_pupil_diameter_mm.expect("ENPD"), 20.0);
-        let [r4, r6, ..] = lens.even_asphere_coefficients();
+        let [r2, r4, ..] = lens.even_asphere_coefficients();
+        assert!((r2 - R2).abs() <= 1e-12 * R2.abs(), "{name}: r2 term {r2}");
         assert!((r4 - R4).abs() <= 1e-12 * R4.abs(), "{name}: r4 term {r4}");
-        assert!((r6 - R6).abs() <= 1e-12 * R6.abs(), "{name}: r6 term {r6}");
         // A conic constant is dimensionless and is never rescaled.
         common::assert_close(lens.conic_constant, -0.5);
     }
@@ -113,11 +113,11 @@ fn the_unit_applies_to_curvature_thickness_and_asphere_terms() {
 
 #[test]
 fn the_asphere_exponent_rule_is_applied_per_term() {
-    // PARM 3 is the coefficient of r⁸, so in inches a value of 1 is
-    // 25.4^-(2*3+1) in millimetres.
+    // PARM 3 is the coefficient of r⁶, so in inches a value of 1 is
+    // 25.4^-(2*3-1) = 25.4⁻⁵ in millimetres.
     let system = common::parse(b"MODE SEQ\nUNIT IN\nSURF 0\nTYPE EVENASPH\nPARM 3 1\n");
     let stored = system.surfaces[0].parameters[&3];
-    common::assert_close(stored, 25.4_f64.powi(-7));
+    common::assert_close(stored, 25.4_f64.powi(-5));
     // The writer works in millimetres, so it writes that scaled value; reading
     // it back must give the same stored term again.
     let text = zmx::write(&system);

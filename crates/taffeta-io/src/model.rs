@@ -153,8 +153,12 @@ pub enum SurfaceType {
     #[default]
     Standard,
     /// Even polynomial asphere (`EVENASPH`), parameters `PARM 1` to `PARM 8`
-    /// being the coefficients of r⁴ to r¹⁸.
+    /// being the coefficients of r² to r¹⁶.
     EvenAsphere,
+    /// Extended polynomial asphere (`XOSPHERE` or `XASPHERE`), whose even and
+    /// odd coefficients after normalisation are in
+    /// [`FormatSurface::extended_asphere`].
+    ExtendedAsphere,
     /// Toroidal surface (`TOROIDAL`).
     Toroidal,
     /// Biconic surface with independent curvatures (`BICONIC`).
@@ -181,6 +185,7 @@ impl SurfaceType {
         match mnemonic.trim().to_ascii_uppercase().as_str() {
             "STANDARD" => Some(Self::Standard),
             "EVENASPH" | "EVEN_ASPHERE" | "ASPH" => Some(Self::EvenAsphere),
+            "XOSPHERE" | "XASPHERE" => Some(Self::ExtendedAsphere),
             "TOROIDAL" => Some(Self::Toroidal),
             "BICONIC" => Some(Self::Biconic),
             "ZERNIKE" | "ZERNIKESAG" | "ZERNIKE_SAG" => Some(Self::ZernikeSag),
@@ -198,6 +203,7 @@ impl SurfaceType {
         match self {
             Self::Standard => "STANDARD",
             Self::EvenAsphere => "EVENASPH",
+            Self::ExtendedAsphere => "XOSPHERE",
             Self::Toroidal => "TOROIDAL",
             Self::Biconic => "BICONIC",
             Self::ZernikeSag => "ZERNIKE",
@@ -342,6 +348,24 @@ impl FormatDiffractionGrating {
     }
 }
 
+/// The polynomial terms of an extended asphere after its `XDAT` normalisation
+/// has been resolved in millimetres.
+///
+/// The even coefficients are those of r², r⁴, …, and the odd coefficients
+/// those of r¹, r³, …, the same ordering as
+/// [`taffeta_core::geometry::Asphere`] (whose even and odd vectors are exposed
+/// by the sequential row model). `XOSPHERE` `XDAT` terms 3, 4, … are the powers
+/// r¹, r², …; `XASPHERE` `XDAT` terms 3, 4, … are the even powers r², r⁴, ….
+/// A `PARM`-based `XASPHERE` without `XDAT` has only even terms, `PARM 1` being
+/// r².
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FormatExtendedAsphere {
+    /// Even coefficients `[A₂, A₄, …]` in 1/mm^(2i−1).
+    pub even_coefficients: Vec<f64>,
+    /// Odd coefficients `[B₁, B₃, …]` in 1/mm^(2j−2).
+    pub odd_coefficients: Vec<f64>,
+}
+
 /// One surface of a sequential system.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormatSurface {
@@ -371,15 +395,20 @@ pub struct FormatSurface {
     pub is_stop: bool,
     /// Shape parameters (`PARM`), by 1-based index, in mm-based units.
     ///
-    /// An even asphere's `PARM k` is the coefficient of r^(2k+2), rescaled from
-    /// the file's unit so that the sag keeps its meaning in mm. The
-    /// higher-order types keep their parameters exactly as the file gives them,
-    /// which is exact because the reader only accepts them from a millimetre
-    /// file. A standard surface takes no parameter, a coordinate break keeps
-    /// its tilt and decenter in [`FormatSurface::coordinate_break`] and a
-    /// grating its density and order in
-    /// [`FormatSurface::diffraction_grating`], so all three leave this empty.
+    /// An even asphere's `PARM k` is the coefficient of r^(2k) — `PARM 1` is
+    /// the r² term — rescaled from the file's unit so that the sag keeps its
+    /// meaning in mm. The higher-order types keep their parameters exactly as
+    /// the file gives them, which is exact because the reader only accepts
+    /// them from a millimetre file. A standard surface takes no parameter, a
+    /// coordinate break keeps its tilt and decenter in
+    /// [`FormatSurface::coordinate_break`], a grating its density and order in
+    /// [`FormatSurface::diffraction_grating`], and an extended asphere its
+    /// terms in [`FormatSurface::extended_asphere`], so all of them leave this
+    /// empty.
     pub parameters: BTreeMap<usize, f64>,
+    /// The normalised even and odd terms of an `XOSPHERE` or `XASPHERE`
+    /// surface, in mm-based units.
+    pub extended_asphere: Option<FormatExtendedAsphere>,
     /// The tilt and decenter of a `COORDBRK` surface.
     pub coordinate_break: Option<FormatCoordinateBreak>,
     /// The line density and order of a `DGRATING` surface.
@@ -418,6 +447,7 @@ impl Default for FormatSurface {
             coating: None,
             is_stop: false,
             parameters: BTreeMap::new(),
+            extended_asphere: None,
             coordinate_break: None,
             diffraction_grating: None,
             aperture: None,
@@ -464,7 +494,7 @@ impl FormatSurface {
         self.glass.as_ref().is_some_and(FormatGlass::is_mirror)
     }
 
-    /// The even-asphere coefficients of r⁴ to r¹⁸, zero where the file gives
+    /// The even-asphere coefficients of r² to r¹⁶, zero where the file gives
     /// none.
     #[must_use]
     pub fn even_asphere_coefficients(&self) -> [f64; 8] {

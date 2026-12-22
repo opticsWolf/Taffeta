@@ -67,7 +67,7 @@ fn lens2_is_utf16_and_carries_an_asphere_and_a_floating_aperture() {
     assert_eq!(front.curvature_per_mm, 0.07544322897019992);
     assert_eq!(front.conic_constant, -2.364143);
     let coefficients = front.even_asphere_coefficients();
-    // PARM 1 is zero in the file and PARM 2 is the r⁶ term.
+    // PARM 1 is zero in the file, PARM 2 is the r⁴ term and PARM 3 the r⁶ term.
     assert_eq!(coefficients[0], 0.0);
     assert_eq!(coefficients[1], 9.556697e-05);
     assert_eq!(coefficients[2], -2.609526e-07);
