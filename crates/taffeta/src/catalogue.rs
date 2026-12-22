@@ -467,13 +467,16 @@ pub const ENTRIES: &[CatalogueEntry] = &[
         provenance: "original generator (`prism_optics::beamsplitter_cube`); stack solved with taffeta-coatings (navette)",
     },
     CatalogueEntry {
-        id: "optics.pbs-cube.n-bk7-25",
-        name: "Polarizing beamsplitter cube, N-BK7, 25 mm",
+        id: "optics.pbs-cube.n-sf11-25",
+        name: "Polarizing beamsplitter cube, N-SF11, 25 mm, MacNeille stack",
         kind: EntryKind::Prism,
-        description: "Two cemented right-angle prisms sharing one coated hypotenuse: a quarter-wave \
-                      ladder searched through navette for s/p extinction at 45° in the glass at \
-                      587.5618 nm (s reflected, p transmitted). Cemented — one coated interface surface.",
-        provenance: "original generator (`prism_optics::polarizing_beamsplitter_cube`); stack solved with taffeta-coatings (navette)",
+        description: "Two cemented right-angle prisms (N-SF11) sharing one coated hypotenuse: a MacNeille \
+                      quarter-wave stack (TiO2/SiO2)^8 solved at 587.5618 nm and 45° in the glass \
+                      (67.7 nm TiO2 / 200.1 nm SiO2 per pair). The TiO2 index (2.51, a dense-film \
+                      modelling constant solved from the MacNeille condition) puts every H/L interface \
+                      at the p Brewster angle inside the N-SF11 cement (n = 1.785): s is reflected in \
+                      the stop band, p passes. Cemented — one coated interface surface.",
+        provenance: "original generator (`prism_optics::polarizing_beamsplitter_cube`); MacNeille stack solved with taffeta-coatings (navette); N-SF11 chosen deliberately for the Brewster condition",
     },
     CatalogueEntry {
         id: "illumination.homogenizer-rod.square-10x80",
@@ -759,7 +762,7 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         "optics.beamsplitter-cube.n-bk7-25" => Ok(Built::PrismAssembly(crate::prism_optics::beamsplitter_cube(
             catalogue, 25.0,
         )?)),
-        "optics.pbs-cube.n-bk7-25" => Ok(Built::PrismAssembly(crate::prism_optics::polarizing_beamsplitter_cube(
+        "optics.pbs-cube.n-sf11-25" => Ok(Built::PrismAssembly(crate::prism_optics::polarizing_beamsplitter_cube(
             catalogue, 25.0,
         )?)),
         "illumination.homogenizer-rod.square-10x80" => Ok(Built::Prism(crate::illumination::homogenizing_rod(

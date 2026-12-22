@@ -320,7 +320,7 @@ fn beamsplitter_cube_splits_about_half_and_half() {
 #[test]
 fn pbs_cube_extinguishes_p_in_reflection_and_s_in_transmission() {
     let cat = catalogue();
-    let (mut scene, through_id, reflected_id) = cube_with_detectors("optics.pbs-cube.n-bk7-25", &cat);
+    let (mut scene, through_id, reflected_id) = cube_with_detectors("optics.pbs-cube.n-sf11-25", &cat);
     let ray = Ray::new(Vec3::new(12.5, -10.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 587.5618, 1.0)
         .unwrap_or_else(|e| panic!("{e}"));
     let config = trace_config_dense();
@@ -339,15 +339,17 @@ fn pbs_cube_extinguishes_p_in_reflection_and_s_in_transmission() {
     };
     let r_s = fraction(&s_in);
     let r_p = fraction(&p_in);
+    // MacNeille spec at the design wavelength: Rs > 0.98 (s reflected fraction
+    // of the delivered energy) and Tp > 0.95 (p transmitted fraction).
     assert!(
-        r_s > 0.75,
-        "PBS s-polarization reflected fraction {r_s}, expected ≳0.8 (Ts small)"
+        r_s > 0.98,
+        "PBS s-polarization reflected fraction {r_s}, expected > 0.98 (Rs spec)"
     );
     assert!(
-        r_p < 0.35,
-        "PBS p-polarization reflected fraction {r_p}, expected ≲0.2 (Tp large)"
+        r_p < 0.05,
+        "PBS p-polarization reflected fraction {r_p}, expected < 0.05 (Tp > 0.95 spec)"
     );
-    assert!(r_s - r_p > 0.5, "PBS extinction gap {} too small", r_s - r_p);
+    assert!(r_s - r_p > 0.9, "PBS extinction gap {} too small", r_s - r_p);
     let _ = &mut scene;
 }
 
