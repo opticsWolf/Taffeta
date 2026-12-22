@@ -1420,7 +1420,9 @@ fn aspheric_sag(radius_mm: f64, conic_constant: f64, coefficients: &[f64], heigh
 /// A mirror element: a spherical or conic mirror row from its focal length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MirrorSpec {
-    /// Focal length in mm; positive is concave (focusing), radius `2f`.
+    /// Focal length in mm; positive is concave (focusing). The row radius is
+    /// `-2f`: under the sequential convention a concave mirror facing the beam
+    /// has a negative radius and `f = -R/2`.
     pub focal_length_mm: f64,
     /// Conic constant (0 sphere, −1 paraboloid, −1 < K < 0 ellipsoid).
     pub conic_constant: f64,
@@ -1482,8 +1484,9 @@ impl MirrorSpec {
     }
 }
 
-/// Builds the mirror [`Row`] a [`MirrorSpec`] describes: radius `2f`, mirror
-/// interaction, then conic, aperture and break as specified.
+/// Builds the mirror [`Row`] a [`MirrorSpec`] describes: radius `-2f` (a concave
+/// mirror's negative radius under the sequential convention), mirror interaction,
+/// then conic, aperture and break as specified.
 ///
 /// # Errors
 /// [`Error::InvalidParameter`] for a zero/non‑finite focal length (as checked by
@@ -1495,7 +1498,7 @@ pub fn mirror_row(spec: &MirrorSpec) -> Result<Row> {
             spec.focal_length_mm
         )));
     }
-    let mut row = Row::new(2.0 * spec.focal_length_mm, 0.0).mirror();
+    let mut row = Row::new(-2.0 * spec.focal_length_mm, 0.0).mirror();
     if spec.conic_constant != 0.0 {
         row = row.conic(spec.conic_constant);
     }

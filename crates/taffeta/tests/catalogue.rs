@@ -103,14 +103,15 @@ fn mirror_rows_carry_their_specification() {
     let cat = catalogue();
     match build("mirror.concave-spherical-f100", &cat).unwrap_or_else(|e| panic!("{e}")) {
         Built::Row(row) => {
-            assert!((row.radius_mm - 200.0).abs() < 1e-9, "radius {}", row.radius_mm);
+            // Sequential convention: a concave mirror has a negative radius, f = −R/2.
+            assert!((row.radius_mm + 200.0).abs() < 1e-9, "radius {}", row.radius_mm);
             assert!(row.mirror);
         }
         _ => panic!("the concave mirror entry must build a row"),
     }
     match build("mirror.off-axis-parabola-f200", &cat).unwrap_or_else(|e| panic!("{e}")) {
         Built::Row(row) => {
-            assert!((row.radius_mm - 400.0).abs() < 1e-9, "radius {}", row.radius_mm);
+            assert!((row.radius_mm + 400.0).abs() < 1e-9, "radius {}", row.radius_mm);
             assert!((row.conic_constant + 1.0).abs() < 1e-12, "conic {}", row.conic_constant);
             assert!(row.decenter_mm.y > 0.0, "off-axis decenter {}", row.decenter_mm);
         }
@@ -186,6 +187,73 @@ fn apochromat_couplings_have_their_surface_counts() {
         Built::Sequential(system) => assert_eq!(system.len(), 7, "6 surfaces + image plane"),
         _ => panic!("the oil-coupled apochromat must build a sequential system"),
     }
+}
+
+#[test]
+fn scaled_and_first_order_systems_hit_their_efl() {
+    let cat = catalogue();
+    let by_id: std::collections::HashMap<&str, f64> = summaries(&cat)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .filter_map(|summary| summary.efl_mm.map(|efl| (summary.id, efl)))
+        .collect();
+    for (id, target) in [
+        ("system.cooke-triplet-75mm", 75.0),
+        ("system.double-gauss-50mm", 50.0),
+        ("system.telephoto-300mm", 300.0),
+        ("system.retrofocus-35mm", 35.0),
+        ("system.petzval-100mm", 100.0),
+    ] {
+        let efl = by_id[id];
+        assert!(
+            (efl - target).abs() < 0.01 * target,
+            "{id} measured EFL {efl} mm, expected {target} mm within 1%"
+        );
+    }
+}
+
+#[test]
+fn telescopes_measure_their_magnification_and_exit_pupil() {
+    let cat = catalogue();
+    let telescope = |id: &str| match build(id, &cat).unwrap_or_else(|e| panic!("{e}")) {
+        Built::Telescope(telescope) => telescope,
+        _ => panic!("{id} must build a telescope"),
+    };
+    let kepler = telescope("telescope.keplerian-1000-plossl25");
+    assert!(
+        kepler.magnification < -5.0,
+        "Keplerian inverts: {}",
+        kepler.magnification
+    );
+    assert!(
+        (kepler.exit_pupil_mm * kepler.magnification.abs() - 125.0).abs() < 1e-9,
+        "exit pupil {} mm at {}× must come from the 125 mm objective",
+        kepler.exit_pupil_mm,
+        kepler.magnification
+    );
+    let galilean = telescope("telescope.galilean-500-neg25");
+    assert!(
+        galilean.magnification > 5.0,
+        "Galilean erects: {}",
+        galilean.magnification
+    );
+    let newtonian = telescope("telescope.newtonian-1000-plossl25");
+    assert!(
+        (newtonian.objective_efl_mm - 1000.0).abs() < 5.0,
+        "Newtonian objective EFL {} mm, expected the 1000 mm primary",
+        newtonian.objective_efl_mm
+    );
+    let cassegrain = telescope("telescope.cassegrain-2000-plossl25");
+    assert!(
+        (cassegrain.objective_efl_mm - 2000.0).abs() < 100.0,
+        "Cassegrain effective EFL {} mm, expected 4 × 500 mm",
+        cassegrain.objective_efl_mm
+    );
+    assert!(
+        cassegrain.magnification < -5.0,
+        "Cassegrain inverts: {}",
+        cassegrain.magnification
+    );
 }
 
 #[test]
