@@ -45,6 +45,7 @@ pub use taffeta_materials as materials;
 pub use taffeta_seq as seq;
 pub use taffeta_waveguide as waveguide;
 
+pub mod auxiliary;
 pub mod catalogue;
 pub mod document;
 pub mod error;

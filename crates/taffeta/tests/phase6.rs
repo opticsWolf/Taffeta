@@ -586,3 +586,62 @@ fn condensers_and_koehler_build_with_positive_power_and_plug_into_microscopes() 
         );
     }
 }
+
+#[test]
+fn ball_and_half_ball_lenses_match_their_exact_paraxial_efl() {
+    let cat = catalogue();
+    let n = cat
+        .get("N-BK7")
+        .unwrap_or_else(|| panic!("N-BK7 preset missing"))
+        .n(587.5618);
+    let diameter = 10.0;
+    let cases = [
+        ("lens.ball.n-bk7-10", n * diameter / (4.0 * (n - 1.0))),
+        ("lens.half-ball.n-bk7-10", (diameter / 2.0) / (n - 1.0)),
+    ];
+    for (id, expected) in cases {
+        let Built::Sequential(system) = build(id, &cat).unwrap_or_else(|e| panic!("{e}")) else {
+            panic!("{id} must build a sequential system");
+        };
+        let resolved = system.resolve().unwrap_or_else(|e| panic!("{e}"));
+        let efl = taffeta_seq::paraxial::ParaxialSystem::new(&resolved, 587.5618)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .efl()
+            .unwrap_or_else(|| panic!("{id} has no EFL"));
+        assert!(
+            (efl - expected).abs() < 0.02 * expected,
+            "{id} EFL {efl:.3} mm, expected {expected:.3} mm (exact paraxial form)"
+        );
+    }
+}
+
+#[test]
+fn galilean_expanders_are_afocal_at_their_named_magnification() {
+    let cat = catalogue();
+    for (id, magnification) in [
+        ("expander.galilean-2x", 2.0_f64),
+        ("expander.galilean-5x", 5.0),
+        ("expander.galilean-10x", 10.0),
+    ] {
+        let Built::Sequential(system) = build(id, &cat).unwrap_or_else(|e| panic!("{e}")) else {
+            panic!("{id} must build a sequential system");
+        };
+        let resolved = system.resolve().unwrap_or_else(|e| panic!("{e}"));
+        let paraxial =
+            taffeta_seq::paraxial::ParaxialSystem::new(&resolved, 587.5618).unwrap_or_else(|e| panic!("{e}"));
+        let m = paraxial.abcd().unwrap_or_else(|e| panic!("{e}"));
+        // Afocal: power element C = 0. Beam expansion: A = magnification for a
+        // Galilean pair (negative group first).
+        assert!(
+            m[(1, 0)].abs() < 1e-3,
+            "{id}: ABCD power element {} must vanish (afocal)",
+            m[(1, 0)]
+        );
+        assert!(
+            (m[(0, 0)] - magnification).abs() < 0.05 * magnification,
+            "{id}: ABCD A {} must equal the magnification {magnification}",
+            m[(0, 0)]
+        );
+        let _ = &paraxial;
+    }
+}

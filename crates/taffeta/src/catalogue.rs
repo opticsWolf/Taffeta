@@ -548,6 +548,46 @@ pub const ENTRIES: &[CatalogueEntry] = &[
                       the field lens onto the sample plane.",
         provenance: "original assembly of catalogue generators (`illumination::koehler_illuminator`); N-BK7 chosen deliberately",
     },
+    CatalogueEntry {
+        id: "lens.ball.n-bk7-10",
+        name: "Ball lens, Ø10 ball, N-BK7",
+        kind: EntryKind::Lens,
+        description: "Sphere of glass used for fibre coupling and endoscopy: both surfaces share the \
+                      sphere's centre, EFL = nD/(4(n-1)) (about 7.34 mm), image plane at the paraxial back focus.",
+        provenance: "original generator (`auxiliary::ball_lens`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "lens.half-ball.n-bk7-10",
+        name: "Half-ball lens, Ø10 hemisphere, N-BK7",
+        kind: EntryKind::Lens,
+        description: "Plano-convex hemispherical lens, convex face to the incoming light, for fibre \
+                      tips and detector coupling: EFL = R/(n-1) (about 9.69 mm).",
+        provenance: "original generator (`auxiliary::half_ball_lens`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "expander.galilean-2x",
+        name: "Galilean beam expander, 2×, 4 mm input beam",
+        kind: EntryKind::LensSystem,
+        description: "Negative N-BK7 singlet (f = -10 mm) followed by a positive N-BK7/N-SF11 achromat \
+                      (f = 20 mm), the gap solved paraxially for zero power: collimated in, collimated out at twice the height.",
+        provenance: "original generator (`auxiliary::galilean_expander`); N-BK7/N-SF11 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "expander.galilean-5x",
+        name: "Galilean beam expander, 5×, 4 mm input beam",
+        kind: EntryKind::LensSystem,
+        description: "Negative N-BK7 singlet (f = -10 mm) followed by a positive N-BK7/N-SF11 achromat \
+                      (f = 50 mm), the gap solved paraxially for zero power: collimated in, collimated out at five times the height.",
+        provenance: "original generator (`auxiliary::galilean_expander`); N-BK7/N-SF11 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "expander.galilean-10x",
+        name: "Galilean beam expander, 10×, 4 mm input beam",
+        kind: EntryKind::LensSystem,
+        description: "Negative N-BK7 singlet (f = -10 mm) followed by a positive N-BK7/N-SF11 achromat \
+                      (f = 100 mm), the gap solved paraxially for zero power: collimated in, collimated out at ten times the height.",
+        provenance: "original generator (`auxiliary::galilean_expander`); N-BK7/N-SF11 chosen deliberately",
+    },
 ];
 
 /// Every catalogue entry, in listed order.
@@ -757,6 +797,21 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         )?)),
         "illumination.koehler" => Ok(Built::Sequential(crate::illumination::koehler_illuminator(
             catalogue, 50.0, 25.0, 15.0, 5.0,
+        )?)),
+        "lens.ball.n-bk7-10" => Ok(Built::Sequential(crate::auxiliary::ball_lens(
+            catalogue, 10.0, "N-BK7",
+        )?)),
+        "lens.half-ball.n-bk7-10" => Ok(Built::Sequential(crate::auxiliary::half_ball_lens(
+            catalogue, 10.0, "N-BK7",
+        )?)),
+        "expander.galilean-2x" => Ok(Built::Sequential(crate::auxiliary::galilean_expander(
+            catalogue, 2.0, 2.0,
+        )?)),
+        "expander.galilean-5x" => Ok(Built::Sequential(crate::auxiliary::galilean_expander(
+            catalogue, 5.0, 2.0,
+        )?)),
+        "expander.galilean-10x" => Ok(Built::Sequential(crate::auxiliary::galilean_expander(
+            catalogue, 10.0, 2.0,
         )?)),
         other => Err(Error::InvalidParameter(format!(
             "unknown catalogue entry `{other}`; the catalogue holds {} entries",
