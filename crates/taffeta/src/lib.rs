@@ -47,6 +47,7 @@ pub use taffeta_waveguide as waveguide;
 
 pub mod anamorphic;
 pub mod auxiliary;
+pub mod catadioptric;
 pub mod catalogue;
 pub mod document;
 pub mod error;

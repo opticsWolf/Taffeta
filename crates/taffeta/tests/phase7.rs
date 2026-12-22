@@ -522,3 +522,120 @@ fn crossed_cylinder_fly_eye_focuses_to_lenslet_spots() {
         "crossed fly's-eye delivered energy {delivered:.2} of 9 rays"
     );
 }
+
+// ---- Part C: catadioptric telescopes --------------------------------------
+
+/// Traced axis crossing of an axial ray at `height_mm`, with its exit
+/// direction (the frame-agnostic focus definition the builders solve on).
+fn traced_crossing(system: &taffeta_seq::SequentialSystem, height_mm: f64) -> (Vec3, Vec3) {
+    let resolved = system.resolve().expect("resolves");
+    let origin = Vec3::new(height_mm, 0.0, resolved.surfaces()[0].vertex().z - 20.0);
+    let ray = Ray::new(origin, Vec3::z(), 587.5618, 1.0).expect("ray");
+    let result = trace::trace(&resolved, &ray).expect("traces");
+    let last = result.record(result.reached() - 1).expect("last record");
+    let t = -last.point.x / last.direction.x;
+    (last.point + last.direction * t, last.direction)
+}
+
+/// Longitudinal spherical aberration at `height_mm`: marginal crossing
+/// minus paraxial crossing, along the final axis.
+fn sa_residual(system: &taffeta_seq::SequentialSystem, height_mm: f64) -> f64 {
+    let (paraxial_crossing, paraxial_dir) = traced_crossing(system, 0.01);
+    let (crossing, _) = traced_crossing(system, height_mm);
+    (crossing - paraxial_crossing).dot(&paraxial_dir.normalize())
+}
+
+fn image_vertex(system: &taffeta_seq::SequentialSystem) -> Vec3 {
+    let resolved = system.resolve().expect("resolves");
+    resolved.surfaces()[resolved.surfaces().len() - 1].vertex()
+}
+
+#[test]
+fn schmidt_camera_corrects_the_spherical_primary() {
+    let system = built_sequential("catadioptric.schmidt-camera.f400");
+    let paraxial = paraxial_of(&system);
+    assert!(
+        (paraxial.efl().expect("EFL") - 400.0).abs() < 0.5,
+        "EFL {}",
+        paraxial.efl().unwrap()
+    );
+    let sa = sa_residual(&system, 85.0);
+    assert!(
+        sa.abs() < 0.5,
+        "marginal SA at 85 mm height: {sa} mm (solved at this height)"
+    );
+    // Focal plane halfway between corrector (z=0) and primary (z=800).
+    let image = image_vertex(&system);
+    assert!((image.z - 400.0).abs() < 1.0, "image plane z = {}", image.z);
+}
+
+#[test]
+fn schmidt_cassegrain_and_maksutov_hit_focal_length_with_corrected_sa() {
+    let sc = built_sequential("catadioptric.schmidt-cassegrain.f2000");
+    assert!((paraxial_of(&sc).efl().expect("EFL") - 2000.0).abs() < 2.0);
+    let sa_sc = sa_residual(&sc, 85.0);
+    assert!(sa_sc.abs() < 2.0, "SC marginal SA {sa_sc} mm");
+    let mak = built_sequential("catadioptric.maksutov-cassegrain.f1500");
+    assert!((paraxial_of(&mak).efl().expect("EFL") - 1500.0).abs() < 2.0);
+    let sa_mak = sa_residual(&mak, 0.85 * 75.0);
+    assert!(sa_mak.abs() < 2.0, "Maksutov marginal SA {sa_mak} mm");
+}
+
+#[test]
+fn ritchey_chretien_is_aplanatic_to_third_order() {
+    let system = built_sequential("catadioptric.ritchey-chretien.f1600");
+    assert!((paraxial_of(&system).efl().expect("EFL") - 1600.0).abs() < 2.0);
+    assert!(sa_residual(&system, 85.0).abs() < 0.5, "RC axial SA");
+    // Coma: tangential minus sagittal chief intercepts at the paraxial
+    // focal plane, chief rays through the primary vertex at 0.3°.
+    let resolved = system.resolve().expect("resolves");
+    let (focus, axis_unit) = traced_crossing(&system, 0.01);
+    let axis = axis_unit.normalize();
+    let x_basis = (Vec3::x() - axis * Vec3::x().dot(&axis)).normalize();
+    let y_basis = (Vec3::y() - axis * Vec3::y().dot(&axis)).normalize();
+    let primary_vertex = resolved.surfaces()[0].vertex();
+    let field = 0.3_f64.to_radians();
+    let intercept = |direction: Vec3, x_axis: bool| -> f64 {
+        let origin = primary_vertex - direction * 50.0;
+        let ray = Ray::new(origin, direction, 587.5618, 1.0).expect("ray");
+        let result = trace::trace(&resolved, &ray).expect("traces");
+        let record = result.record(result.reached() - 1).expect("last record");
+        let t = (focus - record.point).dot(&axis) / record.direction.dot(&axis);
+        let hit = record.point + record.direction * t;
+        (hit - focus).dot(&if x_axis { x_basis } else { y_basis })
+    };
+    let coma = intercept(Vec3::new(field.sin(), 0.0, field.cos()), true)
+        - intercept(Vec3::new(0.0, field.sin(), field.cos()), false);
+    assert!(
+        coma.abs() < 0.01,
+        "RC third-order coma {coma} mm at 0.3° (aplanatic ≈ 0)"
+    );
+}
+
+#[test]
+fn mangin_mirror_focuses_and_the_exporter_refuses_its_return_leg() {
+    let cat = catalogue();
+    let system = built_sequential("catadioptric.mangin-mirror.n-bk7");
+    assert!(!system.folds_at_mirrors(), "written as a negative-gap double pass");
+    let n = cat.get("N-BK7").expect("N-BK7").n(587.5618);
+    // Thin-formula Mangin power: 2(n−1)/R1 − 2n/R2 (thick correction is a
+    // few percent at t=12 mm — asserted at 10 %).
+    let phi_thin = 2.0 * (n - 1.0) / 180.0 - 2.0 * n / 700.0;
+    let efl = paraxial_of(&system).efl().expect("EFL");
+    assert!(
+        (efl - 1.0 / phi_thin).abs() < 0.10 * (1.0 / phi_thin),
+        "Mangin EFL {efl} vs thin formula {:.1}",
+        1.0 / phi_thin
+    );
+    // Traced collimated ray crosses at the focal plane.
+    let (crossing, _) = traced_crossing(&system, 5.0);
+    let image = image_vertex(&system);
+    assert!(
+        (crossing - image).norm() < 3.0,
+        "marginal crossing {crossing:?} vs image plane {image:?}"
+    );
+    // Format 1 has no negative-thickness spelling: explicit refusal.
+    let err = export_system(&system, &cat, &taffeta::format1::ExportOptions::default())
+        .expect_err("the Mangin return leg must be refused at export");
+    assert!(err.to_string().contains("negative thickness"), "{err}");
+}

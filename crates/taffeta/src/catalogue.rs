@@ -30,6 +30,7 @@
 
 use std::sync::Arc;
 
+use crate::catadioptric;
 use serde_json::{Value, json};
 use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
 use taffeta_seq::SequentialSystem;
@@ -690,6 +691,53 @@ pub const ENTRIES: &[CatalogueEntry] = &[
                       laser-diode beam 3× so the far field is round, other meridian untouched.",
         provenance: "original generator (`anamorphic::cylindrical_telescope`); N-BK7 chosen deliberately",
     },
+    CatalogueEntry {
+        id: "catadioptric.schmidt-camera.f400",
+        name: "Schmidt camera, f = 400 mm at f/2, N-BK7 corrector",
+        kind: EntryKind::LensSystem,
+        description: "Spherical primary mirror (R = 800 mm) with a zero-power aspheric corrector \
+                      plate at its centre of curvature: the corrector's fourth-order coefficient \
+                      is solved on traced marginal aberration so the mirror's spherical \
+                      aberration is corrected at the aperture. Wide-field camera objective.",
+        provenance: "original generator (`catadioptric::schmidt_camera`); N-BK7 corrector chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "catadioptric.schmidt-cassegrain.f2000",
+        name: "Schmidt-Cassegrain, f = 2000 mm at f/10, Ø200 mm",
+        kind: EntryKind::LensSystem,
+        description: "Spherical primary (f = 400 mm) and spherical convex secondary (magnification \
+                      5×, 300 mm separation) with an aspheric corrector plate just behind the \
+                      secondary; the corrector coefficient is solved on traced axial aberration.",
+        provenance: "original generator (`catadioptric::schmidt_cassegrain`); N-BK7 corrector chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "catadioptric.maksutov-cassegrain.f1500",
+        name: "Maksutov-Cassegrain, f = 1500 mm at f/10, Ø150 mm",
+        kind: EntryKind::LensSystem,
+        description: "Deep meniscus corrector (front R = 300 mm) with a spherical primary \
+                      (f = 300 mm) and spherical secondary (5×): the meniscus back radius is \
+                      solved on traced axial aberration and the secondary on system focal length.",
+        provenance: "original generator (`catadioptric::maksutov_cassegrain`); N-BK7 meniscus chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "catadioptric.ritchey-chretien.f1600",
+        name: "Ritchey-Chrétien, f = 1600 mm at f/8, Ø200 mm",
+        kind: EntryKind::LensSystem,
+        description: "Hyperbolic primary (f = 800 mm) and hyperbolic convex secondary (2×, 600 mm \
+                      separation); both conic constants are solved by traced Newton iteration so \
+                      axial spherical aberration and third-order coma vanish (aplanatic).",
+        provenance: "original generator (`catadioptric::ritchey_chretien`); mirrors only, no glass to choose",
+    },
+    CatalogueEntry {
+        id: "catadioptric.mangin-mirror.n-bk7",
+        name: "Mangin mirror, R1 180 / R2 700 mm, N-BK7",
+        kind: EntryKind::LensSystem,
+        description: "Meniscus singlet silvered on its back surface, written as a double pass \
+                      (refract in, reflect, refract out) with a negative return gap: power is \
+                      the meniscus traversed twice plus the mirror power in glass. The Format 1 \
+                      exporter refuses this spelling by name (negative thickness).",
+        provenance: "original generator (`catadioptric::mangin_mirror`); N-BK7 chosen deliberately",
+    },
 ];
 
 /// Every catalogue entry, in listed order.
@@ -947,6 +995,21 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         )),
         "optics.beam-circularizer-3x" => Ok(Built::Sequential(crate::anamorphic::cylindrical_telescope(
             catalogue, 3.0, 1.5,
+        )?)),
+        "catadioptric.schmidt-camera.f400" => Ok(Built::Sequential(catadioptric::schmidt_camera(
+            catalogue, 400.0, 100.0, 6.0, "N-BK7",
+        )?)),
+        "catadioptric.schmidt-cassegrain.f2000" => Ok(Built::Sequential(catadioptric::schmidt_cassegrain(
+            catalogue, 2000.0, 400.0, 5.0, 300.0, 60.0, 6.0, "N-BK7", 100.0,
+        )?)),
+        "catadioptric.maksutov-cassegrain.f1500" => Ok(Built::Sequential(catadioptric::maksutov_cassegrain(
+            catalogue, 1500.0, 300.0, 5.0, 250.0, 300.0, 25.0, "N-BK7", 75.0,
+        )?)),
+        "catadioptric.ritchey-chretien.f1600" => Ok(Built::Sequential(catadioptric::ritchey_chretien(
+            catalogue, 1600.0, 800.0, 2.0, 600.0, 100.0,
+        )?)),
+        "catadioptric.mangin-mirror.n-bk7" => Ok(Built::Sequential(catadioptric::mangin_mirror(
+            catalogue, 180.0, 700.0, 12.0, "N-BK7", 40.0,
         )?)),
         other => Err(Error::InvalidParameter(format!(
             "unknown catalogue entry `{other}`; the catalogue holds {} entries",

@@ -422,6 +422,21 @@ pub fn export_system(
     // Group rows into manufactured components. A glass run starts at a surface whose following
     // medium is glass and closes at the first surface followed by air. A stop plane or an
     // isolated mirror in air is its own part.
+    // Format 1 spacings are unsigned: a double-pass / return-leg system
+    // (e.g. a Mangin mirror written with a negative return gap) cannot be
+    // spelled as a manufactured stack. Refuse every negative thickness up
+    // front — including rows inside a glass run, which the run-start check
+    // below would otherwise never see and would silently drop.
+    for (index, row) in rows.iter().enumerate() {
+        if index + 1 < rows.len() && row.thickness_mm.is_finite() && row.thickness_mm < 0.0 {
+            return Err(crate::Error::InvalidParameter(format!(
+                "surface {index}: negative thickness {} mm has no Format 1 representation; \
+                 return paths / double passes are refused at export rather than silently \
+                 rewritten with the negative gap dropped",
+                row.thickness_mm
+            )));
+        }
+    }
     let mut runs: Vec<Run> = Vec::new();
     let mut air_planes = 0usize;
     let mut i = 0usize;
@@ -483,6 +498,14 @@ pub fn export_system(
                     return Err(crate::Error::InvalidParameter(format!(
                         "surface {j}: a coordinate break, reference plane or tilted surface cannot \
                          be written as a Format 1 stack surface"
+                    )));
+                }
+                if !rows[j].thickness_mm.is_finite() || (j + 1 < rows.len() && rows[j].thickness_mm < 0.0) {
+                    return Err(crate::Error::InvalidParameter(format!(
+                        "surface {j}: negative thickness {} mm has no Format 1 representation; \
+                         return paths / double passes are refused at export rather than silently \
+                         rewritten with the negative gap dropped",
+                        rows[j].thickness_mm
                     )));
                 }
                 indices.push(j);
