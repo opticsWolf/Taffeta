@@ -1660,11 +1660,9 @@ fn a_pentaprisms_mirror_faces_keep_their_weight_under_a_coating_design() -> Test
 #[test]
 fn a_coating_design_cannot_target_a_pentaprisms_mirror_faces() -> TestResult {
     // The mirror faces are the one interface a design cannot address: an ideal
-    // reflector's `R = 1` is its interaction's, not a stack's, and no wall behaviour
-    // reproduces a *coated* ideal reflector (a coated wall refracts, so its
-    // reflector would transmit). A design that could vary them would report numbers
-    // no scene could retrace, so the table refuses them by name while keeping the
-    // faces that do carry a coating.
+    // reflector's `R = 1` is its interaction's, so the table refuses to vary
+    // its coating. An explicit coated reflector is a distinct interaction
+    // that has a coating to replace.
     let reg = coating_registry();
     let coating: Arc<dyn Coating> = Arc::new(NavetteCoating::new(
         LayerStack::new(vec![LayerSpec::new("TiO2", 40.0)]),

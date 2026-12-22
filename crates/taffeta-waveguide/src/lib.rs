@@ -108,11 +108,11 @@ mod trace_diff;
 pub mod weight_window;
 
 pub use beam::{
-    Beam, BeamConfig, BeamLaunch, BeamPolarization, BeamResult, BeamTracer, CoatingDesign, DetectorBeam, EventKey,
-    LaunchPolarization, MergePolicy, PathSignature, PolarizedReweightResult, PolarizedReweightStats,
-    PolarizedReweightTable, PolarizedReweightWorkspace, RegionKey, ScalarDesign, ScalarReweightResult,
-    ScalarReweightStats, ScalarReweightTable, SourcePolarization, SpectralPolarizedReweightTable,
-    SpectralReweightResult,
+    Beam, BeamConfig, BeamLaunch, BeamPolarization, BeamResult, BeamTracer, CoatingDesign, DetectorBeam,
+    DetectorBeamPhase, EventKey, LaunchPolarization, MergePolicy, PathSignature, PhasedBeamResult,
+    PolarizedReweightResult, PolarizedReweightStats, PolarizedReweightTable, PolarizedReweightWorkspace, RegionKey,
+    ScalarDesign, ScalarReweightResult, ScalarReweightStats, ScalarReweightTable, SourcePolarization,
+    SpectralPolarizedReweightTable, SpectralReweightResult,
 };
 pub use bvh::{Aabb, BoundKind, Bvh, DEFAULT_MIN_SURFACES, SurfaceBound, surface_bounds};
 pub use colour::{
@@ -146,8 +146,8 @@ pub use plate::{
 pub use prism::{Pentaprism, PentaprismFace, Prism, PrismBuilder, PrismSection};
 pub use rng::Rng;
 pub use roof::{
-    RoofPrism, RoofPrismBuilder, RoofedFace, amici_roof, amici_roof_at, amici_roof_in, roof_pentaprism,
-    roof_pentaprism_in,
+    RoofCoating, RoofPrism, RoofPrismBuilder, RoofedFace, amici_roof, amici_roof_at, amici_roof_in,
+    amici_roof_with_coating, roof_pentaprism, roof_pentaprism_in,
 };
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
 pub use solid::{HalfSpace, Polyhedron, PolyhedronBuilder};

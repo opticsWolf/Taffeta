@@ -53,7 +53,7 @@ use crate::error::{Result, SeqError};
 use crate::field::{Field, Pupil};
 use crate::packet::{BundleOptions, trace_bundle};
 
-use super::psf::{PupilFunction, image_bandwidth, image_index};
+use super::psf::{JonesPupil, PupilFunction, image_bandwidth, image_index};
 use super::sampling::{MtfSampleDomain, PupilPattern, Sequence, disc_pupil};
 use super::spot::SpotDiagram;
 
@@ -325,13 +325,29 @@ impl Mtf {
     /// so `frequencies_cpmm[k] = k·n·bandwidth / ((size − 1)·λ)`.
     #[must_use]
     pub fn diffraction(pupil: &PupilFunction) -> Self {
+        Self::diffraction_components(&[pupil])
+    }
+
+    /// The diffraction MTF of a Jones pupil. The complex autocorrelations of
+    /// the two orthogonal fields are summed before taking their modulus.
+    #[must_use]
+    pub fn diffraction_jones(pupil: &JonesPupil) -> Self {
+        Self::diffraction_components(&pupil.components())
+    }
+
+    fn diffraction_components(components: &[&PupilFunction]) -> Self {
+        let pupil = components[0];
         let steps = pupil.frequency_step_cpmm();
         let cutoff = pupil.cutoff_cpmm();
         let frequencies = |step: f64| -> Vec<f64> { (0..pupil.size).map(|lag| lag as f64 * step).collect() };
-        let energy: f64 = pupil.samples.iter().map(Complex::norm_sqr).sum();
+        let energy: f64 = components
+            .iter()
+            .flat_map(|pupil| &pupil.samples)
+            .map(Complex::norm_sqr)
+            .sum();
         let curve = |axis: Axis, step: f64, cutoff_cpmm: f64| MtfCurve {
             frequencies_cpmm: frequencies(step),
-            values: autocorrelation(pupil, axis, energy),
+            values: autocorrelation(components, pupil.size, axis, energy),
             cutoff_cpmm,
         };
         Self {
@@ -663,25 +679,26 @@ fn cut_sample(pupil: &PupilFunction, axis: Axis, index: usize, line: usize) -> C
 
 /// The modulus of the normalized autocorrelation of the pupil along one cut:
 /// `|Σ_u P(u)·P*(u + lag)| / Σ_u |P(u)|²`, one value per lag.
-fn autocorrelation(pupil: &PupilFunction, axis: Axis, energy: f64) -> Vec<f64> {
-    let size = pupil.size;
+fn autocorrelation(components: &[&PupilFunction], size: usize, axis: Axis, energy: f64) -> Vec<f64> {
     if energy <= 0.0 || energy.is_nan() {
         return vec![0.0; size];
     }
     let mut values = Vec::with_capacity(size);
     for lag in 0..size {
         let mut sum = Complex::new(0.0, 0.0);
-        for line in 0..size {
-            for index in 0..size - lag {
-                let near = cut_sample(pupil, axis, index, line);
-                if near.norm_sqr() == 0.0 {
-                    continue;
+        for pupil in components {
+            for line in 0..size {
+                for index in 0..size - lag {
+                    let near = cut_sample(pupil, axis, index, line);
+                    if near.norm_sqr() == 0.0 {
+                        continue;
+                    }
+                    let far = cut_sample(pupil, axis, index + lag, line);
+                    if far.norm_sqr() == 0.0 {
+                        continue;
+                    }
+                    sum += near * far.conj();
                 }
-                let far = cut_sample(pupil, axis, index + lag, line);
-                if far.norm_sqr() == 0.0 {
-                    continue;
-                }
-                sum += near * far.conj();
             }
         }
         values.push(sum.norm() / energy);

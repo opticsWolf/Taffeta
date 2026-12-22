@@ -40,8 +40,8 @@ pub use irradiance::{
 pub use mtf::{Mtf, MtfCurve, MtfErrorTarget, MtfKind, SampledMtf, SampledMtfResult, diffraction_limited_mtf};
 pub use opd::{OpdFan, PupilSample, Wavefront};
 pub use polarized::{PolarizedPupilMap, PolarizedPupilPoint};
-pub use psf::{DiffractionPsf, GeometricPsf, PupilFunction};
-pub use sampling::{FanAxis, MtfFieldPatch, MtfSampleDomain, MtfWavelengths, PupilPattern, PupilSampling, Sequence};
+pub use psf::{DiffractionPsf, GeometricPsf, JonesPupil, PupilFunction};
+pub use sampling::{FanAxis, MtfFieldPatch, MtfSampleDomain, MtfWavelengths, PupilPattern, Sequence};
 pub use seidel::{C_LINE_NM, F_LINE_NM, SeidelOptions, SeidelSums, SeidelTotal, SurfaceSeidel};
 pub use spot::{FanPoint, RayFan, SpotDiagram, SpotPoint, statistics};
 pub use zernike::{ZernikeBasis, ZernikeFit, ZernikeOrdering, ZernikeTerm};

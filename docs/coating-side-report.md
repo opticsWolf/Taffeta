@@ -247,7 +247,7 @@ part itself (commit 3):
 
 | test | what it pins |
 |---|---|
-| `the_interface_takes_the_wall_s_slot_and_the_scene_keeps_its_length` | the face takes the −x wall's id, the scene keeps its length, the other three walls keep theirs, and the surface really is prism on one side and plate on the other (front `1.70`, back `1.75`) |
+| `the_interface_takes_the_wall_s_slot_and_the_scene_keeps_its_length` | the face takes the −x wall's id, the scene keeps its length, the other three walls keep theirs, and the surface really is prism on one side and plate on the other (front `1.75`, back `1.70`; pre-swap this read `1.70`, `1.75`, see §6) |
 | `a_launch_ray_meets_the_interface_once_with_no_twin_behind_it` | **one surface in the end face** (counted by frame origin and axis), and on a 5 × 5 grid every launch ray's first hit is that surface with the next one a face or a facet — no double hit, no gap |
 | `a_traced_launch_crosses_the_interface_once_and_keeps_its_ledger` | nine traced rays: first interaction is the interface, no two interface hits at one point, ledger closes to 1e-12, and the beam reaches the eye |
 | `an_open_edge_takes_the_interface_into_its_hole` | `open_edge` leaves three walls; `attach` then *pushes* (fills the hole) rather than replacing |

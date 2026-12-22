@@ -10,6 +10,11 @@ name: Python wheels
 # run by hand, with credentials this file never sees.
 on:
   workflow_dispatch:
+    inputs:
+      pgo:
+        description: "Train and build the native Linux and Windows x86-64 wheels with PGO"
+        type: boolean
+        default: false
   push:
     tags:
       - "py-v*"
@@ -27,6 +32,8 @@ jobs:
     # whole matrix and the Python version is not part of it.
     name: wheel ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      WHEEL_PGO: ${{ github.event_name == 'workflow_dispatch' && inputs.pgo && (matrix.name == 'linux-x86_64' || matrix.name == 'windows-x86_64') && 'true' || 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +68,7 @@ jobs:
           python-version: "3.13"
 
       - name: Build wheel
+        if: env.WHEEL_PGO != 'true'
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
@@ -69,6 +77,31 @@ jobs:
           # member, and its `pyproject.toml` sits next to its `Cargo.toml`.
           args: -m crates/taffeta-py/Cargo.toml --release --out dist
           sccache: "true"
+
+      - name: Build PGO wheel (Linux)
+        if: env.WHEEL_PGO == 'true' && matrix.name == 'linux-x86_64'
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          rustup-components: llvm-tools-preview
+          # Train and consume the profiles in the same manylinux environment.
+          before-script-linux: |
+            cargo install cargo-pgo --version 0.3.0 --locked
+            profile="$(bash scripts/pgo-wheel.sh prepare)"
+            export CARGO_TARGET_DIR="$PWD/target/pgo-wheel"
+            export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Cprofile-use=$profile"
+          args: -m crates/taffeta-py/Cargo.toml --release --out dist -i python3.13
+
+      - name: Build PGO wheel (Windows)
+        if: env.WHEEL_PGO == 'true' && matrix.name == 'windows-x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup component add llvm-tools-preview
+          cargo install cargo-pgo --version 0.3.0 --locked
+          python -m pip install maturin==1.14.1
+          bash scripts/pgo-wheel.sh build
 
       - uses: actions/upload-artifact@v4
         with:

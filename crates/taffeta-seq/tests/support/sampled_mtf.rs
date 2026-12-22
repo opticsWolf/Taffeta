@@ -4,7 +4,7 @@ use std::time::Instant;
 use taffeta_core::nalgebra::Complex;
 use taffeta_core::sampling::maps::Spectrum;
 use taffeta_seq::analysis::{
-    MtfErrorTarget, MtfFieldPatch, MtfSampleDomain, MtfWavelengths, PupilSampling, SampledMtf, SampledMtfResult,
+    MtfErrorTarget, MtfFieldPatch, MtfSampleDomain, MtfWavelengths, PupilPattern, SampledMtf, SampledMtfResult,
     Sequence, SpotDiagram,
 };
 use taffeta_seq::field::Pupil;
@@ -203,7 +203,7 @@ fn sampled_mtf_agrees_with_histogram_within_binning_error() {
     let system = tutorial(&common::dispersive_catalogue());
     let launcher = launcher(&system, PRIMARY_NM);
     let field = Field::angle_y(10.0);
-    let pattern = PupilSampling::Sobol { points: 4096, seed: 0 };
+    let pattern = PupilPattern::Sobol { points: 4096, seed: 0 };
     let spot = SpotDiagram::compute_with(&launcher, field, pattern).unwrap();
     assert_eq!(spot.used(), 4096);
     assert!(spot.chief.is_some());

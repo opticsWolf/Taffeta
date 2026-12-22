@@ -83,6 +83,7 @@ use core::hash::{Hash, Hasher};
 use std::collections::{BinaryHeap, HashMap};
 use std::rc::Rc;
 
+use taffeta_core::compensated::CompensatedSum;
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{Branch, BranchKind, Context, Diffractive};
 use taffeta_core::polarization::{BeamFrame, ComplexField, JonesVector, Stokes, branch_amplitudes};
@@ -749,6 +750,69 @@ impl DetectorBeam {
     }
 }
 
+/// Optical path of a detector footprint from a single plane-wave launch.
+///
+/// The optical path is affine in the detector's local coordinates. Its
+/// gradient is the tangential component of the incident optical wavevector
+/// divided by the vacuum wavenumber. Interface amplitudes carry their own
+/// phase in [`DetectorBeam::field`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DetectorBeamPhase {
+    path_at_origin: CompensatedSum,
+    gradient: [f64; 2],
+}
+
+impl DetectorBeamPhase {
+    /// Optical path in mm at the detector-local position `[x, y]` in mm.
+    #[must_use]
+    pub fn optical_path_mm(&self, position: [f64; 2]) -> f64 {
+        let mut path = self.path_at_origin;
+        path.add(self.gradient[0] * position[0]);
+        path.add(self.gradient[1] * position[1]);
+        path.value()
+    }
+
+    /// Optical path in mm of this footprint minus another at the same position.
+    ///
+    /// Both footprints must be on the same detector and from the same launch.
+    #[must_use]
+    pub fn difference_mm(&self, other: &Self, position: [f64; 2]) -> f64 {
+        let mut difference = self.path_at_origin;
+        difference.add(-other.path_at_origin.plain());
+        difference.add(-other.path_at_origin.compensation());
+        difference.add((self.gradient[0] - other.gradient[0]) * position[0]);
+        difference.add((self.gradient[1] - other.gradient[1]) * position[1]);
+        difference.value()
+    }
+}
+
+/// Phase-resolved trace of one source point, wavelength, and polarization state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhasedBeamResult {
+    result: BeamResult,
+    phases: Vec<DetectorBeamPhase>,
+    wavelength_nm: f64,
+}
+
+impl PhasedBeamResult {
+    /// The ordinary beam trace result, including its incoherent power ledger.
+    #[must_use]
+    pub fn result(&self) -> &BeamResult {
+        &self.result
+    }
+
+    /// Vacuum wavelength of the phase-resolved launch, in nm.
+    #[must_use]
+    pub fn wavelength_nm(&self) -> f64 {
+        self.wavelength_nm
+    }
+
+    /// Each detector footprint and the optical path associated with it.
+    pub fn detector_beams(&self) -> impl ExactSizeIterator<Item = (&DetectorBeam, &DetectorBeamPhase)> {
+        self.result.detector_beams.iter().zip(&self.phases)
+    }
+}
+
 /// Result of tracing one plane-wave field with [`BeamTracer::trace_field`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BeamResult {
@@ -938,6 +1002,40 @@ impl<'a> BeamTracer<'a> {
         if self.config.merge != MergePolicy::None {
             return self.trace_field_merged(launch);
         }
+        self.trace_field_unmerged(launch, None)
+    }
+
+    /// Traces one polarized plane wave and retains each detector path's phase.
+    ///
+    /// Phase is referenced to the wavefront through the first launch vertex.
+    /// A diffraction order's phase ramp is referenced to its surface frame
+    /// origin. Trace distinct source points, wavelengths, or independent
+    /// polarization states in separate calls.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidParameter`] unless polarized tracing is enabled,
+    /// merging is disabled, and the launch has a vertex and polarization state.
+    /// Also propagates errors from [`Self::trace_field`].
+    pub fn trace_field_with_phase(&self, launch: &BeamLaunch) -> Result<PhasedBeamResult> {
+        if !self.config.polarized || self.config.merge != MergePolicy::None || launch.polygon.is_empty() {
+            return Err(Error::InvalidParameter(
+                "phase tracing requires a polarized, unmerged plane-wave launch with an aperture".into(),
+            ));
+        }
+        let mut phases = Vec::new();
+        let result = self.trace_field_unmerged(launch, Some(&mut phases))?;
+        Ok(PhasedBeamResult {
+            result,
+            phases,
+            wavelength_nm: launch.wavelength_nm,
+        })
+    }
+
+    fn trace_field_unmerged(
+        &self,
+        launch: &BeamLaunch,
+        mut phases: Option<&mut Vec<DetectorBeamPhase>>,
+    ) -> Result<BeamResult> {
         let cfg = self.config;
         let abs_cutoff = cfg.energy_cutoff * launch.power;
 
@@ -963,18 +1061,21 @@ impl<'a> BeamTracer<'a> {
             None
         };
 
-        let mut stack: Vec<Beam> = vec![Beam {
-            polygon: launch.polygon.clone(),
-            holes: launch.holes.clone(),
-            direction: launch.direction,
-            wavelength_nm: launch.wavelength_nm,
-            power: launch.power,
-            polarization: init_pol,
-            depth: 0,
-            tir_count: 0,
-            from: None,
-            signature: PathSignature::new(),
-        }];
+        let mut stack = vec![(
+            Beam {
+                polygon: launch.polygon.clone(),
+                holes: launch.holes.clone(),
+                direction: launch.direction,
+                wavelength_nm: launch.wavelength_nm,
+                power: launch.power,
+                polarization: init_pol,
+                depth: 0,
+                tir_count: 0,
+                from: None,
+                signature: PathSignature::new(),
+            },
+            phases.as_ref().map(|_| CompensatedSum::new()),
+        )];
 
         let mut out = BeamResult {
             input: launch.power,
@@ -982,7 +1083,7 @@ impl<'a> BeamTracer<'a> {
         };
         let mut branches: Vec<Branch> = Vec::with_capacity(8);
 
-        while let Some(beam) = stack.pop() {
+        while let Some((beam, path)) = stack.pop() {
             if beam.power < abs_cutoff || beam.depth > cfg.max_depth || out.interactions >= cfg.max_interactions {
                 out.cutoff += beam.power;
                 out.beams_culled += 1;
@@ -1050,6 +1151,16 @@ impl<'a> BeamTracer<'a> {
                 };
                 let (n1, n2) = scene_surface.media(front_face, beam.wavelength_nm);
                 check_indices(n1, n2)?;
+                let path_at_surface = path.map(|mut path| {
+                    let previous_origin = beam
+                        .from
+                        .map_or(launch.polygon[0], |id| self.scene.surfaces()[id].surface.frame.origin());
+                    // A plane wave's phase advances by k·Δr between reference
+                    // points, even when they lie on different rays.
+                    let displacement = surface.frame.origin() - previous_origin;
+                    path.add(n1.re * beam.direction.dot(&displacement));
+                    path
+                });
 
                 let coating = surface.interaction.coating().or(surface.coating.as_deref());
                 let mut ctx = Context::new(local_dir, &local_hit, n1, n2, beam.wavelength_nm, coating);
@@ -1138,22 +1249,25 @@ impl<'a> BeamTracer<'a> {
                             kind: branch.kind,
                         });
                         let is_tir = branch.kind == BranchKind::TotalInternalReflection;
-                        stack.push(Beam {
-                            polygon: world_outer.clone(),
-                            holes: world_holes.clone(),
-                            direction: out_dir,
-                            wavelength_nm: beam.wavelength_nm,
-                            power: child_power,
-                            polarization: Some(BeamPolarization {
-                                field: Some(child_field),
-                                pending_jones: None,
-                                beam_frame: Some(child_frame),
-                            }),
-                            depth: beam.depth + 1,
-                            tir_count: beam.tir_count + u32::from(is_tir),
-                            from: Some(id),
-                            signature: sig,
-                        });
+                        stack.push((
+                            Beam {
+                                polygon: world_outer.clone(),
+                                holes: world_holes.clone(),
+                                direction: out_dir,
+                                wavelength_nm: beam.wavelength_nm,
+                                power: child_power,
+                                polarization: Some(BeamPolarization {
+                                    field: Some(child_field),
+                                    pending_jones: None,
+                                    beam_frame: Some(child_frame),
+                                }),
+                                depth: beam.depth + 1,
+                                tir_count: beam.tir_count + u32::from(is_tir),
+                                from: Some(id),
+                                signature: sig,
+                            },
+                            path_at_surface,
+                        ));
                     }
 
                     let removed = (piece_power - carried).max(0.0);
@@ -1180,6 +1294,12 @@ impl<'a> BeamTracer<'a> {
                                     depth: beam.depth,
                                     tir_count: beam.tir_count,
                                 });
+                                if let (Some(phases), Some(path_at_origin)) = (phases.as_deref_mut(), path_at_surface) {
+                                    phases.push(DetectorBeamPhase {
+                                        path_at_origin,
+                                        gradient: [n1.re * local_dir.x, n1.re * local_dir.y],
+                                    });
+                                }
                             }
                             SurfaceRole::Optical => out.absorbed += removed,
                             SurfaceRole::Edge => out.edge += removed,
@@ -1211,18 +1331,21 @@ impl<'a> BeamTracer<'a> {
                         let mut sig = piece_sig.clone();
                         sig.record_event(SignatureEvent::scalar(key, &ctx, branch.weight));
                         let is_tir = branch.kind == BranchKind::TotalInternalReflection;
-                        stack.push(Beam {
-                            polygon: world_outer.clone(),
-                            holes: world_holes.clone(),
-                            direction: out_dir,
-                            wavelength_nm: beam.wavelength_nm,
-                            power: child_power,
-                            polarization: None,
-                            depth: beam.depth + 1,
-                            tir_count: beam.tir_count + u32::from(is_tir),
-                            from: Some(id),
-                            signature: sig,
-                        });
+                        stack.push((
+                            Beam {
+                                polygon: world_outer.clone(),
+                                holes: world_holes.clone(),
+                                direction: out_dir,
+                                wavelength_nm: beam.wavelength_nm,
+                                power: child_power,
+                                polarization: None,
+                                depth: beam.depth + 1,
+                                tir_count: beam.tir_count + u32::from(is_tir),
+                                from: Some(id),
+                                signature: sig,
+                            },
+                            None,
+                        ));
                     }
 
                     let removed = (piece_power - carried).max(0.0);

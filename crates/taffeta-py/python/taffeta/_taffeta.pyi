@@ -1285,7 +1285,7 @@ class EdgeWalls:
         """The same walls with ``edge``'s behaviour replaced."""
 
     def behaviour(self, edge: Edge) -> str:
-        """What one edge does: ``"absorbing"``, ``"polished"`` or ``"coated"``."""
+        """What one edge does, using the same labels as :attr:`WallBehaviour.kind`."""
 
     def open_edge(self, edge: Edge) -> EdgeWalls:
         """The same walls with ``edge`` left without one, for a part to take over."""
@@ -1326,7 +1326,7 @@ class WallBehaviour:
 
     @property
     def kind(self) -> str:
-        """``"absorbing"``, ``"polished"``, ``"coated"`` or ``"mirror"``."""
+        """``"absorbing"``, ``"polished"``, ``"coated"``, ``"mirror"``, or ``"coated_mirror"``."""
 
 class Detector:
     """A detector plane a plate's light can be binned on.

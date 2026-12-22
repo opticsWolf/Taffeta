@@ -186,18 +186,22 @@ pub enum WallBehaviour {
     /// wavelength and polarization, so the ray leaves by specular reflection and
     /// nothing is lost here.
     ///
-    /// This is [`Reflective`] with no coating, which
-    /// `taffeta_core::interaction` documents as an ideal mirror: a mirror
-    /// between equal media has no Fresnel answer, so the surfaces A mirror is
-    /// the modelling choice rather than a physical interface. A reflector with
-    /// a real stack on it is [`WallBehaviour::Coated`] with a
-    /// [`Reflective`]-based interaction instead.
+    /// This is [`Reflective`] with no coating. Use [`Self::CoatedMirror`]
+    /// to model a physical coating on a mirror.
     ///
     /// It exists because a pentaprism's two reflecting faces are met at 22.5° —
     /// far below the critical angle — so leaving them polished sends most of the
     /// beam straight through. A polarized trace sees no phase and no
     /// diattenuation here, which is what an ideal mirror is.
     Mirror,
+    /// An opaque specular reflector with a physical coating. Unreflected
+    /// power is absorbed at the face.
+    CoatedMirror {
+        /// Coating that supplies the reflection amplitudes and powers.
+        coating: Arc<dyn Coating>,
+        /// Side from which the coating is specified.
+        side: CoatingSide,
+    },
 }
 
 impl WallBehaviour {
@@ -230,6 +234,7 @@ impl WallBehaviour {
     pub fn with_side(self, side: CoatingSide) -> Self {
         match self {
             Self::Coated { coating, .. } => Self::Coated { coating, side },
+            Self::CoatedMirror { coating, .. } => Self::CoatedMirror { coating, side },
             other => other,
         }
     }
@@ -238,7 +243,7 @@ impl WallBehaviour {
     #[must_use]
     pub fn coating(&self) -> Option<&Arc<dyn Coating>> {
         match self {
-            Self::Coated { coating, .. } => Some(coating),
+            Self::Coated { coating, .. } | Self::CoatedMirror { coating, .. } => Some(coating),
             Self::Absorbing | Self::Polished | Self::Mirror => None,
         }
     }
@@ -247,7 +252,7 @@ impl WallBehaviour {
     #[must_use]
     pub const fn side(&self) -> Option<CoatingSide> {
         match self {
-            Self::Coated { side, .. } => Some(*side),
+            Self::Coated { side, .. } | Self::CoatedMirror { side, .. } => Some(*side),
             Self::Absorbing | Self::Polished | Self::Mirror => None,
         }
     }
@@ -265,6 +270,10 @@ impl WallBehaviour {
                 side.orient(coating.clone(), axis),
             )),
             Self::Mirror => Arc::new(Reflective { branching: false }),
+            Self::CoatedMirror { coating, side } => Arc::new(Coated::new(
+                Arc::new(Reflective { branching: false }),
+                side.orient(coating.clone(), axis),
+            )),
         }
     }
 
@@ -272,7 +281,7 @@ impl WallBehaviour {
     pub fn role(&self) -> SurfaceRole {
         match self {
             Self::Absorbing => SurfaceRole::Edge,
-            Self::Polished | Self::Coated { .. } | Self::Mirror => SurfaceRole::Optical,
+            Self::Polished | Self::Coated { .. } | Self::Mirror | Self::CoatedMirror { .. } => SurfaceRole::Optical,
         }
     }
 
@@ -283,6 +292,7 @@ impl WallBehaviour {
             Self::Polished => "polished",
             Self::Coated { .. } => "coated",
             Self::Mirror => "mirror",
+            Self::CoatedMirror { .. } => "coated_mirror",
         }
     }
 }

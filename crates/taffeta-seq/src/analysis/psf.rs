@@ -38,6 +38,7 @@
 use core::f64::consts::TAU;
 
 use taffeta_core::nalgebra::Complex;
+use taffeta_core::polarization::JonesVector;
 use taffeta_core::types::{Vec2, Vec3};
 
 use crate::aiming::Launcher;
@@ -207,6 +208,81 @@ impl PupilFunction {
     #[must_use]
     pub fn cutoff_cpmm(&self) -> Vec2 {
         self.bandwidth * self.momentum_per_cosine()
+    }
+}
+
+/// A sampled complex field in a common transverse Jones basis.
+///
+/// The grid and frequency calibration follow [`PupilFunction`]. Each sample
+/// includes its propagation phase and amplitude for one launch polarization.
+/// A zero vector represents an obscured or vignetted sample.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JonesPupil {
+    components: [PupilFunction; 2],
+}
+
+impl JonesPupil {
+    /// Builds a Jones pupil from row-major samples with the column along pupil x.
+    ///
+    /// `bandwidth` gives the image-space direction-cosine span along each axis.
+    /// Both field components must be in the same basis at every sample.
+    ///
+    /// # Errors
+    /// Returns [`SeqError::Analysis`] if the grid is smaller than 2 × 2, the
+    /// number of samples differs from the grid area, a sample is non-finite,
+    /// the pupil is dark, or the wavelength or calibration is invalid.
+    pub fn new(
+        size: usize,
+        samples: &[JonesVector],
+        field: Field,
+        wavelength_nm: f64,
+        n_image: f64,
+        bandwidth: Vec2,
+    ) -> Result<Self> {
+        if size < 2 || size.checked_mul(size) != Some(samples.len()) {
+            return Err(SeqError::Analysis("Jones pupil samples must fill a square grid".into()));
+        }
+        if ![wavelength_nm, n_image, bandwidth.x, bandwidth.y]
+            .into_iter()
+            .all(|value| value.is_finite() && value > 0.0)
+        {
+            return Err(SeqError::Analysis(
+                "Jones pupil calibration must be finite and positive".into(),
+            ));
+        }
+        let mut transmitting = 0;
+        let mut x = Vec::with_capacity(samples.len());
+        let mut y = Vec::with_capacity(samples.len());
+        for sample in samples {
+            let intensity = sample.intensity();
+            if !intensity.is_finite() {
+                return Err(SeqError::Analysis("Jones pupil sample intensity must be finite".into()));
+            }
+            transmitting += usize::from(intensity > 0.0);
+            x.push(sample.ex);
+            y.push(sample.ey);
+        }
+        if transmitting == 0 {
+            return Err(SeqError::Analysis("Jones pupil has no transmitting samples".into()));
+        }
+        // Both components use the same transmitting mask for the PSF's
+        // unit-amplitude reference peak.
+        let component = |samples| PupilFunction {
+            size,
+            samples,
+            transmitting,
+            n_image,
+            bandwidth,
+            field,
+            wavelength_nm,
+        };
+        Ok(Self {
+            components: [component(x), component(y)],
+        })
+    }
+
+    pub(super) fn components(&self) -> [&PupilFunction; 2] {
+        [&self.components[0], &self.components[1]]
     }
 }
 
@@ -432,6 +508,23 @@ impl DiffractionPsf {
             spacing_mm,
             strehl,
         })
+    }
+
+    /// Transforms a Jones pupil and adds the intensities of its orthogonal
+    /// components using the shared unit-amplitude pupil mask as the reference.
+    ///
+    /// # Errors
+    /// As [`Self::from_pupil`].
+    pub fn from_jones_pupil(pupil: &JonesPupil, grid_size: usize) -> Result<Self> {
+        let [x, y] = pupil.components();
+        let mut psf = Self::from_pupil(x, grid_size)?;
+        let other = Self::from_pupil(y, grid_size)?;
+        psf.strehl = 0.0;
+        for (sample, other_sample) in psf.samples.iter_mut().zip(other.samples) {
+            *sample += other_sample;
+            psf.strehl = psf.strehl.max(*sample);
+        }
+        Ok(psf)
     }
 
     /// The intensity at a pixel, or zero outside the grid.

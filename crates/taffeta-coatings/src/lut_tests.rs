@@ -1523,6 +1523,92 @@ fn a_phase_target_is_a_gate_of_its_own() -> TestResult {
 }
 
 #[test]
+fn frustrated_tir_and_evanescent_exit_match_the_single_layer_airy_solution() -> TestResult {
+    // An air gap in glass transmits by frustrated TIR. A high-index film on
+    // glass facing air instead has an evanescent exit and reflects all power.
+    // Use the independent one-film Airy sum with tangential admittances.
+    let glass = 1.5168;
+    let mut worst = (0.0_f64, 0.0_f64, 0.0_f64);
+    for (film, exit, thickness) in [(1.0, glass, 120.0), (2.35, 1.0, 85.0)] {
+        let stack = LayerStack::new(vec![LayerSpec::new("film", thickness)]);
+        let registry = MaterialRegistry::new().with(Arc::new(Constant::real("film", film)));
+        let exact = NavetteCoating::new(stack.clone(), registry.clone());
+        let lut = CoatingLut::builder(stack, registry, &constant(re(glass)), &constant(re(exit)))
+            .angle_intervals(256)
+            .wavelength_range_nm(520.0, 550.0, 2.0)
+            .build()?;
+        for (cos_i, wavelength) in [(0.4917_f64, 527.3), (0.5823, 533.1), (0.6831, 544.7)] {
+            let tangential_sq = glass * glass * (1.0 - cos_i * cos_i);
+            let q = |n: f64| re(n * n - tangential_sq).sqrt();
+            let [q0, q1, q2] = [q(glass), q(film), q(exit)];
+            let phase = (Index::new(0.0, core::f64::consts::TAU * thickness / wavelength) * q1).exp();
+            let airy = |y0: Index, y1: Index, y2: Index| {
+                let r01 = (y0 - y1) / (y0 + y1);
+                let r12 = (y1 - y2) / (y1 + y2);
+                let denominator = 1.0 + r01 * r12 * phase * phase;
+                let r = (r01 + r12 * phase * phase) / denominator;
+                let t = (1.0 + r01) * (1.0 + r12) * phase / denominator;
+                (r, t)
+            };
+            let (rs, ts) = airy(q0, q1, q2);
+            let (rp, tp) = airy(glass * glass / q0, film * film / q1, exit * exit / q2);
+            let direct = exact.sample(cos_i, wavelength, re(glass), re(exit), true)?;
+            let table = lut
+                .lookup_amplitudes(cos_i, wavelength, re(glass), re(exit), true)
+                .unwrap_or_else(|| panic!("query must be served by the LUT"));
+            let power = lut
+                .lookup(cos_i, wavelength, re(glass), re(exit), true)
+                .unwrap_or_else(|| panic!("power must be served by the LUT"));
+            for (got, want) in [
+                (direct.rs_c, rs),
+                (direct.rp_c, rp),
+                (direct.ts_c, ts),
+                (direct.tp_c, tp),
+            ] {
+                worst.0 = worst.0.max((got - want).norm());
+                assert!((got - want).norm() < 1e-12, "Airy mismatch {got} vs {want}");
+            }
+            for (got, want) in [(table.0, rs), (table.1, rp)] {
+                worst.1 = worst.1.max((got.norm() - want.norm()).abs());
+                worst.2 = worst.2.max(wrapped(got.arg() - want.arg()));
+            }
+            for (r, t) in [(direct.rs, direct.ts), (direct.rp, direct.tp)] {
+                assert!((r + t - 1.0).abs() < 1e-12);
+                if exit == glass {
+                    assert!(t > 0.0 && t < 1.0);
+                } else {
+                    assert_eq!(t, 0.0);
+                }
+            }
+            for (r, t, want) in [(power.rs, power.ts, direct.ts), (power.rp, power.tp, direct.tp)] {
+                assert!((r + t - 1.0).abs() < 2e-3);
+                assert!((t - want).abs() < 2e-3);
+                if exit == glass {
+                    assert!(t > 0.0 && t < 1.0);
+                } else {
+                    assert_eq!(t, 0.0);
+                }
+            }
+            if exit == glass {
+                assert!(q1.im > 0.0);
+                assert!((table.2 - ts).norm() < 2e-3);
+                assert!((table.3 - tp).norm() < 2e-3);
+            } else {
+                assert!(q2.im > 0.0);
+                let transmit = lut.jones(cos_i, wavelength, true, Side::Transmit);
+                assert!(transmit.a.norm() == 0.0 && transmit.d.norm() == 0.0);
+            }
+        }
+    }
+    eprintln!(
+        "Airy complex error {:.2e}, LUT modulus error {:.2e}, phase error {:.2e} rad",
+        worst.0, worst.1, worst.2
+    );
+    assert!(worst.1 < 2e-3 && worst.2 < 5e-3);
+    Ok(())
+}
+
+#[test]
 fn the_tir_phase_tracks_the_exact_solve() -> TestResult {
     // In the total-internal-reflection segment `|r| = 1` and only the phase
     // moves, which is what the log-polar blend is for. Sweeping the segment

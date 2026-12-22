@@ -50,6 +50,64 @@ fn m1_config() -> BeamConfig {
         .with_piece_cutoff(false)
 }
 
+#[test]
+fn phased_trace_preserves_ledger_and_tracks_reflected_optical_paths() -> TestResult {
+    let mut scene = Scene::new();
+    let glass_index = 1.5;
+    for (z, front, back) in [(1.0, air(), n_glass(glass_index)), (2.0, n_glass(glass_index), air())] {
+        scene.push(SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive { branching: true }))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?)
+                .with_aperture(Aperture::rectangular(20.0, 20.0))
+                .with_coating(Arc::new(IdealCoating::splitter(0.5))),
+            front,
+            back,
+        ));
+    }
+    let detector = scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 3.0))?)
+                .with_aperture(Aperture::rectangular(20.0, 20.0)),
+            air(),
+            air(),
+        )
+        .detector(),
+    );
+    let launch = BeamLaunch::new(
+        vec![
+            Vec3::new(-1.0, -1.0, 0.0),
+            Vec3::new(1.0, -1.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(-1.0, 1.0, 0.0),
+        ],
+        Vec3::new(0.1, 0.0, 1.0),
+        550.0,
+        1.0,
+    )?
+    .with_jones(JonesVector::linear_horizontal());
+    let config = m1_config().with_polarized(true);
+    let tracer = BeamTracer::new(&scene, &config)?;
+    let traced = tracer.trace_field_with_phase(&launch)?;
+    assert_eq!(traced.result(), &tracer.trace_field(&launch)?);
+    assert_eq!(traced.wavelength_nm(), launch.wavelength_nm);
+    let phase_at_depth = |depth| {
+        traced
+            .detector_beams()
+            .find(|(beam, _)| beam.surface == detector && beam.depth == depth)
+            .map(|(_, phase)| *phase)
+            .expect("expected this path to reach the detector")
+    };
+    let direct = phase_at_depth(2);
+    let round_trip = phase_at_depth(4);
+    let position = [0.25, 0.125];
+    let glass_z = (glass_index * glass_index - launch.direction.x.powi(2)).sqrt();
+    let expected = 2.0 * launch.direction.z + glass_z + (position[0] + 1.0) * launch.direction.x;
+    assert!((direct.optical_path_mm(position) - expected).abs() < 1e-12);
+    assert!((round_trip.difference_mm(&direct, position) - 2.0 * glass_z).abs() < 1e-12);
+    Ok(())
+}
+
 /// Helper: sums a batch of deterministic `TraceResult`s into
 /// `(input, delivered, absorbed, edge, cutoff, escaped)`.
 fn sum_ledger(results: &[taffeta_waveguide::TraceResult]) -> [f64; 6] {

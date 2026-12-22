@@ -321,7 +321,7 @@ impl Wall {
         }
     }
 
-    /// `"absorbing"`, `"polished"`, `"coated"` or `"mirror"`.
+    /// `"absorbing"`, `"polished"`, `"coated"`, `"mirror"`, or `"coated_mirror"`.
     #[getter]
     fn kind(&self) -> &'static str {
         match self.inner {
@@ -329,6 +329,7 @@ impl Wall {
             SeqWallBehaviour::Polished => "polished",
             SeqWallBehaviour::Coated { .. } => "coated",
             SeqWallBehaviour::Mirror => "mirror",
+            SeqWallBehaviour::CoatedMirror { .. } => "coated_mirror",
         }
     }
 
@@ -389,13 +390,14 @@ impl Walls {
         }
     }
 
-    /// What one edge does: `"absorbing"`, `"polished"` or `"coated"`.
+    /// What one edge does, using the same labels as `WallBehaviour.kind`.
     fn behaviour(&self, edge: &Edge) -> &'static str {
         match self.inner.behaviour(edge.inner) {
             SeqWallBehaviour::Absorbing => "absorbing",
             SeqWallBehaviour::Polished => "polished",
             SeqWallBehaviour::Coated { .. } => "coated",
             SeqWallBehaviour::Mirror => "mirror",
+            SeqWallBehaviour::CoatedMirror { .. } => "coated_mirror",
         }
     }
 
@@ -437,6 +439,7 @@ impl Walls {
                 SeqWallBehaviour::Polished => "polished",
                 SeqWallBehaviour::Coated { .. } => "coated",
                 SeqWallBehaviour::Mirror => "mirror",
+                SeqWallBehaviour::CoatedMirror { .. } => "coated_mirror",
             })
             .collect();
         let listed: Vec<String> = edges

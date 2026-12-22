@@ -45,9 +45,6 @@ pub enum PupilPattern {
     },
 }
 
-/// How a spot analysis samples the pupil.
-pub type PupilSampling = PupilPattern;
-
 impl Default for PupilPattern {
     fn default() -> Self {
         Self::Hexapolar { rings: 4 }

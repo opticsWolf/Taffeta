@@ -2616,7 +2616,7 @@ fn refuse_ideal_mirror(surface: usize, region: Option<usize>) -> Error {
     Error::InvalidParameter(format!(
         "coating design targets {what}, an uncoated ideal mirror: an ideal reflector has no coating to vary \
          (its R is 1 whatever the media, and Fresnel's pair at the hit is a window's, not the mirror's), so \
-         give the face a stack first — `WallBehaviour::Coated`, or a `Coated(Reflective)` interaction"
+         give the face a stack first — use `WallBehaviour::CoatedMirror` or a `Coated(Reflective)` interaction"
     ))
 }
 

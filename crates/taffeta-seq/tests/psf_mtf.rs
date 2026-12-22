@@ -26,10 +26,13 @@ mod sampled_mtf;
 use std::sync::Arc;
 
 use taffeta_core::material::Vacuum;
-use taffeta_core::{Aperture, Conic, Surface, interaction};
+use taffeta_core::nalgebra::Complex;
+use taffeta_core::polarization::JonesVector;
+use taffeta_core::{Aperture, Conic, Surface, Vec2, interaction};
 use taffeta_seq::aiming::{AimingMode, Launcher};
 use taffeta_seq::analysis::{
-    DiffractionPsf, GeometricPsf, Mtf, MtfKind, PupilFunction, PupilPattern, Wavefront, diffraction_limited_mtf,
+    DiffractionPsf, GeometricPsf, JonesPupil, Mtf, MtfKind, PupilFunction, PupilPattern, Wavefront,
+    diffraction_limited_mtf,
 };
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::Field;
@@ -37,6 +40,33 @@ use taffeta_seq::system::{ResolvedSystem, SeqSurface, SequentialSystem};
 
 /// The primary wavelength of the tutorial prescription, in nm.
 const PRIMARY_NM: f64 = 587.6;
+
+#[test]
+fn jones_pupil_combines_intensities_and_cancels_opposite_otf_phases() {
+    let amplitude = Complex::new(std::f64::consts::FRAC_1_SQRT_2, 0.0);
+    let left = JonesVector::new(amplitude, amplitude);
+    let right = JonesVector::new(amplitude, -amplitude);
+    let pupil = JonesPupil::new(
+        2,
+        &[left, right, left, right],
+        Field::on_axis(),
+        PRIMARY_NM,
+        1.0,
+        Vec2::new(0.2, 0.2),
+    )
+    .expect("valid Jones pupil");
+
+    let psf = DiffractionPsf::from_jones_pupil(&pupil, 8).expect("valid FFT size");
+    // At zero frequency the second component cancels. Its equal first
+    // component at the Nyquist pixel makes the sagittal cut flat.
+    for column in 0..8 {
+        assert!((psf.at(column, 4) - 0.5).abs() < 1e-12);
+    }
+    let mtf = Mtf::diffraction_jones(&pupil);
+    assert!((mtf.sagittal.values[0] - 1.0).abs() < 1e-12);
+    assert!(mtf.sagittal.values[1].abs() < 1e-12);
+    assert!((mtf.tangential.values[1] - 0.5).abs() < 1e-12);
+}
 
 /// The entrance pupil semi-diameter: Optiland's EPD is 10 mm.
 const PUPIL_RADIUS_MM: f64 = 5.0;

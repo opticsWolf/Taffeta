@@ -91,6 +91,8 @@ mod catalogue;
 mod coating;
 mod error;
 mod lut;
+mod metal;
+mod phase_design;
 mod registry;
 mod stack;
 
@@ -109,5 +111,7 @@ pub use lut::{
     DEFAULT_GRAZING_NODES, DEFAULT_MAX_NODES, DEFAULT_WAVELENGTH_FIRST_NM, DEFAULT_WAVELENGTH_LAST_NM,
     DEFAULT_WAVELENGTH_STEP_NM, LOG_POLAR_MIN_MODULUS, PHASE_MIN_MODULUS,
 };
+pub use metal::MetalMirror;
+pub use phase_design::{PhaseCoatingDesign, PhaseCoatingSpec, PhaseLayer, optimize_phase_coating};
 pub use registry::MaterialRegistry;
 pub use stack::{LayerSpec, LayerStack, quarter_wave_nm};

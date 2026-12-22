@@ -288,6 +288,12 @@ touches only `viewer/`.
 | 103 | Detector Stokes: rotate the incidence Stokes vector by a cached 2×2 basis rotation instead of per-hit field projection | `6,144` hits match the field-projection oracle: S0 bit-identical, worst component `1.14e-15`; Stokes deposit `8.1448 → 6.1348 µs` per 366 hits (`0.7532×`, about −25 %) | accepted; old path kept only as test oracle | `736a146` | [`docs/stokes-rotation-report.md`](stokes-rotation-report.md) |
 | 104 | Plan: D1 projecting sensor response, D2 coherent and partially coherent detection, and optional cheaper Stokes deposit (O1 per-beam rotation, O2 exact normal skip) | no measurement of its own; current detector stays the incoherent power-preserving rotation model, plan order D2 before D1 | recorded; D1/D2 and O1 opened in §6 | `89b47a2`, `027cbf6` | plan §"Detector response and coherence" |
 
+### 2026-12-21 — opt-in wheel PGO
+
+| # | What was attempted | Measured result | Decision | Commit | Report |
+|---|---|---|---|---|---|
+| 105 | Baseline x86-64 wheel built with `scripts/pgo-wheel.sh`, trained on the normal Rust tests | 1,233 instrumented Rust tests and 137 wheel tests passed. The 50,000-ray slab trace produced bit-identical arrays and improved from 431,571 to 476,054 rays/s median (1.103×), single-threaded on a shared Windows host. | opt-in native build script | working tree at `6dd424c` | [B1 wheel PGO report](pgo-wheel-report.md) |
+
 ## 3. Impact graph
 
 Which change moved which metric, by how much, and what it enabled or blocked.
@@ -629,7 +635,8 @@ the reference and is never removed.
 | `lto = "fat"` + `codegen-units = 1` (F1) | nothing beyond 2–3 % | **rejected** |
 | `codegen-units = 1` alone (I1) | seq Cooke scalar 0.87× (slower by 13 %) | **rejected** |
 | `x86-64-v3` (AVX2 + FMA) | waveguide +3–14 %, neutral elsewhere, 894/894 tests pass | local and bench builds only, via `scripts/pgo-v3.sh` |
-| PGO trained on the normal test suite | +5–22 % on any x86-64 | the default win; not applied to the published wheel |
+| PGO trained on the normal test suite | +5–22 % on any x86-64 | local build recipe |
+| B1 PGO for the wheel | one single-threaded slab workload measured +10.3 % on a shared Windows host | opt-in native build via `scripts/pgo-wheel.sh` with the baseline x86-64 target. [B1 wheel PGO report](pgo-wheel-report.md) |
 | PGO + v3 | +18–34 % waveguide/facet array; facet array 1.34× | the local recipe |
 | Adopting any of them in `[profile.release]` | would break phase-to-phase comparability | **rejected**: the default profile is untouched |
 
@@ -1472,7 +1479,7 @@ Source for every row: plan §"Phase I review (I1: build settings)", measured
 | `codegen-units = 1` | 0.87× on the seq trace (−13 %); slows v3 when combined | a loss | **rejected** | plan §"Phase I review (I1)" |
 | `lto = "fat"` + `codegen-units = 1` (Phase F) | nothing beyond 2–3 % | a loss | **rejected**; not retried | F1 report |
 | `x86-64-v3` in the default profile | needs an AVX2/FMA CPU | would break the baseline wheel and phase comparability | local and bench builds only, `scripts/pgo-v3.sh` | `64f41cc`, `1fc8ce5` |
-| PGO for the published wheel | works on baseline x86-64 (+5–22 %) | an unreleased decision | left to the owner | plan §"Phase I review (I1)" |
+| PGO in the wheel CI workflow | opt-in script shows 1.103× on one Windows slab workload | manual `pgo` input selects Linux and Windows x86-64 wheel builds | Linux trains inside the manylinux2014 container. The existing matrix tests the wheel artifacts. | [B1 wheel PGO report](pgo-wheel-report.md) |
 | Two timing assertions on the edge under faster builds | the far-miss cull cost drops to 19–22 ns, level with the solver; the look-ahead check failed once in six PGO runs | flaky bench claims, not correctness | given stated tolerances (J0) | `02954a7` |
 | A scalar-only benchmark under PGO + v3 | 1.00 M rays/s against 1.13 M on the default build, because the profiles weight the packet path | reads as a regression that is not one | documented | plan §"J1a review" |
 
@@ -1483,6 +1490,7 @@ Source for every row: plan §"Phase I review (I1: build settings)", measured
 | Quantity | Value | Tolerance | Test | Commit |
 |---|---|---|---|---|
 | Wheel ABI | `cp310-abi3` (one wheel per platform, not per version) | — | `maturin` build in CI (artifacts only) | `86e7533` |
+| B1 PGO wheel | 137 Python tests passed on Windows x86-64. Escaped, delivered, and interaction arrays from the slab trace match the baseline wheel. | bit-identical on the slab trace | `scripts/pgo-wheel.sh` and `crates/taffeta-py/tests/` | [B1 wheel PGO report](pgo-wheel-report.md) |
 | pytest count, by phase | 38 (D) → 61 (F4) → 65 (G3) → 77 (H3) → 94 (K5) → 105 (the prism builder) → 111 (L1–L5, M2, M3) | all pass | `crates/taffeta-py/tests/` | `86e7533`, `d0c490d`, `e63f13f`, `d1f754b`, `a5a018e`, `c021995`, `e69cf62` |
 | `mypy --strict` on the tests and the stub | clean | — | CI and review | same |
 | Names in the generated API reference | 127 → 130 (the prism builder) → 152 (the estimators, the maps, M3 weight windows and M2 control variates) | 152 names against 152 stub definitions | `docs/render_api_reference.py` | `a5a018e`, `c021995`, `e69cf62` |
@@ -1504,6 +1512,7 @@ carry the binding checks.
 |---|---|---|---|---|---|
 | Python against Rust, wheel 0.1.0 | 0.98–1.02× | Rust | ≈ 1.0 | release wheel, clean venv | `86e7533`; plan §"Phase E/D review" |
 | Python overhead, wheel 0.2.0 | 0.87–0.95× | Rust | < 1.0 (measurement noise) | idle machine | plan §"Phase F review" |
+| B1 PGO wheel, 50,000-ray slab trace | 476,054 rays/s median (472,113–483,012) | 431,571 rays/s median (420,683–432,937) | 1.103× | three interleaved pairs, one thread, shared Windows x86-64 machine | [B1 wheel PGO report](pgo-wheel-report.md) |
 
 #### Rejected or missed
 
@@ -1551,6 +1560,7 @@ share; §4.18 has the decision).
 | `.gitattributes`: shell scripts LF | CRLF breaks bash | fixed | `8a9cb4b` |
 | Licence change to MPL-2.0 | upstream MIT notices shipped in `licenses/`; the wheel carries them | accepted by the owner | `f5b5c55` |
 | `scripts/pgo-v3.sh` | trains on the normal test suite, retrains when profiles come from another commit, builds into `target/pgo-v3` | accepted | `1fc8ce5` |
+| `scripts/pgo-wheel.sh` | trains on the normal test suite and builds a native PGO wheel into `dist` or `$WHEEL_OUT` | opt-in wheel build for baseline x86-64 | [B1 wheel PGO report](pgo-wheel-report.md) |
 
 Rejected: a `#[rustfmt::skip]` on candidate-case tables inside `for … in […]`
 heads (stable rustc rejects attributes on expressions, E0658), so those two
@@ -2863,7 +2873,7 @@ means a plate or facet array whose surfaces the beam tracer accepts.
 | Launching a beam through an in-coupling prism | `IncouplingPrism::at_face(..)` + `FacetArray::attach`, with `GuidedBeam::Momentum` or `Angle`; one refractive interface that replaces the wall or fills an open edge and keeps its id | plate front / prism back; a 1.40 design momentum arrives at `1.3999999999999997` over five launch rays; a tilted launch that cannot cross into the plate is refused by name (§5.25, §5.26) |
 | A scalar or spectral re-weight table whose delivered paths meet one event key at more than one incidence angle | incidence-aware scalar table: defaults per cos θ and side, overrides still broadcast per `EventKey`, conflicting delivered queries refused by name, `FACET_SCALAR_DEPTH = 14` | depth 10–14 exact: scalar cell errors `1.73e-18` (None) and `3.64e-17` (Signature), spectral XYZ `2.60e-18`; compact table evaluation `0.47–0.76×` baseline, bytes reduced `17–26 %`, build `1.03–1.21×` and bytes `1.05–1.25×` against `d5b98f6` (§5.27) |
 | Polarization summed at a detector or eyebox | transport each hit to the detector x/y frame before summing: cached 2×2 rotation of the incidence Stokes with the handedness sign; exact `+z` skips it | two y-polarized beams give `(1, −1, 0, 0)`; Malus law to `1e-14`; S0 byte-identical; rotation matches field projection to `1.14e-15` on `6,144` hits; deposit `6.1348 µs` per 366 hits against `8.1448` before (§5.28) |
-| Coherent or partially coherent detection, or a projecting sensor | not built: the detector accumulates incoherent power and preserves each hit's S0; D2 (coherent/partially coherent summation) before D1 (projecting response) in the plan | current default is the power-preserving rotation model; the fixed-plane projection is an opt-in extension, not a replacement (§5.28, §6) |
+| Coherent or partially coherent detection, or a projecting sensor | D2 phase tracking started with opt-in `BeamTracer::trace_field_with_phase` for polarized, unmerged M1; detector summation and D1 remain open | an oblique glass slab matches analytic direct and round-trip optical paths to `1e-12 mm`; the ordinary trace result agrees with the phase-enabled trace ([D2 phase report](d2-beam-phase-report.md)) |
 
 ## 6. Open targets
 
@@ -2894,18 +2904,18 @@ what would move them.
 | `obvhs` above ~250 surfaces as a default broad phase | `602e3b1`, report §9 | feature `obvhs` off and `Bvh` default; 1.2–1.4× faster above ~250 surfaces, half memory, 3.2× slower on the 43-surface cascade; hybrid walk and `x86-64-v3` not measured | **opt-in experiment; not default** | a per-scene-shape selector, a hybrid walk (wide node test, children popped by entry distance), then `target-cpu=x86-64-v3` |
 | Incidence-aware scalar table's build cost and retained bytes | `acb5f6b`, `b12f53d` | against `d5b98f6`: build 1.03–1.21× and bytes 1.05–1.25× after optimization; evaluation is 0.68–0.96× | **open overhead, accepted for exactness** | a cheaper representation of the exact per-incidence history; coarser keys and delayed promotion were rejected for exactness (§5.27) |
 | Detector Stokes deposit cost after the cached rotation | `736a146` | `6.1348 µs` per 366 hits against `d5b98f6`'s `3.916 µs`; the plan's optional O1 per-beam rotation is not implemented | **open, optional** | rotate once per (beam, bin) in the incidence basis (plan O1), checked per hit against per beam and benchmarked with `reweight_incidence_perf`; exact `+z` skip already landed |
-| D1 projecting sensor response, D2 coherent and partially coherent detection | plan 2026-12-17 (`89b47a2`) | not started; the eyebox sums incoherent power in detector x/y and preserves each hit's S0; plan order is D2 before D1 | **open, opt-in extension** | D2: two-beam fringe visibility and period, Michelson sweep through the coherence length, orthogonal polarizations never interfere, energy conserved on average; then D1: reduces to the rotation model at normal incidence, Malus with a plane-fixed analyzer |
+| D1 projecting sensor response, D2 coherent and partially coherent detection | plan 2026-12-17 (`89b47a2`) | D2 retains compensated optical paths and complex fields for polarized M1 footprints | **open, opt-in extension** | D2: integrate same-launch fields over the detector cells and validate fringes, the coherence-length sweep and polarization isolation. D1 follows with a projecting response and analyzer. |
 | Monte Carlo manufacturing tolerances (T1–T5) | after Phase K (design) | designed only; the ISO 10110 fields it needs are in place (`d5b2e4c`–`c30a9b2`) | **not started** | T1 perturbation model, then the Sobol sampler already in core |
 | Ghost analysis, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | designed only; T7a (the Format 1 gaps) is done, and the multi-line spectral source with hero wavelengths that was deferred beside them now lands as `092b8c5` | **not started** | — |
 | Laser gain models G1–G4 | deferred stage | designed only | **deferred by the owner** | — |
 | Publish the Python wheel to PyPI | owner's decision | nothing published; no token in the workflow | **owner's call** | — |
 | G2's 10× verdict: which deterministic row to charge against | G2 report asks the plan to record it | 7× against the 1 % cutoff row, 2.6× against the 0.1 %-converged row (`2e-9`, 310 610 hits/ray, 204 ms, 0.029 %) | **ambiguous** | one sentence in the plan; the choice moves the verdict between 7× and 2.6× |
-| `PupilSampling` is a type alias of `PupilPattern` | K4 review nit | could go now that `PupilPattern::Sobol` exists | **nit, open** | — |
+| `PupilSampling` alias for `PupilPattern` | K4 review nit | C2 removed the Rust alias and migrated its caller. Python already exposed `PupilPattern`. | **closed in 0.2.0 C2** | [C2 cleanup report](c2-cleanup-report.md) |
 | An 8-lane packet kernel / AVX2 in the default build | not attempted | 4 lanes under `pgo-v3.sh`; the default build has SSE2 (2 lanes) | **not attempted** | lane width is the bound: 3.22× default against 5.47× under AVX2 |
 | Display colour through the viewer (the spectral colour dashboard) | plan §"Display colour through navette" | landed as `a272d66`: D65, LED-triplet and laser-triplet sources, the source spectrum, the true-colour eyebox image with exposure, Δu′v′/ΔE00/luminance/CCT heatmaps with JND contours, the u′v′ diagram with a white-centred inset, and the summary with 95 % intervals; hero runs on the background executor and can be cancelled; chroma-only ΔE00 reads `3.89` against `48.7` for the full value | **met**, with the review folded in | the captures' frame cadence is a two-interval sample, and the plan's own section is not marked done — `viewer/taffeta-viewer/colour-report.md` is the record |
 | Roof prisms and the pentaprism | plan §"Roof prisms and the pentaprism" | landed as `2bd2ae7`: the pentaprism's exact `R(90°)` deviation (`≤ 2.9e-16`), the Amici's half turn by two TIRs at 60°, `det +1` against `−1`, the ridge's `n·√2·sin(2ε)` to `6.5e-8`, watertight convex solids, and the 3-D field oracle at `1.2e-15`; two ideal-mirror defects fixed on the way (`42c5261`, `707f6e6`) | **met** | the five rows below; ridge-edge diffraction and a P-coating stack bound to a roof face stay out of scope as stated |
-| P1: the roof's pupil split and the ridge's width | plan §"After the roof prisms" (added 2026-12-14) | not started: a Jones pupil from a non-sequential scene, fed to the existing `psf.rs`/`mtf.rs` through an adapter, plus an optional strip mask for a chipped or bevelled ridge of 5–20 µm | **open** | the adapter and the two closed forms — an uncoated roof against two half-pupils with a phase step, and an `IdealPhaseCorrected` roof against the Airy pattern |
-| P2: phase-correcting roof coatings, and real mirror coatings (opt-in) | plan §"After the roof prisms" | not started: `None` / `IdealPhaseCorrected` / `Stack(design)` / `Metal(Ag \| Al)` on the roof builders and the pentaprism's reflectors, plus a P-coating design helper; the plan asks for the TIR thin-film case to be checked first | **open** | the check that `NavetteCoating`/`CoatingLut` are right past the critical angle (frustrated TIR, complex `cos θ`), then the residual retardance over band and cone, and the MTF recovery P1 would measure |
+| P1: the roof's pupil split and the ridge's width | plan §"After the roof prisms" (added 2026-12-14) | the Amici primary paths give `S₃/S₀ = 0.352472110744` for the +45° input. The bare tangential MTF is 0.601083 versus 0.750000 ideal at lag 16 of 63, and 0.600454 with a 20 µm ridge. The split-pupil and strip diffraction cuts match the analytic forms. | **validated on the Amici** | use the same MTF metric for P2 coating recovery. [P1 prism pupil report](p1-jones-pupil-report.md) |
+| P2: phase-correcting roof coatings, and real mirror coatings (opt-in) | plan §"After the roof prisms" | the [TIR gate](p2-tir-gate-report.md) passed. The [Amici stack](p2-amici-coating-report.md) recovers tangential MTF from 0.601083 to 0.750000. The [dispersive pentaprism design](p2-pentaprism-design-report.md) recovers it from 0.456225 to 0.750000 at 532 nm. The separate reflector gives 97.6911% for silver and 87.8996% for aluminum at 22.5°. | **validated** | [P2 metal reflector report](p2-metal-reflector-report.md) |
 | P3: compound prisms, convex parts cemented or air-spaced | plan §"After the roof prisms" | not started: an assembly of convex `Polyhedron`s with shared internal faces — one surface with two glasses, a cement layer or a thin air gap, never two coincident surfaces | **open** | Schmidt–Pechan and Abbe–König presets, a ledger that closes at every joint, an equal-index cement that is invisible, and an air gap that shows TIR at the closed-form critical angle |
 | P4: general (concave) solids | plan §"After the roof prisms" | not started, and deliberately last: vertices plus face loops, non-convex planar polygons, manifold checks and a signed-volume orientation test | **open, waiting for a need** | a real part that needs a step or a groove; every classical prism and every roof is convex |
 | Sequential dispersing-wedge presets reusing `PrismSection` vertices | prism-builder deferral, 2026-12-14 | designed only: the section carries the geometry and no scene, so a sequential builder can take the same vertices and derive its coordinate breaks from them instead of defining each prism twice | **not started** | a sequential element refracts through each surface in row order, so an internal TIR and the bounces a classical prism is defined by have no row to go in — a complement to §4.13's solid, not a replacement |
@@ -3436,10 +3446,10 @@ Things a later revision should pick up:
 - Any re-measurement of the M1/M1b ratios on an idle machine, which would settle
   the §7 rows 1 and 2, and of M2's 1.47× against a tabulated baseline, which
   would settle row 16.
-- The roof prisms are built (`2bd2ae7`); what they leave is P1–P4 and the
-  sequential dispersing-wedge presets in §6, none of which is started. P2 holds
-  the per-face coated mirrors the plan deferred after the prism builder, and P1
-  is what would make a roof's optical quality measurable at all.
+- The roof prisms are built (`2bd2ae7`). P1 validates the pupil split and
+  finite ridge on the Amici. P2 validates phase correction on both roofs
+  and the metal presets on the pentaprism's separate reflector. P3–P4 and
+  the sequential dispersing-wedge presets remain open.
 - The viewer refinement (`b07b717`) is in §5.24; the zero-copy GPUI viewport,
   STEP export and side-panel spot/eyebox maps remain plan V6 items.
 - `obvhs` is opt-in only (`602e3b1`, §5.23): what is left is a per-scene-shape
@@ -3448,4 +3458,5 @@ Things a later revision should pick up:
 - The incidence-aware scalar table is exact at depth 14 but still pays build
   `1.03–1.21×` and bytes `1.05–1.25×` against `d5b98f6`; the detector Stokes
   deposit is `6.1348 µs` per 366 hits against `3.916 µs`, with per-beam rotation
-  O1 unbuilt. D1/D2 are the new opt-in detector extensions, D2 before D1.
+  O1 unbuilt. D2 has per-footprint optical paths in polarized M1. Detector
+  summation remains open, followed by D1.

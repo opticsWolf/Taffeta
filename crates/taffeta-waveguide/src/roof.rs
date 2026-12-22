@@ -48,8 +48,9 @@
 
 use std::sync::Arc;
 
+use taffeta_core::coating::CoatingSide;
 use taffeta_core::material::Constant;
-use taffeta_core::{Material, Vec3};
+use taffeta_core::{Coating, Material, Vec3};
 
 use crate::error::{Error, Result, positive};
 use crate::plate::WallBehaviour;
@@ -78,6 +79,30 @@ fn air() -> Arc<dyn Material> {
 /// N-BK7 at its d-line index, as a non-dispersive stand-in.
 fn n_bk7() -> Arc<dyn Material> {
     Arc::new(Constant::real("N-BK7 (nd, non-dispersive)", N_BK7_ND))
+}
+
+/// Optical treatment shared by the two faces of a prism roof.
+#[derive(Debug, Clone, Default)]
+pub enum RoofCoating {
+    /// Polished interface with its ordinary Fresnel phase.
+    #[default]
+    Bare,
+    /// Lossless specular reference with identical s and p reflection phases.
+    IdealPhaseCorrected,
+    /// A physical coating, typically a thin-film stack or its lookup table.
+    Stack {
+        /// Coating evaluated at each roof face's local incidence.
+        coating: Arc<dyn Coating>,
+        /// The side from which the coating is specified.
+        side: CoatingSide,
+    },
+    /// An opaque coated reflector, such as a thick metallic deposit.
+    Mirror {
+        /// Coating evaluated at each roof face's local incidence.
+        coating: Arc<dyn Coating>,
+        /// The side from which the coating is specified.
+        side: CoatingSide,
+    },
 }
 
 /// A face of a roofed prism, named.
@@ -224,6 +249,26 @@ pub struct RoofPrismBuilder {
 }
 
 impl RoofPrismBuilder {
+    /// Configures the standard roof pentaprism with caller-supplied media.
+    ///
+    /// The remaining reflector starts as an ideal mirror. Use
+    /// [`Self::roof_coating`] to configure the roof pair and [`Self::face`]
+    /// to configure the separate reflector.
+    ///
+    /// # Errors
+    /// The face size must be positive and finite.
+    pub fn pentaprism(prism_material: Arc<dyn Material>, ambient: Arc<dyn Material>, face_mm: f64) -> Result<Self> {
+        let section = PrismSection::pentaprism(face_mm)?;
+        Self::new(prism_material, ambient, section)
+            .roof(PentaprismFace::ReflectingA.index(), DEFAULT_RIDGE_ANGLE_DEG)?
+            .face(PentaprismFace::ReflectingB.index(), WallBehaviour::Mirror)?
+            .role(PentaprismFace::Entrance.index(), RoofedFace::Entrance)?
+            .role(PentaprismFace::Exit.index(), RoofedFace::Exit)?
+            .role(PentaprismFace::ReflectingB.index(), RoofedFace::Reflecting)?
+            .role(PentaprismFace::Truncation.index(), RoofedFace::Truncation)
+            .map(|builder| builder.named("roof_pentaprism"))
+    }
+
     /// A roofed solid of `section` in `ambient`, with no roof yet and a 20 mm
     /// extrusion.
     ///
@@ -293,6 +338,39 @@ impl RoofPrismBuilder {
         })?;
         *slot = behaviour;
         Ok(self)
+    }
+
+    /// Applies a coating option to both roof faces.
+    ///
+    /// # Errors
+    /// The builder must first designate an edge with [`Self::roof`].
+    pub fn roof_coating(self, coating: RoofCoating) -> Result<Self> {
+        let edge = self
+            .roofed_face
+            .ok_or_else(|| Error::InvalidParameter("call RoofPrismBuilder::roof before roof_coating".into()))?;
+        let face = match coating {
+            RoofCoating::Bare => WallBehaviour::Polished,
+            RoofCoating::IdealPhaseCorrected => WallBehaviour::Mirror,
+            RoofCoating::Stack { coating, side } => WallBehaviour::coated_from(side, coating),
+            RoofCoating::Mirror { coating, side } => WallBehaviour::CoatedMirror { coating, side },
+        };
+        self.face(edge, face)
+    }
+
+    /// Coats the separate reflector of a roof pentaprism.
+    ///
+    /// The face remains an opaque specular reflector. The roof pair retains
+    /// the treatment selected by [`Self::roof_coating`].
+    ///
+    /// # Errors
+    /// The builder must have a face with [`RoofedFace::Reflecting`].
+    pub fn reflector_coating(self, coating: Arc<dyn Coating>, side: CoatingSide) -> Result<Self> {
+        let edge = self
+            .roles
+            .iter()
+            .position(|&role| role == Some(RoofedFace::Reflecting))
+            .ok_or_else(|| Error::InvalidParameter("the prism has no separate reflector".into()))?;
+        self.face(edge, WallBehaviour::CoatedMirror { coating, side })
     }
 
     /// Sets the behaviour of both ends.
@@ -470,18 +548,15 @@ pub fn amici_roof(leg_mm: f64, length_mm: f64) -> Result<RoofPrism> {
 /// [`Error::InvalidParameter`] if a size is not positive and finite, or if the
 /// ridge angle is not inside `(0°, 180°)`.
 pub fn amici_roof_at(leg_mm: f64, length_mm: f64, ridge_angle_deg: f64) -> Result<RoofPrism> {
-    let leg = positive(leg_mm, "amici leg")?;
-    let length = positive(length_mm, "amici length")?;
-    let section = PrismSection::right_angle(leg)?;
-    RoofPrismBuilder::new(n_bk7(), air(), section)
-        .roof(1, ridge_angle_deg)?
-        .length_mm(length)?
-        .face(0, WallBehaviour::Polished)?
-        .face(2, WallBehaviour::Polished)?
-        .role(0, RoofedFace::Entrance)?
-        .role(2, RoofedFace::Exit)?
-        .named("amici_roof")
-        .build()
+    build_amici(n_bk7(), air(), leg_mm, length_mm, ridge_angle_deg, RoofCoating::Bare)
+}
+
+/// An [`amici_roof`] with an explicit treatment on its two roof faces.
+///
+/// # Errors
+/// As [`amici_roof`].
+pub fn amici_roof_with_coating(leg_mm: f64, length_mm: f64, coating: RoofCoating) -> Result<RoofPrism> {
+    build_amici(n_bk7(), air(), leg_mm, length_mm, DEFAULT_RIDGE_ANGLE_DEG, coating)
 }
 
 /// [`amici_roof`] with the media the caller chooses.
@@ -494,11 +569,30 @@ pub fn amici_roof_in(
     leg_mm: f64,
     length_mm: f64,
 ) -> Result<RoofPrism> {
+    build_amici(
+        prism_material,
+        ambient,
+        leg_mm,
+        length_mm,
+        DEFAULT_RIDGE_ANGLE_DEG,
+        RoofCoating::Bare,
+    )
+}
+
+fn build_amici(
+    prism_material: Arc<dyn Material>,
+    ambient: Arc<dyn Material>,
+    leg_mm: f64,
+    length_mm: f64,
+    ridge_angle_deg: f64,
+    coating: RoofCoating,
+) -> Result<RoofPrism> {
     let leg = positive(leg_mm, "amici leg")?;
     let length = positive(length_mm, "amici length")?;
     let section = PrismSection::right_angle(leg)?;
     RoofPrismBuilder::new(prism_material, ambient, section)
-        .roof(1, DEFAULT_RIDGE_ANGLE_DEG)?
+        .roof(1, ridge_angle_deg)?
+        .roof_coating(coating)?
         .length_mm(length)?
         .face(0, WallBehaviour::Polished)?
         .face(2, WallBehaviour::Polished)?
@@ -522,7 +616,8 @@ pub fn amici_roof_in(
 /// the roof reflects by total internal reflection — losslessly, and with the
 /// retardance a TIR at that angle carries. That is the uncoated part's physics,
 /// and it is what a real roof pentaprism's most common build has; a P-coated
-/// roof is a [`RoofPrismBuilder::face`] call away.
+/// roof can be configured with [`RoofPrismBuilder::roof_coating`] on
+/// [`RoofPrismBuilder::pentaprism`].
 /// [`roof_pentaprism_in`] takes the media.
 ///
 /// # Errors
@@ -542,17 +637,8 @@ pub fn roof_pentaprism_in(
     face_mm: f64,
     length_mm: f64,
 ) -> Result<RoofPrism> {
-    let section = PrismSection::pentaprism(face_mm)?;
-    let roofed = PentaprismFace::ReflectingA.index();
-    RoofPrismBuilder::new(prism_material, ambient, section)
-        .roof(roofed, DEFAULT_RIDGE_ANGLE_DEG)?
+    RoofPrismBuilder::pentaprism(prism_material, ambient, face_mm)?
         .length_mm(length_mm)?
-        .face(PentaprismFace::ReflectingB.index(), WallBehaviour::Mirror)?
-        .role(PentaprismFace::Entrance.index(), RoofedFace::Entrance)?
-        .role(PentaprismFace::Exit.index(), RoofedFace::Exit)?
-        .role(PentaprismFace::ReflectingB.index(), RoofedFace::Reflecting)?
-        .role(PentaprismFace::Truncation.index(), RoofedFace::Truncation)?
-        .named("roof_pentaprism")
         .build()
 }
 

@@ -47,6 +47,7 @@ pub mod document;
 pub mod error;
 pub mod import;
 pub mod lenses;
+pub mod prism_pupil;
 pub mod projector;
 pub mod waveguides;
 
