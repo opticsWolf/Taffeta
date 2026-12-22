@@ -1,0 +1,20 @@
+# okfgraph store for this repo. Run okf commands from the repo root: relative
+# paths resolve from the CWD and the file is discovered in the CWD, not by
+# walking up from a subdirectory.
+#
+# Pins are fixed when the graph is created. This one uses INT8 weights for both
+# the text and the vision tower (opticsWolf/embeddinggemma-2-onnx-int8, which
+# ships model_quantized.onnx + vision_encoder_quantized.onnx), and sends every
+# image with bytes through the vision model instead of embedding its caption.
+
+bundle_root = ".okfgraph/bundle"
+
+[database]
+db_path = ".okfgraph/okfgraph.db"
+
+[embedding]
+precision = "int8"
+image_precision = "int8"
+
+[import]
+mode = "omni"
