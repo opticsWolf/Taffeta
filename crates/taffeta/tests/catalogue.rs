@@ -283,14 +283,14 @@ fn combined_instruments_measure_erect_magnification_and_exit_pupil() {
         porro.magnification
     );
     let roof = instrument("binocular.roof-8x42");
-    assert_eq!(roof.erector.name(), "Amici roof");
+    assert_eq!(roof.erector.name(), "Schmidt-Pechan");
     assert!(
         (roof.magnification - porro.magnification).abs() < 1e-9,
         "roof and Porro barrels share objective and eyepiece: {}× vs {}×",
         roof.magnification,
         porro.magnification
     );
-    let spotting = instrument("scope.spotting-60-amiciroof");
+    let spotting = instrument("scope.spotting-60-schmidt-pechan");
     assert!(
         spotting.magnification > 12.0 && spotting.magnification < 18.0,
         "spotting scope magnification {}×, expected ~15× from 400 mm / 27.2 mm",
@@ -342,31 +342,6 @@ fn microscopes_measure_their_lateral_and_total_magnification() {
         infinity.total_magnification,
         finite.total_magnification
     );
-}
-
-#[test]
-fn roof_erector_turns_the_beam_ninety_degrees_on_both_roof_orders() {
-    let cat = catalogue();
-    let Built::Instrument(mut binocular) = build("binocular.roof-8x42", &cat).unwrap_or_else(|e| panic!("{e}")) else {
-        panic!("the roof binocular must build an instrument");
-    };
-    let taffeta::catalogue::Erector::AmiciRoof(roof) = &mut binocular.erector else {
-        panic!("the roof binocular's erector must be the Amici roof");
-    };
-    // Leg 25.2 mm (60 % of 42 mm): in along +y at the bottom face, out along −x.
-    for z in [3.0, -3.0] {
-        let out = traced_exit_direction(
-            roof.scene_mut(),
-            Vec3::new(12.6, -10.0, z),
-            Vec3::new(0.0, 1.0, 0.0),
-            Vec3::new(-30.0, 12.6, z),
-            Vec3::new(-1.0, 0.0, 0.0),
-        );
-        assert!(
-            out.x < -0.999 && out.y.abs() < 0.01 && out.z.abs() < 0.01,
-            "z = {z}: Amici roof exit direction {out:?}, expected −x after the 90° turn"
-        );
-    }
 }
 
 /// Traces one ray through an assembly scene into a detector placed downstream and

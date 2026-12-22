@@ -53,6 +53,7 @@ pub mod import;
 pub mod lenses;
 pub mod prism_pupil;
 pub mod projector;
+pub mod roof_systems;
 pub mod waveguides;
 
 pub use catalogue::{

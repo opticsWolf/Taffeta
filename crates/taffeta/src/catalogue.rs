@@ -36,8 +36,10 @@ use taffeta_seq::SequentialSystem;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_waveguide::{
-    Prism, PrismBuilder, PrismSection, RoofPrism, Scene, SceneSurface, amici_roof, amici_roof_in, roof_pentaprism,
+    Prism, PrismBuilder, PrismSection, RoofPrism, Scene, SceneSurface, amici_roof, roof_pentaprism,
 };
+
+use crate::roof_systems::schmidt_pechan;
 
 use crate::error::{Error, Result};
 use crate::lenses::{
@@ -277,16 +279,17 @@ pub const ENTRIES: &[CatalogueEntry] = &[
         name: "Roof binocular, nominal 8×42",
         kind: EntryKind::LensSystem,
         description: "The same 200 mm / 42 mm achromat objective and Plössl eyepiece as the Porro form, \
-                      with an Amici roof prism erector instead: the roof turns the beam 90° and erects \
-                      the image in one pass.",
+                      with a straight-through Schmidt-Pechan roof erector instead: the beam leaves \
+                      parallel to its entrance direction and the image is erect in both axes.",
         provenance: "original assembly of catalogue generators (`catalogue::binocular_roof`)",
     },
     CatalogueEntry {
-        id: "scope.spotting-60-amiciroof",
-        name: "Spotting scope, 60 mm apochromat + Amici roof",
+        id: "scope.spotting-60-schmidt-pechan",
+        name: "Spotting scope, 60 mm apochromat + Schmidt-Pechan",
         kind: EntryKind::LensSystem,
-        description: "Apochromatic triplet objective (400 mm, 60 mm clear) with an Amici roof erector \
-                      and a Plössl eyepiece — the straight-through spotting-scope form, erect image.",
+        description: "Apochromatic triplet objective (400 mm, 60 mm clear) with a straight-through \
+                      Schmidt-Pechan roof erector and a Plössl eyepiece — the erect-image \
+                      straight-through spotting-scope form (the beam leaves parallel, as traced).",
         provenance: "original assembly of catalogue generators (`catalogue::spotting_scope`)",
     },
     CatalogueEntry {
@@ -532,7 +535,7 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         }
         "binocular.porro-8x42" => Ok(Built::Instrument(binocular_porro(catalogue, 200.0, 42.0, 25.0)?)),
         "binocular.roof-8x42" => Ok(Built::Instrument(binocular_roof(catalogue, 200.0, 42.0, 25.0)?)),
-        "scope.spotting-60-amiciroof" => Ok(Built::Instrument(spotting_scope(catalogue, 400.0, 60.0, 25.0)?)),
+        "scope.spotting-60-schmidt-pechan" => Ok(Built::Instrument(spotting_scope(catalogue, 400.0, 60.0, 25.0)?)),
         "telescope.terrestrial-1000-porro" => Ok(Built::Instrument(terrestrial_telescope(catalogue, 1000.0, 25.0)?)),
         "microscope.finite-160" => Ok(Built::Microscope(microscope_finite(catalogue, 16.0, 25.0)?)),
         "microscope.infinity-200" => Ok(Built::Microscope(microscope_infinity(catalogue, 16.0, 200.0, 25.0)?)),
@@ -1275,13 +1278,32 @@ fn telescope(objective: SequentialSystem, eyepiece: SequentialSystem, objective_
     })
 }
 
-/// The prism erector of a combined instrument, in its own traceable scene.
+/// The prism erector of a combined instrument, in its own traceable scene, with
+/// the central ray's glass path through it in mm (the basis of the focus shift
+/// applied to the objective's image plane).
 #[derive(Debug)]
 pub enum Erector {
     /// A Porro pair: two right-angle prisms, beam restored parallel and displaced.
-    Porro(PrismAssembly),
+    Porro {
+        /// The merged prism scene.
+        assembly: PrismAssembly,
+        /// Central-ray glass path through both prisms, mm.
+        glass_path_mm: f64,
+    },
+    /// A Schmidt-Pechan system: straight-through, erect in both axes.
+    SchmidtPechan {
+        /// The merged prism scene.
+        assembly: PrismAssembly,
+        /// Central-ray glass path through both prisms, mm.
+        glass_path_mm: f64,
+    },
     /// An Amici roof prism: one roofed right-angle prism, 90° turn.
-    AmiciRoof(RoofPrism),
+    AmiciRoof {
+        /// The roofed prism solid.
+        prism: RoofPrism,
+        /// Central-ray glass path through the prism, mm.
+        glass_path_mm: f64,
+    },
 }
 
 impl Erector {
@@ -1289,8 +1311,8 @@ impl Erector {
     #[must_use]
     pub fn surface_count(&self) -> usize {
         match self {
-            Self::Porro(assembly) => assembly.scene.len(),
-            Self::AmiciRoof(roof) => roof.scene().len(),
+            Self::Porro { assembly, .. } | Self::SchmidtPechan { assembly, .. } => assembly.scene.len(),
+            Self::AmiciRoof { prism, .. } => prism.scene().len(),
         }
     }
 
@@ -1298,8 +1320,19 @@ impl Erector {
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
-            Self::Porro(_) => "Porro pair",
-            Self::AmiciRoof(_) => "Amici roof",
+            Self::Porro { .. } => "Porro pair",
+            Self::SchmidtPechan { .. } => "Schmidt-Pechan",
+            Self::AmiciRoof { .. } => "Amici roof",
+        }
+    }
+
+    /// The central ray's glass path through the erector, in mm.
+    #[must_use]
+    pub const fn glass_path_mm(&self) -> f64 {
+        match self {
+            Self::Porro { glass_path_mm, .. }
+            | Self::SchmidtPechan { glass_path_mm, .. }
+            | Self::AmiciRoof { glass_path_mm, .. } => *glass_path_mm,
         }
     }
 }
@@ -1327,6 +1360,11 @@ pub struct Instrument {
     pub eyepiece_efl_mm: f64,
     /// Exit pupil diameter in mm: objective clear diameter over the magnification.
     pub exit_pupil_mm: f64,
+    /// The intermediate focus shift from the erector's glass path,
+    /// `t·(1 − 1/n)` in mm, already applied to the objective's image plane: the
+    /// intermediate image forms this much closer than the objective's air focus,
+    /// and the eyepiece is spaced to that plane.
+    pub focus_shift_mm: f64,
 }
 
 /// Assembles an [`Instrument`] from its parts, measuring both focal lengths.
@@ -1335,6 +1373,7 @@ fn instrument(
     erector: Erector,
     eyepiece: SequentialSystem,
     objective_diameter_mm: f64,
+    focus_shift_mm: f64,
 ) -> Result<Instrument> {
     let objective_efl_mm = measured_efl(&objective)?.abs();
     let eyepiece_efl_mm = measured_efl(&eyepiece)?;
@@ -1349,17 +1388,34 @@ fn instrument(
         objective_efl_mm,
         eyepiece_efl_mm,
         exit_pupil_mm: objective_diameter_mm / magnification,
+        focus_shift_mm,
     })
 }
 
-/// An achromat objective system with its image plane at the focus.
-fn achromat_objective(
+/// The focus shift a glass path of `glass_path_mm` in N-BK7 introduces:
+/// `t·(1 − 1/n)` at the d line, the reduced-thickness displacement the
+/// intermediate image moves toward the objective by when the erector's glass
+/// sits in the converging beam.
+fn focus_shift(catalogue: &MaterialLibrary, glass_path_mm: f64) -> Result<f64> {
+    let n = glass(catalogue, "N-BK7")?.n(587.5618);
+    Ok(glass_path_mm * (1.0 - 1.0 / n))
+}
+
+/// An achromat objective whose image plane is pulled `shift_mm` toward the
+/// objective from its air focus, for the erector glass path in the beam.
+fn achromat_objective_shifted(
     catalogue: &MaterialLibrary,
     focal_length_mm: f64,
     semi_diameter_mm: f64,
+    shift_mm: f64,
 ) -> Result<SequentialSystem> {
-    let spec = AchromatSpec::new(focal_length_mm, "N-BK7", "N-SF11")?.semi_diameter_mm(semi_diameter_mm);
-    Achromat::design(&spec, catalogue)?.build(catalogue)
+    let spec = AchromatSpec::new(focal_length_mm, "N-BK7", "N-SF11")?
+        .semi_diameter_mm(semi_diameter_mm)
+        .without_image_plane();
+    let design = Achromat::design(&spec, catalogue)?;
+    Ok(design
+        .build(catalogue)?
+        .with_image_plane(design.back_focal_distance_mm - shift_mm, Some(semi_diameter_mm))?)
 }
 
 /// A Porro-pair binocular barrel: an achromat objective of `objective_efl_mm` and
@@ -1377,15 +1433,22 @@ pub fn binocular_porro(
 ) -> Result<Instrument> {
     let objective_efl = positive_nominal(objective_efl_mm, "binocular objective")?;
     let diameter = positive_nominal(objective_diameter_mm, "binocular objective diameter")?;
-    let objective = achromat_objective(catalogue, objective_efl, diameter / 2.0)?;
-    let erector = Erector::Porro(porro_pair(catalogue, 0.6 * diameter, 5.0)?);
+    let leg = 0.6 * diameter;
+    // Central ray: one leg of glass in each Porro prism.
+    let erector = Erector::Porro {
+        assembly: porro_pair(catalogue, leg, 5.0)?,
+        glass_path_mm: 2.0 * leg,
+    };
+    let shift = focus_shift(catalogue, erector.glass_path_mm())?;
+    let objective = achromat_objective_shifted(catalogue, objective_efl, diameter / 2.0, shift)?;
     let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
-    instrument(objective, erector, eyepiece, diameter)
+    instrument(objective, erector, eyepiece, diameter, shift)
 }
 
-/// A roof binocular barrel: the [`binocular_porro`] objective and eyepiece with an
-/// Amici roof prism erector (leg and length 60 % of the objective diameter) in
-/// place of the Porro pair. The roof turns the beam 90° and erects the image.
+/// A roof binocular barrel: the [`binocular_porro`] objective and eyepiece with
+/// a straight-through Schmidt-Pechan roof erector (Pechan width 60 % of the
+/// objective diameter) in place of the Porro pair. The beam leaves parallel to
+/// its entrance direction, erect in both axes, as a roof binocular's must.
 ///
 /// # Errors
 /// [`Error::InvalidParameter`] for a non-positive size, or a generator/prism error.
@@ -1397,16 +1460,21 @@ pub fn binocular_roof(
 ) -> Result<Instrument> {
     let objective_efl = positive_nominal(objective_efl_mm, "binocular objective")?;
     let diameter = positive_nominal(objective_diameter_mm, "binocular objective diameter")?;
-    let objective = achromat_objective(catalogue, objective_efl, diameter / 2.0)?;
-    let size = 0.6 * diameter;
-    let erector = Erector::AmiciRoof(amici_roof_in(glass(catalogue, "N-BK7")?, Arc::new(Vacuum), size, size)?);
+    let (assembly, glass_path_mm) = schmidt_pechan(catalogue, 0.6 * diameter)?;
+    let erector = Erector::SchmidtPechan {
+        assembly,
+        glass_path_mm,
+    };
+    let shift = focus_shift(catalogue, glass_path_mm)?;
+    let objective = achromat_objective_shifted(catalogue, objective_efl, diameter / 2.0, shift)?;
     let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
-    instrument(objective, erector, eyepiece, diameter)
+    instrument(objective, erector, eyepiece, diameter, shift)
 }
 
 /// A spotting scope: an apochromatic triplet objective (`S-FPL53`/`F2`/`N-SF11`,
-/// `objective_efl_mm`, clear diameter `objective_diameter_mm`), an Amici roof
-/// erector, and a Plössl eyepiece — the erect-image straight-through scope.
+/// `objective_efl_mm`, clear diameter `objective_diameter_mm`), a straight-through
+/// Schmidt-Pechan roof erector, and a Plössl eyepiece — the erect-image
+/// straight-through scope.
 ///
 /// # Errors
 /// [`Error::InvalidParameter`] for a non-positive size, or a generator/prism error.
@@ -1418,12 +1486,21 @@ pub fn spotting_scope(
 ) -> Result<Instrument> {
     let objective_efl = positive_nominal(objective_efl_mm, "spotting-scope objective")?;
     let diameter = positive_nominal(objective_diameter_mm, "spotting-scope objective diameter")?;
-    let spec = ApochromatSpec::new(objective_efl, ["S-FPL53", "F2", "N-SF11"])?.semi_diameter_mm(diameter / 2.0);
-    let objective = Apochromat::design(&spec, catalogue)?.build(catalogue)?;
-    let size = 0.6 * diameter;
-    let erector = Erector::AmiciRoof(amici_roof_in(glass(catalogue, "N-BK7")?, Arc::new(Vacuum), size, size)?);
+    let (assembly, glass_path_mm) = schmidt_pechan(catalogue, 0.6 * diameter)?;
+    let erector = Erector::SchmidtPechan {
+        assembly,
+        glass_path_mm,
+    };
+    let shift = focus_shift(catalogue, glass_path_mm)?;
+    let spec = ApochromatSpec::new(objective_efl, ["S-FPL53", "F2", "N-SF11"])?
+        .semi_diameter_mm(diameter / 2.0)
+        .without_image_plane();
+    let design = Apochromat::design(&spec, catalogue)?;
+    let objective = design
+        .build(catalogue)?
+        .with_image_plane(design.back_focal_distance_mm - shift, Some(diameter / 2.0))?;
     let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
-    instrument(objective, erector, eyepiece, diameter)
+    instrument(objective, erector, eyepiece, diameter, shift)
 }
 
 /// A terrestrial telescope: the Keplerian train (achromat objective at f/8, Plössl
@@ -1439,10 +1516,14 @@ pub fn terrestrial_telescope(
 ) -> Result<Instrument> {
     let objective_efl = positive_nominal(objective_efl_mm, "terrestrial objective")?;
     let semi = objective_efl / 16.0;
-    let objective = achromat_objective(catalogue, objective_efl, semi)?;
-    let erector = Erector::Porro(porro_pair(catalogue, 40.0, 5.0)?);
+    let erector = Erector::Porro {
+        assembly: porro_pair(catalogue, 40.0, 5.0)?,
+        glass_path_mm: 80.0,
+    };
+    let shift = focus_shift(catalogue, erector.glass_path_mm())?;
+    let objective = achromat_objective_shifted(catalogue, objective_efl, semi, shift)?;
     let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
-    instrument(objective, erector, eyepiece, 2.0 * semi)
+    instrument(objective, erector, eyepiece, 2.0 * semi, shift)
 }
 
 /// A compound microscope: objective, an optional infinity tube lens, and eyepiece,
@@ -1675,6 +1756,63 @@ fn merge_prisms(named: Vec<(String, Prism)>) -> PrismAssembly {
         parts.push(PrismPart { name, faces, ends });
     }
     PrismAssembly { scene, parts }
+}
+
+/// Merges one extruded [`Prism`] and one roofed prism into one scene, recording
+/// each part's face ids in it (the roof prism's ends are its labelled
+/// `end.minus`/`end.plus` faces).
+///
+/// # Errors
+/// [`Error::InvalidParameter`] if the roofed solid carries no labelled ends.
+pub(crate) fn merge_prism_and_roof(
+    first_name: &str,
+    first: Prism,
+    second_name: &str,
+    second: taffeta_waveguide::RoofPrism,
+) -> Result<PrismAssembly> {
+    let mut scene = Scene::new();
+    let mut parts = Vec::with_capacity(2);
+    let faces: Vec<usize> = first
+        .faces()
+        .iter()
+        .map(|&id| scene.push(first.scene.surfaces()[id].clone()))
+        .collect();
+    let ends = first.ends().map(|id| scene.push(first.scene.surfaces()[id].clone()));
+    parts.push(PrismPart {
+        name: first_name.to_string(),
+        faces,
+        ends,
+    });
+
+    let solid = second.solid();
+    let mut remap: Vec<Option<usize>> = vec![None; second.scene().len()];
+    for (old, surface) in second.scene().surfaces().iter().enumerate() {
+        remap[old] = Some(scene.push(surface.clone()));
+    }
+    let end_old = |label: &str| -> Result<usize> {
+        solid
+            .surface_named(label)
+            .ok_or_else(|| Error::InvalidParameter(format!("the roofed solid has no `{label}` end face")))
+    };
+    let ends_old = [end_old("end.minus")?, end_old("end.plus")?];
+    let mut ends = [0usize; 2];
+    for (slot, &old) in ends_old.iter().enumerate() {
+        ends[slot] = remap[old].ok_or_else(|| {
+            Error::InvalidParameter("a roof surface was not remapped into the assembly scene".to_string())
+        })?;
+    }
+    let faces: Vec<usize> = solid
+        .faces()
+        .iter()
+        .filter(|&&id| id != ends_old[0] && id != ends_old[1])
+        .filter_map(|&id| remap[id])
+        .collect();
+    parts.push(PrismPart {
+        name: second_name.to_string(),
+        faces,
+        ends,
+    });
+    Ok(PrismAssembly { scene, parts })
 }
 
 /// A Porro pair of right‑angle prisms in N‑BK7: the beam enters the first prism's
@@ -2010,7 +2148,7 @@ pub fn amici_compound_prism(catalogue: &MaterialLibrary, base_mm: f64) -> Result
 }
 
 /// The N‑BK7 prism glass of the prism entries, from the caller's catalogue.
-fn glass(catalogue: &MaterialLibrary, name: &str) -> Result<Arc<dyn Material>> {
+pub(crate) fn glass(catalogue: &MaterialLibrary, name: &str) -> Result<Arc<dyn Material>> {
     catalogue.get(name).ok_or_else(|| Error::UnknownGlass {
         surface: 0,
         name: name.to_string(),
