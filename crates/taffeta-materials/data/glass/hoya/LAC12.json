@@ -1,0 +1,272 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HOYA",
+  "name": "LAC12",
+  "codes": {"glass_code": "678555"},
+  "availability": {
+    "status": "special",
+    "remarks": ["Not in a position to accept new order because of discontinuation."],
+    "melt_frequency": 5.0,
+    "recommendation": "Ref.",
+    "similar_glasses": [
+      {"vendor": "SCHOTT", "name": "(N-LAK12)", "code": "(678-552)"},
+      {"vendor": "OHARA", "name": "S-LAL12", "code": "678-553"},
+      {"vendor": "HIKARI", "name": "J-LAK12", "code": "678-554"},
+      {"vendor": "SUMITA", "name": "K-LaK12", "code": "678-555"},
+      {"vendor": "CDGM", "name": "H-LaK5A", "code": "678-555"}
+    ],
+    "revised": "2019-06-14"
+  },
+  "optical": {
+    "n_d": 1.6779,
+    "v_d": 55.516,
+    "n_e": 1.68081,
+    "v_e": 55.265,
+    "n_f_minus_n_c": 0.012211,
+    "n_f_prime_minus_n_c_prime": 0.012319,
+    "formula_range_nm": [365.01, 1529.6],
+    "indices": [
+      {"line": "1529.6", "wavelength_nm": 1529.582, "n": 1.65694},
+      {"line": "1128.6", "wavelength_nm": 1128.64, "n": 1.66251},
+      {"line": "t", "wavelength_nm": 1013.98, "n": 1.66439},
+      {"line": "s", "wavelength_nm": 852.11, "n": 1.66771},
+      {"line": "A'", "wavelength_nm": 768.195, "n": 1.66999},
+      {"line": "r", "wavelength_nm": 706.5188, "n": 1.6721},
+      {"line": "C", "wavelength_nm": 656.2725, "n": 1.6742},
+      {"line": "C'", "wavelength_nm": 643.8469, "n": 1.67479},
+      {"line": "632.8", "wavelength_nm": 632.8, "n": 1.67534},
+      {"line": "D", "wavelength_nm": 589.2938, "n": 1.67779},
+      {"line": "d", "wavelength_nm": 587.5618, "n": 1.6779},
+      {"line": "e", "wavelength_nm": 546.074, "n": 1.68081},
+      {"line": "F", "wavelength_nm": 486.1327, "n": 1.68641},
+      {"line": "F'", "wavelength_nm": 479.9914, "n": 1.6871},
+      {"line": "g", "wavelength_nm": 435.8343, "n": 1.69307},
+      {"line": "h", "wavelength_nm": 404.6561, "n": 1.6986},
+      {"line": "i", "wavelength_nm": 365.0146, "n": 1.70808}
+    ],
+    "partial_dispersions": {
+      "C',t": 0.010396,
+      "C,A'": 0.004203,
+      "C,t": 0.009807,
+      "F',e": 0.006291,
+      "F,d": 0.008506,
+      "d,C": 0.003705,
+      "e,C'": 0.006028,
+      "g,F": 0.006657,
+      "g,F'": 0.00596
+    },
+    "relative_partial_dispersions": {
+      "A',t": 0.4589,
+      "C,r": 0.172,
+      "C,t": 0.8031,
+      "F,e": 0.4581,
+      "d,C": 0.3034,
+      "e,d": 0.2385,
+      "g,F": 0.5452,
+      "h,g": 0.4533,
+      "i,h": 0.7763,
+      "r,A'": 0.1722
+    },
+    "relative_partial_dispersions_e": {
+      "A',t": 0.4549,
+      "C',r": 0.2183,
+      "C',t": 0.8439,
+      "F',e": 0.5107,
+      "d,C'": 0.2529,
+      "e,d": 0.2364,
+      "g,F'": 0.4838,
+      "h,g": 0.4493,
+      "i,h": 0.7695,
+      "r,A'": 0.1707
+    },
+    "partial_dispersion_deviations": {"C,A'": -0.0001, "C,t": -0.0022, "g,F": -0.0033, "g,d": -0.0036, "i,g": -0.0202}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.7634844, -0.011068339, 0.018246442, 0.00037697356, -0.000017788655, 1.5314262e-6]
+  },
+  "thermo_optic": {
+    "d0": -1.10512e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 23.0,
+    "dn_dt": [
+      {
+        "reference": "relative",
+        "line": "632.8",
+        "wavelength_nm": 632.8,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 1.0],
+          [-20.0, 0.0, 0.8],
+          [0.0, 20.0, 0.9],
+          [20.0, 40.0, 0.9],
+          [40.0, 60.0, 0.9],
+          [60.0, 80.0, 0.9]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "632.8",
+        "wavelength_nm": 632.8,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, -1.3],
+          [-20.0, 0.0, -1.1],
+          [0.0, 20.0, -0.8],
+          [20.0, 40.0, -0.6],
+          [40.0, 60.0, -0.4],
+          [60.0, 80.0, -0.2]
+        ]
+      }
+    ]
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 5.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.04],
+          [300.0, 0.09],
+          [310.0, 0.17],
+          [320.0, 0.3],
+          [330.0, 0.47],
+          [340.0, 0.64],
+          [350.0, 0.77],
+          [360.0, 0.87],
+          [370.0, 0.93],
+          [380.0, 0.958],
+          [390.0, 0.975],
+          [400.0, 0.99],
+          [420.0, 0.993],
+          [440.0, 0.994],
+          [460.0, 0.997],
+          [480.0, 0.997],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [750.0, 0.999],
+          [780.0, 0.999],
+          [800.0, 0.999],
+          [830.0, 0.999],
+          [850.0, 0.999],
+          [900.0, 0.999],
+          [950.0, 0.999],
+          [1000.0, 0.998],
+          [1050.0, 0.999],
+          [1060.0, 0.999],
+          [1100.0, 0.999],
+          [1200.0, 0.999],
+          [1300.0, 0.999],
+          [1400.0, 0.997],
+          [1500.0, 0.997],
+          [1550.0, 0.996]
+        ]
+      },
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.01],
+          [310.0, 0.03],
+          [320.0, 0.09],
+          [330.0, 0.22],
+          [340.0, 0.41],
+          [350.0, 0.6],
+          [360.0, 0.76],
+          [370.0, 0.86],
+          [380.0, 0.917],
+          [390.0, 0.951],
+          [400.0, 0.98],
+          [420.0, 0.986],
+          [440.0, 0.989],
+          [460.0, 0.994],
+          [480.0, 0.994],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [750.0, 0.998],
+          [780.0, 0.998],
+          [800.0, 0.998],
+          [830.0, 0.998],
+          [850.0, 0.998],
+          [900.0, 0.997],
+          [950.0, 0.997],
+          [1000.0, 0.997],
+          [1050.0, 0.997],
+          [1060.0, 0.998],
+          [1100.0, 0.998],
+          [1200.0, 0.998],
+          [1300.0, 0.998],
+          [1400.0, 0.994],
+          [1500.0, 0.993],
+          [1550.0, 0.993]
+        ]
+      }
+    ],
+    "lambda_80_nm": 370.0,
+    "lambda_5_nm": 310.0,
+    "colour_contribution_bgr": [0.0, 0.56, 0.56],
+    "chromaticity_xy": [0.313225375917, 0.330064849427]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.7],
+      [100.0, 300.0, 9.0]
+    ],
+    "transformation_c": 637.0,
+    "yield_point_c": 677.0,
+    "strain_point_c": 613.0,
+    "annealing_point_c": 631.0,
+    "softening_point_c": 715.0,
+    "heat_capacity_j_per_g_k": 0.582,
+    "conductivity_w_per_m_k": 0.832
+  },
+  "mechanical": {
+    "density_g_per_cm3": 3.8,
+    "youngs_modulus_gpa": 94.0,
+    "shear_modulus_gpa": 36.4,
+    "poisson_ratio": 0.292,
+    "knoop_hardness": 590.0,
+    "knoop_group": 6.0,
+    "abrasion_jogis": 150.0,
+    "stress_optical_1e6_per_mpa": 1.6,
+    "stress_optical_wavelength_nm": 632.8
+  },
+  "chemical": {
+    "stain_fr": 5.0,
+    "latent_scratch_naoh": 3.0,
+    "latent_scratch_stpp": 5.0,
+    "water_intrinsic": 5.0,
+    "water_jogis": 3.0,
+    "acid_jogis": 4.0
+  },
+  "sources": [
+    {
+      "file": "Optical-Glass-Date.xlsx",
+      "location": "sheet `20260126data_table1`, row 122",
+      "edition": "2026-01-26"
+    },
+    {
+      "file": "HOYA20260707_include_obsolete.agf",
+      "location": "line 5834",
+      "edition": "20260707 HOYA Optical Glass Catalog"
+    }
+  ],
+  "conflicts": [
+    {
+      "field": "optical.partial_dispersion_deviations.g,F",
+      "kept": -0.0033,
+      "other": -0.0031,
+      "other_source": "HOYA20260707_include_obsolete.agf"
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HOYA",
+  "name": "BAC1",
+  "codes": {"glass_code": "573575"},
+  "availability": {"status": "obsolete"},
+  "optical": {
+    "n_d": 1.572497,
+    "v_d": 57.488684,
+    "formula_range_nm": [334.0, 2325.0]
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.4325095, -0.0082983201, 0.014609976, 1.5397291e-7, 0.000037275782, -1.7621673e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 25.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 1.0],
+          [350.0, 1.0],
+          [365.0, 1.0],
+          [370.0, 1.0],
+          [380.0, 1.0],
+          [390.0, 1.0],
+          [400.0, 1.0],
+          [420.0, 1.0],
+          [460.0, 1.0],
+          [500.0, 1.0],
+          [660.0, 1.0],
+          [1060.0, 1.0],
+          [1529.0, 1.0],
+          [2325.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "sources": [
+    {
+      "file": "HOYA20260707_include_obsolete.agf",
+      "location": "line 11107",
+      "edition": "20260707 HOYA Optical Glass Catalog"
+    }
+  ]
+}

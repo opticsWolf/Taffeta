@@ -1,0 +1,84 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "D-ZF10",
+  "codes": {"glass_code": "689311"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["anneal rate:-30℃/h"],
+    "relative_price": 6.6,
+    "melt_frequency": 2.0
+  },
+  "optical": {
+    "n_d": 1.688941,
+    "v_d": 31.094838,
+    "formula_range_nm": [360.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": 0.003}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.76366083, -0.0124616807, 0.0266401782, 0.00238393825, -0.00022755776, 0.0000216448822]
+  },
+  "thermo_optic": {
+    "d0": -4.48e-6,
+    "d1": 1.06e-8,
+    "d2": -3.94e-11,
+    "e0": 9.15e-7,
+    "e1": 1.82e-9,
+    "lambda_tk_um": 0.255,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [360.0, 0.18],
+          [370.0, 0.589],
+          [380.0, 0.806],
+          [390.0, 0.889],
+          [400.0, 0.926],
+          [420.0, 0.962],
+          [440.0, 0.976],
+          [460.0, 0.982],
+          [480.0, 0.99],
+          [500.0, 0.995],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.998],
+          [750.0, 0.998],
+          [800.0, 0.998],
+          [850.0, 0.998],
+          [900.0, 0.998],
+          [950.0, 0.998],
+          [1000.0, 0.998],
+          [1060.0, 0.998],
+          [1200.0, 0.998],
+          [1400.0, 0.998],
+          [1600.0, 0.998],
+          [1800.0, 0.991],
+          [2000.0, 0.977],
+          [2200.0, 0.927],
+          [2400.0, 0.841]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 9.3],
+      [100.0, 300.0, 11.6]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.86},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 1.0, "alkali_ar": 1.0, "phosphate_pr": 2.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 16360",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

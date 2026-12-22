@@ -1,0 +1,38 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-SK12",
+  "availability": {"status": "obsolete", "melt_frequency": 5.0},
+  "optical": {
+    "n_d": 1.58313,
+    "v_d": 59.387186,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0019}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.46638796, -0.00865760981, 0.0144628215, 0.000079427451, 0.0000155773822, -5.24586883e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.7]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.09},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 3831", "edition": "Updated 4/2021"}
+  ]
+}

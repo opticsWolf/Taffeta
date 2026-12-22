@@ -15,7 +15,8 @@ use taffeta_materials::glass_record::{
     Source,
 };
 
-use crate::{Error, round_sig, vendors};
+use crate::{Error, vendors};
+use taffeta_materials::agf::round_sig;
 
 /// One cell, with every kind of blank folded into `Empty`.
 #[derive(Debug, Clone, PartialEq)]

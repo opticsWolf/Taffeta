@@ -1,0 +1,68 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "BALF5",
+  "codes": {"glass_code": "547536"},
+  "availability": {"status": "obsolete", "melt_frequency": 5.0, "exclude_from_substitution": true},
+  "optical": {
+    "n_d": 1.54739,
+    "v_d": 53.6,
+    "formula_range_nm": [270.0, 2000.0],
+    "partial_dispersion_deviations": {"g,F": -0.0026}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.354413, -0.007849785, 0.01398892, 0.0002502923, 2.406936e-6, 3.870645e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [270.0, 0.0],
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.107],
+          [320.0, 0.47],
+          [330.0, 0.746],
+          [340.0, 0.894],
+          [350.0, 0.957],
+          [360.0, 0.98],
+          [370.0, 0.991],
+          [380.0, 0.992],
+          [390.0, 0.998],
+          [400.0, 0.998],
+          [420.0, 0.998],
+          [440.0, 0.998],
+          [460.0, 0.997],
+          [480.0, 0.997],
+          [500.0, 0.997],
+          [550.0, 0.995],
+          [600.0, 0.99],
+          [700.0, 0.99],
+          [800.0, 0.997],
+          [1060.0, 0.998],
+          [1500.0, 0.991],
+          [2000.0, 0.988]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 9.6]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.96},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 1.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 9236",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "D-LAF50@4",
+  "codes": {"glass_code": "774496"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["anneal rate:-4℃/h"],
+    "relative_price": 23.3,
+    "melt_frequency": 2.0
+  },
+  "optical": {
+    "n_d": 1.773713,
+    "v_d": 49.554893,
+    "formula_range_nm": [280.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": -0.0077}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.07720793, -0.0147008474, 0.0238529304, 0.000607390558, -0.0000153514506, 1.52980567e-6]
+  },
+  "thermo_optic": {
+    "d0": 3.11e-6,
+    "d1": 1.25e-8,
+    "d2": -2.12e-11,
+    "e0": 6.29e-7,
+    "e1": 7.94e-10,
+    "lambda_tk_um": 0.196,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.122],
+          [290.0, 0.329],
+          [300.0, 0.423],
+          [310.0, 0.465],
+          [320.0, 0.639],
+          [330.0, 0.731],
+          [340.0, 0.809],
+          [350.0, 0.87],
+          [360.0, 0.92],
+          [370.0, 0.95],
+          [380.0, 0.966],
+          [390.0, 0.976],
+          [400.0, 0.982],
+          [420.0, 0.99],
+          [440.0, 0.992],
+          [460.0, 0.994],
+          [480.0, 0.996],
+          [500.0, 0.998],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.998],
+          [750.0, 0.998],
+          [800.0, 0.998],
+          [850.0, 0.998],
+          [900.0, 0.998],
+          [950.0, 0.998],
+          [1000.0, 0.998],
+          [1060.0, 0.998],
+          [1200.0, 0.998],
+          [1400.0, 0.998],
+          [1600.0, 0.998],
+          [1800.0, 0.994],
+          [2000.0, 0.978],
+          [2200.0, 0.914],
+          [2400.0, 0.674]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 6.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.62},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 3.0, "alkali_ar": 1.0, "phosphate_pr": 2.0},
+  "sources": [
+    {
+      "file": "NHG202608.AGF",
+      "location": "line 8526",
+      "edition": "20260827 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

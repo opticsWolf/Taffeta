@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "S-BIF200",
+  "availability": {
+    "status": "standard",
+    "remarks": ["environmentally improved optical glass"],
+    "relative_price": 30.0,
+    "melt_frequency": 2.0
+  },
+  "optical": {
+    "n_d": 2.002722,
+    "v_d": 19.315968,
+    "formula_range_nm": [400.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": 0.0304}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.77070363, -0.0189710141, 0.0672915528, 0.00722871114, -0.000615434682, 0.000087056627]
+  },
+  "thermo_optic": {
+    "d0": 3.25e-6,
+    "d1": 1.38e-8,
+    "d2": -2.3e-11,
+    "e0": 1.02e-6,
+    "e1": 1.47e-9,
+    "lambda_tk_um": 0.356,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [400.0, 0.038],
+          [420.0, 0.456],
+          [440.0, 0.734],
+          [460.0, 0.838],
+          [480.0, 0.889],
+          [500.0, 0.924],
+          [550.0, 0.97],
+          [600.0, 0.986],
+          [650.0, 0.989],
+          [700.0, 0.991],
+          [750.0, 0.992],
+          [800.0, 0.993],
+          [850.0, 0.994],
+          [900.0, 0.995],
+          [950.0, 0.995],
+          [1000.0, 0.995],
+          [1060.0, 0.996],
+          [1200.0, 0.998],
+          [1400.0, 0.997],
+          [1600.0, 0.996],
+          [1800.0, 0.993],
+          [2000.0, 0.987],
+          [2200.0, 0.966],
+          [2400.0, 0.936]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 7.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 5.1},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 1.0, "alkali_ar": 1.0, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 12666",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K-VC181(M)",
+  "codes": {"glass_code": "811411"},
+  "availability": {"status": "preferred", "melt_frequency": 2.0},
+  "optical": {
+    "n_d": 1.80614,
+    "v_d": 41.1,
+    "formula_range_nm": [360.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": -0.0061}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.1735917, -0.01381902, 0.029219972, 0.0011233335, -0.000044143284, 4.6335289e-6]
+  },
+  "thermo_optic": {
+    "d0": 6.99e-6,
+    "d1": 2.24e-8,
+    "d2": -2.94e-10,
+    "e0": 8.37e-7,
+    "e1": 3.41e-10,
+    "lambda_tk_um": 0.213,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 3.0,
+        "samples": [
+          [270.0, 0.0],
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.0],
+          [330.0, 0.192],
+          [340.0, 0.499],
+          [350.0, 0.765],
+          [360.0, 0.894],
+          [370.0, 0.946],
+          [380.0, 0.969],
+          [390.0, 0.98],
+          [400.0, 0.986],
+          [420.0, 0.992],
+          [440.0, 0.994],
+          [460.0, 0.996],
+          [480.0, 0.997],
+          [500.0, 0.998],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [800.0, 0.999],
+          [1060.0, 0.999],
+          [1500.0, 0.999],
+          [2000.0, 0.993]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 5.7],
+      [100.0, 300.0, 7.9]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.71},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 3.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 2906",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

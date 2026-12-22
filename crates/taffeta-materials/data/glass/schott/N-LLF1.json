@@ -1,0 +1,82 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "N-LLF1",
+  "codes": {"glass_code": "548459"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"],
+    "relative_price": 2.42
+  },
+  "optical": {
+    "n_d": 1.54814,
+    "v_d": 45.851572,
+    "formula_range_nm": [405.0, 1060.0],
+    "partial_dispersion_deviations": {"g,F": 0.0043}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.2761803, 0.0091121596, 0.0750285303, 0.054680072, 0.942212408, 102.329548]
+  },
+  "thermo_optic": {
+    "d0": -1.85e-6,
+    "d1": 1.47e-8,
+    "d2": -4.03e-12,
+    "e0": 5.49e-7,
+    "e1": 7.1e-10,
+    "lambda_tk_um": 0.255,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.0],
+          [334.0, 0.0],
+          [350.0, 0.48],
+          [365.0, 0.66],
+          [370.0, 0.78],
+          [380.0, 0.9],
+          [390.0, 0.95],
+          [400.0, 0.969],
+          [404.0, 0.976],
+          [420.0, 0.982],
+          [435.0, 0.985],
+          [460.0, 0.989],
+          [500.0, 0.993],
+          [546.0, 0.996],
+          [580.0, 0.997],
+          [620.0, 0.996],
+          [660.0, 0.996],
+          [700.0, 0.997],
+          [1060.0, 0.998],
+          [1529.0, 0.989],
+          [1970.0, 0.971],
+          [2325.0, 0.86],
+          [2500.0, 0.75]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 8.0],
+      [20.0, 300.0, 8.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.49},
+  "chemical": {"climatic_cr": 1.0, "acid_sr": 1.0, "alkali_ar": 1.0, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 7935",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

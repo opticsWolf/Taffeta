@@ -1,0 +1,70 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "BAK50",
+  "codes": {"glass_code": "568580"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"],
+    "relative_price": 3.28
+  },
+  "optical": {
+    "n_d": 1.567736,
+    "v_d": 57.990411,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": -0.0026}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [0.950105082, 0.00520356978, 0.469379007, 0.0187888644, 0.921415907, 98.4079669]
+  },
+  "thermo_optic": {
+    "d0": 0.0000132,
+    "d1": 1.61e-8,
+    "d2": -2.85e-11,
+    "e0": 5.65e-7,
+    "e1": 6.63e-10,
+    "lambda_tk_um": 0.155,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 0.1],
+          [350.0, 0.42],
+          [365.0, 0.7],
+          [370.0, 0.76],
+          [380.0, 0.85],
+          [390.0, 0.9],
+          [400.0, 0.94],
+          [420.0, 0.97],
+          [460.0, 0.987],
+          [500.0, 0.992],
+          [660.0, 0.991],
+          [1060.0, 0.98],
+          [1529.0, 0.97],
+          [1970.1, 0.93],
+          [2325.0, 0.69]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 3.7],
+      [20.0, 300.0, 4.8]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.93},
+  "chemical": {"climatic_cr": 1.0, "stain_fr": 0.0, "acid_sr": 3.4, "alkali_ar": 1.0, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 5073",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

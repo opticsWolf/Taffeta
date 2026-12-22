@@ -1,0 +1,72 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HOYA",
+  "name": "LACL9",
+  "codes": {"glass_code": "678506"},
+  "availability": {"status": "obsolete", "relative_price": 5.5},
+  "optical": {
+    "n_d": 1.6779,
+    "v_d": 50.551353,
+    "formula_range_nm": [250.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": -0.0018}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.757503, -0.009680568, 0.01999238, 0.0003865987, -1.18691e-6, 8.60859e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.0],
+          [330.0, 0.03],
+          [340.0, 0.24],
+          [350.0, 0.55],
+          [360.0, 0.76],
+          [370.0, 0.874],
+          [380.0, 0.931],
+          [390.0, 0.957],
+          [400.0, 0.977],
+          [420.0, 0.989],
+          [440.0, 0.991],
+          [460.0, 0.991],
+          [480.0, 0.996],
+          [500.0, 0.997],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [750.0, 0.999],
+          [800.0, 0.999],
+          [900.0, 0.999],
+          [1000.0, 0.999],
+          [1060.0, 0.999],
+          [1100.0, 0.998],
+          [1300.0, 0.999],
+          [1550.0, 0.994]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 83.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.9},
+  "chemical": {"stain_fr": 3.0, "water_jogis": 1.0, "acid_jogis": 4.0},
+  "sources": [
+    {
+      "file": "HOYA20260707_include_obsolete.agf",
+      "location": "line 14381",
+      "edition": "20260707 HOYA Optical Glass Catalog"
+    }
+  ]
+}

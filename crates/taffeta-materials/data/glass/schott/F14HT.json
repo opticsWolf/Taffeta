@@ -1,0 +1,47 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "F14HT",
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old, High UV Transmission; glass data moved from former \"I_LINE\" catalog"]
+  },
+  "optical": {
+    "n_d": 1.601389,
+    "v_d": 38.266237,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": -0.0006}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.3306264, 0.0100001605, 0.169969931, 0.0474132717, 0.919093081, 109.67237]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [334.0, 0.99],
+          [2325.0, 0.99]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.9],
+      [20.0, 300.0, 9.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.44},
+  "chemical": {"climatic_cr": 1.0, "stain_fr": 0.0, "acid_sr": 1.0, "alkali_ar": 2.2, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 5744",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

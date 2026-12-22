@@ -1,0 +1,68 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "TIFN5",
+  "codes": {"glass_code": "594355"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"]
+  },
+  "optical": {
+    "n_d": 1.593555,
+    "v_d": 35.514529,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": 0.0096}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.32754366, 0.0100180695, 0.146368803, 0.0572806316, 1.17272891, 123.529685]
+  },
+  "thermo_optic": {
+    "d0": -5.73e-6,
+    "d1": 9.57e-9,
+    "d2": 1.69e-11,
+    "e0": 7.65e-7,
+    "e1": 1.08e-9,
+    "lambda_tk_um": 0.276,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 0.0],
+          [350.0, 0.0],
+          [365.0, 0.26],
+          [370.0, 0.46],
+          [380.0, 0.72],
+          [390.0, 0.84],
+          [400.0, 0.89],
+          [420.0, 0.94],
+          [460.0, 0.964],
+          [500.0, 0.981],
+          [660.0, 0.992],
+          [1060.0, 0.995],
+          [1360.0, 0.995],
+          [1529.0, 0.995],
+          [2325.0, 0.93]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 9.0],
+      [20.0, 300.0, 10.2]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.71},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 9605",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

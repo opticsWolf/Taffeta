@@ -1,0 +1,47 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "BSM81",
+  "codes": {"glass_code": "640601"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.639999,
+    "v_d": 60.091709,
+    "formula_range_nm": [334.0, 2325.0]
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.6493149, -0.014491012, 0.014390568, 0.0005294553, -0.00004134593, 2.2951175e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 25.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 1.0],
+          [350.0, 1.0],
+          [365.0, 1.0],
+          [370.0, 1.0],
+          [380.0, 1.0],
+          [390.0, 1.0],
+          [400.0, 1.0],
+          [420.0, 1.0],
+          [460.0, 1.0],
+          [500.0, 1.0],
+          [660.0, 1.0],
+          [1060.0, 1.0],
+          [1529.0, 1.0],
+          [2325.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 3046"}
+  ]
+}

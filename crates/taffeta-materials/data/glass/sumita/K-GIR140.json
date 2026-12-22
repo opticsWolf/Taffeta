@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K-GIR140",
+  "codes": {"glass_code": "751431"},
+  "availability": {"status": "standard", "melt_frequency": 5.0, "exclude_from_substitution": true},
+  "optical": {
+    "n_d": 1.75106,
+    "v_d": 43.1,
+    "formula_range_nm": [360.0, 2300.0],
+    "partial_dispersion_deviations": {"g,F": -0.0037}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.9854628, -0.0065859032, 0.026407911, 0.00084695423, -0.000032505558, 3.1878545e-6]
+  },
+  "thermo_optic": {
+    "d0": 5.13e-6,
+    "d1": 1.39e-8,
+    "d2": -3.39e-10,
+    "e0": 9.92e-7,
+    "e1": 9.74e-10,
+    "lambda_tk_um": 0.216,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 3.0,
+        "samples": [
+          [270.0, 0.0],
+          [280.0, 0.291],
+          [290.0, 0.506],
+          [300.0, 0.654],
+          [310.0, 0.721],
+          [320.0, 0.863],
+          [330.0, 0.913],
+          [340.0, 0.945],
+          [350.0, 0.963],
+          [360.0, 0.975],
+          [370.0, 0.984],
+          [380.0, 0.989],
+          [390.0, 0.992],
+          [400.0, 0.995],
+          [420.0, 0.997],
+          [440.0, 0.998],
+          [460.0, 0.998],
+          [480.0, 0.998],
+          [500.0, 0.998],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.998],
+          [800.0, 0.998],
+          [1060.0, 0.998],
+          [1500.0, 0.999],
+          [2000.0, 0.999]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 5.9],
+      [100.0, 300.0, 9.7]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 5.24},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 4.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 7064",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

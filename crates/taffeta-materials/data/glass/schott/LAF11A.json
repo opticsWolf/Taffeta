@@ -1,0 +1,68 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "LAF11A",
+  "codes": {"glass_code": "757317"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"]
+  },
+  "optical": {
+    "n_d": 1.756927,
+    "v_d": 31.702906,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": 0.0002}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.66890817, 0.0113869898, 0.311963471, 0.0500311048, 0.976838785, 87.3247266]
+  },
+  "thermo_optic": {
+    "d0": 9.2e-6,
+    "d1": 1.49e-8,
+    "d2": -2.96e-11,
+    "e0": 1.1e-6,
+    "e1": 7.67e-10,
+    "lambda_tk_um": 0.263,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 0.0],
+          [350.0, 0.0],
+          [365.0, 0.22],
+          [370.0, 0.31],
+          [380.0, 0.49],
+          [390.0, 0.64],
+          [400.0, 0.74],
+          [420.0, 0.9],
+          [460.0, 0.973],
+          [500.0, 0.983],
+          [660.0, 0.991],
+          [1060.0, 0.992],
+          [1329.0, 0.991],
+          [1529.0, 0.99],
+          [2235.0, 0.58]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 5.5],
+      [20.0, 300.0, 6.6]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.6},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 6475",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

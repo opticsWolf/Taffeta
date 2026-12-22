@@ -1,0 +1,47 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "YGH51",
+  "codes": {"glass_code": "755523"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.754998,
+    "v_d": 52.326713,
+    "formula_range_nm": [334.0, 2325.0]
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.0180334, -0.015399743, 0.021762822, 0.00053963162, -0.000013760417, 9.9935993e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 25.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 1.0],
+          [350.0, 1.0],
+          [365.0, 1.0],
+          [370.0, 1.0],
+          [380.0, 1.0],
+          [390.0, 1.0],
+          [400.0, 1.0],
+          [420.0, 1.0],
+          [460.0, 1.0],
+          [500.0, 1.0],
+          [660.0, 1.0],
+          [1060.0, 1.0],
+          [1529.0, 1.0],
+          [2325.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 15425"}
+  ]
+}

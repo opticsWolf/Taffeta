@@ -1,0 +1,73 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "PSK53A",
+  "codes": {"glass_code": "620635"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"],
+    "relative_price": 11.5
+  },
+  "optical": {
+    "n_d": 1.620141,
+    "v_d": 63.480444,
+    "formula_range_nm": [320.0, 1060.0],
+    "partial_dispersion_deviations": {"g,F": 0.0053}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.3434087, 0.00675074317, 0.241417935, 0.0219910513, 0.952896897, 103.551457]
+  },
+  "thermo_optic": {
+    "d0": -9.29e-6,
+    "d1": 5.78e-9,
+    "d2": 8.87e-13,
+    "e0": 4.59e-7,
+    "e1": 5.86e-10,
+    "lambda_tk_um": 0.155,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 5.0,
+        "samples": [
+          [320.0, 0.07],
+          [334.0, 0.5],
+          [350.0, 0.83],
+          [365.0, 0.93],
+          [370.0, 0.953],
+          [380.0, 0.97],
+          [390.0, 0.979],
+          [400.0, 0.983],
+          [420.0, 0.985],
+          [460.0, 0.989],
+          [500.0, 0.993],
+          [546.1, 0.994],
+          [580.0, 0.996],
+          [620.0, 0.997],
+          [660.0, 0.998],
+          [680.0, 0.998],
+          [700.0, 0.998],
+          [1060.0, 0.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 9.4],
+      [20.0, 300.0, 10.9]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.6},
+  "chemical": {"climatic_cr": 2.0, "stain_fr": 1.0, "acid_sr": 52.3, "alkali_ar": 1.2, "phosphate_pr": 4.3},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 8409",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

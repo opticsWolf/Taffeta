@@ -1,0 +1,250 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K-PSK300",
+  "codes": {"glass_code": "600656"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["Optical Glass for Precision Molding"],
+    "melt_frequency": "B"
+  },
+  "optical": {
+    "n_d": 1.5995,
+    "v_d": 65.6,
+    "n_e": 1.60168,
+    "v_e": 65.3,
+    "n_f_minus_n_c": 0.00914,
+    "n_f_prime_minus_n_c_prime": 0.00922,
+    "formula_range_nm": [360.0, 1550.0],
+    "indices": [
+      {"line": "1548", "wavelength_nm": 1548.0, "n": 1.58281},
+      {"line": "1309", "wavelength_nm": 1309.0, "n": 1.58553},
+      {"line": "t", "wavelength_nm": 1013.98, "n": 1.58918},
+      {"line": "A'", "wavelength_nm": 768.195, "n": 1.59353},
+      {"line": "r", "wavelength_nm": 706.5188, "n": 1.59513},
+      {"line": "C", "wavelength_nm": 656.2725, "n": 1.59672},
+      {"line": "C'", "wavelength_nm": 643.8469, "n": 1.59716},
+      {"line": "D", "wavelength_nm": 589.2938, "n": 1.59942},
+      {"line": "d", "wavelength_nm": 587.5618, "n": 1.5995},
+      {"line": "e", "wavelength_nm": 546.074, "n": 1.60168},
+      {"line": "F", "wavelength_nm": 486.1327, "n": 1.60586},
+      {"line": "F'", "wavelength_nm": 479.9914, "n": 1.60638},
+      {"line": "g", "wavelength_nm": 435.8343, "n": 1.61081},
+      {"line": "h", "wavelength_nm": 404.6561, "n": 1.61489},
+      {"line": "i", "wavelength_nm": 365.0146, "n": 1.62179}
+    ],
+    "partial_dispersions": {
+      "C',t": 0.00798,
+      "C,A'": 0.00319,
+      "C,t": 0.00754,
+      "F',e": 0.0047,
+      "d,C": 0.00278,
+      "e,C": 0.00496,
+      "e,C'": 0.00452,
+      "g,F": 0.00495,
+      "g,d": 0.01131,
+      "h,g": 0.00408,
+      "i,F'": 0.01541,
+      "i,g": 0.01098
+    },
+    "relative_partial_dispersions": {
+      "C,A'": 0.349,
+      "C,t": 0.825,
+      "d,C": 0.304,
+      "e,C": 0.543,
+      "g,F": 0.542,
+      "g,d": 1.237,
+      "h,g": 0.446,
+      "i,g": 1.201
+    },
+    "relative_partial_dispersions_e": {"C',t": 0.866, "F',e": 0.51, "e,C'": 0.49, "i,F'": 1.671},
+    "partial_dispersion_deviations": {"g,F": 0.0077}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.5225158, -0.0094326823, 0.012761452, 0.00028145417, -8.1267471e-6, 2.3400154e-7]
+  },
+  "thermo_optic": {
+    "d0": -0.0000133,
+    "d1": 1.14e-8,
+    "d2": -3e-11,
+    "e0": 4.03e-7,
+    "e1": 3.8e-10,
+    "lambda_tk_um": 0.173,
+    "reference_temperature_c": 20.0,
+    "dn_dt": [
+      {
+        "reference": "relative",
+        "line": "1548.1",
+        "wavelength_nm": 1548.1,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, -4.8],
+          [-0.0, 20.0, -4.8],
+          [40.0, 60.0, -4.8]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "d",
+        "wavelength_nm": 587.5618,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, -4.4],
+          [-0.0, 20.0, -4.4],
+          [40.0, 60.0, -4.3]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "g",
+        "wavelength_nm": 435.8343,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, -3.9],
+          [-0.0, 20.0, -3.8],
+          [40.0, 60.0, -3.7]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "1548.1",
+        "wavelength_nm": 1548.1,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, -6.9],
+          [-0.0, 20.0, -6.4],
+          [40.0, 60.0, -6.0]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "d",
+        "wavelength_nm": 587.5618,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, -6.6],
+          [-0.0, 20.0, -6.0],
+          [40.0, 60.0, -5.5]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "g",
+        "wavelength_nm": 435.8343,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, -6.1],
+          [-0.0, 20.0, -5.5],
+          [40.0, 60.0, -5.0]
+        ]
+      }
+    ]
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 3.0,
+        "samples": [
+          [270.0, 0.13],
+          [280.0, 0.24],
+          [290.0, 0.344],
+          [300.0, 0.465],
+          [310.0, 0.599],
+          [320.0, 0.743],
+          [330.0, 0.846],
+          [340.0, 0.914],
+          [350.0, 0.953],
+          [360.0, 0.973],
+          [370.0, 0.984],
+          [380.0, 0.99],
+          [390.0, 0.992],
+          [400.0, 0.993],
+          [420.0, 0.992],
+          [440.0, 0.992],
+          [460.0, 0.994],
+          [480.0, 0.996],
+          [500.0, 0.997],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.997],
+          [700.0, 0.997],
+          [800.0, 0.997],
+          [1060.0, 0.999],
+          [1500.0, 0.997],
+          [2000.0, 0.977]
+        ]
+      },
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [290.0, 0.029],
+          [300.0, 0.078],
+          [310.0, 0.182],
+          [320.0, 0.373],
+          [330.0, 0.574],
+          [340.0, 0.742],
+          [350.0, 0.852],
+          [360.0, 0.913],
+          [370.0, 0.951],
+          [380.0, 0.967],
+          [390.0, 0.976],
+          [400.0, 0.978],
+          [420.0, 0.974],
+          [440.0, 0.977],
+          [460.0, 0.982],
+          [480.0, 0.987],
+          [500.0, 0.99],
+          [550.0, 0.996],
+          [600.0, 0.994],
+          [650.0, 0.993],
+          [700.0, 0.993],
+          [800.0, 0.993],
+          [1060.0, 0.997],
+          [1500.0, 0.991],
+          [2000.0, 0.926]
+        ]
+      }
+    ],
+    "lambda_80_nm": 360.0,
+    "lambda_5_nm": 300.0
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 10.5],
+      [100.0, 300.0, 12.8]
+    ],
+    "transformation_c": 463.0,
+    "yield_point_c": 498.0,
+    "heat_capacity_j_per_g_k": 0.608,
+    "conductivity_w_per_m_k": 0.601
+  },
+  "mechanical": {
+    "density_g_per_cm3": 3.49,
+    "youngs_modulus_gpa": 71.5,
+    "shear_modulus_gpa": 28.2,
+    "poisson_ratio": 0.267,
+    "knoop_hardness": 415.0,
+    "knoop_group": 4.0,
+    "vickers_hardness": 418.0,
+    "abrasion_jogis": 504.0
+  },
+  "chemical": {"climatic_cr": 2.0, "water_jogis": 1.0, "acid_jogis": 4.0},
+  "sources": [
+    {"file": "glassdata_ver14.02_cn.xlsx", "location": "sheet `Ver.14.02.01`, row 15", "edition": "Ver 14.02.01"},
+    {
+      "file": "sumita(m).agf",
+      "location": "line 926",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ],
+  "conflicts": [
+    {
+      "field": "dispersion.coefficients",
+      "kept": [2.5225158, -0.0094326823, 0.012761452, 0.00028145417, -8.1267471e-6, 2.3400154e-7],
+      "other": [2.5225185, -0.0094325814, 0.012753583, 0.00028565036, -8.905806e-6, 2.8110143e-7],
+      "other_source": "sumita(m).agf"
+    },
+    {
+      "field": "optical.partial_dispersion_deviations.g,F",
+      "kept": 0.0077,
+      "other": 0.0071,
+      "other_source": "sumita(m).agf"
+    }
+  ]
+}

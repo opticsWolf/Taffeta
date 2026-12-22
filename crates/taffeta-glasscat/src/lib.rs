@@ -1,23 +1,23 @@
 //! Convert vendor glass catalogues into Taffeta's glass format, one JSON file
 //! per glass in one folder per vendor.
 //!
-//! Inputs are Zemax AGF catalogues ([`agf`]) and the Excel overviews of Schott,
+//! Inputs are Zemax AGF catalogues ([`taffeta_materials::agf`]) and the Excel overviews of Schott,
 //! Ohara, HOYA, CDGM, NHG, Hikari and Sumita ([`sheets`]). Files of one vendor
 //! are combined glass by glass ([`mod@merge`]): workbooks come first, then the
 //! first AGF file. Further AGF files are older editions, which only add the
 //! glasses that are missing by then. The output format is
 //! [`taffeta_materials::glass_record`]; `docs/glass-format.md` describes it.
 //!
-//! No vendor data ships with Taffeta. The files are the vendors' and carry no
-//! licence to redistribute them, so the converted files stay local too.
+//! The converted catalogues are in `crates/taffeta-materials/data/glass`. The
+//! vendors' own files are not in the repository.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use taffeta_materials::GlassRecord;
+use taffeta_materials::agf::{self, vendor_of};
 
-pub mod agf;
 pub mod merge;
 pub mod sheets;
 mod vendors;
@@ -116,7 +116,7 @@ pub fn convert(inputs: &[Input]) -> Result<Conversion, Error> {
             let vendor = input
                 .vendor
                 .clone()
-                .or_else(|| vendor_of(&file))
+                .or_else(|| vendor_of(&file).map(str::to_owned))
                 .ok_or_else(|| Error::UnknownVendor(input.path.clone()))?;
             let bytes = std::fs::read(&input.path).map_err(|source| Error::Io {
                 path: input.path.clone(),
@@ -227,16 +227,6 @@ fn check(glass: &GlassRecord) -> Vec<String> {
         }
     }
     findings
-}
-
-/// The vendor an AGF file name mentions.
-fn vendor_of(file: &str) -> Option<String> {
-    let file = file.to_uppercase();
-    let vendors = ["SCHOTT", "OHARA", "HOYA", "CDGM", "NHG", "HIKARI", "SUMITA"];
-    vendors
-        .into_iter()
-        .find(|vendor| file.contains(vendor))
-        .map(str::to_owned)
 }
 
 /// The summary written beside the vendor folders.
@@ -406,12 +396,6 @@ fn innermost(text: &str) -> Option<(String, usize)> {
     None
 }
 
-/// Round to 12 significant digits: removes the noise of a unit conversion,
-/// `0.1 · 133 = 13.3`, without touching published digits.
-pub(crate) fn round_sig(value: f64) -> f64 {
-    format!("{value:.11e}").parse().unwrap_or(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,8 +513,8 @@ IT 0.4 0.99 10
 
     #[test]
     fn vendors_come_from_file_names() {
-        assert_eq!(vendor_of("NIKON_HIKARI_Opt.agf").as_deref(), Some("HIKARI"));
-        assert_eq!(vendor_of("Schott_Opt.AGF").as_deref(), Some("SCHOTT"));
+        assert_eq!(vendor_of("NIKON_HIKARI_Opt.agf"), Some("HIKARI"));
+        assert_eq!(vendor_of("Schott_Opt.AGF"), Some("SCHOTT"));
         assert_eq!(vendor_of("misc.agf"), None);
     }
 }

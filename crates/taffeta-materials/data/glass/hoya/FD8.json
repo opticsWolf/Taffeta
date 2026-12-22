@@ -1,0 +1,81 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HOYA",
+  "name": "FD8",
+  "codes": {"glass_code": "689312"},
+  "availability": {"status": "obsolete"},
+  "optical": {
+    "n_d": 1.688931,
+    "v_d": 31.158857,
+    "formula_range_nm": [250.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": 0.0022}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.757781, -0.008616038, 0.0305392, 0.001049287, -1.17465e-6, 6.31118e-6]
+  },
+  "thermo_optic": {
+    "d0": 7.42823e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.0],
+          [330.0, 0.0],
+          [340.0, 0.04],
+          [350.0, 0.35],
+          [360.0, 0.69],
+          [370.0, 0.85],
+          [380.0, 0.916],
+          [390.0, 0.949],
+          [400.0, 0.967],
+          [420.0, 0.981],
+          [440.0, 0.99],
+          [460.0, 0.99],
+          [480.0, 0.993],
+          [500.0, 0.996],
+          [550.0, 0.997],
+          [600.0, 0.997],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [750.0, 0.999],
+          [800.0, 0.999],
+          [900.0, 0.999],
+          [1000.0, 0.999],
+          [1060.0, 0.999],
+          [1100.0, 0.999],
+          [1300.0, 0.999],
+          [1550.0, 0.996]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.7],
+      [100.0, 300.0, 82.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.21},
+  "chemical": {"stain_fr": 1.0, "water_jogis": 1.0, "acid_jogis": 2.0},
+  "sources": [
+    {
+      "file": "HOYA20260707_include_obsolete.agf",
+      "location": "line 13491",
+      "edition": "20260707 HOYA Optical Glass Catalog"
+    }
+  ]
+}

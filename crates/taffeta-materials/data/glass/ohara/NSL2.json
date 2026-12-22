@@ -1,0 +1,67 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "NSL2",
+  "codes": {"glass_code": "516568"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.516016,
+    "v_d": 56.800755,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": -0.0033}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.264123, -0.008475121, 0.01223501, 0.0001944071, 3.353212e-7, 3.831994e-7]
+  },
+  "thermo_optic": {
+    "d0": 3.4466e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [340.0, 0.936],
+          [350.0, 0.969],
+          [360.0, 0.984],
+          [370.0, 0.989],
+          [380.0, 0.988],
+          [390.0, 0.994],
+          [400.0, 0.996],
+          [420.0, 0.995],
+          [440.0, 0.995],
+          [460.0, 0.996],
+          [480.0, 0.996],
+          [500.0, 0.997],
+          [550.0, 0.997],
+          [600.0, 0.997],
+          [650.0, 0.996],
+          [700.0, 0.996],
+          [800.0, 0.997],
+          [900.0, 0.99695]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.6],
+      [100.0, 300.0, 9.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.59},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 5773"}
+  ]
+}

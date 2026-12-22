@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K-CaFK95(M)",
+  "codes": {"glass_code": "434950"},
+  "availability": {"status": "standard", "melt_frequency": 3.0},
+  "optical": {
+    "n_d": 1.43312,
+    "v_d": 95.0,
+    "formula_range_nm": [360.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": 0.0483}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.0377918, -0.0045854882, 0.0057460341, 0.00014824175, -0.000012924899, 6.7640906e-7]
+  },
+  "thermo_optic": {
+    "d0": -0.0000206,
+    "d1": -5.62e-9,
+    "d2": -2.69e-11,
+    "e0": 3.17e-7,
+    "e1": 3.49e-10,
+    "lambda_tk_um": 0.174,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 3.0,
+        "samples": [
+          [270.0, 0.088],
+          [280.0, 0.177],
+          [290.0, 0.321],
+          [300.0, 0.506],
+          [310.0, 0.689],
+          [320.0, 0.826],
+          [330.0, 0.913],
+          [340.0, 0.958],
+          [350.0, 0.98],
+          [360.0, 0.991],
+          [370.0, 0.996],
+          [380.0, 0.998],
+          [390.0, 0.998],
+          [400.0, 0.998],
+          [420.0, 0.998],
+          [440.0, 0.998],
+          [460.0, 0.998],
+          [480.0, 0.999],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [800.0, 0.999],
+          [1060.0, 0.999],
+          [1500.0, 0.999],
+          [2000.0, 0.999]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 12.9],
+      [100.0, 300.0, 16.7]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.54},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 4.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 35",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

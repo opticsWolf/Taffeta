@@ -1,0 +1,47 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "LAL18",
+  "codes": {"glass_code": "729547"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.729157,
+    "v_d": 54.683134,
+    "formula_range_nm": [334.0, 2325.0]
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.934239, -0.015232638, 0.01968169, 0.00052343197, -0.000019855288, 1.1787472e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 25.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 1.0],
+          [350.0, 1.0],
+          [365.0, 1.0],
+          [370.0, 1.0],
+          [380.0, 1.0],
+          [390.0, 1.0],
+          [400.0, 1.0],
+          [420.0, 1.0],
+          [460.0, 1.0],
+          [500.0, 1.0],
+          [660.0, 1.0],
+          [1060.0, 1.0],
+          [1529.0, 1.0],
+          [2325.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 5256"}
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "S-LAF6LB",
+  "codes": {"glass_code": "757477"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["environmentally improved optical glass"],
+    "relative_price": 6.85,
+    "melt_frequency": 2.0
+  },
+  "optical": {
+    "n_d": 1.756995,
+    "v_d": 47.698657,
+    "formula_range_nm": [310.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": -0.0097}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.0195107, -0.0145577999, 0.022137904, 0.00127974562, -0.000116064079, 7.16841005e-6]
+  },
+  "thermo_optic": {
+    "d0": 9.4e-6,
+    "d1": 1.36e-8,
+    "d2": -1.08e-11,
+    "e0": 6.21e-7,
+    "e1": 2.74e-10,
+    "lambda_tk_um": 0.221,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [310.0, 0.125],
+          [320.0, 0.412],
+          [330.0, 0.627],
+          [340.0, 0.758],
+          [350.0, 0.841],
+          [360.0, 0.895],
+          [370.0, 0.939],
+          [380.0, 0.961],
+          [390.0, 0.974],
+          [400.0, 0.981],
+          [420.0, 0.989],
+          [440.0, 0.994],
+          [460.0, 0.996],
+          [480.0, 0.997],
+          [500.0, 0.998],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.998],
+          [750.0, 0.998],
+          [800.0, 0.998],
+          [850.0, 0.998],
+          [900.0, 0.998],
+          [950.0, 0.998],
+          [1000.0, 0.998],
+          [1060.0, 0.998],
+          [1200.0, 0.998],
+          [1400.0, 0.998],
+          [1600.0, 0.998],
+          [1800.0, 0.998],
+          [2000.0, 0.992],
+          [2200.0, 0.943],
+          [2400.0, 0.704]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 5.4],
+      [100.0, 300.0, 7.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.25},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 3.0, "alkali_ar": 1.0, "phosphate_pr": 2.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 8678",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

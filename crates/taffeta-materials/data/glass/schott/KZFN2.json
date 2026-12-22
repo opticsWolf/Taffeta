@@ -1,0 +1,73 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "KZFN2",
+  "codes": {"glass_code": "529516"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"],
+    "relative_price": 4.83
+  },
+  "optical": {
+    "n_d": 1.52944,
+    "v_d": 51.626811,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": -0.0058}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.12337304, 0.00712846561, 0.177617693, 0.0317291201, 0.849213044, 84.9656713]
+  },
+  "thermo_optic": {
+    "d0": 3.51e-6,
+    "d1": 1.97e-8,
+    "d2": -1.93e-11,
+    "e0": 6.02e-7,
+    "e1": 7.23e-10,
+    "lambda_tk_um": 0.143,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 0.0],
+          [350.0, 0.11],
+          [365.0, 0.49],
+          [370.0, 0.61],
+          [380.0, 0.78],
+          [390.0, 0.87],
+          [400.0, 0.93],
+          [420.0, 0.97],
+          [460.0, 0.991],
+          [500.0, 0.996],
+          [660.0, 0.998],
+          [700.0, 0.998],
+          [860.0, 0.998],
+          [1060.0, 0.998],
+          [1260.0, 0.982],
+          [1529.0, 0.97],
+          [1970.1, 0.92],
+          [2325.0, 0.6]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.1],
+      [20.0, 300.0, 6.8]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.54},
+  "chemical": {"climatic_cr": 2.0, "stain_fr": 2.0, "acid_sr": 2.0, "alkali_ar": 3.2, "phosphate_pr": 4.3},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 6285",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K11",
+  "codes": {"glass_code": "500616"},
+  "availability": {"status": "obsolete", "melt_frequency": 5.0, "exclude_from_substitution": true},
+  "optical": {
+    "n_d": 1.50013,
+    "v_d": 61.6,
+    "formula_range_nm": [270.0, 2000.0],
+    "partial_dispersion_deviations": {"g,F": -0.0045}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.221166, -0.009241823, 0.01072974, 0.0001519675, 2.472143e-6, 1.510953e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [270.0, 0.0],
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.192],
+          [310.0, 0.588],
+          [320.0, 0.819],
+          [330.0, 0.911],
+          [340.0, 0.946],
+          [350.0, 0.968],
+          [360.0, 0.981],
+          [370.0, 0.982],
+          [380.0, 0.985],
+          [390.0, 0.99],
+          [400.0, 0.992],
+          [420.0, 0.994],
+          [440.0, 0.994],
+          [460.0, 0.995],
+          [480.0, 0.995],
+          [500.0, 0.995],
+          [550.0, 0.995],
+          [600.0, 0.995],
+          [700.0, 0.997],
+          [800.0, 0.997],
+          [1060.0, 0.998],
+          [1500.0, 0.998],
+          [2000.0, 0.988]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 7.6]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.54},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 1.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 10228",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

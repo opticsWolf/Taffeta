@@ -1,0 +1,68 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "SSK2",
+  "codes": {"glass_code": "622531"},
+  "availability": {"status": "obsolete", "melt_frequency": 5.0, "exclude_from_substitution": true},
+  "optical": {
+    "n_d": 1.6223,
+    "v_d": 53.1,
+    "formula_range_nm": [270.0, 2000.0],
+    "partial_dispersion_deviations": {"g,F": -0.0034}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.583873, -0.00933743, 0.01666236, 0.0003569082, -4.730077e-6, 8.454233e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [270.0, 0.0],
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.1],
+          [330.0, 0.459],
+          [340.0, 0.746],
+          [350.0, 0.883],
+          [360.0, 0.943],
+          [370.0, 0.971],
+          [380.0, 0.977],
+          [390.0, 0.982],
+          [400.0, 0.988],
+          [420.0, 0.99],
+          [440.0, 0.99],
+          [460.0, 0.99],
+          [480.0, 0.992],
+          [500.0, 0.992],
+          [550.0, 0.995],
+          [600.0, 0.997],
+          [700.0, 0.997],
+          [800.0, 0.998],
+          [1060.0, 0.998],
+          [1500.0, 0.994],
+          [2000.0, 0.982]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 7.2]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.67},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 4.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 14228",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

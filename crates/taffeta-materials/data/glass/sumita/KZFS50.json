@@ -1,0 +1,68 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "KZFS50",
+  "codes": {"glass_code": "740317"},
+  "availability": {"status": "obsolete", "melt_frequency": 5.0, "exclude_from_substitution": true},
+  "optical": {
+    "n_d": 1.74,
+    "v_d": 31.7,
+    "formula_range_nm": [270.0, 2000.0],
+    "partial_dispersion_deviations": {"g,F": 0.001}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.925704, -0.01123446, 0.03293108, 0.001226791, -0.00001766455, 7.370474e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [270.0, 0.0],
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.0],
+          [330.0, 0.0],
+          [340.0, 0.048],
+          [350.0, 0.334],
+          [360.0, 0.619],
+          [370.0, 0.795],
+          [380.0, 0.883],
+          [390.0, 0.934],
+          [400.0, 0.96],
+          [420.0, 0.982],
+          [440.0, 0.99],
+          [460.0, 0.995],
+          [480.0, 0.997],
+          [500.0, 0.997],
+          [550.0, 0.997],
+          [600.0, 0.997],
+          [700.0, 0.998],
+          [800.0, 0.998],
+          [1060.0, 0.998],
+          [1500.0, 0.997],
+          [2000.0, 0.985]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 6.6]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.47},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 4.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 10548",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

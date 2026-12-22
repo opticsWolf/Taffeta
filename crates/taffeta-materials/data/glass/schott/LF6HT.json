@@ -1,0 +1,47 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "LF6HT",
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old, High UV Transmission; glass data moved from former \"I_LINE\" catalog"]
+  },
+  "optical": {
+    "n_d": 1.56732,
+    "v_d": 42.847665,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": -0.0007}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.25260459, 0.00892382149, 0.151553717, 0.043744589, 12.0085677, 1432.64711]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [334.0, 0.995],
+          [2325.0, 0.995]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 8.5],
+      [20.0, 300.0, 9.7]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.11},
+  "chemical": {"climatic_cr": 2.0, "stain_fr": 0.0, "acid_sr": 1.0, "alkali_ar": 2.3},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 7501",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

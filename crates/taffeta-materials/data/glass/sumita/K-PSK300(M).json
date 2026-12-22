@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K-PSK300(M)",
+  "codes": {"glass_code": "600656"},
+  "availability": {"status": "standard", "melt_frequency": 2.0},
+  "optical": {
+    "n_d": 1.5969,
+    "v_d": 65.3,
+    "formula_range_nm": [360.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": 0.0067}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.5141824, -0.0093945858, 0.012823443, 0.00025005056, -3.928511e-6, 4.4650519e-8]
+  },
+  "thermo_optic": {
+    "d0": -0.0000133,
+    "d1": 1.14e-8,
+    "d2": -3e-11,
+    "e0": 4.03e-7,
+    "e1": 3.8e-10,
+    "lambda_tk_um": 0.173,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 3.0,
+        "samples": [
+          [270.0, 0.13],
+          [280.0, 0.24],
+          [290.0, 0.344],
+          [300.0, 0.465],
+          [310.0, 0.599],
+          [320.0, 0.743],
+          [330.0, 0.846],
+          [340.0, 0.914],
+          [350.0, 0.953],
+          [360.0, 0.973],
+          [370.0, 0.984],
+          [380.0, 0.99],
+          [390.0, 0.992],
+          [400.0, 0.993],
+          [420.0, 0.992],
+          [440.0, 0.992],
+          [460.0, 0.994],
+          [480.0, 0.996],
+          [500.0, 0.997],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.997],
+          [700.0, 0.997],
+          [800.0, 0.997],
+          [1060.0, 0.999],
+          [1500.0, 0.997],
+          [2000.0, 0.977]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 10.5],
+      [100.0, 300.0, 12.8]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.49},
+  "chemical": {"climatic_cr": 2.0, "acid_jogis": 4.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 959",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

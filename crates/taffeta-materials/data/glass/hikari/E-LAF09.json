@@ -1,0 +1,38 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-LAF09",
+  "availability": {"status": "obsolete", "melt_frequency": 5.0},
+  "optical": {
+    "n_d": 1.697,
+    "v_d": 48.53059,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0018}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.82115249, -0.0128420041, 0.0195742767, 0.000851971209, -0.0000382046776, 2.42425127e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 8.7]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.67},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 1661", "edition": "Updated 4/2021"}
+  ]
+}

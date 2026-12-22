@@ -1,0 +1,71 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "IRG102",
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["Infrared optical glass"],
+    "relative_price": 0.25,
+    "melt_frequency": 4.0
+  },
+  "optical": {
+    "n_d": 1.679506,
+    "v_d": 53.248942,
+    "formula_range_nm": [300.0, 5000.0],
+    "partial_dispersion_deviations": {"g,F": 0.0}
+  },
+  "dispersion": {
+    "formula": "herzberger",
+    "coefficients": [1.6597223, 0.0074124905, -0.00028620066, -0.0021342775, -0.00001294748, -3.0185783e-8]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 2.0,
+        "samples": [
+          [300.0, 0.05],
+          [400.0, 0.78],
+          [500.0, 0.82],
+          [600.0, 0.835],
+          [700.0, 0.84],
+          [750.0, 0.85],
+          [800.0, 0.87],
+          [1000.0, 0.89],
+          [1250.0, 0.9],
+          [1500.0, 0.9],
+          [1750.0, 0.9],
+          [2000.0, 0.9],
+          [2250.0, 0.9],
+          [2500.0, 0.9],
+          [2750.0, 0.83],
+          [2850.0, 0.67],
+          [3000.0, 0.68],
+          [3250.0, 0.77],
+          [3500.0, 0.82],
+          [3750.0, 0.85],
+          [4000.0, 0.83],
+          [4250.0, 0.82],
+          [4500.0, 0.77],
+          [4750.0, 0.71],
+          [5000.0, 0.5]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 7.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.1},
+  "chemical": {"climatic_cr": 2.0, "acid_surface": 3.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 20052",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

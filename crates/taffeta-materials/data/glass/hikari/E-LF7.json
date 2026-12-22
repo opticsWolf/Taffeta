@@ -1,0 +1,38 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-LF7",
+  "availability": {"status": "obsolete", "melt_frequency": 4.0},
+  "optical": {
+    "n_d": 1.575006,
+    "v_d": 41.481733,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": 0.0014}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.42793483, -0.0101841542, 0.01737719, 0.000782340309, -0.0000423035005, 5.02350788e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.8]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.54},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 3000", "edition": "Updated 4/2021"}
+  ]
+}

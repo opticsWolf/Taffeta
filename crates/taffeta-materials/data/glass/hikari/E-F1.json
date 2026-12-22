@@ -1,0 +1,38 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-F1",
+  "availability": {"status": "obsolete", "melt_frequency": 4.0},
+  "optical": {
+    "n_d": 1.625882,
+    "v_d": 35.649694,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": 0.0006}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.56251919, -0.00314623487, 0.0291600242, -0.000870730012, 0.000226533195, -8.61239946e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 8.3]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.72},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 1035", "edition": "Updated 4/2021"}
+  ]
+}

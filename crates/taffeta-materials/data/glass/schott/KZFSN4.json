@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "KZFSN4",
+  "codes": {"glass_code": "613443.320"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old, was replaced by N-KZFS4"]
+  },
+  "optical": {
+    "n_d": 1.6134,
+    "v_d": 44.29,
+    "formula_range_nm": [310.0, 2500.0],
+    "partial_dispersion_deviations": {"g,F": -0.0086}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.37994218, 0.00891159699, 0.168496708, 0.040533407, 0.874885726, 69.6628237]
+  },
+  "thermo_optic": {
+    "d0": 6.01e-6,
+    "d1": 1.3e-8,
+    "d2": -7.94e-11,
+    "e0": 4.05e-7,
+    "e1": 7.23e-10,
+    "lambda_tk_um": 0.272,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [310.0, 0.03],
+          [320.0, 0.16],
+          [334.0, 0.49],
+          [350.0, 0.72],
+          [365.0, 0.87],
+          [370.0, 0.9],
+          [380.0, 0.939],
+          [390.0, 0.962],
+          [400.0, 0.974],
+          [405.0, 0.978],
+          [420.0, 0.986],
+          [436.0, 0.989],
+          [460.0, 0.992],
+          [500.0, 0.995],
+          [546.0, 0.995],
+          [580.0, 0.995],
+          [620.0, 0.995],
+          [660.0, 0.995],
+          [700.0, 0.995],
+          [1060.0, 0.995],
+          [1530.0, 0.94],
+          [1970.0, 0.81],
+          [2325.0, 0.28],
+          [2500.0, 0.05]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 4.5],
+      [20.0, 300.0, 5.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.2},
+  "chemical": {"climatic_cr": 3.0, "stain_fr": 2.0, "acid_sr": 52.3, "alkali_ar": 4.3, "phosphate_pr": 4.3},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 6422",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

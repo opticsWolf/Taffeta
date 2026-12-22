@@ -1,0 +1,39 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-LAF3",
+  "codes": {"glass_code": "717479"},
+  "availability": {"status": "obsolete", "melt_frequency": 2.0},
+  "optical": {
+    "n_d": 1.717004,
+    "v_d": 47.933096,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0033}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.88218387, -0.0106317724, 0.0227527853, 0.000397667212, 0.0000125478223, 5.87511175e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 9.6]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.89},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 1573", "edition": "Updated 4/2021"}
+  ]
+}

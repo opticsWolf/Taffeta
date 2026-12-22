@@ -1,5 +1,5 @@
 // Adapted from tpt-optics @ 2169dbe, crates/tpt-optics-io/src/glass.rs (MIT OR Apache-2.0),
-// and OpticsLab @ c17e08a, crates/optics-glass/src/{agf.rs, yaml_loader.rs} (MIT OR Apache-2.0).
+// and OpticsLab @ c17e08a, crates/optics-glass/src/yaml_loader.rs (MIT OR Apache-2.0).
 //! Materials for Taffeta: dispersion formulas, tables, air, thermal
 //! coefficients and catalog readers.
 //!
@@ -27,9 +27,12 @@
 //!   pressure, rebuilt per environment by [`AirMaterial`];
 //!   [`thermal`] is Schott's TIE-19 `dn/dT` over any model;
 //!   [`model_glass`] fits a glass from `n_d` and `V_d` alone.
-//! - [`refindex`] reads refractiveindex.info YAML and [`agf`] reads Zemax
-//!   `.agf` catalogs into a [`taffeta_core::material::MaterialLibrary`].
-//! - [`glass_record`] is Taffeta's own glass format, one JSON file per glass.
+//! - [`glass_record`] is Taffeta's own glass definition, one JSON file per
+//!   glass. Every catalogue glass in this crate is a [`GlassRecord`]: the
+//!   vendor catalogues in `data/glass` ([`load_glass_dir`]), the glasses
+//!   [`agf`] reads from Zemax `.agf` files, and the presets.
+//! - [`refindex`] reads refractiveindex.info YAML into a
+//!   [`taffeta_core::material::MaterialLibrary`].
 //! - [`presets()`] is the small built-in reference set.
 //!
 //! Core keeps the dependency-free half — the `Material` trait, `Environment`,
@@ -51,13 +54,10 @@
 //! database file (multi-block `DATA:`, block scalars, `wavelength_range`,
 //! `REFERENCES`) and has no error positions, so [`refindex`] parses the
 //! documented schema with `serde_yaml_ng` (the maintained fork of the
-//! deprecated `serde_yaml`) and reports the block it failed on. tpt's
-//! `parse_agf` only understood formula 1 and 2 and read `TD` as a single
-//! linear `dn/dT`; [`agf`] carries all twelve formula codes, the full
-//! six-coefficient Schott thermal model and `IT` samples. Data is not shipped
-//! in this crate: the refractiveindex.info database is CC0 1.0 and lives in
-//! the upstream `.references/Optiland/optiland/database` tree; the loaders read it from
-//! wherever the caller points them.
+//! deprecated `serde_yaml`) and reports the block it failed on. The
+//! refractiveindex.info database is not shipped: it is CC0 1.0 and lives in
+//! the upstream `.references/Optiland/optiland/database` tree; the loaders read
+//! it from wherever the caller points them.
 
 use std::path::PathBuf;
 
@@ -73,7 +73,7 @@ pub mod table;
 pub mod thermal;
 
 pub use adapter::{BoxedDispersion, ConstantIndex, NavetteMaterial};
-pub use agf::{AgfCatalog, AgfError, AgfGlass, load_agf, parse_agf, parse_agf_named};
+pub use agf::{AgfRecords, read_agf};
 pub use air::{Air, AirMaterial, air_index};
 pub use dispersion::{Cauchy, Conrady, DrudeLorentz, Herzberger, Oscillator, RefindexFormula, SellmeierN};
 pub use glass_record::{GlassDirectory, GlassRecord, load_glass, load_glass_dir};

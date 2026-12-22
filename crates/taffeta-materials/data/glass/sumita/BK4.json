@@ -1,0 +1,68 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "BK4",
+  "codes": {"glass_code": "500660"},
+  "availability": {"status": "obsolete", "melt_frequency": 5.0, "exclude_from_substitution": true},
+  "optical": {
+    "n_d": 1.50048,
+    "v_d": 66.0,
+    "formula_range_nm": [270.0, 2000.0],
+    "partial_dispersion_deviations": {"g,F": -0.0108}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.225753, -0.01066333, 0.009338604, 0.0003630767, -0.00003587824, 1.962176e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [270.0, 0.0],
+          [280.0, 0.057],
+          [290.0, 0.279],
+          [300.0, 0.576],
+          [310.0, 0.772],
+          [320.0, 0.88],
+          [330.0, 0.94],
+          [340.0, 0.96],
+          [350.0, 0.974],
+          [360.0, 0.982],
+          [370.0, 0.985],
+          [380.0, 0.988],
+          [390.0, 0.99],
+          [400.0, 0.99],
+          [420.0, 0.99],
+          [440.0, 0.991],
+          [460.0, 0.992],
+          [480.0, 0.994],
+          [500.0, 0.995],
+          [550.0, 0.995],
+          [600.0, 0.997],
+          [700.0, 0.997],
+          [800.0, 0.998],
+          [1060.0, 0.998],
+          [1500.0, 0.998],
+          [2000.0, 0.997]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 6.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.41},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 1.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 9716",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

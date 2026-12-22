@@ -1,0 +1,82 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "N-LLF6",
+  "codes": {"glass_code": "532489"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"],
+    "relative_price": 2.42
+  },
+  "optical": {
+    "n_d": 1.531688,
+    "v_d": 48.895238,
+    "formula_range_nm": [365.0, 2235.0],
+    "partial_dispersion_deviations": {"g,F": 0.0003}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.22932376, 0.00877776451, 0.0755174062, 0.0480429329, 0.988839837, 112.136098]
+  },
+  "thermo_optic": {
+    "d0": 2.48e-6,
+    "d1": 1.16e-8,
+    "d2": -1.85e-11,
+    "e0": 5.84e-7,
+    "e1": 7.05e-10,
+    "lambda_tk_um": 0.233,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.0],
+          [334.0, 0.0],
+          [350.0, 0.38],
+          [365.0, 0.81],
+          [370.0, 0.87],
+          [380.0, 0.94],
+          [390.0, 0.967],
+          [400.0, 0.982],
+          [404.0, 0.986],
+          [420.0, 0.991],
+          [435.0, 0.992],
+          [460.0, 0.994],
+          [500.0, 0.995],
+          [546.0, 0.996],
+          [580.0, 0.996],
+          [620.0, 0.996],
+          [660.0, 0.996],
+          [700.0, 0.997],
+          [1060.0, 0.996],
+          [1529.0, 0.992],
+          [1970.0, 0.91],
+          [2325.0, 0.77],
+          [2500.0, 0.69]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.7],
+      [20.0, 300.0, 8.7]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.5},
+  "chemical": {"climatic_cr": 1.0, "acid_sr": 1.0, "alkali_ar": 1.0, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 7969",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

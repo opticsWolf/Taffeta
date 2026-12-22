@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "D-ZF93",
+  "availability": {
+    "status": "standard",
+    "remarks": ["anneal rate:-30℃/h"],
+    "relative_price": 18.75,
+    "melt_frequency": 2.0
+  },
+  "optical": {
+    "n_d": 2.001708,
+    "v_d": 20.702338,
+    "formula_range_nm": [400.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": 0.0328}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.77967272, -0.0164802433, 0.0648019989, 0.006346312, -0.000586190193, 0.0000872524412]
+  },
+  "thermo_optic": {
+    "d0": 9.63e-6,
+    "d1": 3.16e-8,
+    "d2": -6.53e-11,
+    "e0": 2.42e-6,
+    "e1": 4.81e-9,
+    "lambda_tk_um": 0.298,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [400.0, 0.02],
+          [420.0, 0.274],
+          [440.0, 0.596],
+          [460.0, 0.762],
+          [480.0, 0.859],
+          [500.0, 0.923],
+          [550.0, 0.99],
+          [600.0, 0.992],
+          [650.0, 0.993],
+          [700.0, 0.994],
+          [750.0, 0.992],
+          [800.0, 0.987],
+          [850.0, 0.987],
+          [900.0, 0.992],
+          [950.0, 0.995],
+          [1000.0, 0.99],
+          [1060.0, 0.993],
+          [1200.0, 0.993],
+          [1400.0, 0.995],
+          [1600.0, 0.991],
+          [1800.0, 0.985],
+          [2000.0, 0.968],
+          [2200.0, 0.915],
+          [2400.0, 0.774]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 8.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 6.02},
+  "chemical": {"climatic_cr": 2.0, "acid_surface": 2.0, "alkali_ar": 2.0, "phosphate_pr": 2.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 17052",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

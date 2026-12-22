@@ -9,11 +9,11 @@ use taffeta_materials::glass_record::{
     DispersionData, DispersionFormula, DnDtReference, DvDt, GlassRecord, SimilarGlass,
 };
 
-use crate::round_sig;
 use crate::sheets::{
     Cell, Column, iso_date, push_coefficient, push_dn_dt, push_expansion, push_index, push_sellmeier,
     push_transmittance, set, set_class, six_digits, temperatures,
 };
+use taffeta_materials::agf::round_sig;
 
 /// Set a field in another unit than the printed one.
 fn set_scaled(field: &mut Option<f64>, scale: f64, cell: &Cell) -> bool {

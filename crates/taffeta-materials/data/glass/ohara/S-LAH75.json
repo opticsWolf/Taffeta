@@ -1,0 +1,58 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "S-LAH75",
+  "codes": {"glass_code": "874353"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.873996,
+    "v_d": 35.258594,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": -0.0017}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.397212, -0.0158255, 0.03681892, 0.001759645, -0.00008404167, 0.00001052281]
+  },
+  "thermo_optic": {
+    "d0": 4.6897e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [420.0, 0.934],
+          [440.0, 0.956],
+          [460.0, 0.971],
+          [480.0, 0.98],
+          [500.0, 0.986],
+          [550.0, 0.994],
+          [600.0, 0.995],
+          [650.0, 0.995],
+          [700.0, 0.996]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.2],
+      [100.0, 300.0, 7.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.57},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 11083"}
+  ]
+}

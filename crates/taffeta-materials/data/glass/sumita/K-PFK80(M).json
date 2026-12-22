@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K-PFK80(M)",
+  "codes": {"glass_code": "497815"},
+  "availability": {"status": "standard", "melt_frequency": 2.0},
+  "optical": {
+    "n_d": 1.49533,
+    "v_d": 80.8,
+    "formula_range_nm": [360.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": 0.0275}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.212796, -0.0056313014, 0.0083136801, 0.00015790111, -0.000012884506, 8.4786533e-7]
+  },
+  "thermo_optic": {
+    "d0": -0.0000191,
+    "d1": -2.54e-9,
+    "d2": -5.06e-11,
+    "e0": 3.29e-7,
+    "e1": 5.19e-11,
+    "lambda_tk_um": 0.188,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 3.0,
+        "samples": [
+          [270.0, 0.343],
+          [280.0, 0.456],
+          [290.0, 0.585],
+          [300.0, 0.714],
+          [310.0, 0.825],
+          [320.0, 0.903],
+          [330.0, 0.95],
+          [340.0, 0.976],
+          [350.0, 0.989],
+          [360.0, 0.995],
+          [370.0, 0.998],
+          [380.0, 0.999],
+          [390.0, 0.999],
+          [400.0, 0.999],
+          [420.0, 0.999],
+          [440.0, 0.999],
+          [460.0, 0.999],
+          [480.0, 0.999],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [800.0, 0.999],
+          [1060.0, 0.999],
+          [1500.0, 0.999],
+          [2000.0, 0.999]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 13.4],
+      [100.0, 300.0, 15.4]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.6},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 3.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 101",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

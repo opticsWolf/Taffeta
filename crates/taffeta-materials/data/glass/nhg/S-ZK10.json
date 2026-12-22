@@ -1,0 +1,88 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "S-ZK10",
+  "codes": {"glass_code": "622567"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["environmentally improved optical glass"],
+    "relative_price": 2.0,
+    "melt_frequency": 2.0
+  },
+  "optical": {
+    "n_d": 1.622089,
+    "v_d": 56.685961,
+    "formula_range_nm": [320.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": -0.0015}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.58741488, -0.0101011954, 0.0149670832, 0.000568916443, -0.0000440176529, 2.64008379e-6]
+  },
+  "thermo_optic": {
+    "d0": -7.55e-7,
+    "d1": 1.29e-8,
+    "d2": -2.51e-11,
+    "e0": 5.33e-7,
+    "e1": 3.07e-10,
+    "lambda_tk_um": 0.248,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [320.0, 0.027],
+          [330.0, 0.228],
+          [340.0, 0.537],
+          [350.0, 0.757],
+          [360.0, 0.876],
+          [370.0, 0.941],
+          [380.0, 0.968],
+          [390.0, 0.984],
+          [400.0, 0.992],
+          [420.0, 0.995],
+          [440.0, 0.998],
+          [460.0, 0.998],
+          [480.0, 0.998],
+          [500.0, 0.998],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.998],
+          [750.0, 0.998],
+          [800.0, 0.998],
+          [850.0, 0.998],
+          [900.0, 0.998],
+          [950.0, 0.998],
+          [1000.0, 0.998],
+          [1060.0, 0.998],
+          [1200.0, 0.998],
+          [1400.0, 0.998],
+          [1600.0, 0.998],
+          [1800.0, 0.998],
+          [2000.0, 0.99],
+          [2200.0, 0.925],
+          [2400.0, 0.832]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 6.4],
+      [100.0, 300.0, 7.8]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.63},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 3.0, "alkali_ar": 2.0, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 2102",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

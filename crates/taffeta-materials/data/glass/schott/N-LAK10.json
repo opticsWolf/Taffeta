@@ -1,0 +1,214 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "N-LAK10",
+  "codes": {"glass_code": "720506.369"},
+  "availability": {
+    "status": "preferred",
+    "lists": ["Preferred glasses"],
+    "relative_price": 3.5,
+    "revised": "2021-09-01"
+  },
+  "optical": {
+    "n_d": 1.72003,
+    "v_d": 50.62,
+    "n_e": 1.72341,
+    "v_e": 50.39,
+    "n_f_minus_n_c": 0.014224,
+    "n_f_prime_minus_n_c_prime": 0.014357,
+    "formula_range_nm": [350.0, 2500.0],
+    "indices": [
+      {"line": "2325.4", "wavelength_nm": 2325.42, "n": 1.6789},
+      {"line": "1970.1", "wavelength_nm": 1970.09, "n": 1.6867},
+      {"line": "1529.6", "wavelength_nm": 1529.582, "n": 1.69488},
+      {"line": "1060.0", "wavelength_nm": 1060.0, "n": 1.70324},
+      {"line": "t", "wavelength_nm": 1013.98, "n": 1.70419},
+      {"line": "s", "wavelength_nm": 852.11, "n": 1.70815},
+      {"line": "r", "wavelength_nm": 706.5188, "n": 1.71328},
+      {"line": "C", "wavelength_nm": 656.2725, "n": 1.71572},
+      {"line": "C'", "wavelength_nm": 643.8469, "n": 1.71641},
+      {"line": "632.8", "wavelength_nm": 632.8, "n": 1.71705},
+      {"line": "D", "wavelength_nm": 589.2938, "n": 1.7199},
+      {"line": "d", "wavelength_nm": 587.5618, "n": 1.72003},
+      {"line": "e", "wavelength_nm": 546.074, "n": 1.72341},
+      {"line": "F", "wavelength_nm": 486.1327, "n": 1.72995},
+      {"line": "F'", "wavelength_nm": 479.9914, "n": 1.73077},
+      {"line": "g", "wavelength_nm": 435.8343, "n": 1.73779},
+      {"line": "h", "wavelength_nm": 404.6561, "n": 1.74438},
+      {"line": "i", "wavelength_nm": 365.0146, "n": 1.75578}
+    ],
+    "relative_partial_dispersions": {"C,s": 0.5328, "d,C": 0.3025, "e,d": 0.2381, "g,F": 0.5515, "i,h": 0.8015, "s,t": 0.2779},
+    "relative_partial_dispersions_e": {"C',s": 0.5755, "d,C'": 0.2521, "e,d": 0.2359, "g,F'": 0.4894, "i,h": 0.7941, "s,t": 0.2753},
+    "partial_dispersion_deviations": {"C,s": 0.0119, "C,t": 0.0256, "F,e": -0.0024, "g,F": -0.0072, "i,g": -0.0354}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.72878017, 0.00886014635, 0.169257825, 0.0363416509, 1.19386956, 82.9009069]
+  },
+  "thermo_optic": {
+    "d0": 4.1e-6,
+    "d1": 1.23e-8,
+    "d2": -7.85e-12,
+    "e0": 5.08e-7,
+    "e1": 5.76e-10,
+    "lambda_tk_um": 0.205,
+    "reference_temperature_c": 20.0,
+    "dn_dt": [
+      {
+        "reference": "relative",
+        "line": "1060.0",
+        "wavelength_nm": 1060.0,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 4.1],
+          [20.0, 40.0, 4.2],
+          [60.0, 80.0, 4.4]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "e",
+        "wavelength_nm": 546.074,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 5.0],
+          [20.0, 40.0, 5.1],
+          [60.0, 80.0, 5.4]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "g",
+        "wavelength_nm": 435.8343,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 5.8],
+          [20.0, 40.0, 6.1],
+          [60.0, 80.0, 6.5]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "1060.0",
+        "wavelength_nm": 1060.0,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 1.8],
+          [20.0, 40.0, 2.7],
+          [60.0, 80.0, 3.2]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "e",
+        "wavelength_nm": 546.074,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 2.6],
+          [20.0, 40.0, 3.6],
+          [60.0, 80.0, 4.3]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "g",
+        "wavelength_nm": 435.8343,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 3.4],
+          [20.0, 40.0, 4.6],
+          [60.0, 80.0, 5.3]
+        ]
+      }
+    ]
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [350.0, 0.18],
+          [365.0, 0.58],
+          [370.0, 0.687],
+          [380.0, 0.81],
+          [390.0, 0.876],
+          [400.0, 0.912],
+          [405.0, 0.926],
+          [420.0, 0.951],
+          [436.0, 0.97],
+          [460.0, 0.977],
+          [500.0, 0.988],
+          [546.0, 0.994],
+          [580.0, 0.993],
+          [620.0, 0.994],
+          [660.0, 0.994],
+          [700.0, 0.995],
+          [1060.0, 0.995],
+          [1530.0, 0.977],
+          [1970.0, 0.88],
+          [2325.0, 0.44],
+          [2500.0, 0.12]
+        ]
+      },
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [334.0, 0.06],
+          [350.0, 0.504],
+          [365.0, 0.804],
+          [370.0, 0.861],
+          [380.0, 0.919],
+          [390.0, 0.948],
+          [400.0, 0.964],
+          [405.0, 0.97],
+          [420.0, 0.98],
+          [436.0, 0.988],
+          [460.0, 0.991],
+          [500.0, 0.995],
+          [546.0, 0.997595666122],
+          [580.0, 0.997194097948],
+          [620.0, 0.997595666122],
+          [660.0, 0.998],
+          [700.0, 0.998],
+          [1060.0, 0.997996991974],
+          [1530.0, 0.991],
+          [1970.0, 0.95],
+          [2325.0, 0.72],
+          [2500.0, 0.428]
+        ]
+      }
+    ],
+    "colour_code": "38/33",
+    "lambda_80_nm": 380.0,
+    "lambda_5_nm": 330.0
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 5.68],
+      [20.0, 300.0, 6.83]
+    ],
+    "transformation_c": 636.0,
+    "annealing_point_c": 631.0,
+    "softening_point_c": 714.0,
+    "heat_capacity_j_per_g_k": 0.64,
+    "conductivity_w_per_m_k": 0.86
+  },
+  "mechanical": {
+    "density_g_per_cm3": 3.689,
+    "youngs_modulus_gpa": 116.0,
+    "poisson_ratio": 0.286,
+    "knoop_hardness": 780.0,
+    "grindability_hg": 2.0,
+    "stress_optical_1e6_per_mpa": 1.97,
+    "stress_optical_wavelength_nm": 588.0,
+    "stress_optical_components_1e6_per_mpa": [0.57, 2.54]
+  },
+  "chemical": {"climatic_cr": 2.0, "stain_fr": 2.0, "acid_sr": 52.3, "alkali_ar": 1.0, "phosphate_pr": 3.0},
+  "sources": [
+    {
+      "file": "schott-optical-glass-overview-excel-format-en 202501113.xlsx",
+      "location": "sheet `Preferred glasses`, row 49",
+      "edition": "2025-11-13"
+    },
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 1575",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

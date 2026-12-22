@@ -249,6 +249,10 @@ class MaterialLibrary:
     def presets() -> MaterialLibrary:
         """The built-in presets: the glasses the reference prescriptions name."""
 
+    @staticmethod
+    def from_glass_dir(path: str) -> MaterialLibrary:
+        """Loads a directory of glass files, ``<root>/<vendor>/<glass>.json``."""
+
     def insert(self, material: Material) -> None:
         """Inserts a material under its own name."""
 
@@ -279,12 +283,12 @@ class AgfCatalog:
     """A parsed ``.agf`` glass catalogue."""
 
     @staticmethod
-    def parse(text: str) -> AgfCatalog:
-        """Parses the text of an ``.agf`` file."""
+    def parse(text: str, vendor: str = "AGF") -> AgfCatalog:
+        """Parses the text of an ``.agf`` file; ``vendor`` scopes its glasses."""
 
     @staticmethod
-    def from_file(path: str) -> AgfCatalog:
-        """Reads and parses an ``.agf`` file."""
+    def from_file(path: str, vendor: str | None = None) -> AgfCatalog:
+        """Reads an ``.agf`` file; the vendor defaults to the one its name states."""
 
     def library(self) -> MaterialLibrary:
         """The glasses as a catalogue a build can resolve names through."""
@@ -292,12 +296,15 @@ class AgfCatalog:
     def names(self) -> list[str]:
         """The glass names in file order."""
 
+    def findings(self) -> list[str]:
+        """What could not be read, and the glasses without a usable formula."""
+
     def __len__(self) -> int: ...
 
 def presets() -> MaterialLibrary:
     """The built-in presets, as a module-level function."""
 
-def parse_agf_text(text: str) -> AgfCatalog:
+def parse_agf_text(text: str, vendor: str = "AGF") -> AgfCatalog:
     """Parses the text of an ``.agf`` file into a catalogue."""
 
 # ---------------------------------------------------------------- sequential

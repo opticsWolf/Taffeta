@@ -9,12 +9,18 @@ One JSON file per glass, one folder per vendor:
 ```
 
 - **Format and loader:** `taffeta_materials::glass_record` (`GlassRecord`, `load_glass`, `load_glass_dir`)
+- **Catalogues:** `crates/taffeta-materials/data/glass`, about 2,970 glasses of Schott,
+  Ohara, HOYA, CDGM, NHG, Hikari and Sumita
 - **Converter:** `crates/taffeta-glasscat`
+
+This is Taffeta's only glass definition. The presets are compiled from these
+files, and the AGF reader (`taffeta_materials::agf`) returns the same
+`GlassRecord`.
 
 ## Converting
 
 ```text
-cargo run -p taffeta-glasscat -- --out literature/glass \
+cargo run -p taffeta-glasscat -- --out crates/taffeta-materials/data/glass \
     schott-overview.xlsx ohara.xlsx CDGM202609.xlsx Optical-Glass-Date.xlsx \
     OHARA_261118.AGF Schott_Opt.AGF HOYA20260707.agf HOYA_Opt.agf ...
 ```
@@ -26,13 +32,14 @@ columns are skipped and listed in `index.json`.
 The vendor of an AGF file comes from its name, or from `VENDOR=FILE`. Give the
 newest AGF of a vendor first: later ones only add glasses it does not have.
 
-Vendor files state no licence for redistribution, so neither they nor the converted
-files belong in the repository. `literature/` is git-ignored.
+The vendors' own files are not in the repository. They state no licence for
+redistribution; the converted values are included by the owner's decision, see
+`NOTICE.md`. Do not edit the JSON files by hand: convert again.
 
 ## Loading
 
 ```rust
-let glasses = taffeta_materials::load_glass_dir(Path::new("literature/glass"))?;
+let glasses = taffeta_materials::load_glass_dir(Path::new("crates/taffeta-materials/data/glass"))?;
 let bk7 = glasses.library.resolve("N-BK7", &["SCHOTT"]);
 ```
 
@@ -192,5 +199,5 @@ The converter compares each formula with the printed `n_d` and every printed
 line index, and reports a difference above 1.5 units of the last printed digit
 (at most five decimals are used) in `index.json`.
 
-`cargo test -p taffeta-glasscat --test local_tree` loads the converted files, if
-present, and compares the thermal model with the printed absolute dn/dT.
+`cargo test -p taffeta-glasscat --test catalogue` loads every converted file and
+compares the thermal model with the printed absolute dn/dT.

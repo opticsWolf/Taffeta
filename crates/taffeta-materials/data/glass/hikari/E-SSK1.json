@@ -1,0 +1,38 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-SSK1",
+  "availability": {"status": "obsolete", "melt_frequency": 4.0},
+  "optical": {
+    "n_d": 1.6172,
+    "v_d": 54.0099,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0016}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.56935287, -0.0103280973, 0.0161803173, 0.000314456596, -8.91235286e-8, 6.08967029e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.9]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.32},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 3952", "edition": "Updated 4/2021"}
+  ]
+}

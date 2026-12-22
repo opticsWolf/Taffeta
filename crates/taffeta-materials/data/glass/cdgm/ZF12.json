@@ -1,0 +1,226 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "CDGM",
+  "name": "ZF12",
+  "codes": {"glass_code": "762266"},
+  "availability": {
+    "status": "obsolete",
+    "lists": ["optical glass"],
+    "relative_price": 6.0,
+    "melt_frequency": "D"
+  },
+  "optical": {
+    "n_d": 1.761822,
+    "v_d": 26.55,
+    "n_e": 1.76859,
+    "v_e": 26.34,
+    "n_f_minus_n_c": 0.028692,
+    "n_f_prime_minus_n_c_prime": 0.029178,
+    "formula_range_nm": [404.7, 1014.0],
+    "indices": [
+      {"line": "t", "wavelength_nm": 1013.98, "n": 1.73454},
+      {"line": "s", "wavelength_nm": 852.11, "n": 1.74045},
+      {"line": "r", "wavelength_nm": 706.5188, "n": 1.74912},
+      {"line": "C", "wavelength_nm": 656.2725, "n": 1.75357},
+      {"line": "C'", "wavelength_nm": 643.8469, "n": 1.75485},
+      {"line": "632.8", "wavelength_nm": 632.8, "n": 1.75606},
+      {"line": "D", "wavelength_nm": 589.2938, "n": 1.76158},
+      {"line": "d", "wavelength_nm": 587.5618, "n": 1.76182},
+      {"line": "e", "wavelength_nm": 546.074, "n": 1.76859},
+      {"line": "F", "wavelength_nm": 486.1327, "n": 1.78226},
+      {"line": "F'", "wavelength_nm": 479.9914, "n": 1.78403},
+      {"line": "g", "wavelength_nm": 435.8343, "n": 1.79968},
+      {"line": "h", "wavelength_nm": 404.6561, "n": 1.81534}
+    ],
+    "relative_partial_dispersions": {"C,s": 0.4573, "d,C": 0.2875, "e,d": 0.236, "g,F": 0.6071, "s,t": 0.206},
+    "relative_partial_dispersions_e": {"C',s": 0.4935, "d,C'": 0.2389, "e,d": 0.232, "g,F'": 0.5363, "s,t": 0.2025},
+    "partial_dispersion_deviations": {"C,s": -0.0072, "C,t": -0.0081, "F,e": 0.0014, "g,F": 0.0066}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.99506991, -0.0165672521, 0.0256701429, 0.00670445128, -0.000837476647, 0.0000626402774]
+  },
+  "thermo_optic": {
+    "d0": 4.33e-6,
+    "d1": 2.64e-8,
+    "d2": -2.01e-11,
+    "e0": 1.43e-6,
+    "e1": 1.62e-9,
+    "lambda_tk_um": 0.284,
+    "reference_temperature_c": 20.0,
+    "dn_dt": [
+      {
+        "reference": "relative",
+        "line": "t",
+        "wavelength_nm": 1013.98,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 3.1],
+          [-20.0, 0.0, 4.2],
+          [0.0, 20.0, 4.7],
+          [20.0, 40.0, 5.6],
+          [40.0, 60.0, 5.7],
+          [60.0, 80.0, 6.5]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "C'",
+        "wavelength_nm": 643.8469,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 5.6],
+          [-20.0, 0.0, 6.4],
+          [0.0, 20.0, 6.5],
+          [20.0, 40.0, 7.0],
+          [40.0, 60.0, 7.2],
+          [60.0, 80.0, 7.4]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "d",
+        "wavelength_nm": 587.5618,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 6.2],
+          [-20.0, 0.0, 6.7],
+          [0.0, 20.0, 7.6],
+          [20.0, 40.0, 7.6],
+          [40.0, 60.0, 8.0],
+          [60.0, 80.0, 8.4]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "e",
+        "wavelength_nm": 546.074,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 6.4],
+          [-20.0, 0.0, 7.5],
+          [0.0, 20.0, 8.1],
+          [20.0, 40.0, 8.6],
+          [40.0, 60.0, 9.0],
+          [60.0, 80.0, 10.9]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "F'",
+        "wavelength_nm": 479.9914,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 8.5],
+          [-20.0, 0.0, 9.5],
+          [0.0, 20.0, 9.7],
+          [20.0, 40.0, 10.5],
+          [40.0, 60.0, 11.0],
+          [60.0, 80.0, 11.7]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "g",
+        "wavelength_nm": 435.8343,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 11.0],
+          [-20.0, 0.0, 11.0],
+          [0.0, 20.0, 11.9],
+          [20.0, 40.0, 12.7],
+          [40.0, 60.0, 13.6],
+          [60.0, 80.0, 15.6]
+        ]
+      }
+    ]
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 5.0,
+        "samples": [
+          [380.0, 0.37],
+          [390.0, 0.68],
+          [400.0, 0.84],
+          [420.0, 0.951],
+          [440.0, 0.977],
+          [460.0, 0.987],
+          [480.0, 0.991],
+          [500.0, 0.994],
+          [550.0, 0.997],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.998],
+          [800.0, 0.998],
+          [850.0, 0.999],
+          [900.0, 0.999],
+          [950.0, 0.999],
+          [1000.0, 0.999],
+          [1060.0, 0.999],
+          [1200.0, 0.999],
+          [1400.0, 0.999],
+          [1600.0, 0.998],
+          [1800.0, 0.992],
+          [2000.0, 0.987],
+          [2200.0, 0.974],
+          [2400.0, 0.967]
+        ]
+      },
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [380.0, 0.14],
+          [390.0, 0.46],
+          [400.0, 0.71],
+          [420.0, 0.904],
+          [440.0, 0.955],
+          [460.0, 0.974],
+          [480.0, 0.983],
+          [500.0, 0.989],
+          [550.0, 0.995],
+          [600.0, 0.996],
+          [650.0, 0.996],
+          [700.0, 0.997],
+          [800.0, 0.997],
+          [850.0, 0.998],
+          [900.0, 0.998],
+          [950.0, 0.998],
+          [1000.0, 0.998],
+          [1060.0, 0.998],
+          [1200.0, 0.998],
+          [1400.0, 0.998],
+          [1600.0, 0.996],
+          [1800.0, 0.985],
+          [2000.0, 0.974],
+          [2200.0, 0.949],
+          [2400.0, 0.936]
+        ]
+      }
+    ],
+    "lambda_80_nm": 430.0,
+    "lambda_5_nm": 380.0
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.5],
+      [100.0, 300.0, 8.9]
+    ],
+    "transformation_c": 456.0,
+    "yield_point_c": 508.0,
+    "strain_point_c": 404.0,
+    "annealing_point_c": 441.0,
+    "softening_point_c": 591.0
+  },
+  "mechanical": {
+    "density_g_per_cm3": 4.64,
+    "youngs_modulus_gpa": 58.51,
+    "shear_modulus_gpa": 23.55,
+    "poisson_ratio": 0.242,
+    "knoop_hardness": 378.0,
+    "abrasion_jogis": 133.0
+  },
+  "chemical": {"weathering_surface": 1.0, "acid_surface": 3.0, "water_jogis": 1.0, "acid_jogis": 3.0},
+  "sources": [
+    {"file": "CDGM202609.xlsx", "location": "sheet `optical glass`, row 165", "edition": "2026-09"},
+    {"file": "CDGM-ZEMAX202609.AGF", "location": "line 13579", "edition": "Updated Sep. 2026"}
+  ],
+  "conflicts": [
+    {"field": "optical.v_d", "kept": 26.55, "other": 26.555686, "other_source": "CDGM-ZEMAX202609.AGF"}
+  ]
+}

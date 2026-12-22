@@ -1,0 +1,38 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-BASF6",
+  "availability": {"status": "obsolete", "melt_frequency": 4.0},
+  "optical": {
+    "n_d": 1.667551,
+    "v_d": 41.964323,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": 0.0003}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.71377616, -0.00941072521, 0.0221914885, 0.000735180213, -0.0000211522864, 3.73099495e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 8.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.2},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 924", "edition": "Updated 4/2021"}
+  ]
+}

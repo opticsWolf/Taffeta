@@ -1,0 +1,103 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HOYA",
+  "name": "TAFD30L",
+  "codes": {"glass_code": "883393"},
+  "availability": {
+    "status": "preferred",
+    "remarks": ["Recommended glass type"],
+    "melt_frequency": 1.0
+  },
+  "optical": {
+    "n_d": 1.883,
+    "v_d": 39.34,
+    "formula_range_nm": [365.01, 1529.6],
+    "partial_dispersion_deviations": {"g,F": -0.0058}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.4371867, -0.013505039, 0.03618828, 0.00097365067, -2.8833579e-6, 3.4310196e-6]
+  },
+  "thermo_optic": {
+    "d0": 4.73e-7,
+    "d1": 6.51e-9,
+    "d2": -2.08e-11,
+    "e0": 7.1e-7,
+    "e1": 7.46e-10,
+    "lambda_tk_um": 0.258,
+    "reference_temperature_c": 23.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [330.0, 0.003],
+          [340.0, 0.11],
+          [350.0, 0.388],
+          [360.0, 0.624],
+          [370.0, 0.769],
+          [380.0, 0.85],
+          [390.0, 0.898],
+          [400.0, 0.928],
+          [420.0, 0.957],
+          [440.0, 0.971],
+          [460.0, 0.979],
+          [480.0, 0.987],
+          [500.0, 0.991],
+          [550.0, 0.997],
+          [600.0, 0.998],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [750.0, 0.999],
+          [780.0, 0.999],
+          [800.0, 0.999],
+          [830.0, 0.999],
+          [850.0, 0.999],
+          [900.0, 0.999],
+          [950.0, 0.999],
+          [1000.0, 0.999],
+          [1050.0, 0.999],
+          [1060.0, 0.999],
+          [1100.0, 0.999],
+          [1200.0, 0.999],
+          [1300.0, 0.998],
+          [1400.0, 0.998],
+          [1500.0, 0.997],
+          [1550.0, 0.997],
+          [1600.0, 0.999],
+          [1800.0, 0.998],
+          [2000.0, 0.978],
+          [2200.0, 0.949],
+          [2400.0, 0.832],
+          [2500.0, 0.727]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.8],
+      [100.0, 300.0, 8.7]
+    ],
+    "heat_capacity_j_per_g_k": 0.462,
+    "conductivity_w_per_m_k": 0.82
+  },
+  "mechanical": {
+    "density_g_per_cm3": 4.87,
+    "youngs_modulus_gpa": 122.0,
+    "poisson_ratio": 0.3,
+    "knoop_hardness": 655.0,
+    "stress_optical_1e6_per_mpa": 0.89,
+    "stress_optical_wavelength_nm": 632.8
+  },
+  "chemical": {"stain_fr": 1.0, "water_jogis": 1.0, "acid_jogis": 1.0},
+  "sources": [
+    {
+      "file": "HOYA20260707_include_obsolete.agf",
+      "location": "line 4596",
+      "edition": "20260707 HOYA Optical Glass Catalog"
+    }
+  ]
+}

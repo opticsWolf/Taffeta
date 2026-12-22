@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K-FIR98UV",
+  "codes": {"glass_code": "425978"},
+  "availability": {"status": "standard", "melt_frequency": 4.0},
+  "optical": {
+    "n_d": 1.42537,
+    "v_d": 97.8,
+    "formula_range_nm": [250.0, 2300.0],
+    "partial_dispersion_deviations": {"g,F": 0.0542}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.0158016, -0.0038179076, 0.0058067887, 0.000042558748, 7.6622455e-7, 1.6716816e-9]
+  },
+  "thermo_optic": {
+    "d0": -0.0000203,
+    "d1": -7.73e-9,
+    "d2": 1.17e-11,
+    "e0": 3.55e-7,
+    "e1": 7.78e-10,
+    "lambda_tk_um": 0.111,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 3.0,
+        "samples": [
+          [270.0, 0.993],
+          [280.0, 0.996],
+          [290.0, 0.998],
+          [300.0, 0.999],
+          [310.0, 0.999],
+          [320.0, 0.999],
+          [330.0, 0.999],
+          [340.0, 0.999],
+          [350.0, 0.999],
+          [360.0, 0.999],
+          [370.0, 0.999],
+          [380.0, 0.999],
+          [390.0, 0.999],
+          [400.0, 0.999],
+          [420.0, 0.999],
+          [440.0, 0.999],
+          [460.0, 0.999],
+          [480.0, 0.999],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [800.0, 0.999],
+          [1060.0, 0.999],
+          [1500.0, 0.999],
+          [2000.0, 0.999]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 13.0],
+      [100.0, 300.0, 16.3]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.75},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 4.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 7130",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

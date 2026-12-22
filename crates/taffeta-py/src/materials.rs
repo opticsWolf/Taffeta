@@ -1,4 +1,4 @@
-//! Glass catalogues: the `.agf` reader, the presets and the library a build
+//! Glass catalogues: the glass files, the `.agf` reader, the presets and the library a build
 //! resolves glass names through.
 //!
 //! A `MaterialLibrary` is the only thing a build needs; `Material` is how a
@@ -11,7 +11,8 @@ use pyo3::prelude::*;
 use taffeta::core::fresnel::Index;
 use taffeta::core::material::{Constant, MaterialLibrary as CoreLibrary, Vacuum};
 use taffeta::materials::adapter::NavetteMaterial;
-use taffeta::materials::agf::{AgfCatalog, parse_agf};
+use taffeta::materials::agf::{AgfRecords, read_agf, vendor_of};
+use taffeta::materials::glass_record::load_glass_dir;
 use taffeta::materials::model_glass::ModelGlass;
 
 use crate::error;
@@ -120,6 +121,25 @@ impl Library {
         }
     }
 
+    /// Loads a directory of Taffeta glass files, `<root>/<vendor>/<glass>.json`,
+    /// such as `crates/taffeta-materials/data/glass`.
+    ///
+    /// # Errors
+    /// [`MaterialsError`][crate::error::MaterialsError] when the directory cannot
+    /// be listed or any file in it is not a usable glass.
+    #[staticmethod]
+    fn from_glass_dir(path: &str) -> PyResult<Self> {
+        let loaded = load_glass_dir(std::path::Path::new(path)).map_err(error::materials)?;
+        if let Some((file, problem)) = loaded.skipped.first() {
+            let count = loaded.skipped.len();
+            return Err(error::materials(format!(
+                "{count} unusable glass files, the first is {}: {problem}",
+                file.display()
+            )));
+        }
+        Ok(Self { inner: loaded.library })
+    }
+
     /// Inserts a material under its own name, replacing any entry of that name.
     fn insert(&mut self, material: &Material) {
         self.inner.insert(material.handle());
@@ -201,38 +221,63 @@ impl Library {
 /// A parsed `.agf` glass catalogue.
 #[pyclass(module = "taffeta", name = "AgfCatalog")]
 pub struct Catalogue {
-    /// The parsed file.
-    inner: AgfCatalog,
+    /// The glasses and what could not be read.
+    inner: AgfRecords,
+    /// The glasses that have a usable dispersion formula.
+    library: CoreLibrary,
+}
+
+impl Catalogue {
+    fn read(vendor: &str, file: &str, text: &str) -> PyResult<Self> {
+        let mut inner = read_agf(vendor, file, text);
+        let (library, unusable) = inner.library();
+        inner.findings.extend(unusable);
+        if library.is_empty() && !inner.findings.is_empty() {
+            return Err(error::materials(format!(
+                "no usable glass; {}",
+                inner.findings.join("; ")
+            )));
+        }
+        Ok(Self { inner, library })
+    }
 }
 
 #[pymethods]
 impl Catalogue {
-    /// Parses the text of an `.agf` file.
+    /// Parses the text of an `.agf` file. `vendor` is the scope of the glasses;
+    /// for the known vendors it also selects their meaning of the `ED` and `OD`
+    /// slots.
     ///
     /// # Errors
-    /// [`MaterialsError`][crate::error::MaterialsError] naming the line that is
-    /// wrong.
+    /// [`MaterialsError`][crate::error::MaterialsError] when lines are unreadable
+    /// and no glass is usable. Otherwise the problems are in `findings()`.
     #[staticmethod]
-    fn parse(text: &str) -> PyResult<Self> {
-        Ok(Self {
-            inner: parse_agf(text).map_err(error::materials)?,
-        })
+    #[pyo3(signature = (text, vendor = "AGF"))]
+    fn parse(text: &str, vendor: &str) -> PyResult<Self> {
+        Self::read(vendor, "text", text)
     }
 
-    /// Reads and parses an `.agf` file.
+    /// Reads and parses an `.agf` file. Without `vendor` it is taken from the
+    /// file name, which is itself the scope if it names no known vendor.
     ///
     /// # Errors
-    /// [`MaterialsError`][crate::error::MaterialsError] when the file cannot be
-    /// read or a line is wrong.
+    /// As [`Self::parse`], and when the file cannot be read.
     #[staticmethod]
-    fn from_file(path: &str) -> PyResult<Self> {
-        let text = std::fs::read_to_string(path).map_err(|error| error::materials(format!("{path}: {error}")))?;
-        Self::parse(&text)
+    #[pyo3(signature = (path, vendor = None))]
+    fn from_file(path: &str, vendor: Option<&str>) -> PyResult<Self> {
+        let failed = |message: String| error::materials(format!("{path}: {message}"));
+        let bytes = std::fs::read(path).map_err(|error| failed(error.to_string()))?;
+        let text = taffeta::io::text::decode(&bytes).map_err(|error| failed(error.to_string()))?;
+        let path = std::path::Path::new(path);
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let vendor = vendor.or_else(|| vendor_of(&file)).unwrap_or(&stem);
+        Self::read(vendor, &file, &text)
     }
 
     /// The glasses as a catalogue a build can resolve names through.
     fn library(&self) -> Library {
-        Library::wrap(self.inner.library())
+        Library::wrap(self.library.clone())
     }
 
     /// The glass names in file order.
@@ -240,12 +285,17 @@ impl Catalogue {
         self.inner.glasses.iter().map(|glass| glass.name.clone()).collect()
     }
 
+    /// What could not be read, and the glasses without a usable formula.
+    fn findings(&self) -> Vec<String> {
+        self.inner.findings.clone()
+    }
+
     fn __len__(&self) -> usize {
-        self.inner.len()
+        self.inner.glasses.len()
     }
 
     fn __repr__(&self) -> String {
-        format!("<AgfCatalog {} glasses>", self.inner.len())
+        format!("<AgfCatalog {} glasses>", self.inner.glasses.len())
     }
 }
 
@@ -260,8 +310,9 @@ fn presets() -> Library {
 /// # Errors
 /// See [`Catalogue::parse`].
 #[pyfunction]
-fn parse_agf_text(text: &str) -> PyResult<Catalogue> {
-    Catalogue::parse(text)
+#[pyo3(signature = (text, vendor = "AGF"))]
+fn parse_agf_text(text: &str, vendor: &str) -> PyResult<Catalogue> {
+    Catalogue::parse(text, vendor)
 }
 
 /// Registers the module's classes and functions.

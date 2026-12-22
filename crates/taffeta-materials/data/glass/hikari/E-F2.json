@@ -1,0 +1,64 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-F2",
+  "codes": {"glass_code": "620363"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["Melt Freq: 1"]
+  },
+  "optical": {
+    "n_d": 1.620041,
+    "v_d": 36.258932,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": 0.0045}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.55739282, -0.0107951229, 0.0216807328, 0.00105165979, -0.0000536309816, 7.7466326e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [360.0, 0.05],
+          [370.0, 0.37],
+          [380.0, 0.7],
+          [390.0, 0.86],
+          [400.0, 0.932],
+          [420.0, 0.979],
+          [440.0, 0.988],
+          [460.0, 0.991],
+          [480.0, 0.995],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.998],
+          [700.0, 0.999],
+          [800.0, 0.999],
+          [900.0, 0.999],
+          [1000.0, 0.999],
+          [1200.0, 0.999],
+          [1400.0, 0.999],
+          [1600.0, 0.999],
+          [1800.0, 0.99],
+          [2000.0, 0.979],
+          [2200.0, 0.917],
+          [2400.0, 0.907]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.9]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.69},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 1044", "edition": "Updated 4/2021"}
+  ]
+}

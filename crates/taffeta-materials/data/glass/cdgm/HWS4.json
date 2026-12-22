@@ -1,0 +1,137 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "CDGM",
+  "name": "HWS4",
+  "availability": {
+    "status": "standard",
+    "lists": ["infrared glass"],
+    "remarks": ["infrared glass", "Infrared optical glass"],
+    "relative_price": 413.7,
+    "melt_frequency": "D"
+  },
+  "optical": {
+    "infrared_abbe_numbers": {"10.6": 105.11},
+    "formula_range_nm": [2000.0, 14000.0],
+    "indices": [
+      {"line": "14000", "wavelength_nm": 14000.0, "n": 2.4789},
+      {"line": "13000", "wavelength_nm": 13000.0, "n": 2.4836},
+      {"line": "12500", "wavelength_nm": 12500.0, "n": 2.4857},
+      {"line": "12000", "wavelength_nm": 12000.0, "n": 2.4876},
+      {"line": "11000", "wavelength_nm": 11000.0, "n": 2.4912},
+      {"line": "10600", "wavelength_nm": 10600.0, "n": 2.4925},
+      {"line": "10000", "wavelength_nm": 10000.0, "n": 2.4944},
+      {"line": "9000", "wavelength_nm": 9000.0, "n": 2.4973},
+      {"line": "8000", "wavelength_nm": 8000.0, "n": 2.4999},
+      {"line": "7000", "wavelength_nm": 7000.0, "n": 2.5024},
+      {"line": "6000", "wavelength_nm": 6000.0, "n": 2.5047},
+      {"line": "5000", "wavelength_nm": 5000.0, "n": 2.5071},
+      {"line": "4000", "wavelength_nm": 4000.0, "n": 2.51},
+      {"line": "3000", "wavelength_nm": 3000.0, "n": 2.5145},
+      {"line": "2000", "wavelength_nm": 2000.0, "n": 2.5265}
+    ],
+    "partial_dispersions": {"8000,12500": 0.0142},
+    "partial_dispersion_deviations": {"g,F": 0.0}
+  },
+  "dispersion": {
+    "formula": "herzberger",
+    "coefficients": [2.5081812, 0.063736371, 0.045285398, -0.00015008478, 1.2429335e-7, -6.5821537e-10]
+  },
+  "thermo_optic": {
+    "d0": 0.0000529,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 20.0,
+    "dn_dt": [
+      {
+        "reference": "relative",
+        "line": "5000",
+        "wavelength_nm": 5000.0,
+        "values_1e6_per_k": [
+          [-40.0, 80.0, 57.0]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "8000",
+        "wavelength_nm": 8000.0,
+        "values_1e6_per_k": [
+          [-40.0, 80.0, 56.0]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "14000",
+        "wavelength_nm": 14000.0,
+        "values_1e6_per_k": [
+          [-40.0, 80.0, 56.0]
+        ]
+      }
+    ]
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 2.0,
+        "samples": [
+          [1300.0, 0.983],
+          [1500.0, 0.985],
+          [2000.0, 0.986],
+          [2500.0, 0.987],
+          [3000.0, 0.984],
+          [3500.0, 0.987],
+          [4000.0, 0.988],
+          [4500.0, 0.982],
+          [5000.0, 0.987],
+          [5500.0, 0.988],
+          [6000.0, 0.989],
+          [6500.0, 0.989],
+          [7000.0, 0.988],
+          [7500.0, 0.984],
+          [8000.0, 0.972],
+          [8500.0, 0.985],
+          [9000.0, 0.986],
+          [9500.0, 0.984],
+          [10000.0, 0.983],
+          [10500.0, 0.974],
+          [11000.0, 0.954],
+          [11500.0, 0.918],
+          [12000.0, 0.752],
+          [12500.0, 0.601],
+          [13000.0, 0.622],
+          [13500.0, 0.729],
+          [14000.0, 0.847],
+          [14500.0, 0.892],
+          [15000.0, 0.891],
+          [15500.0, 0.878]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 17.0],
+      [20.0, 120.0, 16.4],
+      [20.0, 300.0, 21.4],
+      [100.0, 300.0, 21.4]
+    ],
+    "transformation_c": 287.0,
+    "yield_point_c": 352.0,
+    "heat_capacity_j_per_g_k": 0.36
+  },
+  "mechanical": {"density_g_per_cm3": 4.41, "youngs_modulus_gpa": 17.89, "shear_modulus_gpa": 6.98, "knoop_hardness": 152.0},
+  "chemical": {
+    "composition": "Ge22As20Se58",
+    "weathering_surface": 1.0,
+    "acid_surface": 1.0,
+    "water_jogis": 1.0,
+    "acid_jogis": 1.0
+  },
+  "sources": [
+    {"file": "CDGM202609.xlsx", "location": "sheet `infrared glass`, row 6", "edition": "2026-09"},
+    {"file": "CDGM-ZEMAX202609.AGF", "location": "line 12069", "edition": "Updated Sep. 2026"}
+  ]
+}

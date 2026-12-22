@@ -1,0 +1,63 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "S-APL",
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.517277,
+    "v_d": 69.56319,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": 0.0034}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.27624, -0.009687465, 0.009233038, 0.0003894085, -0.00003801873, 2.069323e-6]
+  },
+  "thermo_optic": {
+    "d0": -4.5274e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [370.0, 0.901],
+          [380.0, 0.934],
+          [390.0, 0.954],
+          [400.0, 0.964],
+          [420.0, 0.969],
+          [440.0, 0.969],
+          [460.0, 0.97],
+          [480.0, 0.974],
+          [500.0, 0.981],
+          [550.0, 0.992],
+          [600.0, 0.996],
+          [650.0, 0.994],
+          [700.0, 0.996],
+          [800.0, 0.996],
+          [900.0, 0.993]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 9.6],
+      [100.0, 300.0, 11.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.59},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 8237"}
+  ]
+}

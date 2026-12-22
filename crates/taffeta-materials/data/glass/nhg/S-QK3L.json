@@ -1,0 +1,92 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "S-QK3L",
+  "codes": {"glass_code": "487704"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["environmentally improved optical glass"],
+    "relative_price": 2.25,
+    "melt_frequency": 1.0
+  },
+  "optical": {
+    "n_d": 1.487487,
+    "v_d": 70.393467,
+    "formula_range_nm": [280.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": 0.0037}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.18954799, -0.00965634602, 0.00830751905, 0.000365672497, -0.000035472293, 1.87564584e-6]
+  },
+  "thermo_optic": {
+    "d0": -8.43e-6,
+    "d1": 1.76e-8,
+    "d2": -1.61e-11,
+    "e0": 4.36e-7,
+    "e1": -4.66e-11,
+    "lambda_tk_um": 0.12,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.384],
+          [290.0, 0.661],
+          [300.0, 0.846],
+          [310.0, 0.932],
+          [320.0, 0.975],
+          [330.0, 0.979],
+          [340.0, 0.992],
+          [350.0, 0.996],
+          [360.0, 0.998],
+          [370.0, 0.998],
+          [380.0, 0.998],
+          [390.0, 0.998],
+          [400.0, 0.998],
+          [420.0, 0.998],
+          [440.0, 0.998],
+          [460.0, 0.998],
+          [480.0, 0.998],
+          [500.0, 0.998],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.998],
+          [750.0, 0.998],
+          [800.0, 0.998],
+          [850.0, 0.998],
+          [900.0, 0.998],
+          [950.0, 0.998],
+          [1000.0, 0.998],
+          [1060.0, 0.998],
+          [1200.0, 0.998],
+          [1400.0, 0.998],
+          [1600.0, 0.998],
+          [1800.0, 0.99],
+          [2000.0, 0.972],
+          [2200.0, 0.889],
+          [2400.0, 0.856]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 8.8],
+      [100.0, 300.0, 9.8]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.48},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 3.0, "alkali_ar": 1.0, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 432",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

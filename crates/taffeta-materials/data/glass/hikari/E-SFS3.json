@@ -1,0 +1,50 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-SFS3",
+  "codes": {"glass_code": "785263"},
+  "availability": {"status": "obsolete", "melt_frequency": 3.0},
+  "optical": {
+    "n_d": 1.784696,
+    "v_d": 26.295354,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": 0.0134}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.05701152, -0.0132251945, 0.0390853018, 0.0025148016, -0.000131876542, 0.0000224898958]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [370.0, 0.14],
+          [380.0, 0.46],
+          [390.0, 0.7],
+          [400.0, 0.82],
+          [420.0, 0.925],
+          [440.0, 0.959],
+          [460.0, 0.973],
+          [480.0, 0.982],
+          [500.0, 0.99],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.997]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 10.2]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.28},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 3669", "edition": "Updated 4/2021"}
+  ]
+}

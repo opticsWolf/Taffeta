@@ -1,0 +1,67 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "SF58",
+  "codes": {"glass_code": "918215"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"]
+  },
+  "optical": {
+    "n_d": 1.917613,
+    "v_d": 21.51112,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": 0.018}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.92184332, 0.0149262604, 0.552191937, 0.0614139252, 1.11643502, 123.450367]
+  },
+  "thermo_optic": {
+    "d0": 4.98e-6,
+    "d1": 1.68e-8,
+    "d2": -4.44e-11,
+    "e0": 2.37e-6,
+    "e1": 2.39e-9,
+    "lambda_tk_um": 0.28,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 0.0],
+          [390.0, 0.08],
+          [400.0, 0.21],
+          [420.0, 0.53],
+          [460.0, 0.82],
+          [500.0, 0.92],
+          [546.1, 0.964],
+          [580.0, 0.975],
+          [660.0, 0.982],
+          [1060.0, 0.99],
+          [1260.0, 0.99],
+          [1360.0, 0.99],
+          [1529.0, 0.99],
+          [2325.0, 0.77]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 9.0],
+      [20.0, 300.0, 10.1]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 5.95},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 8726",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

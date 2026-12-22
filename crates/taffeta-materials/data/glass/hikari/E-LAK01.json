@@ -1,0 +1,52 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-LAK01",
+  "codes": {"glass_code": "640601"},
+  "availability": {"status": "obsolete", "melt_frequency": 3.0},
+  "optical": {
+    "n_d": 1.639999,
+    "v_d": 60.087359,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0059}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.64816555, -0.0139955727, 0.0152775593, 0.000227366594, 4.86219531e-6, -2.33276501e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [300.0, 0.02],
+          [320.0, 0.19],
+          [340.0, 0.53],
+          [360.0, 0.8],
+          [380.0, 0.929],
+          [400.0, 0.97],
+          [420.0, 0.984],
+          [440.0, 0.988],
+          [460.0, 0.992],
+          [480.0, 0.994],
+          [500.0, 0.996],
+          [550.0, 0.997],
+          [600.0, 0.995],
+          [650.0, 0.996],
+          [700.0, 0.997]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.7]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.01},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 1857", "edition": "Updated 4/2021"}
+  ]
+}

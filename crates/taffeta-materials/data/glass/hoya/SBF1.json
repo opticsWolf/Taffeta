@@ -1,0 +1,72 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HOYA",
+  "name": "SBF1",
+  "codes": {"glass_code": "551495"},
+  "availability": {"status": "obsolete", "relative_price": 5.7},
+  "optical": {
+    "n_d": 1.551151,
+    "v_d": 49.517289,
+    "formula_range_nm": [250.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": -0.0012}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.361583, -0.008786192, 0.01629969, -0.0001317, 0.0000653375, -2.53517e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.01],
+          [320.0, 0.09],
+          [330.0, 0.31],
+          [340.0, 0.55],
+          [350.0, 0.71],
+          [360.0, 0.83],
+          [370.0, 0.893],
+          [380.0, 0.93],
+          [390.0, 0.956],
+          [400.0, 0.974],
+          [420.0, 0.986],
+          [440.0, 0.99],
+          [460.0, 0.993],
+          [480.0, 0.996],
+          [500.0, 0.997],
+          [550.0, 0.998],
+          [600.0, 0.997],
+          [650.0, 0.996],
+          [700.0, 0.996],
+          [750.0, 0.996],
+          [800.0, 0.996],
+          [900.0, 0.997],
+          [1000.0, 0.998],
+          [1060.0, 0.998],
+          [1100.0, 0.998],
+          [1300.0, 0.998],
+          [1550.0, 0.992]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 69.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.72},
+  "chemical": {"water_jogis": 4.0, "acid_jogis": 3.0},
+  "sources": [
+    {
+      "file": "HOYA20260707_include_obsolete.agf",
+      "location": "line 15244",
+      "edition": "20260707 HOYA Optical Glass Catalog"
+    }
+  ]
+}

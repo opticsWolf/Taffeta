@@ -5,7 +5,8 @@
 //! internal transmittance, thermal, mechanical and chemical data — with the
 //! vendor's name and the files it came from. `docs/glass-format.md` describes
 //! the fields. `taffeta-glasscat` writes these files from Zemax AGF catalogues
-//! and vendor workbooks; this module defines the format and reads it back.
+//! and vendor workbooks; this module defines the format and reads it back. The
+//! converted catalogues are in this crate's `data/glass`.
 //!
 //! Files are laid out as `<root>/<vendor>/<glass>.json`:
 //! [`load_glass_dir`] loads such a tree into a
@@ -748,6 +749,19 @@ impl GlassRecord {
             Arc::new(material)
         })
     }
+
+    /// Build the material and add it to `library` under the glass's name and
+    /// aliases, in the vendor's scope.
+    ///
+    /// # Errors
+    /// See [`Self::material`]; the library is then unchanged.
+    pub fn register(&self, library: &mut MaterialLibrary) -> Result<()> {
+        let material = self.material()?;
+        for name in std::iter::once(&self.name).chain(&self.aliases) {
+            library.insert_as_in(&self.vendor, name, Arc::clone(&material));
+        }
+        Ok(())
+    }
 }
 
 /// Read one glass file.
@@ -790,13 +804,8 @@ pub fn load_glass_dir(root: &Path) -> Result<GlassDirectory> {
                     continue;
                 }
             };
-            match record.material() {
-                Ok(material) => {
-                    for name in std::iter::once(&record.name).chain(&record.aliases) {
-                        loaded.library.insert_as_in(&record.vendor, name, Arc::clone(&material));
-                    }
-                }
-                Err(error) => loaded.skipped.push((path, error)),
+            if let Err(error) = record.register(&mut loaded.library) {
+                loaded.skipped.push((path, error));
             }
             loaded.records.push(record);
         }

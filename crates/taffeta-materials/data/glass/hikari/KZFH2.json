@@ -1,0 +1,53 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "KZFH2",
+  "codes": {"glass_code": "672388"},
+  "availability": {"status": "obsolete"},
+  "optical": {
+    "n_d": 1.671629,
+    "v_d": 38.797887,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0059}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.723491, -0.01309285, 0.02374514, 0.0007951295, -0.00001290725, 3.339887e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.01],
+          [330.0, 0.14],
+          [340.0, 0.36],
+          [350.0, 0.56],
+          [360.0, 0.71],
+          [370.0, 0.82],
+          [380.0, 0.89],
+          [390.0, 0.937],
+          [400.0, 0.96],
+          [420.0, 0.984],
+          [440.0, 0.992],
+          [460.0, 0.995],
+          [480.0, 0.999],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 1.0},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 10173", "edition": "Updated 4/2021"}
+  ]
+}

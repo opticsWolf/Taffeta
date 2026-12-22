@@ -1,0 +1,71 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "BASF52",
+  "codes": {"glass_code": "702410"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"]
+  },
+  "optical": {
+    "n_d": 1.70181,
+    "v_d": 41.010234,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": -0.0035}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.63872281, 0.00993238976, 0.184589266, 0.0462893289, 1.00747347, 81.6163799]
+  },
+  "thermo_optic": {
+    "d0": 8.98e-6,
+    "d1": 1.17e-8,
+    "d2": 6.65e-11,
+    "e0": 6.5e-7,
+    "e1": 9.24e-10,
+    "lambda_tk_um": 0.267,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 0.0],
+          [350.0, 0.11],
+          [365.0, 0.36],
+          [370.0, 0.45],
+          [380.0, 0.62],
+          [390.0, 0.73],
+          [400.0, 0.82],
+          [420.0, 0.9],
+          [460.0, 0.963],
+          [500.0, 0.987],
+          [580.0, 0.993],
+          [660.0, 0.994],
+          [700.0, 0.994],
+          [1060.0, 0.995],
+          [1260.0, 0.9925],
+          [1360.0, 0.99125],
+          [1529.0, 0.99],
+          [2325.0, 0.57]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 5.2],
+      [20.0, 300.0, 6.2]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.96},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 5339",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

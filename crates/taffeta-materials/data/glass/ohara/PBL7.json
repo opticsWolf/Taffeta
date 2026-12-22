@@ -1,0 +1,47 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "PBL7",
+  "codes": {"glass_code": "549456"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.548689,
+    "v_d": 45.555746,
+    "formula_range_nm": [334.0, 2325.0]
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.3529256, -0.0089081938, 0.015048987, 0.00070028858, -0.000047518872, 3.8995587e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 25.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 1.0],
+          [350.0, 1.0],
+          [365.0, 1.0],
+          [370.0, 1.0],
+          [380.0, 1.0],
+          [390.0, 1.0],
+          [400.0, 1.0],
+          [420.0, 1.0],
+          [460.0, 1.0],
+          [500.0, 1.0],
+          [660.0, 1.0],
+          [1060.0, 1.0],
+          [1529.0, 1.0],
+          [2325.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 7107"}
+  ]
+}

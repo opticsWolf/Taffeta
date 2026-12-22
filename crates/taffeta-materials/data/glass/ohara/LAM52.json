@@ -1,0 +1,61 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "LAM52",
+  "codes": {"glass_code": "720437"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.72,
+    "v_d": 43.705625,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": -0.0008}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.888081, -0.01133043, 0.02306135, 0.001004485, -0.00005630208, 5.248466e-6]
+  },
+  "thermo_optic": {
+    "d0": -8.8015e-7,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [400.0, 0.905],
+          [420.0, 0.957],
+          [440.0, 0.973],
+          [460.0, 0.98],
+          [480.0, 0.986],
+          [500.0, 0.991],
+          [550.0, 0.995],
+          [600.0, 0.994],
+          [650.0, 0.994],
+          [700.0, 0.995],
+          [800.0, 0.997],
+          [900.0, 0.998]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 8.0],
+      [100.0, 300.0, 9.1]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.15},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 5551"}
+  ]
+}

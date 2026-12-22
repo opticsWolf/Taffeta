@@ -1,0 +1,61 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "BAH11",
+  "codes": {"glass_code": "667483"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.666718,
+    "v_d": 48.317266,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": -0.0013}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.717567, -0.008666231, 0.02116288, 0.0001530768, 0.00003227309, 6.602266e-8]
+  },
+  "thermo_optic": {
+    "d0": 3.0607e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [400.0, 0.935],
+          [420.0, 0.972],
+          [440.0, 0.981],
+          [460.0, 0.986],
+          [480.0, 0.99],
+          [500.0, 0.993],
+          [550.0, 0.997],
+          [600.0, 0.996],
+          [650.0, 0.995],
+          [700.0, 0.996],
+          [800.0, 0.998],
+          [900.0, 0.998]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.4],
+      [100.0, 300.0, 8.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.81},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 840"}
+  ]
+}

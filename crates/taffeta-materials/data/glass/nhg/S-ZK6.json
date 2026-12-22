@@ -1,0 +1,90 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "S-ZK6",
+  "codes": {"glass_code": "613586"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["environmentally improved optical glass"],
+    "relative_price": 2.2,
+    "melt_frequency": 2.0
+  },
+  "optical": {
+    "n_d": 1.612716,
+    "v_d": 58.605083,
+    "formula_range_nm": [300.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": -0.0004}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.5595514, -0.0100093149, 0.0142930361, 0.000466646324, -0.0000270113303, 1.35057919e-6]
+  },
+  "thermo_optic": {
+    "d0": -6.1e-8,
+    "d1": 1.58e-8,
+    "d2": -1.22e-11,
+    "e0": 4.83e-7,
+    "e1": 8.41e-10,
+    "lambda_tk_um": 0.269,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [300.0, 0.041],
+          [310.0, 0.145],
+          [320.0, 0.326],
+          [330.0, 0.536],
+          [340.0, 0.709],
+          [350.0, 0.83],
+          [360.0, 0.908],
+          [370.0, 0.952],
+          [380.0, 0.971],
+          [390.0, 0.982],
+          [400.0, 0.99],
+          [420.0, 0.995],
+          [440.0, 0.998],
+          [460.0, 0.998],
+          [480.0, 0.998],
+          [500.0, 0.998],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.998],
+          [750.0, 0.998],
+          [800.0, 0.998],
+          [850.0, 0.998],
+          [900.0, 0.998],
+          [950.0, 0.998],
+          [1000.0, 0.998],
+          [1060.0, 0.998],
+          [1200.0, 0.998],
+          [1400.0, 0.998],
+          [1600.0, 0.998],
+          [1800.0, 0.998],
+          [2000.0, 0.986],
+          [2200.0, 0.927],
+          [2400.0, 0.844]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 6.3],
+      [100.0, 300.0, 8.1]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.59},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 3.0, "alkali_ar": 2.0, "phosphate_pr": 2.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 1770",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

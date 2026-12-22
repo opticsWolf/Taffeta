@@ -1,0 +1,62 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "D263TECO",
+  "availability": {
+    "status": "special",
+    "remarks": ["Clear borosilicate glass of high chemical resistance"]
+  },
+  "optical": {
+    "n_d": 1.523303,
+    "v_d": 54.5172,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": 0.0}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.23795755, 0.00863080926, 0.0466468888, 0.0469074501, 2.46700556, 264.146296]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [334.0, 0.02],
+          [350.0, 0.586],
+          [365.0, 0.895],
+          [370.0, 0.93],
+          [380.0, 0.954],
+          [390.0, 0.974],
+          [400.0, 0.981],
+          [420.0, 0.985],
+          [460.0, 0.987],
+          [500.0, 0.992],
+          [580.0, 0.998],
+          [660.0, 0.998],
+          [700.0, 0.998],
+          [850.0, 0.994],
+          [1060.0, 1.0],
+          [1260.0, 0.998],
+          [1529.0, 0.991],
+          [1970.0, 0.966],
+          [2325.0, 0.846]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.2]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.51},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 5643",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

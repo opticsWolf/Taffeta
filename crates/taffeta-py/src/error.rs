@@ -11,7 +11,7 @@
 //!     ├── WaveguideError      taffeta::waveguide::Error
 //!     ├── CoatingError        taffeta::coatings::CoatingError
 //!     ├── FormatError         taffeta::io::FormatParseError, DecodeError
-//!     └── MaterialsError      taffeta::materials::AgfError, TableError
+//!     └── MaterialsError      taffeta::materials::Error, TableError
 //! ```
 //!
 //! The message is the Rust `Display` text, unchanged: those messages name the

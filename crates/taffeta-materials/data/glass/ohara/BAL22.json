@@ -1,0 +1,62 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "BAL22",
+  "codes": {"glass_code": "569632"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.568729,
+    "v_d": 63.162358,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": -0.0029}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.428819, -0.01160085, 0.01108574, 0.00063122, -0.00006395123, 3.440011e-6]
+  },
+  "thermo_optic": {
+    "d0": 3.1613e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [370.0, 0.926],
+          [380.0, 0.95],
+          [390.0, 0.97],
+          [400.0, 0.981],
+          [420.0, 0.987],
+          [440.0, 0.987],
+          [460.0, 0.99],
+          [480.0, 0.992],
+          [500.0, 0.994],
+          [550.0, 0.996],
+          [600.0, 0.995],
+          [650.0, 0.994],
+          [700.0, 0.996]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.6],
+      [100.0, 300.0, 7.9]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.06},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 1502"}
+  ]
+}

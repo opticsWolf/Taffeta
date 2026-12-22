@@ -1,0 +1,63 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "BAM12",
+  "codes": {"glass_code": "639449"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.6393,
+    "v_d": 44.878032,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": -0.0001}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.628582, -0.009085873, 0.0195519, 0.0006698928, -0.00002510153, 3.047777e-6]
+  },
+  "thermo_optic": {
+    "d0": 3.9903e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [380.0, 0.916],
+          [390.0, 0.946],
+          [400.0, 0.966],
+          [420.0, 0.982],
+          [440.0, 0.988],
+          [460.0, 0.991],
+          [480.0, 0.994],
+          [500.0, 0.996],
+          [550.0, 0.997],
+          [600.0, 0.997],
+          [650.0, 0.996],
+          [700.0, 0.997],
+          [800.0, 0.997],
+          [900.0, 0.997]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.6],
+      [100.0, 300.0, 8.7]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.8},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 1830"}
+  ]
+}

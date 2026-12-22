@@ -1,0 +1,254 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "S-LAL54",
+  "codes": {"glass_code": "651562", "glass_code_e": "654559"},
+  "availability": {
+    "status": "obsolete",
+    "lists": ["Special Order Glass -6 Decimal", "I-Line Glass Types - 6 Decimal"],
+    "remarks": ["特注化時期 2021年", "discontinued"]
+  },
+  "optical": {
+    "n_d": 1.650996,
+    "v_d": 56.163717,
+    "n_e": 1.653758,
+    "v_e": 55.89,
+    "n_f_minus_n_c": 0.011591,
+    "n_f_prime_minus_n_c_prime": 0.011697,
+    "formula_range_nm": [365.015, 2325.42],
+    "indices": [
+      {"line": "2325.4", "wavelength_nm": 2325.42, "n": 1.618926},
+      {"line": "1970.1", "wavelength_nm": 1970.09, "n": 1.624719},
+      {"line": "1529.6", "wavelength_nm": 1529.582, "n": 1.630895},
+      {"line": "1128.6", "wavelength_nm": 1128.64, "n": 1.636344},
+      {"line": "t", "wavelength_nm": 1013.98, "n": 1.638155},
+      {"line": "s", "wavelength_nm": 852.11, "n": 1.641326},
+      {"line": "A'", "wavelength_nm": 768.195, "n": 1.6435},
+      {"line": "r", "wavelength_nm": 706.5188, "n": 1.645494},
+      {"line": "C", "wavelength_nm": 656.2725, "n": 1.647485},
+      {"line": "C'", "wavelength_nm": 643.8469, "n": 1.648043},
+      {"line": "632.8", "wavelength_nm": 632.8, "n": 1.648564},
+      {"line": "D", "wavelength_nm": 589.2938, "n": 1.650893},
+      {"line": "d", "wavelength_nm": 587.5618, "n": 1.650996},
+      {"line": "e", "wavelength_nm": 546.074, "n": 1.653758},
+      {"line": "F", "wavelength_nm": 486.1327, "n": 1.659076},
+      {"line": "F'", "wavelength_nm": 479.9914, "n": 1.65974},
+      {"line": "He-Cd", "wavelength_nm": 441.57, "n": 1.664586},
+      {"line": "g", "wavelength_nm": 435.8343, "n": 1.66543},
+      {"line": "h", "wavelength_nm": 404.6561, "n": 1.670729},
+      {"line": "i", "wavelength_nm": 365.0146, "n": 1.679819}
+    ],
+    "partial_dispersions": {
+      "C',t": 0.009888,
+      "C,A'": 0.003985,
+      "C,t": 0.00933,
+      "F',e": 0.005982,
+      "d,C": 0.003511,
+      "e,C": 0.006273,
+      "e,C'": 0.005715,
+      "g,F": 0.006354,
+      "g,d": 0.014434,
+      "h,g": 0.005299,
+      "i,F'": 0.020079,
+      "i,g": 0.014389
+    },
+    "relative_partial_dispersions": {
+      "C,A'": 0.3438,
+      "C,t": 0.8049,
+      "d,C": 0.3029,
+      "e,C": 0.5412,
+      "g,F": 0.5482,
+      "g,d": 1.2453,
+      "h,g": 0.4572,
+      "i,g": 1.2414
+    },
+    "relative_partial_dispersions_e": {"C',t": 0.8453, "F',e": 0.5114, "e,C'": 0.4886, "i,F'": 1.7166},
+    "partial_dispersion_deviations": {"C,A'": -0.0001, "C,t": -0.0053, "g,F": -0.0024, "g,d": -0.0028, "i,g": -0.0134}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.41910189, 0.00726647428, 0.258416881, 0.0263842499, 1.07385537, 102.555463]
+  },
+  "thermo_optic": {
+    "d0": -1.76e-6,
+    "d1": 1.3e-8,
+    "d2": -3.27e-11,
+    "e0": 3.37e-7,
+    "e1": 4.72e-10,
+    "lambda_tk_um": 0.262,
+    "reference_temperature_c": 25.0,
+    "dn_dt": [
+      {
+        "reference": "relative",
+        "line": "t",
+        "wavelength_nm": 1013.98,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 0.6],
+          [-20.0, 0.0, 0.7],
+          [0.0, 20.0, 0.7],
+          [20.0, 40.0, 0.7],
+          [40.0, 60.0, 0.8],
+          [60.0, 80.0, 0.9]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "C'",
+        "wavelength_nm": 643.8469,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 0.8],
+          [-20.0, 0.0, 0.9],
+          [0.0, 20.0, 1.0],
+          [20.0, 40.0, 1.1],
+          [40.0, 60.0, 1.2],
+          [60.0, 80.0, 1.3]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "632.8",
+        "wavelength_nm": 632.8,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 0.8],
+          [-20.0, 0.0, 0.9],
+          [0.0, 20.0, 1.0],
+          [20.0, 40.0, 1.1],
+          [40.0, 60.0, 1.2],
+          [60.0, 80.0, 1.3]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "D",
+        "wavelength_nm": 589.2938,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 0.9],
+          [-20.0, 0.0, 1.0],
+          [0.0, 20.0, 1.1],
+          [20.0, 40.0, 1.2],
+          [40.0, 60.0, 1.3],
+          [60.0, 80.0, 1.4]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "e",
+        "wavelength_nm": 546.074,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 1.0],
+          [-20.0, 0.0, 1.2],
+          [0.0, 20.0, 1.3],
+          [20.0, 40.0, 1.4],
+          [40.0, 60.0, 1.5],
+          [60.0, 80.0, 1.6]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "F'",
+        "wavelength_nm": 479.9914,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 1.4],
+          [-20.0, 0.0, 1.5],
+          [0.0, 20.0, 1.6],
+          [20.0, 40.0, 1.7],
+          [40.0, 60.0, 1.8],
+          [60.0, 80.0, 2.0]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "g",
+        "wavelength_nm": 435.8343,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 1.7],
+          [-20.0, 0.0, 1.8],
+          [0.0, 20.0, 1.9],
+          [20.0, 40.0, 2.1],
+          [40.0, 60.0, 2.2],
+          [60.0, 80.0, 2.4]
+        ]
+      }
+    ]
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.0],
+          [330.0, 0.13],
+          [340.0, 0.44],
+          [350.0, 0.71],
+          [360.0, 0.85],
+          [370.0, 0.919],
+          [380.0, 0.953],
+          [390.0, 0.97],
+          [400.0, 0.98],
+          [420.0, 0.988],
+          [440.0, 0.991],
+          [460.0, 0.993],
+          [480.0, 0.995],
+          [500.0, 0.997],
+          [550.0, 0.999],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.999],
+          [800.0, 0.999],
+          [900.0, 0.998],
+          [1000.0, 0.998],
+          [1200.0, 0.998],
+          [1400.0, 0.993],
+          [1600.0, 0.993],
+          [1800.0, 0.985],
+          [2000.0, 0.969],
+          [2200.0, 0.913],
+          [2400.0, 0.78]
+        ]
+      }
+    ],
+    "lambda_80_nm": 365.0,
+    "lambda_5_nm": 325.0
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.1],
+      [100.0, 300.0, 8.3]
+    ],
+    "transformation_c": 651.0,
+    "yield_point_c": 675.0,
+    "strain_point_c": 604.0,
+    "annealing_point_c": 631.0,
+    "softening_point_c": 723.0,
+    "conductivity_w_per_m_k": 0.761
+  },
+  "mechanical": {
+    "density_g_per_cm3": 3.82,
+    "youngs_modulus_gpa": 87.7,
+    "shear_modulus_gpa": 34.3,
+    "poisson_ratio": 0.277,
+    "knoop_hardness": 530.0,
+    "knoop_group": 5.0,
+    "abrasion_jogis": 170.0,
+    "stress_optical_1e6_per_mpa": 1.66
+  },
+  "chemical": {"climatic_cr": 3.0, "acid_sr": 53.0, "phosphate_pr": 4.2, "water_jogis": 3.0, "acid_jogis": 5.0},
+  "sources": [
+    {
+      "file": "ohara-catalog-special-order-glass-20250312-S-6dec.xlsx",
+      "location": "sheet `Special Order Glass -6 Decimal`, row 9",
+      "edition": "2025-03-12"
+    },
+    {
+      "file": "ohara-catalog-i-line-glass-20250312-6dec.xlsx",
+      "location": "sheet `I-Line Glass Types - 6 Decimal`, row 7",
+      "edition": "2025-03-12"
+    },
+    {"file": "OHARA_261118.AGF", "location": "line 11944"}
+  ]
+}

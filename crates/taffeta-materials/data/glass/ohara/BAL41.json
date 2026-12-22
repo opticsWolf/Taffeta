@@ -1,0 +1,64 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "BAL41",
+  "codes": {"glass_code": "564607"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.563839,
+    "v_d": 60.695914,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": -0.0029}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.410742, -0.010238, 0.01233414, 0.0003782378, -0.00002550448, 1.456385e-6]
+  },
+  "thermo_optic": {
+    "d0": 4.4071e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [350.0, 0.907],
+          [360.0, 0.948],
+          [370.0, 0.97],
+          [380.0, 0.98],
+          [390.0, 0.987],
+          [400.0, 0.992],
+          [420.0, 0.993],
+          [440.0, 0.993],
+          [460.0, 0.995],
+          [480.0, 0.996],
+          [500.0, 0.997],
+          [550.0, 0.998],
+          [600.0, 0.997],
+          [650.0, 0.997],
+          [700.0, 0.997]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.8],
+      [100.0, 300.0, 9.1]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.78},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 1588"}
+  ]
+}

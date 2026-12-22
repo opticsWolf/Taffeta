@@ -154,6 +154,14 @@ def test_the_agf_reader_makes_a_catalogue(tmp_path: Path) -> None:
     path = tmp_path / "glasses.agf"
     path.write_text(AGF, encoding="utf-8")
     assert taffeta.AgfCatalog.from_file(str(path)).names() == catalogue.names()
+    assert catalogue.findings() == []
+
+    # An unreadable glass is reported, and does not take the others with it.
+    partly = taffeta.parse_agf_text(AGF + "NM BAD 2 0 1.5 60 0 3 3 0\nCD _ 1 2\n")
+    assert not partly.library().contains("BAD") and partly.library().contains("F2")
+    assert any("BAD" in finding for finding in partly.findings())
+    with pytest.raises(taffeta.MaterialsError):
+        taffeta.parse_agf_text("NM BAD 2 0 1.5 60 0 3 3 0\nCD _ 1 2\n")
 
     # A model glass and a constant index are the other two ways into a catalogue.
     built = taffeta.presets()
@@ -166,6 +174,15 @@ def test_the_agf_reader_makes_a_catalogue(tmp_path: Path) -> None:
     assert flat is not None and flat.n(400.0) == pytest.approx(1.5)
     assert built.closest_name("MODELX") == "MODEL"
     assert len(built) > 0 and "N-SK16" in built.names()
+
+
+def test_the_glass_files_make_a_catalogue() -> None:
+    """The vendor catalogues in the repository load, all of them."""
+    root = Path(__file__).parents[2] / "taffeta-materials" / "data" / "glass"
+    library = taffeta.MaterialLibrary.from_glass_dir(str(root))
+    glass = library.get("N-BK7")
+    assert glass is not None and glass.n(D_LINE) == pytest.approx(1.5168, abs=1e-5)
+    assert library.contains("H-K9L")
 
 
 def test_a_catalogue_from_agf_drives_a_build(tmp_path: Path) -> None:

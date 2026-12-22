@@ -22,6 +22,18 @@ starts with a header comment naming the source repository, commit and path
 | [pbrt-v4](https://github.com/mmp/pbrt-v4) (`.references/pbrt-v4/`) | Apache-2.0 | Matt Pharr, Wenzel Jakob, and Greg Humphreys | `20e41fd83789f12550e2c31b2047898c9e20e46c` | Code source (hero-wavelength visible PDF/inverse CDF and secondary termination rule in taffeta-core) |
 | [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) (`.references/mitsuba3/`) | BSD-3-Clause | Wenzel Jakob and contributors | `c174d23dd15e6761da0c4575788c1b90041301d0` | Code source (`sample_shifted` rotation and inverse-PDF weight convention in taffeta-core) |
 
+## Glass catalogue data
+
+`crates/taffeta-materials/data/glass` holds published property values of optical
+glasses, converted by `taffeta-glasscat` from the catalogues of SCHOTT, OHARA,
+HOYA, CDGM, NHG, HIKARI and SUMITA. Each file names the documents and editions it
+was built from. The values remain the vendors' data, and glass names are their
+trademarks; the vendors' files state no redistribution licence, and Taffeta's
+own licence does not extend to this data. The vendors' current catalogues are
+authoritative.
+
+## Licence
+
 Taffeta itself is licensed under the Mozilla Public License 2.0 (`LICENSE`).
 The code adapted from OpticsLab and tpt-optics is used under the MIT option of
 their dual licence, and the Optiland translations under its MIT licence. That

@@ -1,0 +1,64 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "BSM2",
+  "codes": {"glass_code": "607568"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.607379,
+    "v_d": 56.815789,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": -0.001}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.540784, -0.00928151, 0.01490321, 0.0003779065, -0.00001245295, 7.093602e-7]
+  },
+  "thermo_optic": {
+    "d0": -4.2303e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [350.0, 0.918],
+          [360.0, 0.955],
+          [370.0, 0.975],
+          [380.0, 0.984],
+          [390.0, 0.989],
+          [400.0, 0.993],
+          [420.0, 0.995],
+          [440.0, 0.995],
+          [460.0, 0.996],
+          [480.0, 0.996],
+          [500.0, 0.997],
+          [550.0, 0.998],
+          [600.0, 0.997],
+          [650.0, 0.997],
+          [700.0, 0.997]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.3],
+      [100.0, 300.0, 7.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.54},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 2474"}
+  ]
+}

@@ -1,0 +1,77 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "LAKL12",
+  "codes": {"glass_code": "678549.332"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old, was replaced by N-LAK12"]
+  },
+  "optical": {
+    "n_d": 1.6779,
+    "v_d": 54.92,
+    "formula_range_nm": [320.0, 2500.0],
+    "partial_dispersion_deviations": {"g,F": -0.0062}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.28115389, 0.00636439821, 0.482607607, 0.0213764262, 1.16553538, 93.2771532]
+  },
+  "thermo_optic": {
+    "d0": 2.26e-6,
+    "d1": 1.05e-8,
+    "d2": -8.4e-12,
+    "e0": 4.57e-7,
+    "e1": 5.86e-10,
+    "lambda_tk_um": 0.21,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [320.0, 0.08],
+          [334.0, 0.24],
+          [350.0, 0.54],
+          [365.0, 0.77],
+          [370.0, 0.82],
+          [380.0, 0.89],
+          [390.0, 0.93],
+          [400.0, 0.953],
+          [405.0, 0.958],
+          [420.0, 0.966],
+          [436.0, 0.97],
+          [460.0, 0.977],
+          [500.0, 0.989],
+          [546.0, 0.9925],
+          [580.0, 0.992],
+          [620.0, 0.992],
+          [660.0, 0.993],
+          [700.0, 0.993],
+          [1060.0, 0.992],
+          [1530.0, 0.982],
+          [1970.0, 0.91],
+          [2325.0, 0.55],
+          [2500.0, 0.26]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.8],
+      [20.0, 300.0, 8.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.32},
+  "chemical": {"climatic_cr": 3.0, "stain_fr": 3.0, "acid_sr": 53.3, "alkali_ar": 2.2, "phosphate_pr": 3.3},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 7015",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

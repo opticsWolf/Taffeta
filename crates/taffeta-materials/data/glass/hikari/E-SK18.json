@@ -1,0 +1,38 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-SK18",
+  "availability": {"status": "obsolete", "melt_frequency": 3.0},
+  "optical": {
+    "n_d": 1.63854,
+    "v_d": 55.479598,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0021}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.65253732, -0.0207076891, 0.00823565189, 0.00259890034, -0.00030272324, 0.00001591967]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 8.1]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.67},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 3943", "edition": "Updated 4/2021"}
+  ]
+}

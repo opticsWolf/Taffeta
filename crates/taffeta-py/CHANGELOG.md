@@ -11,6 +11,19 @@ owner to take.
 
 ## Unreleased
 
+### Glass catalogues
+
+- **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as
+  the vendor catalogues in `crates/taffeta-materials/data/glass`.
+- **`AgfCatalog`** uses the reader of the glass converter. It now accepts
+  zero-padded `CD` lines and formula 13, reads `TD` in the SI units the files use
+  (before, `dn/dT` was far too small), and decodes non-UTF-8 files. An
+  unreadable line no longer rejects the file: it is listed in the new
+  `findings()`. `parse`, `from_file` and `parse_agf_text` take an optional `vendor`.
+- **`presets()`** builds its Schott and Ohara glasses from those glass files. The
+  indices are unchanged; the glasses now have the vendor's `dn/dT` and stated
+  wavelength range.
+
 ### The coating side, and the in-coupler as a part of its own
 
 #### Added

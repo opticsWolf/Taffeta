@@ -1,0 +1,58 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "LAF7",
+  "codes": {"glass_code": "750352"},
+  "availability": {"status": "obsolete"},
+  "optical": {
+    "n_d": 1.749501,
+    "v_d": 35.186731,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0027}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.871638, 0.05586319, 0.08260113, -0.01257133, 0.00171414, -0.00007977217]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.0],
+          [330.0, 0.0],
+          [340.0, 0.12],
+          [350.0, 0.44],
+          [360.0, 0.68],
+          [370.0, 0.81],
+          [380.0, 0.89],
+          [390.0, 0.931],
+          [400.0, 0.955],
+          [420.0, 0.979],
+          [440.0, 0.99],
+          [460.0, 0.995],
+          [480.0, 0.999],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.3]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.41},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 10285", "edition": "Updated 4/2021"}
+  ]
+}

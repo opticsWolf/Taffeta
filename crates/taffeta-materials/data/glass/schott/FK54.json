@@ -1,0 +1,67 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "FK54",
+  "codes": {"glass_code": "437907"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"]
+  },
+  "optical": {
+    "n_d": 1.437,
+    "v_d": 90.702365,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": 0.0418}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [0.745320416, 0.00358171563, 0.302330101, 0.0122884773, 1.01885, 213.01745]
+  },
+  "thermo_optic": {
+    "d0": -0.0000198,
+    "d1": -1.04e-8,
+    "d2": 2.37e-11,
+    "e0": 4.17e-7,
+    "e1": 3.1e-10,
+    "lambda_tk_um": 0.085,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 0.83],
+          [350.0, 0.94],
+          [365.0, 0.978],
+          [370.0, 0.982],
+          [380.0, 0.985],
+          [390.0, 0.986],
+          [400.0, 0.986],
+          [420.0, 0.986],
+          [460.0, 0.988],
+          [500.0, 0.988],
+          [660.0, 0.99],
+          [1060.0, 0.992],
+          [1529.0, 0.992],
+          [2325.0, 0.99]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 14.6],
+      [20.0, 300.0, 16.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.18},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 6012",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

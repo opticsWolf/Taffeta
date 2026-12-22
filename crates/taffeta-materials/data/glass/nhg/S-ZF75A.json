@@ -1,0 +1,81 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "S-ZF75A",
+  "codes": {"glass_code": "946180"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["environmentally improved optical glass"],
+    "relative_price": 14.5,
+    "melt_frequency": 1.0
+  },
+  "optical": {
+    "n_d": 1.945948,
+    "v_d": 17.988963,
+    "formula_range_nm": [390.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": 0.0412}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.55084508, -0.0193992631, 0.0682201738, 0.00585319322, -0.000421740063, 0.0000866214086]
+  },
+  "thermo_optic": {
+    "d0": -2.3e-6,
+    "d1": 1.66e-8,
+    "d2": -7.59e-12,
+    "e0": 1.12e-6,
+    "e1": 1.62e-9,
+    "lambda_tk_um": 0.33,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [390.0, 0.033],
+          [400.0, 0.298],
+          [420.0, 0.756],
+          [440.0, 0.853],
+          [460.0, 0.894],
+          [480.0, 0.921],
+          [500.0, 0.941],
+          [550.0, 0.986],
+          [600.0, 0.99],
+          [650.0, 0.994],
+          [700.0, 0.994],
+          [750.0, 0.994],
+          [800.0, 0.994],
+          [850.0, 0.994],
+          [900.0, 0.994],
+          [950.0, 0.994],
+          [1000.0, 0.994],
+          [1060.0, 0.994],
+          [1200.0, 0.994],
+          [1400.0, 0.994],
+          [1600.0, 0.994],
+          [1800.0, 0.994],
+          [2000.0, 0.994],
+          [2200.0, 0.964],
+          [2400.0, 0.945]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 5.5],
+      [100.0, 300.0, 7.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.53},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 1.0, "alkali_ar": 1.0, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 7136",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

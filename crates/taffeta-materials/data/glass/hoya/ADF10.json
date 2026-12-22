@@ -1,0 +1,72 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HOYA",
+  "name": "ADF10",
+  "codes": {"glass_code": "613444"},
+  "availability": {"status": "obsolete"},
+  "optical": {
+    "n_d": 1.613102,
+    "v_d": 44.361138,
+    "formula_range_nm": [250.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": -0.01}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.549248, -0.01450322, 0.01849175, 0.0005148459, -5.48863e-6, 1.49981e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.01],
+          [300.0, 0.13],
+          [310.0, 0.34],
+          [320.0, 0.51],
+          [330.0, 0.64],
+          [340.0, 0.75],
+          [350.0, 0.83],
+          [360.0, 0.89],
+          [370.0, 0.933],
+          [380.0, 0.959],
+          [390.0, 0.972],
+          [400.0, 0.982],
+          [420.0, 0.99],
+          [440.0, 0.992],
+          [460.0, 0.997],
+          [480.0, 0.999],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [750.0, 0.0],
+          [800.0, 0.0],
+          [900.0, 0.0],
+          [1000.0, 0.0],
+          [1060.0, 0.0],
+          [1100.0, 0.0],
+          [1300.0, 0.0],
+          [1550.0, 0.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 67.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.15},
+  "chemical": {"water_jogis": 5.0, "acid_jogis": 6.0},
+  "sources": [
+    {
+      "file": "HOYA20260707_include_obsolete.agf",
+      "location": "line 10823",
+      "edition": "20260707 HOYA Optical Glass Catalog"
+    }
+  ]
+}

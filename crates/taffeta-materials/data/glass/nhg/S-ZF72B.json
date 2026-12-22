@@ -1,0 +1,81 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "S-ZF72B",
+  "codes": {"glass_code": "923189"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["environmentally improved optical glass"],
+    "relative_price": 13.5,
+    "melt_frequency": 1.0
+  },
+  "optical": {
+    "n_d": 1.922857,
+    "v_d": 18.899816,
+    "formula_range_nm": [390.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": 0.0377}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.47907547, -0.0182056514, 0.0644069814, 0.00467488595, -0.000234014347, 0.0000637833754]
+  },
+  "thermo_optic": {
+    "d0": -3.91e-6,
+    "d1": 1.21e-8,
+    "d2": -2.37e-11,
+    "e0": 1.14e-6,
+    "e1": 1.61e-9,
+    "lambda_tk_um": 0.325,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [390.0, 0.066],
+          [400.0, 0.41],
+          [420.0, 0.788],
+          [440.0, 0.875],
+          [460.0, 0.915],
+          [480.0, 0.938],
+          [500.0, 0.954],
+          [550.0, 0.981],
+          [600.0, 0.994],
+          [650.0, 0.994],
+          [700.0, 0.994],
+          [750.0, 0.994],
+          [800.0, 0.994],
+          [850.0, 0.994],
+          [900.0, 0.994],
+          [950.0, 0.994],
+          [1000.0, 0.994],
+          [1060.0, 0.994],
+          [1200.0, 0.994],
+          [1400.0, 0.994],
+          [1600.0, 0.994],
+          [1800.0, 0.994],
+          [2000.0, 0.994],
+          [2200.0, 0.99],
+          [2400.0, 0.966]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 6.6],
+      [100.0, 300.0, 8.2]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.57},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 1.0, "alkali_ar": 1.0, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 7008",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

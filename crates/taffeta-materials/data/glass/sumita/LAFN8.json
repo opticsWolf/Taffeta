@@ -1,0 +1,68 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "LAFN8",
+  "codes": {"glass_code": "756476"},
+  "availability": {"status": "obsolete", "melt_frequency": 5.0, "exclude_from_substitution": true},
+  "optical": {
+    "n_d": 1.756,
+    "v_d": 47.6,
+    "formula_range_nm": [270.0, 2000.0],
+    "partial_dispersion_deviations": {"g,F": -0.0102}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.009232, -0.0110743, 0.02667775, -0.00008965188, 0.00007261935, -2.245528e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [270.0, 0.0],
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.029],
+          [330.0, 0.192],
+          [340.0, 0.425],
+          [350.0, 0.625],
+          [360.0, 0.763],
+          [370.0, 0.86],
+          [380.0, 0.919],
+          [390.0, 0.95],
+          [400.0, 0.965],
+          [420.0, 0.982],
+          [440.0, 0.988],
+          [460.0, 0.99],
+          [480.0, 0.995],
+          [500.0, 0.995],
+          [550.0, 0.997],
+          [600.0, 0.997],
+          [700.0, 0.997],
+          [800.0, 0.998],
+          [1060.0, 0.998],
+          [1500.0, 0.971],
+          [2000.0, 0.968]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 8.4]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.07},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 4.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 10868",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

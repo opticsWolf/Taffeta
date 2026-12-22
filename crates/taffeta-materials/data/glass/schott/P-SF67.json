@@ -1,0 +1,211 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "P-SF67",
+  "codes": {"glass_code": "907214.424"},
+  "availability": {
+    "status": "obsolete",
+    "lists": ["Inquiry glasses"],
+    "remarks": ["suitable for precision molding, inquiry glass", "inquiry glass suitable for precision molding"]
+  },
+  "optical": {
+    "n_d": 1.9068,
+    "v_d": 21.4,
+    "n_e": 1.91675,
+    "v_e": 21.23,
+    "n_f_minus_n_c": 0.042374,
+    "n_f_prime_minus_n_c_prime": 0.043191,
+    "formula_range_nm": [390.0, 2500.0],
+    "indices": [
+      {"line": "2325.4", "wavelength_nm": 2325.42, "n": 1.83479},
+      {"line": "1970.1", "wavelength_nm": 1970.09, "n": 1.8428},
+      {"line": "1529.6", "wavelength_nm": 1529.582, "n": 1.85235},
+      {"line": "1060.0", "wavelength_nm": 1060.0, "n": 1.86543},
+      {"line": "t", "wavelength_nm": 1013.98, "n": 1.86727},
+      {"line": "s", "wavelength_nm": 852.11, "n": 1.87574},
+      {"line": "r", "wavelength_nm": 706.5188, "n": 1.88833},
+      {"line": "C", "wavelength_nm": 656.2725, "n": 1.8948},
+      {"line": "C'", "wavelength_nm": 643.8469, "n": 1.89666},
+      {"line": "632.8", "wavelength_nm": 632.8, "n": 1.89841},
+      {"line": "D", "wavelength_nm": 589.2938, "n": 1.90644},
+      {"line": "d", "wavelength_nm": 587.5618, "n": 1.9068},
+      {"line": "e", "wavelength_nm": 546.074, "n": 1.91675},
+      {"line": "F", "wavelength_nm": 486.1327, "n": 1.93717},
+      {"line": "F'", "wavelength_nm": 479.9914, "n": 1.93985},
+      {"line": "g", "wavelength_nm": 435.8343, "n": 1.96401}
+    ],
+    "relative_partial_dispersions": {"C,s": 0.4498, "d,C": 0.2832, "e,d": 0.2348, "g,F": 0.6334, "s,t": 0.1998},
+    "relative_partial_dispersions_e": {"C',s": 0.4843, "d,C'": 0.2349, "e,d": 0.2303, "g,F'": 0.5595, "s,t": 0.196},
+    "partial_dispersion_deviations": {"C,s": -0.003, "C,t": 0.0031, "F,e": 0.0049, "g,F": 0.0256}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.97464225, 0.0145772324, 0.467095921, 0.0669790359, 2.43154209, 157.444895]
+  },
+  "thermo_optic": {
+    "d0": 4.82e-7,
+    "d1": 1.15e-8,
+    "d2": -9.95e-12,
+    "e0": 1.15e-6,
+    "e1": 1.65e-9,
+    "lambda_tk_um": 0.315,
+    "reference_temperature_c": 20.0,
+    "dn_dt": [
+      {
+        "reference": "relative",
+        "line": "1060.0",
+        "wavelength_nm": 1060.0,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 2.6],
+          [20.0, 40.0, 2.8],
+          [60.0, 80.0, 3.1]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "e",
+        "wavelength_nm": 546.074,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 5.5],
+          [20.0, 40.0, 6.3],
+          [60.0, 80.0, 7.0]
+        ]
+      },
+      {
+        "reference": "relative",
+        "line": "g",
+        "wavelength_nm": 435.8343,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 10.1],
+          [20.0, 40.0, 11.7],
+          [60.0, 80.0, 13.0]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "1060.0",
+        "wavelength_nm": 1060.0,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 0.1],
+          [20.0, 40.0, 1.2],
+          [60.0, 80.0, 1.9]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "e",
+        "wavelength_nm": 546.074,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 2.9],
+          [20.0, 40.0, 4.6],
+          [60.0, 80.0, 5.7]
+        ]
+      },
+      {
+        "reference": "absolute",
+        "line": "g",
+        "wavelength_nm": 435.8343,
+        "values_1e6_per_k": [
+          [-40.0, -20.0, 7.4],
+          [20.0, 40.0, 10.0],
+          [60.0, 80.0, 11.7]
+        ]
+      }
+    ]
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [390.0, 0.0],
+          [400.0, 0.04],
+          [405.0, 0.08],
+          [420.0, 0.25],
+          [436.0, 0.42],
+          [460.0, 0.59],
+          [500.0, 0.77],
+          [546.0, 0.89],
+          [580.0, 0.93],
+          [620.0, 0.946],
+          [660.0, 0.952],
+          [700.0, 0.958],
+          [1060.0, 0.985],
+          [1530.0, 0.985],
+          [1970.0, 0.96],
+          [2325.0, 0.87],
+          [2500.0, 0.84]
+        ]
+      },
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [380.0, 0.011],
+          [390.0, 0.09],
+          [400.0, 0.276],
+          [405.0, 0.364],
+          [420.0, 0.574],
+          [436.0, 0.707],
+          [460.0, 0.81],
+          [500.0, 0.901],
+          [546.0, 0.954],
+          [580.0, 0.971],
+          [620.0, 0.978],
+          [660.0, 0.981],
+          [700.0, 0.983],
+          [1060.0, 0.994],
+          [1530.0, 0.994],
+          [1970.0, 0.984],
+          [2325.0, 0.946],
+          [2500.0, 0.933]
+        ]
+      }
+    ],
+    "colour_code": "48/39*",
+    "lambda_70_nm": 480.0,
+    "lambda_5_nm": 390.0
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.23],
+      [20.0, 300.0, 7.39]
+    ],
+    "transformation_c": 539.0,
+    "yield_point_c": 601.0,
+    "annealing_point_c": 546.0,
+    "softening_point_c": 663.0,
+    "heat_capacity_j_per_g_k": 0.53,
+    "conductivity_w_per_m_k": 0.79
+  },
+  "mechanical": {
+    "density_g_per_cm3": 4.236,
+    "youngs_modulus_gpa": 90.2,
+    "poisson_ratio": 0.248,
+    "knoop_hardness": 440.0,
+    "grindability_hg": 3.0,
+    "abrasion_jogis": 309.0,
+    "stress_optical_1e6_per_mpa": 2.96
+  },
+  "chemical": {
+    "climatic_cr": 1.0,
+    "stain_fr": 0.0,
+    "acid_sr": 1.0,
+    "alkali_ar": 1.3,
+    "phosphate_pr": 1.0,
+    "water_jogis": 1.0,
+    "acid_jogis": 1.0
+  },
+  "sources": [
+    {
+      "file": "schott-optical-glass-overview-excel-format-en 202501113.xlsx",
+      "location": "sheet `Inquiry glasses`, row 37",
+      "edition": "2024-07-19"
+    },
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 8169",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

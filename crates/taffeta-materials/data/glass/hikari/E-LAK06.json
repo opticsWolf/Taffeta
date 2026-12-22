@@ -1,0 +1,38 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-LAK06",
+  "availability": {"status": "obsolete", "melt_frequency": 5.0},
+  "optical": {
+    "n_d": 1.6779,
+    "v_d": 50.708792,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0027}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.77078533, -0.0176502071, 0.011803041, 0.0027975002, -0.000346617455, 0.0000201612172]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 9.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.86},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 1926", "edition": "Updated 4/2021"}
+  ]
+}

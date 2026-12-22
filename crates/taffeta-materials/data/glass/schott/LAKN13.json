@@ -1,0 +1,81 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "LAKN13",
+  "codes": {"glass_code": "694533"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"]
+  },
+  "optical": {
+    "n_d": 1.693501,
+    "v_d": 53.330054,
+    "formula_range_nm": [334.0, 2235.0],
+    "partial_dispersion_deviations": {"g,F": -0.003}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.25792373, 0.0062149471, 0.553402861, 0.0216809853, 1.06335742, 104.494099]
+  },
+  "thermo_optic": {
+    "d0": -4.73e-6,
+    "d1": 1.17e-8,
+    "d2": -2.39e-11,
+    "e0": 3.95e-7,
+    "e1": 4.43e-10,
+    "lambda_tk_um": 0.25,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.07],
+          [320.0, 0.28],
+          [334.0, 0.58],
+          [350.0, 0.81],
+          [365.0, 0.91],
+          [370.0, 0.93],
+          [380.0, 0.96],
+          [390.0, 0.974],
+          [400.0, 0.981],
+          [404.0, 0.983],
+          [420.0, 0.987],
+          [435.0, 0.99],
+          [460.0, 0.994],
+          [500.0, 0.996],
+          [546.0, 0.998],
+          [580.0, 0.998],
+          [620.0, 0.998],
+          [660.0, 0.998],
+          [700.0, 0.998],
+          [1060.0, 0.998],
+          [1529.0, 0.995],
+          [1970.0, 0.963],
+          [2325.0, 0.83],
+          [2500.0, 0.68]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 8.4],
+      [20.0, 300.0, 9.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.24},
+  "chemical": {"climatic_cr": 2.0, "stain_fr": 2.0, "acid_sr": 53.1, "alkali_ar": 2.3, "phosphate_pr": 4.0},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 7093",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

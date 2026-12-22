@@ -1,0 +1,82 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "N-SK18",
+  "codes": {"glass_code": "639554"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"],
+    "relative_price": 2.42
+  },
+  "optical": {
+    "n_d": 1.63854,
+    "v_d": 55.423596,
+    "formula_range_nm": [334.0, 2235.0],
+    "partial_dispersion_deviations": {"g,F": -0.0013}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [1.53857004, 0.00863201486, 0.0985934131, 0.0367156464, 1.02309528, 100.118441]
+  },
+  "thermo_optic": {
+    "d0": 4.83e-7,
+    "d1": 1.31e-8,
+    "d2": -1.22e-11,
+    "e0": 5.56e-7,
+    "e1": 5.92e-10,
+    "lambda_tk_um": 0.146,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.01],
+          [334.0, 0.21],
+          [350.0, 0.62],
+          [365.0, 0.86],
+          [370.0, 0.9],
+          [380.0, 0.95],
+          [390.0, 0.967],
+          [400.0, 0.98],
+          [404.0, 0.981],
+          [420.0, 0.984],
+          [435.0, 0.985],
+          [460.0, 0.988],
+          [500.0, 0.994],
+          [546.0, 0.996],
+          [580.0, 0.996],
+          [620.0, 0.996],
+          [660.0, 0.996],
+          [700.0, 0.997],
+          [1060.0, 0.996],
+          [1529.0, 0.99],
+          [1970.0, 0.959],
+          [2325.0, 0.83],
+          [2500.0, 0.67]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.4],
+      [20.0, 300.0, 7.6]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.64},
+  "chemical": {"climatic_cr": 3.0, "stain_fr": 4.0, "acid_sr": 52.3, "alkali_ar": 2.2, "phosphate_pr": 3.3},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 8105",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

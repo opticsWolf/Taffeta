@@ -1,0 +1,68 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "ULTRAN30",
+  "codes": {"glass_code": "548742"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"]
+  },
+  "optical": {
+    "n_d": 1.5483,
+    "v_d": 74.244488,
+    "formula_range_nm": [334.0, 2325.0],
+    "partial_dispersion_deviations": {"g,F": 0.0224}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [0.730713411, 0.00314818243, 0.636951703, 0.0129910178, 0.856177259, 143.604779]
+  },
+  "thermo_optic": {
+    "d0": -0.0000178,
+    "d1": -3.07e-9,
+    "d2": 1.31e-11,
+    "e0": 3.87e-7,
+    "e1": 4.58e-10,
+    "lambda_tk_um": 0.159,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 0.992],
+          [350.0, 0.995],
+          [365.0, 0.995],
+          [370.0, 0.995],
+          [380.0, 0.995],
+          [390.0, 0.994],
+          [400.0, 0.993],
+          [420.0, 0.992],
+          [460.0, 0.991],
+          [500.0, 0.994],
+          [660.0, 0.995],
+          [1060.0, 0.99],
+          [1360.0, 0.992],
+          [1529.0, 0.994],
+          [2325.0, 0.99]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 11.9],
+      [20.0, 300.0, 13.9]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.02},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 9697",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

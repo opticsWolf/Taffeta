@@ -1,0 +1,81 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "N-FK56",
+  "codes": {"glass_code": "434950"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old"],
+    "relative_price": 25.42
+  },
+  "optical": {
+    "n_d": 1.43425,
+    "v_d": 94.953489,
+    "formula_range_nm": [312.0, 2235.0],
+    "partial_dispersion_deviations": {"g,F": 0.0488}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [0.911957171, 0.00450933489, 0.128580417, 0.0153515963, 0.983146162, 223.961126]
+  },
+  "thermo_optic": {
+    "d0": -0.0000204,
+    "d1": -1.03e-8,
+    "d2": 2.43e-12,
+    "e0": 3.41e-7,
+    "e1": 4.37e-10,
+    "lambda_tk_um": 0.138,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.06],
+          [290.0, 0.14],
+          [300.0, 0.33],
+          [310.0, 0.54],
+          [320.0, 0.73],
+          [334.0, 0.9],
+          [350.0, 0.967],
+          [365.0, 0.99],
+          [370.0, 0.994],
+          [380.0, 0.997],
+          [390.0, 0.998],
+          [400.0, 0.998],
+          [404.0, 0.998],
+          [420.0, 0.998],
+          [435.0, 0.998],
+          [460.0, 0.998],
+          [500.0, 0.998],
+          [546.0, 0.998],
+          [580.0, 0.998],
+          [620.0, 0.998],
+          [660.0, 0.998],
+          [700.0, 0.998],
+          [1060.0, 0.998],
+          [1529.0, 0.996],
+          [1970.0, 0.992],
+          [2325.0, 0.0],
+          [2500.0, 0.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [20.0, 300.0, 16.2]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.54},
+  "chemical": {"climatic_cr": 1.0, "acid_sr": 52.0, "alkali_ar": 4.3, "phosphate_pr": 4.3},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 7751",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

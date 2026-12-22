@@ -1,0 +1,62 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "SF66",
+  "codes": {"glass_code": "923209.603"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["old, was replaced by N-SF66"]
+  },
+  "optical": {
+    "n_d": 1.92286,
+    "v_d": 20.88,
+    "formula_range_nm": [390.0, 2500.0],
+    "partial_dispersion_deviations": {"g,F": 0.0197}
+  },
+  "dispersion": {
+    "formula": "sellmeier_1",
+    "coefficients": [2.07842233, 0.0180875134, 0.407120032, 0.0679493572, 1.76711292, 215.266127]
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [390.0, 0.05],
+          [400.0, 0.24],
+          [405.0, 0.34],
+          [420.0, 0.61],
+          [436.0, 0.77],
+          [460.0, 0.89],
+          [500.0, 0.965],
+          [546.0, 0.985],
+          [580.0, 0.988],
+          [620.0, 0.989],
+          [660.0, 0.989],
+          [700.0, 0.99],
+          [1060.0, 0.995],
+          [1530.0, 0.99],
+          [1970.0, 0.92],
+          [2325.0, 0.74],
+          [2500.0, 0.7]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 9.01],
+      [20.0, 300.0, 11.48]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 6.025},
+  "chemical": {"climatic_cr": 2.0, "stain_fr": 5.0, "acid_sr": 53.4, "alkali_ar": 2.3, "phosphate_pr": 4.2},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 8820",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

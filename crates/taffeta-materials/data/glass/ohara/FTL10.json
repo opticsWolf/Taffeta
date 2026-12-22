@@ -1,0 +1,61 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "OHARA",
+  "name": "FTL10",
+  "codes": {"glass_code": "501564"},
+  "availability": {
+    "status": "obsolete",
+    "remarks": ["discontinued"]
+  },
+  "optical": {
+    "n_d": 1.501372,
+    "v_d": 56.399833,
+    "formula_range_nm": [365.0, 900.0],
+    "partial_dispersion_deviations": {"g,F": 0.0035}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.222325, -0.008576053, 0.0109677, 0.0004169366, -0.00002746341, 2.170253e-6]
+  },
+  "thermo_optic": {
+    "d0": -5.4465e-6,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 25.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [380.0, 0.917],
+          [390.0, 0.962],
+          [400.0, 0.98],
+          [420.0, 0.99],
+          [440.0, 0.992],
+          [460.0, 0.995],
+          [480.0, 0.996],
+          [500.0, 0.997],
+          [550.0, 0.998],
+          [600.0, 0.997],
+          [650.0, 0.997],
+          [700.0, 0.998]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 9.2],
+      [100.0, 300.0, 10.4]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.53},
+  "sources": [
+    {"file": "OHARA_261118.AGF", "location": "line 3254"}
+  ]
+}

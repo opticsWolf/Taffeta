@@ -1,0 +1,42 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "D-PK62-118",
+  "availability": {"status": "obsolete"},
+  "optical": {
+    "n_d": 1.62087,
+    "v_d": 63.827945,
+    "formula_range_nm": [280.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": 0.0}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.58717248, -0.00907015791, 0.0144005065, 0.000159942434, 5.54453776e-6, -1.52837953e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [280.0, 1.0],
+          [2400.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 9.6]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.61},
+  "sources": [
+    {
+      "file": "NHG202608.AGF",
+      "location": "line 7238",
+      "edition": "20260827 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

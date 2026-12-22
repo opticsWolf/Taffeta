@@ -1,0 +1,85 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "NHG",
+  "name": "ZF2",
+  "codes": {"glass_code": "673322"},
+  "availability": {
+    "status": "standard",
+    "remarks": ["non-environmentally improved optical glass"],
+    "melt_frequency": 4.0
+  },
+  "optical": {
+    "n_d": 1.672702,
+    "v_d": 32.169327,
+    "formula_range_nm": [340.0, 2400.0],
+    "partial_dispersion_deviations": {"g,F": 0.0009}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.71117096, -0.00926643122, 0.0271311967, 0.00151892246, -0.0000858228606, 0.0000101100745]
+  },
+  "thermo_optic": {
+    "d0": 3.63e-6,
+    "d1": 1.84e-8,
+    "d2": -2.29e-11,
+    "e0": 1.17e-6,
+    "e1": 7.95e-10,
+    "lambda_tk_um": 0.259,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [340.0, 0.152],
+          [350.0, 0.531],
+          [360.0, 0.772],
+          [370.0, 0.884],
+          [380.0, 0.932],
+          [390.0, 0.961],
+          [400.0, 0.976],
+          [420.0, 0.989],
+          [440.0, 0.993],
+          [460.0, 0.996],
+          [480.0, 0.998],
+          [500.0, 0.998],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [650.0, 0.998],
+          [700.0, 0.998],
+          [750.0, 0.998],
+          [800.0, 0.998],
+          [850.0, 0.998],
+          [900.0, 0.998],
+          [950.0, 0.998],
+          [1000.0, 0.998],
+          [1060.0, 0.998],
+          [1200.0, 0.998],
+          [1400.0, 0.998],
+          [1600.0, 0.998],
+          [1800.0, 0.98],
+          [2000.0, 0.96],
+          [2200.0, 0.901],
+          [2400.0, 0.878]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-50.0, 80.0, 8.1],
+      [100.0, 300.0, 9.4]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.07},
+  "chemical": {"climatic_cr": 1.0, "acid_surface": 3.0, "alkali_ar": 2.0, "phosphate_pr": 1.0},
+  "sources": [
+    {
+      "file": "NHG_Opt.AGF",
+      "location": "line 19766",
+      "edition": "202409 Glasses from Hubei New Huaguang Information Materials Co.,Ltd"
+    }
+  ]
+}

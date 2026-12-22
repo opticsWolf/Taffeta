@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K-SKLD300(M)",
+  "codes": {"glass_code": "564604"},
+  "availability": {"status": "standard", "melt_frequency": 4.0},
+  "optical": {
+    "n_d": 1.56124,
+    "v_d": 60.1,
+    "formula_range_nm": [360.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": -0.005}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.402338, -0.010808269, 0.012778893, 0.00023706142, -7.40758e-6, 6.0803623e-7]
+  },
+  "thermo_optic": {
+    "d0": 7.82e-6,
+    "d1": 1.14e-8,
+    "d2": -7.72e-11,
+    "e0": 4.72e-7,
+    "e1": 8.91e-10,
+    "lambda_tk_um": 0.181,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 3.0,
+        "samples": [
+          [270.0, 0.0],
+          [280.0, 0.0],
+          [290.0, 0.131],
+          [300.0, 0.322],
+          [310.0, 0.558],
+          [320.0, 0.747],
+          [330.0, 0.866],
+          [340.0, 0.932],
+          [350.0, 0.966],
+          [360.0, 0.983],
+          [370.0, 0.991],
+          [380.0, 0.994],
+          [390.0, 0.996],
+          [400.0, 0.997],
+          [420.0, 0.998],
+          [440.0, 0.998],
+          [460.0, 0.998],
+          [480.0, 0.999],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [800.0, 0.999],
+          [1060.0, 0.998],
+          [1500.0, 0.998],
+          [2000.0, 0.993]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 5.8],
+      [100.0, 300.0, 7.2]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.6},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 1.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 1553",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "HIKARI",
+  "name": "E-SK10",
+  "codes": {"glass_code": "623570"},
+  "availability": {"status": "obsolete", "melt_frequency": 1.0},
+  "optical": {
+    "n_d": 1.622799,
+    "v_d": 57.035463,
+    "formula_range_nm": [400.0, 700.0],
+    "partial_dispersion_deviations": {"g,F": -0.0026}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.58912326, -0.0100115186, 0.0156165805, 0.000328758605, -9.84858579e-6, 7.82877169e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 23.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 1.0,
+        "samples": [
+          [400.0, 1.0],
+          [700.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.8]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.57},
+  "sources": [
+    {"file": "NIKON-HIKARI20210303.agf", "location": "line 3793", "edition": "Updated 4/2021"}
+  ]
+}

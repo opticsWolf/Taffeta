@@ -6824,6 +6824,8 @@ version = "0.1.0"
 dependencies = [
  "navette",
  "ndarray 0.16.1",
+ "serde",
+ "serde_json",
  "serde_yaml_ng",
  "taffeta-core",
  "thiserror 2.0.21",

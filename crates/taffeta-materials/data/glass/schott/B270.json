@@ -1,0 +1,57 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SCHOTT",
+  "name": "B270",
+  "availability": {"status": "special"},
+  "optical": {
+    "n_d": 1.52308,
+    "v_d": 58.571369,
+    "formula_range_nm": [334.0, 2500.0],
+    "partial_dispersion_deviations": {"g,F": 0.0}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.286575, -0.0087334582, 0.011742884, 0.00029041756, -0.000012506695, 9.2646253e-7]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 25.0,
+        "samples": [
+          [334.0, 1.0],
+          [350.0, 1.0],
+          [365.0, 1.0],
+          [370.0, 1.0],
+          [380.0, 1.0],
+          [390.0, 1.0],
+          [400.0, 1.0],
+          [420.0, 1.0],
+          [460.0, 1.0],
+          [500.0, 1.0],
+          [660.0, 1.0],
+          [1060.0, 1.0],
+          [1529.0, 1.0],
+          [1970.1, 1.0],
+          [2325.0, 1.0],
+          [2500.0, 1.0]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 8.1],
+      [20.0, 300.0, 9.5]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.54},
+  "sources": [
+    {
+      "file": "schott glasses preferred and special June-2025-B.AGF",
+      "location": "line 4716",
+      "edition": "SCHOTT June 2025 preferred, inquiry, AR glasses"
+    }
+  ]
+}

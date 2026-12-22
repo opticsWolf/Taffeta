@@ -1,0 +1,78 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "SUMITA",
+  "name": "K-LaFK60(M)",
+  "codes": {"glass_code": "632638"},
+  "availability": {"status": "standard", "melt_frequency": 3.0},
+  "optical": {
+    "n_d": 1.62848,
+    "v_d": 63.2,
+    "formula_range_nm": [360.0, 1550.0],
+    "partial_dispersion_deviations": {"g,F": 0.0042}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.6117274, -0.01021392, 0.014472638, 0.00020938021, 2.8785693e-6, -9.063171e-8]
+  },
+  "thermo_optic": {
+    "d0": -9.6e-6,
+    "d1": 1.03e-8,
+    "d2": -7.48e-11,
+    "e0": 3.87e-7,
+    "e1": 1.56e-10,
+    "lambda_tk_um": 0.188,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 3.0,
+        "samples": [
+          [270.0, 0.468],
+          [280.0, 0.543],
+          [290.0, 0.644],
+          [300.0, 0.729],
+          [310.0, 0.778],
+          [320.0, 0.88],
+          [330.0, 0.922],
+          [340.0, 0.948],
+          [350.0, 0.96],
+          [360.0, 0.968],
+          [370.0, 0.975],
+          [380.0, 0.983],
+          [390.0, 0.989],
+          [400.0, 0.993],
+          [420.0, 0.996],
+          [440.0, 0.998],
+          [460.0, 0.998],
+          [480.0, 0.999],
+          [500.0, 0.999],
+          [550.0, 0.999],
+          [600.0, 0.999],
+          [650.0, 0.999],
+          [700.0, 0.999],
+          [800.0, 0.999],
+          [1060.0, 0.999],
+          [1500.0, 0.999],
+          [2000.0, 0.996]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 9.3],
+      [100.0, 300.0, 11.4]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.27},
+  "chemical": {"climatic_cr": 1.0, "acid_jogis": 5.0},
+  "sources": [
+    {
+      "file": "sumita(m).agf",
+      "location": "line 1982",
+      "edition": "SUMITA Molding and optical glass data (2026/12/09)"
+    }
+  ]
+}
