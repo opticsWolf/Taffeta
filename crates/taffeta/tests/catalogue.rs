@@ -262,13 +262,122 @@ fn telescopes_measure_their_magnification_and_exit_pupil() {
     );
 }
 
+#[test]
+fn combined_instruments_measure_erect_magnification_and_exit_pupil() {
+    let cat = catalogue();
+    let instrument = |id: &str| match build(id, &cat).unwrap_or_else(|e| panic!("{e}")) {
+        Built::Instrument(instrument) => instrument,
+        _ => panic!("{id} must build an instrument"),
+    };
+    let porro = instrument("binocular.porro-8x42");
+    assert_eq!(porro.erector.name(), "Porro pair");
+    assert!(
+        porro.magnification > 6.0 && porro.magnification < 9.0,
+        "Porro binocular magnification {}×, expected the nominal 8× from measured focal lengths",
+        porro.magnification
+    );
+    assert!(
+        (porro.exit_pupil_mm * porro.magnification - 42.0).abs() < 1e-9,
+        "exit pupil {} mm at {}× must come from the 42 mm objective",
+        porro.exit_pupil_mm,
+        porro.magnification
+    );
+    let roof = instrument("binocular.roof-8x42");
+    assert_eq!(roof.erector.name(), "Amici roof");
+    assert!(
+        (roof.magnification - porro.magnification).abs() < 1e-9,
+        "roof and Porro barrels share objective and eyepiece: {}× vs {}×",
+        roof.magnification,
+        porro.magnification
+    );
+    let spotting = instrument("scope.spotting-60-amiciroof");
+    assert!(
+        spotting.magnification > 12.0 && spotting.magnification < 18.0,
+        "spotting scope magnification {}×, expected ~15× from 400 mm / 27.2 mm",
+        spotting.magnification
+    );
+    assert!(
+        (spotting.exit_pupil_mm * spotting.magnification - 60.0).abs() < 1e-9,
+        "spotting exit pupil {} mm at {}× must come from the 60 mm objective",
+        spotting.exit_pupil_mm,
+        spotting.magnification
+    );
+    let terrestrial = instrument("telescope.terrestrial-1000-porro");
+    assert!(
+        terrestrial.magnification > 20.0,
+        "terrestrial telescope erects: {}× (the Keplerian form inverts at the same ratio)",
+        terrestrial.magnification
+    );
+}
+
+#[test]
+fn microscopes_measure_their_lateral_and_total_magnification() {
+    let cat = catalogue();
+    let microscope = |id: &str| match build(id, &cat).unwrap_or_else(|e| panic!("{e}")) {
+        Built::Microscope(microscope) => microscope,
+        _ => panic!("{id} must build a microscope"),
+    };
+    let finite = microscope("microscope.finite-160");
+    assert!(finite.tube_lens.is_none(), "the finite form has no tube lens");
+    assert!(
+        (finite.lateral_magnification + 10.0).abs() < 0.05,
+        "finite lateral magnification {}, expected −160/16 = −10",
+        finite.lateral_magnification
+    );
+    assert!(
+        finite.total_magnification < -80.0 && finite.total_magnification > -105.0,
+        "finite total magnification {}, expected about −92× at the near point",
+        finite.total_magnification
+    );
+    let infinity = microscope("microscope.infinity-200");
+    assert!(infinity.tube_lens.is_some(), "the infinity form carries its tube lens");
+    assert!(
+        (infinity.lateral_magnification + 12.5).abs() < 0.05,
+        "infinity lateral magnification {}, expected −200/16 = −12.5",
+        infinity.lateral_magnification
+    );
+    assert!(
+        infinity.total_magnification < finite.total_magnification,
+        "infinity total {}× must exceed the finite {}× in magnitude",
+        infinity.total_magnification,
+        finite.total_magnification
+    );
+}
+
+#[test]
+fn roof_erector_turns_the_beam_ninety_degrees_on_both_roof_orders() {
+    let cat = catalogue();
+    let Built::Instrument(mut binocular) = build("binocular.roof-8x42", &cat).unwrap_or_else(|e| panic!("{e}")) else {
+        panic!("the roof binocular must build an instrument");
+    };
+    let taffeta::catalogue::Erector::AmiciRoof(roof) = &mut binocular.erector else {
+        panic!("the roof binocular's erector must be the Amici roof");
+    };
+    // Leg 25.2 mm (60 % of 42 mm): in along +y at the bottom face, out along −x.
+    for z in [3.0, -3.0] {
+        let out = traced_exit_direction(
+            roof.scene_mut(),
+            Vec3::new(12.6, -10.0, z),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(-30.0, 12.6, z),
+            Vec3::new(-1.0, 0.0, 0.0),
+        );
+        assert!(
+            out.x < -0.999 && out.y.abs() < 0.01 && out.z.abs() < 0.01,
+            "z = {z}: Amici roof exit direction {out:?}, expected −x after the 90° turn"
+        );
+    }
+}
+
 /// Traces one ray through an assembly scene into a detector placed downstream and
 /// returns the direction of the highest‑energy (primary) path leaving the prisms.
-fn traced_exit_direction(scene: &mut Scene, origin: Vec3, direction: Vec3, detector_point: Vec3) -> Vec3 {
+/// `facing` is the direction the beam leaves in, for orienting the detector when
+/// a prism turns it (the Amici roof); pass `direction` when it does not.
+fn traced_exit_direction(scene: &mut Scene, origin: Vec3, direction: Vec3, detector_point: Vec3, facing: Vec3) -> Vec3 {
     scene.push(
         SceneSurface::new(
             Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
-                .with_frame(Frame::looking_along(detector_point, -direction).unwrap_or_else(|e| panic!("{e}")))
+                .with_frame(Frame::looking_along(detector_point, -facing).unwrap_or_else(|e| panic!("{e}")))
                 .with_aperture(Aperture::circular(25.0)),
             Arc::new(Vacuum),
             Arc::new(Vacuum),
@@ -312,6 +421,7 @@ fn porro_pair_returns_the_beam_parallel() {
         Vec3::new(12.5, -10.0, 0.0),
         Vec3::new(0.0, 1.0, 0.0),
         Vec3::new(-17.5, 40.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
     );
     assert!(out.y > 0.999, "Porro exit direction {out:?}, expected +y");
 }
@@ -327,6 +437,7 @@ fn wedge_pair_deviations_add_or_cancel() {
         Vec3::new(12.5, -10.0, 0.0),
         Vec3::new(0.0, 1.0, 0.0),
         Vec3::new(25.0, 80.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
     );
     assert!(
         out.y > 0.98 && out.x < -0.03 && out.x > -0.25,
@@ -339,6 +450,7 @@ fn wedge_pair_deviations_add_or_cancel() {
         Vec3::new(12.5, -10.0, 0.0),
         Vec3::new(0.0, 1.0, 0.0),
         Vec3::new(12.5, 80.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
     );
     assert!(
         out.x.abs() < 0.02,
@@ -360,7 +472,13 @@ fn amici_compound_leaves_the_mean_ray_undeviated() {
     // apex (12.5, 21.65)).
     let direction = Vec3::new(1.0, 0.0, 0.0);
     let origin = Vec3::new(-10.0, 10.825_318, 0.0);
-    let out = traced_exit_direction(&mut assembly.scene, origin, direction, origin + direction * 90.0);
+    let out = traced_exit_direction(
+        &mut assembly.scene,
+        origin,
+        direction,
+        origin + direction * 90.0,
+        direction,
+    );
     assert!(
         out.dot(&direction) > 0.999,
         "Amici exit direction {out:?}, expected parallel to the entrance direction {direction:?}"

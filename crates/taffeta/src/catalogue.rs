@@ -6,7 +6,7 @@
 //! | Entry kind | Built from |
 //! |---|---|
 //! | [`EntryKind::Lens`] | the parametric generators in [`crate::lenses`] (singlet, cemented and air‑spaced achromats, aspheric singlet) and the plano‑convex preset |
-//! | [`EntryKind::LensSystem`] | the published prescriptions in `taffeta_seq::presets` (Cooke triplet, Double Gauss) and the eyepiece assemblies below |
+//! | [`EntryKind::LensSystem`] | the published prescriptions in `taffeta_seq::presets` (Cooke triplet, Double Gauss), the eyepiece assemblies below, and the combined instruments (telescopes, binoculars, spotting scope, microscopes) assembled from catalogue objective/eyepiece generators and prism erectors |
 //! | [`EntryKind::Mirror`] | the mirror rows of [`crate::lenses`] (fold mirror, spherical and off‑axis paraboloid mirrors) |
 //! | [`EntryKind::Prism`] | `taffeta_waveguide` prism sections and roof prisms |
 //!
@@ -36,7 +36,7 @@ use taffeta_seq::SequentialSystem;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_waveguide::{
-    Prism, PrismBuilder, PrismSection, RoofPrism, Scene, SceneSurface, amici_roof, roof_pentaprism,
+    Prism, PrismBuilder, PrismSection, RoofPrism, Scene, SceneSurface, amici_roof, amici_roof_in, roof_pentaprism,
 };
 
 use crate::error::{Error, Result};
@@ -264,6 +264,58 @@ pub const ENTRIES: &[CatalogueEntry] = &[
         provenance: "original assembly of catalogue generators (`catalogue::cassegrain_telescope`)",
     },
     CatalogueEntry {
+        id: "binocular.porro-8x42",
+        name: "Porro binocular, nominal 8×42",
+        kind: EntryKind::LensSystem,
+        description: "Achromat objective (200 mm, 42 mm clear) with a Porro-pair erector and a Plössl \
+                      eyepiece; the measured magnification and exit pupil are carried by the built \
+                      `Instrument` (nominal 8×, 42 mm objective).",
+        provenance: "original assembly of catalogue generators (`catalogue::binocular_porro`)",
+    },
+    CatalogueEntry {
+        id: "binocular.roof-8x42",
+        name: "Roof binocular, nominal 8×42",
+        kind: EntryKind::LensSystem,
+        description: "The same 200 mm / 42 mm achromat objective and Plössl eyepiece as the Porro form, \
+                      with an Amici roof prism erector instead: the roof turns the beam 90° and erects \
+                      the image in one pass.",
+        provenance: "original assembly of catalogue generators (`catalogue::binocular_roof`)",
+    },
+    CatalogueEntry {
+        id: "scope.spotting-60-amiciroof",
+        name: "Spotting scope, 60 mm apochromat + Amici roof",
+        kind: EntryKind::LensSystem,
+        description: "Apochromatic triplet objective (400 mm, 60 mm clear) with an Amici roof erector \
+                      and a Plössl eyepiece — the straight-through spotting-scope form, erect image.",
+        provenance: "original assembly of catalogue generators (`catalogue::spotting_scope`)",
+    },
+    CatalogueEntry {
+        id: "telescope.terrestrial-1000-porro",
+        name: "Terrestrial telescope, 1000 mm objective + Porro erector + Plössl",
+        kind: EntryKind::LensSystem,
+        description: "Achromat objective (1000 mm at f/8) with a Porro-pair erector and Plössl \
+                      eyepiece: the Keplerian train made erect for land use, positive magnification.",
+        provenance: "original assembly of catalogue generators (`catalogue::terrestrial_telescope`)",
+    },
+    CatalogueEntry {
+        id: "microscope.finite-160",
+        name: "Finite microscope, 160 mm tube, 10× objective",
+        kind: EntryKind::LensSystem,
+        description: "Achromat objective of 16 mm focal length imaging onto the 160 mm tube plane \
+                      (lateral −10×), with a Plössl eyepiece; total magnification at the 250 mm near \
+                      point is carried by the built `Microscope`.",
+        provenance: "original assembly of catalogue generators (`catalogue::microscope_finite`)",
+    },
+    CatalogueEntry {
+        id: "microscope.infinity-200",
+        name: "Infinity microscope, 200 mm tube lens, 16 mm objective",
+        kind: EntryKind::LensSystem,
+        description: "Infinity-corrected achromat objective (16 mm) whose collimated output the \
+                      200 mm achromat tube lens images to the eyepiece field plane (lateral −12.5×), \
+                      with a Plössl eyepiece.",
+        provenance: "original assembly of catalogue generators (`catalogue::microscope_infinity`)",
+    },
+    CatalogueEntry {
         id: "mirror.fold-90",
         name: "Fold mirror, 90° turn",
         kind: EntryKind::Mirror,
@@ -380,6 +432,11 @@ pub enum Built {
     PrismAssembly(PrismAssembly),
     /// A telescope: objective and eyepiece systems with their magnification.
     Telescope(Telescope),
+    /// A combined erecting instrument: objective, prism erector and eyepiece
+    /// (binocular, spotting scope, terrestrial telescope).
+    Instrument(Instrument),
+    /// A compound microscope: objective, optional tube lens and eyepiece.
+    Microscope(Microscope),
 }
 
 impl Built {
@@ -394,6 +451,14 @@ impl Built {
             Self::RoofPrism(roof) => roof.scene().len(),
             Self::PrismAssembly(assembly) => assembly.scene.len(),
             Self::Telescope(telescope) => telescope.objective.len() + telescope.eyepiece.len(),
+            Self::Instrument(instrument) => {
+                instrument.objective.len() + instrument.eyepiece.len() + instrument.erector.surface_count()
+            }
+            Self::Microscope(microscope) => {
+                microscope.objective.len()
+                    + microscope.eyepiece.len()
+                    + microscope.tube_lens.as_ref().map_or(0, SequentialSystem::len)
+            }
         }
     }
 }
@@ -465,6 +530,12 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         "telescope.cassegrain-2000-plossl25" => {
             Ok(Built::Telescope(cassegrain_telescope(catalogue, 500.0, 4.0, 25.0)?))
         }
+        "binocular.porro-8x42" => Ok(Built::Instrument(binocular_porro(catalogue, 200.0, 42.0, 25.0)?)),
+        "binocular.roof-8x42" => Ok(Built::Instrument(binocular_roof(catalogue, 200.0, 42.0, 25.0)?)),
+        "scope.spotting-60-amiciroof" => Ok(Built::Instrument(spotting_scope(catalogue, 400.0, 60.0, 25.0)?)),
+        "telescope.terrestrial-1000-porro" => Ok(Built::Instrument(terrestrial_telescope(catalogue, 1000.0, 25.0)?)),
+        "microscope.finite-160" => Ok(Built::Microscope(microscope_finite(catalogue, 16.0, 25.0)?)),
+        "microscope.infinity-200" => Ok(Built::Microscope(microscope_infinity(catalogue, 16.0, 200.0, 25.0)?)),
         "eyepiece.ramsden-25" => Ok(Built::Sequential(ramsden_eyepiece(catalogue, 25.0)?)),
         "eyepiece.kellner-25" => Ok(Built::Sequential(kellner_eyepiece(catalogue, 25.0)?)),
         "eyepiece.plossl-25" => Ok(Built::Sequential(plossl_eyepiece(catalogue, 25.0)?)),
@@ -1204,6 +1275,284 @@ fn telescope(objective: SequentialSystem, eyepiece: SequentialSystem, objective_
     })
 }
 
+/// The prism erector of a combined instrument, in its own traceable scene.
+#[derive(Debug)]
+pub enum Erector {
+    /// A Porro pair: two right-angle prisms, beam restored parallel and displaced.
+    Porro(PrismAssembly),
+    /// An Amici roof prism: one roofed right-angle prism, 90° turn.
+    AmiciRoof(RoofPrism),
+}
+
+impl Erector {
+    /// Surfaces in the erector's scene.
+    #[must_use]
+    pub fn surface_count(&self) -> usize {
+        match self {
+            Self::Porro(assembly) => assembly.scene.len(),
+            Self::AmiciRoof(roof) => roof.scene().len(),
+        }
+    }
+
+    /// The erector's name, for reports.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Porro(_) => "Porro pair",
+            Self::AmiciRoof(_) => "Amici roof",
+        }
+    }
+}
+
+/// A combined erecting instrument — binocular barrel, spotting scope, terrestrial
+/// telescope — assembled from a sequential objective, a prism erector in its own
+/// scene, and a sequential eyepiece, as a [`Telescope`] is assembled from its two
+/// lens systems. The groups are kept separate, in each engine's own frame: the
+/// objective's image plane is the intermediate focus the erector hands to the
+/// eyepiece, and the magnification is taken from the measured focal lengths with
+/// the sign the erector gives it — positive, erect, as these instruments are used.
+#[derive(Debug)]
+pub struct Instrument {
+    /// The objective system (its image plane is the intermediate focal plane).
+    pub objective: SequentialSystem,
+    /// The prism erector between objective and eyepiece.
+    pub erector: Erector,
+    /// The eyepiece system.
+    pub eyepiece: SequentialSystem,
+    /// Angular magnification, measured and positive (the image is erect).
+    pub magnification: f64,
+    /// Measured objective effective focal length in mm.
+    pub objective_efl_mm: f64,
+    /// Measured eyepiece effective focal length in mm.
+    pub eyepiece_efl_mm: f64,
+    /// Exit pupil diameter in mm: objective clear diameter over the magnification.
+    pub exit_pupil_mm: f64,
+}
+
+/// Assembles an [`Instrument`] from its parts, measuring both focal lengths.
+fn instrument(
+    objective: SequentialSystem,
+    erector: Erector,
+    eyepiece: SequentialSystem,
+    objective_diameter_mm: f64,
+) -> Result<Instrument> {
+    let objective_efl_mm = measured_efl(&objective)?.abs();
+    let eyepiece_efl_mm = measured_efl(&eyepiece)?;
+    // The erector turns the Keplerian inversion back upright: the magnification
+    // is the objective-to-eyepiece focal ratio, positive.
+    let magnification = objective_efl_mm / eyepiece_efl_mm.abs();
+    Ok(Instrument {
+        objective,
+        erector,
+        eyepiece,
+        magnification,
+        objective_efl_mm,
+        eyepiece_efl_mm,
+        exit_pupil_mm: objective_diameter_mm / magnification,
+    })
+}
+
+/// An achromat objective system with its image plane at the focus.
+fn achromat_objective(
+    catalogue: &MaterialLibrary,
+    focal_length_mm: f64,
+    semi_diameter_mm: f64,
+) -> Result<SequentialSystem> {
+    let spec = AchromatSpec::new(focal_length_mm, "N-BK7", "N-SF11")?.semi_diameter_mm(semi_diameter_mm);
+    Achromat::design(&spec, catalogue)?.build(catalogue)
+}
+
+/// A Porro-pair binocular barrel: an achromat objective of `objective_efl_mm` and
+/// clear diameter `objective_diameter_mm`, a Porro-pair erector (legs 60 % of the
+/// objective diameter), and a Plössl eyepiece of nominal `eyepiece_nominal_mm`.
+/// Erect image; magnification from the measured focal lengths.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a non-positive size, or a generator/prism error.
+pub fn binocular_porro(
+    catalogue: &MaterialLibrary,
+    objective_efl_mm: f64,
+    objective_diameter_mm: f64,
+    eyepiece_nominal_mm: f64,
+) -> Result<Instrument> {
+    let objective_efl = positive_nominal(objective_efl_mm, "binocular objective")?;
+    let diameter = positive_nominal(objective_diameter_mm, "binocular objective diameter")?;
+    let objective = achromat_objective(catalogue, objective_efl, diameter / 2.0)?;
+    let erector = Erector::Porro(porro_pair(catalogue, 0.6 * diameter, 5.0)?);
+    let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
+    instrument(objective, erector, eyepiece, diameter)
+}
+
+/// A roof binocular barrel: the [`binocular_porro`] objective and eyepiece with an
+/// Amici roof prism erector (leg and length 60 % of the objective diameter) in
+/// place of the Porro pair. The roof turns the beam 90° and erects the image.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a non-positive size, or a generator/prism error.
+pub fn binocular_roof(
+    catalogue: &MaterialLibrary,
+    objective_efl_mm: f64,
+    objective_diameter_mm: f64,
+    eyepiece_nominal_mm: f64,
+) -> Result<Instrument> {
+    let objective_efl = positive_nominal(objective_efl_mm, "binocular objective")?;
+    let diameter = positive_nominal(objective_diameter_mm, "binocular objective diameter")?;
+    let objective = achromat_objective(catalogue, objective_efl, diameter / 2.0)?;
+    let size = 0.6 * diameter;
+    let erector = Erector::AmiciRoof(amici_roof_in(glass(catalogue, "N-BK7")?, Arc::new(Vacuum), size, size)?);
+    let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
+    instrument(objective, erector, eyepiece, diameter)
+}
+
+/// A spotting scope: an apochromatic triplet objective (`S-FPL53`/`F2`/`N-SF11`,
+/// `objective_efl_mm`, clear diameter `objective_diameter_mm`), an Amici roof
+/// erector, and a Plössl eyepiece — the erect-image straight-through scope.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a non-positive size, or a generator/prism error.
+pub fn spotting_scope(
+    catalogue: &MaterialLibrary,
+    objective_efl_mm: f64,
+    objective_diameter_mm: f64,
+    eyepiece_nominal_mm: f64,
+) -> Result<Instrument> {
+    let objective_efl = positive_nominal(objective_efl_mm, "spotting-scope objective")?;
+    let diameter = positive_nominal(objective_diameter_mm, "spotting-scope objective diameter")?;
+    let spec = ApochromatSpec::new(objective_efl, ["S-FPL53", "F2", "N-SF11"])?.semi_diameter_mm(diameter / 2.0);
+    let objective = Apochromat::design(&spec, catalogue)?.build(catalogue)?;
+    let size = 0.6 * diameter;
+    let erector = Erector::AmiciRoof(amici_roof_in(glass(catalogue, "N-BK7")?, Arc::new(Vacuum), size, size)?);
+    let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
+    instrument(objective, erector, eyepiece, diameter)
+}
+
+/// A terrestrial telescope: the Keplerian train (achromat objective at f/8, Plössl
+/// eyepiece) with a Porro-pair erector between them, so the image is erect for
+/// land use and the magnification positive.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a non-positive size, or a generator/prism error.
+pub fn terrestrial_telescope(
+    catalogue: &MaterialLibrary,
+    objective_efl_mm: f64,
+    eyepiece_nominal_mm: f64,
+) -> Result<Instrument> {
+    let objective_efl = positive_nominal(objective_efl_mm, "terrestrial objective")?;
+    let semi = objective_efl / 16.0;
+    let objective = achromat_objective(catalogue, objective_efl, semi)?;
+    let erector = Erector::Porro(porro_pair(catalogue, 40.0, 5.0)?);
+    let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
+    instrument(objective, erector, eyepiece, 2.0 * semi)
+}
+
+/// A compound microscope: objective, an optional infinity tube lens, and eyepiece,
+/// with the first-order magnifications. The objective's lateral magnification is
+/// `−tube_length / f_objective` (the 160 mm DIN tube length for the finite form,
+/// the tube lens focal length for the infinity form); the total is that times the
+/// eyepiece's relaxed-eye angular magnification `250 mm / f_eyepiece`, the 250 mm
+/// being the conventional near point. Both are negative: the image is inverted.
+#[derive(Debug)]
+pub struct Microscope {
+    /// The objective system, without image plane (its conjugate is the tube
+    /// length's, or infinity).
+    pub objective: SequentialSystem,
+    /// The tube lens system, for the infinity-corrected form; `None` when finite.
+    pub tube_lens: Option<SequentialSystem>,
+    /// The eyepiece system.
+    pub eyepiece: SequentialSystem,
+    /// Tube length in mm: 160 for the finite form, the tube lens focal length for
+    /// the infinity form.
+    pub tube_length_mm: f64,
+    /// Measured objective effective focal length in mm.
+    pub objective_efl_mm: f64,
+    /// Measured eyepiece effective focal length in mm.
+    pub eyepiece_efl_mm: f64,
+    /// Objective lateral magnification, `−tube_length / f_objective`.
+    pub lateral_magnification: f64,
+    /// Total magnification at the 250 mm near point, lateral times eyepiece.
+    pub total_magnification: f64,
+}
+
+/// Assembles a [`Microscope`] from its parts, measuring both focal lengths.
+fn microscope(
+    objective: SequentialSystem,
+    tube_lens: Option<SequentialSystem>,
+    eyepiece: SequentialSystem,
+    tube_length_mm: f64,
+) -> Result<Microscope> {
+    let objective_efl_mm = measured_efl(&objective)?.abs();
+    let eyepiece_efl_mm = measured_efl(&eyepiece)?;
+    let lateral_magnification = -tube_length_mm / objective_efl_mm;
+    Ok(Microscope {
+        total_magnification: lateral_magnification * (250.0 / eyepiece_efl_mm.abs()),
+        objective,
+        tube_lens,
+        eyepiece,
+        tube_length_mm,
+        objective_efl_mm,
+        eyepiece_efl_mm,
+        lateral_magnification,
+    })
+}
+
+/// A microscope objective: a cemented achromat doublet of focal length
+/// `focal_length_mm` at semi-diameter `semi_diameter_mm`, built without an image
+/// plane — a finite objective images at the tube length, an infinity one at
+/// infinity, and neither focus is the objective's own focal plane.
+fn microscope_objective(
+    catalogue: &MaterialLibrary,
+    focal_length_mm: f64,
+    semi_diameter_mm: f64,
+) -> Result<SequentialSystem> {
+    let thickness = 0.15 * focal_length_mm;
+    let spec = AchromatSpec::new(focal_length_mm, "N-BK7", "N-SF11")?
+        .thicknesses_mm(thickness, thickness)
+        .semi_diameter_mm(semi_diameter_mm)
+        .without_image_plane();
+    Achromat::design(&spec, catalogue)?.build(catalogue)
+}
+
+/// A finite-tube microscope on the 160 mm DIN tube length: an achromat objective
+/// of `objective_efl_mm` (lateral magnification `−160 / f`) and a Plössl eyepiece
+/// of nominal `eyepiece_nominal_mm`.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a non-positive size, or a generator error.
+pub fn microscope_finite(
+    catalogue: &MaterialLibrary,
+    objective_efl_mm: f64,
+    eyepiece_nominal_mm: f64,
+) -> Result<Microscope> {
+    let objective_efl = positive_nominal(objective_efl_mm, "microscope objective")?;
+    let objective = microscope_objective(catalogue, objective_efl, 0.18 * objective_efl)?;
+    let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
+    microscope(objective, None, eyepiece, 160.0)
+}
+
+/// An infinity-corrected microscope: an achromat objective of `objective_efl_mm`
+/// working in collimated space, a cemented-achromat tube lens of
+/// `tube_lens_efl_mm` (the lateral magnification is `−f_tube / f_objective`), and
+/// a Plössl eyepiece of nominal `eyepiece_nominal_mm`.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a non-positive size, or a generator error.
+pub fn microscope_infinity(
+    catalogue: &MaterialLibrary,
+    objective_efl_mm: f64,
+    tube_lens_efl_mm: f64,
+    eyepiece_nominal_mm: f64,
+) -> Result<Microscope> {
+    let objective_efl = positive_nominal(objective_efl_mm, "microscope objective")?;
+    let tube_efl = positive_nominal(tube_lens_efl_mm, "microscope tube lens")?;
+    let objective = microscope_objective(catalogue, objective_efl, 0.18 * objective_efl)?;
+    let tube_spec = AchromatSpec::new(tube_efl, "N-BK7", "N-SF11")?
+        .semi_diameter_mm(0.0625 * tube_efl)
+        .without_image_plane();
+    let tube_lens = Achromat::design(&tube_spec, catalogue)?.build(catalogue)?;
+    let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
+    microscope(objective, Some(tube_lens), eyepiece, tube_efl)
+}
+
 /// What one built entry measures: its surface count and, for a sequential system,
 /// its paraxial effective focal length at the d line.
 #[derive(Debug, Clone, PartialEq)]
@@ -1236,6 +1585,8 @@ pub fn summaries(catalogue: &MaterialLibrary) -> Result<Vec<EntrySummary>> {
                 .and_then(|paraxial| paraxial.efl()),
             // A telescope's headline focal length is its objective's.
             Built::Telescope(telescope) => Some(telescope.objective_efl_mm),
+            Built::Instrument(instrument) => Some(instrument.objective_efl_mm),
+            Built::Microscope(microscope) => Some(microscope.objective_efl_mm),
             _ => None,
         };
         out.push(EntrySummary {

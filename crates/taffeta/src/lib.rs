@@ -53,7 +53,10 @@ pub mod prism_pupil;
 pub mod projector;
 pub mod waveguides;
 
-pub use catalogue::{Built, CatalogueEntry, EntryKind, EntrySummary, PrismAssembly, PrismPart, Telescope};
+pub use catalogue::{
+    Built, CatalogueEntry, EntryKind, EntrySummary, Erector, Instrument, Microscope, PrismAssembly, PrismPart,
+    Telescope,
+};
 pub use document::{AssemblyBuild, ComponentBuild, Finding, FindingKind, assembly_system, component_rows};
 pub use error::{Error, Result};
 pub use import::{ImportReport, ImportWarning, ImportWarningKind, ImportedAperture, ImportedSystem};
