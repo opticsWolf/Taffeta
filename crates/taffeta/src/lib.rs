@@ -8,6 +8,7 @@
 //! |---|---|
 //! | [`import`] | a sequential system, its fields and its wavelengths from a `.zmx` (or any [`taffeta_io`]) design, with a report of everything the conversion approximated |
 //! | [`document`] | a sequential system from the `taffeta.component/1` and `taffeta.assembly/1` documents, with a finding for everything a row cannot carry |
+//! | [`format1`] | the reverse direction: one sequential system exported as a `taffeta.component/1` or `taffeta.assembly/1` plus component documents |
 //! | [`lenses`] | a singlet, a cemented achromat and a fold mirror from focal length, bending, glass and thickness |
 //! | [`catalogue`] | the named component/system catalogue: stable ids over the generators and presets, with built summaries and a JSON manifest |
 //! | [`waveguides`] | a diffractive slab (in-coupler and out-coupler from period, size and position) and a reflective slab (a cascade of partial mirrors) over [`taffeta_waveguide`] |
@@ -47,6 +48,7 @@ pub use taffeta_waveguide as waveguide;
 pub mod catalogue;
 pub mod document;
 pub mod error;
+pub mod format1;
 pub mod import;
 pub mod lenses;
 pub mod prism_pupil;
@@ -59,6 +61,7 @@ pub use catalogue::{
 };
 pub use document::{AssemblyBuild, ComponentBuild, Finding, FindingKind, assembly_system, component_rows};
 pub use error::{Error, Result};
+pub use format1::{ExportOptions, Format1Export, NamedComponent, export_system};
 pub use import::{ImportReport, ImportWarning, ImportWarningKind, ImportedAperture, ImportedSystem};
 pub use lenses::{
     Achromat, AchromatSpec, AirSpacedDoublet, AirSpacedDoubletSpec, Apochromat, ApochromatCoupling, ApochromatSpec,

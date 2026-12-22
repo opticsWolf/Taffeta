@@ -1421,6 +1421,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "taffeta-literature"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "taffeta",
+ "taffeta-core",
+ "taffeta-io",
+ "taffeta-materials",
+ "taffeta-seq",
+ "thiserror",
+]
+
+[[package]]
 name = "taffeta-materials"
 version = "0.1.0"
 dependencies = [

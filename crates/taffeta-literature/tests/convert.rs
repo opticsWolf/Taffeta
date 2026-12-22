@@ -1,0 +1,842 @@
+//! Integration tests for the literature converters and overview + index writer.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::{Value, json};
+use taffeta_core::geometry::RadialProfile;
+use taffeta_core::material::lines;
+use taffeta_literature::{
+    ConvertOptions, convert_overview, load_catalogue, parse_lensed, parse_lenslibrary_txt, parse_optc, parse_os_optics,
+    parse_zmx_bytes, try_generate,
+};
+use taffeta_materials::presets;
+use taffeta_seq::SurfaceRole;
+
+static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let unique = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "taffeta-literature-test-{name}-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).expect("create temp dir");
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn write_fixture(root: &Path, relative: &str, content: &str) {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create fixture parent");
+    }
+    fs::write(&path, content).expect("write fixture");
+}
+
+const ZMX_EVENASPH: &str = r#"VERS 161019 507 33785
+MODE SEQ
+NAME EVENASPH test
+UNIT MM
+WAVM 1 0.5875618 1
+SURF 0
+  TYPE STANDARD
+  CURV 0.0
+  DISZ INFINITY
+SURF 1
+  TYPE EVENASPH
+  CURV 0.02
+  DISZ 5.0
+  GLAS N-BK7
+  PARM 1 0.001
+  PARM 2 2.0E-6
+SURF 2
+  TYPE STANDARD
+  CURV -0.02
+  DISZ 0.0
+SURF 3
+  TYPE STANDARD
+  CURV 0.0
+  DISZ 0.0
+"#;
+
+const ZMX_XOSPHERE: &str = r#"VERS 161019 507 33785
+MODE SEQ
+UNIT MM
+WAVM 1 0.5875618 1
+SURF 0
+  TYPE STANDARD
+  CURV 0.0
+  DISZ INFINITY
+SURF 1
+  TYPE XOSPHERE
+  CURV 0.02
+  DISZ 5.0
+  GLAS N-BK7
+  XDAT 2 2.0
+  XDAT 4 0.004
+  XDAT 5 0.008
+  XDAT 6 0.032
+SURF 2
+  TYPE STANDARD
+  CURV -0.02
+  DISZ 0.0
+SURF 3
+  TYPE STANDARD
+  CURV 0.0
+  DISZ 0.0
+"#;
+
+const ZMX_XASPHERE_ALIAS: &str = r#"VERS 161019 507 33785
+MODE SEQ
+UNIT MM
+WAVM 1 0.5875618 1
+SURF 0
+  TYPE STANDARD
+  CURV 0.0
+  DISZ INFINITY
+SURF 1
+  TYPE XASPHERE
+  CURV 0.02
+  DISZ 5.0
+  GLAS N-BK7
+  PARM 1 0.001
+  PARM 2 2.0E-6
+SURF 2
+  TYPE STANDARD
+  CURV -0.02
+  DISZ 0.0
+SURF 3
+  TYPE STANDARD
+  CURV 0.0
+  DISZ 0.0
+"#;
+
+fn lensed_json() -> String {
+    json!({
+        "lensed": 1,
+        "name": "fixture lens",
+        "lens": {
+            "surfaces": [
+                {
+                    "type": "sphere",
+                    "radius": 100.0,
+                    "thickness": 5.0,
+                    "conic": -0.5,
+                    "semiDiameter": 10.0,
+                    "glass": "N-BK7"
+                },
+                {
+                    "type": "stop",
+                    "thickness": 10.0,
+                    "semiDiameter": 6.0
+                },
+                {
+                    "type": "asphere",
+                    "radius": -80.0,
+                    "thickness": 4.0,
+                    "semiDiameter": 9.0,
+                    "glass": {"n": 1.6, "v": 60.0},
+                    "a2": 0.0,
+                    "coefficients": [2.0e-6]
+                },
+                {
+                    "type": "flat",
+                    "thickness": 0.0,
+                    "semiDiameter": 9.0
+                }
+            ]
+        }
+    })
+    .to_string()
+}
+
+fn bad_lensed_json() -> String {
+    json!({
+        "lens": {
+            "surfaces": [{
+                "type": "cylinder",
+                "radius": 100.0,
+                "thickness": 5.0,
+                "axis": 0
+            }]
+        }
+    })
+    .to_string()
+}
+
+fn lenslibrary_text() -> String {
+    [
+        "Primary Wavelength [µm] :\t0.5875618",
+        "",
+        "SURFACE DATA SUMMARY:",
+        "Surf\tType\tRadius\tThickness\tGlass\tDiameter\tConic\tComment",
+        "OBJ\tSTANDARD\tInfinity\tInfinity\t\t0\t0",
+        "1\tSTANDARD\t100\t5\tN-BK7\t20\t-0.5",
+        "2\tEVENASPH\t-100\t2\t\t18\t0",
+        "STO\tSTANDARD\tInfinity\t0\t\t8\t0",
+        "IMA\tSTANDARD\tInfinity\t\t\t0\t0",
+        "",
+        "SURFACE DATA DETAIL:",
+        "Surface 2 EVENASPH",
+        "Coefficient on r^4: 2.5E-6",
+    ]
+    .join("\n")
+}
+
+const OPTC_TEXT: &str = r#"# fixture
+ELEMENTS:
+  - type: element
+    surfaces:
+      - type: spherical
+        curvature: -75 mm
+        diameter: 50 mm
+      - type: spherical
+        curvature: 90 mm
+        diameter: 46 mm
+    thickness: 10 mm
+    spacing: 5 mm
+    material: Common/Crown
+  - type: element
+    surfaces:
+      - type: spherical
+        curvature: 40 mm
+        diameter: 30 mm
+      - type: spherical
+        curvature: -55 mm
+        diameter: 28 mm
+    thickness: 4 mm
+    material:
+      n: 1.6
+      v: 60
+"#;
+
+const ZMX_SOURCE: &str = r#"VERS 161019 507 33785
+MODE SEQ
+UNIT MM
+WAVM 1 0.5875618 1
+SURF 0
+  TYPE STANDARD
+  CURV 0.0
+  DISZ INFINITY
+SURF 1
+  TYPE STANDARD
+  CURV 0.02
+  DISZ 4.0
+  GLAS N-BK7
+  DIAM 20.0
+SURF 2
+  TYPE STANDARD
+  CURV -0.02
+  DISZ 10.0
+  DIAM 20.0
+SURF 3
+  TYPE STANDARD
+  CURV 0.0
+  DISZ 0.0
+  DIAM 12.0
+SURF 4
+  TYPE STANDARD
+  CURV 0.0
+  DISZ 0.0
+"#;
+
+fn compound_project_json() -> String {
+    json!({
+        "optical_models": [
+            {
+                "model_id": "LENS",
+                "model": {
+                    "model_kind": "COMPOUND",
+                    "members": [
+                        {
+                            "member_id": "L1",
+                            "model_id": "L1",
+                            "pose": {"position_mm": [0, 0, 0], "quaternion_wxyz": [1, 0, 0, 0]}
+                        },
+                        {
+                            "member_id": "STOP",
+                            "model_id": "STOP",
+                            "pose": {"position_mm": [0, 0, 8], "quaternion_wxyz": [1, 0, 0, 0]}
+                        },
+                        {
+                            "member_id": "L2",
+                            "model_id": "L2",
+                            "pose": {"position_mm": [0, 0, 15], "quaternion_wxyz": [1, 0, 0, 0]}
+                        }
+                    ]
+                }
+            },
+            {
+                "model_id": "L1",
+                "model": {
+                    "model_kind": "SURFACE_SEQUENCE",
+                    "surfaces": [
+                        {"vertex_z_mm": 0, "radius_mm": 100, "clear_radius_mm": 10},
+                        {"vertex_z_mm": 5, "radius_mm": -100, "clear_radius_mm": 10}
+                    ],
+                    "media": ["M-1.5168-63.88"]
+                }
+            },
+            {
+                "model_id": "STOP",
+                "model": {
+                    "model_kind": "APERTURE_STOP",
+                    "opening_radius_mm": 4,
+                    "plane_z_mm": 0
+                }
+            },
+            {
+                "model_id": "L2",
+                "model": {
+                    "model_kind": "SURFACE_SEQUENCE",
+                    "surfaces": [
+                        {
+                            "vertex_z_mm": 0,
+                            "radius_mm": 80,
+                            "clear_radius_mm": 8,
+                            "aspheric_coefficients": [2.0e-6]
+                        },
+                        {"vertex_z_mm": 3, "radius_mm": -80, "clear_radius_mm": 8}
+                    ],
+                    "media": ["M-1.5168-63.88"]
+                }
+            }
+        ],
+        "model_materials": [{
+            "material_id": "M-1.5168-63.88",
+            "basis": "ND_VD_CAUCHY_SELLMEIER",
+            "dispersion": {
+                "kind": "SELLMEIER",
+                "b": [0.501903921159, 0.768144625691, 0.528680894527],
+                "c_um2": [0.0035, 0.0125, 90]
+            },
+            "valid_band_nm": {"min_nm": 400, "max_nm": 700}
+        }]
+    })
+    .to_string()
+}
+
+fn separate_project_json() -> String {
+    json!({
+        "components": [
+            {"instance_id": "SRC", "optical_role": "source"},
+            {
+                "instance_id": "A",
+                "optical_role": "lens",
+                "optical_model_id": "A",
+                "nominal_pose": {
+                    "position_mm": [0, 0, 0],
+                    "quaternion_wxyz": [0.5, 0.5, 0.5, 0.5]
+                }
+            },
+            {
+                "instance_id": "B",
+                "optical_role": "lens",
+                "optical_model_id": "B",
+                "nominal_pose": {
+                    "position_mm": [10, 0, 0],
+                    "quaternion_wxyz": [0.5, 0.5, 0.5, 0.5]
+                }
+            }
+        ],
+        "optical_models": [
+            {
+                "model_id": "A",
+                "model": {
+                    "model_kind": "SURFACE_SEQUENCE",
+                    "surfaces": [
+                        {"vertex_z_mm": 0, "radius_mm": 100, "clear_radius_mm": 10},
+                        {"vertex_z_mm": 4, "radius_mm": -100, "clear_radius_mm": 10}
+                    ],
+                    "media": ["GLASS"]
+                }
+            },
+            {
+                "model_id": "B",
+                "model": {
+                    "model_kind": "SURFACE_SEQUENCE",
+                    "surfaces": [
+                        {
+                            "vertex_z_mm": 0,
+                            "radius_mm": 70,
+                            "clear_radius_mm": 8,
+                            "aspheric_coefficients": [2.0e-6]
+                        },
+                        {"vertex_z_mm": 3, "radius_mm": -90, "clear_radius_mm": 8}
+                    ],
+                    "media": ["GLASS"]
+                }
+            }
+        ],
+        "model_materials": [{
+            "material_id": "GLASS",
+            "dispersion": {"kind": "CONSTANT_INDEX", "refractive_index": 1.5}
+        }]
+    })
+    .to_string()
+}
+
+#[test]
+fn zmx_evenasphere_terms_use_zemax_r2_ordering() {
+    let catalogue = presets();
+    let parsed = parse_zmx_bytes(ZMX_EVENASPH.as_bytes(), &catalogue).expect("parse EVENASPH ZMX");
+    let profile = parsed.system.surfaces[0]
+        .surface
+        .geometry
+        .radial_profile()
+        .expect("asphere profile");
+    match profile {
+        RadialProfile::Asphere(asphere) => {
+            assert!((asphere.curvature - 0.02).abs() < 1e-12);
+            assert_eq!(asphere.even_coefficients.len(), 2);
+            assert!((asphere.even_coefficients[0] - 0.001).abs() < 1e-12);
+            assert!((asphere.even_coefficients[1] - 2.0e-6).abs() < 1e-15);
+            assert!(asphere.odd_coefficients.is_empty());
+        }
+        other => panic!("expected EVENASPH asphere, got {other:?}"),
+    }
+    assert!(parsed.findings.iter().any(|finding| finding.contains("EVENASPH")));
+}
+
+#[test]
+fn zmx_extended_aspheres_keep_even_odd_and_higher_terms() {
+    let catalogue = presets();
+    let parsed = parse_zmx_bytes(ZMX_XOSPHERE.as_bytes(), &catalogue).expect("parse XOSPHERE ZMX");
+    let profile = parsed.system.surfaces[0]
+        .surface
+        .geometry
+        .radial_profile()
+        .expect("asphere profile");
+    match profile {
+        RadialProfile::Asphere(asphere) => {
+            assert!((asphere.curvature - 0.02).abs() < 1e-12);
+            assert_eq!(asphere.even_coefficients.len(), 2);
+            assert!((asphere.even_coefficients[0] - 0.001).abs() < 1e-12);
+            assert!((asphere.even_coefficients[1] - 0.002).abs() < 1e-12);
+            assert_eq!(asphere.odd_coefficients.len(), 2);
+            assert!(asphere.odd_coefficients[0].abs() < 1e-15);
+            assert!((asphere.odd_coefficients[1] - 0.001).abs() < 1e-12);
+        }
+        other => panic!("expected extended asphere, got {other:?}"),
+    }
+    assert!(
+        parsed
+            .findings
+            .iter()
+            .any(|finding| finding.contains("XOSPHERE/XASPHERE"))
+    );
+
+    let alias = parse_zmx_bytes(ZMX_XASPHERE_ALIAS.as_bytes(), &catalogue).expect("parse XASPHERE alias");
+    match alias.system.surfaces[0].surface.geometry.radial_profile() {
+        Some(RadialProfile::Asphere(asphere)) => {
+            assert_eq!(asphere.even_coefficients.len(), 2);
+            assert!((asphere.even_coefficients[0] - 0.001).abs() < 1e-12);
+            assert!((asphere.even_coefficients[1] - 2.0e-6).abs() < 1e-15);
+        }
+        other => panic!("expected aliased XASPHERE asphere, got {other:?}"),
+    }
+    assert!(
+        alias
+            .findings
+            .iter()
+            .any(|finding| finding.contains("XASPHERE surface(s) stored PARM"))
+    );
+}
+
+#[test]
+fn optc_parses_catalogued_and_synthetic_glasses_with_spacing() {
+    let catalogue = presets();
+    let parsed = parse_optc(OPTC_TEXT, &catalogue).expect("parse optc");
+    assert_eq!(parsed.system.surfaces.len(), 4);
+    let thicknesses: Vec<f64> = parsed.system.surfaces.iter().map(|row| row.thickness_mm).collect();
+    for (got, want) in thicknesses.iter().zip([10.0, 5.0, 4.0, 0.0]) {
+        assert!((got - want).abs() < 1e-12, "{thicknesses:?}");
+    }
+    assert!((parsed.system.surfaces[0].medium_after.n(lines::D) - 1.5168).abs() < 0.002);
+    assert!((parsed.system.surfaces[2].medium_after.n(lines::D) - 1.6).abs() < 0.002);
+    assert!(
+        parsed
+            .findings
+            .iter()
+            .any(|finding| finding.contains("mapped to catalogue glass"))
+    );
+}
+
+#[test]
+fn lenslibrary_text_parses_summary_asphere_and_stop() {
+    let catalogue = presets();
+    let parsed = parse_lenslibrary_txt(&lenslibrary_text(), &catalogue).expect("parse LensLibrary txt");
+    assert_eq!(parsed.system.surfaces.len(), 3);
+    let reference = parsed.reference_wavelength_nm.expect("reference wavelength");
+    assert!((reference - 587.5618).abs() < 1e-9, "{reference}");
+    assert!((parsed.system.surfaces[0].thickness_mm - 5.0).abs() < 1e-12);
+    assert!(
+        (parsed.system.surfaces[0]
+            .surface
+            .geometry
+            .radial_profile()
+            .map(|profile| match profile {
+                RadialProfile::Conic(conic) => conic.conic_constant,
+                RadialProfile::Asphere(asphere) => asphere.conic_constant,
+            })
+            .unwrap_or(f64::NAN)
+            + 0.5)
+            .abs()
+            < 1e-12
+    );
+    match parsed.system.surfaces[1].surface.geometry.radial_profile() {
+        Some(RadialProfile::Asphere(asphere)) => {
+            assert_eq!(asphere.even_coefficients.len(), 2);
+            assert!(asphere.even_coefficients[0].abs() < 1e-15);
+            assert!((asphere.even_coefficients[1] - 2.5e-6).abs() < 1e-15);
+        }
+        other => panic!("expected EVENASPH row, got {other:?}"),
+    }
+    assert_eq!(parsed.system.surfaces[2].role, SurfaceRole::Stop);
+    assert!(parsed.system.surfaces[2].surface.aperture.is_some());
+}
+
+#[test]
+fn lensed_json_parses_sphere_stop_asphere_and_models_glass() {
+    let catalogue = presets();
+    let parsed = parse_lensed(&lensed_json(), &catalogue).expect("parse lensed");
+    assert_eq!(parsed.system.surfaces.len(), 4);
+    assert_eq!(parsed.system.surfaces[1].role, SurfaceRole::Stop);
+    match parsed.system.surfaces[0].surface.geometry.radial_profile() {
+        Some(RadialProfile::Conic(conic)) => {
+            assert!((conic.curvature - 0.01).abs() < 1e-12);
+            assert!((conic.conic_constant + 0.5).abs() < 1e-12);
+        }
+        other => panic!("expected conic surface, got {other:?}"),
+    }
+    match parsed.system.surfaces[2].surface.geometry.radial_profile() {
+        Some(RadialProfile::Asphere(asphere)) => {
+            assert_eq!(asphere.even_coefficients.len(), 2);
+            assert!(asphere.even_coefficients[0].abs() < 1e-15);
+            assert!((asphere.even_coefficients[1] - 2.0e-6).abs() < 1e-15);
+        }
+        other => panic!("expected asphere surface, got {other:?}"),
+    }
+    let modelled = parsed.system.surfaces[2].medium_after.name().to_string();
+    assert!(modelled.contains("glass(nd=1.600000"), "{modelled}");
+    assert!(parse_lensed(&bad_lensed_json(), &catalogue).is_err());
+}
+
+#[test]
+fn os_optics_compound_and_separate_models_build_sequences() {
+    let catalogue = presets();
+    let record = json!({"spectrum": {"primary_wavelength_nm": 587.5}}).to_string();
+    let compound =
+        parse_os_optics(&compound_project_json(), Some(&record), &catalogue).expect("parse compound os-optics project");
+    assert_eq!(compound.system.surfaces.len(), 5);
+    assert_eq!(compound.reference_wavelength_nm, Some(587.5));
+    let thicknesses: Vec<f64> = compound.system.surfaces.iter().map(|row| row.thickness_mm).collect();
+    for (got, want) in thicknesses.iter().zip([5.0, 3.0, 7.0, 3.0, 0.0]) {
+        assert!((got - want).abs() < 1e-12, "{thicknesses:?}");
+    }
+    assert_eq!(compound.system.surfaces[2].role, SurfaceRole::Stop);
+    let stop_aperture = compound.system.surfaces[2]
+        .surface
+        .aperture
+        .as_ref()
+        .expect("stop aperture");
+    assert!((stop_aperture.max_radial_extent() - 4.0).abs() < 1e-12);
+    let glass_index = compound.system.surfaces[0].medium_after.n(lines::D);
+    assert!((glass_index - 1.5168).abs() < 0.002, "{glass_index}");
+    match compound.system.surfaces[3].surface.geometry.radial_profile() {
+        Some(RadialProfile::Asphere(asphere)) => {
+            assert_eq!(asphere.even_coefficients.len(), 2);
+            assert!(asphere.even_coefficients[0].abs() < 1e-15);
+            assert!((asphere.even_coefficients[1] - 2.0e-6).abs() < 1e-15);
+        }
+        other => panic!("expected os-optics asphere, got {other:?}"),
+    }
+
+    let separate =
+        parse_os_optics(&separate_project_json(), None, &catalogue).expect("parse separate os-optics project");
+    assert_eq!(separate.system.surfaces.len(), 4);
+    let thicknesses: Vec<f64> = separate.system.surfaces.iter().map(|row| row.thickness_mm).collect();
+    for (got, want) in thicknesses.iter().zip([4.0, 6.0, 3.0, 0.0]) {
+        assert!((got - want).abs() < 1e-12, "{thicknesses:?}");
+    }
+    assert!((separate.system.surfaces[0].medium_after.n(lines::D) - 1.5).abs() < 1e-12);
+    match separate.system.surfaces[2].surface.geometry.radial_profile() {
+        Some(RadialProfile::Asphere(asphere)) => {
+            assert_eq!(asphere.even_coefficients.len(), 2);
+            assert!(asphere.even_coefficients[0].abs() < 1e-15);
+            assert!((asphere.even_coefficients[1] - 2.0e-6).abs() < 1e-15);
+        }
+        other => panic!("expected separate-model asphere, got {other:?}"),
+    }
+}
+
+#[test]
+fn generator_detection_matches_a_designed_singlet_and_rejects_modified_ones() {
+    use taffeta::lenses::{Singlet, SingletSpec};
+    use taffeta_seq::builder::{Row, SystemBuilder};
+
+    let catalogue = presets();
+    let spec = SingletSpec {
+        focal_length_mm: 100.0,
+        bending: 0.0,
+        glass: "N-BK7".to_string(),
+        center_thickness_mm: 4.0,
+        semi_diameter_mm: Some(12.0),
+        image_plane: true,
+    };
+    let singlet = Singlet::design(&spec, &catalogue).expect("design singlet");
+    let generated = singlet.build(&catalogue).expect("build singlet");
+    let found = try_generate(&generated, &catalogue).expect("generator match");
+    assert_eq!(found.generator.name, "Singlet");
+    let focal = found.generator.detail["focal_length_mm"]
+        .as_f64()
+        .expect("focal length detail");
+    assert!((focal - 100.0).abs() < 1e-6, "{focal}");
+
+    let modified = SystemBuilder::new()
+        .row(Row::new(100.0, 4.0).glass("N-BK7").semi_diameter(12.0))
+        .row(Row::new(-100.0, 0.0).conic(0.2).semi_diameter(12.0))
+        .build(&catalogue)
+        .expect("modified singlet");
+    assert!(try_generate(&modified, &catalogue).is_none());
+}
+
+#[test]
+fn catalogue_loader_reads_extended_agf_formulas_and_skips_malformed_records() {
+    let temp = TempDir::new("agf");
+    let agf = [
+        "NM TEST12 1.200000E+01 0 1.5 50",
+        "CD 2.25 0 0 0 0 0 0 0 0 0",
+        "LD 0.35 2.0",
+        "",
+        "NM TEST13 13 0 1.414 50",
+        "CD 2.0 0 0 0 0 0 0 0 0 0",
+        "",
+        "NM BROKEN 13 0 0 0",
+        "CD 1.0 _ 0 0 0 0 0 0 0 0",
+    ]
+    .join("\n");
+    write_fixture(temp.path(), "sources/ZemaxSims/_Presets/AGF/test.agf", &agf);
+    let loaded = load_catalogue(temp.path()).expect("load catalogue");
+    assert_eq!(loaded.agf_files, 1);
+    assert_eq!(loaded.agf_glasses, 2);
+    assert_eq!(loaded.agf_skipped, 1);
+    assert!(loaded.agf_errors.is_empty(), "{:?}", loaded.agf_errors);
+    let test12 = loaded.library.get("TEST12").expect("formula 12 glass");
+    assert!((test12.n(lines::D) - 1.5).abs() < 1e-12);
+    assert_eq!(test12.validity_nm(), Some((350.0, 2000.0)));
+    let test13 = loaded.library.get("TEST13").expect("formula 13 glass");
+    assert!((test13.n(lines::D) - std::f64::consts::SQRT_2).abs() < 1e-12);
+    assert!(loaded.library.get("BROKEN").is_none());
+}
+
+#[test]
+fn overview_conversion_writes_schema_outputs_and_counts() {
+    let temp = TempDir::new("overview");
+    let root = temp.path();
+    write_fixture(
+        root,
+        "sources/LensLibrary/prescription_files/e2e.txt",
+        &lenslibrary_text(),
+    );
+    write_fixture(root, "sources/lensed/lenses/e2e.json", &lensed_json());
+    write_fixture(root, "sources/lensed/lenses/bad.json", &bad_lensed_json());
+    write_fixture(root, "sources/OpticsDatabase/Optics/Simple/e2e.optc", OPTC_TEXT);
+    write_fixture(
+        root,
+        "sources/os-optics-lens/records/00/e2e/project.json",
+        &compound_project_json(),
+    );
+    write_fixture(root, "sources/ZemaxSims/Test/e2e.zmx", ZMX_SOURCE);
+
+    let overview = json!({
+        "schema": "taffeta.literature-overview/test",
+        "designs": [
+            {
+                "id": "LensLibrary:e2e",
+                "source": "LensLibrary",
+                "format": "txt",
+                "name": "LensLibrary e2e",
+                "zmx_files": [],
+                "prescription_files": ["sources/LensLibrary/prescription_files/e2e.txt"],
+                "patent_refs": [{"raw": "US 1,234,567"}],
+                "primary_patent": "US1234567"
+            },
+            {
+                "id": "lensed:e2e",
+                "source": "lensed",
+                "format": "lensed-rig-json",
+                "name": "lensed e2e",
+                "file": "sources/lensed/lenses/e2e.json",
+                "patent_refs": [],
+                "primary_patent": null
+            },
+            {
+                "id": "lensed:bad",
+                "source": "lensed",
+                "format": "lensed-rig-json",
+                "name": "bad lensed e2e",
+                "file": "sources/lensed/lenses/bad.json"
+            },
+            {
+                "id": "OpticsDatabase:e2e.optc",
+                "source": "OpticsDatabase",
+                "format": "optc",
+                "name": "OpticsDatabase e2e",
+                "file": "sources/OpticsDatabase/Optics/Simple/e2e.optc"
+            },
+            {
+                "id": "os-optics-lens:e2e",
+                "source": "os-optics-lens",
+                "format": "opensci-json",
+                "name": "os-optics e2e",
+                "project_file": "sources/os-optics-lens/records/00/e2e/project.json"
+            },
+            {
+                "id": "ZemaxSims:e2e",
+                "source": "ZemaxSims",
+                "format": "zmx",
+                "name": "ZemaxSims e2e",
+                "zmx_files": ["sources/ZemaxSims/Test/e2e.zmx"]
+            },
+            {
+                "id": "LensLibrary:skipped",
+                "source": "LensLibrary",
+                "format": "properties-only",
+                "name": "skipped",
+                "zmx_files": [],
+                "prescription_files": []
+            }
+        ]
+    });
+    write_fixture(root, "overview.json", &overview.to_string());
+
+    let out_root = root.join("format1");
+    let options = ConvertOptions {
+        data_root: root.to_path_buf(),
+        out_root: out_root.clone(),
+    };
+    let summary = convert_overview(&options).expect("convert overview");
+    assert_eq!(summary.counts.total_designs, 7);
+    assert_eq!(summary.counts.converted, 5);
+    assert_eq!(summary.counts.failed, 1);
+    assert_eq!(summary.counts.skipped, 1);
+    assert_eq!(summary.counts.outputs, 5);
+    assert_eq!(
+        summary.counts.failed + summary.counts.converted + summary.counts.skipped,
+        7
+    );
+    assert_eq!(summary.sources["LensLibrary"].total, 2);
+    assert_eq!(summary.sources["LensLibrary"].converted, 1);
+    assert_eq!(summary.sources["LensLibrary"].skipped, 1);
+    assert_eq!(summary.sources["lensed"].failed, 1);
+    assert_eq!(summary.sources["ZemaxSims"].converted, 1);
+
+    let index_path = out_root.join("index.json");
+    assert_eq!(summary.index_path, index_path);
+    let index: Value =
+        serde_json::from_str(&fs::read_to_string(&index_path).expect("read index")).expect("parse index");
+    assert_eq!(index["schema"], "taffeta.literature-index/1");
+    assert_eq!(index["summary"]["total_designs"], 7);
+    assert_eq!(index["summary"]["converted"], 5);
+    assert_eq!(index["summary"]["failed"], 1);
+    assert_eq!(index["summary"]["skipped"], 1);
+    assert_eq!(index["summary"]["outputs"], 5);
+    assert!(index["summary"]["generator_counts"].is_object());
+    assert_eq!(index["sources"]["LensLibrary"]["converted"], 1);
+    assert_eq!(index["sources"]["lensed"]["failed"], 1);
+    assert_eq!(index["catalog"]["agf_files"], 0);
+
+    let designs = index["designs"].as_array().expect("designs array");
+    assert_eq!(designs.len(), 7);
+    let by_id = |id: &str| {
+        designs
+            .iter()
+            .find(|design| design["id"].as_str() == Some(id))
+            .unwrap_or_else(|| panic!("missing design {id}"))
+    };
+
+    let lenslibrary = by_id("LensLibrary:e2e");
+    assert_eq!(lenslibrary["status"], "converted");
+    assert_eq!(lenslibrary["patent_refs"][0], "US 1,234,567");
+    assert_eq!(lenslibrary["primary_patent"], "US1234567");
+    let directory = PathBuf::from(lenslibrary["directory"].as_str().expect("directory"));
+    assert!(out_root.join(&directory).is_dir(), "{directory:?}");
+    let outputs = lenslibrary["outputs"].as_array().expect("outputs");
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0]["kind"], "assembly");
+    assert_eq!(outputs[0]["component_count"], 2);
+    assert!(
+        outputs[0]["findings"]
+            .as_array()
+            .is_some_and(|findings| !findings.is_empty())
+    );
+    let files = outputs[0]["files"].as_array().expect("files");
+    assert_eq!(files.len(), 3);
+    for file in files {
+        let relative = file.as_str().expect("file path");
+        assert!(out_root.join(relative).is_file(), "missing output {relative}");
+    }
+    let assembly_path = out_root.join(outputs[0]["path"].as_str().expect("primary path"));
+    let assembly: Value =
+        serde_json::from_str(&fs::read_to_string(assembly_path).expect("read assembly")).expect("parse assembly");
+    assert_eq!(assembly["format"], "taffeta.assembly/1");
+
+    let skipped = by_id("LensLibrary:skipped");
+    assert_eq!(skipped["status"], "skipped");
+    assert!(
+        skipped["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("no machine-readable prescription"))
+    );
+    assert_eq!(skipped["outputs"], json!([]));
+
+    let failed = by_id("lensed:bad");
+    assert_eq!(failed["status"], "failed");
+    assert!(
+        failed["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("cylinder"))
+    );
+    assert_eq!(failed["outputs"], json!([]));
+
+    for id in [
+        "lensed:e2e",
+        "OpticsDatabase:e2e.optc",
+        "os-optics-lens:e2e",
+        "ZemaxSims:e2e",
+    ] {
+        let design = by_id(id);
+        assert_eq!(design["status"], "converted", "{id}: {design}");
+        assert!(design["directory"].as_str().is_some(), "{id}");
+        assert!(!design["outputs"].as_array().expect("outputs").is_empty(), "{id}");
+    }
+
+    let zmx = by_id("ZemaxSims:e2e");
+    let zmx_output = &zmx["outputs"][0];
+    assert_eq!(zmx_output["kind"], "assembly");
+    let component_path = out_root.join(zmx_output["files"][1].as_str().expect("component file"));
+    let component: Value =
+        serde_json::from_str(&fs::read_to_string(component_path).expect("read component")).expect("parse component");
+    assert_eq!(component["format"], "taffeta.component/1");
+    assert_eq!(component["kind"], "stack");
+}
