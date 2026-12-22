@@ -145,13 +145,13 @@ fn the_ray_fan_spans_the_pupil_and_shows_the_chief_ray_on_axis() {
 }
 
 #[test]
-fn the_cooke_triplet_with_the_dispersive_sk16_preset_records_its_own_numbers() {
+fn the_cooke_triplet_with_the_dispersive_n_sk16_preset_records_its_own_numbers() {
     // The same prescription and the same aperture as the test above, but with
-    // SK16 as `taffeta-materials`' classic SK16 Sellmeier preset (distinct from
-    // N-SK16) instead of its d-line constant. Nothing else changes; the numbers
-    // below are this catalogue's, and they differ from the pinned ones only at
-    // the fourth decimal at the d line — the difference is the chromatic
-    // behaviour, not the geometry.
+    // N-SK16 as `taffeta-materials`' dispersive Sellmeier preset (modelling
+    // the published design's SK16 crown) instead of its d-line constant.
+    // Nothing else changes; the numbers below are this catalogue's, and they
+    // differ from the pinned ones only at the fourth decimal at the d line —
+    // the difference is the chromatic behaviour, not the geometry.
     let catalogue = common::dispersive_catalogue();
     let resolved = presets::cooke_triplet_50mm(&catalogue)
         .expect("the Cooke triplet builds")
@@ -168,7 +168,7 @@ fn the_cooke_triplet_with_the_dispersive_sk16_preset_records_its_own_numbers() {
         .expect("the spot diagram computes");
     assert_eq!(spot.used(), spot.points.len(), "no ray may be clipped");
     println!(
-        "dispersive SK16, on axis: rms {:.12} mm, geo {:.12} mm",
+        "dispersive N-SK16, on axis: rms {:.12} mm, geo {:.12} mm",
         spot.rms_radius_mm, spot.geometric_radius_mm
     );
     common::assert_close(spot.rms_radius_mm, 0.010743745378, 1e-9, "the dispersive RMS radius");
@@ -189,7 +189,7 @@ fn the_cooke_triplet_with_the_dispersive_sk16_preset_records_its_own_numbers() {
             .expect("the triplet focuses")
     };
     let (d, f, c) = (efl(common::D_LINE), efl(486.1327), efl(656.2725));
-    println!("dispersive SK16 EFL: F {f:.9}, d {d:.9}, C {c:.9} mm");
+    println!("dispersive N-SK16 EFL: F {f:.9}, d {d:.9}, C {c:.9} mm");
     common::assert_close(d, 50.001385904565, 1e-9, "the dispersive EFL at the d line");
     common::assert_close(f, 50.043970476290, 1e-9, "the dispersive EFL at F");
     common::assert_close(c, 50.019852274006, 1e-9, "the dispersive EFL at C");
@@ -210,7 +210,7 @@ fn the_cooke_triplet_with_the_dispersive_sk16_preset_records_its_own_numbers() {
             .rms_radius_mm
     };
     let (d, f, c) = (at_5deg(common::D_LINE), at_5deg(486.1327), at_5deg(656.2725));
-    println!("dispersive SK16, 5° field: F {f:.9}, d {d:.9}, C {c:.9} mm");
+    println!("dispersive N-SK16, 5° field: F {f:.9}, d {d:.9}, C {c:.9} mm");
     common::assert_close(d, 0.010705820, 1e-9, "the dispersive 5° RMS at the d line");
     assert!((f - c).abs() < 5e-3, "the chromatic spread at 5° is {:.6} mm", f - c);
 }

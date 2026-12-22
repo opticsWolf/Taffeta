@@ -376,8 +376,10 @@ impl Achromat {
         let phi2 = -power * v2 / (v1 - v2);
         // Each element's power is taken against air: the crown's step is
         // `n1 − 1` and the flint's `n2 − 1`. That is what lets a pair whose two
-        // indices nearly coincide be cemented — SK16 against F2, the pair the
-        // Cooke triplet has to separate for exactly that reason.
+        // indices nearly coincide be cemented — N-SK16 against F2 (the
+        // published Cooke triplet's SK16 crown is modelled with the current
+        // N-SK16 preset), the pair the Cooke triplet has to separate for
+        // exactly that reason.
         let crown_step = n1 - 1.0;
         let flint_step = n2 - 1.0;
         if crown_step.abs() < 1e-12 || flint_step.abs() < 1e-12 {

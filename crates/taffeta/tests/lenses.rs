@@ -221,9 +221,10 @@ fn the_achromat_is_achromatic() {
         "the achromat's F–C shift {achromat_shift} mm must be smaller than the singlet's \
          {singlet_shift} mm"
     );
-    // 0.11 mm against 1.65 mm for the SK16/F2 pair: the cemented doublet leaves
-    // its secondary spectrum, because the two partial dispersions differ. That is
-    // a sixteenth of a singlet's spread, and it is not zero.
+    // 0.11 mm against 1.65 mm for the N-SK16/F2 pair (the published SK16 crown
+    // modelled with N-SK16): the cemented doublet leaves its secondary spectrum,
+    // because the two partial dispersions differ. That is a sixteenth of a
+    // singlet's spread, and it is not zero.
     assert!(
         achromat_shift < 0.1 * singlet_shift,
         "the cemented pair leaves a secondary spectrum of about a sixteenth of the singlet's: \

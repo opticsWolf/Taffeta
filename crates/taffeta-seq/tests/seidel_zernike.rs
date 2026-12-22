@@ -4,12 +4,13 @@
 //!
 //! The prescription is the same Optiland "Tutorial 3d" Cooke triplet
 //! `tests/optiland_cooke.rs` uses (radii 19.2459, −991.597, −35.6705, 23.7161,
-//! 995.722, −22.5734 mm; 4 / 2.48561 / 4 / 1 / 4 mm of SK16, air, F2, air, SK16;
-//! a 39.0944 mm image distance; EPD 10 mm; stop on Optiland's surface 4, i.e.
-//! row 3 here; 0.5876 µm primary). The numbers below were printed by
-//! `docs/optiland_seidel_zernike_oracle.py`, which rebuilds the system in
-//! Optiland and reads `SeidelAberrations::seidels()`, the chromatic terms of
-//! `third_order()` and `ZernikeOPD` off it.
+//! 995.722, −22.5734 mm; 4 / 2.48561 / 4 / 1 / 4 mm of the published SK16
+//! crown, air, F2, air, SK16; the published SK16 crown is modelled with the
+//! current N-SK16 preset; a 39.0944 mm image distance; EPD 10 mm; stop on
+//! Optiland's surface 4, i.e. row 3 here; 0.5876 µm primary). The numbers
+//! below were printed by `docs/optiland_seidel_zernike_oracle.py`, which
+//! rebuilds the system in Optiland and reads `SeidelAberrations::seidels()`, the
+//! chromatic terms of `third_order()` and `ZernikeOPD` off it.
 //!
 //! **Two conventions, both stated.** Optiland's Seidel sums are the *negatives*
 //! of Welford's, surface by surface (its `_sum_seidels` carries a leading minus
@@ -21,11 +22,11 @@
 //! 20°, the pupil aberration). `the_paraxial_rays_match_optiland` pins those
 //! first, because a sum that agreed while its rays did not would be a coincidence.
 //!
-//! The tolerances come from the glass: Optiland's SK16/F2 and
-//! `taffeta-materials`' N-SK16/F2 are different Sellmeier fits of the same
-//! glasses, and the indices differ in the seventh digit (printed by the first
-//! test). That is a relative error of about `4e-7` on `n`, which the sums see
-//! amplified by the surface count.
+//! The tolerances come from the glass: Optiland's SK16 and
+//! `taffeta-materials`' N-SK16 (which models the published design's SK16) are
+//! different Sellmeier fits of the same glass, and the indices differ in the
+//! seventh digit (printed by the first test). That is a relative error of
+//! about `4e-7` on `n`, which the sums see amplified by the surface count.
 
 mod common;
 
@@ -41,11 +42,11 @@ use taffeta_seq::system::{ResolvedSystem, SequentialSystem};
 
 /// The tutorial's final prescription, `(radius_mm, thickness_mm, glass)`.
 const TUTORIAL: [(f64, f64, &str); 6] = [
-    (19.2459, 4.0, "sk16"),
+    (19.2459, 4.0, "n-sk16"),
     (-991.597, 2.48561, ""),
     (-35.6705, 4.0, "f2"),
     (23.7161, 1.0, ""),
-    (995.722, 4.0, "sk16"),
+    (995.722, 4.0, "n-sk16"),
     (-22.5734, 39.0944, ""),
 ];
 
@@ -256,8 +257,9 @@ fn the_paraxial_rays_match_optiland() {
     for (index, expected) in OPTILAND_MARGINAL_Y.iter().enumerate() {
         let actual = marginal[index].0;
         println!("  marginal y{index}: {actual:.12} mm (Optiland {expected:.12})");
-        // 1e-6 relative: the two codes fit SK16/F2 with different Sellmeier
-        // coefficients, which is a 4e-7 relative variation on the indices. The
+        // 1e-6 relative: Optiland's SK16 and the current N-SK16 preset fit
+        // the crown with different Sellmeier coefficients, which is a 4e-7
+        // relative variation on the indices. The
         // height *at the image plane* is a residual of two much larger numbers
         // (0.098 mm after 40 mm of travel), so it gets an absolute 1e-4 mm.
         if index + 1 == OPTILAND_MARGINAL_Y.len() {

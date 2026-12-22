@@ -16,7 +16,7 @@ use taffeta::Error;
 use taffeta::import::{self, ImportWarningKind, ImportedSystem};
 use taffeta_core::material::{MaterialLibrary, lines};
 use taffeta_io::model::FormatOpticalSystem;
-use taffeta_materials::{ModelGlass, NavetteMaterial, presets};
+use taffeta_materials::{ModelGlass, NavetteMaterial, SellmeierN, presets};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::{Field, presets as seq_presets};
 
@@ -43,8 +43,10 @@ fn model_glass(name: &str, nd: f64, vd: f64) -> Arc<NavetteMaterial<ModelGlass>>
     ))
 }
 
-/// The built-in presets: enough for the Cooke triplet fixture, the plano-convex
-/// one, the unit fixtures and the ISO-8859-1 asphere.
+/// The built-in presets only: enough for the plano-convex fixture, the unit
+/// fixtures and the ISO-8859-1 asphere. The external Cooke fixtures write
+/// `GLAS SK16`, which the presets no longer hold, so they need
+/// [`extended_catalogue`]'s exact classic entry instead.
 fn presets_catalogue() -> MaterialLibrary {
     presets()
 }
@@ -57,8 +59,24 @@ fn presets_catalogue() -> MaterialLibrary {
 /// [`a_glass_the_catalogue_lacks_is_named`] checks. The numbers are the
 /// manufacturers' published ones, so a design imported through this catalogue is
 /// the design at the `d` line whatever the model-glass fit does away from it.
+///
+/// The external OpticsLab Cooke fixtures literally name `GLAS SK16`. The
+/// presets carry only `N-SK16` and never alias `SK16` to it, so this catalogue
+/// adds the classic SK16 Sellmeier fit as an explicit test-local exact entry
+/// (standing in for a loaded classic catalogue such as Schott's AGF).
 fn extended_catalogue() -> MaterialLibrary {
     let mut library = presets();
+    library.insert(Arc::new(
+        NavetteMaterial::new(
+            "SK16",
+            SellmeierN::from_pairs([
+                (1.343_177_74, 0.007_046_873_39),
+                (0.241_144_399, 0.022_900_5),
+                (0.994_317_969, 92.750_852_6),
+            ]),
+        )
+        .with_validity(310.0, 2500.0),
+    ));
     // The Double Gauss fixture's crown, light crown and flint.
     for (name, nd, vd) in [
         ("N-SSK2", 1.62229, 53.27),
@@ -145,7 +163,7 @@ fn imported_efl(imported: &ImportedSystem, wavelength_nm: f64) -> f64 {
 
 #[test]
 fn the_cooke_triplet_fixture_imports_to_its_own_prescription() {
-    let catalogue = presets_catalogue();
+    let catalogue = extended_catalogue();
     let imported = import::from_zmx_file(fixture("cooke_triplet_f4_5.zmx"), &catalogue)
         .unwrap_or_else(|error| panic!("the Cooke triplet imports: {error}"));
 
@@ -201,8 +219,8 @@ fn the_cooke_triplet_fixture_imports_to_its_own_prescription() {
     // Against `taffeta-seq`'s own Cooke triplet: the same 50 mm f/4.5 triplet
     // topology, a different prescription (OpticsLab's preset against Optiland's
     // tutorial), so the focal lengths agree to 0.04 % and not to 1e-9. Both
-    // glasses — SK16 and F2 — are the same two, so the difference is the radii
-    // and thicknesses, not the catalogue.
+    // glasses — the published SK16 (modelled with N-SK16) and F2 — are the same
+    // two, so the difference is the radii and thicknesses, not the catalogue.
     let preset = seq_presets::cooke_triplet_50mm(&catalogue).expect("the preset builds");
     let preset_resolved = preset.resolve().expect("the preset resolves");
     let preset_efl = ParaxialSystem::new(&preset_resolved, lines::D)
@@ -210,8 +228,9 @@ fn the_cooke_triplet_fixture_imports_to_its_own_prescription() {
         .efl()
         .expect("the preset focuses");
     // 50.001377893984 mm is the number `MILESTONE.md` records for the preset,
-    // traced with SK16 pinned to its d-line index; the presets ship the
-    // dispersive N-SK16 fit, so the same design lands 8 nm away.
+    // traced with N-SK16 pinned to its d-line index (modelling the published
+    // design's SK16); the presets ship the dispersive N-SK16 fit, so the same
+    // design lands 8 nm away.
     assert_relative(preset_efl, 50.00138590456503, 1e-12, "the preset's EFL");
     assert!(
         relative(efl, preset_efl) < 1e-3,
@@ -835,10 +854,10 @@ SURF 3
 }
 
 #[test]
-fn a_glass_name_is_case_insensitive_and_classic_names_resolve_as_themselves() {
-    // `n-bk7` is the presets' N-BK7 in lower case, and classic `BK7` is a
-    // separate classic entry — never an alias of N-BK7. All resolve in the
-    // catalogue rather than becoming modelled glasses.
+fn a_glass_name_is_case_insensitive_and_classic_names_are_not_presets() {
+    // `n-bk7` is the presets' N-BK7 in lower case. Classic `BK7` is not a
+    // preset entry and is never an alias of N-BK7: with no hints it is refused
+    // rather than becoming modelled or borrowing N-BK7.
     let design = |glass: &str| {
         format!(
             "MODE SEQ\nUNIT MM\nWAVM 1 0.5875618 1\nSURF 0\n  CURV 0\n  DISZ INFINITY\nSURF 1\n  \
@@ -847,7 +866,7 @@ fn a_glass_name_is_case_insensitive_and_classic_names_resolve_as_themselves() {
     };
     let catalogue = presets_catalogue();
     let mut indices = Vec::new();
-    for (glass, expected_name) in [("N-BK7", "N-BK7"), ("n-bk7", "N-BK7"), ("BK7", "BK7"), ("bk7", "BK7")] {
+    for (glass, expected_name) in [("N-BK7", "N-BK7"), ("n-bk7", "N-BK7")] {
         let imported =
             import::from_zmx(&design(glass), &catalogue).unwrap_or_else(|error| panic!("`{glass}` imports: {error}"));
         assert!(
@@ -863,15 +882,18 @@ fn a_glass_name_is_case_insensitive_and_classic_names_resolve_as_themselves() {
         assert_eq!(resolved.surfaces()[0].medium_after.name(), expected_name);
         indices.push(resolved.surfaces()[0].medium_after.n(lines::D));
     }
-    assert!(
-        indices.windows(2).all(|pair| (pair[0] - pair[1]).abs() < 1e-15),
-        "{indices:?}"
-    );
+    assert!((indices[0] - indices[1]).abs() < 1e-15, "{indices:?}");
     assert!(
         (indices[0] - 1.5168).abs() < 1e-3,
         "N-BK7's d-line index: {}",
         indices[0]
     );
+    for glass in ["BK7", "bk7"] {
+        assert!(matches!(
+            import::from_zmx(&design(glass), &catalogue),
+            Err(Error::UnknownGlass { ref name, .. }) if name.as_str() == glass
+        ));
+    }
 }
 
 #[test]

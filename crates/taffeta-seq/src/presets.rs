@@ -53,8 +53,10 @@ pub fn plano_convex(
 /// length, three elements, a stop on the back of the middle element.
 ///
 /// The prescription is the tutorial's final optimised design, which reports a
-/// focal length of 50.002 mm; the glasses are SK16 (crown) and F2 (flint), so
-/// the catalogue must hold `sk16` and `f2`. The tutorial publishes no
+/// focal length of 50.002 mm. The published glasses are SK16 (crown) and F2
+/// (flint); the published design's SK16 is modelled here with the current
+/// N-SK16 preset (`n-sk16`), and F2 is the classic `f2` preset, so the
+/// catalogue must hold `n-sk16` and `f2`. The tutorial publishes no
 /// semi-diameters, so all six surfaces are given the 6 mm of the collected
 /// tpt preset; the stop is surface 3 (the back of the F2 element), which is
 /// where the tutorial puts it.
@@ -65,16 +67,16 @@ pub fn plano_convex(
 /// [`SequentialSystem::with_image_plane`] to trace spots.
 ///
 /// # Errors
-/// [`SeqError::UnknownGlass`](crate::SeqError::UnknownGlass) when `sk16` or `f2`
-/// is missing.
+/// [`SeqError::UnknownGlass`](crate::SeqError::UnknownGlass) when `n-sk16` or
+/// `f2` is missing.
 pub fn cooke_triplet_50mm(catalogue: &MaterialLibrary) -> Result<SequentialSystem> {
     const SEMI_DIAMETER_MM: f64 = 6.0;
     SystemBuilder::new()
-        .row(Row::new(30.0189, 4.0).glass("sk16").semi_diameter(SEMI_DIAMETER_MM))
+        .row(Row::new(30.0189, 4.0).glass("n-sk16").semi_diameter(SEMI_DIAMETER_MM))
         .row(Row::new(-63.0945, 4.21698).semi_diameter(SEMI_DIAMETER_MM))
         .row(Row::new(-18.2466, 4.0).glass("f2").semi_diameter(SEMI_DIAMETER_MM))
         .row(Row::new(31.338, 2.17393).semi_diameter(SEMI_DIAMETER_MM))
-        .row(Row::new(623.507, 4.0).glass("sk16").semi_diameter(SEMI_DIAMETER_MM))
+        .row(Row::new(623.507, 4.0).glass("n-sk16").semi_diameter(SEMI_DIAMETER_MM))
         .row(Row::new(-16.4225, 43.5928).semi_diameter(SEMI_DIAMETER_MM))
         .with_stop(3)
         .build(catalogue)
@@ -118,13 +120,13 @@ mod tests {
     use taffeta_materials::{NavetteMaterial, SellmeierN, presets::presets};
 
     /// A catalogue with the glasses the presets need: `taffeta-materials`'
-    /// presets own classic SK16, N-SK16, N-SF5, S-LAM3 and S-BAH11, so nothing
-    /// is written down twice. Classic SK16 is pinned to its d-line index
-    /// because the reference numbers of the Cooke triplet were produced with
-    /// that constant.
+    /// presets own N-SK16, N-SF5, S-LAM3 and S-BAH11, so nothing is written
+    /// down twice. N-SK16 is pinned to its d-line index because the reference
+    /// numbers of the Cooke triplet were produced with that constant; the
+    /// published design's SK16 is modelled with the current N-SK16 preset.
     fn catalogue() -> MaterialLibrary {
         let mut library = presets();
-        library.insert(std::sync::Arc::new(Constant::real("SK16", 1.62041)));
+        library.insert(std::sync::Arc::new(Constant::real("N-SK16", 1.62041)));
         library
     }
 
@@ -143,14 +145,14 @@ mod tests {
 
     #[test]
     fn a_missing_glass_is_reported_with_a_suggestion() {
-        // A catalogue with `SK16` and `f2` only: the Cooke triplet also needs
-        // nothing else, so remove `SK16`'s registration to provoke the error.
+        // A catalogue with only `N-SK15` and `f2`: the Cooke triplet needs
+        // `n-sk16`, so the missing glass is reported under that name.
         let mut cat = MaterialLibrary::new();
-        cat.insert(std::sync::Arc::new(Constant::real("SK15", 1.62041)));
+        cat.insert(std::sync::Arc::new(Constant::real("N-SK15", 1.62041)));
         cat.insert(std::sync::Arc::new(NavetteMaterial::new("f2", SellmeierN::f2())));
         match cooke_triplet_50mm(&cat).err() {
             Some(crate::SeqError::UnknownGlass { name, suggestion }) => {
-                assert_eq!(name, "sk16");
+                assert_eq!(name, "n-sk16");
                 assert!(suggestion.is_some(), "expected a suggestion");
             }
             other => panic!("expected an unknown glass, got {other:?}"),

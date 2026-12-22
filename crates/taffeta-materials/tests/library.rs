@@ -76,20 +76,15 @@ fn presets_resolve_and_answer() {
     let sio2 = require(&library, "SiO2");
     assert_eq!(sio2.name(), "fused silica");
     assert!(Arc::ptr_eq(&silica, &sio2));
-    // BK7 and SK16 are distinct classic entries; neither is an alias of its
-    // N successor.
-    let bk7 = require(&library, "BK7");
-    let n_bk7 = require(&library, "N-BK7");
-    assert_eq!(bk7.name(), "BK7");
-    assert_eq!(n_bk7.name(), "N-BK7");
-    assert!(!Arc::ptr_eq(&bk7, &n_bk7));
-    let sk16 = require(&library, "SK16");
+    // Classic `BK7` and `SK16` are duplicates of the N presets and are not
+    // registered at all; neither is an alias of its N successor.
+    assert!(library.get("BK7").is_none());
+    assert!(library.get("bk7").is_none());
+    assert!(library.get("SK16").is_none());
+    assert!(library.get("sk16").is_none());
     let n_sk16 = require(&library, "N-SK16");
-    assert_eq!(sk16.name(), "SK16");
     assert_eq!(n_sk16.name(), "N-SK16");
-    assert!(!Arc::ptr_eq(&sk16, &n_sk16));
-    assert!(library.get("BK7").is_some_and(|material| material.name() == "BK7"));
-    assert!(library.get("SK16").is_some_and(|material| material.name() == "SK16"));
+    assert_eq!(n_sk16.validity_nm(), Some((310.0, 2500.0)));
 }
 
 #[test]
@@ -110,16 +105,19 @@ fn presets_keep_the_published_fits() {
     assert!((require(&library, "F2").n(D) - 1.6200).abs() < 1e-3);
     assert!((require(&library, "fused silica").n(1064.0) - 1.4496).abs() < 1e-4);
     assert!((require(&library, "diamond").n(589.0) - 2.417).abs() < 1e-2);
-    // Classic BK7 is its own named entry, not the N-BK7 alias it used to be.
-    let classic_bk7 = require(&library, "bk7");
-    assert_eq!(classic_bk7.name(), "BK7");
-    assert!(!Arc::ptr_eq(&classic_bk7, &require(&library, "N-BK7")));
+    // Classic BK7 is not a preset: only N-BK7 is registered.
+    let n_bk7 = require(&library, "N-BK7");
+    assert_eq!(n_bk7.name(), "N-BK7");
+    assert!(library.get("BK7").is_none());
 }
 
 /// The reference glasses the published prescriptions ask for: the name a
 /// prescription uses, the catalog's `n_d` and the catalog's `V_d`.
+///
+/// The published Cooke triplet's SK16 crown is modelled with the current
+/// N-SK16 preset; classic `SK16` is not a preset.
 const REFERENCE_GLASSES: [(&str, f64, f64); 4] = [
-    ("SK16", 1.62041, 60.32),
+    ("N-SK16", 1.62041, 60.32),
     ("N-SF5", 1.67271, 32.25),
     ("S-LAM3", 1.71700, 47.927969),
     ("S-BAH11", 1.66672, 48.325247),
@@ -147,16 +145,19 @@ fn the_reference_glasses_match_their_catalogues() {
 }
 
 #[test]
-fn sk16_is_its_own_classic_entry_not_the_n_sk16_fit() {
-    // Classic SK16 and N-SK16 are registered separately under their own names.
-    // They are not aliases: resolving one never returns the other material.
+fn classic_names_are_not_aliases_of_the_n_presets() {
+    // N-BK7 and N-SK16 are registered under their own names only. Classic
+    // `BK7` and `SK16` are absent from the presets and are never redirected to
+    // the N entries; they resolve only from a loaded exact-name catalogue
+    // entry or are modelled under the classic name.
     let library = presets();
-    let sk16 = require(&library, "SK16");
+    assert!(library.get("BK7").is_none());
+    assert!(library.get("SK16").is_none());
+    let n_bk7 = require(&library, "N-BK7");
     let n_sk16 = require(&library, "N-SK16");
-    assert_eq!(sk16.name(), "SK16");
+    assert_eq!(n_bk7.name(), "N-BK7");
     assert_eq!(n_sk16.name(), "N-SK16");
-    assert!(!Arc::ptr_eq(&sk16, &n_sk16));
-    assert_eq!(sk16.validity_nm(), Some((310.0, 2500.0)));
+    assert_eq!(n_bk7.validity_nm(), Some((300.0, 2500.0)));
     assert_eq!(n_sk16.validity_nm(), Some((310.0, 2500.0)));
-    assert!(library.closest_name("SK15").is_some());
+    assert!(library.closest_name("N-SK15").is_some());
 }

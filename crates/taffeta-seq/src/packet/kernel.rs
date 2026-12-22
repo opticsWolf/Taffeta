@@ -801,7 +801,9 @@ mod tests {
     fn cooke() -> crate::ResolvedSystem {
         let mut catalogue = MaterialLibrary::new();
         catalogue.insert(Arc::new(Vacuum));
-        catalogue.insert(Arc::new(Constant::real("SK16", 1.62041)));
+        // The published design's SK16 crown is modelled with the current
+        // N-SK16 preset, pinned to its d-line index for the pinned numbers.
+        catalogue.insert(Arc::new(Constant::real("N-SK16", 1.62041)));
         catalogue.insert(Arc::new(Constant::real("F2", 1.62004)));
         presets::cooke_triplet_50mm(&catalogue)
             .unwrap()

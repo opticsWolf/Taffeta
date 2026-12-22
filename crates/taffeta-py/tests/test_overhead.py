@@ -217,11 +217,11 @@ def test_the_conversion_of_a_batch_is_bounded_and_reported() -> None:
 
 #: The tutorial's prescription, `(radius_mm, thickness_mm, glass)`.
 MTF_TUTORIAL = [
-    (19.2459, 4.0, "sk16"),
+    (19.2459, 4.0, "n-sk16"),
     (-991.597, 2.48561, ""),
     (-35.6705, 4.0, "f2"),
     (23.7161, 1.0, ""),
-    (995.722, 4.0, "sk16"),
+    (995.722, 4.0, "n-sk16"),
     (-22.5734, 39.0944, ""),
 ]
 #: The pupil sampling and the padded grid of the cost test.

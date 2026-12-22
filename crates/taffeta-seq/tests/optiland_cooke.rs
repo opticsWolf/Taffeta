@@ -67,11 +67,11 @@ use taffeta_seq::system::{ResolvedSystem, SequentialSystem};
 /// The tutorial's final prescription, `(radius_mm, thickness_mm, glass)`; the
 /// last thickness is the distance to the image plane.
 const TUTORIAL: [(f64, f64, &str); 6] = [
-    (19.2459, 4.0, "sk16"),
+    (19.2459, 4.0, "n-sk16"),
     (-991.597, 2.48561, ""),
     (-35.6705, 4.0, "f2"),
     (23.7161, 1.0, ""),
-    (995.722, 4.0, "sk16"),
+    (995.722, 4.0, "n-sk16"),
     (-22.5734, 39.0944, ""),
 ];
 
@@ -387,17 +387,17 @@ fn the_footprint_solve_keeps_the_tutorial_bundle_open() {
 
 #[test]
 fn the_tutorial_glasses_are_the_dispersive_presets() {
-    // The tutorial names "SK16" for the crown and ("F2", "schott") for the
-    // flint; `presets()` resolves SK16 to its own classic Schott Sellmeier fit
-    // (same published terms as N-SK16, but a distinct entry) and F2 to Schott's
-    // classic fit, so the table's chromatic spread (0.03072 … 0.03341 on axis)
-    // is a property of the glass model and not of a constant index.
+    // The published tutorial names "SK16" for the crown and ("F2", "schott")
+    // for the flint. The tutorial's SK16 is modelled with `presets()`' current
+    // N-SK16 dispersive Sellmeier entry, and F2 with Schott's classic fit, so
+    // the table's chromatic spread (0.03072 … 0.03341 on axis) is a property
+    // of the glass model and not of a constant index.
     let catalogue = common::dispersive_catalogue();
-    let n_d = common::index_of(&catalogue, "SK16", 587.5618);
-    let n_f = common::index_of(&catalogue, "SK16", 486.1327);
-    let n_c = common::index_of(&catalogue, "SK16", 656.2725);
+    let n_d = common::index_of(&catalogue, "N-SK16", 587.5618);
+    let n_f = common::index_of(&catalogue, "N-SK16", 486.1327);
+    let n_c = common::index_of(&catalogue, "N-SK16", 656.2725);
     let abbe = (n_d - 1.0) / (n_f - n_c);
-    println!("SK16 from the presets: n_d {n_d:.6}, V_d {abbe:.3}");
+    println!("N-SK16 from the presets: n_d {n_d:.6}, V_d {abbe:.3}");
     common::assert_close(n_d, 1.620_41, 2e-5, "N-SK16 n_d");
     common::assert_close(abbe, 60.32, 0.5, "N-SK16 V_d");
 

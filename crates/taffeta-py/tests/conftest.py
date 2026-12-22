@@ -50,8 +50,22 @@ def extended_catalogue() -> taffeta.MaterialLibrary:
     The fixtures give no index hint for these, so without an entry the import has
     to refuse them. The numbers are the manufacturers' published `n_d`/`V_d`, the
     same ones `crates/taffeta/tests/import.rs` uses.
+
+    The external OpticsLab Cooke fixtures literally name ``GLAS SK16``. The
+    presets carry only ``N-SK16`` and never alias ``SK16`` to it, so this
+    catalogue adds the classic SK16 Sellmeier fit as an explicit test-local
+    exact entry (standing in for a loaded classic catalogue such as Schott's
+    AGF); the Rust import tests use the same entry.
     """
     catalogue = taffeta.presets()
+    classic = taffeta.parse_agf_text(
+        "CC test-local classic SK16 entry for fixtures writing GLAS SK16\n"
+        "NM SK16 2 0 1.62041 60.32 0 3 3 0\n"
+        "CD 1.34317774 0.00704687339 0.241144399 0.0229005 0.994317969 92.7508526\n"
+    ).library()
+    sk16 = classic.get("SK16")
+    assert sk16 is not None
+    catalogue.insert(sk16)
     for name, nd, vd in [
         ("N-SSK2", 1.62229, 53.27),
         ("N-SK2", 1.60738, 56.65),
@@ -66,12 +80,14 @@ def extended_catalogue() -> taffeta.MaterialLibrary:
 
 @pytest.fixture()
 def d_line_catalogue() -> taffeta.MaterialLibrary:
-    """The presets with SK16 pinned to its d-line index.
+    """The presets with N-SK16 pinned to its d-line index.
 
-    A constant index cannot smear a spot across the spectrum, which is what the
-    recorded Cooke triplet numbers were produced with: the dispersive N-SK16 fit
-    puts the same design 8 nm away (50.0013859 mm against 50.0013779 mm).
+    The published Cooke triplet's SK16 crown is modelled with the current
+    N-SK16 preset. A constant index cannot smear a spot across the spectrum,
+    which is what the recorded Cooke triplet numbers were produced with: the
+    dispersive N-SK16 fit puts the same design 8 nm away (50.0013859 mm
+    against 50.0013779 mm).
     """
     catalogue = taffeta.presets()
-    catalogue.insert_index("SK16", 1.62041)
+    catalogue.insert_index("N-SK16", 1.62041)
     return catalogue

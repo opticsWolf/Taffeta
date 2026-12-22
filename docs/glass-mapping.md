@@ -10,21 +10,28 @@ This document records the Task 3 glass policy and the follow-up corrections:
 no shortcut aliases for classic glasses, a dispersion-checked vendor- and
 exact-name mapping that compares every loaded candidate in both raw and
 air-scaled source bases over the source's declared validity, source `.mtrl`
-material loading for the `.optc` water names, cited Schott catalogue terms for
-the classic presets, and the before/after corpus statistics.
+material loading for the `.optc` water names, cited Schott/open-fit terms for
+N-BK7, N-SK16 and classic F2 (with the duplicate classic BK7/SK16 presets
+removed), and the before/after corpus statistics.
 
 ## 1. Policy
 
 - **No shortcut aliases.** Classic glass names are distinct glasses from their N
   successors. `BK7` is never an alias of `N-BK7`; `SK16` is never an alias of
-  `N-SK16`; `F2` is the classic Schott fit, not `N-F2`.
+  `N-SK16`; `F2` is the genuine classic Schott fit, not `N-F2`. The built-in
+  presets ship only the N followers `N-BK7` and `N-SK16` plus classic `F2`:
+  there are no `BK7` or `SK16` preset entries (the former classic presets were
+  exact duplicates of the N fits and were removed).
 - **Exact classic entry wins.** If a loaded catalogue has an entry under the
   classic spelling (`BK7`, `SK16`, ...), a prescription using that spelling
-  resolves to that exact entry, preserving its catalogue scope.
+  resolves to that exact entry, preserving its catalogue scope. The local
+  Schott AGF supplies such classic entries in `Schott_Opt`; the built-in
+  presets do not.
 - **Otherwise keep the classic name.** If no classic entry is loaded and the
   source supplies usable `n_d`/`V_d` hints, the material is modelled from those
   hints (or as a constant index when only `n_d` is present) and keeps the classic
-  name. A catalogue containing only `N-SK16` must not silently satisfy `SK16`.
+  name. A catalogue containing only `N-SK16` (including the presets) must not
+  silently satisfy `SK16`; without hints the source name is refused.
 - **True synonyms only.** Explicit aliases are reserved for the same material
   under a genuine alternative name. `SiO2` is the chemical-formula synonym of
   `fused silica`, pointing at the same material instance; it is not a shortcut
@@ -161,11 +168,11 @@ Accepted mappings by source prefix / target catalogue:
 | unprefixed | `OHARA_Opt` | 328 |
 | `OHARA_` | `OHARA_Opt` | 317 |
 | `CDGM_` | `CDGM_Opt` | 223 |
-| unprefixed | `Schott_Opt` | 214 |
+| unprefixed | `Schott_Opt` | 224 |
 | `HOYA_` | `HOYA_Opt` | 124 |
 | `SCHOTT_` | `Schott_Opt` | 124 |
 | `SUMITA_` | `Sumita_Opt` | 75 |
-| unprefixed | `presets` | 73 |
+| unprefixed | `presets` | 63 |
 | `OHARA_` | `OHARA_OptExt` | 57 |
 | unprefixed | `CDGM_Opt` | 53 |
 | unprefixed | `HOYA_Opt` | 3 |
@@ -225,13 +232,13 @@ index and documents.
 | Insufficient source validity span | `LAK10` constant index at 620.168612 nm with 1 nm declared band; `Schott_Opt` and `Sumita_Opt` both checked (`2.733e-2` over 400–1000 nm for Schott) | Rejected, kept inline under source name |
 | Vendor-prefixed exact vendor match with matching dispersion | `HIKARI_J-FKH1` -> `J-FKH1` in `NIKON_HIKARI_Opt`; `OHARA_S-BSL7` -> `S-BSL7` in `OHARA_Opt`; `CDGM_H-ZK9B` -> `H-ZK9B` in `CDGM_Opt`; `SCHOTT_P-BK7` -> `P-BK7` in `Schott_Opt`; `HOYA_M-TAF1` -> `M-TAF1` in `HOYA_Opt`; `SUMITA_K-LAK14` -> `K-LaK14` in `Sumita_Opt`; `OHARA_S-TIM3` -> `S-TIM3` in `OHARA_OptExt`; `CDGM_H-LAK5A` -> `H-LAK5A` in `CDGM_Opt` | Accepted, scoped ref with fallback |
 | Vendor-prefixed name with no exact vendor entry | `CDGM_H-ZF86` -> `H-ZF86`; `CDGM_D-FK61B-25` -> `D-FK61B-25`; `CDGM_QF71GTI` -> `QF71GTI` (8 occurrences across 3 IDs) | Rejected, kept inline under source name |
-| Classic name with a loaded classic entry | `BK7` -> `BK7` in `presets` (4 accepted os-optics designs, `max |dn| = 0`); `SCHOTT_BK7` -> `BK7` in `Schott_Opt` | Resolves to classic entry, never N-BK7 |
-| Classic name without its own catalogue entry | ZMX `SK16` against a catalogue holding only `N-SK16` | Refused if no hints; modelled as `SK16` from hints if present; never borrows `N-SK16` |
+| Classic name with a loaded classic entry | `BK7` -> `BK7` in `Schott_Opt` (10 accepted os-optics designs after the classic presets were removed, `max |dn| = 0`, selected from the 2 exact-name candidates `Schott_Opt` and `Sumita_Opt`; `presets` is no longer a candidate); `SCHOTT_BK7` -> `BK7` in `Schott_Opt` | Resolves to the exact classic entry, never N-BK7 |
+| Classic name without its own catalogue entry | ZMX `SK16` against a catalogue holding only `N-SK16` (including the presets) | Refused if no hints; modelled as `SK16` from hints if present; never borrows `N-SK16` |
 | Placeholder with valid hints | `___BLANK 1 0 1.75520 27.53` in `Panasonic Lumix S Pro 70-200mm F4 OIS.zmx`; `___BLANK 1 0 1.5168 64.2`; repeated `___BLANK` records with distinct hints (`6744570a.zmx`) | Modelled under `___BLANK`; distinct hints are distinct models |
 | Placeholder with no usable index | `___BLANK 1 0 1.00000 0.00` (Panasonic surface 20); `___BLANK 1 0 1.0000 0` (Ricoh smc Pentax 17mm F4 Fish-Eye surface 11); `___BLANK 1 0 -1 0` (Zeiss Mirotar f4.5 500mm surface 6) | Treated as air, reported as ignored data; never mapped |
 | Placeholder with decimal-comma hint | `___BLANK 1 0 1,5168 64.2` in `Yongnuo YN40mm F2.8N.zmx` surface 12 | Hint parsed as `1.5168`, modelled under `___BLANK` |
 | `M-*` / `MODEL_*` / `glass(...)` source placeholders | e.g. `M-1.50000-50.00`, `MODEL_F2`, `glass(nd=1.620040,Vd=36.37)` in unit tests and corpus outputs | Never mapped; remain inline with source name |
-| Synthetic/source-only named glasses | `SIG-1.43700-95.10`, `P01`, `COC`, `Untitled`, `S-LAL18N`, `CAF2`, `LZ_TK14`, ... (2,995 slots, 421 distinct names) | Remain inline; no catalogue entry is invented |
+| Synthetic/source-only named glasses | `SIG-1.43700-95.10`, `P01`, `COC`, `Untitled`, `S-LAL18N`, `CAF2`, `LZ_TK14`, ... (2,995 slots, 421 distinct names in the current run) | Remain inline; no catalogue entry is invented |
 | `.optc` generic water names | `Common/Water` (`Sphere.optc`) and `Materials/water` (`Capsule.optc`) | Loaded from source `OpticsDatabase/Materials/Common/Water.mtrl`; scoped refs in `OpticsDatabase` |
 | `.optc` generic crown name | `Common/Crown` (`Biconcave.optc`, `Biconvex.optc`, `Negative Meniscus.optc`, `Plano Concave.optc`, `Plano Convex.optc`, `Positive Meniscus.optc`) | Refused as unknown glass (6 failures): source contains no definition |
 
@@ -239,29 +246,38 @@ index and documents.
 
 | Glass name | Kind | Definition / behaviour in presets | Never redirected to |
 |---|---|---|---|
-| `BK7` | Classic | Separate `BK7` entry with its own classic Sellmeier fit. Coefficient sources: SCHOTT "Optical Glass Datasheets" 2025 collection, `schott-optical-glass-datasheet-collection-en_2025.pdf` (N-BK7 sheet dated 01-Dec-2023, `https://media.schott.com/api/public/content/38cbbe876d324e03b1881d33f3d26635`), and CC0 1.0 refractiveindex.info entry `specs/schott/optical/N-BK7.yml` (`https://refractiveindex.info/database/data/specs/schott/optical/N-BK7.yml`, formula 2, 0.3–2.5 µm). Coefficients: B1 1.03961212, C1 0.00600069867, B2 0.231792344, C2 0.0200179144, B3 1.01046945, C3 103.560653; identical to the CC0 entry and to the Schott sheet at its printed precision (sheet prints C1 as 0.006000699). Validity 310–2325 nm is kept on the preset. | `N-BK7` |
-| `N-BK7` | N successor | `N-BK7` entry with `SellmeierN::bk7()`, valid 300–2500 nm | `BK7` |
-| `SK16` | Classic | Separate `SK16` entry with its own classic Sellmeier fit. Coefficient sources: same SCHOTT "Optical Glass Datasheets" 2025 collection `schott-optical-glass-datasheet-collection-en_2025.pdf` (N-SK16 sheet dated 01-Feb-2014, `https://media.schott.com/api/public/content/38cbbe876d324e03b1881d33f3d26635`), and CC0 1.0 refractiveindex.info entry `specs/schott/optical/N-SK16.yml` (`https://refractiveindex.info/database/data/specs/schott/optical/N-SK16.yml`, formula 2, 0.31–2.5 µm). Coefficients: B1 1.34317774, C1 0.00704687339, B2 0.241144399, C2 0.0229005, B3 0.994317969, C3 92.7508526; identical to the CC0 entry and to the Schott sheet at its printed precision (sheet prints C1 as 0.007046873). Validity 310–2500 nm from the CC0 entry's range. | `N-SK16` |
-| `N-SK16` | N successor | `N-SK16` entry with `SellmeierN::n_sk16()` | `SK16` |
-| `F2` | Classic | `F2` entry with `SellmeierN::f2()` (`n_d` 1.62004, `V_d` 36.37); documented as classic F2, not N-F2 | `N-F2` |
+| `N-BK7` | N successor | `N-BK7` entry with `SellmeierN::bk7()`, valid 300–2500 nm. Coefficient sources: SCHOTT "Optical Glass Datasheets" 2025 collection, `schott-optical-glass-datasheet-collection-en_2025.pdf` (N-BK7 sheet dated 01-Dec-2023, `https://media.schott.com/api/public/content/38cbbe876d324e03b1881d33f3d26635`), and CC0 1.0 refractiveindex.info entry `specs/schott/optical/N-BK7.yml` (`https://refractiveindex.info/database/data/specs/schott/optical/N-BK7.yml`, formula 2, 0.3–2.5 µm). Coefficients: B1 1.03961212, C1 0.00600069867, B2 0.231792344, C2 0.0200179144, B3 1.01046945, C3 103.560653; identical to the CC0 entry and to the Schott sheet at its printed precision (sheet prints C1 as 0.006000699). | `BK7` |
+| `BK7` | Classic — not a preset | No preset entry (the duplicate classic preset was removed). A source `BK7` resolves only to an exact-name loaded catalogue entry (for example the classic `BK7` record in `Schott_Opt`/AGF, whose Sellmeier terms match the N-BK7 fit and the CC0 entry) or is modelled from source hints under `BK7`; without hints it is refused. | `N-BK7` (never an alias) |
+| `N-SK16` | N successor | `N-SK16` entry with `SellmeierN::n_sk16()`, valid 310–2500 nm. Coefficient sources: SCHOTT "Optical Glass Datasheets" 2025 collection, `schott-optical-glass-datasheet-collection-en_2025.pdf` (N-SK16 sheet dated 01-Feb-2014, `https://media.schott.com/api/public/content/38cbbe876d324e03b1881d33f3d26635`), and CC0 1.0 refractiveindex.info entry `specs/schott/optical/N-SK16.yml` (`https://refractiveindex.info/database/data/specs/schott/optical/N-SK16.yml`, formula 2, 0.31–2.5 µm). Coefficients: B1 1.34317774, C1 0.00704687339, B2 0.241144399, C2 0.0229005, B3 0.994317969, C3 92.7508526; identical to the CC0 entry and to the Schott sheet at its printed precision (sheet prints C1 as 0.007046873). | `SK16` |
+| `SK16` | Classic — not a preset | No preset entry (the duplicate classic preset was removed). The published Cooke triplet's SK16 crown is modelled with the current `N-SK16` preset; a source `SK16` itself resolves only to an exact-name loaded catalogue entry (e.g. a loaded AGF classic record or `Sumita_Opt`) or is modelled from source hints under `SK16`; without hints it is refused. | `N-SK16` (never an alias) |
+| `F2` | Classic — genuine fit | `F2` entry with `SellmeierN::f2()` (`n_d` 1.62004, `V_d` 36.37, lead-containing classic F2), distinct from `N-F2` (`n_d` 1.62005, `V_d` 36.43). Coefficients from the CC0 1.0 refractiveindex.info entry `specs/schott/optical/F2.yml` (`https://refractiveindex.info/database/data/specs/schott/optical/F2.yml`, formula 2, 0.32–2.5 µm): B1 1.34533359, C1 0.00997743871, B2 0.209073176, C2 0.0470450767, B3 0.937357162, C3 111.886764; identical to the Schott April 2024 AGF classic F2 record. | `N-F2` |
 | `SiO2` | True synonym | Explicit alias sharing the `fused silica` material (`Arc` pointer identity) | Not a family shortcut |
 
 Audit points:
 
-- `crates/taffeta-materials/src/presets.rs` no longer creates `BK7`/`SK16` aliases;
-  both classic and N entries are literal named materials. The comments in
-  `presets.rs` cite the SCHOTT 2025 datasheet collection and the CC0
-  refractiveindex.info `N-BK7`/`N-SK16` entries, with the published
-  coefficients verified against both.
-- `SellmeierN::f2()` and `n_sk16()` docs state classic F2 vs N-SK16 respectively;
-  `f2()` was already the classic Schott fit and remains so.
+- `crates/taffeta-materials/src/presets.rs` no longer contains `BK7` or `SK16`
+  entries at all: both were exact duplicates of the N fits and were removed.
+  The library keeps `N-BK7`, `N-SK16`, classic `F2`, fused silica (`SiO2`
+  synonym), N-SF11, N-SF5, S-LAM3, S-BAH11, S-FPL53, air, vacuum and diamond.
+  The `N-BK7`/`N-SK16` comments cite the SCHOTT 2025 datasheet collection and
+  the CC0 refractiveindex.info entries, with the published coefficients
+  verified against both.
+- `SellmeierN::f2()` is documented as the genuine classic F2 fit, distinct
+  from N-F2, and cites the CC0 `specs/schott/optical/F2.yml` entry; its
+  coefficients match the classic Schott AGF F2 record and the current fit
+  exactly. `n_sk16()` documents that classic `SK16` is not a preset and is
+  never redirected to `N-SK16`.
 - Default lookup is exact spelling first, then ASCII case folded; classic
   spellings are looked up as themselves. Explicit aliases are only true
   synonyms, and `locate()` prefers the material's own name when emitting a
   scoped reference.
-- The ZMX importer test suite covers case-insensitive lookup, distinct classic
-  `BK7`/`SK16`, classic exact entry winning, refusal when only the N successor
-  is loaded, and modelling under the classic name from hints.
+- The ZMX importer test suite covers case-insensitive `N-BK7` lookup, the
+  absence of classic `BK7`/`SK16` from the presets (classic `BK7` without hints
+  is refused), a loaded classic exact entry winning, refusal when only the N
+  successor is loaded, and modelling under the classic name from hints. The
+  external OpticsLab `.zmx` fixtures that literally write `GLAS SK16` import
+  through a test-local exact classic `SK16` fit, never through an alias of
+  `N-SK16`.
 
 ## 6. Changes, Presets Audit, and Sourced `.optc` Materials
 
@@ -283,22 +299,50 @@ Code changes in the follow-up:
   alias/skipped counts in the index catalog block.
 - `crates/taffeta-materials/src/refindex.rs`: accepts the `.mtrl` `range` key as
   an alias for `wavelength_range`.
-- `crates/taffeta-materials/src/presets.rs`: adds primary Schott 2025 datasheet
-  and CC0 refractiveindex.info citations for classic `BK7` and `SK16`
-  coefficients (verified identical at published precision; no coefficient
-  changes) and keeps classic `BK7` validity at 310–2325 nm.
+- `crates/taffeta-materials/src/presets.rs`: removes the duplicate classic `BK7`
+  and `SK16` preset entries and keeps only `N-BK7`, `N-SK16` and the rest
+  (including classic `F2`). The `N-BK7`/`N-SK16` comments cite the SCHOTT 2025
+  datasheet collection and the CC0 refractiveindex.info entries, with the
+  published coefficients verified identical at published precision.
+- `crates/taffeta-materials/src/dispersion.rs`: `SellmeierN::f2()` is cited to
+  the CC0 1.0 refractiveindex.info `specs/schott/optical/F2.yml` entry
+  (`formula 2`, `0.32–2.5 µm`) and verified identical to the classic Schott
+  April 2024 AGF F2 record (`n_d = 1.62004`, `V_d = 36.37`, `B₁ =
+  1.34533359`); classic F2 is a genuine fit distinct from N-F2 (`n_d =
+  1.62005`, `V_d = 36.43`). `n_sk16()` documents that classic `SK16` is not a
+  preset and is never redirected to `N-SK16`.
+- `crates/taffeta-seq/src/presets.rs`, `crates/taffeta-seq` tests/`common`,
+  `crates/taffeta/src/catalogue.rs`, `crates/taffeta/src/lenses.rs`,
+  `crates/taffeta/tests/import.rs`, `viewer/taffeta-view/src/presets.rs` and the
+  Python suite now name `N-SK16` explicitly for the published Cooke triplet's
+  SK16 crown (including comments/provenance and the `n-sk16` row glass); the
+  pinned d-line constant and d-line catalogue override also key on `N-SK16`.
+  External OpticsLab fixtures that literally contain `GLAS SK16` still import
+  through an explicit test-local classic `SK16` entry, never an alias.
 - Tests added/updated: mapping unit tests for air-scaled matching, validity
   clipping, narrow-validity refusal, all-catalogue candidate comparison and tie
   keeping earliest catalogue; real-corpus source-water `.optc` and Crown refusal
   test; declared-validity retention test; source water `.mtrl` citation test;
-  `.mtrl` `range` parser test.
+  `.mtrl` `range` parser test; material-library absence tests for classic `BK7`
+  and `SK16`.
+- Conversion rerun after removal (same debug profile as the baseline corpus):
+  all totals and statuses are unchanged (4,480 converted, 63 failed, 13
+  skipped, 4,509 output sets). Resolution changed for **40 medium slots across
+  10 designs**: every one is an os-optics `BK7` scoped reference moving from
+  catalogue `presets` to `Schott_Opt` (same `ref = "BK7"`, same `nd`/`Vd`
+  fallback; 20 component documents × 2 slots). No other medium name or scope
+  changed. In addition, two `OpticsDatabase` ZMX warning records no longer list
+  `presets` among the ambiguous `BK7` candidates (warning-only; 12 index design
+  records differ in total). There were no `presets`-scoped `SK16` slots in the
+  baseline. Mapping split stays 1,968 accepted / 39 rejected; accepted targets
+  move `presets` 73 -> 63 and `Schott_Opt` 338 -> 348.
 
-Presets audit result: classic `BK7`, `SK16`, `F2` are present under their own
-names; N counterparts are separate; `SiO2` remains only as the fused-silica
-synonym. No alias shortcuts remain in `presets()`.
-The classic `BK7`/`SK16` Sellmeier terms are not an alias in disguise: they are
-separately registered materials whose coefficients are published in the cited
-Schott datasheet collection and CC0 refractiveindex.info entries.
+Presets audit result: `presets()` holds `N-BK7`, `N-SK16`, `F2` and the other
+built-ins; it holds no classic `BK7` or `SK16` entry at all, and no alias
+shortcuts. `F2` is the genuine classic Schott fit, distinct from `N-F2`;
+`SiO2` remains only as the fused-silica synonym. Classic `BK7`/`SK16` resolve
+only from an exact loaded catalogue entry or are modelled under the classic
+name; they are never aliases of the N presets.
 
 ### 6.1 Source water citation and Crown refusal
 
@@ -319,11 +363,15 @@ because the source has no Crown definition.
 
 ## 7. Before/After Stats and Top-20 Unresolved Inline Glasses
 
+Sections 7.1–7.3 preserve the earlier follow-up snapshot; §7.5 records the
+current Phase 7 + preset-removal run and the exact resolution impact of
+removing the duplicate classic presets.
+
 ### 7.1 Conversion totals
 
 Baseline is the post-Task-2/pre-Task-3 generated snapshot; Task 3 is the
-previous committed run; Follow-up is the current run with sourced water, cited
-classic presets and the updated mapping.
+previous committed run; Follow-up is the previous follow-up snapshot with
+sourced water, cited classic presets and the updated mapping.
 
 | Metric | Before Task 3 | After Task 3 | After Follow-up | Follow-up change |
 |---|---:|---:|---:|---:|
@@ -443,6 +491,47 @@ coefficient ordering or unit scaling. All other 400 outputs remain
 geometry-identical to the old snapshot; intervening export metadata changes
 account for full-file differences.
 
+### 7.5 Preset-removal resolution impact (current run)
+
+Current conversion after removing the duplicate classic presets (Phase 7 Part A
+baseline, same debug profile): **4,480 converted, 63 failed, 13 skipped,
+4,509 output sets** (172 component outputs, 4,337 assembly outputs); all
+catalogue counts are unchanged (8 AGF files / 3,063 glasses / 1 skipped; 1,805
+`.mtrl` files / 1,806 entries / 1 alias; 4 `.abbe` glasses; 0 lensed fallback).
+The current medium-slot scan over 42,734 component documents (42,562
+`*.component.json` plus 172 single-component `component.json`) is **92,966
+slots**: 9,234 scoped references and 83,732 inline (4,052 `glass(nd,Vd)`,
+34,608 `M-*`, 21,436 `___BLANK`, 16,258 `MODEL_*`, 2,995 named unresolved
+across 421 distinct names, and 4,383 vacuum). Scoped references by catalogue:
+`Schott_Opt` 3,235, `OHARA_Opt` 1,411, `NIKON_HIKARI_Opt` 1,286, `Sumita_Opt`
+940, `CDGM_Opt` 827, `HOYA_Opt` 664, `OHARA_OptExt` 532, `presets` 178,
+`NHG_Opt` 157, `OpticsDatabase` 4 (the two sourced-water components). Before
+the preset removal the same scan gave `Schott_Opt` 3,195 and `presets` 218,
+with all other counts identical.
+
+Resolution changed because of the preset removal:
+
+- **40 medium slots across 10 os-optics-lens designs** (20 component documents,
+  each with its top-level `medium` and one surface `medium_after`) changed
+  catalogue scope: every one is `ref = "BK7"` moving from `catalogue =
+  "presets"` to `catalogue = "Schott_Opt"`, with identical `nd`/`Vd` fallback
+  (`BK7` classic fit). No other medium reference changed its name or catalogue,
+  no inline/scoped class changed, and no converted/failed/skipped status or
+  output count changed.
+- Mapping findings stay **1,968 accepted / 39 rejected**. Ten accepted
+  `BK7` -> `BK7` findings (from the 10 designs above) retarget from `presets` to
+  `Schott_Opt`; accepted target totals move from `presets` 73 / `Schott_Opt`
+  338 to `presets` 63 / `Schott_Opt` 348.
+- Two additional `OpticsDatabase` ZMX outputs (`Telescope Fraunhofer.zmx`,
+  `Telescope Gauss.zmx`) changed only their ambiguous-glass warning text: the
+  `presets` `BK7` candidate is gone and `Sumita_Opt` + `Schott_Opt` remain.
+  Including those warning-only records, 12 index design records differ from
+  the Phase 7 baseline; **10 designs / 40 slots** changed actual resolution.
+- The baseline had **no `presets`-scoped `SK16` slots**, so removal changed no
+  SK16 medium resolution in the current corpus (classic source `SK16` already
+  resolved to exact loaded entries such as Sumita's `SK16` under the existing
+  mapping policy).
+
 ## 8. Open Issues and Extension
 
 - **Remaining unresolved inline names.** 2,995 named slots (421 distinct names)
@@ -471,12 +560,15 @@ account for full-file differences.
   format-specific hardcodes. The `.mtrl` loader is source-specific to the
   `OpticsDatabase` material tree; its `Materials/water` alias is explicitly
   documented.
-- **Classic entries in external catalogues.** The built-in presets contain
-  separate classic `BK7`/`SK16` entries (with coefficients verified against the
-  SCHOTT 2025 datasheet collection and CC0 refractiveindex.info entries), and
-  the local Schott AGF loaded at runtime has its own classic entries with the
-  same published terms. Future AGF/catalogue loaders must preserve classic and
-  N records as distinct entries and avoid reintroducing aliases at load time.
+- **Classic entries in external catalogues.** The built-in presets contain no
+  classic `BK7` or `SK16` entries at all (they ship only `N-BK7`, `N-SK16` and
+  classic `F2`; the former classic duplicates were removed). The local Schott
+  AGF loaded at runtime has its own classic entries with matching published
+  terms (e.g. classic `BK7` in `Schott_Opt`, chosen for 10 corpus designs once
+  the presets no longer supply one). Future AGF/catalogue loaders must preserve
+  classic and N records as distinct entries, keep source `BK7`/`SK16` resolving
+  only to exact-name loaded entries or source models, and avoid reintroducing
+  aliases or duplicate presets at load time.
 - **Format 1 medium coverage.** Scoped references with fallback are emitted for
   all catalogue-resolved media (including the sourced water entries in
   `OpticsDatabase`), but `ScopedRef` does not validate that a downstream

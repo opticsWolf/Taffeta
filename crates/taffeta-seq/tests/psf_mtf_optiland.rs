@@ -5,19 +5,20 @@
 //! The prescription is the same Optiland "Tutorial 3d" Cooke triplet
 //! `tests/optiland_cooke.rs`, `tests/seidel_zernike.rs` and
 //! `docs/optiland_cooke_oracle.py` use (radii 19.2459, −991.597, −35.6705,
-//! 23.7161, 995.722, −22.5734 mm; 4 / 2.48561 / 4 / 1 / 4 mm of SK16, air, F2,
-//! air, SK16; a 39.0944 mm image distance; EPD 10 mm; stop on Optiland's surface
-//! 4, i.e. row 3 here; 0.5876 µm primary), **as Optiland models it**: no clear
-//! apertures at all, so every pupil sample transmits and the pupil function's
-//! mask is the nominal disc in both codes. The numbers below were printed by
-//! `docs/optiland_psf_mtf_oracle.py`.
+//! 23.7161, 995.722, −22.5734 mm; 4 / 2.48561 / 4 / 1 / 4 mm of the published
+//! SK16 crown, air, F2, air, SK16; the published SK16 crown is modelled with
+//! the current N-SK16 preset; a 39.0944 mm image distance; EPD 10 mm; stop on
+//! Optiland's surface 4, i.e. row 3 here; 0.5876 µm primary), **as Optiland
+//! models it**: no clear apertures at all, so every pupil sample transmits and
+//! the pupil function's mask is the nominal disc in both codes. The numbers
+//! below were printed by `docs/optiland_psf_mtf_oracle.py`.
 //!
 //! # The tolerance is the sampling, not the arithmetic
 //!
 //! The FFT MTF is sampled at `1/(λ·F#)/(64 − 1) = 5.5` cycles/mm steps across
 //! `346.75` cycles/mm, so a ray that lands a fraction of a sample differently
-//! moves a value; the two codes fit SK16/F2 with different Sellmeier
-//! coefficients (MILESTONE §8.2); and the pupil function's phase is `2π·OPD`
+//! moves a value; Optiland's SK16 and the current N-SK16 preset fit the crown
+//! with different Sellmeier coefficients (MILESTONE §8.2); and the pupil function's phase is `2π·OPD`
 //! with an OPD of ±1.5 waves, so a `1e-3`-wave difference of the glass is
 //! `6e-3` radians of phase. What that justifies, measured: the frequency axes
 //! agree to `5e-6` relative — each code calibrates from its own traced rim rays
@@ -44,11 +45,11 @@ use taffeta_seq::system::ResolvedSystem;
 
 /// The tutorial's final prescription, `(radius_mm, thickness_mm, glass)`.
 const TUTORIAL: [(f64, f64, &str); 6] = [
-    (19.2459, 4.0, "sk16"),
+    (19.2459, 4.0, "n-sk16"),
     (-991.597, 2.48561, ""),
     (-35.6705, 4.0, "f2"),
     (23.7161, 1.0, ""),
-    (995.722, 4.0, "sk16"),
+    (995.722, 4.0, "n-sk16"),
     (-22.5734, 39.0944, ""),
 ];
 

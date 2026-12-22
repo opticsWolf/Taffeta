@@ -52,9 +52,10 @@ builds exactly as before.
   `taffeta-io` and reach `Row::even_asphere` and `Row::odd_asphere`.
 - **Glasses.** Looked up in the catalogue (exact spelling first, then ASCII case
   folded; only explicit synonyms such as `SiO2` for fused silica share a
-  material, while classic names such as `BK7`/`SK16` are separate entries and
-  are never aliased to their N successors). A name the catalogue lacks is
-  modelled from the file's `n_d`/`V_d` — a `ModelGlass` fit with a declared
+  material). The presets hold `N-BK7` and `N-SK16`, not classic `BK7`/`SK16`,
+  and classic names are never aliased to their N successors: if a loaded
+  catalogue has an exact classic entry it wins; otherwise the name is modelled
+  from the file's `n_d`/`V_d` — a `ModelGlass` fit with a declared
   400–700 nm range — or as a constant index when only `n_d` is given, and
   reported. Neither hint: `Error::UnknownGlass` naming the glass and suggesting a
   near catalogue name. A hint that is not a possible index (`0`, negative)
@@ -166,17 +167,20 @@ no stop flag to attach it to; the others' findings are their solves, pickups,
 `tests/import.rs`, sharing no code with the conversion or with `taffeta-seq`'s
 paraxial model. `plano_convex_100mm.zmx` lands at 99.9999943641899 mm, i.e. 100 mm.
 The four `unit_*` files import to one system: same curvatures, thicknesses,
-asphere sags at three heights and EFL, to 1e-12 relative. `N-BK7`, `n-bk7`, `BK7`
-and `bk7` all reach the catalogue rather than being modelled, i.e. the lookup is
-case-insensitive; `BK7` is a distinct classic entry, never an alias of `N-BK7`.
+asphere sags at three heights and EFL, to 1e-12 relative. `N-BK7` and `n-bk7`
+reach the catalogue rather than being modelled, i.e. the lookup is
+case-insensitive. Classic `BK7`/`bk7` is not a preset and is never an alias of
+`N-BK7`: with no hints it is refused, and with hints it is modelled under its
+own classic name (the same rule the `SK16` test exercises).
 
 **Against `taffeta-seq`'s presets.** Neither fixture is the preset's prescription,
 so the comparison is a difference in design and not a precision check:
-`cooke_triplet_f4_5.zmx` is OpticsLab's f/4.5 Cooke — same SK16/F2 glasses, other
-radii and thicknesses — at 50.021 mm against the preset's
-50.00138590456503 mm (50.001377893984 with SK16 pinned to its d-line index, the
-number `MILESTONE.md` records): 0.04 % apart, 400 000 times the 1e-9 tolerance, and
-the test asserts both bounds so the comparison cannot go vacuous.
+`cooke_triplet_f4_5.zmx` is OpticsLab's f/4.5 Cooke — published SK16/F2 glasses,
+with SK16 modelled by the current N-SK16 preset — other radii and thicknesses —
+at 50.021 mm against the preset's 50.00138590456503 mm (50.001377893984 with
+N-SK16 pinned to its d-line index, the number `MILESTONE.md` records): 0.04 %
+apart, 400 000 times the 1e-9 tolerance, and the test asserts both bounds so the
+comparison cannot go vacuous.
 `double_gauss_f2_0.zmx` is a 50 mm f/2.0 design in N-SSK2/N-SK2/F5/N-SK16, while
 the preset is the 100.2 mm f/1.7 Lautenbacher design in S-LAM3/S-BAH11/N-SF5: the
 ratio is a half (0.499).
@@ -197,9 +201,9 @@ also the check that the density is per micrometre and the dispersion is in `y`.
 flint) and four achromats (two glass pairs, both signs of focal length) hit their
 focal length to 1e-9 relative as `taffeta-seq`'s paraxial trace measures it — three
 orders inside the 1e-6 requirement — and the back focal distance the builder
-reports is the engine's to 1e-9. The SK16/F2 achromat's F–C focal shift is
-0.1065 mm against 1.6472 mm for a same-power SK16 singlet (6.5 %), which is the
-secondary spectrum the cement leaves.
+reports is the engine's to 1e-9. The N-SK16/F2 achromat's F–C focal shift is
+0.1065 mm against 1.6472 mm for a same-power N-SK16 singlet (6.5 %), which is
+the secondary spectrum the cement leaves.
 
 **Waveguides.** The diffractive slab's faces are grating regions, its aperture is
 the plate outline, and a trace through it closes its ledger to 1e-12. The

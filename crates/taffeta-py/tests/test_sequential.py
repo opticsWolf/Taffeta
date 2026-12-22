@@ -16,11 +16,11 @@ from conftest import D_LINE
 #: The tutorial's final prescription, `(radius_mm, thickness_mm, glass)`; the last
 #: thickness is the distance to the image plane.
 TUTORIAL: list[tuple[float, float, str]] = [
-    (19.2459, 4.0, "sk16"),
+    (19.2459, 4.0, "n-sk16"),
     (-991.597, 2.48561, ""),
     (-35.6705, 4.0, "f2"),
     (23.7161, 1.0, ""),
-    (995.722, 4.0, "sk16"),
+    (995.722, 4.0, "n-sk16"),
     (-22.5734, 39.0944, ""),
 ]
 
@@ -68,7 +68,11 @@ def rms_about_chief(
 def test_the_cooke_preset_efl_is_the_rust_number(
     d_line_catalogue: taffeta.MaterialLibrary,
 ) -> None:
-    """`cooke_triplet_50mm` with SK16 pinned to its d-line index: 50.0013779 mm."""
+    """`cooke_triplet_50mm` with N-SK16 pinned to its d-line index: 50.0013779 mm.
+
+    The published design's SK16 crown is modelled with the current N-SK16
+    preset.
+    """
     resolved = taffeta.cooke_triplet_50mm(d_line_catalogue).resolve()
     paraxial = resolved.paraxial(D_LINE)
     assert paraxial.efl_mm == pytest.approx(50.001377893984, rel=1e-12)

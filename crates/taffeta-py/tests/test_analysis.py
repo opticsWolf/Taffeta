@@ -10,9 +10,9 @@ Every number here is one a Rust test pins, and the tolerance is that test's:
   a traced parabola is aberration-free, and the diffraction cutoff is what the
   traced rim rays say it is.
 
-The presets' catalogue is the Rust ``common::dispersive_catalogue()``: SK16 is its
-classic Sellmeier fit (distinct from N-SK16, with the same published terms), so the
-system is chromatic and the numbers are Optiland's.
+The presets' catalogue is the Rust ``common::dispersive_catalogue()``: N-SK16 is
+its dispersive Sellmeier fit (modelling the published design's SK16 crown), so
+the system is chromatic and the numbers are Optiland's.
 """
 
 import numpy as np
@@ -23,11 +23,11 @@ from conftest import D_LINE
 
 #: The tutorial's final prescription, `(radius_mm, thickness_mm, glass)`.
 TUTORIAL: list[tuple[float, float, str]] = [
-    (19.2459, 4.0, "sk16"),
+    (19.2459, 4.0, "n-sk16"),
     (-991.597, 2.48561, ""),
     (-35.6705, 4.0, "f2"),
     (23.7161, 1.0, ""),
-    (995.722, 4.0, "sk16"),
+    (995.722, 4.0, "n-sk16"),
     (-22.5734, 39.0944, ""),
 ]
 #: The image distance of the design, mm.

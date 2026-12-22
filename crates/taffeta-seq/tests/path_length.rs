@@ -91,11 +91,11 @@ fn glass_stack(surfaces: usize, base_gap_mm: f64, index: f64) -> SequentialSyste
 /// back focal distance and a 5 mm pupil.
 fn cooke() -> core::result::Result<taffeta_seq::system::ResolvedSystem, Box<dyn std::error::Error>> {
     const TUTORIAL: [(f64, f64, &str); 6] = [
-        (19.2459, 4.0, "sk16"),
+        (19.2459, 4.0, "n-sk16"),
         (-991.597, 2.48561, ""),
         (-35.6705, 4.0, "f2"),
         (23.7161, 1.0, ""),
-        (995.722, 4.0, "sk16"),
+        (995.722, 4.0, "n-sk16"),
         (-22.5734, 39.0944, ""),
     ];
     let catalogue = common::dispersive_catalogue();

@@ -92,7 +92,7 @@ still clean.
 | telecentric relay image height | same | hand m = −f₂/f₁ = **−1.9933110367893**; paraxial **−3.9866220735786 / −9.9665551839465 / 5.9799331103679 mm** at h = 2 / 5 / −3 (1e-12), real rays to 0.08 % (−3.9865292958587 / −9.9587945261824 / 5.9798542134895 mm) |
 | telecentric pupil points land on the stop | same | 1e-9 mm or better over six field/pupil pairs |
 | Cooke on-axis spot RMS at 587.6 nm + cross-check | `tests/spot.rs` | **0.010743470 mm**, geo 0.015937347 mm |
-| the same triplet with the dispersive classic SK16 preset (same published terms as N-SK16) | same | RMS **0.010743745 mm**, geo 0.015937765 mm; EFL F 50.043970, d 50.001386, C 50.019852 mm; F−C spot spread at 5° **0.002976 mm** (constant-index model: 0.091493) |
+| the same triplet with the dispersive N-SK16 preset (modelling the published design's SK16) | same | RMS **0.010743745 mm**, geo 0.015937765 mm; EFL F 50.043970, d 50.001386, C 50.019852 mm; F−C spot spread at 5° **0.002976 mm** (constant-index model: 0.091493) |
 | independent cross-check | `tests/cross_check.rs` | engine vs from-scratch tracer: EFL **50.001377893984** both, ENP **7.340192719296** both, RMS **0.010743470205** both, max radius **0.015937346673** both (1e-12) |
 | spot/fan behaviour, multi-wavelength | `tests/spot.rs` | centroid = paraxial image height (8.7636 vs 8.7361 mm at 10°); EFL F 51.747091, d 50.001378, C 49.310422 mm; odd-symmetric axial fan |
 | model, builder, block reasons | `tests/model.rs` | rows/vertices (0, 4, 99 mm), mirror fold, unknown glass with suggestion, invalid rows, absorb, miss, conjugate mismatch |
@@ -115,11 +115,12 @@ still clean.
 `0.010743470 mm` is the on-axis RMS radius of `presets::cooke_triplet_50mm` — the
 **transcribed** prescription, with tpt's uniform 6 mm semi-diameters and the
 43.5928 mm image distance — for the tutorial's aperture (entrance pupil diameter
-10 mm) at 587.5618 nm. The test fixture pins SK16 to its **d-line constant index**
-(`Constant::real("SK16", 1.62041)`), which is what tpt's reference test writes
+10 mm) at 587.5618 nm. The test fixture pins N-SK16 (which models the published
+design's SK16 crown) to its **d-line constant index**
+(`Constant::real("N-SK16", 1.62041)`), which is what tpt's reference test writes
 down and what this number was produced with; `tests/common/mod.rs` now names that
-catalogue and `dispersive_catalogue()` for the classic SK16 Sellmeier preset
-(distinct from N-SK16). The number is pinned by `tests/cross_check.rs`, a
+catalogue and `dispersive_catalogue()` for the dispersive N-SK16 preset. The
+number is pinned by `tests/cross_check.rs`, a
 from-scratch tracer (own sphere
 intersection, own Snell, own hexapolar sampling, own Sellmeier fit) that agrees to
 every printed digit.
@@ -167,7 +168,7 @@ Assumption sets tried, on-axis unless stated, RMS in mm:
 | tutorial final | 39.0944 given | EPD 10, unbounded | 486.1 | 0.030881 (published 0.03072) |
 | tutorial final | 39.0944 given | EPD 10, unbounded | 656.3 | 0.033474 (published 0.03341) |
 | tutorial final | 39.0944 given | EPD 10, rows solved ×1.05 | 587.6 | 0.031203 |
-| tutorial final | 39.0944 given | EPD 10, SK16 as a d-line constant | 486.1 | 0.138711 |
+| tutorial final | 39.0944 given | EPD 10, N-SK16 as a d-line constant (published SK16 modelled with current N-SK16) | 486.1 | 0.138711 |
 | tutorial final | transcribed 43.5928 | EPD 10, unbounded | 587.6 | 0.322370 |
 | tutorial final | 39.0944 given | EPD 10, unbounded, **14° / 20° fields** | 587.6 | **0.022245 / 0.047679** |
 | tutorial final | 39.0944 given | EPD 10, stop's clear semi 1.05×, off axis | 587.6 | 0.022245 / 0.047679 (identical to 1e-12) |
@@ -363,19 +364,18 @@ Zernike/PSF/MTF/Seidel/field-curve analysis, `spec.rs` and the ZMX fixtures.
 
 ## 7. Open problems
 
-* **Preset glasses — done.** `taffeta_materials::presets()` now carries classic
-  SK16, N-SK16, N-SF5, S-LAM3 and S-BAH11 (classic SK16 and N-SK16 are distinct
-  entries under their own names, never aliases), so no test writes a Sellmeier
-  fit down again: `tests/common/mod.rs` builds two catalogues out of the
-  presets, and `src/presets.rs`'s own tests use them too. The one remaining
-  hand-pinned index is deliberate: `catalogue()` pins classic SK16 to its
-  **d-line constant** because the recorded Cooke triplet numbers of §2 were
-  produced with it, and a constant index has no chromatic behaviour. The
-  dispersive catalogue keeps the classic SK16 Sellmeier preset (reaching the
-  same published terms as N-SK16 through its own entry), and the numbers *it*
-  produces are recorded in `tests/spot.rs` (0.010743745 mm on axis at the d
-  line, EFL F 50.043970 / d 50.001386 / C 50.019852 mm). Nothing recorded
-  changed value.
+* **Preset glasses — done.** `taffeta_materials::presets()` carries N-SK16 (the
+  published design's SK16 crown is modelled with this current N-SK16 preset),
+  N-SF5, S-LAM3 and S-BAH11; classic `SK16` and `BK7` are not preset entries
+  and are never aliases of their N followers. No test writes a Sellmeier fit
+  down again: `tests/common/mod.rs` builds two catalogues out of the presets,
+  and `src/presets.rs`'s own tests use them too. The one remaining hand-pinned
+  index is deliberate: `catalogue()` pins N-SK16 to its **d-line constant**
+  because the recorded Cooke triplet numbers of §2 were produced with it, and a
+  constant index has no chromatic behaviour. The dispersive catalogue keeps the
+  dispersive N-SK16 preset, and the numbers *it* produces are recorded in
+  `tests/spot.rs` (0.010743745 mm on axis at the d line, EFL F 50.043970 / d
+  50.001386 / C 50.019852 mm). Nothing recorded changed value.
 * **Semi-diameters — done.** `SequentialSystem::solve_semi_diameters` sizes the
   `ClearAperture::Solved` rows from the real marginal and chief rays (§2, "Clear
   apertures"). What is left is policy rather than physics: there is no mechanical
@@ -553,10 +553,11 @@ Made by `docs/optiland_seidel_zernike_oracle.py`; mm of wavefront.
 
 The per-surface rows agree to the same order (printed by
 `the_seidel_sums_are_the_negative_of_optiland`, asserted at `2e-5`). The two
-chromatic sums are the loosest because they differentiate the indices: SK16 and
-N-SK16 are different Sellmeier fits whose *dispersion* differs by about 2 %,
-while their `n_d` differs in the seventh digit. That is the tolerance the pin
-uses; the difference is the glass, not the algebra.
+chromatic sums are the loosest because they differentiate the indices:
+Optiland's SK16 and the current N-SK16 preset are different Sellmeier fits
+whose *dispersion* differs by about 2 %, while their `n_d` differs in the
+seventh digit. That is the tolerance the pin uses; the difference is the glass,
+not the algebra.
 
 The Lagrange invariant (`−1.8198511713310117`), the entrance pupil's place
 (`−9.60880437` mm) and every marginal and chief height and slope on the seven
@@ -1150,8 +1151,9 @@ Optiland's paraxial `340.316838`, which is what its frequency grid is built on.
 `3.2e-4 mm` of a `0.082 mm` spot — the geometric curve falls 0.04 per cycle/mm
 around 21 cycles/mm, so a one-cycle/mm mismatch of the frequency axis is already
 `4e-2` of the value, which is why both codes are read at the same frequencies
-rather than at the same indices. What is left is the glass: SK16/F2 are fitted by
-different Sellmeier sets, the indices differ in the seventh digit (§8.2), and the
+rather than at the same indices. What is left is the glass: the published SK16
+crown (modelled with N-SK16) and F2 are fitted by different Sellmeier sets, the
+indices differ in the seventh digit (§8.2), and the
 pupil phase is `2π·OPD` with a `1.45`-wave RMS, so `1e-3` wave of glass is `6e-3`
 radians of phase. Measured, over the 128 pinned FFT-MTF values the worst absolute
 difference is **1.869e-3** and over the 64 geometric ones **1.569e-3**; the pins

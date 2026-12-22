@@ -61,7 +61,7 @@ pub fn bauernfeind_prism(catalogue: &MaterialLibrary, width_mm: f64) -> Result<P
 }
 
 /// A rhomboid (Abbe) prism: end faces perpendicular to the beam, long faces at
-/// the magic angle (incidence 54.74° inside, past BK7's critical angle), so the
+/// the magic angle (incidence 54.74° inside, past N-BK7's critical angle), so the
 /// beam totally internally reflects off both long faces and leaves parallel to
 /// its entrance direction, laterally displaced. `length_mm` is along the beam,
 /// `height_mm` the end‑face height; extruded `extrusion_mm`.

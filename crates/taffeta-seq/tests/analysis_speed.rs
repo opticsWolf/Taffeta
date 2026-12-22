@@ -52,11 +52,11 @@ use taffeta_seq::trace::{self, Indices, TraceBuffers};
 /// The tutorial's final prescription, `(radius_mm, thickness_mm, glass)` —
 /// `hot_path.rs`'s corpus, so the rows here are the rows those analyses pay for.
 const TUTORIAL: [(f64, f64, &str); 6] = [
-    (19.2459, 4.0, "sk16"),
+    (19.2459, 4.0, "n-sk16"),
     (-991.597, 2.48561, ""),
     (-35.6705, 4.0, "f2"),
     (23.7161, 1.0, ""),
-    (995.722, 4.0, "sk16"),
+    (995.722, 4.0, "n-sk16"),
     (-22.5734, 39.0944, ""),
 ];
 

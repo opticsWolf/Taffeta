@@ -33,14 +33,16 @@ Final pass over the 4,556-entry `overview.json`:
 | `.abbe` material-map glasses loaded | 4 |
 | `lensed/core/glass.js` fallback new names | 0 |
 
-The latest follow-up keeps the no-shortcut glass policy and adds:
-source `.mtrl` material loading for the `.optc` water names, dispersion-checked
-mapping that compares every exact-name candidate in both raw and air-scaled
-bases over a source-validity-clipped span, primary Schott 2025 datasheet and
-CC0 refractiveindex.info citations for the classic presets, and the EVENASPH
-before/after parity audit. See
-[glass-mapping.md](glass-mapping.md) for the policy, code map, case classes,
-classic-vs-N audit, mapping statistics, and before/after totals.
+The latest pass keeps the no-shortcut glass policy and retains sourced `.mtrl`
+water loading, all-candidate raw/air-scaled mapping over validity-clipped spans,
+the EVENASPH parity audit, and the Phase 7 geometry work. It also removes the
+duplicate classic `BK7`/`SK16` presets: the built-ins now ship only `N-BK7`,
+`N-SK16` and the genuine classic `F2`, with primary Schott 2025 datasheet and
+CC0 refractiveindex.info citations (`N-BK7.yml`, `N-SK16.yml`, `F2.yml`), and
+updates own code, tests, catalogue and docs to name `N-BK7`/`N-SK16` explicitly.
+See [glass-mapping.md](glass-mapping.md) for the policy, code map, case classes,
+classic-vs-N audit, mapping statistics, before/after totals, and the preset
+removal's 40-slot / 10-design resolution impact.
 
 Relative to the pre-Task-3 snapshot, six fewer `.optc` designs convert because
 their `Common/Crown` material has no definition in the source tree. The two
@@ -145,7 +147,7 @@ literature/lens-designs/format1/<source>/<slug>_<fnv1a64-hash>/
 - **Missing wavelengths:** files with no WAVM/WAVL fall back to the helium d-line, 587.5618 nm, with a finding (17 occurrences).
 - **Final glass-closing plane:** a final plane whose preceding medium is glass is restored to an optical exit surface instead of being left as an image plane.
 - **No separate object row with infinite object medium:** object-in-glass rows are entered from air in the exported component with a finding, because Format 1 components are placed in air.
-- **Glass resolution:** names resolve by exact spelling then ASCII-folded spelling in GCAT order. Classic names (`BK7`, `SK16`) are looked up as themselves and never redirected to `N-BK7`/`N-SK16`; if no classic entry exists they are modelled from the file's hints while keeping the classic name. The only built-in alias is the true synonym `SiO2` for `fused silica`.
+- **Glass resolution:** names resolve by exact spelling then ASCII-folded spelling in GCAT order. Classic names (`BK7`, `SK16`) are looked up as themselves and never redirected to `N-BK7`/`N-SK16`; the built-in presets hold no classic `BK7`/`SK16` entries, so a source classic name resolves only to an exact loaded catalogue entry (e.g. a Schott AGF record) or is modelled from the file's hints while keeping the classic name. The only built-in alias is the true synonym `SiO2` for `fused silica`.
 - **Repeated placeholder cache fix:** modelled glasses are cached by lower-case name plus the exact `n_d`/`V_d` hint bits, and bindings share row keys by material pointer identity. Repeated `___BLANK` records with different hints therefore stay distinct instead of reusing the first fit. The real-corpus `6744570a.zmx` regression now matches its stated EFL 7.271731 mm.
 - **Blank placeholders and decimal commas:** an unnamed `___BLANK` whose hints carry no index above 1 (`1.00000 0.00`, `-1 0`) is treated as an air gap and reported as ignored data; valid `___BLANK` hints remain modelled under `___BLANK`. `FormatGlass` hint parsing accepts decimal-comma tokens such as `1,5168` while preserving the original argument text for round trips.
 
@@ -204,13 +206,15 @@ The full policy, scope table, case classes with corpus examples, classic-vs-N
 table, presets audit, before/after statistics, and top-20 unresolved inline
 glasses are in [glass-mapping.md](glass-mapping.md). In summary:
 
-- `presets()` holds separate classic `BK7`/`SK16` entries and their N successors,
-  plus classic `F2` and the true `SiO2`/`fused silica` synonym; no shortcut
-  aliases remain. The classic preset comments cite the SCHOTT 2025
-  `schott-optical-glass-datasheet-collection-en_2025.pdf` and the CC0
-  refractiveindex.info `specs/schott/optical/N-BK7.yml` and `N-SK16.yml`
+- `presets()` holds `N-BK7`, `N-SK16`, the genuine classic `F2`, and the true
+  `SiO2`/`fused silica` synonym; the duplicate classic `BK7`/`SK16` entries were
+  removed, and no shortcut aliases remain. The `N-BK7`/`N-SK16` comments cite
+  the SCHOTT 2025 `schott-optical-glass-datasheet-collection-en_2025.pdf` and
+  the CC0 refractiveindex.info `specs/schott/optical/N-BK7.yml` and `N-SK16.yml`
   entries, with coefficients verified identical at published precision.
-- `mapping.rs` normalizes vendor prefixes (`CDGM_`, `NIKON_HIKARI_`,
+  `SellmeierN::f2()` is cited to the CC0 `specs/schott/optical/F2.yml` entry
+  and matches the classic Schott AGF F2 record; classic `F2` is distinct from
+  `N-F2`. `mapping.rs` normalizes vendor prefixes (`CDGM_`, `NIKON_HIKARI_`,
   `HIKARI_`, `NIKON_`, `OHARA_`, `SCHOTT_`, `HOYA_`, `SUMITA_`, `NHG_`) and
   compares every exact-name candidate across the vendor scopes (or all loaded
   catalogues for unprefixed names) in both raw and air-scaled bases over
@@ -222,6 +226,17 @@ glasses are in [glass-mapping.md](glass-mapping.md). In summary:
   `max |dn|` `1.858e-5`; 1,821 exact-zero) and 39 rejected (30 dispersion
   mismatches + 8 missing exact vendor entries + 1 insufficient-validity-overlap
   `LAK10`; 18 distinct source IDs; max mismatch `1.844e-4`).
+- Pre-removal to post-removal mapping targets: accepted totals move `presets`
+  73 -> 63 and `Schott_Opt` 338 -> 348 (ten `BK7` -> `BK7` findings retarget
+  from the removed preset classic entry to the loaded Schott AGF classic entry);
+  accepted/rejected counts remain 1,968 / 39. The conversion rerun totals are
+  unchanged (4,480 converted / 63 failed / 13 skipped / 4,509 output sets).
+  Resolution changed for **40 medium slots across 10 os-optics designs**: all
+  are `ref = "BK7"` moving `catalogue = "presets"` -> `"Schott_Opt"` with the
+  same fallback; two `OpticsDatabase` ZMX warning records additionally drop
+  `presets` from the ambiguous `BK7` candidate list (warning-only; 12 index
+  design records differ in all). No `presets`-scoped `SK16` slots existed in the
+  baseline, and no other medium changed name or catalogue.
 - At the time of the prior Task 3 snapshot the mapping counts were 1,959
   accepted and 48 rejected. The follow-up's all-candidate raw/air-scaled
   comparison and validity clipping changed that split to 1,968/39 without
@@ -375,7 +390,7 @@ index: literature/lens-designs\format1\index.json
 Generated corpus checks:
 
 - 1,968 accepted and 39 rejected `glass mapping` findings (see [glass-mapping.md](glass-mapping.md)); `max |dn|` max `1.858e-5` accepted and `1.844e-4` rejected; 1,962 raw + 6 air-scaled accepted.
-- Medium slots: 91,384 total = 8,583 catalogue-scoped references + 82,801 inline, including 2,995 named unresolved inline slots across 421 names; `OpticsDatabase` contributes 4 scoped refs (the two sourced-water component outputs).
+- Medium slots: 92,966 total = 9,234 catalogue-scoped references + 83,732 inline, including 2,995 named unresolved inline slots across 421 names; `OpticsDatabase` contributes 4 scoped refs (the two sourced-water component outputs), `presets` 178 and `Schott_Opt` 3,235.
 - Generator matches: 1 (`Sphere.optc` as `Singlet`, `Common/Water`).
 - `.mtrl`: 1,805 files, 1,806 entries (1 alias), 0 skipped; `Capsule.optc` and `Sphere.optc` convert, six `Common/Crown` `.optc` files still fail with unknown glass.
 - EVENASPH parity: compared all 401 outputs whose old findings carried `EVENASPH` (394 designs) between old patched converter `9666f9f` and upstream-fix commit `ab55978`: 401/401 output records, all files byte-identical, 0 changed. Against the current follow-up output, 400/401 are geometry-identical; the only changed geometry is `OpticsDatabase:Optics/Photography/Panasonic/Panasonic Lumix/Panasonic Lumix S Pro 70-200mm F4 OIS.zmx` (`OpticsDatabase/Panasonic_Lumix_S_Pro_70-200mm_F4_OIS_5740e7409154f625/`), from Task 3 repeated-`___BLANK` cache/air handling, not EVENASPH.
@@ -394,11 +409,12 @@ Test coverage added/updated across Tasks 1–follow-up:
   - placeholders never mapped even when a catalogue entry has the exact same name;
   - `.optc` catalogue-known/synthetic glasses/spacing, unknown generic `Common/Crown` refusal, sourced water `.mtrl` mappings (`Common/Water`, `Materials/water`), LensLibrary text tables, lensed JSON stop/asphere/modelled glass/cylinder+biconic conversion and `toric` refusal, os-optics compound and separate projects with declared validity retention, generator match/rejection, AGF formulas 12/13 and malformed-record skip, and end-to-end overview conversion/deterministic outputs/patents/counts.
 - Glass policy and library tests:
-  - `taffeta-materials`: distinct classic `BK7`/`SK16` entries with terms verified against the Schott 2025 datasheets and CC0 refractiveindex.info entries, `SiO2`/fused-silica synonym, corrected fits and docs; source `Common/Water.mtrl` citation/validity test; `.mtrl` `range` parser test.
+  - `taffeta-materials`: `N-BK7`/`N-SK16` presets with terms verified against the Schott 2025 datasheets and CC0 refractiveindex.info entries, classic `BK7`/`SK16` absent from the presets and never aliased, classic `F2` with the CC0 `specs/schott/optical/F2.yml` citation, `SiO2`/fused-silica synonym, corrected fits and docs; source `Common/Water.mtrl` citation/validity test; `.mtrl` `range` parser test.
   - `taffeta-core`: `matches()` returning all winning-spelling entries and `locate()` ownership by pointer identity.
   - `taffeta-io`: decimal-comma glass hint parsing.
-  - `taffeta` import tests: case-insensitive and classic-name resolution, repeated `___BLANK` hints as distinct models, blank-air and decimal-comma handling, named invalid glass still refused, classic `SK16` refused/modelled without borrowing `N-SK16`, and explicit classic catalogue entry winning.
+  - `taffeta` import tests: case-insensitive `N-BK7` lookup and classic `BK7`/`SK16` absent from presets, repeated `___BLANK` hints as distinct models, blank-air and decimal-comma handling, named invalid glass still refused, classic `SK16` refused/modelled without borrowing `N-SK16`, explicit classic catalogue entry winning, and external OpticsLab fixtures with `GLAS SK16` imported through a test-local exact classic entry.
   - `taffeta-materials` / `taffeta-literature`: mapping unit tests for acceptance, dispersion rejection, air-scaled basis, validity clipping/narrow refusal, all-candidate comparison and tie handling, and placeholder exclusion.
+  - `taffeta-seq`/`taffeta-py`/viewer Cooke references now name `n-sk16`/`N-SK16` explicitly and pin N-SK16 for the recorded d-line constant numbers; comments/provenance state the published design's SK16 crown is modelled with current N-SK16.
 
 ## 11. Recommended next steps
 

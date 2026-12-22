@@ -72,9 +72,12 @@ impl Prescription {
 const GREEN_NM: f64 = 532.0;
 
 /// The built-in 50 mm Cooke triplet used by the sequential reference tests.
+///
+/// The published design's SK16 crown is modelled with the current N-SK16
+/// preset, pinned to its d-line index.
 pub fn cooke() -> PresetResult<Prescription> {
     let mut catalogue = taffeta::materials::presets();
-    catalogue.insert(Arc::new(Constant::real("SK16", 1.62041)));
+    catalogue.insert(Arc::new(Constant::real("N-SK16", 1.62041)));
     let system = taffeta_seq::presets::cooke_triplet_50mm(&catalogue)?
         .with_image_plane(43.5928, Some(6.0))?;
     Ok(Prescription::Sequential(system))

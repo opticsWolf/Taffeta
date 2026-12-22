@@ -179,11 +179,18 @@ impl SellmeierN {
         ])
     }
 
-    /// The classic Schott F2 fit (`n_d` 1.62004, `V_d` 36.37).
+    /// The classic Schott F2 fit (`n_d` 1.62004, `V_d` 36.37, lead-containing
+    /// glass): a genuine classic glass, distinct from N-F2 (`n_d` 1.62005,
+    /// `V_d` 36.43).
     ///
-    /// This is the classic F2 glass, not N-F2. Coefficients from the Schott
-    /// catalog fits in `taffeta-materials` (`B₁ = 1.34533359`, `C₁ =
-    /// 0.00997743871`, and so on).
+    /// Coefficients from the CC0 1.0 refractiveindex.info entry
+    /// `specs/schott/optical/F2.yml`
+    /// (https://refractiveindex.info/database/data/specs/schott/optical/F2.yml,
+    /// formula 2, 0.32–2.5 µm): B1 1.34533359, C1 0.00997743871,
+    /// B2 0.209073176, C2 0.0470450767, B3 0.937357162, C3 111.886764.
+    /// They match the classic F2 record
+    /// (`NM F2 2 620364.360 1.62004 36.37`, lead-containing) in Schott's AGF
+    /// catalogues and the current fit exactly.
     #[must_use]
     pub fn f2() -> Self {
         Self::from_pairs([
@@ -196,8 +203,10 @@ impl SellmeierN {
     /// Schott N-SK16, the 620603 crown: `n_d` 1.62041, `V_d` 60.32, fitted
     /// over 0.31–2.5 µm.
     ///
-    /// This is the N successor; the classic SK16 preset is a separate entry
-    /// under the classic name and is not an alias of this fit.
+    /// This is the N successor; classic `SK16` is not a preset here. A source
+    /// prescription using `SK16` resolves only to an exact-name loaded
+    /// catalogue entry or is modelled under the classic name; it is never
+    /// redirected to this fit.
     #[must_use]
     pub fn n_sk16() -> Self {
         Self::from_pairs([
