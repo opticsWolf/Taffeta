@@ -3,9 +3,15 @@
 
 use std::collections::HashSet;
 
-use taffeta::catalogue::{Built, build, entries, get, manifest_json, summaries};
+use std::sync::Arc;
+
+use taffeta::catalogue::{Built, PrismAssembly, build, entries, get, manifest_json, summaries, wedge_pair};
 use taffeta::lenses::{Apochromat, ApochromatCoupling, ApochromatSpec};
+use taffeta_core::interaction::Absorbing;
+use taffeta_core::material::Vacuum;
+use taffeta_core::{Aperture, Conic, Frame, Ray, Surface, Vec3};
 use taffeta_materials::presets::presets;
+use taffeta_waveguide::{Scene, SceneSurface, TraceConfig, Tracer};
 
 fn catalogue() -> taffeta_core::material::MaterialLibrary {
     presets()
@@ -253,6 +259,111 @@ fn telescopes_measure_their_magnification_and_exit_pupil() {
         cassegrain.magnification < -5.0,
         "Cassegrain inverts: {}",
         cassegrain.magnification
+    );
+}
+
+/// Traces one ray through an assembly scene into a detector placed downstream and
+/// returns the direction of the highest‑energy (primary) path leaving the prisms.
+fn traced_exit_direction(scene: &mut Scene, origin: Vec3, direction: Vec3, detector_point: Vec3) -> Vec3 {
+    scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::looking_along(detector_point, -direction).unwrap_or_else(|e| panic!("{e}")))
+                .with_aperture(Aperture::circular(25.0)),
+            Arc::new(Vacuum),
+            Arc::new(Vacuum),
+        )
+        .detector()
+        .named("detector"),
+    );
+    let mut config = TraceConfig::deterministic();
+    config.max_paths = 64;
+    config.energy_cutoff = 1e-12;
+    config.max_depth = 16;
+    let ray = Ray::new(origin, direction, 587.5618, 1.0).unwrap_or_else(|e| panic!("{e}"));
+    let traced = Tracer::new(scene, &config)
+        .trace_one(&ray, 1)
+        .unwrap_or_else(|e| panic!("{e}"));
+    // The primary beam is the highest-energy detector hit; ghost paths bouncing
+    // inside the solids carry Fresnel-suppressed energy.
+    let hit = traced
+        .detector_hits
+        .iter()
+        .max_by(|a, b| a.energy.partial_cmp(&b.energy).unwrap_or(core::cmp::Ordering::Equal))
+        .unwrap_or_else(|| panic!("no detector hit in {} paths", traced.paths.len()));
+    hit.direction
+}
+
+fn assembly_of(id: &str, cat: &taffeta_core::material::MaterialLibrary) -> PrismAssembly {
+    match build(id, cat).unwrap_or_else(|e| panic!("{e}")) {
+        Built::PrismAssembly(assembly) => assembly,
+        _ => panic!("{id} must build a prism assembly"),
+    }
+}
+
+#[test]
+fn porro_pair_returns_the_beam_parallel() {
+    let cat = catalogue();
+    let mut assembly = assembly_of("prism.porro-pair.bk7-25x5", &cat);
+    assert_eq!(assembly.parts.len(), 2);
+    // In along +y at x = 12.5: out along +y at x = 12.5 − (25 + 5), displaced.
+    let out = traced_exit_direction(
+        &mut assembly.scene,
+        Vec3::new(12.5, -10.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(-17.5, 40.0, 0.0),
+    );
+    assert!(out.y > 0.999, "Porro exit direction {out:?}, expected +y");
+}
+
+#[test]
+fn wedge_pair_deviations_add_or_cancel() {
+    let cat = catalogue();
+    // Beam along +y through the base faces; wedge angle atan(2.5/25) ≈ 5.7°, so
+    // each wedge deviates ≈ (n−1)·5.7° ≈ 3° toward −x (toward its thick end).
+    let mut additive = assembly_of("prism.wedge-pair.bk7-25", &cat);
+    let out = traced_exit_direction(
+        &mut additive.scene,
+        Vec3::new(12.5, -10.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(25.0, 80.0, 0.0),
+    );
+    assert!(
+        out.y > 0.98 && out.x < -0.03 && out.x > -0.25,
+        "additive wedge pair exit direction {out:?}, expected a few degrees of deviation toward −x"
+    );
+
+    let mut opposed = wedge_pair(&cat, 25.0, 2.5, 5.0, true).unwrap_or_else(|e| panic!("{e}"));
+    let out = traced_exit_direction(
+        &mut opposed.scene,
+        Vec3::new(12.5, -10.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(12.5, 80.0, 0.0),
+    );
+    assert!(
+        out.x.abs() < 0.02,
+        "opposed wedge pair exit direction {out:?}, expected the deviations to cancel"
+    );
+}
+
+#[test]
+fn amici_compound_leaves_the_mean_ray_undeviated() {
+    let cat = catalogue();
+    let mut assembly = assembly_of("prism.amici-compound.bk7-sf11-25", &cat);
+    assert_eq!(assembly.part("amici.crown").map(|part| part.faces.len()), Some(3));
+    assert_eq!(
+        assembly.part("amici.flint").map(|part| part.faces.len()),
+        Some(2),
+        "the flint's cement face is the crown's cement surface"
+    );
+    // The horizontal mean ray through the entrance face midpoint (base 25 mm,
+    // apex (12.5, 21.65)).
+    let direction = Vec3::new(1.0, 0.0, 0.0);
+    let origin = Vec3::new(-10.0, 10.825_318, 0.0);
+    let out = traced_exit_direction(&mut assembly.scene, origin, direction, origin + direction * 90.0);
+    assert!(
+        out.dot(&direction) > 0.999,
+        "Amici exit direction {out:?}, expected parallel to the entrance direction {direction:?}"
     );
 }
 

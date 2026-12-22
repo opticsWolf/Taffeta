@@ -35,7 +35,9 @@ use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
 use taffeta_seq::SequentialSystem;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::paraxial::ParaxialSystem;
-use taffeta_waveguide::{Prism, PrismBuilder, PrismSection, RoofPrism, amici_roof, roof_pentaprism};
+use taffeta_waveguide::{
+    Prism, PrismBuilder, PrismSection, RoofPrism, Scene, SceneSurface, amici_roof, roof_pentaprism,
+};
 
 use crate::error::{Error, Result};
 use crate::lenses::{
@@ -319,6 +321,30 @@ pub const ENTRIES: &[CatalogueEntry] = &[
         provenance: "original (`taffeta_waveguide::roof_pentaprism`)",
     },
     CatalogueEntry {
+        id: "prism.porro-pair.bk7-25x5",
+        name: "Porro pair, N-BK7, 25 mm legs, 5 mm gap",
+        kind: EntryKind::Prism,
+        description: "Two right-angle prisms offset so the beam turns twice and leaves parallel to its \
+                      entrance direction, laterally displaced — the binocular image erector. Extruded 25 mm.",
+        provenance: "original assembly (`catalogue::porro_pair`)",
+    },
+    CatalogueEntry {
+        id: "prism.wedge-pair.bk7-25",
+        name: "Wedge pair, N-BK7, 25 × 2.5 mm wedges",
+        kind: EntryKind::Prism,
+        description: "Two identical thin wedges in series, deviations adding (oppose the second with \
+                      `wedge_pair(.., opposed = true)` to cancel). Extruded 20 mm.",
+        provenance: "original assembly (`catalogue::wedge_pair`)",
+    },
+    CatalogueEntry {
+        id: "prism.amici-compound.bk7-sf11-25",
+        name: "Amici compound prism, N-BK7/S-F11, 25 mm base",
+        kind: EntryKind::Prism,
+        description: "Direct-vision compound prism: equilateral crown cemented to a flint prism whose exit \
+                      face angle is solved for zero deviation of the horizontal mean ray at the d line. Extruded 20 mm.",
+        provenance: "original assembly (`catalogue::amici_compound_prism`)",
+    },
+    CatalogueEntry {
         id: "prism.amici-roof.bk7-25",
         name: "Amici roof prism, N-BK7, 25 mm leg",
         kind: EntryKind::Prism,
@@ -350,6 +376,8 @@ pub enum Built {
     Prism(Prism),
     /// A roof prism solid and its scene.
     RoofPrism(RoofPrism),
+    /// A multi‑prism assembly in one scene (Porro pair, wedge pair, Amici compound).
+    PrismAssembly(PrismAssembly),
     /// A telescope: objective and eyepiece systems with their magnification.
     Telescope(Telescope),
 }
@@ -364,6 +392,7 @@ impl Built {
             Self::Row(_) => 1,
             Self::Prism(prism) => prism.scene.len(),
             Self::RoofPrism(roof) => roof.scene().len(),
+            Self::PrismAssembly(assembly) => assembly.scene.len(),
             Self::Telescope(telescope) => telescope.objective.len() + telescope.eyepiece.len(),
         }
     }
@@ -452,6 +481,9 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
             PrismBuilder::pentaprism(glass(catalogue, "N-BK7")?, Arc::new(Vacuum), 25.0)?.build()?,
         )),
         "prism.roof-pentaprism.bk7-25" => Ok(Built::RoofPrism(roof_pentaprism(25.0)?)),
+        "prism.porro-pair.bk7-25x5" => Ok(Built::PrismAssembly(porro_pair(catalogue, 25.0, 5.0)?)),
+        "prism.wedge-pair.bk7-25" => Ok(Built::PrismAssembly(wedge_pair(catalogue, 25.0, 2.5, 5.0, false)?)),
+        "prism.amici-compound.bk7-sf11-25" => Ok(Built::PrismAssembly(amici_compound_prism(catalogue, 25.0)?)),
         "prism.amici-roof.bk7-25" => Ok(Built::RoofPrism(amici_roof(25.0, 20.0)?)),
         other => Err(Error::InvalidParameter(format!(
             "unknown catalogue entry `{other}`; the catalogue holds {} entries",
@@ -1245,6 +1277,385 @@ pub fn manifest_json(catalogue: &MaterialLibrary) -> Result<String> {
         "entries": entries,
     });
     Ok(serde_json::to_string_pretty(&manifest).unwrap_or_default())
+}
+
+/// One prism solid inside a [`PrismAssembly`], with its surface ids in the
+/// assembly scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrismPart {
+    /// The part's name (its surfaces are named after it in the scene).
+    pub name: String,
+    /// Side‑face surface ids, in section edge order (a cemented shared face
+    /// appears only in the part that owns the interface surface).
+    pub faces: Vec<usize>,
+    /// The two end surface ids (`−z`, `+z`).
+    pub ends: [usize; 2],
+}
+
+/// Several prism solids built into one traceable [`Scene`]: the binocular's Porro
+/// pair, a wedge pair, the cemented Amici compound.
+#[derive(Debug)]
+pub struct PrismAssembly {
+    /// The merged scene holding every part's faces.
+    pub scene: Scene,
+    /// The parts, in build order.
+    pub parts: Vec<PrismPart>,
+}
+
+impl PrismAssembly {
+    /// The part with this name, if the assembly holds it.
+    #[must_use]
+    pub fn part(&self, name: &str) -> Option<&PrismPart> {
+        self.parts.iter().find(|part| part.name == name)
+    }
+}
+
+/// Merges finished prisms into one scene, recording each part's face ids in it.
+fn merge_prisms(named: Vec<(String, Prism)>) -> PrismAssembly {
+    let mut scene = Scene::new();
+    let mut parts = Vec::with_capacity(named.len());
+    for (name, prism) in named {
+        let faces: Vec<usize> = prism
+            .faces()
+            .iter()
+            .map(|&id| scene.push(prism.scene.surfaces()[id].clone()))
+            .collect();
+        let ends = prism.ends().map(|id| scene.push(prism.scene.surfaces()[id].clone()));
+        parts.push(PrismPart { name, faces, ends });
+    }
+    PrismAssembly { scene, parts }
+}
+
+/// A Porro pair of right‑angle prisms in N‑BK7: the beam enters the first prism's
+/// leg face along +y, turns 90° by total internal reflection at its hypotenuse,
+/// crosses the `gap_mm` air space, turns again at the second prism's hypotenuse
+/// and leaves along +y — parallel to its entrance direction, laterally displaced
+/// by `leg + gap`. The double reflection is also what erects the image in a
+/// binocular. Legs are `leg_mm`, extrusion `leg_mm`.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a non‑positive size, or a prism build error.
+pub fn porro_pair(catalogue: &MaterialLibrary, leg_mm: f64, gap_mm: f64) -> Result<PrismAssembly> {
+    let leg = positive_nominal(leg_mm, "Porro leg")?;
+    if !(gap_mm.is_finite() && gap_mm >= 0.0) {
+        return Err(Error::InvalidParameter(format!(
+            "a Porro pair needs a non-negative gap, got {gap_mm} mm"
+        )));
+    }
+    let glass = glass(catalogue, "N-BK7")?;
+    let first = PrismBuilder::new(glass.clone(), Arc::new(Vacuum), PrismSection::right_angle(leg)?)
+        .length_mm(leg)?
+        .named("porro.first")
+        .build()?;
+    // The second prism, to the left of the first and turned so its hypotenuse is
+    // parallel to the first's: vertices (top-left, bottom-right, top-right) put
+    // its entry face at x = −gap, hypotenuse from (−gap, 0) to (−gap−leg, leg)
+    // and its exit face along the top. Counter-clockwise winding:
+    let second_section = PrismSection::new(vec![(-gap_mm - leg, leg), (-gap_mm, 0.0), (-gap_mm, leg)])?;
+    let second = PrismBuilder::new(glass, Arc::new(Vacuum), second_section)
+        .length_mm(leg)?
+        .named("porro.second")
+        .build()?;
+    Ok(merge_prisms(vec![
+        ("porro.first".to_string(), first),
+        ("porro.second".to_string(), second),
+    ]))
+}
+
+/// A thin wedge section with its base on `y = y0` from `x0` to `x0 + length` and
+/// its thick end at one side: `(x0, y0 + height)` unflipped, `(x0 + length,
+/// y0 + height)` flipped. The beam enters the base face along +y and leaves the
+/// hypotenuse deviated by about `(n − 1)·atan(height/length)`, toward the thick
+/// end (−x unflipped, +x flipped) — the two faces the beam crosses meet at the
+/// wedge angle, which is what makes it a wedge.
+fn wedge_section(x0: f64, y0: f64, length_mm: f64, height_mm: f64, flipped: bool) -> Result<PrismSection> {
+    let thick_x = if flipped { x0 + length_mm } else { x0 };
+    let mut points = vec![(x0, y0), (x0 + length_mm, y0), (thick_x, y0 + height_mm)];
+    let area: f64 = points
+        .iter()
+        .zip(points.iter().cycle().skip(1))
+        .map(|((x1, y1), (x2, y2))| x1 * y2 - x2 * y1)
+        .sum();
+    if area < 0.0 {
+        points.reverse();
+    }
+    Ok(PrismSection::new(points)?)
+}
+
+/// A pair of identical thin wedges in N‑BK7, `length_mm` long and `height_mm` at
+/// the thick end (wedge angle `atan(height/length)`), separated by `separation_mm`
+/// along the beam (+y, entering the base faces). With `opposed = false` the
+/// deviations add; with `true` the second wedge is flipped about the beam axis
+/// and the deviations cancel (the zero‑position of a Risley pair). Extruded 20 mm.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a non‑positive size or a negative separation.
+pub fn wedge_pair(
+    catalogue: &MaterialLibrary,
+    length_mm: f64,
+    height_mm: f64,
+    separation_mm: f64,
+    opposed: bool,
+) -> Result<PrismAssembly> {
+    let length = positive_nominal(length_mm, "wedge length")?;
+    let height = positive_nominal(height_mm, "wedge height")?;
+    if !(separation_mm.is_finite() && separation_mm >= 0.0) {
+        return Err(Error::InvalidParameter(format!(
+            "a wedge pair needs a non-negative separation, got {separation_mm} mm"
+        )));
+    }
+    let glass = glass(catalogue, "N-BK7")?;
+    let first = PrismBuilder::new(
+        glass.clone(),
+        Arc::new(Vacuum),
+        wedge_section(0.0, 0.0, length, height, false)?,
+    )
+    .named("wedge.first")
+    .build()?;
+    let second = PrismBuilder::new(
+        glass,
+        Arc::new(Vacuum),
+        wedge_section(0.0, height + separation_mm, length, height, opposed)?,
+    )
+    .named("wedge.second")
+    .build()?;
+    Ok(merge_prisms(vec![
+        ("wedge.first".to_string(), first),
+        ("wedge.second".to_string(), second),
+    ]))
+}
+
+/// A 2‑D unit vector as `(x, y)`.
+type Vec2d = (f64, f64);
+
+fn vec2d_len(v: Vec2d) -> f64 {
+    v.0.hypot(v.1)
+}
+
+fn vec2d_unit(v: Vec2d) -> Vec2d {
+    let len = vec2d_len(v);
+    (v.0 / len, v.1 / len)
+}
+
+fn vec2d_sub(a: Vec2d, b: Vec2d) -> Vec2d {
+    (a.0 - b.0, a.1 - b.1)
+}
+
+/// Vector Snell refraction in the section plane: `normal` points against the
+/// incident ray (`normal · dir < 0`); `None` on total internal reflection.
+fn refract2d(dir: Vec2d, normal: Vec2d, n1: f64, n2: f64) -> Option<Vec2d> {
+    let eta = n1 / n2;
+    let cos_i = -(dir.0 * normal.0 + dir.1 * normal.1);
+    let sin2_t = eta * eta * (1.0 - cos_i * cos_i);
+    if sin2_t > 1.0 {
+        return None;
+    }
+    let coeff = eta * cos_i - (1.0 - sin2_t).sqrt();
+    Some(vec2d_unit((
+        eta * dir.0 + coeff * normal.0,
+        eta * dir.1 + coeff * normal.1,
+    )))
+}
+
+/// The outward (away from the polygon centroid) unit normal of an edge `a → b`
+/// of a counter‑clockwise section: `(dy, −dx)` points outward for CCW winding
+/// in this codebase's convention (see `PrismSection`).
+fn outward_normal2d(a: Vec2d, b: Vec2d) -> Vec2d {
+    vec2d_unit((b.1 - a.1, a.0 - b.0))
+}
+
+/// Signed angle from `from` to `to`, in radians.
+fn signed_angle2d(from: Vec2d, to: Vec2d) -> f64 {
+    (from.0 * to.1 - from.1 * to.0).atan2(from.0 * to.0 + from.1 * to.1)
+}
+
+/// Orders three section points counter‑clockwise.
+fn counter_clockwise(mut points: [Vec2d; 3]) -> [Vec2d; 3] {
+    let area = (points[1].0 - points[0].0) * (points[2].1 - points[0].1)
+        - (points[2].0 - points[0].0) * (points[1].1 - points[0].1);
+    if area < 0.0 {
+        points.swap(1, 2);
+    }
+    points
+}
+
+/// An Amici direct‑vision compound prism: an equilateral crown prism (base
+/// `base_mm`) cemented to a flint prism sharing the crown's right face, the
+/// flint's exit‑face angle solved (by bisection on the exact 2‑D Snell chain at
+/// the d line) so a horizontal mean ray leaves horizontal — undeviated but
+/// dispersed. The cement interface is a
+/// single scene surface with crown on the front side and flint on the back;
+/// the flint's copy of that face is omitted. Extruded 20 mm.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a non‑positive base, a glass the catalogue does
+/// not hold, or no flint angle in range giving zero deviation.
+pub fn amici_compound_prism(catalogue: &MaterialLibrary, base_mm: f64) -> Result<PrismAssembly> {
+    let base = positive_nominal(base_mm, "Amici base")?;
+    let crown_glass = glass(catalogue, "N-BK7")?;
+    let flint_glass = glass(catalogue, "N-SF11")?;
+    let n_crown = crown_glass.n(587.5618);
+    let n_flint = flint_glass.n(587.5618);
+
+    let b1 = (0.0, 0.0);
+    let b2 = (base, 0.0);
+    let apex = (base / 2.0, base * 3.0_f64.sqrt() / 2.0);
+    // The mean ray is horizontal, entering the crown's left face at its midpoint.
+    // Deviation depends only on the face orientations, so the flint is solved by
+    // its exit-face angle: the internal ray directions are fixed by the crown and
+    // the cement interface, and the exit face normal that returns the ray to
+    // horizontal at the d line is found by bisection below.
+    let entrance_mid = ((b1.0 + apex.0) / 2.0, (b1.1 + apex.1) / 2.0);
+    let beam: Vec2d = (1.0, 0.0);
+    let cement_edge = vec2d_sub(apex, b2);
+    let cement_outward = outward_normal2d(b2, apex);
+    let shared_len = vec2d_len(cement_edge);
+    let cross = |a: Vec2d, b: Vec2d| a.0 * b.1 - a.1 * b.0;
+    // Entrance edge in counter-clockwise order is apex→b1; its outward normal
+    // points against the incident horizontal ray.
+    let in_crown = refract2d(beam, outward_normal2d(apex, b1), 1.0, n_crown)
+        .ok_or_else(|| Error::InvalidParameter("the mean ray cannot enter the Amici crown glass".to_string()))?;
+    // Where that ray meets the cement face, and its direction inside the flint.
+    let to_b2 = vec2d_sub(b2, entrance_mid);
+    let denom = cross(in_crown, cement_edge);
+    if denom.abs() < 1e-15 {
+        return Err(Error::InvalidParameter(
+            "the Amici mean ray runs parallel to the cement face".to_string(),
+        ));
+    }
+    let t = cross(to_b2, cement_edge) / denom;
+    let hit = (entrance_mid.0 + t * in_crown.0, entrance_mid.1 + t * in_crown.1);
+    let in_flint = refract2d(in_crown, (-cement_outward.0, -cement_outward.1), n_crown, n_flint)
+        .ok_or_else(|| Error::InvalidParameter("the mean ray cannot cross the Amici cement interface".to_string()))?;
+    // Signed deviation for a candidate exit-face outward normal angle (degrees
+    // from +x), following the ray from the cement hit to the exit segment
+    // b2 → b2 + face_dir·shared_len.
+    let deviation = |normal_deg: f64| -> Option<f64> {
+        let normal = (normal_deg.to_radians().cos(), normal_deg.to_radians().sin());
+        let seg = (-normal.1 * shared_len, normal.0 * shared_len);
+        let denom = cross(in_flint, seg);
+        if denom.abs() < 1e-15 {
+            return None;
+        }
+        let to_b2 = vec2d_sub(b2, hit);
+        let s = cross(to_b2, seg) / denom;
+        let u = cross(to_b2, in_flint) / denom;
+        if s <= 1e-9 || !(0.0..=1.0).contains(&u) {
+            return None;
+        }
+        let out = refract2d(in_flint, (-normal.0, -normal.1), n_flint, 1.0)?;
+        Some(signed_angle2d(beam, out))
+    };
+    // Scan for sign changes, then bisect each bracket until the deviation at its
+    // midpoint is verified zero (the exit face can switch across a bracket, which
+    // would make a naive bisection converge on the switch instead of a root).
+    let mut brackets: Vec<(f64, f64)> = Vec::new();
+    let mut previous: Option<(f64, f64)> = None;
+    for step in 0..=32 {
+        let degrees = -80.0 + 5.0 * f64::from(step);
+        if let Some(value) = deviation(degrees) {
+            if value == 0.0 {
+                brackets.push((degrees, degrees));
+            } else if let Some((prev_deg, prev_value)) = previous
+                && (prev_value < 0.0) != (value < 0.0)
+            {
+                brackets.push((prev_deg, degrees));
+            }
+            previous = Some((degrees, value));
+        }
+    }
+    let mut solved_deg = None;
+    for (mut lo, mut hi) in brackets {
+        for _ in 0..80 {
+            let mid = 0.5 * (lo + hi);
+            match (deviation(lo), deviation(mid)) {
+                (Some(lo_value), Some(mid_value)) => {
+                    if (mid_value < 0.0) == (lo_value < 0.0) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                _ => break,
+            }
+        }
+        let mid = 0.5 * (lo + hi);
+        if deviation(mid).is_some_and(|value| value.abs() < 1e-9) {
+            solved_deg = Some(mid);
+            break;
+        }
+    }
+    let solved_deg = solved_deg.ok_or_else(|| {
+        Error::InvalidParameter("no exit-face angle gives a direct-vision Amici compound for these glasses".to_string())
+    })?;
+    // The flint's third vertex, one shared-face length along the exit face from b2.
+    let exit_normal = (solved_deg.to_radians().cos(), solved_deg.to_radians().sin());
+    let flint_point = (b2.0 - exit_normal.1 * shared_len, b2.1 + exit_normal.0 * shared_len);
+
+    let crown_points = counter_clockwise([b1, b2, apex]);
+    let flint_points = counter_clockwise([b2, flint_point, apex]);
+    // Which edge of each section is the shared cement face (endpoints b2–apex)?
+    let shared_edge = |points: [Vec2d; 3]| -> usize {
+        (0..3)
+            .find(|&index| {
+                let (a, b) = (points[index], points[(index + 1) % 3]);
+                (a == b2 && b == apex) || (a == apex && b == b2)
+            })
+            .unwrap_or(usize::MAX)
+    };
+    let crown_shared = shared_edge(crown_points);
+    let flint_shared = shared_edge(flint_points);
+    let crown_section = PrismSection::new(crown_points.to_vec())?;
+    let flint_section = PrismSection::new(flint_points.to_vec())?;
+    let crown = PrismBuilder::new(crown_glass.clone(), Arc::new(Vacuum), crown_section)
+        .named("amici.crown")
+        .build()?;
+    let flint = PrismBuilder::new(flint_glass.clone(), Arc::new(Vacuum), flint_section)
+        .named("amici.flint")
+        .build()?;
+
+    // Merge with a single cement surface: the crown's shared face with flint
+    // behind it, and the flint's copy of that face dropped.
+    let mut scene = Scene::new();
+    let mut crown_faces = Vec::new();
+    for (index, &id) in crown.faces().iter().enumerate() {
+        let face = &crown.scene.surfaces()[id];
+        if index == crown_shared {
+            crown_faces.push(
+                scene.push(
+                    SceneSurface::new(face.surface.clone(), crown_glass.clone(), flint_glass.clone())
+                        .with_role(face.role)
+                        .named("amici.cement"),
+                ),
+            );
+        } else {
+            crown_faces.push(scene.push(face.clone()));
+        }
+    }
+    let crown_ends = crown.ends().map(|id| scene.push(crown.scene.surfaces()[id].clone()));
+    let mut flint_faces = Vec::new();
+    for (index, &id) in flint.faces().iter().enumerate() {
+        if index == flint_shared {
+            continue;
+        }
+        flint_faces.push(scene.push(flint.scene.surfaces()[id].clone()));
+    }
+    let flint_ends = flint.ends().map(|id| scene.push(flint.scene.surfaces()[id].clone()));
+    Ok(PrismAssembly {
+        scene,
+        parts: vec![
+            PrismPart {
+                name: "amici.crown".to_string(),
+                faces: crown_faces,
+                ends: crown_ends,
+            },
+            PrismPart {
+                name: "amici.flint".to_string(),
+                faces: flint_faces,
+                ends: flint_ends,
+            },
+        ],
+    })
 }
 
 /// The N‑BK7 prism glass of the prism entries, from the caller's catalogue.
