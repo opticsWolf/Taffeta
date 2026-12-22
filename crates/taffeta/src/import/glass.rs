@@ -3,14 +3,19 @@
 //! A file names a glass three ways, in decreasing authority:
 //!
 //! 1. by a catalogue name (`GLAS N-BK7`), which is looked up in the
-//!    [`MaterialLibrary`] — ignoring case, and resolving the aliases the
-//!    catalogue carries (`SK16` for `N-SK16`, `BK7` for `N-BK7`, `SiO2` for
-//!    fused silica in [`presets()`](taffeta_materials::presets::presets));
+//!    [`MaterialLibrary`] — exact spelling first, then ASCII case folded. A
+//!    classic name is looked up only as that classic name: `SK16` is never
+//!    redirected to `N-SK16`, and `BK7` is never redirected to `N-BK7`. The
+//!    only aliases a library carries are explicit ones such as `SiO2` for
+//!    fused silica;
 //! 2. by an index and an Abbe number (`GLAS myglass 0 0 1.62041 60.32`), from
 //!    which a [`ModelGlass`] dispersion is fitted when the catalogue has no
-//!    entry under the name;
+//!    entry under the name; a classic name stays on the model;
 //! 3. by nothing at all, which is an error naming the glass: silently turning
-//!    it into air would trace a different system.
+//!    it into air would trace a different system. The one exception is an
+//!    unnamed `___BLANK` placeholder whose hints carry no index above 1; that
+//!    is Zemax's way of writing the absence of glass, so the gap is air and
+//!    the import reports the ignored placeholder.
 //!
 //! A model glass is a fit anchored at four spectral lines, not a measurement,
 //! so a glass resolved that way is reported as [`ImportWarningKind::GlassModelled`]
@@ -68,6 +73,16 @@ pub struct UnknownGlass {
     pub name: String,
     /// A near name in the catalogue, within two edits.
     pub suggestion: Option<String>,
+}
+
+/// Whether a glass record is the unnamed-placeholder spelling of air.
+///
+/// `___BLANK` with `n_d = 1` or `-1` and `V_d = 0` is what some Zemax exports
+/// leave on an empty gap. It is not a catalogue lookup, a nearest-index match
+/// or a modelled glass: the gap stays air. Valid `___BLANK` hints are still
+/// modelled under that name, never mapped.
+pub(super) fn is_blank_air(glass: &FormatGlass) -> bool {
+    glass.name.eq_ignore_ascii_case("___BLANK") && !glass.index_hint().is_some_and(|nd| nd.is_finite() && nd > 1.0)
 }
 
 /// Resolves a glass record against the catalogue.

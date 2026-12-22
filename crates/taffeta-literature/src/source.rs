@@ -106,12 +106,8 @@ fn insert_material(local: &mut MaterialLibrary, key: &str, material: Arc<dyn Mat
     local.insert_as_in("literature", key, material);
 }
 
-fn canonical_catalogue_material(catalogue: &MaterialLibrary, name: &str) -> Result<(String, Arc<dyn Material>)> {
+fn catalogue_material(catalogue: &MaterialLibrary, name: &str) -> Result<(String, Arc<dyn Material>)> {
     if let Some(material) = catalogue.get(name) {
-        return Ok((material.name().to_string(), material));
-    }
-    let trimmed = name.rsplit('/').next().unwrap_or(name).trim();
-    if let Some(material) = catalogue.get(trimmed) {
         return Ok((material.name().to_string(), material));
     }
     Err(Error::Invalid(match catalogue.closest_name(name) {
@@ -289,7 +285,7 @@ pub fn parse_optc(text: &str, catalogue: &MaterialLibrary) -> Result<Prescriptio
         return Err(Error::Invalid("optc file has no elements".to_string()));
     }
     let mut local = MaterialLibrary::new();
-    let mut findings = Vec::new();
+    let findings = Vec::new();
     let mut keys = Vec::with_capacity(elements.len());
 
     for element in &elements {
@@ -312,37 +308,9 @@ pub fn parse_optc(text: &str, catalogue: &MaterialLibrary) -> Result<Prescriptio
                 .material_name
                 .as_deref()
                 .ok_or_else(|| Error::Invalid("optc element has no material".to_string()))?;
-            let lower = material_name.to_ascii_lowercase();
-            if lower.contains("crown") {
-                let key = canonical_catalogue_material(catalogue, "N-BK7")
-                    .or_else(|_| canonical_catalogue_material(catalogue, "BK7"))?
-                    .0;
-                let material = catalogue
-                    .get(&key)
-                    .ok_or_else(|| Error::Invalid("catalogue lost N-BK7".to_string()))?;
-                insert_material(&mut local, &key, material);
-                findings.push(format!(
-                    "OpticExplorer material `{material_name}` mapped to catalogue glass `{key}`"
-                ));
-                key
-            } else if lower.contains("water") {
-                let nd = 1.333;
-                let vd = 55.0;
-                let name = synthetic_glass_name(nd, vd);
-                if local.get(&name).is_none() {
-                    let material = model_material(&name, nd, vd)?;
-                    insert_material(&mut local, &name, material);
-                }
-                findings.push(format!(
-                    "OpticExplorer material `{material_name}` mapped to nd = {nd}, Vd = {vd} \
-                     (normal-line model glass)"
-                ));
-                name
-            } else {
-                let (key, material) = canonical_catalogue_material(catalogue, material_name)?;
-                insert_material(&mut local, &key, material);
-                key
-            }
+            let (key, material) = catalogue_material(catalogue, material_name)?;
+            insert_material(&mut local, &key, material);
+            key
         };
         keys.push(key);
     }
@@ -721,7 +689,7 @@ pub fn parse_lenslibrary_txt(text: &str, catalogue: &MaterialLibrary) -> Result<
         } else if glass_token.eq_ignore_ascii_case("air") || glass_token.eq_ignore_ascii_case("vacuum") {
             None
         } else {
-            let (key, material) = canonical_catalogue_material(catalogue, glass_token)?;
+            let (key, material) = catalogue_material(catalogue, glass_token)?;
             insert_material(&mut local, &key, material);
             Some(key)
         };
@@ -871,7 +839,7 @@ pub fn parse_lensed(text: &str, catalogue: &MaterialLibrary) -> Result<Prescript
                     mirror = true;
                     None
                 } else {
-                    let (key, material) = canonical_catalogue_material(catalogue, name)?;
+                    let (key, material) = catalogue_material(catalogue, name)?;
                     insert_material(&mut local, &key, material);
                     Some(key)
                 }
@@ -1107,7 +1075,9 @@ fn parse_os_material(material: &Value) -> Result<Arc<dyn Material>> {
                     "os-optics material `{id}`: power-series coefficient/exponent counts differ"
                 )));
             }
-            let mut model = PowerSeries::new(false);
+            // The source power-series law is in `n²`, as the coefficients show
+            // (`n² = c₀ + Σ cᵢ λ^{pᵢ}` with c₀ around 2.2–3.6).
+            let mut model = PowerSeries::new(true);
             for (coefficient, exponent) in coefficients.iter().zip(exponents) {
                 let coefficient = value_f64(coefficient)
                     .ok_or_else(|| Error::Invalid(format!("os-optics material `{id}`: bad coefficient")))?;
@@ -1270,7 +1240,7 @@ fn quaternion_approx(quaternion: &[f64], expected: [f64; 4], tolerance: f64) -> 
 pub fn parse_os_optics(
     project_text: &str,
     record_text: Option<&str>,
-    _catalogue: &MaterialLibrary,
+    catalogue: &MaterialLibrary,
 ) -> Result<Prescription> {
     let project: Value = serde_json::from_str(project_text)
         .map_err(|error| Error::Invalid(format!("os-optics project JSON: {error}")))?;
@@ -1506,6 +1476,7 @@ pub fn parse_os_optics(
         }
     }
     let mut local = MaterialLibrary::new();
+    let mut findings = Vec::new();
     for glass in &used_glasses {
         let Some(material) = material_map.get(glass) else {
             return Err(Error::Invalid(format!(
@@ -1513,7 +1484,8 @@ pub fn parse_os_optics(
             )));
         };
         let parsed = parse_os_material(material)?;
-        insert_material(&mut local, glass, parsed);
+        let resolved = crate::mapping::map_source_material(glass, &parsed, catalogue, &mut findings);
+        insert_material(&mut local, glass, resolved);
     }
 
     let mut builder = SystemBuilder::new();
@@ -1572,7 +1544,7 @@ pub fn parse_os_optics(
     Ok(Prescription {
         system,
         reference_wavelength_nm,
-        findings: Vec::new(),
+        findings,
         warnings: Vec::new(),
     })
 }

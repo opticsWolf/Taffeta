@@ -1,17 +1,19 @@
 //! Fixtures shared by the integration tests.
 //!
 //! The glasses of the reference prescriptions are `taffeta-materials` presets:
-//! N-SK16 (alias SK16), F2, N-SF5, S-LAM3 and S-BAH11 are all in
+//! N-SK16, classic SK16, F2, N-SF5, S-LAM3 and S-BAH11 are all in
 //! [`presets()`], so a test names a glass instead of writing its fit down again.
 //!
 //! Two catalogues come out of that. [`dispersive_catalogue`] is the presets as
-//! shipped: SK16 is the Schott N-SK16 Sellmeier fit, so a system traced through
-//! it is chromatic. [`catalogue`] replaces SK16 with its **d-line index**
-//! (`Constant::real("SK16", 1.62041)`), which is what the collected tpt
-//! reference test writes down and what every recorded Cooke triplet number in
-//! `MILESTONE.md` was produced with — a constant index cannot smear a spot
-//! across the spectrum. Tests that pin those recorded numbers use
-//! [`catalogue`]; tests that want real glass use [`dispersive_catalogue`].
+//! shipped: SK16 is its own classic Sellmeier fit, so a system traced through
+//! it is chromatic (the classic and N fits publish the same terms here, but are
+//! distinct entries and never aliases). [`catalogue`] replaces SK16 with its
+//! **d-line index** (`Constant::real("SK16", 1.62041)`), which is what the
+//! collected tpt reference test writes down and what every recorded Cooke
+//! triplet number in `MILESTONE.md` was produced with — a constant index
+//! cannot smear a spot across the spectrum. Tests that pin those recorded
+//! numbers use [`catalogue`]; tests that want real glass use
+//! [`dispersive_catalogue`].
 
 #![allow(dead_code)]
 
@@ -25,20 +27,22 @@ use taffeta_materials::presets::presets;
 /// were computed with.
 pub const SK16_D_LINE_INDEX: f64 = 1.620_41;
 
-/// A catalogue with only the built-in presets and vacuum: SK16 is the
-/// dispersive N-SK16 fit (`n_d` 1.62041, `V_d` 60.32).
+/// A catalogue with only the built-in presets and vacuum: SK16 is its
+/// dispersive classic Sellmeier entry (`n_d` 1.62041, `V_d` 60.32), distinct
+/// from N-SK16.
 pub fn dispersive_catalogue() -> MaterialLibrary {
     let mut library = presets();
     library.insert(Arc::new(Vacuum));
     library
 }
 
-/// The same catalogue with SK16 pinned to its d-line index, which is what the
-/// pinned reference numbers were produced with.
+/// The same catalogue with classic SK16 pinned to its d-line index, which is
+/// what the pinned reference numbers were produced with.
 pub fn catalogue() -> MaterialLibrary {
     let mut library = dispersive_catalogue();
-    // `MaterialLibrary::insert` replaces the name it finds, so this shadows the
-    // presets' `SK16` alias (the dispersive fit stays reachable as `N-SK16`).
+    // `MaterialLibrary::insert` registers in the default catalogue; `get`
+    // selects this most recent registration for the classic name. The
+    // dispersive classic and N-SK16 entries remain distinct materials.
     library.insert(Arc::new(Constant::real("SK16", SK16_D_LINE_INDEX)));
     library
 }

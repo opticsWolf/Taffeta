@@ -835,9 +835,10 @@ SURF 3
 }
 
 #[test]
-fn a_glass_name_is_case_insensitive_and_its_aliases_resolve() {
-    // `n-bk7` is the presets' N-BK7 in lower case and `BK7` is its alias: both
-    // have to reach the catalogue rather than become a modelled glass.
+fn a_glass_name_is_case_insensitive_and_classic_names_resolve_as_themselves() {
+    // `n-bk7` is the presets' N-BK7 in lower case, and classic `BK7` is a
+    // separate classic entry — never an alias of N-BK7. All resolve in the
+    // catalogue rather than becoming modelled glasses.
     let design = |glass: &str| {
         format!(
             "MODE SEQ\nUNIT MM\nWAVM 1 0.5875618 1\nSURF 0\n  CURV 0\n  DISZ INFINITY\nSURF 1\n  \
@@ -846,7 +847,7 @@ fn a_glass_name_is_case_insensitive_and_its_aliases_resolve() {
     };
     let catalogue = presets_catalogue();
     let mut indices = Vec::new();
-    for glass in ["N-BK7", "n-bk7", "BK7", "bk7"] {
+    for (glass, expected_name) in [("N-BK7", "N-BK7"), ("n-bk7", "N-BK7"), ("BK7", "BK7"), ("bk7", "BK7")] {
         let imported =
             import::from_zmx(&design(glass), &catalogue).unwrap_or_else(|error| panic!("`{glass}` imports: {error}"));
         assert!(
@@ -859,6 +860,7 @@ fn a_glass_name_is_case_insensitive_and_its_aliases_resolve() {
             imported.report
         );
         let resolved = imported.system.resolve().expect("resolves");
+        assert_eq!(resolved.surfaces()[0].medium_after.name(), expected_name);
         indices.push(resolved.surfaces()[0].medium_after.n(lines::D));
     }
     assert!(
@@ -870,4 +872,158 @@ fn a_glass_name_is_case_insensitive_and_its_aliases_resolve() {
         "N-BK7's d-line index: {}",
         indices[0]
     );
+}
+
+#[test]
+fn blank_glass_with_no_usable_index_is_air_and_a_comma_hint_models() {
+    let text = "\
+MODE SEQ
+UNIT MM
+WAVM 1 0.5875618 1
+SURF 0
+  CURV 0
+  DISZ INFINITY
+SURF 1
+  CURV 0.02
+  DISZ 5
+  GLAS ___BLANK 1 0 1.0000 0
+SURF 2
+  CURV -0.02
+  DISZ 5
+  GLAS ___BLANK 1 0 1,5168 64.2
+SURF 3
+  CURV 0
+  DISZ 0
+";
+    let model = taffeta_io::zmx::read(text).expect("the file reads");
+    let imported = import::from_model(&model, &presets_catalogue()).expect("both records import");
+    let resolved = imported.system.resolve().expect("resolves");
+    assert!(
+        resolved.surfaces()[0]
+            .medium_after
+            .name()
+            .eq_ignore_ascii_case("vacuum")
+    );
+    assert!(resolved.surfaces()[0].medium_after.name() != "___BLANK");
+    assert!(
+        imported
+            .report
+            .warnings
+            .iter()
+            .any(|warning| warning.kind == ImportWarningKind::IgnoredData && warning.surface == Some(1))
+    );
+    let modelled = resolved.surfaces()[1].medium_after.name();
+    assert_eq!(modelled, "___BLANK");
+    assert!((resolved.surfaces()[1].medium_after.n(lines::D) - 1.5168).abs() < 1e-3);
+}
+
+#[test]
+fn a_named_glass_with_no_usable_index_is_still_an_error() {
+    let text = "\
+MODE SEQ
+UNIT MM
+WAVM 1 0.5875618 1
+SURF 0
+  CURV 0
+  DISZ INFINITY
+SURF 1
+  CURV 0.02
+  DISZ 5
+  GLAS N-UNKNOWN 0 0 1.0 0
+SURF 2
+  CURV 0
+  DISZ 0
+";
+    let model = taffeta_io::zmx::read(text).expect("the file reads");
+    assert!(matches!(
+        import::from_model(&model, &presets_catalogue()),
+        Err(Error::UnknownGlass { ref name, .. }) if name == "N-UNKNOWN"
+    ));
+}
+
+#[test]
+fn repeated_blank_glasses_with_different_hints_are_distinct_models() {
+    let text = "\
+MODE SEQ
+UNIT MM
+WAVM 1 0.5875618 1
+SURF 0
+  CURV 0
+  DISZ INFINITY
+SURF 1
+  CURV 0.02
+  DISZ 5
+  GLAS ___BLANK 1 0 1.5 50
+SURF 2
+  CURV -0.02
+  DISZ 5
+  GLAS ___BLANK 1 0 1.7 30
+SURF 3
+  CURV 0
+  DISZ 0
+";
+    let model = taffeta_io::zmx::read(text).expect("the file reads");
+    let imported = import::from_model(&model, &presets_catalogue()).expect("both models import");
+    let resolved = imported.system.resolve().expect("resolves");
+    let first = resolved.surfaces()[0].medium_after.n(lines::D);
+    let second = resolved.surfaces()[1].medium_after.n(lines::D);
+    assert!((first - 1.5).abs() < 1e-3, "first ___BLANK: {first}");
+    assert!((second - 1.7).abs() < 1e-3, "second ___BLANK: {second}");
+    assert!((first - second).abs() > 0.1, "{first} vs {second}");
+    assert_eq!(resolved.surfaces()[0].medium_after.name(), "___BLANK");
+    assert_eq!(resolved.surfaces()[1].medium_after.name(), "___BLANK");
+}
+
+#[test]
+fn a_classic_glass_is_never_replaced_by_its_n_successor() {
+    // A catalogue with only N-SK16 refuses a classic SK16 that has no hints,
+    // and models from hints under the classic name rather than borrowing N.
+    let mut only_n = MaterialLibrary::new();
+    only_n.insert(Arc::new(taffeta_core::material::Constant::real("N-SK16", 1.62)));
+    let no_hints = "\
+MODE SEQ
+UNIT MM
+WAVM 1 0.5875618 1
+SURF 0
+  CURV 0
+  DISZ INFINITY
+SURF 1
+  CURV 0.02
+  DISZ 5
+  GLAS SK16
+SURF 2
+  CURV 0
+  DISZ 0
+";
+    let model = taffeta_io::zmx::read(no_hints).expect("the file reads");
+    assert!(matches!(
+        import::from_model(&model, &only_n),
+        Err(Error::UnknownGlass { ref name, .. }) if name == "SK16"
+    ));
+    let with_hints = no_hints.replace("GLAS SK16", "GLAS SK16 0 0 1.62041 60.32");
+    let model = taffeta_io::zmx::read(&with_hints).expect("the file reads");
+    let imported = import::from_model(&model, &only_n).expect("the hinted classic glass models");
+    let resolved = imported.system.resolve().expect("resolves");
+    assert_eq!(resolved.surfaces()[0].medium_after.name(), "SK16");
+    assert!(
+        imported
+            .report
+            .warnings
+            .iter()
+            .any(|warning| warning.kind == ImportWarningKind::GlassModelled)
+    );
+
+    // When a classic exact catalogue entry is loaded, it wins over a same-named
+    // N successor; no alias is involved.
+    let mut both = MaterialLibrary::new();
+    both.insert_in(
+        "SCHOTT",
+        Arc::new(taffeta_core::material::Constant::real("N-SK16", 1.7)),
+    );
+    both.insert_in("SCHOTT", Arc::new(taffeta_core::material::Constant::real("SK16", 1.62)));
+    let model = taffeta_io::zmx::read(no_hints).expect("the file reads");
+    let imported = import::from_model(&model, &both).expect("the classic catalogue entry resolves");
+    let resolved = imported.system.resolve().expect("resolves");
+    assert_eq!(resolved.surfaces()[0].medium_after.name(), "SK16");
+    assert!((resolved.surfaces()[0].medium_after.n(lines::D) - 1.62).abs() < 1e-12);
 }

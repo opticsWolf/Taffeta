@@ -50,12 +50,17 @@ builds exactly as before.
   `0.0`. `EVENASPH` `PARM 1 … 8` are the r² … r¹⁶ coefficients and go straight
   to `Row::even_asphere`; `XOSPHERE`/`XASPHERE` terms are resolved by
   `taffeta-io` and reach `Row::even_asphere` and `Row::odd_asphere`.
-- **Glasses.** Looked up in the catalogue (case-insensitive, through its aliases);
-  a name the catalogue lacks is modelled from the file's `n_d`/`V_d` — a
-  `ModelGlass` fit with a declared 400–700 nm range — or as a constant index when
-  only `n_d` is given, and reported. Neither hint: `Error::UnknownGlass` naming the
-  glass and suggesting a near catalogue name. A hint that is not a possible index
-  (`0`, negative) counts as absent, because OpticStudio writes zeros there.
+- **Glasses.** Looked up in the catalogue (exact spelling first, then ASCII case
+  folded; only explicit synonyms such as `SiO2` for fused silica share a
+  material, while classic names such as `BK7`/`SK16` are separate entries and
+  are never aliased to their N successors). A name the catalogue lacks is
+  modelled from the file's `n_d`/`V_d` — a `ModelGlass` fit with a declared
+  400–700 nm range — or as a constant index when only `n_d` is given, and
+  reported. Neither hint: `Error::UnknownGlass` naming the glass and suggesting a
+  near catalogue name. A hint that is not a possible index (`0`, negative)
+  counts as absent, because OpticStudio writes zeros there; the exception is
+  an unnamed `___BLANK` with no index above 1, reported as ignored data and
+  left as air. A comma decimal hint such as `1,5168` is read as `1.5168`.
 - **Mirrors.** `GLAS MIRROR` is `Row::mirror()`. A stack whose gaps are all
   positive folds the axis after it; a stack that writes a negative gap is a
   double pass and keeps the file's own axes (§10).
@@ -163,7 +168,7 @@ paraxial model. `plano_convex_100mm.zmx` lands at 99.9999943641899 mm, i.e. 100 
 The four `unit_*` files import to one system: same curvatures, thicknesses,
 asphere sags at three heights and EFL, to 1e-12 relative. `N-BK7`, `n-bk7`, `BK7`
 and `bk7` all reach the catalogue rather than being modelled, i.e. the lookup is
-case-insensitive and follows the aliases.
+case-insensitive; `BK7` is a distinct classic entry, never an alias of `N-BK7`.
 
 **Against `taffeta-seq`'s presets.** Neither fixture is the preset's prescription,
 so the comparison is a difference in design and not a precision check:

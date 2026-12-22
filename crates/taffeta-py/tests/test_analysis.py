@@ -10,8 +10,9 @@ Every number here is one a Rust test pins, and the tolerance is that test's:
   a traced parabola is aberration-free, and the diffraction cutoff is what the
   traced rim rays say it is.
 
-The presets' catalogue is the Rust ``common::dispersive_catalogue()``: SK16 is the
-N-SK16 Sellmeier fit, so the system is chromatic and the numbers are Optiland's.
+The presets' catalogue is the Rust ``common::dispersive_catalogue()``: SK16 is its
+classic Sellmeier fit (distinct from N-SK16, with the same published terms), so the
+system is chromatic and the numbers are Optiland's.
 """
 
 import numpy as np

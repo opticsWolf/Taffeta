@@ -4,16 +4,19 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 use taffeta_core::geometry::RadialProfile;
-use taffeta_core::material::lines;
+use taffeta_core::material::{Material, lines};
+use taffeta_io::document::MediumRef;
 use taffeta_literature::{
     ConvertOptions, convert_overview, load_catalogue, parse_lensed, parse_lenslibrary_txt, parse_optc, parse_os_optics,
     parse_zmx_bytes, try_generate,
 };
-use taffeta_materials::presets;
+use taffeta_materials::dispersion::SellmeierN;
+use taffeta_materials::{NavetteMaterial, presets};
 use taffeta_seq::SurfaceRole;
 use taffeta_seq::paraxial::ParaxialSystem;
 
@@ -215,7 +218,7 @@ ELEMENTS:
         diameter: 46 mm
     thickness: 10 mm
     spacing: 5 mm
-    material: Common/Crown
+    material: N-BK7
   - type: element
     surfaces:
       - type: spherical
@@ -478,6 +481,30 @@ fn real_corpus_lenslibrary_evenasphere_matches_its_stated_efl() {
 }
 
 #[test]
+fn real_corpus_repeated_blank_glasses_keep_their_own_models() {
+    // `6744570a.zmx` (LensLibrary) has EVENASPH rows and several `___BLANK`
+    // glasses with different n_d/V_d hints. Its LensLibrary report states EFL
+    // 7.271731 mm. Before Task 3 the modelled cache keyed only by name, so all
+    // blanks reused the first melt; the test skips when the local corpus is
+    // absent.
+    let data_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../literature/lens-designs");
+    let zmx = data_root.join("sources/LensLibrary/zemax_files/6744570a.zmx");
+    if !zmx.is_file() {
+        return;
+    }
+    let catalogue = load_catalogue(&data_root)
+        .expect("load the local corpus catalogues")
+        .library;
+    let bytes = fs::read(&zmx).expect("read the real ZMX file");
+    let parsed = parse_zmx_bytes(&bytes, &catalogue).expect("convert the real ZMX file");
+    let reference = parsed.reference_wavelength_nm.unwrap_or(587.5618);
+    let resolved = parsed.system.resolve().expect("resolve the real lens");
+    let paraxial = ParaxialSystem::new(&resolved, reference).expect("paraxial model");
+    let efl = paraxial.efl().expect("EFL");
+    assert!((efl - 7.271731).abs() < 1e-3, "EFL {efl} vs stated 7.271731");
+}
+
+#[test]
 fn optc_parses_catalogued_and_synthetic_glasses_with_spacing() {
     let catalogue = presets();
     let parsed = parse_optc(OPTC_TEXT, &catalogue).expect("parse optc");
@@ -489,11 +516,26 @@ fn optc_parses_catalogued_and_synthetic_glasses_with_spacing() {
     assert!((parsed.system.surfaces[0].medium_after.n(lines::D) - 1.5168).abs() < 0.002);
     assert!((parsed.system.surfaces[2].medium_after.n(lines::D) - 1.6).abs() < 0.002);
     assert!(
-        parsed
+        parsed.system.surfaces[0].medium_after.name() == "N-BK7",
+        "the catalogue's N-BK7 was selected, not a generic crown"
+    );
+    assert!(
+        !parsed
             .findings
             .iter()
-            .any(|finding| finding.contains("mapped to catalogue glass"))
+            .any(|finding| finding.contains("Common/Crown") || finding.contains("mapped to")),
+        "{:?}",
+        parsed.findings
     );
+}
+
+#[test]
+fn optc_generic_material_names_are_not_mapped_by_nearest_or_hardcoded_glass() {
+    for placeholder in ["Common/Crown", "Common/Water", "Materials/water"] {
+        let text = OPTC_TEXT.replace("material: N-BK7", &format!("material: {placeholder}"));
+        let error = parse_optc(&text, &presets()).expect_err("generic placeholder must not be guessed");
+        assert!(error.to_string().contains("unknown glass"), "{placeholder}: {error}");
+    }
 }
 
 #[test]
@@ -601,6 +643,154 @@ fn os_optics_compound_and_separate_models_build_sequences() {
             assert!((asphere.even_coefficients[1] - 2.0e-6).abs() < 1e-15);
         }
         other => panic!("expected separate-model asphere, got {other:?}"),
+    }
+}
+
+fn os_sellmeier_material(id: &str, terms: [(f64, f64); 3]) -> Value {
+    json!({
+        "material_id": id,
+        "display_name": id,
+        "dispersion": {
+            "kind": "SELLMEIER",
+            "b": [terms[0].0, terms[1].0, terms[2].0],
+            "c_um2": [terms[0].1, terms[1].1, terms[2].1]
+        },
+        "valid_band_nm": {"min_nm": 400.0, "max_nm": 1000.0}
+    })
+}
+
+fn os_single_lens_project(material: &Value) -> String {
+    json!({
+        "components": [{
+            "instance_id": "L1",
+            "optical_role": "lens",
+            "optical_model_id": "L1",
+            "nominal_pose": {
+                "position_mm": [0, 0, 0],
+                "quaternion_wxyz": [0.5, 0.5, 0.5, 0.5]
+            }
+        }],
+        "optical_models": [{
+            "model_id": "L1",
+            "model": {
+                "model_kind": "SURFACE_SEQUENCE",
+                "surfaces": [
+                    {"vertex_z_mm": 0, "radius_mm": 100, "clear_radius_mm": 10},
+                    {"vertex_z_mm": 5, "radius_mm": -100, "clear_radius_mm": 10}
+                ],
+                "media": [material["material_id"].clone()]
+            }
+        }],
+        "model_materials": [material]
+    })
+    .to_string()
+}
+
+const F2_TERMS: [(f64, f64); 3] = [
+    (1.345_333_59, 0.009_977_438_71),
+    (0.209_073_176, 0.047_045_076_7),
+    (0.937_357_162, 111.886_764),
+];
+
+#[test]
+fn converter_maps_vendor_prefixed_glass_and_exports_a_scoped_reference() {
+    let target: Arc<dyn Material> =
+        Arc::new(NavetteMaterial::new("J-MATCH", SellmeierN::f2()).with_validity(400.0, 1000.0));
+    let mut catalogue = presets();
+    catalogue.insert_in("NIKON_HIKARI_Opt", Arc::clone(&target));
+    let material = os_sellmeier_material("HIKARI_J-MATCH", F2_TERMS);
+    let project = os_single_lens_project(&material);
+    let parsed = parse_os_optics(&project, None, &catalogue).expect("mapped source glass parses");
+    assert_eq!(parsed.findings.len(), 1, "{:?}", parsed.findings);
+    let finding = &parsed.findings[0];
+    assert!(finding.contains("glass mapping accepted"), "{finding}");
+    assert!(finding.contains("`HIKARI_J-MATCH` -> `J-MATCH`"), "{finding}");
+    assert!(finding.contains("catalogue `NIKON_HIKARI_Opt`"), "{finding}");
+    assert!(finding.contains("max |dn|"), "{finding}");
+    let resolved = parsed.system.resolve().expect("resolves");
+    assert!(Arc::ptr_eq(&resolved.surfaces()[0].medium_after, &target));
+
+    let export = taffeta::format1::export_system(
+        &parsed.system,
+        &catalogue,
+        &taffeta::format1::ExportOptions::new("mapped source glass"),
+    )
+    .expect("exports");
+    let doc = export.component.as_ref().expect("one component");
+    match doc.surfaces[0].medium_after.as_ref() {
+        Some(MediumRef::ScopedRef {
+            r#ref,
+            catalogue: scope,
+            fallback: Some(fallback),
+            ..
+        }) => {
+            assert_eq!(r#ref, "J-MATCH");
+            assert_eq!(scope, "NIKON_HIKARI_Opt");
+            let nd = target.n(lines::D);
+            assert!((fallback.nd - nd).abs() < 1e-9, "{} vs {nd}", fallback.nd);
+            assert!(fallback.vd.is_some_and(|vd| (vd - 36.37).abs() < 0.2));
+        }
+        other => panic!("expected a scoped reference, got {other:?}"),
+    }
+}
+
+#[test]
+fn converter_rejects_a_vendor_mapping_when_dispersion_differs() {
+    let target: Arc<dyn Material> = Arc::new(NavetteMaterial::new("J-WRONG", SellmeierN::n_sk16()));
+    let mut catalogue = presets();
+    catalogue.insert_in("NIKON_HIKARI_Opt", target);
+    let material = os_sellmeier_material("HIKARI_J-WRONG", F2_TERMS);
+    let project = os_single_lens_project(&material);
+    let parsed = parse_os_optics(&project, None, &catalogue).expect("source model is kept");
+    let finding = parsed
+        .findings
+        .iter()
+        .find(|finding| finding.contains("glass mapping rejected"))
+        .unwrap_or_else(|| panic!("missing rejection finding: {:?}", parsed.findings));
+    assert!(finding.contains("max |dn| ="), "{finding}");
+    assert!(finding.contains("kept as source glass"), "{finding}");
+    let resolved = parsed.system.resolve().expect("resolves");
+    assert_eq!(resolved.surfaces()[0].medium_after.name(), "HIKARI_J-WRONG");
+    let export = taffeta::format1::export_system(
+        &parsed.system,
+        &catalogue,
+        &taffeta::format1::ExportOptions::new("rejected mapping"),
+    )
+    .expect("exports");
+    let doc = export.component.as_ref().expect("one component");
+    assert!(matches!(
+        doc.surfaces[0].medium_after.as_ref(),
+        Some(MediumRef::Inline { inline, .. }) if inline.name == "HIKARI_J-WRONG"
+    ));
+}
+
+#[test]
+fn converter_placeholders_are_never_mapped_even_to_an_exact_same_name() {
+    for id in ["___BLANK", "M-1.50000-50.00", "MODEL_F2", "glass(nd=1.620040,Vd=36.37)"] {
+        let catalogued: Arc<dyn Material> = Arc::new(NavetteMaterial::new(id, SellmeierN::f2()));
+        let mut catalogue = presets();
+        catalogue.insert_in("vendor", catalogued);
+        let material = os_sellmeier_material(id, F2_TERMS);
+        let project = os_single_lens_project(&material);
+        let parsed = parse_os_optics(&project, None, &catalogue).expect("placeholder source parses");
+        assert!(
+            parsed.findings.is_empty(),
+            "{id}: a placeholder must not be mapped: {:?}",
+            parsed.findings
+        );
+        let resolved = parsed.system.resolve().expect("resolves");
+        assert_eq!(resolved.surfaces()[0].medium_after.name(), id);
+        let export = taffeta::format1::export_system(
+            &parsed.system,
+            &catalogue,
+            &taffeta::format1::ExportOptions::new("placeholder"),
+        )
+        .expect("exports");
+        let doc = export.component.as_ref().expect("one component");
+        assert!(matches!(
+            doc.surfaces[0].medium_after.as_ref(),
+            Some(MediumRef::Inline { inline, .. }) if inline.name == id
+        ));
     }
 }
 

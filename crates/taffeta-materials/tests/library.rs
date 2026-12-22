@@ -70,6 +70,26 @@ fn presets_resolve_and_answer() {
     assert!(library.require("sio2").is_ok());
     assert!(library.names().contains(&"N-BK7"));
     assert!(library.get("diamond").is_some());
+    // SiO2 is the true chemical synonym of fused silica, not a different
+    // glass family: it shares the fused-silica material.
+    let silica = require(&library, "fused silica");
+    let sio2 = require(&library, "SiO2");
+    assert_eq!(sio2.name(), "fused silica");
+    assert!(Arc::ptr_eq(&silica, &sio2));
+    // BK7 and SK16 are distinct classic entries; neither is an alias of its
+    // N successor.
+    let bk7 = require(&library, "BK7");
+    let n_bk7 = require(&library, "N-BK7");
+    assert_eq!(bk7.name(), "BK7");
+    assert_eq!(n_bk7.name(), "N-BK7");
+    assert!(!Arc::ptr_eq(&bk7, &n_bk7));
+    let sk16 = require(&library, "SK16");
+    let n_sk16 = require(&library, "N-SK16");
+    assert_eq!(sk16.name(), "SK16");
+    assert_eq!(n_sk16.name(), "N-SK16");
+    assert!(!Arc::ptr_eq(&sk16, &n_sk16));
+    assert!(library.get("BK7").is_some_and(|material| material.name() == "BK7"));
+    assert!(library.get("SK16").is_some_and(|material| material.name() == "SK16"));
 }
 
 #[test]
@@ -90,9 +110,10 @@ fn presets_keep_the_published_fits() {
     assert!((require(&library, "F2").n(D) - 1.6200).abs() < 1e-3);
     assert!((require(&library, "fused silica").n(1064.0) - 1.4496).abs() < 1e-4);
     assert!((require(&library, "diamond").n(589.0) - 2.417).abs() < 1e-2);
-    // BK7 is an alias of N-BK7, not a second material.
-    let alias = require(&library, "bk7");
-    assert_eq!(alias.name(), "N-BK7");
+    // Classic BK7 is its own named entry, not the N-BK7 alias it used to be.
+    let classic_bk7 = require(&library, "bk7");
+    assert_eq!(classic_bk7.name(), "BK7");
+    assert!(!Arc::ptr_eq(&classic_bk7, &require(&library, "N-BK7")));
 }
 
 /// The reference glasses the published prescriptions ask for: the name a
@@ -126,13 +147,16 @@ fn the_reference_glasses_match_their_catalogues() {
 }
 
 #[test]
-fn sk16_is_the_schott_crown_under_its_catalogue_name() {
-    // refractiveindex.info has no `schott/SK16.yml`: Schott publishes this
-    // 620603 crown as N-SK16, and SK16 is the name a prescription uses, as BK7
-    // is for N-BK7.
+fn sk16_is_its_own_classic_entry_not_the_n_sk16_fit() {
+    // Classic SK16 and N-SK16 are registered separately under their own names.
+    // They are not aliases: resolving one never returns the other material.
     let library = presets();
     let sk16 = require(&library, "SK16");
-    assert_eq!(sk16.name(), "N-SK16");
-    assert!(Arc::ptr_eq(&sk16, &require(&library, "n-sk16")));
+    let n_sk16 = require(&library, "N-SK16");
+    assert_eq!(sk16.name(), "SK16");
+    assert_eq!(n_sk16.name(), "N-SK16");
+    assert!(!Arc::ptr_eq(&sk16, &n_sk16));
     assert_eq!(sk16.validity_nm(), Some((310.0, 2500.0)));
+    assert_eq!(n_sk16.validity_nm(), Some((310.0, 2500.0)));
+    assert!(library.closest_name("SK15").is_some());
 }

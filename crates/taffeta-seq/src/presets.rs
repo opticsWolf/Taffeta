@@ -118,9 +118,10 @@ mod tests {
     use taffeta_materials::{NavetteMaterial, SellmeierN, presets::presets};
 
     /// A catalogue with the glasses the presets need: `taffeta-materials`'
-    /// presets own N-SK16, N-SF5, S-LAM3 and S-BAH11, so nothing is written
-    /// down here twice. SK16 is pinned to its d-line index because the reference
-    /// numbers of the Cooke triplet were produced with that constant.
+    /// presets own classic SK16, N-SK16, N-SF5, S-LAM3 and S-BAH11, so nothing
+    /// is written down twice. Classic SK16 is pinned to its d-line index
+    /// because the reference numbers of the Cooke triplet were produced with
+    /// that constant.
     fn catalogue() -> MaterialLibrary {
         let mut library = presets();
         library.insert(std::sync::Arc::new(Constant::real("SK16", 1.62041)));

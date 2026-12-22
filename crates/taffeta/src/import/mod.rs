@@ -29,12 +29,16 @@
 //!   no efficiency model, so the grating is ideal and sends all its power into
 //!   the one order.
 //! - **Glasses.** Names resolve by exact spelling first, then ASCII case folded, in
-//!   GCAT order, including aliases. A match outside GCAT or an ambiguous match
-//!   adds a finding. A name no loaded catalogue holds is modelled from the
-//!   file's `n_d`/`V_d` hints (or as a constant index when only `n_d` is given)
-//!   and reported as [`ImportWarningKind::GlassModelled`]; with neither hint the
-//!   import fails with [`Error::UnknownGlass`], because turning the glass into
-//!   air would silently trace another system.
+//!   GCAT order. A match outside GCAT or an ambiguous match adds a finding. A name
+//!   no loaded catalogue holds is modelled from the file's `n_d`/`V_d` hints (or as
+//!   a constant index when only `n_d` is given) and reported as
+//!   [`ImportWarningKind::GlassModelled`]; with neither hint the import fails with
+//!   [`Error::UnknownGlass`], because turning the glass into air would silently
+//!   trace another system. The exception is Zemax's unnamed `___BLANK`
+//!   placeholder with no index above 1, which is reported as ignored data and
+//!   left as air. Classic names such as `BK7` or `SK16` are never
+//!   aliased to their N successors: the exact catalogue entry wins if present,
+//!   otherwise the model keeps the file's classic name.
 //! - **Mirrors.** `GLAS MIRROR` is [`Row::mirror`], and the sequential model may
 //!   or may not fold the axis after it — see *Return paths* below. A mirror
 //!   returns the ray into the medium it came from, which is what the row model
@@ -264,6 +268,7 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
         order: model.glass_catalogs.iter().map(String::as_str).collect(),
         bound: 0,
         modelled: BTreeMap::new(),
+        bindings: Vec::new(),
     };
 
     let Some((object_surface, rows)) = model.surfaces.split_first() else {
@@ -399,6 +404,16 @@ fn object_medium(
     let Some(glass) = &surface.glass else {
         return Ok(Arc::new(Vacuum));
     };
+    if glass::is_blank_air(glass) {
+        report.system(
+            ImportWarningKind::IgnoredData,
+            format!(
+                "the object's `{}` glass carries no index above 1, so the object medium is vacuum",
+                glass.name
+            ),
+        );
+        return Ok(Arc::new(Vacuum));
+    }
     if glass.is_mirror() {
         report.system(
             ImportWarningKind::UnappliedOperand,
@@ -429,7 +444,25 @@ struct ImportGlasses<'a> {
     working: MaterialLibrary,
     order: Vec<&'a str>,
     bound: usize,
-    modelled: BTreeMap<String, Arc<dyn Material>>,
+    /// Modelled glasses keyed by lower-case source name **and** the usable
+    /// `n_d`/`V_d` hints they were fitted from. Two `___BLANK` records with
+    /// different hints are different glasses; the same name with the same
+    /// hints is one model.
+    modelled: BTreeMap<String, (Arc<dyn Material>, GlassSource)>,
+    /// Row bindings already made in `working`, so repeated references to one
+    /// modelled or ambiguous catalogue material share the same row key.
+    bindings: Vec<(Arc<dyn Material>, String)>,
+}
+
+fn modelled_key(glass: &FormatGlass) -> Option<String> {
+    let nd = glass.index_hint().filter(|nd| nd.is_finite() && *nd > 1.0);
+    let vd = glass.abbe_hint().filter(|vd| vd.is_finite() && *vd > 0.0);
+    let name = glass.name.to_ascii_lowercase();
+    match (nd, vd) {
+        (Some(nd), Some(vd)) => Some(format!("{name}|nd={:016x}|vd={:016x}", nd.to_bits(), vd.to_bits())),
+        (Some(nd), None) => Some(format!("{name}|n={:016x}", nd.to_bits())),
+        _ => None,
+    }
 }
 
 impl ImportGlasses<'_> {
@@ -444,17 +477,20 @@ impl ImportGlasses<'_> {
         let outside = scoped.is_none() && !self.order.is_empty();
         let resolution = if outside { self.base.resolve(name, &[]) } else { scoped };
         let Some(resolution) = resolution else {
-            let key = name.to_ascii_lowercase();
-            if let Some(material) = self.modelled.get(&key) {
+            let key = modelled_key(glass);
+            if let Some(key) = &key
+                && let Some((material, source)) = self.modelled.get(key)
+            {
                 return Ok(ResolvedGlass {
                     material: Arc::clone(material),
-                    source: GlassSource::Catalogue,
+                    source: source.clone(),
                 });
             }
             let resolved = glass::model(glass, self.base)?;
-            self.modelled.insert(key, Arc::clone(&resolved.material));
-            self.working
-                .insert_as_in("document", name, Arc::clone(&resolved.material));
+            if let Some(key) = key {
+                self.modelled
+                    .insert(key, (Arc::clone(&resolved.material), resolved.source.clone()));
+            }
             return Ok(resolved);
         };
         let winner = resolution.winner;
@@ -487,11 +523,20 @@ impl ImportGlasses<'_> {
         {
             return name.to_owned();
         }
+        if let Some((_, key)) = self
+            .bindings
+            .iter()
+            .find(|(material, _)| Arc::ptr_eq(material, &resolved.material))
+        {
+            return key.clone();
+        }
         loop {
             self.bound += 1;
             let key = format!("<ZMX glass {}: {name}>", self.bound);
             if self.working.get(&key).is_none() {
-                self.working.insert_as_in("document", &key, resolved.material);
+                self.working
+                    .insert_as_in("document", &key, Arc::clone(&resolved.material));
+                self.bindings.push((Arc::clone(&resolved.material), key.clone()));
                 return key;
             }
         }
@@ -733,35 +778,46 @@ fn row_for(
     if surface.is_mirror() {
         row = row.mirror();
     } else if let Some(glass) = &surface.glass {
-        let resolved = glasses
-            .resolve(glass, number, report)
-            .map_err(|unknown| Error::UnknownGlass {
-                surface: number,
-                name: unknown.name,
-                suggestion: unknown.suggestion,
-            })?;
-        match &resolved.source {
-            GlassSource::Catalogue => {}
-            GlassSource::ModelGlass { nd, vd } => report.surface(
+        if glass::is_blank_air(glass) {
+            report.surface(
                 number,
-                ImportWarningKind::GlassModelled,
+                ImportWarningKind::IgnoredData,
                 format!(
-                    "the catalogue has no `{}`, so it is modelled from the file's n_d = {nd} and \
-                     V_d = {vd}",
+                    "the unnamed `{}` glass carries no index above 1, so the gap is air",
                     glass.name
                 ),
-            ),
-            GlassSource::ConstantIndex { index } => report.surface(
-                number,
-                ImportWarningKind::GlassModelled,
-                format!(
-                    "the catalogue has no `{}` and the file gives only n_d = {index}, so it is a \
-                     constant index with no dispersion",
-                    glass.name
+            );
+        } else {
+            let resolved = glasses
+                .resolve(glass, number, report)
+                .map_err(|unknown| Error::UnknownGlass {
+                    surface: number,
+                    name: unknown.name,
+                    suggestion: unknown.suggestion,
+                })?;
+            match &resolved.source {
+                GlassSource::Catalogue => {}
+                GlassSource::ModelGlass { nd, vd } => report.surface(
+                    number,
+                    ImportWarningKind::GlassModelled,
+                    format!(
+                        "the catalogue has no `{}`, so it is modelled from the file's n_d = {nd} and \
+                         V_d = {vd}",
+                        glass.name
+                    ),
                 ),
-            ),
+                GlassSource::ConstantIndex { index } => report.surface(
+                    number,
+                    ImportWarningKind::GlassModelled,
+                    format!(
+                        "the catalogue has no `{}` and the file gives only n_d = {index}, so it is a \
+                         constant index with no dispersion",
+                        glass.name
+                    ),
+                ),
+            }
+            row = row.glass(glasses.bind(&glass.name, resolved));
         }
-        row = row.glass(glasses.bind(&glass.name, resolved));
     }
 
     if surface.semi_diameter_mm > 0.0 {

@@ -3,9 +3,10 @@
 //!
 //! Legacy lookup ignores ASCII case. Scoped lookup prefers exact spelling.
 //! A legacy miss reports the closest name it has, so
-//! `N-BK77` says "did you mean N-BK7?" instead of just failing. An alias (a
-//! second name for one material, such as `BK7` for `N-BK7`) resolves to the
-//! same [`Arc`], so a system that references both spellings shares one model.
+//! `N-BK77` says "did you mean N-BK7?" instead of just failing. An alias is
+//! an explicit second registration of one material (for example `SiO2` for
+//! fused silica); lookup does not invent aliases, and classic glass names are
+//! never mapped to modern successors.
 //!
 //! Changes from tpt's `MaterialDatabase`: entries are `Arc<dyn Material>`
 //! rather than a concrete `Material` type, so formula, tabulated, thermal and
@@ -176,6 +177,48 @@ impl MaterialLibrary {
         self.catalogue.resolve(name, catalogues)
     }
 
+    /// Every entry whose spelling matches `name` exactly, or all entries at the
+    /// ASCII-folded spelling rank when no exact spelling exists.
+    ///
+    /// Entries keep registration order. This is the lookup a converter uses
+    /// when it must compare dispersion before choosing a same-named catalogue
+    /// glass, rather than silently taking the last registration.
+    #[must_use]
+    pub fn matches(&self, name: &str) -> Vec<&CatalogueEntry<Arc<dyn Material>>> {
+        let Some(entries) = self.catalogue.entries.get(&name.to_ascii_lowercase()) else {
+            return Vec::new();
+        };
+        let exact: Vec<_> = entries.iter().filter(|entry| entry.name == name).collect();
+        if !exact.is_empty() {
+            return exact;
+        }
+        entries
+            .iter()
+            .filter(|entry| entry.name.eq_ignore_ascii_case(name))
+            .collect()
+    }
+
+    /// The catalogue and registered name that hold this exact material
+    /// instance, when the instance came from this library or one of its clones.
+    ///
+    /// Prefers the entry whose registered name is the material's own display
+    /// name, so an explicit synonym alias does not rename the exported glass.
+    #[must_use]
+    pub fn locate(&self, material: &Arc<dyn Material>) -> Option<(&str, &str)> {
+        let mut alias: Option<(&str, &str)> = None;
+        for entry in self.catalogue.entries.values().flatten() {
+            if Arc::ptr_eq(&entry.value, material) {
+                if entry.name == material.name() {
+                    return Some((entry.catalogue.as_str(), entry.name.as_str()));
+                }
+                if alias.is_none() {
+                    alias = Some((entry.catalogue.as_str(), entry.name.as_str()));
+                }
+            }
+        }
+        alias
+    }
+
     /// Legacy lookup. The most recently registered spelling of this name
     /// wins across all catalogues, ignoring ASCII case.
     #[must_use]
@@ -287,7 +330,8 @@ mod tests {
         }
     }
 
-    /// A small catalog: a constant per name, with `BK7` as an alias of N-BK7.
+    /// A small catalog: a constant per name, with `SiO2` as an explicit
+    /// synonym of fused silica.
     ///
     /// Constants keep this crate free of a dispersion model; the published
     /// fits live in `taffeta_materials::presets()`.
@@ -301,8 +345,8 @@ mod tests {
         ] {
             library.insert(Arc::new(Constant::real(name, n)));
         }
-        let bk7 = require(&library, "N-BK7");
-        library.insert_as("BK7", bk7);
+        let silica = require(&library, "fused silica");
+        library.insert_as("SiO2", silica);
         library
     }
 
@@ -376,14 +420,34 @@ mod tests {
 
         let glass: Arc<dyn Material> = Arc::new(Constant::real("N-BK7", 1.5168));
         library.insert(Arc::clone(&glass));
-        library.insert_as("BK7", glass);
+        library.insert_as("silica", glass);
         assert_eq!(library.len(), 3);
         // Both names reach the same material, whose display name is its own.
         assert_eq!(
-            library.get("bk7").map(|material| material.name().to_string()),
+            library.get("silica").map(|material| material.name().to_string()),
             Some("N-BK7".to_string())
         );
         assert_eq!(library.names(), vec!["N-BK7", "test"]);
+    }
+
+    #[test]
+    fn matches_returns_all_catalogues_at_the_winning_spelling_and_locate_names_the_owner() {
+        let mut library = MaterialLibrary::new();
+        let first: Arc<dyn Material> = Arc::new(Constant::real("F2", 1.6200));
+        let second: Arc<dyn Material> = Arc::new(Constant::real("F2", 1.6220));
+        library.insert_in("vendor_a", Arc::clone(&first));
+        library.insert_in("vendor_b", Arc::clone(&second));
+        library.insert_as_in("vendor_b", "F2", Arc::clone(&second));
+        let entries = library.matches("F2");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].catalogue, "vendor_a");
+        assert_eq!(entries[1].catalogue, "vendor_b");
+        assert!(Arc::ptr_eq(&entries[0].value, &first));
+        assert!(Arc::ptr_eq(&entries[1].value, &second));
+        assert_eq!(library.locate(&first), Some(("vendor_a", "F2")));
+        assert_eq!(library.locate(&second), Some(("vendor_b", "F2")));
+        let unknown: Arc<dyn Material> = Arc::new(Constant::real("F2", 1.62));
+        assert_eq!(library.locate(&unknown), None);
     }
 
     #[test]
@@ -397,7 +461,7 @@ mod tests {
         assert!(error.contains("did you mean"), "{error}");
         assert!(error.contains("N-BK7"), "{error}");
         assert_eq!(library.closest_name("n-bk7"), Some("N-BK7"));
-        assert_eq!(library.closest_name("bk8"), Some("N-BK7"));
+        assert_eq!(library.closest_name("n-bk8"), Some("N-BK7"));
     }
 
     #[test]

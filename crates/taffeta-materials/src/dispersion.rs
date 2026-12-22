@@ -179,7 +179,11 @@ impl SellmeierN {
         ])
     }
 
-    /// Schott F2.
+    /// The classic Schott F2 fit (`n_d` 1.62004, `V_d` 36.37).
+    ///
+    /// This is the classic F2 glass, not N-F2. Coefficients from the Schott
+    /// catalog fits in `taffeta-materials` (`B₁ = 1.34533359`, `C₁ =
+    /// 0.00997743871`, and so on).
     #[must_use]
     pub fn f2() -> Self {
         Self::from_pairs([
@@ -189,8 +193,11 @@ impl SellmeierN {
         ])
     }
 
-    /// Schott N-SK16, the 620603 crown a prescription quotes as SK16: `n_d`
-    /// 1.62041, `V_d` 60.32, fitted over 0.31–2.5 µm.
+    /// Schott N-SK16, the 620603 crown: `n_d` 1.62041, `V_d` 60.32, fitted
+    /// over 0.31–2.5 µm.
+    ///
+    /// This is the N successor; the classic SK16 preset is a separate entry
+    /// under the classic name and is not an alias of this fit.
     #[must_use]
     pub fn n_sk16() -> Self {
         Self::from_pairs([

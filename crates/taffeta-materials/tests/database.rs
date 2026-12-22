@@ -71,7 +71,7 @@ fn the_n_bk7_file_matches_the_sellmeier_built_in_code() {
 /// The preset glasses the reference prescriptions need, and the database file
 /// each fit was transcribed from.
 const PRESET_GLASSES: [(&str, &str, &str); 4] = [
-    ("SK16", "glass/schott/N-SK16.yml", "SCHOTT"),
+    ("N-SK16", "glass/schott/N-SK16.yml", "SCHOTT"),
     ("N-SF5", "glass/schott/N-SF5.yml", "SCHOTT"),
     ("S-LAM3", "glass/ohara/S-LAM3.yml", "OHARA"),
     ("S-BAH11", "glass/ohara/S-BAH11.yml", "OHARA"),

@@ -92,7 +92,7 @@ still clean.
 | telecentric relay image height | same | hand m = −f₂/f₁ = **−1.9933110367893**; paraxial **−3.9866220735786 / −9.9665551839465 / 5.9799331103679 mm** at h = 2 / 5 / −3 (1e-12), real rays to 0.08 % (−3.9865292958587 / −9.9587945261824 / 5.9798542134895 mm) |
 | telecentric pupil points land on the stop | same | 1e-9 mm or better over six field/pupil pairs |
 | Cooke on-axis spot RMS at 587.6 nm + cross-check | `tests/spot.rs` | **0.010743470 mm**, geo 0.015937347 mm |
-| the same triplet with the dispersive N-SK16 preset | same | RMS **0.010743745 mm**, geo 0.015937765 mm; EFL F 50.043970, d 50.001386, C 50.019852 mm; F−C spot spread at 5° **0.002976 mm** (constant-index model: 0.091493) |
+| the same triplet with the dispersive classic SK16 preset (same published terms as N-SK16) | same | RMS **0.010743745 mm**, geo 0.015937765 mm; EFL F 50.043970, d 50.001386, C 50.019852 mm; F−C spot spread at 5° **0.002976 mm** (constant-index model: 0.091493) |
 | independent cross-check | `tests/cross_check.rs` | engine vs from-scratch tracer: EFL **50.001377893984** both, ENP **7.340192719296** both, RMS **0.010743470205** both, max radius **0.015937346673** both (1e-12) |
 | spot/fan behaviour, multi-wavelength | `tests/spot.rs` | centroid = paraxial image height (8.7636 vs 8.7361 mm at 10°); EFL F 51.747091, d 50.001378, C 49.310422 mm; odd-symmetric axial fan |
 | model, builder, block reasons | `tests/model.rs` | rows/vertices (0, 4, 99 mm), mirror fold, unknown glass with suggestion, invalid rows, absorb, miss, conjugate mismatch |
@@ -118,8 +118,9 @@ still clean.
 10 mm) at 587.5618 nm. The test fixture pins SK16 to its **d-line constant index**
 (`Constant::real("SK16", 1.62041)`), which is what tpt's reference test writes
 down and what this number was produced with; `tests/common/mod.rs` now names that
-catalogue and `dispersive_catalogue()` for the real N-SK16 Sellmeier preset. The
-number is pinned by `tests/cross_check.rs`, a from-scratch tracer (own sphere
+catalogue and `dispersive_catalogue()` for the classic SK16 Sellmeier preset
+(distinct from N-SK16). The number is pinned by `tests/cross_check.rs`, a
+from-scratch tracer (own sphere
 intersection, own Snell, own hexapolar sampling, own Sellmeier fit) that agrees to
 every printed digit.
 
@@ -362,16 +363,19 @@ Zernike/PSF/MTF/Seidel/field-curve analysis, `spec.rs` and the ZMX fixtures.
 
 ## 7. Open problems
 
-* **Preset glasses — done.** `taffeta_materials::presets()` now carries N-SK16
-  (alias SK16), N-SF5, S-LAM3 and S-BAH11, so no test writes a Sellmeier fit down
-  again: `tests/common/mod.rs` builds two catalogues out of the presets, and
-  `src/presets.rs`'s own tests use them too. The one remaining hand-pinned index is
-  deliberate: `catalogue()` shadows the `SK16` alias with its **d-line constant**
-  because the recorded Cooke triplet numbers of §2 were produced with it, and a
-  constant index has no chromatic behaviour. The dispersive catalogue keeps the
-  preset, and the numbers *it* produces are recorded in `tests/spot.rs`
-  (0.010743745 mm on axis at the d line, EFL F 50.043970 / d 50.001386 / C
-  50.019852 mm). Nothing recorded changed value.
+* **Preset glasses — done.** `taffeta_materials::presets()` now carries classic
+  SK16, N-SK16, N-SF5, S-LAM3 and S-BAH11 (classic SK16 and N-SK16 are distinct
+  entries under their own names, never aliases), so no test writes a Sellmeier
+  fit down again: `tests/common/mod.rs` builds two catalogues out of the
+  presets, and `src/presets.rs`'s own tests use them too. The one remaining
+  hand-pinned index is deliberate: `catalogue()` pins classic SK16 to its
+  **d-line constant** because the recorded Cooke triplet numbers of §2 were
+  produced with it, and a constant index has no chromatic behaviour. The
+  dispersive catalogue keeps the classic SK16 Sellmeier preset (reaching the
+  same published terms as N-SK16 through its own entry), and the numbers *it*
+  produces are recorded in `tests/spot.rs` (0.010743745 mm on axis at the d
+  line, EFL F 50.043970 / d 50.001386 / C 50.019852 mm). Nothing recorded
+  changed value.
 * **Semi-diameters — done.** `SequentialSystem::solve_semi_diameters` sizes the
   `ClearAperture::Solved` rows from the real marginal and chief rays (§2, "Clear
   apertures"). What is left is policy rather than physics: there is no mechanical

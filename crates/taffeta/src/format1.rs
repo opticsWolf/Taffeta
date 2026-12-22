@@ -7,9 +7,9 @@
 //! stack whose surfaces carry their own `medium_after` transitions.
 //!
 //! The exporter keeps geometry (plane, conic, even and odd asphere), interaction (refractive and
-//! reflective), clear apertures, glass names with `nd`/`Vd` fallbacks, and axial spacing. Format 1
-//! has no stop role, no coordinate breaks and no image-plane role, so those are reported as
-//! findings or refused rather than silently dropped.
+//! reflective), clear apertures, catalogue-scoped glass references with `nd`/`Vd` fallbacks, and
+//! axial spacing. Format 1 has no stop role, no coordinate breaks and no image-plane role, so those
+//! are reported as findings or refused rather than silently dropped.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -144,21 +144,13 @@ fn medium_ref(material: &Arc<dyn Material>, catalogue: &MaterialLibrary) -> Medi
     let nd = material.n(lines::D);
     let vd = abbe_of(material.as_ref());
     let fallback = RefractiveFallback { nd, vd };
-    if !name.is_empty()
-        && let Some(known) = catalogue.get(&name)
-    {
-        let same = |wavelength: f64| {
-            let a = known.n(wavelength);
-            let b = material.n(wavelength);
-            (a - b).abs() <= 1e-10 * a.abs().max(1.0)
+    if let Some((catalogue_id, entry_name)) = catalogue.locate(material) {
+        return MediumRef::ScopedRef {
+            r#ref: entry_name.to_string(),
+            catalogue: catalogue_id.to_string(),
+            fallback: Some(fallback),
+            tolerances: None,
         };
-        if same(lines::D) && same(lines::F) && same(lines::C) {
-            return MediumRef::Ref {
-                r#ref: name,
-                fallback: Some(fallback),
-                tolerances: None,
-            };
-        }
     }
     let inline_name = if name.is_empty() {
         match vd {

@@ -147,10 +147,11 @@ fn the_ray_fan_spans_the_pupil_and_shows_the_chief_ray_on_axis() {
 #[test]
 fn the_cooke_triplet_with_the_dispersive_sk16_preset_records_its_own_numbers() {
     // The same prescription and the same aperture as the test above, but with
-    // SK16 as `taffeta-materials`' N-SK16 Sellmeier preset instead of its d-line
-    // constant. Nothing else changes; the numbers below are this catalogue's,
-    // and they differ from the pinned ones only at the fourth decimal at the d
-    // line — the difference is the chromatic behaviour, not the geometry.
+    // SK16 as `taffeta-materials`' classic SK16 Sellmeier preset (distinct from
+    // N-SK16) instead of its d-line constant. Nothing else changes; the numbers
+    // below are this catalogue's, and they differ from the pinned ones only at
+    // the fourth decimal at the d line — the difference is the chromatic
+    // behaviour, not the geometry.
     let catalogue = common::dispersive_catalogue();
     let resolved = presets::cooke_triplet_50mm(&catalogue)
         .expect("the Cooke triplet builds")

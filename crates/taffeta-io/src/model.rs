@@ -248,16 +248,31 @@ impl FormatGlass {
     }
 
     /// The refractive index hint on the record (the `nd` field), if any.
+    ///
+    /// Some non-English Zemax exports write a decimal comma (`1,5168`); the
+    /// hint is parsed as the decimal number it denotes, while the arguments
+    /// stay verbatim for a round trip.
     #[must_use]
     pub fn index_hint(&self) -> Option<f64> {
-        self.arguments.get(2).and_then(|t| t.parse().ok())
+        self.arguments.get(2).and_then(|token| parse_hint(token))
     }
 
     /// The Abbe-number hint on the record (the `vd` field), if any.
     #[must_use]
     pub fn abbe_hint(&self) -> Option<f64> {
-        self.arguments.get(3).and_then(|t| t.parse().ok())
+        self.arguments.get(3).and_then(|token| parse_hint(token))
     }
+}
+
+/// Parses a numeric hint, accepting a decimal comma when there is no dot.
+fn parse_hint(token: &str) -> Option<f64> {
+    token.parse().ok().or_else(|| {
+        if token.contains(',') && !token.contains('.') {
+            token.replace(',', ".").parse().ok()
+        } else {
+            None
+        }
+    })
 }
 
 /// Solve and pickup fields attached to a surface's operand records, verbatim.

@@ -20,6 +20,7 @@
 pub mod error;
 pub mod generator;
 pub mod glass;
+mod mapping;
 pub mod run;
 pub mod source;
 

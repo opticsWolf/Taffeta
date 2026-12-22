@@ -388,9 +388,10 @@ fn the_footprint_solve_keeps_the_tutorial_bundle_open() {
 #[test]
 fn the_tutorial_glasses_are_the_dispersive_presets() {
     // The tutorial names "SK16" for the crown and ("F2", "schott") for the
-    // flint; `presets()` resolves SK16 to the Schott N-SK16 fit and F2 to
-    // Schott's, so the table's chromatic spread (0.03072 … 0.03341 on axis) is a
-    // property of the glass model and not of a constant index.
+    // flint; `presets()` resolves SK16 to its own classic Schott Sellmeier fit
+    // (same published terms as N-SK16, but a distinct entry) and F2 to Schott's
+    // classic fit, so the table's chromatic spread (0.03072 … 0.03341 on axis)
+    // is a property of the glass model and not of a constant index.
     let catalogue = common::dispersive_catalogue();
     let n_d = common::index_of(&catalogue, "SK16", 587.5618);
     let n_f = common::index_of(&catalogue, "SK16", 486.1327);

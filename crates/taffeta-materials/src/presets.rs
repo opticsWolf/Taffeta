@@ -3,10 +3,15 @@
 //! The built-in reference materials, for tests and examples.
 //!
 //! [`presets()`] is a starting library, not a glass catalog: vacuum, air, and
-//! the published fits for N-BK7, fused silica, N-SF11, F2, the 620603 crown
-//! (N-SK16, aliased SK16), N-SF5, OHARA S-LAM3, S-BAH11 and S-FPL53 (the
-//! anomalous‑dispersion glass an apochromat needs), and diamond. Load
-//! a real catalog with [`refindex`](crate::refindex) or [`agf`](crate::agf).
+//! the published fits for N-BK7, classic BK7, fused silica (with the true
+//! chemical synonym SiO2), N-SF11, classic F2, N-SK16, classic SK16, N-SF5,
+//! OHARA S-LAM3, S-BAH11 and S-FPL53 (the anomalous‑dispersion glass an
+//! apochromat needs), and diamond. Load a real catalog with
+//! [`refindex`](crate::refindex) or [`agf`](crate::agf).
+//!
+//! Classic glass names are separate materials here. `BK7` is never an alias of
+//! `N-BK7`, and `SK16` is never an alias of `N-SK16`; a classic prescription
+//! keeps its classic name and its own entry.
 
 use std::sync::Arc;
 
@@ -22,8 +27,8 @@ fn named(model: SellmeierN, name: &str, lo_nm: f64, hi_nm: f64) -> Arc<dyn Mater
 }
 
 /// The built-in reference materials: vacuum, air, and the published fits for
-/// N-BK7, fused silica, N-SF11, F2, N-SK16 (alias SK16), N-SF5, S-LAM3,
-/// S-BAH11, S-FPL53 and diamond.
+/// N-BK7, classic BK7, fused silica (synonym SiO2), N-SF11, classic F2, N-SK16,
+/// classic SK16, N-SF5, S-LAM3, S-BAH11, S-FPL53 and diamond.
 #[must_use]
 pub fn presets() -> MaterialLibrary {
     let mut library = MaterialLibrary::new();
@@ -31,29 +36,58 @@ pub fn presets() -> MaterialLibrary {
     library.insert_in("presets", Arc::new(AirMaterial::standard()));
 
     // Schott's own fits, valid 0.3–2.5 µm.
+    //
+    // Classic BK7 and N-BK7 are registered as two separate materials under
+    // their own names. The Schott AGF catalog used by the literature converter
+    // publishes the same Sellmeier terms for its classic `BK7` and `N-BK7`
+    // records; they are still distinct catalog entries, and neither is an alias
+    // of the other here.
+    let classic_bk7 = named(
+        SellmeierN::from_pairs([
+            (1.039_612_12, 0.006_000_698_67),
+            (0.231_792_344, 0.020_017_914_4),
+            (1.010_469_45, 103.560_653),
+        ]),
+        "BK7",
+        300.0,
+        2500.0,
+    );
+    library.insert_in("presets", classic_bk7);
     let n_bk7 = named(SellmeierN::bk7(), "N-BK7", 300.0, 2500.0);
     library.insert_in("presets", Arc::clone(&n_bk7));
-    library.insert_as_in("presets", "BK7", n_bk7);
     library.insert_in("presets", named(SellmeierN::n_sf11(), "N-SF11", 370.0, 2500.0));
+
+    // `SellmeierN::f2()` is the classic Schott F2 fit (n_d 1.62004, V_d 36.37),
+    // not N-F2; the classic name is kept on the material.
     library.insert_in("presets", named(SellmeierN::f2(), "F2", 340.0, 2500.0));
 
     // The glasses of the published reference prescriptions, from the
     // refractiveindex.info shelf (CC0 1.0): the SCHOTT 2017-01-20b catalog for
-    // the crown and the flint, the OHARA 2017-11-30 catalog for the lanthanum
-    // and barium glasses. The shelf carries no `schott/SK16.yml` — Schott
-    // publishes this crown as N-SK16 — so the fit is registered under its
-    // catalog name and the prescription's SK16 is an alias, as BK7 is for
-    // N-BK7. (`hikari/SK16.yml` in the same shelf is Hikari's melt of the
-    // glass, `V_d` 60.28, not Schott's 60.32.)
+    // the crowns and flints, the OHARA 2017-11-30 catalog for the lanthanum
+    // and barium glasses. The shelf carries no `schott/SK16.yml`; the classic
+    // Schott SK16 and the N-SK16 entries are registered separately under their
+    // own names (the AGF corpus publishes the same terms for both records).
+    let classic_sk16 = named(
+        SellmeierN::from_pairs([
+            (1.343_177_74, 0.007_046_873_39),
+            (0.241_144_399, 0.022_900_5),
+            (0.994_317_969, 92.750_852_6),
+        ]),
+        "SK16",
+        310.0,
+        2500.0,
+    );
+    library.insert_in("presets", classic_sk16);
     let n_sk16 = named(SellmeierN::n_sk16(), "N-SK16", 310.0, 2500.0);
     library.insert_in("presets", Arc::clone(&n_sk16));
-    library.insert_as_in("presets", "SK16", n_sk16);
     library.insert_in("presets", named(SellmeierN::n_sf5(), "N-SF5", 370.0, 2500.0));
     library.insert_in("presets", named(SellmeierN::s_lam3(), "S-LAM3", 340.0, 2400.0));
     library.insert_in("presets", named(SellmeierN::s_bah11(), "S-BAH11", 340.0, 2400.0));
     library.insert_in("presets", named(SellmeierN::s_fpl53(), "S-FPL53", 280.0, 2400.0));
 
-    // Malitson 1965 covers 0.21–3.71 µm.
+    // Malitson 1965 covers 0.21–3.71 µm. `SiO2` is kept only as the true
+    // chemical-formula synonym for fused silica (the same material, not a
+    // shortcut between different glass families).
     let silica = named(SellmeierN::fused_silica(), "fused silica", 210.0, 3710.0);
     library.insert_in("presets", Arc::clone(&silica));
     library.insert_as_in("presets", "SiO2", silica);

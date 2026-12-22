@@ -289,6 +289,21 @@ fn mirror_is_written_as_glas_mirror() {
 }
 
 #[test]
+fn glass_hints_accept_a_decimal_comma() {
+    let glass = FormatGlass {
+        name: "___BLANK".to_string(),
+        arguments: vec![
+            "1".to_string(),
+            "0".to_string(),
+            "1,5168".to_string(),
+            "64.2".to_string(),
+        ],
+    };
+    assert_eq!(glass.index_hint(), Some(1.5168));
+    assert_eq!(glass.abbe_hint(), Some(64.2));
+}
+
+#[test]
 fn glass_index_hint_survives_export_exactly() {
     // Writing the index with six decimals used to change its value.
     let mut surface = FormatSurface::new(1);
