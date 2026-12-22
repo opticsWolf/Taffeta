@@ -230,6 +230,21 @@ impl SellmeierN {
         ])
     }
 
+    /// OHARA S-FPL53: `n_d` 1.43875, `V_d` 94.91, fitted over 0.28–2.4 µm.
+    ///
+    /// The anomalous‑dispersion glass of the apochromat triplet: its relative
+    /// partial dispersion sits well off the normal glass line, which is what makes
+    /// a three‑glass apochromatic power split physically reasonable. Coefficients
+    /// from the refractiveindex.info shelf (`S-FPL53.yml`, formula 2; CC0).
+    #[must_use]
+    pub fn s_fpl53() -> Self {
+        Self::from_pairs([
+            (0.983_532_327, 0.004_922_349_55),
+            (0.069_568_814, 0.019_358_109_1),
+            (1.114_092_38, 264.275_294),
+        ])
+    }
+
     /// navette's model for this fit, when navette covers it.
     fn navette_model(&self) -> Option<Model> {
         if self.offset != 0.0 || self.terms.len() > 3 {

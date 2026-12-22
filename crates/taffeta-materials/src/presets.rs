@@ -4,7 +4,8 @@
 //!
 //! [`presets()`] is a starting library, not a glass catalog: vacuum, air, and
 //! the published fits for N-BK7, fused silica, N-SF11, F2, the 620603 crown
-//! (N-SK16, aliased SK16), N-SF5, OHARA S-LAM3 and S-BAH11, and diamond. Load
+//! (N-SK16, aliased SK16), N-SF5, OHARA S-LAM3, S-BAH11 and S-FPL53 (the
+//! anomalous‑dispersion glass an apochromat needs), and diamond. Load
 //! a real catalog with [`refindex`](crate::refindex) or [`agf`](crate::agf).
 
 use std::sync::Arc;
@@ -22,7 +23,7 @@ fn named(model: SellmeierN, name: &str, lo_nm: f64, hi_nm: f64) -> Arc<dyn Mater
 
 /// The built-in reference materials: vacuum, air, and the published fits for
 /// N-BK7, fused silica, N-SF11, F2, N-SK16 (alias SK16), N-SF5, S-LAM3,
-/// S-BAH11 and diamond.
+/// S-BAH11, S-FPL53 and diamond.
 #[must_use]
 pub fn presets() -> MaterialLibrary {
     let mut library = MaterialLibrary::new();
@@ -50,6 +51,7 @@ pub fn presets() -> MaterialLibrary {
     library.insert_in("presets", named(SellmeierN::n_sf5(), "N-SF5", 370.0, 2500.0));
     library.insert_in("presets", named(SellmeierN::s_lam3(), "S-LAM3", 340.0, 2400.0));
     library.insert_in("presets", named(SellmeierN::s_bah11(), "S-BAH11", 340.0, 2400.0));
+    library.insert_in("presets", named(SellmeierN::s_fpl53(), "S-FPL53", 280.0, 2400.0));
 
     // Malitson 1965 covers 0.21–3.71 µm.
     let silica = named(SellmeierN::fused_silica(), "fused silica", 210.0, 3710.0);

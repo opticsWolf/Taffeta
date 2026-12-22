@@ -15,6 +15,7 @@ taffeta-materials = { workspace = true }
 taffeta-io        = { workspace = true }
 taffeta-color     = { workspace = true }
 thiserror         = { workspace = true }
+serde_json        = { workspace = true }
 
 [dev-dependencies]
 serde_json        = { workspace = true }

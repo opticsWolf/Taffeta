@@ -9,6 +9,7 @@
 //! | [`import`] | a sequential system, its fields and its wavelengths from a `.zmx` (or any [`taffeta_io`]) design, with a report of everything the conversion approximated |
 //! | [`document`] | a sequential system from the `taffeta.component/1` and `taffeta.assembly/1` documents, with a finding for everything a row cannot carry |
 //! | [`lenses`] | a singlet, a cemented achromat and a fold mirror from focal length, bending, glass and thickness |
+//! | [`catalogue`] | the named component/system catalogue: stable ids over the generators and presets, with built summaries and a JSON manifest |
 //! | [`waveguides`] | a diffractive slab (in-coupler and out-coupler from period, size and position) and a reflective slab (a cascade of partial mirrors) over [`taffeta_waveguide`] |
 //! | [`projector`] | a sequential lens's exit pupil and field angles as a [`SourceGrid`](taffeta_waveguide::SourceGrid) at a waveguide in-coupler |
 //!
@@ -43,6 +44,7 @@ pub use taffeta_materials as materials;
 pub use taffeta_seq as seq;
 pub use taffeta_waveguide as waveguide;
 
+pub mod catalogue;
 pub mod document;
 pub mod error;
 pub mod import;
@@ -51,10 +53,14 @@ pub mod prism_pupil;
 pub mod projector;
 pub mod waveguides;
 
+pub use catalogue::{Built, CatalogueEntry, EntryKind, EntrySummary};
 pub use document::{AssemblyBuild, ComponentBuild, Finding, FindingKind, assembly_system, component_rows};
 pub use error::{Error, Result};
 pub use import::{ImportReport, ImportWarning, ImportWarningKind, ImportedAperture, ImportedSystem};
-pub use lenses::{Achromat, AchromatSpec, Singlet, SingletSpec};
+pub use lenses::{
+    Achromat, AchromatSpec, AirSpacedDoublet, AirSpacedDoubletSpec, Apochromat, ApochromatCoupling, ApochromatSpec,
+    AsphericSinglet, AsphericSingletSpec, MirrorSpec, Singlet, SingletSpec, fold_mirror, mirror_row, off_axis_parabola,
+};
 pub use projector::{ProjectorPlacement, ProjectorSource, projector_source};
 pub use waveguides::{
     CouplerRegion, DiffractiveSlabSpec, MirrorPlane, ReflectiveSlabSpec, SlabMedia, diffractive_slab, reflective_slab,

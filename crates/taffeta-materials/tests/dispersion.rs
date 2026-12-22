@@ -57,6 +57,16 @@ fn sellmeier_fused_silica() {
 }
 
 #[test]
+fn sellmeier_s_fpl53_anomalous_glass() {
+    let fpl53 = SellmeierN::s_fpl53();
+    // OHARA catalog: n_d(587.6 nm) = 1.43875, V_d = 94.91.
+    let n = n_at(&fpl53, 587.6);
+    assert!(near(n, 1.43875, 2e-5), "n = {n}");
+    let v = (n - 1.0) / (n_at(&fpl53, 486.1) - n_at(&fpl53, 656.3));
+    assert!(near(v, 94.91, 0.2), "V_d = {v}");
+}
+
+#[test]
 fn sellmeier_diamond_has_two_terms() {
     let diamond = SellmeierN::diamond();
     assert_eq!(diamond.terms(), 2);
