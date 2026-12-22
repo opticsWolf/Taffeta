@@ -639,3 +639,116 @@ fn mangin_mirror_focuses_and_the_exporter_refuses_its_return_leg() {
         .expect_err("the Mangin return leg must be refused at export");
     assert!(err.to_string().contains("negative thickness"), "{err}");
 }
+
+// ---- Part D: spectrometers ------------------------------------------------
+
+/// Traced chief‑ray position (detector‑local x, mm) for a ray launched
+/// from the slit point along +z at `wavelength_nm`.
+fn chief_detector_x(system: &taffeta_seq::SequentialSystem, slit_origin: Vec3, wavelength_nm: f64) -> f64 {
+    let resolved = system.resolve().expect("resolves");
+    let ray = Ray::new(slit_origin, Vec3::z(), wavelength_nm, 1.0).expect("ray");
+    let result = trace::trace(&resolved, &ray).expect("traces");
+    let last_index = resolved.surfaces().len() - 1;
+    let last = result.record(last_index).expect("chief reaches the detector");
+    let surface = &resolved.surfaces()[last_index];
+    (surface.frame().rotation_matrix().transpose() * (last.point - surface.vertex())).x
+}
+
+#[test]
+fn czerny_turner_dispersion_matches_the_grating_equation() {
+    let system = built_sequential("spectrometer.czerny-turner.f200-600lmm");
+    // Entry: f = 200 mm mirrors, 600 lines/mm, order +1, λ₀ = 550 nm,
+    // beam semi-diameter 22 mm; the slit sits 200 mm before the collimator.
+    let slit = Vec3::new(0.0, 0.0, -200.0);
+    let x500 = chief_detector_x(&system, slit, 500.0);
+    let x550 = chief_detector_x(&system, slit, 550.0);
+    let x600 = chief_detector_x(&system, slit, 600.0);
+    assert!(x550.abs() < 0.5, "design chief lands {x550} mm from detector centre");
+    // Symmetric angle: sin β₀ = mλ₀/(2Λ) = 0.165; dx/dλ = f·m/(Λ cos β₀).
+    let period = 1.0 / 600.0;
+    let theory = taffeta::spectro::grating_dispersion_mm_per_nm(200.0, period, 1, 0.165);
+    let traced = (x600 - x500) / 100.0;
+    assert!(
+        (traced - theory).abs() < 0.05 * theory,
+        "traced dx/dλ {traced} vs grating-equation {theory} mm/nm"
+    );
+    assert!(x600 > x550 && x550 > x500, "spectrum increases with wavelength");
+    // Resolving power: groove limit vs slit limit for a 50 µm slit imaged
+    // 1:1 (equal focals) onto the detector.
+    let alpha = (0.165_f64).asin();
+    let illuminated = 2.0 * 22.0 / alpha.cos();
+    let r_groove = taffeta::spectro::groove_resolving_power(600.0, illuminated, 1);
+    assert!(r_groove > 20_000.0, "groove-limit R = {r_groove}");
+    let r_slit = 550.0 / (0.05 / traced);
+    assert!(
+        r_slit > 1_000.0 && r_slit < r_groove,
+        "slit-limit R = {r_slit} (groove {r_groove})"
+    );
+    // Folded break spelling: the Format 1 exporter refuses by name.
+    let cat = catalogue();
+    let err = export_system(&system, &cat, &taffeta::format1::ExportOptions::default())
+        .expect_err("a break‑spelled spectrometer must be refused at export");
+    assert!(err.to_string().contains("coordinate break"), "{err}");
+}
+
+#[test]
+fn littrow_autocollimates_and_dispersion_matches_the_grating_equation() {
+    let system = built_sequential("spectrometer.littrow.f200-900lmm");
+    // Entry: f = 200 mm, 900 lines/mm, order +1, λ₀ = 550 nm, beam 22 mm.
+    let slit = Vec3::new(0.0, 0.0, -200.0);
+    let x500 = chief_detector_x(&system, slit, 500.0);
+    let x550 = chief_detector_x(&system, slit, 550.0);
+    let x600 = chief_detector_x(&system, slit, 600.0);
+    assert!(x550.abs() < 0.5, "Littrow λ₀ returns to detector centre, got {x550} mm");
+    // sin β₀ = mλ₀/(2Λ) = 0.2475 at the symmetric Littrow angle.
+    let theory = taffeta::spectro::grating_dispersion_mm_per_nm(200.0, 1.0 / 900.0, 1, 0.2475);
+    let traced = (x600 - x500) / 100.0;
+    assert!(
+        (traced - theory).abs() < 0.05 * theory,
+        "traced dx/dλ {traced} vs grating-equation {theory} mm/nm"
+    );
+    let alpha = (0.2475_f64).asin();
+    let r_groove = taffeta::spectro::groove_resolving_power(900.0, 44.0 / alpha.cos(), 1);
+    assert!(r_groove > 30_000.0, "Littrow groove-limit R = {r_groove}");
+}
+
+#[test]
+fn prism_spectrometer_dispersion_matches_minimum_deviation_theory() {
+    let cat = catalogue();
+    let system = built_sequential("spectrometer.prism.f95-n-bk7");
+    // Entry singlet: R = 100 mm, t = 10 mm, N-BK7 — front/back focals from
+    // the symmetric-singlet ABCD at 550 nm (the builder's recipe).
+    let n550 = cat.get("N-BK7").expect("N-BK7").n(550.0);
+    let phi = (n550 - 1.0) / 100.0;
+    let a_elem = 1.0 - (10.0 / n550) * phi;
+    let power = 2.0 * phi - (10.0 / n550) * phi * phi;
+    let back_focal = a_elem / power;
+    let slit = Vec3::new(0.0, 0.0, -back_focal);
+    let x520 = chief_detector_x(&system, slit, 520.0);
+    let x550 = chief_detector_x(&system, slit, 550.0);
+    let x580 = chief_detector_x(&system, slit, 580.0);
+    assert!(x550.abs() < 1.0, "design chief lands {x550} mm from detector centre");
+    // At minimum deviation dδ/dn = 2 sin(A/2)/√(1 − n²sin²(A/2)); dn/dλ by
+    // central difference on the catalogue glass; dx/dλ = BFL · dδ/dλ.
+    let apex = core::f64::consts::FRAC_PI_3;
+    let ddelta_dn = 2.0 * (apex / 2.0).sin() / (1.0 - (n550 * (apex / 2.0).sin()).powi(2)).sqrt();
+    let dn_dlambda = (cat.get("N-BK7").expect("N-BK7").n(560.0) - cat.get("N-BK7").expect("N-BK7").n(540.0)) / 20.0;
+    let theory = back_focal * ddelta_dn * dn_dlambda;
+    let traced = (x580 - x520) / 60.0;
+    assert!(
+        (traced - theory).abs() < 0.08 * theory.abs(),
+        "traced dx/dλ {traced} vs prism theory {theory} mm/nm"
+    );
+    assert!(
+        traced < 0.0,
+        "N-BK7 deviation falls with wavelength (normal dispersion)"
+    );
+    // Resolving-power estimates: material limit R = b·|dn/dλ| with the
+    // illuminated base b ≈ beam width projected on the base,
+    // 2·15 mm/cos(A/2); slit limit for a 50 µm slit imaged 1:1.
+    let base_mm = 30.0 / (apex / 2.0).cos();
+    let r_material = base_mm * dn_dlambda.abs() * 1e6;
+    let r_slit = 550.0 / (0.05 / traced.abs());
+    assert!(r_material > 1_000.0, "prism material-limit R = {r_material}");
+    assert!(r_slit > 40.0 && r_slit < r_material, "slit-limit R = {r_slit}");
+}

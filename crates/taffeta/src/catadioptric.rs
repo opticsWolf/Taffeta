@@ -76,7 +76,7 @@ fn axial_sa_residual(system: &SequentialSystem, height_mm: f64) -> Result<f64> {
 
 /// Bisects `f` on a bracket found by probing `probes` values in order; the
 /// first sign change wins. Explicit error when the probes never bracket.
-fn solve_bracketed<F>(probes: &[f64], mut f: F, what: &str) -> Result<f64>
+pub(crate) fn solve_bracketed<F>(probes: &[f64], mut f: F, what: &str) -> Result<f64>
 where
     F: FnMut(f64) -> Result<f64>,
 {

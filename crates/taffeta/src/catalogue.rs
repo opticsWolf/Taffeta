@@ -31,6 +31,7 @@
 use std::sync::Arc;
 
 use crate::catadioptric;
+use crate::spectro;
 use serde_json::{Value, json};
 use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
 use taffeta_seq::SequentialSystem;
@@ -738,6 +739,41 @@ pub const ENTRIES: &[CatalogueEntry] = &[
                       exporter refuses this spelling by name (negative thickness).",
         provenance: "original generator (`catadioptric::mangin_mirror`); N-BK7 chosen deliberately",
     },
+    CatalogueEntry {
+        id: "spectrometer.czerny-turner.f200-600lmm",
+        name: "Czerny–Turner spectrometer, 600 lines/mm, f = 200 mm mirrors",
+        kind: EntryKind::LensSystem,
+        description: "Slit at the focus of an off-axis (8°) concave collimator, plane reflection \
+                      grating at the symmetric angle (α = 9.5° at 550 nm), concave camera mirror \
+                      centred on the design chief ray and a focal-plane detector: traced linear \
+                      dispersion ≈ 0.122 mm/nm at 550 nm, groove-limit resolving power ≈ 2.7×10⁴ \
+                      for the 44 mm illuminated grating width. Written unfolded with breaks, so \
+                      the Format 1 exporter refuses it by name.",
+        provenance: "original generator (`spectro::czerny_turner`); ideal grating (all power in order +1), no glass to choose",
+    },
+    CatalogueEntry {
+        id: "spectrometer.littrow.f200-900lmm",
+        name: "Littrow spectrometer, 900 lines/mm, f = 200 mm mirror",
+        kind: EntryKind::LensSystem,
+        description: "Autocollimation layout: one concave mirror serves as collimator and camera \
+                      around a plane grating at the Littrow angle (α = 14.3° at 550 nm, symmetric \
+                      incidence/diffraction), so 550 nm returns on itself to the centre of the focal \
+                      plane while other wavelengths walk across it at ≈ 0.186 mm/nm; groove-limit \
+                      resolving power ≈ 4.1×10⁴ for the 45 mm illuminated width. Unfolded spelling \
+                      with breaks; the Format 1 exporter refuses it by name.",
+        provenance: "original generator (`spectro::littrow`); ideal grating (all power in order +1), no glass to choose",
+    },
+    CatalogueEntry {
+        id: "spectrometer.prism.f95-n-bk7",
+        name: "Prism spectrometer, 60° N-BK7 at minimum deviation, f ≈ 95 mm",
+        kind: EntryKind::LensSystem,
+        description: "Slit, symmetric N-BK7 singlet collimator (R = 100 mm), a 60° prism at minimum \
+                      deviation for 550 nm (exit face solved on traced deviation), and a matching \
+                      singlet camera centred on the deviated chief ray: traced dispersion \
+                      ≈ 0.0076 mm/nm at 550 nm, i.e. slit-limited R ≈ 85 for a 50 µm slit against a \
+                      material limit R ≈ 1.7×10³ for the illuminated prism base.",
+        provenance: "original generator (`spectro::prism_spectrometer`); N-BK7 chosen deliberately",
+    },
 ];
 
 /// Every catalogue entry, in listed order.
@@ -1010,6 +1046,15 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         )?)),
         "catadioptric.mangin-mirror.n-bk7" => Ok(Built::Sequential(catadioptric::mangin_mirror(
             catalogue, 180.0, 700.0, 12.0, "N-BK7", 40.0,
+        )?)),
+        "spectrometer.czerny-turner.f200-600lmm" => Ok(Built::Sequential(spectro::czerny_turner(
+            catalogue, 200.0, 200.0, 600.0, 1, 550.0, 22.0,
+        )?)),
+        "spectrometer.littrow.f200-900lmm" => Ok(Built::Sequential(spectro::littrow(
+            catalogue, 200.0, 900.0, 1, 550.0, 22.0,
+        )?)),
+        "spectrometer.prism.f95-n-bk7" => Ok(Built::Sequential(spectro::prism_spectrometer(
+            catalogue, 100.0, 10.0, 40.0, 30.0, 120.0, "N-BK7", 550.0, 15.0,
         )?)),
         other => Err(Error::InvalidParameter(format!(
             "unknown catalogue entry `{other}`; the catalogue holds {} entries",
