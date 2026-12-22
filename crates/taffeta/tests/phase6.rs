@@ -350,3 +350,239 @@ fn pbs_cube_extinguishes_p_in_reflection_and_s_in_transmission() {
     assert!(r_s - r_p > 0.5, "PBS extinction gap {} too small", r_s - r_p);
     let _ = &mut scene;
 }
+
+/// Throws a deterministic cone of rays from `origin` (half‑angle `max_deg`) and
+/// returns (total delivered energy, exit polar angles in degrees, hit points,
+/// rays launched, input RMS polar angle in degrees).
+fn throw_cone(
+    scene: &mut Scene,
+    origin: Vec3,
+    max_deg: f64,
+    detector_point: Vec3,
+) -> (f64, Vec<f64>, Vec<Vec3>, Vec<f64>, usize, f64) {
+    push_detector(scene, detector_point, Vec3::new(0.0, 0.0, 1.0), 30.0);
+    let config = trace_config_dense();
+    let tracer = Tracer::new(scene, &config);
+    let mut energy = 0.0;
+    let mut angles = Vec::new();
+    let mut points = Vec::new();
+    let mut energies = Vec::new();
+    let mut dirs: Vec<(f64, f64)> = vec![(0.0, 0.0)];
+    for ring in [0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1.0] {
+        for k in 0..16 {
+            let az = f64::from(k) * std::f64::consts::FRAC_PI_8 + ring;
+            dirs.push((ring * max_deg.to_radians(), az));
+        }
+    }
+    let launched = dirs.len();
+    let rms_in = (dirs.iter().map(|(polar, _)| polar.to_degrees().powi(2)).sum::<f64>() / launched as f64).sqrt();
+    for (polar, az) in dirs {
+        let dir = Vec3::new(polar.sin() * az.cos(), polar.sin() * az.sin(), polar.cos());
+        let ray = Ray::new(origin, dir, 587.5618, 1.0).unwrap_or_else(|e| panic!("{e}"));
+        let traced = tracer.trace_one(&ray, 1).unwrap_or_else(|e| panic!("{e}"));
+        for hit in &traced.detector_hits {
+            energy += hit.energy;
+            let polar_out = hit.direction.z.clamp(-1.0, 1.0).acos().to_degrees();
+            angles.push(polar_out);
+            points.push(hit.point);
+            energies.push(hit.energy);
+        }
+    }
+    (energy, angles, points, energies, launched, rms_in)
+}
+
+/// Exit-face coverage: the least-illuminated of a `bins`×`bins` grid over
+/// `[−half, half]²` (energy-weighted, so ghost branches cannot fill a dark
+/// bin) relative to the mean — 1 is perfectly uniform, 0 has a dark bin.
+fn bin_coverage(points: &[Vec3], energies: &[f64], half: f64, bins: usize) -> f64 {
+    let mut sums = vec![0.0_f64; bins * bins];
+    for (point, energy) in points.iter().zip(energies) {
+        let ix = ((point.x + half) / (2.0 * half) * bins as f64) as i32;
+        let iy = ((point.y + half) / (2.0 * half) * bins as f64) as i32;
+        if (0..bins as i32).contains(&ix) && (0..bins as i32).contains(&iy) {
+            sums[iy as usize * bins + ix as usize] += energy;
+        }
+    }
+    let mean = sums.iter().sum::<f64>() / sums.len() as f64;
+    if mean <= 0.0 {
+        return 0.0;
+    }
+    sums.iter().copied().fold(f64::INFINITY, f64::min) / mean
+}
+
+#[test]
+fn homogenizer_rod_uniformity_improves_with_length_at_preserved_etendue() {
+    let cat = catalogue();
+    let square = taffeta::illumination::RodSection::Square { side_mm: 10.0 };
+    // Uniformity: an off-axis point source with a 12° cone. In the short rod
+    // no ray reaches a wall (direct disc radius ~4 mm at the exit), so the
+    // corners are dark; the long rod's bounces fill the face. Coverage is the
+    // least bin over the mean.
+    let mut coverages = Vec::new();
+    for length in [15.0_f64, 120.0] {
+        let mut rod = taffeta::illumination::homogenizing_rod(&cat, square, length).unwrap_or_else(|e| panic!("{e}"));
+        let origin = Vec3::new(1.5, -1.0, -length / 2.0 - 3.0);
+        let (_e, _a, points, energies, _n, _rms) =
+            throw_cone(&mut rod.scene, origin, 12.0, Vec3::new(0.0, 0.0, length / 2.0 + 2.0));
+        coverages.push(bin_coverage(&points, &energies, 5.0, 4));
+    }
+    assert!(
+        coverages[1] > 0.3 && coverages[1] > 2.5 * coverages[0],
+        "exit-face coverage short {:.2} vs long {:.2} (long rod must fill the corners)",
+        coverages[0],
+        coverages[1]
+    );
+    // Étendue and loss: a 38° cone into the long rod exits with its angles
+    // preserved (straight-rod TIR flips signs, not magnitudes) and ~no loss.
+    let mut rod = taffeta::illumination::homogenizing_rod(&cat, square, 120.0).unwrap_or_else(|e| panic!("{e}"));
+    let (energy, angles, _points, _energies, launched, _rms_in) = throw_cone(
+        &mut rod.scene,
+        Vec3::new(0.0, 0.0, -63.0),
+        38.0,
+        Vec3::new(0.0, 0.0, 62.0),
+    );
+    let max_angle = angles.iter().copied().fold(0.0_f64, f64::max);
+    assert!(
+        max_angle > 30.0 && max_angle < 42.0,
+        "long rod max exit angle {max_angle}°, expected preserved near the 38° input cone"
+    );
+    assert!(
+        energy > 0.8 * launched as f64,
+        "rod throughput energy {energy:.1} of {launched} rays (TIR walls should be near-lossless)"
+    );
+}
+
+#[test]
+fn tapered_pipe_obeys_the_etendue_law() {
+    let cat = catalogue();
+    let mut pipe = taffeta::illumination::tapered_light_pipe(&cat, 10.0, 20.0, 100.0).unwrap_or_else(|e| panic!("{e}"));
+    let (energy, angles, _points, _energies, launched, rms_in) = throw_cone(
+        &mut pipe.scene,
+        Vec3::new(0.0, 0.0, -3.0),
+        25.0,
+        Vec3::new(0.0, 0.0, 105.0),
+    );
+    let rms_out = (angles.iter().map(|a| a * a).sum::<f64>() / angles.len() as f64).sqrt();
+    // A_in sin²θ_in = A_out sin²θ_out with area ratio 4: RMS angles halve.
+    assert!(
+        rms_out < 0.7 * rms_in,
+        "taper RMS exit angle {rms_out:.1}° vs input {rms_in:.1}° (expected ≈ half at 4× area)"
+    );
+    assert!(
+        energy > 0.8 * launched as f64,
+        "taper throughput energy {energy:.1} of {launched} rays (TIR walls)"
+    );
+}
+
+#[test]
+fn mirror_tunnel_preserves_direction_losslessly() {
+    let cat = catalogue();
+    let _ = &cat;
+    let mut tunnel = taffeta::illumination::hollow_mirror_tunnel(20.0, 60.0).unwrap_or_else(|e| panic!("{e}"));
+    push_detector(
+        &mut tunnel.scene,
+        Vec3::new(0.0, 0.0, 70.0),
+        Vec3::new(0.0, 0.0, 1.0),
+        25.0,
+    );
+    let config = trace_config_dense();
+    let tracer = Tracer::new(&tunnel.scene, &config);
+    let mut delivered = 0.0;
+    for (x0, theta_deg) in [(0.0_f64, 20.0_f64), (5.0, -15.0), (-6.0, 25.0)] {
+        let theta = theta_deg.to_radians();
+        let dir = Vec3::new(theta.sin(), 0.0, theta.cos());
+        let ray = Ray::new(Vec3::new(x0, 0.0, -5.0), dir, 587.5618, 1.0).unwrap_or_else(|e| panic!("{e}"));
+        let traced = tracer.trace_one(&ray, 1).unwrap_or_else(|e| panic!("{e}"));
+        let hit = traced
+            .detector_hits
+            .iter()
+            .max_by(|a, b| a.energy.partial_cmp(&b.energy).unwrap_or(core::cmp::Ordering::Equal))
+            .unwrap_or_else(|| panic!("tunnel ray ({x0}, {theta_deg}°) never reached the exit"));
+        // Each wall bounce flips the x-component's sign; the angle's magnitude
+        // (and the lossless throughput) is what a parallel-wall guide preserves.
+        assert!(
+            (hit.direction.x.abs() - dir.x.abs()).abs() < 0.01
+                && (hit.direction.z - dir.z).abs() < 0.01
+                && hit.direction.y.abs() < 0.01,
+            "tunnel ray ({x0}, {theta_deg}°): exit {} must preserve |angle| of {dir}",
+            hit.direction
+        );
+        delivered += hit.energy;
+    }
+    assert!(
+        delivered > 2.9,
+        "mirror tunnel delivered energy {delivered:.3} of 3 (mirror walls R=1)"
+    );
+}
+
+#[test]
+fn fly_eye_lenslets_focus_collimated_rays_to_their_focal_spots() {
+    let cat = catalogue();
+    let mut fly = taffeta::illumination::fly_eye_homogenizer(&cat, 3, 6.0).unwrap_or_else(|e| panic!("{e}"));
+    // Detector at the lenslets' back focal plane: thickness + BFL (f − t/n).
+    let n = cat.get("N-BK7").unwrap_or_else(|| panic!("N-BK7 missing")).n(587.5618);
+    let focal_z = fly.lenslet_thickness_mm + fly.lenslet_focal_mm - fly.lenslet_thickness_mm / n;
+    push_detector(
+        &mut fly.scene,
+        Vec3::new(0.0, 0.0, focal_z),
+        Vec3::new(0.0, 0.0, 1.0),
+        30.0,
+    );
+    let config = trace_config_dense();
+    let tracer = Tracer::new(&fly.scene, &config);
+    let mut worst = 0.0_f64;
+    let mut delivered = 0.0;
+    for (cx, cy) in [(0.0_f64, 0.0_f64), (6.0, -6.0), (-6.0, 6.0)] {
+        for (ox, oy) in [(0.4_f64, 0.3_f64), (2.0, 0.0), (-1.5, 1.5)] {
+            let ray = Ray::new(
+                Vec3::new(cx + ox, cy + oy, -5.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                587.5618,
+                1.0,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            let traced = tracer.trace_one(&ray, 1).unwrap_or_else(|e| panic!("{e}"));
+            let hit = traced
+                .detector_hits
+                .iter()
+                .max_by(|a, b| a.energy.partial_cmp(&b.energy).unwrap_or(core::cmp::Ordering::Equal))
+                .unwrap_or_else(|| panic!("lenslet ray never reached the focal plane"));
+            delivered += hit.energy;
+            worst = worst.max((hit.point.x - cx).hypot(hit.point.y - cy));
+        }
+    }
+    assert!(
+        worst < 1.75,
+        "worst focal-spot offset {worst:.2} mm from lenslet axis (pitch 6 mm), expected tight spots"
+    );
+    assert!(delivered > 7.0, "fly's-eye delivered energy {delivered:.2} of 9 rays");
+}
+
+#[test]
+fn condensers_and_koehler_build_with_positive_power_and_plug_into_microscopes() {
+    let cat = catalogue();
+    for id in [
+        "illumination.condenser.abbe-15x5",
+        "illumination.condenser.aspheric-15x5",
+        "illumination.koehler",
+    ] {
+        let Built::Sequential(system) = build(id, &cat).unwrap_or_else(|e| panic!("{e}")) else {
+            panic!("{id} must build a sequential system");
+        };
+        let resolved = system.resolve().unwrap_or_else(|e| panic!("{e}"));
+        let efl = taffeta_seq::paraxial::ParaxialSystem::new(&resolved, 587.5618)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .efl()
+            .unwrap_or_else(|| panic!("{id} has no EFL"));
+        assert!(efl > 0.0 && efl.is_finite(), "{id} EFL {efl} mm must be positive");
+    }
+    for id in ["microscope.finite-160", "microscope.infinity-200"] {
+        let Built::Microscope(microscope) = build(id, &cat).unwrap_or_else(|e| panic!("{e}")) else {
+            panic!("{id} must build a microscope");
+        };
+        assert!(
+            microscope.condenser.is_some(),
+            "{id} must carry its plugged-in Abbe condenser"
+        );
+    }
+}

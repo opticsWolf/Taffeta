@@ -475,6 +475,79 @@ pub const ENTRIES: &[CatalogueEntry] = &[
                       587.5618 nm (s reflected, p transmitted). Cemented — one coated interface surface.",
         provenance: "original generator (`prism_optics::polarizing_beamsplitter_cube`); stack solved with taffeta-coatings (navette)",
     },
+    CatalogueEntry {
+        id: "illumination.homogenizer-rod.square-10x80",
+        name: "Homogenizing rod, square 10×10×80 mm, N-BK7",
+        kind: EntryKind::Prism,
+        description: "Square light pipe: polished walls guide by total internal reflection, mixing a \
+                      point source into a uniform exit distribution with length, at preserved étendue.",
+        provenance: "original generator (`illumination::homogenizing_rod`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "illumination.homogenizer-rod.rectangular-16x8x80",
+        name: "Homogenizing rod, rectangular 16×8×80 mm, N-BK7",
+        kind: EntryKind::Prism,
+        description: "Rectangular light pipe (16×8 mm section, 80 mm long): the rectangular-section \
+                      form of the square homogenizing rod.",
+        provenance: "original generator (`illumination::homogenizing_rod`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "illumination.homogenizer-rod.hexagonal-12x80",
+        name: "Homogenizing rod, hexagonal 12 mm flats ×80 mm, N-BK7",
+        kind: EntryKind::Prism,
+        description: "Hexagonal light pipe (12 mm across flats, 80 mm long): the hexagonal-section \
+                      form of the homogenizing rod, for round-ish beams.",
+        provenance: "original generator (`illumination::homogenizing_rod`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "illumination.tapered-pipe.square-10to20x100",
+        name: "Tapered light pipe, square 10→20 mm ×100 mm, N-BK7",
+        kind: EntryKind::Prism,
+        description: "Expanding square frustum pipe: trades beam angle for area at constant étendue \
+                      (A_in·sin²θ_in ≈ A_out·sin²θ_out) under total internal reflection at the walls.",
+        provenance: "original generator (`illumination::tapered_light_pipe`, half-space solid); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "illumination.mirror-tunnel.square-20x60",
+        name: "Hollow mirror tunnel, square 20×60 mm, air core",
+        kind: EntryKind::Prism,
+        description: "Air-core square guide with ideal mirror walls: rays bounce losslessly, leave \
+                      with direction preserved and displacement from the bounces. No glass path.",
+        provenance: "original generator (`illumination::hollow_mirror_tunnel`, half-space solid)",
+    },
+    CatalogueEntry {
+        id: "illumination.fly-eye-3x3",
+        name: "Fly's-eye homogenizer, 3×3 lenslets + condenser, N-BK7",
+        kind: EntryKind::LensSystem,
+        description: "3×3 spherical plano-convex lenslet array (6 mm pitch) imaging onto its focal \
+                      plane, followed by a plano-convex condenser superposing the sub-beams.",
+        provenance: "original generator (`illumination::fly_eye_homogenizer`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "illumination.condenser.abbe-15x5",
+        name: "Abbe condenser, f = 15 mm, N-BK7/N-SF11",
+        kind: EntryKind::LensSystem,
+        description: "Cemented achromat doublet condenser (15 mm focal length, 5 mm semi-diameter) — \
+                      the condenser plugged into the catalogue microscopes.",
+        provenance: "original generator (`illumination::abbe_condenser`); N-BK7/N-SF11 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "illumination.condenser.aspheric-15x5",
+        name: "Aspheric condenser, f = 15 mm, N-BK7",
+        kind: EntryKind::LensSystem,
+        description: "Single-element condenser with a paraboloid front surface (K = −1), the \
+                      moulded-asphere form of the Abbe condenser.",
+        provenance: "original generator (`illumination::aspheric_condenser`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "illumination.koehler",
+        name: "Köhler illuminator, collector + field lens + Abbe condenser",
+        kind: EntryKind::LensSystem,
+        description: "First-order Köhler train: achromat collector (f = 50 mm), plano-convex field \
+                      lens (f = 25 mm) at the field stop, and an Abbe condenser (f = 15 mm) imaging \
+                      the field lens onto the sample plane.",
+        provenance: "original assembly of catalogue generators (`illumination::koehler_illuminator`); N-BK7 chosen deliberately",
+    },
 ];
 
 /// Every catalogue entry, in listed order.
@@ -648,6 +721,42 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         )?)),
         "optics.pbs-cube.n-bk7-25" => Ok(Built::PrismAssembly(crate::prism_optics::polarizing_beamsplitter_cube(
             catalogue, 25.0,
+        )?)),
+        "illumination.homogenizer-rod.square-10x80" => Ok(Built::Prism(crate::illumination::homogenizing_rod(
+            catalogue,
+            crate::illumination::RodSection::Square { side_mm: 10.0 },
+            80.0,
+        )?)),
+        "illumination.homogenizer-rod.rectangular-16x8x80" => Ok(Built::Prism(crate::illumination::homogenizing_rod(
+            catalogue,
+            crate::illumination::RodSection::Rectangular {
+                width_mm: 16.0,
+                height_mm: 8.0,
+            },
+            80.0,
+        )?)),
+        "illumination.homogenizer-rod.hexagonal-12x80" => Ok(Built::Prism(crate::illumination::homogenizing_rod(
+            catalogue,
+            crate::illumination::RodSection::Hexagonal { across_flats_mm: 12.0 },
+            80.0,
+        )?)),
+        "illumination.tapered-pipe.square-10to20x100" => Ok(Built::Scene(
+            crate::illumination::tapered_light_pipe(catalogue, 10.0, 20.0, 100.0)?.scene,
+        )),
+        "illumination.mirror-tunnel.square-20x60" => Ok(Built::Scene(
+            crate::illumination::hollow_mirror_tunnel(20.0, 60.0)?.scene,
+        )),
+        "illumination.fly-eye-3x3" => Ok(Built::Scene(
+            crate::illumination::fly_eye_homogenizer(catalogue, 3, 6.0)?.scene,
+        )),
+        "illumination.condenser.abbe-15x5" => Ok(Built::Sequential(crate::illumination::abbe_condenser(
+            catalogue, 15.0, 5.0,
+        )?)),
+        "illumination.condenser.aspheric-15x5" => Ok(Built::Sequential(crate::illumination::aspheric_condenser(
+            catalogue, 15.0, 5.0,
+        )?)),
+        "illumination.koehler" => Ok(Built::Sequential(crate::illumination::koehler_illuminator(
+            catalogue, 50.0, 25.0, 15.0, 5.0,
         )?)),
         other => Err(Error::InvalidParameter(format!(
             "unknown catalogue entry `{other}`; the catalogue holds {} entries",
@@ -1631,8 +1740,8 @@ pub struct Microscope {
     pub tube_lens: Option<SequentialSystem>,
     /// The eyepiece system.
     pub eyepiece: SequentialSystem,
-    /// The condenser system under the stage (see `illumination::abbe_condenser`);
-    /// `None` until the illumination build plugs one in.
+    /// The condenser system under the stage (`illumination::abbe_condenser`):
+    /// every catalogue microscope carries one.
     pub condenser: Option<SequentialSystem>,
     /// Tube length in mm: 160 for the finite form, the tube lens focal length for
     /// the infinity form.
@@ -1652,6 +1761,7 @@ fn microscope(
     objective: SequentialSystem,
     tube_lens: Option<SequentialSystem>,
     eyepiece: SequentialSystem,
+    condenser: Option<SequentialSystem>,
     tube_length_mm: f64,
 ) -> Result<Microscope> {
     let objective_efl_mm = measured_efl(&objective)?.abs();
@@ -1662,7 +1772,7 @@ fn microscope(
         objective,
         tube_lens,
         eyepiece,
-        condenser: None,
+        condenser,
         tube_length_mm,
         objective_efl_mm,
         eyepiece_efl_mm,
@@ -1701,7 +1811,8 @@ pub fn microscope_finite(
     let objective_efl = positive_nominal(objective_efl_mm, "microscope objective")?;
     let objective = microscope_objective(catalogue, objective_efl, 0.18 * objective_efl)?;
     let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
-    microscope(objective, None, eyepiece, 160.0)
+    let condenser = crate::illumination::abbe_condenser(catalogue, 15.0, 5.0)?;
+    microscope(objective, None, eyepiece, Some(condenser), 160.0)
 }
 
 /// An infinity-corrected microscope: an achromat objective of `objective_efl_mm`
@@ -1725,7 +1836,8 @@ pub fn microscope_infinity(
         .without_image_plane();
     let tube_lens = Achromat::design(&tube_spec, catalogue)?.build(catalogue)?;
     let eyepiece = plossl_eyepiece(catalogue, eyepiece_nominal_mm)?;
-    microscope(objective, Some(tube_lens), eyepiece, tube_efl)
+    let condenser = crate::illumination::abbe_condenser(catalogue, 15.0, 5.0)?;
+    microscope(objective, Some(tube_lens), eyepiece, Some(condenser), tube_efl)
 }
 
 /// What one built entry measures: its surface count and, for a sequential system,

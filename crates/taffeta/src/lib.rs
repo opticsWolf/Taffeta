@@ -49,6 +49,7 @@ pub mod catalogue;
 pub mod document;
 pub mod error;
 pub mod format1;
+pub mod illumination;
 pub mod import;
 pub mod lenses;
 pub mod prism_optics;
