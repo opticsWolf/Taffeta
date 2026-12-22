@@ -312,6 +312,15 @@ pub struct Zernike {
 }
 
 impl Zernike {
+    /// A pure Zernike departure: zero curvature and conic constant, for use
+    /// with [`SagDelta`](super::SagDelta) or as an added sag term.
+    ///
+    /// # Errors
+    /// See [`Zernike::from_curvature`].
+    pub fn delta(norm_radius_mm: f64, coefficients: Vec<(usize, f64)>) -> Result<Self> {
+        Self::from_curvature(0.0, 0.0, norm_radius_mm, coefficients)
+    }
+
     /// Zernike surface from a vertex curvature in 1/mm.
     ///
     /// # Errors
@@ -391,7 +400,7 @@ impl Zernike {
     }
 
     /// Zernike part of the surface: `(z, ∂z/∂x, ∂z/∂y)` in mm.
-    fn zernike_part(&self, x: f64, y: f64) -> (f64, f64, f64) {
+    pub(super) fn zernike_part(&self, x: f64, y: f64) -> (f64, f64, f64) {
         let rn = self.norm_radius_mm;
         let r2 = x * x + y * y;
         let r = r2.sqrt();

@@ -231,6 +231,16 @@ pub struct SeqSurface {
     /// Decenter and tilt of this surface inside the frame carried forward from
     /// the previous one (a coordinate break placed *at* the vertex).
     pub break_before: Option<CoordinateBreak>,
+    /// A surface-local break and its return: this break moves only this
+    /// surface's frame, and the axis carried to the next surface is the
+    /// nominal one, restored exactly without a traced dummy surface.
+    ///
+    /// Unlike [`SeqSurface::break_before`], which composes into the carried
+    /// axis and therefore moves every later surface, this is the local
+    /// break/return pair a centering tolerance needs. The return adds no
+    /// thickness, has no aperture and cannot clip a ray; a zero break is the
+    /// identity, bit for bit.
+    pub local_break: Option<CoordinateBreak>,
 }
 
 impl SeqSurface {
@@ -248,6 +258,7 @@ impl SeqSurface {
             medium_after,
             thickness_mm,
             break_before: None,
+            local_break: None,
         }
     }
 
@@ -280,6 +291,16 @@ impl SeqSurface {
     #[must_use]
     pub fn with_break(mut self, break_before: CoordinateBreak) -> Self {
         self.break_before = Some(break_before);
+        self
+    }
+
+    /// Adds a surface-local break and its return, moving this surface only.
+    ///
+    /// The carried axis after this row is the nominal one, so later surfaces
+    /// do not move. A zero break is the identity.
+    #[must_use]
+    pub fn with_local_break(mut self, local_break: CoordinateBreak) -> Self {
+        self.local_break = (local_break != CoordinateBreak::default()).then_some(local_break);
         self
     }
 
@@ -553,6 +574,9 @@ impl SequentialSystem {
                 // rotation; the result is recomputed during resolution.
                 b.to_frame()?;
             }
+            if let Some(b) = &s.local_break {
+                b.to_frame()?;
+            }
         }
         // A stop or an image surface is a single position in the stack.
         for role in [SurfaceRole::Stop, SurfaceRole::Image] {
@@ -591,7 +615,7 @@ impl SequentialSystem {
         let mut axis = Frame::identity();
         let mut backwards = false;
         for (i, s) in self.surfaces.iter().enumerate() {
-            let mut frame = if i == 0 {
+            let mut nominal = if i == 0 {
                 axis
             } else {
                 let previous = &self.surfaces[i - 1];
@@ -600,10 +624,17 @@ impl SequentialSystem {
             // The axial ray travels along the carried axis, not along the
             // surface's own normal, so the fold has to reflect the carried axis
             // off the vertex normal.
-            let incoming = frame.to_global_direction(Vec3::z());
+            let incoming = nominal.to_global_direction(Vec3::z());
             if let Some(b) = &s.break_before {
-                frame = frame.then(&b.to_frame()?);
+                nominal = nominal.then(&b.to_frame()?);
             }
+            // A local break moves this surface's frame and nothing else: the
+            // nominal frame stays the one carried to the next vertex, which is
+            // the return half of the pair, exact by construction.
+            let frame = match &s.local_break {
+                Some(b) if *b != CoordinateBreak::default() => nominal.then(&b.to_frame()?),
+                _ => nominal,
+            };
             frames.push(frame);
             // In the as-written spelling the axes are the rows' own, so after a
             // reflection the light runs against them; the folded spelling keeps
@@ -615,13 +646,14 @@ impl SequentialSystem {
             }
             // A mirror folds the axis; a face whose total internal reflection
             // does not (see `taffeta_core::Frame::folded`) must be declared
-            // reflective to fold it.
+            // reflective to fold it. A local break does not move the axis, so
+            // the fold is taken from the nominal orientation.
             axis = if reflective && folds {
-                let normal = frame.to_global_direction(Vec3::new(0.0, 0.0, -1.0));
+                let normal = nominal.to_global_direction(Vec3::new(0.0, 0.0, -1.0));
                 let reflected = taffeta_core::snell::reflect(&incoming, &normal);
-                frame.folded(reflected)?
+                nominal.folded(reflected)?
             } else {
-                frame
+                nominal
             };
         }
         Ok((frames, reversed))

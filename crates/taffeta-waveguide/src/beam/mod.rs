@@ -66,12 +66,14 @@
 //! `R · (π/n)² / 6` below `~1 µm` for millimetre-scale optics.
 
 mod aperture;
+pub mod coherence;
 pub mod eyebox;
 mod merge;
 mod poly;
 pub mod reweight;
 mod visibility;
 
+pub use coherence::{CoherenceDetector, CoherenceMode, gaussian_coherence_length_mm, gaussian_coherence_weight};
 pub use reweight::{
     CoatingDesign, PolarizedReweightResult, PolarizedReweightStats, PolarizedReweightTable, PolarizedReweightWorkspace,
     RegionKey, ScalarDesign, ScalarReweightResult, ScalarReweightStats, ScalarReweightTable, SourcePolarization,
@@ -760,6 +762,7 @@ impl DetectorBeam {
 pub struct DetectorBeamPhase {
     path_at_origin: CompensatedSum,
     gradient: [f64; 2],
+    direction: Vec3,
 }
 
 impl DetectorBeamPhase {
@@ -772,9 +775,20 @@ impl DetectorBeamPhase {
         path.value()
     }
 
+    /// Unit incident propagation direction in world coordinates at the detector.
+    ///
+    /// This is the direction used to rotate the world-frame complex field into
+    /// the detector's local `(x, y)` transverse frame (the same detector-frame
+    /// convention as [`Eyebox::stokes_map`](crate::Eyebox::stokes_map)).
+    #[must_use]
+    pub fn incident_direction(&self) -> Vec3 {
+        self.direction
+    }
+
     /// Optical path in mm of this footprint minus another at the same position.
     ///
-    /// Both footprints must be on the same detector and from the same launch.
+    /// Both footprints must use the same detector coordinates and phase
+    /// reference. Footprints from one launch share that reference.
     #[must_use]
     pub fn difference_mm(&self, other: &Self, position: [f64; 2]) -> f64 {
         let mut difference = self.path_at_origin;
@@ -1298,6 +1312,7 @@ impl<'a> BeamTracer<'a> {
                                     phases.push(DetectorBeamPhase {
                                         path_at_origin,
                                         gradient: [n1.re * local_dir.x, n1.re * local_dir.y],
+                                        direction: beam.direction,
                                     });
                                 }
                             }

@@ -50,7 +50,7 @@ use crate::trace::{DetectorHit, PolarizedTraceResult, TraceResult};
 
 /// Read detector x/y in the ray's transverse plane, using the inverse of
 /// the shortest rotation from the ray to detector +z.
-fn detector_axes(frame: &Frame, direction: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn detector_axes(frame: &Frame, direction: Vec3) -> (Vec3, Vec3) {
     let k = frame.to_local_direction(direction).normalize();
     let cos = k.z;
     let sin_squared = k.x * k.x + k.y * k.y;

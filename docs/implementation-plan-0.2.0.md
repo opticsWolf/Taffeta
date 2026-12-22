@@ -54,6 +54,11 @@ the tag.
 ### A1. D2: coherent and partially coherent summation (opt-in)
 Design: `plan-2026-12.md` §"Detector response and coherence", D2.
 
+Implemented for polarized, unmerged M1 beams. The detector passes the fringe,
+energy, isolation and coherence-limit checks below. See the
+[D2 coherence report](d2-coherence-report.md) for the pupil-expander comparison
+and the centroid quadrature used for crossing beams.
+
 - Add `CoherenceMode { Incoherent (default), Coherent, PartiallyCoherent }` to
   the detector deposit.
   - **Coherent:** sum complex Jones fields per cell, carrying the optical path
@@ -129,10 +134,13 @@ Design: P3.
 Design: `plan-2026-12.md` §"Monte Carlo manufacturing tolerances from ISO 10110"
 and §"ISO 10110 drawing sheet".
 
-- **T1:** `ShiftedMaterial`, `SagDelta`, `SequentialSystem::perturbed`, and local
-  break/return pairs. Each Format 1 tolerance code maps to one perturbation.
-- **T2–T4:** Monte Carlo sampling with Sobol points (K2), compensators, and
-  metrics with error bars.
+- **T1:** Implemented `ShiftedMaterial`, `SagDelta`,
+  `SequentialSystem::perturbed`, and local break/return pairs. See the
+  [T1 report](t1-perturbation-report.md) for engine tests and the Format 1
+  callouts that can use those hooks.
+- **T2–T4:** Map supported Format 1 callouts to perturbations, report
+  unsupported callouts, and add Monte Carlo sampling with Sobol points (K2),
+  compensators, and metrics with error bars.
 - **T6:** inverse tolerancing, i.e. a budget from a target yield.
 - **T7:** generated ISO 10110 drawing sheets. T7a P1/P2 are already in the
   schema; P3 stays on demand. **T7 depends on A8:** it renders the cross
@@ -179,6 +187,11 @@ Design: `plan-2026-12.md` §"Export".
 - **Acceptance:** the wheel bench repeats the gain; results are unchanged.
 
 ### B2. Runtime SIMD dispatch for the packet kernel
+
+Implemented with four-lane SIMD on CPUs meeting the pulp V3 feature check and
+a portable fallback. The [B2 SIMD report](b2-simd-report.md) records the
+cross-dispatch tests and baseline x86-64 measurements.
+
 - Measured: Cooke bundle 3.22–3.26× with the default SSE2 build, against 5.47×
   with `x86-64-v3` plus PGO.
 - Add runtime dispatch, for example with `multiversion`, on the hot packet
@@ -235,6 +248,8 @@ Design: `plan-2026-12.md` §"Optional: cheaper detector Stokes deposit".
 ## Track C: coverage, hygiene and shipping
 
 ### C1. Coverage gaps
+
+Implemented and measured in the [C1 coverage report](c1-coverage-report.md).
 - **L4 ray differentials:**
   - benchmark them on a curved or freeform scene;
   - give hero-wavelength `Split` bundles per-companion footprints, so hero

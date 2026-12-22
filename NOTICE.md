@@ -11,6 +11,7 @@ starts with a header comment naming the source repository, commit and path
 | [Optiland](https://github.com/optiland/optiland) (`.references/Optiland/`) | MIT | 2024 Kramer Harrison | `031cca3722b363f90b7180ee9ca71e87716cf5d8` | Design reference, validation oracle |
 | [refractiveindex.info database](https://refractiveindex.info) | CC0 1.0 | public domain | — | Material data, including the visible Ag/Johnson and Al/Rakić subsets in `taffeta-coatings` |
 | [navette](https://crates.io/crates/navette) | MPL-2.0 | opticsWolf | crates.io 0.12.0 | Dependency (coatings and thin films in taffeta-coatings; dispersion basis in taffeta-materials; colour and photometry in taffeta-color) |
+| [pulp](https://github.com/sarah-quinones/pulp/) | MIT | sarah quiñones | crates.io 0.22.3 | Dependency (runtime SIMD dispatch in taffeta-seq). See [binary dependency notices](licenses/Pulp-dependencies-MIT.txt). |
 | [ndarray](https://crates.io/crates/ndarray) | MIT OR Apache-2.0 | ndarray developers | crates.io 0.16 | Dependency (navette's grid type, taffeta-materials) |
 | [serde_yaml_ng](https://crates.io/crates/serde_yaml_ng) | MIT | acatton and contributors | crates.io 0.10 | Dependency (taffeta-materials YAML loader) |
 | [spade](https://crates.io/crates/spade) | MIT OR Apache-2.0 | Stefan Altmayer (Stoeoef) and contributors | crates.io 2.15 | Dependency (Delaunay source triangulation for Sobol ray tubes in taffeta-core) |

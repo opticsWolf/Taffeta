@@ -19,8 +19,8 @@ use support::{LAMBDA_NM, air, n_glass};
 use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_core::coating::IdealCoating;
 use taffeta_core::geometry::Conic;
-use taffeta_core::interaction::Absorbing;
-use taffeta_core::irradiance::{DifferentialEstimator, MapGrid, SubBin};
+use taffeta_core::interaction::{Absorbing, Refractive};
+use taffeta_core::irradiance::{DifferentialEstimator, MapGrid, RayTubes, SubBin};
 use taffeta_core::material::Constant;
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Aperture, Coating, Frame, Material, Ray, Surface, Vec3};
@@ -65,6 +65,48 @@ fn partial_mirror_scene() -> core::result::Result<(Scene, usize), taffeta_wavegu
         .named("eye"),
     );
     Ok((cascade.scene, detector))
+}
+
+/// Curved-plate fixture: flat glass entry at z = 0, spherical exit at z = 4 mm
+/// (radius `radius_mm`), and an absorbing detector plane at `detector_z`.
+fn curved_plate_scene(
+    radius_mm: f64,
+    detector_z: f64,
+) -> core::result::Result<(Scene, usize), taffeta_waveguide::Error> {
+    let glass = n_glass(1.52);
+    let mut scene = Scene::new();
+    scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
+                .with_frame(Frame::identity())
+                .with_aperture(Aperture::rectangular(12.0, 12.0)),
+            air(),
+            glass.clone(),
+        )
+        .named("flat_entry"),
+    );
+    scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::sphere(radius_mm)?), Arc::new(Refractive::default()))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 4.0))?)
+                .with_aperture(Aperture::rectangular(12.0, 12.0)),
+            glass,
+            air(),
+        )
+        .named("curved_outer_face"),
+    );
+    let det = scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, detector_z))?)
+                .with_aperture(Aperture::rectangular(20.0, 20.0)),
+            air(),
+            air(),
+        )
+        .detector()
+        .named("curved_eye"),
+    );
+    Ok((scene, det))
 }
 
 fn m1_reference(
@@ -417,6 +459,99 @@ fn h2_facet_fixture(
 }
 
 #[test]
+fn curved_plate_differentials_match_ray_tubes_and_close_energy() -> TestResult {
+    let (scene, det) = curved_plate_scene(-40.0, 12.0)?;
+    let half_w = 1.5;
+    let half_h = 1.5;
+    let nx = 16_usize;
+    let ny = 16_usize;
+    let source = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
+        .with_pupil(PupilGrid::square(half_w, half_h, nx, ny)?)?;
+    let rays: Vec<Ray> = source.rays()?.into_iter().map(|r| r.ray).collect();
+    let pupil_area = (2.0 * half_w) * (2.0 * half_h);
+    let cell_area = pupil_area / rays.len() as f64;
+    let eye = Eyebox::new(det, 32, 32, (-4.0, 4.0), (-4.0, 4.0), 1, 1)?;
+    let grid = eye.grid();
+    let cfg = TraceConfig::deterministic();
+
+    // 1. L3 RayTubes reference and L4 differential map from the same rays.
+    let results = Tracer::new(&scene, &cfg).trace(&rays)?;
+    let tube_map = eye.irradiance_map(&RayTubes::new(), &scene, &source, &results, 0, 0)?;
+    let diff_results = Tracer::new(&scene, &cfg)
+        .with_differential_cell_area(cell_area)
+        .trace(&rays)?;
+    let est = DifferentialEstimator::new();
+    let diff_map = eye.irradiance_map_differentials(&est, &scene, &diff_results)?;
+    assert!(!diff_map.folds.warn, "curved plate far from focus has no fold warning");
+
+    let hit_energy: f64 = diff_results
+        .iter()
+        .flat_map(|r| r.detector_hits.iter())
+        .filter(|h| h.surface == det)
+        .map(|h| h.energy)
+        .sum();
+    let accounted = diff_map.energy() + diff_map.energy_report.outside_energy;
+    let energy_rel = (accounted - hit_energy).abs() / hit_energy;
+    assert!(energy_rel < 1e-12, "curved plate energy imbalance: {energy_rel:.3e}");
+    assert_eq!(diff_map.energy_report.invalid_rays, 0);
+
+    // 2. Interior-cell agreement against the L3 RayTubes map.
+    let tube_peak = tube_map.values.iter().copied().fold(0.0_f64, f64::max);
+    let mut sq = 0.0;
+    let mut max_rel = 0.0_f64;
+    let mut interior = 0_usize;
+    for iy in 2..(grid.ny - 2) {
+        for ix in 2..(grid.nx - 2) {
+            let idx = iy * grid.nx + ix;
+            let vt = tube_map.values[idx];
+            let vd = diff_map.values[idx];
+            if vt < 0.2 * tube_peak {
+                continue;
+            }
+            // Require the 3x3 neighbourhood to stay on the same smooth side.
+            let mut smooth = true;
+            for dy in -1_isize..=1 {
+                for dx in -1_isize..=1 {
+                    let j = ((iy as isize + dy) as usize) * grid.nx + (ix as isize + dx) as usize;
+                    if (tube_map.values[j] - vt).abs() > 0.05 * vt {
+                        smooth = false;
+                        break;
+                    }
+                }
+                if !smooth {
+                    break;
+                }
+            }
+            if !smooth {
+                continue;
+            }
+            let rel = (vd - vt).abs() / vt;
+            max_rel = max_rel.max(rel);
+            sq += rel * rel;
+            interior += 1;
+        }
+    }
+    assert!(interior >= 20, "expected >= 20 smooth interior cells, got {interior}");
+    let rms_rel = (sq / interior as f64).sqrt();
+    println!(
+        "curved plate diff-vs-tubes: interior={interior} rms_rel={:.4}% max_rel={:.4}% energy_rel={energy_rel:.2e}",
+        rms_rel * 100.0,
+        max_rel * 100.0
+    );
+    assert!(
+        rms_rel < 0.01,
+        "curved plate RMS rel {:.4}% exceeds 1%",
+        rms_rel * 100.0
+    );
+    assert!(
+        max_rel < 0.02,
+        "curved plate max rel {:.4}% exceeds 2%",
+        max_rel * 100.0
+    );
+    Ok(())
+}
+
+#[test]
 fn polarized_h2_facet_array_differentials_match_roulette_ci() -> TestResult {
     let (scene, det, input_dir, half_width, extent_x) = h2_facet_fixture(8, 9.0, -6.0, 40.0, 90.0)?;
     let eye = Eyebox::new(det, 24, 8, extent_x, (-2.0, 2.0), 1, 1)?;
@@ -739,6 +874,65 @@ fn bench_waveguide_differentials_and_10m_reference() -> TestResult {
     println!(
         "L4_WG_BENCH rays={}: trace_off={om:.3}ms [{o0:.3}..{o1:.3}] trace_on={tm:.3}ms [{t0:.3}..{t1:.3}] ({:.2}x) est={em:.3}ms [{e0:.3}..{e1:.3}]",
         bench_rays.len(),
+        tm / om
+    );
+    Ok(())
+}
+
+/// Curved-plate L4 cost benchmark (median/range of 10 runs): trace off, trace
+/// with per-ray differentials, and differential-estimator splat on a spherical
+/// exit face (`R = -40 mm`).
+#[test]
+#[ignore = "release benchmark: curved-plate L4 differential trace/estimator cost"]
+fn bench_curved_plate_differentials_cost() -> TestResult {
+    let (scene, det) = curved_plate_scene(-40.0, 12.0)?;
+    let half_w = 1.5;
+    let half_h = 1.5;
+    let source = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
+        .with_pupil(PupilGrid::square(half_w, half_h, 64, 64)?)?;
+    let rays: Vec<Ray> = source.rays()?.into_iter().map(|r| r.ray).collect();
+    let pupil_area = (2.0 * half_w) * (2.0 * half_h);
+    let cell_area = pupil_area / rays.len() as f64;
+    let eye = Eyebox::new(det, 32, 32, (-4.0, 4.0), (-4.0, 4.0), 1, 1)?;
+    let grid = eye.grid();
+    let cfg = TraceConfig::deterministic();
+    let est = DifferentialEstimator::new();
+
+    let mut off_ms = Vec::new();
+    let mut on_trace_ms = Vec::new();
+    let mut on_est_ms = Vec::new();
+    for _ in 0..10 {
+        let t0 = Instant::now();
+        let res_off = Tracer::new(&scene, &cfg).trace(&rays)?;
+        let dt_off = t0.elapsed().as_secs_f64() * 1e3;
+        std::hint::black_box(&res_off);
+        off_ms.push(dt_off);
+
+        let t1 = Instant::now();
+        let res_on = Tracer::new(&scene, &cfg)
+            .with_differential_cell_area(cell_area)
+            .trace(&rays)?;
+        let dt_on = t1.elapsed().as_secs_f64() * 1e3;
+        on_trace_ms.push(dt_on);
+
+        let t2 = Instant::now();
+        let map = eye.irradiance_map_differentials(&est, &scene, &res_on)?;
+        let dt_est = t2.elapsed().as_secs_f64() * 1e3;
+        std::hint::black_box(&map);
+        on_est_ms.push(dt_est);
+    }
+    let stats = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        (0.5 * (v[4] + v[5]), v[0], v[9])
+    };
+    let (om, o0, o1) = stats(off_ms);
+    let (tm, t0, t1) = stats(on_trace_ms);
+    let (em, e0, e1) = stats(on_est_ms);
+    println!(
+        "L4_WG_CURVED_BENCH rays={} grid={}x{} R=-40: trace_off={om:.3}ms [{o0:.3}..{o1:.3}] trace_on={tm:.3}ms [{t0:.3}..{t1:.3}] ({:.2}x) est={em:.3}ms [{e0:.3}..{e1:.3}]",
+        rays.len(),
+        grid.nx,
+        grid.ny,
         tm / om
     );
     Ok(())

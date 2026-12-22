@@ -25,9 +25,11 @@ use crate::fresnel::Index;
 
 pub mod library;
 pub mod lines;
+pub mod shifted;
 
 pub use library::MaterialLibrary;
 pub use lines::{Abbe, FRAUNHOFER_LINES};
+pub use shifted::ShiftedMaterial;
 
 /// Ambient conditions for temperature- and pressure-dependent materials.
 #[derive(Debug, Clone, Copy, PartialEq)]

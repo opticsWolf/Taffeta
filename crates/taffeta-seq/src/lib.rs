@@ -85,6 +85,7 @@ pub mod field;
 pub mod footprint;
 pub mod packet;
 pub mod paraxial;
+pub mod perturbation;
 pub mod polarized;
 pub mod presets;
 pub mod system;
@@ -97,6 +98,7 @@ pub use packet::{
     BundleOptions, BundleRay, PacketProgram, PolarizedBundleRay, PolarizedFieldRay, trace_bundle,
     trace_polarized_bundle, trace_polarized_field_bundle,
 };
+pub use perturbation::SurfacePerturbation;
 pub use polarized::{PolarizedStep, PolarizedTrace, trace_polarized, trace_polarized_field, trace_polarized_recording};
 pub use system::{
     ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole,

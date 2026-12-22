@@ -665,9 +665,9 @@ fn unbiased_scalar_and_stokes_on_40_facet_array() -> TestResult {
     Ok(())
 }
 
-/// 256-seed unbiasedness (scalar and Stokes) on the 2-D expansion plate.
-#[test]
-fn unbiased_256_seeds_scalar_and_stokes_on_2d_plate() -> TestResult {
+/// Higher-seed unbiasedness run (scalar and Stokes) on the 2-D expansion plate
+/// used by both the 256-seed gate and the ignored large-seed watch bench.
+fn check_2d_plate_bias(seeds: u64) -> TestResult {
     let f = build_2d_plate_fixture((2, 2))?;
     let mut det_cfg = TraceConfig::deterministic()
         .with_energy_cutoff(1e-9)
@@ -690,7 +690,6 @@ fn unbiased_256_seeds_scalar_and_stokes_on_2d_plate() -> TestResult {
         .with_max_depth(256)
         .with_eyebox(f.eye);
 
-    let seeds = 256_u64;
     let mut scalar_samples = Vec::with_capacity(seeds as usize);
     let mut s0_samples = Vec::with_capacity(seeds as usize);
     let mut s1_samples: Vec<Vec<f64>> = Vec::with_capacity(seeds as usize);
@@ -710,11 +709,11 @@ fn unbiased_256_seeds_scalar_and_stokes_on_2d_plate() -> TestResult {
     }
 
     let z_scalar = worst_z_score(&scalar_samples, &ref_scalar);
-    println!("UNBIASED | 2-D plate | scalar | {z_scalar:.2} SE");
+    println!("UNBIASED | 2-D plate | scalar | {z_scalar:.2} SE (seeds={seeds})");
     assert!(z_scalar <= 3.0, "2-D plate scalar M3 bias {z_scalar:.2} SE > 3.0");
     let ref_s0: Vec<f64> = ref_stokes.iter().map(|v| v.s0).collect();
     let z_s0 = worst_z_score(&s0_samples, &ref_s0);
-    println!("UNBIASED | 2-D plate | Stokes S0 | {z_s0:.2} SE");
+    println!("UNBIASED | 2-D plate | Stokes S0 | {z_s0:.2} SE (seeds={seeds})");
     assert!(z_s0 <= 3.0, "2-D plate Stokes S0 M3 bias {z_s0:.2} SE > 3.0");
     for (name, samples, ref_tot) in [
         ("S1", &s1_samples, ref_stokes.iter().map(|v| v.s1).sum::<f64>()),
@@ -726,10 +725,24 @@ fn unbiased_256_seeds_scalar_and_stokes_on_2d_plate() -> TestResult {
         let var = totals.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / f64::from((seeds - 1) as u32);
         let se = (var / f64::from(seeds as u32)).sqrt();
         let z = if se > 1e-15 { (mean - ref_tot).abs() / se } else { 0.0 };
-        println!("UNBIASED | 2-D plate | Stokes {name} | {z:.2} SE");
+        println!("UNBIASED | 2-D plate | Stokes {name} | {z:.2} SE (seeds={seeds})");
         assert!(z <= 3.0, "2-D plate Stokes {name} M3 bias {z:.2} SE > 3.0");
     }
     Ok(())
+}
+
+/// 256-seed unbiasedness (scalar and Stokes) on the 2-D expansion plate.
+#[test]
+fn unbiased_256_seeds_scalar_and_stokes_on_2d_plate() -> TestResult {
+    check_2d_plate_bias(256)
+}
+
+/// Higher-seed M3 watch gate on the 2-D expansion plate (settles the 2.90 SE
+/// 256-seed reading against the 3.0 SE gate).
+#[test]
+#[ignore = "release M3 watch bench: 4096-seed scalar/Stokes bias on the 2-D plate"]
+fn bench_m3_4096_seed_2d_plate_bias() -> TestResult {
+    check_2d_plate_bias(4096)
 }
 
 /// Adversarial importance table stays unbiased over 256 seeds, enforces

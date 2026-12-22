@@ -131,10 +131,7 @@ impl<'a> PacketProgram<'a> {
             return trace_scalar(self.system, rays, &self.indices, options.reference, out);
         }
         let mut buffers = TraceBuffers::default();
-        for chunk in rays.chunks(4) {
-            self.trace_packet(chunk, options.reference, &mut buffers, out)?;
-        }
-        Ok(())
+        self.trace_bundle_scalar(rays, options.reference, &mut buffers, out)
     }
 }
 
@@ -165,9 +162,7 @@ pub fn trace_bundle(
             .flatten();
         if let Some(program) = program {
             let mut buffers = TraceBuffers::default();
-            for chunk in group.chunks(4) {
-                program.trace_packet(chunk, options.reference, &mut buffers, out)?;
-            }
+            program.trace_bundle_scalar(group, options.reference, &mut buffers, out)?;
         } else {
             trace_scalar(system, group, &indices, options.reference, out)?;
         }

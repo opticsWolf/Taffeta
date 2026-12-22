@@ -13,6 +13,7 @@ mod support;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use support::oracle::{Draws, Face, Optic, walk};
 use support::planes::{N_GLASS, amici as amici_planes, bare, roof_pentaprism as roof_pentaprism_planes};
@@ -21,9 +22,11 @@ use support::{LAMBDA_NM, air, n_glass};
 use taffeta_core::aperture::ApertureShape;
 use taffeta_core::interaction::Absorbing;
 use taffeta_core::nalgebra::{Matrix3, Rotation3, Unit};
+use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Aperture, BranchKind, Conic, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    PathRecord, RoofedFace, Scene, SceneSurface, TraceConfig, Tracer, amici_roof, amici_roof_at, roof_pentaprism,
+    PathRecord, RoofedFace, Scene, SceneSurface, Sequence, TraceConfig, Tracer, amici_roof, amici_roof_at,
+    roof_pentaprism,
 };
 
 /// Errors and refusals of the fixtures.
@@ -781,4 +784,101 @@ fn the_roof_pentaprism_keeps_a_quarter_turn_and_three_reflections() -> Result<()
         );
     }
     Ok(())
+}
+
+/// Generates a deterministic batch of rays aimed through the Amici roof.
+fn amici_bench_rays(count: usize, seed: u64) -> Result<Vec<Ray>, Failure> {
+    let mut rays = Vec::with_capacity(count);
+    let slant_max = 0.4_f64.to_radians();
+    for i in 0..count {
+        #[allow(clippy::cast_possible_truncation)]
+        let u = Sequence::Pseudo.point::<4>(i as u32, seed);
+        let x = 11.0 + 4.0 * u[0];
+        let z = -4.0 + 8.0 * u[1];
+        let slant = (u[2] - 0.5) * 2.0 * slant_max;
+        let lift = (u[3] - 0.5) * 2.0 * slant_max;
+        let direction = Vec3::new(slant.sin() * lift.cos(), slant.cos() * lift.cos(), lift.sin()).normalize();
+        let entry = Vec3::new(x, 0.0, z);
+        let origin = entry - direction * 8.0;
+        rays.push(Ray::new(origin, direction, LAMBDA_NM, 1.0)?);
+    }
+    Ok(rays)
+}
+
+/// Generates a deterministic batch of rays aimed through the roof pentaprism.
+fn pentaprism_bench_rays(count: usize, seed: u64) -> Result<Vec<Ray>, Failure> {
+    let mut rays = Vec::with_capacity(count);
+    let slant_max = 0.4_f64.to_radians();
+    for i in 0..count {
+        #[allow(clippy::cast_possible_truncation)]
+        let u = Sequence::Pseudo.point::<4>(i as u32, seed ^ 0x9E37_79B9);
+        let x = 10.0 + 4.0 * u[0];
+        let z = -4.0 + 8.0 * u[1];
+        let slant = (u[2] - 0.5) * 2.0 * slant_max;
+        let lift = (u[3] - 0.5) * 2.0 * slant_max;
+        let direction = Vec3::new(slant.sin(), slant.cos() * lift.cos(), lift.sin()).normalize();
+        let entry = Vec3::new(x, 0.0, z);
+        let origin = entry - direction * 8.0;
+        rays.push(Ray::new(origin, direction, LAMBDA_NM, 1.0)?);
+    }
+    Ok(rays)
+}
+
+fn roof_bench_medians(scene: &Scene, rays: &[Ray], cfg: &TraceConfig) -> (f64, f64, f64, f64, f64, f64, f64) {
+    let jones = JonesVector::linear_horizontal();
+    let mut scalar_ms = Vec::with_capacity(7);
+    let mut pol_ms = Vec::with_capacity(7);
+    let mut mean_interactions = 0.0;
+    // Warm up both code paths before timing.
+    let warm = Tracer::new(scene, cfg).trace(rays).unwrap();
+    let _ = Tracer::new(scene, cfg).trace_polarized(rays, &jones).unwrap();
+    for run in 0..7 {
+        let t0 = Instant::now();
+        let res = Tracer::new(scene, cfg).trace(rays).unwrap();
+        let dt = t0.elapsed().as_secs_f64() * 1e3;
+        if run == 0 {
+            let n = res.len() as f64;
+            mean_interactions = res.iter().map(|r| f64::from(r.interactions)).sum::<f64>() / n;
+            let _ = warm;
+        }
+        std::hint::black_box(&res);
+        scalar_ms.push(dt);
+
+        let t1 = Instant::now();
+        let res_p = Tracer::new(scene, cfg).trace_polarized(rays, &jones).unwrap();
+        let dtp = t1.elapsed().as_secs_f64() * 1e3;
+        std::hint::black_box(&res_p);
+        pol_ms.push(dtp);
+    }
+    let stats = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        (v[3], v[0], v[6])
+    };
+    let (sm, s0, s1) = stats(scalar_ms);
+    let (pm, p0, p1) = stats(pol_ms);
+    (sm, s0, s1, pm, p0, p1, mean_interactions)
+}
+
+#[test]
+#[ignore = "release wall-clock benchmark for the Amici roof and roof pentaprism"]
+fn bench_roof_prisms_wall_clock() {
+    let count = 4096_usize;
+    let cfg = TraceConfig {
+        mode: taffeta_waveguide::TraceMode::Deterministic,
+        energy_cutoff: 1e-18,
+        max_depth: 32,
+        ..TraceConfig::default()
+    };
+    let amici = amici_roof(LEG_MM, LENGTH_MM).unwrap();
+    let amici_rays = amici_bench_rays(count, 0xA11C_1000).unwrap();
+    let (as_m, as_lo, as_hi, ap_m, ap_lo, ap_hi, a_int) = roof_bench_medians(amici.scene(), &amici_rays, &cfg);
+
+    let penta = roof_pentaprism(25.0).unwrap();
+    let penta_rays = pentaprism_bench_rays(count, 0x9E07_0000).unwrap();
+    let (ps_m, ps_lo, ps_hi, pp_m, pp_lo, pp_hi, p_int) = roof_bench_medians(penta.scene(), &penta_rays, &cfg);
+
+    println!(
+        "ROOF_WALL_BENCH rays={count} | amici scalar={as_m:.3}ms [{as_lo:.3}..{as_hi:.3}] pol={ap_m:.3}ms [{ap_lo:.3}..{ap_hi:.3}] mean_interactions={a_int:.1} | \
+         pentaprism scalar={ps_m:.3}ms [{ps_lo:.3}..{ps_hi:.3}] pol={pp_m:.3}ms [{pp_lo:.3}..{pp_hi:.3}] mean_interactions={p_int:.1}"
+    );
 }

@@ -17,6 +17,7 @@ license-files = [
     "licenses/OpticsLab-MIT.txt",
     "licenses/tpt-optics-MIT.txt",
     "licenses/Optiland-MIT.txt",
+    "licenses/Pulp-dependencies-MIT.txt",
 ]
 dependencies = ["numpy>=1.21"]
 keywords = ["optics", "ray-tracing", "lens-design", "waveguide", "coatings"]

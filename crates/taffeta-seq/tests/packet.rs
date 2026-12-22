@@ -635,6 +635,12 @@ fn packet_release_cost() {
         721.0 / packet,
         scalar / packet
     );
+    println!(
+        "B2_COOKE scalar={:.0} packet={:.0} ratio={:.2}x",
+        721.0 / scalar,
+        721.0 / packet,
+        scalar / packet
+    );
 
     let launcher = Launcher::new(&system, NM)
         .unwrap()
@@ -803,6 +809,14 @@ fn polarized_packet_release_cost() {
             best[3] / best[0],
             best[4] / best[0],
             best[1] / best[2]
+        );
+        println!(
+            "B2_POL scene=\"{name}\" field_over_packet_scalar={:.2}x op_over_packet_scalar={:.2}x prt_over_packet_scalar={:.2}x field_over_scalar_pol={:.2}x op_over_scalar_pol={:.2}x",
+            best[1] / best[0],
+            best[3] / best[0],
+            best[4] / best[0],
+            best[1] / best[2],
+            best[3] / best[2]
         );
     }
 }

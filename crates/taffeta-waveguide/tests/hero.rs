@@ -9,7 +9,8 @@ use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_color::{Observer, XyzMap, cmf, illuminant_d65, lines_to_xyz, xy};
 use taffeta_core::coating::{Coating, IdealCoating};
 use taffeta_core::geometry::Conic;
-use taffeta_core::interaction::Absorbing;
+use taffeta_core::interaction::{Absorbing, Refractive};
+use taffeta_core::irradiance::DifferentialEstimator;
 use taffeta_core::material::{Constant, Material};
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::sampling::{DiscreteSpacing, SampleAllocation, Sequence, SpectralLine, SpectralSource, Spectrum};
@@ -697,18 +698,331 @@ fn hero_determinism_bit_identical_at_1_4_8_threads() {
     }
 }
 
+/// Builds the dispersive N-SF11 equilateral prism fixture used by hero tests.
+fn dispersive_prism_fixture() -> (Scene, usize) {
+    let glass = presets().get("N-SF11").unwrap();
+    let mut prism = PrismBuilder::new(glass, air(), PrismSection::equilateral(20.0).unwrap())
+        .length_mm(20.0)
+        .unwrap()
+        .build()
+        .unwrap();
+    let det_surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+        .with_frame(Frame::from_tilts_deg(Vec3::new(25.0, 4.0, 0.0), 0.0, 90.0, 0.0).unwrap())
+        .with_aperture(Aperture::rectangular(25.0, 15.0));
+    let det_id = prism.scene.push(
+        SceneSurface::new(det_surface, air(), air())
+            .with_role(SurfaceRole::Detector)
+            .named("prism_detector"),
+    );
+    (prism.scene, det_id)
+}
+
+fn prism_stochastic_source(domain: WavelengthDomain, sequence: Sequence) -> StochasticSource {
+    let launch_dir = Vec3::new(0.95, 0.312_249_9, 0.0).normalize();
+    StochasticSource::with_axes(Vec3::new(-18.0, 5.0, 0.0), launch_dir, Vec3::z(), 550.0)
+        .unwrap()
+        .with_pupil(PupilDomain::Rectangle {
+            half_x_mm: 0.5,
+            half_y_mm: 0.5,
+        })
+        .unwrap()
+        .with_wavelength(domain)
+        .unwrap()
+        .with_sequence(sequence)
+}
+
+fn prism_detector_config() -> TraceConfig {
+    TraceConfig {
+        mode: TraceMode::Deterministic,
+        max_depth: 12,
+        energy_cutoff: 1e-6,
+        ..TraceConfig::default()
+    }
+}
+
+/// Dispersive N-BK7 slab with a flat entry face and curved spherical exit face
+/// (R = -40 mm) plus an absorbing detector at z = 12 mm.
+fn dispersive_curved_plate_fixture() -> (Scene, usize) {
+    let glass = presets().get("N-BK7").unwrap();
+    let mut scene = Scene::new();
+    scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Refractive::default()))
+                .with_frame(Frame::identity())
+                .with_aperture(Aperture::rectangular(12.0, 12.0)),
+            air(),
+            glass.clone(),
+        )
+        .named("flat_entry"),
+    );
+    scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::sphere(-40.0).unwrap()), Arc::new(Refractive::default()))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 4.0)).unwrap())
+                .with_aperture(Aperture::rectangular(12.0, 12.0)),
+            glass,
+            air(),
+        )
+        .named("curved_outer"),
+    );
+    let det = scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 12.0)).unwrap())
+                .with_aperture(Aperture::rectangular(20.0, 20.0)),
+            air(),
+            air(),
+        )
+        .detector()
+        .named("curved_eye"),
+    );
+    (scene, det)
+}
+
+fn curved_plate_source(domain: WavelengthDomain, sequence: Sequence) -> StochasticSource {
+    StochasticSource::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), 550.0)
+        .unwrap()
+        .with_pupil(PupilDomain::Rectangle {
+            half_x_mm: 1.5,
+            half_y_mm: 1.5,
+        })
+        .unwrap()
+        .with_wavelength(domain)
+        .unwrap()
+        .with_sequence(sequence)
+}
+
 #[test]
-fn hero_refuses_differentials_clearly() {
-    let (scene, _det) = free_space_detector_scene();
-    let cfg = TraceConfig::default();
-    let tracer = Tracer::new(&scene, &cfg).with_differentials();
-    let imp = HeroImportance::visible_white();
-    let src = StochasticSource::new(Vec3::zeros(), Vec3::z(), 550.0).unwrap();
-    let ray = src.sample_hero_ray::<4>(0, 1, 1.0, &imp).unwrap();
-    let err = tracer.trace_one_hero(&ray, &HeroConfig::default(), 1);
-    assert!(err.is_err());
-    let err_p = tracer.trace_one_hero_polarized(&ray, &JonesVector::linear_horizontal(), &HeroConfig::default(), 1);
-    assert!(err_p.is_err());
+fn monochromatic_hero_differentials_match_scalar_footprints() {
+    let wl = 532.0;
+    let domain = WavelengthDomain::Fixed(wl);
+    let imp = HeroImportance::new(&domain, &HeroDensity::Radiometry).unwrap();
+    let hero_cfg = HeroConfig::for_colour();
+    let (scene, _det) = dispersive_prism_fixture();
+    let det_cfg = prism_detector_config();
+    let src = prism_stochastic_source(domain.clone(), Sequence::Pseudo);
+    let rays = src.sample_batch(8, 42).unwrap();
+    let hero_rays = src.sample_hero_batch::<4>(8, 42, &imp).unwrap();
+    let area = 0.01_f64;
+
+    let scalar_tracer = Tracer::new(&scene, &det_cfg).with_differential_cell_area(area);
+    let refs = scalar_tracer.trace(&rays).unwrap();
+    let hero_s = scalar_tracer.trace_hero(&hero_rays, &hero_cfg).unwrap();
+    let jones = JonesVector::linear_horizontal();
+    let hero_p = scalar_tracer
+        .trace_hero_polarized(&hero_rays, &jones, &hero_cfg)
+        .unwrap();
+
+    for i in 0..rays.len() {
+        let ref_fps = refs[i].detector_footprints();
+        assert_eq!(
+            hero_s[i].detector_hits.len(),
+            refs[i].detector_hits.len(),
+            "ray {i}: hero scalar hit count"
+        );
+        let hero_fps = hero_s[i].detector_footprints();
+        assert_eq!(
+            hero_fps.len(),
+            hero_s[i].detector_hits.len(),
+            "ray {i}: hero scalar fps"
+        );
+        for (h_idx, ((hh, hf), (rh, &rf))) in hero_s[i]
+            .detector_hits
+            .iter()
+            .zip(hero_fps)
+            .zip(refs[i].detector_hits.iter().zip(ref_fps))
+            .enumerate()
+        {
+            assert_eq!(hh.surface, rh.surface, "ray {i} hit {h_idx} surface");
+            assert!((hh.point - rh.point).norm() < 1e-12, "ray {i} hit {h_idx} point");
+            assert!((hh.weights[0] - rh.energy).abs() < 1e-12, "ray {i} hit {h_idx} energy");
+            assert!((hf[0].du - rf.du).norm() < 1e-12, "ray {i} hit {h_idx} scalar du");
+            assert!((hf[0].dv - rf.dv).norm() < 1e-12, "ray {i} hit {h_idx} scalar dv");
+            assert_eq!(hf[0].folded, rf.folded, "ray {i} hit {h_idx} scalar folded");
+            assert_eq!(hf[0].valid, rf.valid, "ray {i} hit {h_idx} scalar valid");
+        }
+
+        let pol_fps = hero_p[i].detector_footprints();
+        assert_eq!(
+            hero_p[i].detector_hits.len(),
+            refs[i].detector_hits.len(),
+            "ray {i}: hero polarized hit count"
+        );
+        assert_eq!(pol_fps.len(), hero_p[i].detector_hits.len(), "ray {i}: hero pol fps");
+        for (h_idx, (hp_fp, &rf)) in pol_fps.iter().zip(ref_fps).enumerate() {
+            assert!((hp_fp[0].du - rf.du).norm() < 1e-12, "ray {i} hit {h_idx} pol du");
+            assert!((hp_fp[0].dv - rf.dv).norm() < 1e-12, "ray {i} hit {h_idx} pol dv");
+            assert_eq!(hp_fp[0].folded, rf.folded, "ray {i} hit {h_idx} pol folded");
+            assert_eq!(hp_fp[0].valid, rf.valid, "ray {i} hit {h_idx} pol valid");
+        }
+    }
+}
+
+#[test]
+fn split_hero_footprints_match_per_wavelength_scalar_traces() {
+    let (scene, det_id) = dispersive_curved_plate_fixture();
+    let det_cfg = prism_detector_config();
+    let domain = d65_domain();
+    let observer = Observer::Cie1931_2deg;
+    let imp = HeroImportance::new(&domain, &HeroDensity::Color { observer }).unwrap();
+    let src = curved_plate_source(domain, Sequence::Sobol);
+    let hero_cfg = HeroConfig::for_colour();
+    let area = 0.02_f64;
+    let tracer = Tracer::new(&scene, &det_cfg).with_differential_cell_area(area);
+    let rays = src.sample_hero_batch::<4>(8, 77, &imp).unwrap();
+    let scalar_hero = tracer.trace_hero(&rays, &hero_cfg).unwrap();
+    let jones = JonesVector::linear_horizontal();
+    let pol_hero = tracer.trace_hero_polarized(&rays, &jones, &hero_cfg).unwrap();
+
+    assert!(
+        scalar_hero.iter().any(|r| r.splits > 0),
+        "curved plate must trigger Split"
+    );
+    let scalar_again = tracer.trace_hero(&rays, &hero_cfg).unwrap();
+
+    let mut saw_distinct = false;
+    let mut max_fp_diff = 0.0_f64;
+    let mut hit_counts = Vec::new();
+    for (i, ray) in rays.iter().enumerate() {
+        assert_eq!(
+            scalar_hero[i].splits, scalar_again[i].splits,
+            "ray {i}: repeat split count"
+        );
+        let fps = scalar_hero[i].detector_footprints();
+        assert_eq!(fps.len(), scalar_hero[i].detector_hits.len());
+        let pol_fps = pol_hero[i].detector_footprints();
+        assert_eq!(pol_fps.len(), pol_hero[i].detector_hits.len());
+        let repeat_fps = scalar_again[i].detector_footprints();
+        for (h_idx, _hits) in scalar_hero[i].detector_hits.iter().enumerate() {
+            assert!((repeat_fps[h_idx][0].du - fps[h_idx][0].du).norm() < 1e-15);
+            assert!((repeat_fps[h_idx][0].dv - fps[h_idx][0].dv).norm() < 1e-15);
+        }
+        let mut per_ray_fps = Vec::new();
+        for (h_idx, (hit, hit_fps)) in scalar_hero[i].detector_hits.iter().zip(fps).enumerate() {
+            let active: Vec<usize> = (0..4).filter(|&k| hit.weights[k] > 0.0).collect();
+            assert_eq!(active.len(), 1, "ray {i} hit {h_idx}: split child has one active slot");
+            let k = active[0];
+            let wl = hit.wavelengths_nm[k];
+            let orig_k = ray
+                .wavelengths
+                .wavelengths_nm
+                .iter()
+                .position(|&w| w.to_bits() == wl.to_bits())
+                .expect("hit wavelength is one of the bundle's companions");
+            let scalar_ray = taffeta_core::Ray::new(ray.origin, ray.direction, wl, ray.weights[orig_k]).unwrap();
+            let ref_res = tracer.trace(&[scalar_ray]).unwrap();
+            let ref_fps = ref_res[0].detector_footprints();
+            let ref_idx = ref_res[0]
+                .detector_hits
+                .iter()
+                .position(|rh| rh.surface == det_id && (rh.point - hit.point).norm() < 1e-7)
+                .unwrap_or_else(|| panic!("ray {i} hit {h_idx}: no matching scalar hit"));
+            let ref_hit = &ref_res[0].detector_hits[ref_idx];
+            let ref_fp = ref_fps[ref_idx];
+            assert!(
+                (hit.weights[k] - ref_hit.energy).abs() <= 1e-9 * ref_hit.energy.max(1e-30),
+                "ray {i} hit {h_idx} λ={wl}: hero weight {} vs scalar {}",
+                hit.weights[k],
+                ref_hit.energy
+            );
+            assert!(
+                (hit_fps[k].du - ref_fp.du).norm() < 1e-9,
+                "ray {i} hit {h_idx} λ={wl}: hero du {:?} vs scalar {:?}",
+                hit_fps[k].du,
+                ref_fp.du
+            );
+            assert!(
+                (hit_fps[k].dv - ref_fp.dv).norm() < 1e-9,
+                "ray {i} hit {h_idx} λ={wl}: hero dv {:?} vs scalar {:?}",
+                hit_fps[k].dv,
+                ref_fp.dv
+            );
+            assert_eq!(hit_fps[k].folded, ref_fp.folded);
+            assert_eq!(hit_fps[k].valid, ref_fp.valid);
+
+            // Polarized geometry carries the same footprint as scalar.
+            let pol_idx = pol_hero[i]
+                .detector_hits
+                .iter()
+                .position(|ph| ph.surface == hit.surface && (ph.point - hit.point).norm() < 1e-7)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "ray {i} hit {h_idx}: no polarized match for point {:?}; polarized points {:?}",
+                        hit.point,
+                        pol_hero[i].detector_hits.iter().map(|h| h.point).collect::<Vec<_>>()
+                    )
+                });
+            let pol_hit = &pol_hero[i].detector_hits[pol_idx];
+            assert!((pol_hit.point - hit.point).norm() < 1e-12);
+            let pol_fp = pol_hero[i].detector_footprints()[pol_idx][k];
+            assert!((pol_fp.du - hit_fps[k].du).norm() < 1e-12);
+            assert!((pol_fp.dv - hit_fps[k].dv).norm() < 1e-12);
+            assert_eq!(pol_fp.folded, hit_fps[k].folded);
+            assert_eq!(pol_fp.valid, hit_fps[k].valid);
+
+            per_ray_fps.push(hit_fps[k]);
+        }
+        for a in 0..per_ray_fps.len() {
+            for b in a + 1..per_ray_fps.len() {
+                let diff = (per_ray_fps[a].du - per_ray_fps[b].du)
+                    .norm()
+                    .max((per_ray_fps[a].dv - per_ray_fps[b].dv).norm());
+                max_fp_diff = max_fp_diff.max(diff);
+                if diff > 1e-10 {
+                    saw_distinct = true;
+                }
+            }
+        }
+        hit_counts.push(per_ray_fps.len());
+    }
+    assert!(
+        saw_distinct,
+        "dispersive curved plate Split footprints must differ across companions; max_diff={max_fp_diff:.3e}, hit_counts={hit_counts:?}"
+    );
+
+    let eyebox = Eyebox::new(det_id, 4, 4, (-6.0, 6.0), (-6.0, 6.0), 1, 1).unwrap();
+    let est = DifferentialEstimator::new();
+    let map = eyebox
+        .irradiance_map_hero_differentials(&est, &scene, &scalar_hero)
+        .unwrap();
+    let mut untracked = scalar_hero
+        .iter()
+        .find(|r| !r.detector_hits.is_empty())
+        .unwrap()
+        .clone();
+    untracked.detector_footprints = None;
+    assert!(
+        eyebox
+            .irradiance_map_hero_differentials(&est, &scene, &[untracked.clone()])
+            .is_err()
+    );
+    for hit in &mut untracked.detector_hits {
+        hit.surface = usize::MAX;
+    }
+    let empty = eyebox
+        .irradiance_map_hero_differentials(&est, &scene, &[untracked])
+        .unwrap();
+    assert_eq!(empty.energy(), 0.0);
+    let hit_energy: f64 = scalar_hero
+        .iter()
+        .flat_map(|r| r.detector_hits.iter())
+        .filter(|h| h.surface == det_id)
+        .map(|h| h.total_energy())
+        .sum();
+    assert!(
+        (map.energy_report.hit_energy - hit_energy).abs() <= 1e-10 * hit_energy,
+        "hero differential hit energy {} vs detector hits {}",
+        map.energy_report.hit_energy,
+        hit_energy
+    );
+    assert_eq!(map.energy_report.invalid_rays, 0);
+    let accounted = map.energy() + map.energy_report.outside_energy;
+    assert!(
+        (accounted - map.energy_report.hit_energy).abs() <= 1e-10 * hit_energy,
+        "hero differential energy imbalance: {accounted} vs {}",
+        map.energy_report.hit_energy
+    );
+    let _ = observer;
 }
 
 #[test]
@@ -1149,6 +1463,77 @@ fn delta_e00_rms(est: &XyzMap, reference: &XyzMap) -> f64 {
         n += 1;
     }
     if n == 0 { 0.0 } else { (sq / n as f64).sqrt() }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hero_n_sweep_one<const N: usize>(
+    tracer: &Tracer<'_>,
+    src: &StochasticSource,
+    imp: &HeroImportance,
+    hero_cfg: &HeroConfig,
+    observer: Observer,
+    exact_xy: [f64; 2],
+) -> (f64, f64, f64, f64) {
+    // Median/range of tracing a fixed pre-sampled 16384-bundle batch, 7 repeats.
+    let batch = src.sample_hero_batch::<N>(16384, 4242, imp).unwrap();
+    let mut times = Vec::with_capacity(7);
+    for _ in 0..7 {
+        let t = Instant::now();
+        let res = tracer.trace_hero(&batch, hero_cfg).unwrap();
+        times.push(t.elapsed().as_secs_f64() * 1e3);
+        std::hint::black_box(&res);
+    }
+    times.sort_by(f64::total_cmp);
+    let (median, lo, hi) = (times[3], times[0], times[6]);
+
+    // RMS chromaticity error over 64 independent 256-bundle batches.
+    const SEEDS: u64 = 64;
+    const BUNDLES: usize = 256;
+    let mut sq = 0.0;
+    for s in 0..SEEDS {
+        let batch = src.sample_hero_batch::<N>(BUNDLES, 1000 + s, imp).unwrap();
+        let res = tracer.trace_hero(&batch, hero_cfg).unwrap();
+        let mut tot = [0.0; 3];
+        for r in &res {
+            let c = r.total_xyz(observer);
+            tot[0] += c[0];
+            tot[1] += c[1];
+            tot[2] += c[2];
+        }
+        let cxy = xy(tot);
+        sq += (cxy[0] - exact_xy[0]).powi(2) + (cxy[1] - exact_xy[1]).powi(2);
+    }
+    let rms_xy = (sq / SEEDS as f64).sqrt();
+    (median, lo, hi, rms_xy)
+}
+
+#[test]
+#[ignore = "release benchmark: Hero N = 2, 4, 8 sweep (timing median/range + D65 xy RMS)"]
+fn bench_hero_n_sweep_2_4_8() {
+    let (scene, _det) = free_space_detector_scene();
+    let cfg = TraceConfig::default();
+    let tracer = Tracer::new(&scene, &cfg);
+    let hero_cfg = HeroConfig::for_colour();
+    let domain = d65_domain();
+    let observer = Observer::Cie1931_2deg;
+    let imp = HeroImportance::new(&domain, &HeroDensity::Color { observer }).unwrap();
+    let src = StochasticSource::new(Vec3::zeros(), Vec3::z(), 550.0)
+        .unwrap()
+        .with_wavelength(domain)
+        .unwrap()
+        .with_sequence(Sequence::Sobol);
+    let (d65_wl, d65_spd) = illuminant_d65();
+    let exact_xyz = taffeta_color::spectrum_to_xyz(d65_wl, d65_spd, observer).unwrap();
+    let exact_xy = xy(exact_xyz);
+
+    let (m2, lo2, hi2, rms2) = hero_n_sweep_one::<2>(&tracer, &src, &imp, &hero_cfg, observer, exact_xy);
+    let (m4, lo4, hi4, rms4) = hero_n_sweep_one::<4>(&tracer, &src, &imp, &hero_cfg, observer, exact_xy);
+    let (m8, lo8, hi8, rms8) = hero_n_sweep_one::<8>(&tracer, &src, &imp, &hero_cfg, observer, exact_xy);
+    println!(
+        "HERO_N_SWEEP | N2 trace_ms={m2:.3}[{lo2:.3}..{hi2:.3}] rms_xy={rms2:.3e} | \
+         N4 trace_ms={m4:.3}[{lo4:.3}..{hi4:.3}] rms_xy={rms4:.3e} | \
+         N8 trace_ms={m8:.3}[{lo8:.3}..{hi8:.3}] rms_xy={rms8:.3e}"
+    );
 }
 
 #[test]

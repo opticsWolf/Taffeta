@@ -2,10 +2,9 @@ use taffeta_core::fresnel::Index;
 use taffeta_core::nalgebra::Matrix3;
 use taffeta_core::polarization::{BeamFrame, ComplexField, JonesMatrix, JonesVector};
 use taffeta_core::{Ray, Vec3};
-use wide::{CmpGt, CmpLe, CmpLt};
 
 use super::PacketProgram;
-use super::lanes::{F, V};
+use super::lanes::{Lanes, Simd4, V};
 use crate::polarized::{Polarization, PolarizedState, expand_readout, resume_polarized};
 use crate::trace::TraceSummary;
 use crate::{ResolvedSystem, Result};
@@ -175,14 +174,10 @@ fn trace_bundle(
         {
             match &mut out {
                 PolarizedOutput::Field(out) => {
-                    for chunk in group.chunks(4) {
-                        program.trace_packet_polarized(chunk, *input, PolarizedOutput::Field(out))?;
-                    }
+                    program.trace_bundle_polarized(group, *input, PolarizedOutput::Field(out))?;
                 }
                 PolarizedOutput::Operator(out) => {
-                    for chunk in group.chunks(4) {
-                        program.trace_packet_polarized(chunk, *input, PolarizedOutput::Operator(out))?;
-                    }
+                    program.trace_bundle_polarized(group, *input, PolarizedOutput::Operator(out))?;
                 }
             }
         } else {
@@ -228,42 +223,49 @@ impl PacketProgram<'_> {
         }
         out.clear();
         out.reserve(rays.len());
-        for chunk in rays.chunks(4) {
-            self.trace_packet_polarized(chunk, *input, PolarizedOutput::Operator(out))?;
-        }
-        Ok(())
+        self.trace_bundle_polarized(rays, *input, PolarizedOutput::Operator(out))
     }
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct C {
+pub(super) struct C<F: Lanes> {
     pub re: F,
     pub im: F,
 }
 
-impl C {
-    const ZERO: Self = Self::real(F::ZERO);
-    const ONE: Self = Self::real(F::ONE);
-
-    pub const fn real(re: F) -> Self {
-        Self { re, im: F::ZERO }
+impl<F: Lanes> C<F> {
+    #[inline(always)]
+    fn zero(simd: F::Simd) -> Self {
+        Self::real(simd, simd.zero())
     }
 
-    fn broadcast(z: Index) -> Self {
+    #[inline(always)]
+    fn one(simd: F::Simd) -> Self {
+        Self::real(simd, simd.one())
+    }
+
+    #[inline(always)]
+    pub fn real(simd: F::Simd, re: F) -> Self {
+        Self { re, im: simd.zero() }
+    }
+
+    #[inline(always)]
+    fn broadcast(simd: F::Simd, z: Index) -> Self {
         Self {
-            re: F::splat(z.re),
-            im: F::splat(z.im),
+            re: simd.splat(z.re),
+            im: simd.splat(z.im),
         }
     }
 
-    pub fn lanes(z: [Index; 4]) -> Self {
+    #[inline(always)]
+    pub fn lanes(simd: F::Simd, z: [Index; 4]) -> Self {
         Self {
-            re: F::new(z.map(|z| z.re)),
-            im: F::new(z.map(|z| z.im)),
+            re: simd.load(z.map(|z| z.re)),
+            im: simd.load(z.map(|z| z.im)),
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn add(self, b: Self) -> Self {
         Self {
             re: self.re + b.re,
@@ -271,7 +273,7 @@ impl C {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn mul(self, b: Self) -> Self {
         Self {
             re: self.re * b.re - self.im * b.im,
@@ -279,7 +281,7 @@ impl C {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn scale(self, b: F) -> Self {
         Self {
             re: self.re * b,
@@ -287,7 +289,7 @@ impl C {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn select(mask: F, yes: Self, no: Self) -> Self {
         Self {
             re: mask.blend(yes.re, no.re),
@@ -295,47 +297,53 @@ impl C {
         }
     }
 
+    #[inline(always)]
     fn lane(self, i: usize) -> Index {
         Index::new(self.re.to_array()[i], self.im.to_array()[i])
     }
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Channels {
-    pub s: C,
-    pub p: C,
+pub(super) struct Channels<F: Lanes> {
+    pub s: C<F>,
+    pub p: C<F>,
     pub real: bool,
 }
 
-impl Channels {
-    pub const UNIT: Self = Self {
-        s: C::ONE,
-        p: C::ONE,
-        real: true,
-    };
+impl<F: Lanes> Channels<F> {
+    #[inline(always)]
+    pub fn unit(simd: F::Simd) -> Self {
+        let one = C::one(simd);
+        Self {
+            s: one,
+            p: one,
+            real: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
-struct FieldPacket {
-    re: V,
-    im: V,
+struct FieldPacket<F: Lanes> {
+    re: V<F>,
+    im: V<F>,
 }
 
-impl FieldPacket {
-    #[inline]
-    fn from_pair(s: V, p: V, x: C, y: C) -> Self {
+impl<F: Lanes> FieldPacket<F> {
+    #[inline(always)]
+    fn from_pair(s: V<F>, p: V<F>, x: C<F>, y: C<F>) -> Self {
         Self {
             re: s.scaled(x.re).plus(p.scaled(y.re)),
             im: s.scaled(x.im).plus(p.scaled(y.im)),
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn power(self) -> F {
         let Self { re, im } = self;
         (re.x * re.x + im.x * im.x) + (re.y * re.y + im.y * im.y) + (re.z * re.z + im.z * im.z)
     }
 
+    #[inline(always)]
     fn lanes(self) -> [ComplexField; 4] {
         let re = self.re.into_lanes();
         let im = self.im.into_lanes();
@@ -343,51 +351,56 @@ impl FieldPacket {
     }
 }
 
-pub(super) struct LightPacket {
+pub(super) struct LightPacket<F: Lanes> {
     input: JonesVector,
     launched: F,
     transported: F,
-    field: [C; 2],
-    field_axis: V,
-    input_pair: (V, V),
-    first_pair: (V, V),
-    carried: (V, V),
-    readout: [[C; 2]; 2],
+    field: [C<F>; 2],
+    field_axis: V<F>,
+    input_pair: (V<F>, V<F>),
+    first_pair: (V<F>, V<F>),
+    carried: (V<F>, V<F>),
+    readout: [[C<F>; 2]; 2],
     input_power: F,
     real_field: bool,
     real_readout: bool,
 }
 
-pub(super) struct LightHit {
-    pub incoming: V,
-    pub normal: V,
-    pub outgoing: V,
+pub(super) struct LightHit<F: Lanes> {
+    pub incoming: V<F>,
+    pub normal: V<F>,
+    pub outgoing: V<F>,
     pub active: F,
     pub branch: F,
     pub reflected: F,
-    pub channels: Channels,
+    pub channels: Channels<F>,
 }
 
-impl LightPacket {
-    pub fn new(input: JonesVector) -> Self {
+impl<F: Lanes> LightPacket<F> {
+    #[inline(always)]
+    pub fn new(simd: F::Simd, input: JonesVector) -> Self {
+        let zero = simd.zero();
+        let vzero = simd.vec_zero();
+        let czero = C::zero(simd);
+        let cone = C::one(simd);
         Self {
             input,
-            launched: F::ZERO,
-            transported: F::ZERO,
-            field: [C::ZERO; 2],
-            field_axis: V::ZERO,
-            input_pair: (V::ZERO, V::ZERO),
-            first_pair: (V::ZERO, V::ZERO),
-            carried: (V::ZERO, V::ZERO),
-            readout: [[C::ONE, C::ZERO], [C::ZERO, C::ONE]],
-            input_power: F::ZERO,
+            launched: zero,
+            transported: zero,
+            field: [czero; 2],
+            field_axis: vzero,
+            input_pair: (vzero, vzero),
+            first_pair: (vzero, vzero),
+            carried: (vzero, vzero),
+            readout: [[cone, czero], [czero, cone]],
+            input_power: zero,
             real_field: input.ex.im == 0.0 && input.ey.im == 0.0,
             real_readout: true,
         }
     }
 
-    #[inline]
-    pub fn apply<const OPERATOR: bool>(&mut self, hit: LightHit) {
+    #[inline(always)]
+    pub fn apply<const OPERATOR: bool>(&mut self, simd: F::Simd, hit: LightHit<F>) {
         let LightHit {
             incoming,
             normal,
@@ -397,7 +410,7 @@ impl LightPacket {
             reflected,
             channels,
         } = hit;
-        let mut s = incident_s(incoming, normal);
+        let mut s = incident_s(simd, incoming, normal);
         let mut p = s.cross(incoming);
 
         let launch = active & !self.launched;
@@ -405,8 +418,8 @@ impl LightPacket {
             if OPERATOR {
                 self.input_pair = blend_pair(launch, (s, p), self.input_pair);
             }
-            let x = C::broadcast(self.input.ex);
-            let y = C::broadcast(self.input.ey);
+            let x = C::broadcast(simd, self.input.ex);
+            let y = C::broadcast(simd, self.input.ey);
             let field = FieldPacket::from_pair(s, p, x, y);
             self.field = [C::select(launch, x, self.field[0]), C::select(launch, y, self.field[1])];
             self.field_axis = V::blend(launch, s, self.field_axis);
@@ -414,15 +427,16 @@ impl LightPacket {
             self.launched |= launch;
         }
 
-        let off_plane = branch & s.dot(outgoing).abs().cmp_gt(F::splat(1e-9));
+        let off_plane = branch & s.dot(outgoing).abs().cmp_gt(simd.splat(1e-9));
         if off_plane.any() {
             let k = p.cross(s);
             let (turn, norm) = k.cross(outgoing).normalized();
-            let use_turn = off_plane & norm.cmp_gt(F::splat(1e-9));
+            let use_turn = off_plane & norm.cmp_gt(simd.splat(1e-9));
             s = V::blend(use_turn, turn, s);
             p = V::blend(use_turn, turn.cross(k), p);
         }
-        let handedness = reflected.blend(-F::ONE, F::ONE);
+        let one = simd.one();
+        let handedness = reflected.blend(-one, one);
 
         // Change transverse coordinates directly. The second coefficient is
         // always expressed along s × k, so a reflection signs it on exit.
@@ -446,15 +460,24 @@ impl LightPacket {
         self.field_axis = V::blend(branch, s, self.field_axis);
         if OPERATOR {
             let p_cross = s.cross(outgoing).scaled(handedness);
-            let (leave, norm) = p_cross.normalized();
-            let valid_leave = norm.cmp_gt(F::splat(f64::MIN_POSITIVE)) & norm.is_finite();
-            let p_leave = V::blend(valid_leave, leave, V::ZERO);
-            self.accumulate_operator(branch, s, p, p_leave, channels);
+            let norm = p_cross.dot(p_cross).sqrt();
+            let valid_leave = norm.cmp_gt(simd.splat(f64::MIN_POSITIVE)) & norm.is_finite();
+            let leave = p_cross.scaled(one / norm);
+            let p_leave = V::blend(valid_leave, leave, simd.vec_zero());
+            self.accumulate_operator(simd, branch, s, p, p_leave, channels);
         }
     }
 
-    #[inline]
-    fn accumulate_operator(&mut self, branch: F, s: V, p: V, p_leave: V, channels: Channels) {
+    #[inline(always)]
+    fn accumulate_operator(
+        &mut self,
+        simd: F::Simd,
+        branch: F,
+        s: V<F>,
+        p: V<F>,
+        p_leave: V<F>,
+        channels: Channels<F>,
+    ) {
         let first = branch & !self.transported;
         if first.any() {
             let seed_s = s.normalized().0;
@@ -467,7 +490,7 @@ impl LightPacket {
         let b = self.carried.0.dot(p);
         let c = self.carried.1.dot(s);
         let d = self.carried.1.dot(p);
-        let aligned = a.abs().cmp_gt(F::splat(1.0 - 1e-9));
+        let aligned = a.abs().cmp_gt(simd.splat(1.0 - 1e-9));
         let next_s = s.scaled(a);
         let next_p = p_leave.scaled(d);
         let carried = if (aligned | !branch).all() {
@@ -478,7 +501,7 @@ impl LightPacket {
                 V::blend(aligned, next_p, next_p.plus(s.scaled(c))),
             )
         };
-        let carry = branch & p_leave.dot(p_leave).cmp_gt(F::splat(f64::MIN_POSITIVE));
+        let carry = branch & p_leave.dot(p_leave).cmp_gt(simd.splat(f64::MIN_POSITIVE));
         self.carried = blend_pair(carry, carried, self.carried);
 
         let change = [[a, b], [c, d]];
@@ -486,8 +509,8 @@ impl LightPacket {
         self.real_readout &= channels.real;
         if self.real_readout {
             for i in 0..2 {
-                let h0 = channels.s.re * (change[i][0] * a) + channels.p.re * (change[i][1] * b);
-                let h1 = channels.s.re * (change[i][0] * c) + channels.p.re * (change[i][1] * d);
+                let h0 = (channels.s.re * (change[i][0] * a)) + (channels.p.re * (change[i][1] * b));
+                let h1 = (channels.s.re * (change[i][0] * c)) + (channels.p.re * (change[i][1] * d));
                 for j in 0..2 {
                     let entry = previous[0][j].re * h0 + previous[1][j].re * h1;
                     self.readout[i][j].re = branch.blend(entry, previous[i][j].re);
@@ -511,11 +534,11 @@ impl LightPacket {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn complete(&self, i: usize, summary: TraceSummary, field: ComplexField) -> PolarizedBundleRay {
         let launched = self.launched.move_mask() & (1 << i) != 0;
         let transported = self.transported.move_mask() & (1 << i) != 0;
-        let pair = |(s, p): (V, V)| (s.into_lanes()[i], p.into_lanes()[i]);
+        let pair = |(s, p): (V<F>, V<F>)| (s.into_lanes()[i], p.into_lanes()[i]);
         PolarizedBundleRay {
             summary,
             field,
@@ -527,7 +550,7 @@ impl LightPacket {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn complete_field(&self, i: usize, summary: TraceSummary, field: ComplexField) -> PolarizedFieldRay {
         PolarizedFieldRay {
             summary,
@@ -536,10 +559,11 @@ impl LightPacket {
         }
     }
 
+    #[inline(always)]
     pub fn lane(&self, i: usize, field: ComplexField) -> Polarization {
         let launched = self.launched.move_mask() & (1 << i) != 0;
         let transported = self.transported.move_mask() & (1 << i) != 0;
-        let pair = |(s, p): (V, V)| (s.into_lanes()[i], p.into_lanes()[i]);
+        let pair = |(s, p): (V<F>, V<F>)| (s.into_lanes()[i], p.into_lanes()[i]);
         Polarization {
             field,
             launch: (!launched).then_some(self.input),
@@ -555,36 +579,46 @@ impl LightPacket {
         }
     }
 
-    pub fn world_fields(&self, direction: V) -> [ComplexField; 4] {
+    #[inline(always)]
+    pub fn world_fields(&self, simd: F::Simd, direction: V<F>) -> [ComplexField; 4] {
         let s = self.field_axis;
         let (p, norm) = s.cross(direction).normalized();
-        let p = V::blend(norm.cmp_gt(F::splat(f64::MIN_POSITIVE)) & norm.is_finite(), p, V::ZERO);
+        let p = V::blend(
+            norm.cmp_gt(simd.splat(f64::MIN_POSITIVE)) & norm.is_finite(),
+            p,
+            simd.vec_zero(),
+        );
         FieldPacket::from_pair(s, p, self.field[0], self.field[1]).lanes()
     }
 }
 
-#[inline]
-fn incident_s(incoming: V, normal: V) -> V {
+#[inline(always)]
+fn incident_s<F: Lanes>(simd: F::Simd, incoming: V<F>, normal: V<F>) -> V<F> {
+    let zero = simd.zero();
+    let one = simd.one();
     let cross = incoming.cross(normal);
     let cross2 = cross.dot(cross);
     // Largest f64 whose correctly rounded square root is at most 1e-12.
     // Selecting before the square root gives both paths the same normalization.
     const DEGENERATE_CROSS2: f64 = 1.000_000_000_000_000_1e-24;
-    let degenerate = cross2.cmp_le(F::splat(DEGENERATE_CROSS2));
-    let use_x = incoming.x.abs().cmp_lt(F::splat(0.9));
+    let degenerate = cross2.cmp_le(simd.splat(DEGENERATE_CROSS2));
+    let reversed = incoming.dot(normal).cmp_gt(zero);
+    let oriented = cross.scaled(reversed.blend(-one, one));
+    if degenerate.none() {
+        return oriented.scaled(one / cross2.sqrt());
+    }
+    let use_x = incoming.x.abs().cmp_lt(simd.splat(0.9));
     let seed = V {
-        x: use_x.blend(F::ONE, F::ZERO),
-        y: use_x.blend(F::ZERO, F::ONE),
-        z: F::ZERO,
+        x: use_x.blend(one, zero),
+        y: use_x.blend(zero, one),
+        z: zero,
     };
     let axis = seed.minus(incoming.scaled(use_x.blend(incoming.x, incoming.y)));
-    let reversed = incoming.dot(normal).cmp_gt(F::ZERO);
-    let oriented = cross.scaled(reversed.blend(-F::ONE, F::ONE));
     let norm = degenerate.blend(axis.dot(axis), cross2).sqrt();
-    V::blend(degenerate, axis, oriented).divided_by(norm)
+    V::blend(degenerate, axis, oriented).scaled(one / norm)
 }
 
-#[inline]
-fn blend_pair(mask: F, yes: (V, V), no: (V, V)) -> (V, V) {
+#[inline(always)]
+fn blend_pair<F: Lanes>(mask: F, yes: (V<F>, V<F>), no: (V<F>, V<F>)) -> (V<F>, V<F>) {
     (V::blend(mask, yes.0, no.0), V::blend(mask, yes.1, no.1))
 }

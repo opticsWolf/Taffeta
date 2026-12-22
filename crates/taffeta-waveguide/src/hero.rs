@@ -29,13 +29,15 @@
 
 use rayon::prelude::*;
 use taffeta_color::{Observer, XyzMap, cmf, photopic_v};
+use taffeta_core::differential::{Footprint2D, RayDifferential};
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{Branch, BranchKind, Context};
+use taffeta_core::irradiance::{DifferentialEstimator, DifferentialHit, IrradianceMap};
 use taffeta_core::polarization::{BeamFrame, ComplexField, JonesVector, Stokes};
 use taffeta_core::sampling::{
     DEFAULT_HERO_WAVELENGTHS, HeroWavelengths, Spectrum, VISIBLE_LAMBDA_MAX_NM, VISIBLE_LAMBDA_MIN_NM,
 };
-use taffeta_core::{Ray, Vec3};
+use taffeta_core::{Ray, Surface, SurfaceHit, Vec2, Vec3};
 
 use crate::beam::{BeamLaunch, BeamResult, BeamTracer, eyebox as beam_eyebox};
 use crate::error::{Error, Result};
@@ -569,6 +571,15 @@ pub struct HeroTraceResult<const N: usize = DEFAULT_HERO_WAVELENGTHS> {
     pub roulette_adjustment: [f64; N],
     /// Every detector hit produced by this bundle.
     pub detector_hits: Vec<HeroDetectorHit<N>>,
+    /// Per-companion projected 2-D ray-differential footprints parallel to
+    /// [`Self::detector_hits`] when traced with ray differentials enabled on
+    /// [`Tracer`]; `None` (zero allocation) when differentials are off.
+    ///
+    /// Each entry holds one [`Footprint2D`] per wavelength slot. Under
+    /// [`DispersionPolicy::Split`] each split child carries the footprint of
+    /// its own companion in the slot matching the child's active component;
+    /// terminated slots have zero weights and are ignored by estimators.
+    pub detector_footprints: Option<Box<Vec<[Footprint2D; N]>>>,
     /// Total-internal-reflection branches followed.
     pub tir_count: u32,
     /// Surface interactions evaluated.
@@ -597,6 +608,7 @@ impl<const N: usize> HeroTraceResult<N> {
             escaped: [0.0; N],
             roulette_adjustment: [0.0; N],
             detector_hits: Vec::new(),
+            detector_footprints: None,
             tir_count: 0,
             interactions: 0,
             max_depth: 0,
@@ -623,6 +635,13 @@ impl<const N: usize> HeroTraceResult<N> {
     #[must_use]
     pub fn total_delivered(&self) -> f64 {
         self.delivered.iter().sum()
+    }
+
+    /// Per-companion projected 2-D footprints parallel to
+    /// [`Self::detector_hits`], or empty when differentials were off.
+    #[must_use]
+    pub fn detector_footprints(&self) -> &[[Footprint2D; N]] {
+        self.detector_footprints.as_deref().map_or(&[], Vec::as_slice)
     }
 }
 
@@ -658,6 +677,7 @@ struct HeroPending<const N: usize> {
     from: Option<usize>,
     rng: Rng,
     path_splits: usize,
+    diffs: Option<Box<[RayDifferential; N]>>,
 }
 
 #[derive(Clone)]
@@ -677,6 +697,7 @@ struct HeroPolPending<const N: usize> {
     from: Option<usize>,
     rng: Rng,
     path_splits: usize,
+    diffs: Option<Box<[RayDifferential; N]>>,
 }
 
 /// Outgoing child branch produced at a surface hit for a hero bundle.
@@ -687,6 +708,7 @@ struct HeroOutgoing<const N: usize> {
     weights: [f64; N],
     /// For `DispersionPolicy::Split`, cloned RNG state is kept per child.
     rng_override: Option<Rng>,
+    diffs: Option<Box<[RayDifferential; N]>>,
 }
 
 struct HeroPolOutgoing<const N: usize> {
@@ -697,6 +719,7 @@ struct HeroPolOutgoing<const N: usize> {
     fields: [ComplexField; N],
     frame: BeamFrame,
     rng_override: Option<Rng>,
+    diffs: Option<Box<[RayDifferential; N]>>,
 }
 
 /// Finds a companion branch matching the hero's branch kind (treating
@@ -824,28 +847,55 @@ fn single_companion_wavelengths<const N: usize>(src: &HeroWavelengths<N>, k: usi
     }
 }
 
+/// Copies a split child's active companion `k` into slot 0.
+fn split_companion_diffs<const N: usize>(
+    parent: &Option<Box<[RayDifferential; N]>>,
+    k: usize,
+) -> Option<Box<[RayDifferential; N]>> {
+    parent.as_ref().map(|diffs| {
+        let mut out = **diffs;
+        out[0] = out[k];
+        Box::new(out)
+    })
+}
+
+/// Applies one branch transport to `child[target_slot]` using the supplied
+/// normal differentials for the parent companion being transported.
+#[allow(clippy::too_many_arguments)]
+fn apply_hero_diff<const N: usize>(
+    child: &mut [RayDifferential; N],
+    target_slot: usize,
+    dn_du: &Vec3,
+    dn_dv: &Vec3,
+    surface: &Surface,
+    hit: &SurfaceHit,
+    d_in: &Vec3,
+    d_out: &Vec3,
+    kind: BranchKind,
+    n1: f64,
+    n2: f64,
+    wavelength_nm: f64,
+) {
+    child[target_slot].apply_branch(surface, hit, d_in, d_out, kind, n1, n2, wavelength_nm, dn_du, dn_dv);
+}
+
 impl Tracer<'_> {
     /// Traces a single scalar hero-wavelength ray bundle under `hero_cfg` and
     /// stream `seed`.
     ///
     /// Supports both deterministic and Russian-roulette modes as well as M3
-    /// weight windows (applied to `max_k(weights[k])`). Refuses clearly if
-    /// L4 ray differentials are enabled on this tracer.
+    /// weight windows (applied to `max_k(weights[k])`). When L4 ray
+    /// differentials are enabled on this tracer, each companion carries its own
+    /// differential and projected footprint.
     ///
     /// # Errors
-    /// Returns [`Error::InvalidParameter`] if ray differentials are enabled,
-    /// or propagates surface intersection / interaction errors.
+    /// Propagates surface intersection / interaction errors.
     pub fn trace_one_hero<const N: usize>(
         &self,
         ray: &HeroRay<N>,
         hero_cfg: &HeroConfig,
         seed: u64,
     ) -> Result<HeroTraceResult<N>> {
-        if self.differential_cell_area.is_some() {
-            return Err(Error::InvalidParameter(
-                "hero-wavelength tracing does not support L4 ray differentials; disable differentials on Tracer".into(),
-            ));
-        }
         let cfg = self.config;
         let roulette_cutoff = cfg.roulette_cutoff();
         let ww_cfg = if self.has_weight_window() {
@@ -859,6 +909,11 @@ impl Tracer<'_> {
         let mut outgoing: Vec<HeroOutgoing<N>> = Vec::with_capacity(N * 2 + 2);
         let mut pending: Vec<HeroPending<N>> = Vec::with_capacity(64);
 
+        let init_diffs: Option<Box<[RayDifferential; N]>> = self.differential_cell_area.map(|area| {
+            Box::new(core::array::from_fn(|_| {
+                RayDifferential::collimated_isotropic(&ray.direction, area)
+            }))
+        });
         pending.push(HeroPending {
             origin: ray.origin,
             direction: ray.direction,
@@ -870,6 +925,7 @@ impl Tracer<'_> {
             from: None,
             rng: Rng::new(seed),
             path_splits: 0,
+            diffs: init_diffs,
         });
 
         let mut out = HeroTraceResult::new(ray.weights);
@@ -928,6 +984,11 @@ impl Tracer<'_> {
                 }
                 continue;
             };
+            if let Some(diffs) = item.diffs.as_mut() {
+                for d in diffs.iter_mut() {
+                    d.transfer(hit.global.t, &item.direction, &hit.global.normal);
+                }
+            }
 
             let scene_surface = &self.scene.surfaces()[id];
             let surface = &scene_surface.surface;
@@ -967,6 +1028,10 @@ impl Tracer<'_> {
             let mut carried = [0.0_f64; N];
             let crit_mismatch = !item.wavelengths.terminated
                 && has_companion_only_refraction(&comp_branches[0], &item.weights, &comp_branches);
+            let normal_diffs: Option<[(Vec3, Vec3); N]> = item
+                .diffs
+                .as_ref()
+                .map(|diffs| core::array::from_fn(|k| diffs[k].normal_differentials(surface, &hit)));
 
             if item.wavelengths.terminated {
                 // Fast path: single active wavelength at slot 0.
@@ -975,12 +1040,31 @@ impl Tracer<'_> {
                     carried[0] += w0;
                     let mut child_w = [0.0; N];
                     child_w[0] = w0;
+                    let direction = surface.frame.to_global_direction(b.direction);
+                    let mut diffs = item.diffs.clone();
+                    if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                        apply_hero_diff(
+                            arr,
+                            0,
+                            &normals[0].0,
+                            &normals[0].1,
+                            surface,
+                            &hit,
+                            &item.direction,
+                            &direction,
+                            b.kind,
+                            n1_re[0],
+                            n2_re[0],
+                            item.wavelengths.wavelengths_nm[0],
+                        );
+                    }
                     outgoing.push(HeroOutgoing {
-                        direction: surface.frame.to_global_direction(b.direction),
+                        direction,
                         kind: b.kind,
                         wavelengths: item.wavelengths,
                         weights: child_w,
                         rng_override: None,
+                        diffs,
                     });
                 }
             } else {
@@ -1008,12 +1092,52 @@ impl Tracer<'_> {
                                 carried[k] += child_w[k];
                             }
                         }
+                        let direction = surface.frame.to_global_direction(hb.direction);
+                        let mut diffs = item.diffs.clone();
+                        if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                            apply_hero_diff(
+                                arr,
+                                0,
+                                &normals[0].0,
+                                &normals[0].1,
+                                surface,
+                                &hit,
+                                &item.direction,
+                                &direction,
+                                hb.kind,
+                                n1_re[0],
+                                n2_re[0],
+                                item.wavelengths.wavelengths_nm[0],
+                            );
+                            for k in 1..N {
+                                if item.weights[k] > 0.0
+                                    && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
+                                {
+                                    let dk = surface.frame.to_global_direction(cb.direction);
+                                    apply_hero_diff(
+                                        arr,
+                                        k,
+                                        &normals[k].0,
+                                        &normals[k].1,
+                                        surface,
+                                        &hit,
+                                        &item.direction,
+                                        &dk,
+                                        cb.kind,
+                                        n1_re[k],
+                                        n2_re[k],
+                                        item.wavelengths.wavelengths_nm[k],
+                                    );
+                                }
+                            }
+                        }
                         outgoing.push(HeroOutgoing {
-                            direction: surface.frame.to_global_direction(hb.direction),
+                            direction,
                             kind: hb.kind,
                             wavelengths: item.wavelengths,
                             weights: child_w,
                             rng_override: None,
+                            diffs,
                         });
                     } else {
                         // Dispersive separation on this branch!
@@ -1040,12 +1164,31 @@ impl Tracer<'_> {
                                 }
                                 let mut child_w = [0.0; N];
                                 child_w[0] = scaled_w0;
+                                let direction = surface.frame.to_global_direction(hb.direction);
+                                let mut diffs = item.diffs.clone();
+                                if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                                    apply_hero_diff(
+                                        arr,
+                                        0,
+                                        &normals[0].0,
+                                        &normals[0].1,
+                                        surface,
+                                        &hit,
+                                        &item.direction,
+                                        &direction,
+                                        hb.kind,
+                                        n1_re[0],
+                                        n2_re[0],
+                                        item.wavelengths.wavelengths_nm[0],
+                                    );
+                                }
                                 outgoing.push(HeroOutgoing {
-                                    direction: surface.frame.to_global_direction(hb.direction),
+                                    direction,
                                     kind: hb.kind,
                                     wavelengths: term_wl,
                                     weights: child_w,
                                     rng_override: None,
+                                    diffs,
                                 });
                             }
                             DispersionPolicy::Split => {
@@ -1058,12 +1201,31 @@ impl Tracer<'_> {
                                 if w0 > 0.0 {
                                     let mut cw = [0.0; N];
                                     cw[0] = w0;
+                                    let direction = surface.frame.to_global_direction(hb.direction);
+                                    let mut diffs = split_companion_diffs(&item.diffs, 0);
+                                    if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                                        apply_hero_diff(
+                                            arr,
+                                            0,
+                                            &normals[0].0,
+                                            &normals[0].1,
+                                            surface,
+                                            &hit,
+                                            &item.direction,
+                                            &direction,
+                                            hb.kind,
+                                            n1_re[0],
+                                            n2_re[0],
+                                            item.wavelengths.wavelengths_nm[0],
+                                        );
+                                    }
                                     outgoing.push(HeroOutgoing {
-                                        direction: surface.frame.to_global_direction(hb.direction),
+                                        direction,
                                         kind: hb.kind,
                                         wavelengths: single_companion_wavelengths(&item.wavelengths, 0),
                                         weights: cw,
                                         rng_override: Some(crn.clone()),
+                                        diffs,
                                     });
                                 }
                                 // Companions (k = 1..N)
@@ -1076,12 +1238,32 @@ impl Tracer<'_> {
                                         if wk > 0.0 {
                                             let mut cw = [0.0; N];
                                             cw[0] = wk;
+                                            let direction = surface.frame.to_global_direction(cb.direction);
+                                            let mut diffs = split_companion_diffs(&item.diffs, k);
+                                            if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref())
+                                            {
+                                                apply_hero_diff(
+                                                    arr,
+                                                    0,
+                                                    &normals[k].0,
+                                                    &normals[k].1,
+                                                    surface,
+                                                    &hit,
+                                                    &item.direction,
+                                                    &direction,
+                                                    cb.kind,
+                                                    n1_re[k],
+                                                    n2_re[k],
+                                                    item.wavelengths.wavelengths_nm[k],
+                                                );
+                                            }
                                             outgoing.push(HeroOutgoing {
-                                                direction: surface.frame.to_global_direction(cb.direction),
+                                                direction,
                                                 kind: cb.kind,
                                                 wavelengths: single_companion_wavelengths(&item.wavelengths, k),
                                                 weights: cw,
                                                 rng_override: Some(crn.clone()),
+                                                diffs,
                                             });
                                         }
                                     }
@@ -1105,12 +1287,31 @@ impl Tracer<'_> {
                             if wk > 0.0 {
                                 let mut cw = [0.0; N];
                                 cw[0] = wk;
+                                let direction = surface.frame.to_global_direction(cb.direction);
+                                let mut diffs = split_companion_diffs(&item.diffs, k);
+                                if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                                    apply_hero_diff(
+                                        arr,
+                                        0,
+                                        &normals[k].0,
+                                        &normals[k].1,
+                                        surface,
+                                        &hit,
+                                        &item.direction,
+                                        &direction,
+                                        cb.kind,
+                                        n1_re[k],
+                                        n2_re[k],
+                                        item.wavelengths.wavelengths_nm[k],
+                                    );
+                                }
                                 outgoing.push(HeroOutgoing {
-                                    direction: surface.frame.to_global_direction(cb.direction),
+                                    direction,
                                     kind: cb.kind,
                                     wavelengths: single_companion_wavelengths(&item.wavelengths, k),
                                     weights: cw,
                                     rng_override: Some(crn.clone()),
+                                    diffs,
                                 });
                             }
                         }
@@ -1146,6 +1347,13 @@ impl Tracer<'_> {
                             path_key: item.path_key,
                             stokes: None,
                         });
+                        if let Some(ref diffs) = item.diffs {
+                            let fps =
+                                core::array::from_fn(|k| diffs[k].project_to_detector(&surface.frame, &item.direction));
+                            out.detector_footprints
+                                .get_or_insert_with(|| Box::new(Vec::new()))
+                                .push(fps);
+                        }
                     }
                     SurfaceRole::Optical => {
                         for k in 0..N {
@@ -1191,6 +1399,7 @@ impl Tracer<'_> {
                             from: Some(id),
                             rng: child.rng_override.unwrap_or_else(|| item.rng.clone()),
                             path_splits: item.path_splits,
+                            diffs: child.diffs,
                         });
                     }
                 }
@@ -1252,6 +1461,7 @@ impl Tracer<'_> {
                                             from: Some(id),
                                             rng: sub_rng,
                                             path_splits: next_splits,
+                                            diffs: child.diffs.clone(),
                                         });
                                     }
                                 }
@@ -1277,6 +1487,7 @@ impl Tracer<'_> {
                                         from: Some(id),
                                         rng: child_rng,
                                         path_splits: item.path_splits,
+                                        diffs: child.diffs,
                                     });
                                 }
                                 WindowDecision::Kill => {
@@ -1299,6 +1510,7 @@ impl Tracer<'_> {
                                         from: Some(id),
                                         rng: child_rng,
                                         path_splits: item.path_splits,
+                                        diffs: child.diffs,
                                     });
                                 }
                             }
@@ -1327,6 +1539,7 @@ impl Tracer<'_> {
                                 from: Some(id),
                                 rng: child.rng_override.unwrap_or_else(|| item.rng.clone()),
                                 path_splits: item.path_splits,
+                                diffs: child.diffs,
                             });
                         }
                     } else {
@@ -1381,6 +1594,7 @@ impl Tracer<'_> {
                             from: Some(id),
                             rng: item.rng,
                             path_splits: item.path_splits,
+                            diffs: chosen.diffs,
                         });
                     }
                 }
@@ -1411,12 +1625,12 @@ impl Tracer<'_> {
     /// complex 3-D electric fields, under `hero_cfg` and stream `seed`.
     ///
     /// Supports deterministic, Russian-roulette, and M3 weight-window modes
-    /// (applied to `max_k(|E_k|²)`). Refuses clearly if L4 ray differentials
-    /// are enabled.
+    /// (applied to `max_k(|E_k|²)`). When L4 ray differentials are enabled on
+    /// this tracer, each companion carries its own differential and projected
+    /// footprint.
     ///
     /// # Errors
-    /// Returns [`Error::InvalidParameter`] if ray differentials are enabled,
-    /// or propagates intersection / interaction errors.
+    /// Propagates surface intersection / interaction errors.
     pub fn trace_one_hero_polarized<const N: usize>(
         &self,
         ray: &HeroRay<N>,
@@ -1424,11 +1638,6 @@ impl Tracer<'_> {
         hero_cfg: &HeroConfig,
         seed: u64,
     ) -> Result<HeroTraceResult<N>> {
-        if self.differential_cell_area.is_some() {
-            return Err(Error::InvalidParameter(
-                "hero-wavelength tracing does not support L4 ray differentials; disable differentials on Tracer".into(),
-            ));
-        }
         let cfg = self.config;
         let roulette_cutoff = cfg.roulette_cutoff();
         let ww_cfg = if self.has_weight_window() {
@@ -1442,6 +1651,11 @@ impl Tracer<'_> {
         let mut outgoing: Vec<HeroPolOutgoing<N>> = Vec::with_capacity(N * 2 + 2);
         let mut pending: Vec<HeroPolPending<N>> = Vec::with_capacity(64);
 
+        let init_diffs: Option<Box<[RayDifferential; N]>> = self.differential_cell_area.map(|area| {
+            Box::new(core::array::from_fn(|_| {
+                RayDifferential::collimated_isotropic(&ray.direction, area)
+            }))
+        });
         pending.push(HeroPolPending {
             origin: ray.origin,
             direction: ray.direction,
@@ -1456,6 +1670,7 @@ impl Tracer<'_> {
             from: None,
             rng: Rng::new(seed),
             path_splits: 0,
+            diffs: init_diffs,
         });
 
         let mut out = HeroTraceResult::new(ray.weights);
@@ -1516,6 +1731,11 @@ impl Tracer<'_> {
                 }
                 continue;
             };
+            if let Some(diffs) = item.diffs.as_mut() {
+                for d in diffs.iter_mut() {
+                    d.transfer(hit.global.t, &item.direction, &hit.global.normal);
+                }
+            }
 
             let scene_surface = &self.scene.surfaces()[id];
             let surface = &scene_surface.surface;
@@ -1593,6 +1813,10 @@ impl Tracer<'_> {
             let mut carried = [0.0_f64; N];
             let crit_mismatch = !item.wavelengths.terminated
                 && has_companion_only_refraction(&comp_branches[0], &item.weights, &comp_branches);
+            let normal_diffs: Option<[(Vec3, Vec3); N]> = item
+                .diffs
+                .as_ref()
+                .map(|diffs| core::array::from_fn(|k| diffs[k].normal_differentials(surface, &hit)));
 
             if item.wavelengths.terminated {
                 for b in &comp_branches[0] {
@@ -1602,6 +1826,23 @@ impl Tracer<'_> {
                     let mut cw = [0.0; N];
                     cf[0] = f0;
                     cw[0] = w0;
+                    let mut diffs = item.diffs.clone();
+                    if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                        apply_hero_diff(
+                            arr,
+                            0,
+                            &normals[0].0,
+                            &normals[0].1,
+                            surface,
+                            &hit,
+                            &item.direction,
+                            &dir_out,
+                            b.kind,
+                            n1_re[0],
+                            n2_re[0],
+                            item.wavelengths.wavelengths_nm[0],
+                        );
+                    }
                     outgoing.push(HeroPolOutgoing {
                         direction: dir_out,
                         kind: b.kind,
@@ -1610,6 +1851,7 @@ impl Tracer<'_> {
                         fields: cf,
                         frame: child_frame,
                         rng_override: None,
+                        diffs,
                     });
                 }
             } else {
@@ -1630,14 +1872,56 @@ impl Tracer<'_> {
                         cf[0] = f0;
                         cw[0] = w0;
                         carried[0] += w0;
-                        for k in 1..N {
-                            if item.weights[k] > 0.0
-                                && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
-                            {
-                                let (_, fk, wk, _) = eval_child(k, cb);
-                                cf[k] = fk;
-                                cw[k] = wk;
-                                carried[k] += wk;
+                        let mut diffs = item.diffs.clone();
+                        if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                            apply_hero_diff(
+                                arr,
+                                0,
+                                &normals[0].0,
+                                &normals[0].1,
+                                surface,
+                                &hit,
+                                &item.direction,
+                                &dir_out,
+                                hb.kind,
+                                n1_re[0],
+                                n2_re[0],
+                                item.wavelengths.wavelengths_nm[0],
+                            );
+                            for k in 1..N {
+                                if item.weights[k] > 0.0
+                                    && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
+                                {
+                                    let (dirk, fk, wk, _) = eval_child(k, cb);
+                                    cf[k] = fk;
+                                    cw[k] = wk;
+                                    carried[k] += wk;
+                                    apply_hero_diff(
+                                        arr,
+                                        k,
+                                        &normals[k].0,
+                                        &normals[k].1,
+                                        surface,
+                                        &hit,
+                                        &item.direction,
+                                        &dirk,
+                                        cb.kind,
+                                        n1_re[k],
+                                        n2_re[k],
+                                        item.wavelengths.wavelengths_nm[k],
+                                    );
+                                }
+                            }
+                        } else {
+                            for k in 1..N {
+                                if item.weights[k] > 0.0
+                                    && let Some(cb) = find_matching_branch(&comp_branches[k], hb.kind)
+                                {
+                                    let (_, fk, wk, _) = eval_child(k, cb);
+                                    cf[k] = fk;
+                                    cw[k] = wk;
+                                    carried[k] += wk;
+                                }
                             }
                         }
                         outgoing.push(HeroPolOutgoing {
@@ -1648,6 +1932,7 @@ impl Tracer<'_> {
                             fields: cf,
                             frame: child_frame,
                             rng_override: None,
+                            diffs,
                         });
                     } else {
                         out.terminations += 1;
@@ -1674,6 +1959,23 @@ impl Tracer<'_> {
                                 let mut cw = [0.0; N];
                                 cf[0] = f0 * Index::new(n_f.sqrt(), 0.0);
                                 cw[0] = scaled_w0;
+                                let mut diffs = item.diffs.clone();
+                                if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                                    apply_hero_diff(
+                                        arr,
+                                        0,
+                                        &normals[0].0,
+                                        &normals[0].1,
+                                        surface,
+                                        &hit,
+                                        &item.direction,
+                                        &dir_out,
+                                        hb.kind,
+                                        n1_re[0],
+                                        n2_re[0],
+                                        item.wavelengths.wavelengths_nm[0],
+                                    );
+                                }
                                 outgoing.push(HeroPolOutgoing {
                                     direction: dir_out,
                                     kind: hb.kind,
@@ -1682,6 +1984,7 @@ impl Tracer<'_> {
                                     fields: cf,
                                     frame: child_frame,
                                     rng_override: None,
+                                    diffs,
                                 });
                             }
                             DispersionPolicy::Split => {
@@ -1694,6 +1997,23 @@ impl Tracer<'_> {
                                     let mut cw = [0.0; N];
                                     cf[0] = f0;
                                     cw[0] = w0;
+                                    let mut diffs = split_companion_diffs(&item.diffs, 0);
+                                    if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                                        apply_hero_diff(
+                                            arr,
+                                            0,
+                                            &normals[0].0,
+                                            &normals[0].1,
+                                            surface,
+                                            &hit,
+                                            &item.direction,
+                                            &dir0,
+                                            hb.kind,
+                                            n1_re[0],
+                                            n2_re[0],
+                                            item.wavelengths.wavelengths_nm[0],
+                                        );
+                                    }
                                     outgoing.push(HeroPolOutgoing {
                                         direction: dir0,
                                         kind: hb.kind,
@@ -1702,6 +2022,7 @@ impl Tracer<'_> {
                                         fields: cf,
                                         frame: frame0,
                                         rng_override: Some(crn.clone()),
+                                        diffs,
                                     });
                                 }
                                 for k in 1..N {
@@ -1715,6 +2036,24 @@ impl Tracer<'_> {
                                             let mut cw = [0.0; N];
                                             cf[0] = fk;
                                             cw[0] = wk;
+                                            let mut diffs = split_companion_diffs(&item.diffs, k);
+                                            if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref())
+                                            {
+                                                apply_hero_diff(
+                                                    arr,
+                                                    0,
+                                                    &normals[k].0,
+                                                    &normals[k].1,
+                                                    surface,
+                                                    &hit,
+                                                    &item.direction,
+                                                    &dirk,
+                                                    cb.kind,
+                                                    n1_re[k],
+                                                    n2_re[k],
+                                                    item.wavelengths.wavelengths_nm[k],
+                                                );
+                                            }
                                             outgoing.push(HeroPolOutgoing {
                                                 direction: dirk,
                                                 kind: cb.kind,
@@ -1723,6 +2062,7 @@ impl Tracer<'_> {
                                                 fields: cf,
                                                 frame: framek,
                                                 rng_override: Some(crn.clone()),
+                                                diffs,
                                             });
                                         }
                                     }
@@ -1747,6 +2087,23 @@ impl Tracer<'_> {
                                 let mut cw = [0.0; N];
                                 cf[0] = fk;
                                 cw[0] = wk;
+                                let mut diffs = split_companion_diffs(&item.diffs, k);
+                                if let (Some(arr), Some(normals)) = (diffs.as_mut(), normal_diffs.as_ref()) {
+                                    apply_hero_diff(
+                                        arr,
+                                        0,
+                                        &normals[k].0,
+                                        &normals[k].1,
+                                        surface,
+                                        &hit,
+                                        &item.direction,
+                                        &dirk,
+                                        cb.kind,
+                                        n1_re[k],
+                                        n2_re[k],
+                                        item.wavelengths.wavelengths_nm[k],
+                                    );
+                                }
                                 outgoing.push(HeroPolOutgoing {
                                     direction: dirk,
                                     kind: cb.kind,
@@ -1755,6 +2112,7 @@ impl Tracer<'_> {
                                     fields: cf,
                                     frame: framek,
                                     rng_override: Some(crn.clone()),
+                                    diffs,
                                 });
                             }
                         }
@@ -1802,6 +2160,13 @@ impl Tracer<'_> {
                             path_key: item.path_key,
                             stokes: Some(stokes_arr),
                         });
+                        if let Some(ref diffs) = item.diffs {
+                            let fps =
+                                core::array::from_fn(|k| diffs[k].project_to_detector(&surface.frame, &item.direction));
+                            out.detector_footprints
+                                .get_or_insert_with(|| Box::new(Vec::new()))
+                                .push(fps);
+                        }
                     }
                     SurfaceRole::Optical => {
                         for k in 0..N {
@@ -1849,6 +2214,7 @@ impl Tracer<'_> {
                             from: Some(id),
                             rng: child.rng_override.unwrap_or_else(|| item.rng.clone()),
                             path_splits: item.path_splits,
+                            diffs: child.diffs,
                         });
                     }
                 }
@@ -1915,6 +2281,7 @@ impl Tracer<'_> {
                                             from: Some(id),
                                             rng: sub_rng,
                                             path_splits: next_splits,
+                                            diffs: child.diffs.clone(),
                                         });
                                     }
                                 }
@@ -1946,6 +2313,7 @@ impl Tracer<'_> {
                                         from: Some(id),
                                         rng: child_rng,
                                         path_splits: item.path_splits,
+                                        diffs: child.diffs,
                                     });
                                 }
                                 WindowDecision::Kill => {
@@ -1971,6 +2339,7 @@ impl Tracer<'_> {
                                         from: Some(id),
                                         rng: child_rng,
                                         path_splits: item.path_splits,
+                                        diffs: child.diffs,
                                     });
                                 }
                             }
@@ -2001,6 +2370,7 @@ impl Tracer<'_> {
                                 from: Some(id),
                                 rng: child.rng_override.unwrap_or_else(|| item.rng.clone()),
                                 path_splits: item.path_splits,
+                                diffs: child.diffs,
                             });
                         }
                     } else {
@@ -2059,6 +2429,7 @@ impl Tracer<'_> {
                             from: Some(id),
                             rng: item.rng,
                             path_splits: item.path_splits,
+                            diffs: chosen.diffs,
                         });
                     }
                 }
@@ -2152,6 +2523,61 @@ impl Eyebox {
             }
         }
         XyzMap::from_xyz(self.bins_x, self.bins_y, xyz).map_err(|e| Error::InvalidParameter(e.to_string()))
+    }
+
+    /// Reconstructs an [`IrradianceMap`] from hero-wavelength detector hits
+    /// carrying per-companion ray-differential footprints. Enable them before
+    /// tracing with [`Tracer::with_differentials`] or
+    /// [`Tracer::with_differential_cell_area`].
+    ///
+    /// Each companion slot with positive weight is splatted as its own
+    /// [`DifferentialHit`] using the footprint stored for that companion, so
+    /// split companions follow their own differentials. Slots with zero weight
+    /// (terminated companions) are skipped.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if the detector surface is not in `scene`,
+    /// or a trace with hits on the detector has missing or misaligned
+    /// footprints. Propagates errors from the estimator.
+    pub fn irradiance_map_hero_differentials<const N: usize>(
+        &self,
+        estimator: &DifferentialEstimator,
+        scene: &Scene,
+        results: &[HeroTraceResult<N>],
+    ) -> Result<IrradianceMap> {
+        let Some(det) = scene.surface(self.detector) else {
+            return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
+        };
+        let grid = self.grid();
+        let mut hits = Vec::new();
+        for res in results {
+            let fps = res.detector_footprints();
+            if fps.len() != res.detector_hits.len() {
+                if res.detector_hits.iter().all(|hit| hit.surface != self.detector) {
+                    continue;
+                }
+                return Err(Error::InvalidParameter(
+                    "hero detector hit has no ray differential footprint; enable Tracer::with_differentials".into(),
+                ));
+            }
+            for (hit, fps_k) in res.detector_hits.iter().zip(fps) {
+                if hit.surface != self.detector {
+                    continue;
+                }
+                let local = det.surface.frame.to_local_point(hit.point);
+                let hit_uv = Vec2::new(local.x, local.y);
+                for k in 0..N {
+                    if hit.weights[k] > 0.0 {
+                        hits.push(DifferentialHit {
+                            hit: hit_uv,
+                            energy: hit.weights[k],
+                            footprint: fps_k[k],
+                        });
+                    }
+                }
+            }
+        }
+        Ok(estimator.estimate_hits(&grid, &hits)?)
     }
 
     /// Accumulates independent per-ray monochromatic [`TraceResult`]s (with
