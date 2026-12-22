@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use taffeta::import::ImportReport;
+use taffeta_core::Vec3;
 use taffeta_core::fresnel::Index;
 use taffeta_core::material::{Constant, Environment, Material, MaterialLibrary, lines};
 use taffeta_materials::dispersion::{PowerSeries, SellmeierN};
@@ -753,10 +754,15 @@ pub fn parse_lenslibrary_txt(text: &str, catalogue: &MaterialLibrary) -> Result<
 
 /// Parse a `lensed` rig JSON document.
 ///
-/// `lensed` surfaces list `sphere`, `flat`, `stop` and `asphere` types; `coefficients` are
-/// `[A4, A6, ...]` and are shifted behind a leading r² zero for the sequential row model.
-/// `cylinder` (anamorphic) and `oddCoefficients` are refused because the sequential row bridge
-/// carries only rotationally symmetric even aspheres.
+/// `lensed` surfaces list `sphere`, `flat`, `stop`, `asphere`, `cylinder` and `biconic` types;
+/// `coefficients` are `[A4, A6, ...]` and are shifted behind a leading r² zero for the sequential
+/// row model. A `cylinder` carries its power along `axis` (radians from +x; missing = +x) and a
+/// `biconic` its `radiusX`/`conicX`/`radiusY`/`conicY` sections in a frame turned by `axis`
+/// (0 = flat section), both of which the sequential row model now carries natively; a frame
+/// angle that is neither 0 nor π/2 becomes a z‑rotation break on the row, which the Format 1
+/// exporter then refuses by name rather than flattening. `toric` is not a lensed type (toroids
+/// arrive through ZMX `TOROIDAL`) and stays refused, as do `oddCoefficients` and radial
+/// coefficients on an anamorphic surface.
 ///
 /// # Errors
 /// Returns an error for malformed JSON/fields, an unsupported surface type, an unknown glass or
@@ -783,11 +789,11 @@ pub fn parse_lensed(text: &str, catalogue: &MaterialLibrary) -> Result<Prescript
             .and_then(Value::as_str)
             .ok_or_else(|| Error::Invalid(format!("lensed surface {index}: missing type")))?;
         match surface_type {
-            "sphere" | "flat" | "asphere" | "stop" => {}
-            "cylinder" | "biconic" | "toric" => {
+            "sphere" | "flat" | "asphere" | "stop" | "cylinder" | "biconic" => {}
+            "toric" => {
                 return Err(Error::Unsupported(format!(
-                    "lensed surface {index}: `{surface_type}` is not rotationally symmetric and has \
-                     no sequential Format 1 row"
+                    "lensed surface {index}: `toric` is not a lensed surface type and has no \
+                     radiusX/radiusY schema to convert; toroids arrive through ZMX `TOROIDAL`"
                 )));
             }
             other => {
@@ -886,7 +892,54 @@ pub fn parse_lensed(text: &str, catalogue: &MaterialLibrary) -> Result<Prescript
             Some(Value::String(name)) if !name.eq_ignore_ascii_case("none") => coating_count += 1,
             _ => {}
         }
-        let mut row = Row::new(radius_mm, thickness_mm).conic(conic);
+        let anamorphic = surface_type == "cylinder" || surface_type == "biconic";
+        if anamorphic && !even_terms.is_empty() {
+            return Err(Error::Unsupported(format!(
+                "lensed surface {index}: radial asphere coefficients on a `{surface_type}` \
+                 surface have no sequential row (the biconic/toroid profile cannot carry them)"
+            )));
+        }
+        let mut row = if surface_type == "cylinder" {
+            // Power along `axis` (radians from +x, default +x); a zero radius
+            // is flat. Axis-aligned cases stay axis-aligned rows; any other
+            // frame angle is a z-rotation break on the row.
+            let axis = opt_f64(surface, "axis").unwrap_or(0.0);
+            let radius = if radius_mm == 0.0 { f64::INFINITY } else { radius_mm };
+            let half_pi = std::f64::consts::FRAC_PI_2;
+            let (radius_x, conic_x, radius_y, conic_y) = if axis.abs() < 1e-9 {
+                (radius, conic, f64::INFINITY, 0.0)
+            } else if (axis - half_pi).abs() < 1e-9 {
+                (f64::INFINITY, 0.0, radius, conic)
+            } else {
+                (radius, conic, f64::INFINITY, 0.0)
+            };
+            let mut row = Row::new(radius_x, thickness_mm).biconic(radius_x, conic_x, radius_y, conic_y);
+            if axis.abs() >= 1e-9 && (axis - half_pi).abs() >= 1e-9 {
+                row = row.tilt_deg(Vec3::new(0.0, 0.0, axis.to_degrees()));
+            }
+            row
+        } else if surface_type == "biconic" {
+            // Sections in a frame turned by `axis`; 0 radius is flat there.
+            let flat = |radius: f64| if radius == 0.0 { f64::INFINITY } else { radius };
+            let axis = opt_f64(surface, "axis").unwrap_or(0.0);
+            let half_pi = std::f64::consts::FRAC_PI_2;
+            let radius_x = flat(opt_f64(surface, "radiusX").unwrap_or(0.0));
+            let conic_x = opt_f64(surface, "conicX").unwrap_or(0.0);
+            let radius_y = flat(opt_f64(surface, "radiusY").unwrap_or(0.0));
+            let conic_y = opt_f64(surface, "conicY").unwrap_or(0.0);
+            let (radius_x, conic_x, radius_y, conic_y) = if (axis - half_pi).abs() < 1e-9 {
+                (radius_y, conic_y, radius_x, conic_x)
+            } else {
+                (radius_x, conic_x, radius_y, conic_y)
+            };
+            let mut row = Row::new(radius_x, thickness_mm).biconic(radius_x, conic_x, radius_y, conic_y);
+            if axis.abs() >= 1e-9 && (axis - half_pi).abs() >= 1e-9 {
+                row = row.tilt_deg(Vec3::new(0.0, 0.0, axis.to_degrees()));
+            }
+            row
+        } else {
+            Row::new(radius_mm, thickness_mm).conic(conic)
+        };
         if !even_terms.is_empty() {
             row = row.even_asphere(even_terms);
         }

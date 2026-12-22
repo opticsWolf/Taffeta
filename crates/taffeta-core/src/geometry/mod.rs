@@ -124,6 +124,26 @@ pub trait Geometry: Send + Sync + core::fmt::Debug {
     /// Paraxial (vertex) curvature in 1/mm, used by paraxial tracing.
     fn paraxial_curvature(&self) -> f64;
 
+    /// Paraxial vertex curvatures in 1/mm along the local `x` and `y`
+    /// meridians, `(c_x, c_y)`.
+    ///
+    /// The default is the rotationally symmetric answer `(c, c)` from
+    /// [`Geometry::paraxial_curvature`]; shapes with independent meridians
+    /// ([`Biconic`], [`Toroidal`]) override it, so a first‑order model can
+    /// keep the two meridians apart instead of silently averaging them.
+    fn paraxial_curvatures(&self) -> (f64, f64) {
+        let c = self.paraxial_curvature();
+        (c, c)
+    }
+
+    /// The biconic prescription of this shape, when it is one.
+    ///
+    /// The Format 1 exporter reads this to emit a `biconic` geometry; shapes
+    /// that are not biconics return `None`.
+    fn biconic(&self) -> Option<Biconic> {
+        None
+    }
+
     /// Conic base prescription, when the geometry is defined by a conic.
     fn base_conic(&self) -> Option<Conic> {
         None

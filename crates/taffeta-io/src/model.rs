@@ -161,7 +161,8 @@ pub enum SurfaceType {
     ExtendedAsphere,
     /// Toroidal surface (`TOROIDAL`).
     Toroidal,
-    /// Biconic surface with independent curvatures (`BICONIC`).
+    /// Biconic surface with independent curvatures (`BICONIC`, written by
+    /// Zemax as `BICONICX`).
     Biconic,
     /// Zernike sag surface (`ZERNIKE`).
     ZernikeSag,
@@ -187,7 +188,7 @@ impl SurfaceType {
             "EVENASPH" | "EVEN_ASPHERE" | "ASPH" => Some(Self::EvenAsphere),
             "XOSPHERE" | "XASPHERE" => Some(Self::ExtendedAsphere),
             "TOROIDAL" => Some(Self::Toroidal),
-            "BICONIC" => Some(Self::Biconic),
+            "BICONIC" | "BICONICX" => Some(Self::Biconic),
             "ZERNIKE" | "ZERNIKESAG" | "ZERNIKE_SAG" => Some(Self::ZernikeSag),
             "QCON" | "QCONIC" | "FORBES_QCON" => Some(Self::ForbesQcon),
             "QBFS" | "Q2D" | "FORBES_QBFS" => Some(Self::ForbesQbfs),
@@ -205,7 +206,7 @@ impl SurfaceType {
             Self::EvenAsphere => "EVENASPH",
             Self::ExtendedAsphere => "XOSPHERE",
             Self::Toroidal => "TOROIDAL",
-            Self::Biconic => "BICONIC",
+            Self::Biconic => "BICONICX",
             Self::ZernikeSag => "ZERNIKE",
             Self::ForbesQcon => "QCON",
             Self::ForbesQbfs => "QBFS",
@@ -381,6 +382,46 @@ pub struct FormatExtendedAsphere {
     pub odd_coefficients: Vec<f64>,
 }
 
+/// The two meridians of a `BICONIC`/`BICONICX` surface, in millimetres.
+///
+/// In a `.zmx` file the `y` meridian rides in the surface's `CURV`/`CONI`
+/// records and the `x` meridian in `PARM 1` (the `x` radius, 0 = infinite)
+/// and `PARM 2` (the `x` conic); the reader resolves both into this struct
+/// (see the reader's biconic arm). An infinite radius is a flat meridian —
+/// a cylinder.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FormatBiconic {
+    /// Radius along `x` in mm; infinite for a flat `x` meridian.
+    pub radius_x_mm: f64,
+    /// Conic constant along `x`.
+    pub conic_x: f64,
+    /// Radius along `y` in mm; infinite for a flat `y` meridian.
+    pub radius_y_mm: f64,
+    /// Conic constant along `y`.
+    pub conic_y: f64,
+}
+
+/// A `TOROIDAL` surface, in millimetres.
+///
+/// In a `.zmx` file `CURV`/`CONI` are the base curve in the `y`–`z` plane and
+/// `PARM 1` is the radius of rotation (0 = infinite); `PARM 2` onwards are
+/// polynomial coefficients in `y`, kept here verbatim so a round trip is
+/// exact even though the sequential row model cannot carry them yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormatToroidal {
+    /// Radius of the rotation in mm; infinite for a cylindrical sweep at
+    /// infinity (a biconic-like surface flat along the sweep).
+    pub rotation_radius_mm: f64,
+    /// Base-curve radius in the `y`–`z` plane in mm; infinite for a flat
+    /// base curve.
+    pub base_radius_mm: f64,
+    /// Base-curve conic constant.
+    pub base_conic: f64,
+    /// Polynomial coefficients in `y` from `PARM 2` onwards, verbatim as the
+    /// file gives them; empty when the file carries none.
+    pub y_polynomial: Vec<f64>,
+}
+
 /// One surface of a sequential system.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormatSurface {
@@ -417,9 +458,12 @@ pub struct FormatSurface {
     /// them from a millimetre file. A standard surface takes no parameter, a
     /// coordinate break keeps its tilt and decenter in
     /// [`FormatSurface::coordinate_break`], a grating its density and order in
-    /// [`FormatSurface::diffraction_grating`], and an extended asphere its
-    /// terms in [`FormatSurface::extended_asphere`], so all of them leave this
-    /// empty.
+    /// [`FormatSurface::diffraction_grating`], a biconic its two meridians in
+    /// [`FormatSurface::biconic`], a toroid its sweep in
+    /// [`FormatSurface::toroidal`], and an extended asphere its terms in
+    /// [`FormatSurface::extended_asphere`], so all of them leave this empty
+    /// apart from records this crate does not interpret (a biconic's
+    /// aperture parameters, for instance), which stay here verbatim.
     pub parameters: BTreeMap<usize, f64>,
     /// The normalised even and odd terms of an `XOSPHERE` or `XASPHERE`
     /// surface, in mm-based units.
@@ -428,6 +472,10 @@ pub struct FormatSurface {
     pub coordinate_break: Option<FormatCoordinateBreak>,
     /// The line density and order of a `DGRATING` surface.
     pub diffraction_grating: Option<FormatDiffractionGrating>,
+    /// The two meridians of a `BICONIC`/`BICONICX` surface.
+    pub biconic: Option<FormatBiconic>,
+    /// The sweep of a `TOROIDAL` surface.
+    pub toroidal: Option<FormatToroidal>,
     /// Clear aperture, `None` when the surface is bounded by its
     /// semi-diameter only.
     ///
@@ -465,6 +513,8 @@ impl Default for FormatSurface {
             extended_asphere: None,
             coordinate_break: None,
             diffraction_grating: None,
+            biconic: None,
+            toroidal: None,
             aperture: None,
             aperture_is_floating: false,
             solves: SurfaceSolves::default(),

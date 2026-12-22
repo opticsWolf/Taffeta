@@ -237,6 +237,16 @@ impl SeidelSums {
         options: SeidelOptions,
     ) -> Result<Self> {
         let paraxial = ParaxialSystem::new(system, wavelength_nm)?;
+        if paraxial.is_astigmatic() {
+            // Seidel sums are rotational theory: one marginal and one chief
+            // ray. An astigmatic system has two of each, which this analysis
+            // does not model — refuse rather than sum the x meridian alone.
+            return Err(SeqError::Analysis(
+                "Seidel sums are rotational sums and do not apply to an astigmatic system \
+                 (cylinder/biconic/toroid present)"
+                    .into(),
+            ));
+        }
         let surfaces = paraxial.surfaces();
         let pupil_radius_mm = match options.pupil_radius_mm {
             Some(radius) => radius,

@@ -174,14 +174,55 @@ fn lensed_json() -> String {
 }
 
 fn bad_lensed_json() -> String {
+    // `toric` is not a lensed surface type (toroids arrive through ZMX
+    // TOROIDAL), so this rig is still refused; a `cylinder` rig converts
+    // since Phase 7 Part A (see lensed_cylinder_and_biconic_parse).
     json!({
         "lens": {
             "surfaces": [{
-                "type": "cylinder",
+                "type": "toric",
                 "radius": 100.0,
                 "thickness": 5.0,
                 "axis": 0
             }]
+        }
+    })
+    .to_string()
+}
+
+fn cylinder_lensed_json() -> String {
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    json!({
+        "lens": {
+            "surfaces": [
+                {
+                    "type": "cylinder",
+                    "radius": 50.0,
+                    "thickness": 5.0,
+                    "axis": 0,
+                    "glass": "N-BK7",
+                    "semiDiameter": 10.0
+                },
+                {
+                    "type": "cylinder",
+                    "radius": -25.0,
+                    "thickness": 0.0,
+                    "axis": half_pi,
+                    "glass": "air",
+                    "semiDiameter": 10.0
+                },
+                {
+                    "type": "biconic",
+                    "radiusX": 40.0,
+                    "conicX": 0.0,
+                    "radiusY": -80.0,
+                    "conicY": -1.0,
+                    "axis": 0,
+                    "thickness": 3.0,
+                    "glass": "N-BK7",
+                    "semiDiameter": 8.0
+                }
+            ]
         }
     })
     .to_string()
@@ -653,6 +694,38 @@ fn lensed_json_parses_sphere_stop_asphere_and_models_glass() {
 }
 
 #[test]
+fn lensed_cylinder_and_biconic_parse_to_anamorphic_rows() {
+    let catalogue = presets();
+    let parsed = parse_lensed(&cylinder_lensed_json(), &catalogue).expect("parse anamorphic lensed");
+    assert_eq!(parsed.system.surfaces.len(), 3);
+    // Cylinder about x: power in x only (flat y meridian).
+    let first = parsed.system.surfaces[0]
+        .surface
+        .geometry
+        .biconic()
+        .expect("cylinder built as a biconic");
+    assert_eq!(first.radius_x(), 50.0);
+    assert!(first.radius_y().is_infinite(), "flat in y");
+    // Cylinder about y (axis π/2): the sections swap.
+    let second = parsed.system.surfaces[1]
+        .surface
+        .geometry
+        .biconic()
+        .expect("cylinder built as a biconic");
+    assert!(second.radius_x().is_infinite(), "flat in x");
+    assert_eq!(second.radius_y(), -25.0);
+    // Biconic sections pass through.
+    let third = parsed.system.surfaces[2]
+        .surface
+        .geometry
+        .biconic()
+        .expect("biconic surface");
+    assert_eq!(third.radius_x(), 40.0);
+    assert_eq!(third.radius_y(), -80.0);
+    assert_eq!(third.ky, -1.0);
+}
+
+#[test]
 fn os_optics_compound_and_separate_models_build_sequences() {
     let catalogue = presets();
     let record = json!({"spectrum": {"primary_wavelength_nm": 587.5}}).to_string();
@@ -1071,11 +1144,7 @@ fn overview_conversion_writes_schema_outputs_and_counts() {
 
     let failed = by_id("lensed:bad");
     assert_eq!(failed["status"], "failed");
-    assert!(
-        failed["reason"]
-            .as_str()
-            .is_some_and(|reason| reason.contains("cylinder"))
-    );
+    assert!(failed["reason"].as_str().is_some_and(|reason| reason.contains("toric")));
     assert_eq!(failed["outputs"], json!([]));
 
     for id in [

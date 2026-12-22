@@ -768,6 +768,20 @@ impl ResolvedSurface {
         let n_after = if self.is_reflective() { n_before } else { n_after };
         self.direction_sign() * self.surface.paraxial_power(n_before, n_after, wavelength_nm)
     }
+
+    /// Paraxial powers in 1/mm along the local `x` and `y` meridians at the
+    /// wavelength, between the given indices.
+    ///
+    /// The per‑meridian form of [`ResolvedSurface::paraxial_power`], with the
+    /// same return‑leg sign on both meridians. Equal for a rotationally
+    /// symmetric surface; apart for a cylinder, biconic or toroid.
+    #[must_use]
+    pub fn paraxial_powers(&self, n_before: f64, n_after: f64, wavelength_nm: f64) -> (f64, f64) {
+        let n_after = if self.is_reflective() { n_before } else { n_after };
+        let (power_x, power_y) = self.surface.paraxial_powers(n_before, n_after, wavelength_nm);
+        let sign = self.direction_sign();
+        (sign * power_x, sign * power_y)
+    }
 }
 
 /// A prescription with every surface placed in one global frame.

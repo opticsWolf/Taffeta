@@ -252,6 +252,21 @@ impl Surface {
         self.interaction
             .paraxial_power(self.geometry.paraxial_curvature(), n1, n2, wavelength_nm)
     }
+
+    /// Paraxial powers in 1/mm along the local `x` and `y` meridians for the
+    /// given indices, `(φ_x, φ_y)`.
+    ///
+    /// Equal for a rotationally symmetric shape; apart for a cylinder,
+    /// biconic or toroid, where [`Surface::paraxial_power`] (the mean
+    /// curvature) would be a silent average of two different powers.
+    #[must_use]
+    pub fn paraxial_powers(&self, n1: f64, n2: f64, wavelength_nm: f64) -> (f64, f64) {
+        let (cx, cy) = self.geometry.paraxial_curvatures();
+        (
+            self.interaction.paraxial_power(cx, n1, n2, wavelength_nm),
+            self.interaction.paraxial_power(cy, n1, n2, wavelength_nm),
+        )
+    }
 }
 
 #[cfg(test)]

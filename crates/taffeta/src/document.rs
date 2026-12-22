@@ -190,10 +190,31 @@ fn surface_row(
     media: &mut Media,
 ) -> Result<Row> {
     let thickness_mm = surface.to_next_mm.unwrap_or(0.0);
-    let (radius_mm, conic) = match &surface.geometry {
-        GeometrySpec::Plane => (0.0, 0.0),
-        GeometrySpec::Conic { radius_mm, conic } => (*radius_mm, *conic),
-        GeometrySpec::Asphere { radius_mm, conic, .. } => (*radius_mm, *conic),
+    // A zero (or non-finite) biconic radius is a flat meridian — the same
+    // convention the Format 1 exporter writes for a cylinder's flat side,
+    // and the one Zemax uses for its x radius.
+    let flat = |radius_mm: f64| {
+        if radius_mm == 0.0 || !radius_mm.is_finite() {
+            f64::INFINITY
+        } else {
+            radius_mm
+        }
+    };
+    let mut row = match &surface.geometry {
+        GeometrySpec::Plane => Row::new(0.0, thickness_mm),
+        GeometrySpec::Conic { radius_mm, conic } => Row::new(*radius_mm, thickness_mm).conic(*conic),
+        GeometrySpec::Asphere { radius_mm, conic, .. } => Row::new(*radius_mm, thickness_mm).conic(*conic),
+        GeometrySpec::Biconic {
+            radius_x_mm,
+            conic_x,
+            radius_y_mm,
+            conic_y,
+        } => Row::new(flat(*radius_x_mm), thickness_mm).biconic(
+            flat(*radius_x_mm),
+            *conic_x,
+            flat(*radius_y_mm),
+            *conic_y,
+        ),
         other => {
             return Err(Error::InvalidParameter(format!(
                 "{path}: {} is not a surface a sequential row carries; it is a stack element with \
@@ -202,7 +223,6 @@ fn surface_row(
             )));
         }
     };
-    let mut row = Row::new(radius_mm, thickness_mm).conic(conic);
 
     if let GeometrySpec::Asphere {
         even_coefficients_mm,

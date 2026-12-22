@@ -199,6 +199,34 @@ fn write_parameters(out: &mut String, surface: &FormatSurface) {
         write_parameter(out, surface, *index, *value);
         written.push(*index);
     }
+    if let Some(biconic) = &surface.biconic {
+        // PARM 1 is the x radius (0 = infinite), PARM 2 the x conic.
+        let radius_x = if biconic.radius_x_mm.is_infinite() {
+            0.0
+        } else {
+            biconic.radius_x_mm
+        };
+        for (index, value) in [(1, radius_x), (2, biconic.conic_x)] {
+            write_parameter(out, surface, index, value);
+            written.push(index);
+        }
+    }
+    if let Some(toroidal) = &surface.toroidal {
+        // PARM 1 is the rotation radius (0 = infinite); PARM 2 onwards are
+        // the y-polynomial coefficients, written verbatim.
+        let rotation = if toroidal.rotation_radius_mm.is_infinite() {
+            0.0
+        } else {
+            toroidal.rotation_radius_mm
+        };
+        write_parameter(out, surface, 1, rotation);
+        written.push(1);
+        for (slot, value) in toroidal.y_polynomial.iter().enumerate() {
+            let index = slot + 2;
+            write_parameter(out, surface, index, *value);
+            written.push(index);
+        }
+    }
     for (index, value) in &surface.parameters {
         if written.contains(index) {
             continue;

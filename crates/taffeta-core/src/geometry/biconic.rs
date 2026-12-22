@@ -164,6 +164,14 @@ impl Geometry for Biconic {
         0.5 * (self.cx + self.cy)
     }
 
+    fn paraxial_curvatures(&self) -> (f64, f64) {
+        (self.cx, self.cy)
+    }
+
+    fn biconic(&self) -> Option<Biconic> {
+        Some(*self)
+    }
+
     fn is_rotationally_symmetric(&self) -> bool {
         self.cx == self.cy && self.kx == self.ky
     }
@@ -311,6 +319,10 @@ impl Geometry for Toroidal {
 
     fn paraxial_curvature(&self) -> f64 {
         0.5 * (1.0 / self.rx_mm + self.cy)
+    }
+
+    fn paraxial_curvatures(&self) -> (f64, f64) {
+        (1.0 / self.rx_mm, self.cy)
     }
 }
 

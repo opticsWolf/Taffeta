@@ -231,9 +231,52 @@ SURF 3
     assert_eq!(system.surfaces[1].surface_type, SurfaceType::ForbesQcon);
     assert_eq!(system.surfaces[2].surface_type, SurfaceType::ForbesQbfs);
     assert_eq!(system.surfaces[3].surface_type, SurfaceType::ZernikeSag);
-    assert_eq!(system.surfaces[0].parameters[&1], 12.5);
+    // The toroid's PARMs are resolved into its sweep (rotation radius from
+    // PARM 1, the y polynomial from PARM 2 onwards); the Forbes and Zernike
+    // surfaces keep theirs verbatim.
+    let toroidal = system.surfaces[0].toroidal.as_ref().expect("a resolved toroid");
+    assert_eq!(toroidal.rotation_radius_mm, 12.5);
+    assert_eq!(toroidal.base_radius_mm, 50.0);
+    assert_eq!(toroidal.y_polynomial, [0.5]);
     assert_eq!(system.surfaces[1].parameters[&2], 1e-5);
     assert_eq!(system.surfaces[3].parameters[&2], 0.25);
+    common::round_trip(&system);
+}
+
+#[test]
+fn a_biconicx_surface_resolves_both_meridians() {
+    // Zemax BICONICX layout: CURV/CONI are the y meridian, PARM 1 the x
+    // radius (0 = infinite) and PARM 2 the x conic — the anamorphic-adapter
+    // form, flat in y and cylindrical in x.
+    let text = "\
+MODE SEQ
+UNIT MM
+SURF 0
+  TYPE BICONICX
+  CURV 0
+  PARM 1 42.117
+  PARM 2 0
+SURF 1
+  TYPE BICONIC
+  CURV -0.02
+  CONI 0.5
+  PARM 1 33.3
+  PARM 2 -1.25
+  PARM 5 4.2
+";
+    let system = common::parse(text.as_bytes());
+    assert_eq!(system.surfaces[0].surface_type, SurfaceType::Biconic);
+    let first = system.surfaces[0].biconic.expect("a resolved biconic");
+    assert_eq!(first.radius_x_mm, 42.117);
+    assert_eq!(first.conic_x, 0.0);
+    assert!(first.radius_y_mm.is_infinite(), "flat in y: {}", first.radius_y_mm);
+    let second = system.surfaces[1].biconic.expect("a resolved biconic");
+    assert_eq!(second.radius_x_mm, 33.3);
+    assert_eq!(second.conic_x, -1.25);
+    assert_eq!(second.radius_y_mm, -50.0);
+    assert_eq!(second.conic_y, 0.5);
+    // Aperture parameters past PARM 2 stay verbatim for the round trip.
+    assert_eq!(system.surfaces[1].parameters[&5], 4.2);
     common::round_trip(&system);
 }
 

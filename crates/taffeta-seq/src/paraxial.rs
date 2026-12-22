@@ -66,14 +66,23 @@ use crate::system::{Conjugate, ResolvedSystem};
 /// One surface in the paraxial model.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParaxialSurface {
-    /// Paraxial vertex curvature in 1/mm.
+    /// Paraxial vertex curvature in 1/mm along the `x` meridian.
+    ///
+    /// For a rotationally symmetric surface this is the curvature;
+    /// [`ParaxialSurface::curvature_y_mm`] is the same. A cylinder, biconic
+    /// or toroid has two.
     pub curvature_mm: f64,
-    /// Refracting power in 1/mm, from the surface's interaction.
+    /// Paraxial vertex curvature in 1/mm along the `y` meridian.
+    pub curvature_y_mm: f64,
+    /// Refracting power in 1/mm along the `x` meridian, from the surface's
+    /// interaction.
     ///
     /// Signed for the direction the light arrives from: a surface on a return
     /// leg bends the other way, so its power is the negative of the descending
     /// one. See [`crate::system::ResolvedSurface::paraxial_power`].
     pub power: f64,
+    /// Refracting power in 1/mm along the `y` meridian.
+    pub power_y: f64,
     /// Distance to the next vertex in mm (positive along the folded axis).
     ///
     /// Always the magnitude of the stack's own gap: the paraxial state is
@@ -94,16 +103,34 @@ pub struct ParaxialSurface {
 }
 
 impl ParaxialSurface {
-    /// Applies the surface to a paraxial state.
+    /// Applies the surface to a paraxial state in the `x` meridian.
     #[must_use]
     pub fn refract(&self, y: f64, u: f64) -> (f64, f64) {
         (y, (self.n_before * u - y * self.power) / self.n_after)
     }
 
-    /// Undoes [`ParaxialSurface::refract`].
+    /// Applies the surface to a paraxial state in the `y` meridian.
+    #[must_use]
+    pub fn refract_y(&self, y: f64, u: f64) -> (f64, f64) {
+        (y, (self.n_before * u - y * self.power_y) / self.n_after)
+    }
+
+    /// Undoes [`ParaxialSurface::refract`] (the `x` meridian).
     #[must_use]
     pub fn unrefract(&self, y: f64, u_after: f64) -> f64 {
         (self.n_after * u_after + y * self.power) / self.n_before
+    }
+
+    /// Undoes [`ParaxialSurface::refract_y`] (the `y` meridian).
+    #[must_use]
+    pub fn unrefract_y(&self, y: f64, u_after: f64) -> f64 {
+        (self.n_after * u_after + y * self.power_y) / self.n_before
+    }
+
+    /// The surface power in 1/mm along a meridian (`true` = `y`).
+    #[must_use]
+    pub fn power_meridian(&self, y_meridian: bool) -> f64 {
+        if y_meridian { self.power_y } else { self.power }
     }
 }
 
@@ -134,10 +161,22 @@ impl PupilSize {
 /// The first-order description of a system.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParaxialProperties {
-    /// Effective focal length in mm; `None` for an afocal system.
+    /// Effective focal length in mm; `None` for an afocal system and for an
+    /// astigmatic one (which has two — see `efl_x_mm` / `efl_y_mm`).
     pub efl_mm: Option<f64>,
-    /// Back focal distance from the last optical surface in mm.
+    /// Effective focal length in the `x` meridian in mm; `None` when that
+    /// meridian is afocal.
+    pub efl_x_mm: Option<f64>,
+    /// Effective focal length in the `y` meridian in mm; `None` when that
+    /// meridian is afocal.
+    pub efl_y_mm: Option<f64>,
+    /// Back focal distance from the last optical surface in mm; `None` for
+    /// an afocal or astigmatic system.
     pub bfl_mm: Option<f64>,
+    /// Back focal distance in the `x` meridian in mm.
+    pub bfl_x_mm: Option<f64>,
+    /// Back focal distance in the `y` meridian in mm.
+    pub bfl_y_mm: Option<f64>,
     /// `EFL / EPD`; `None` without a stop or a focus.
     pub f_number: Option<f64>,
     /// `1 / (2·NA)` in image space, from the marginal angle.
@@ -190,10 +229,13 @@ impl ParaxialSystem {
                 )));
             }
             let n_after = if reflective { n_before } else { n_medium };
-            let power = s.paraxial_power(n_before, n_after, wavelength_nm);
+            let (power_x, power_y) = s.paraxial_powers(n_before, n_after, wavelength_nm);
+            let (curvature_x, curvature_y) = s.surface.geometry.paraxial_curvatures();
             surfaces.push(ParaxialSurface {
-                curvature_mm: s.surface.geometry.paraxial_curvature(),
-                power,
+                curvature_mm: curvature_x,
+                curvature_y_mm: curvature_y,
+                power: power_x,
+                power_y,
                 thickness_mm: s.thickness_mm.abs(),
                 n_before,
                 n_after,
@@ -247,6 +289,33 @@ impl ParaxialSystem {
         self.stop_index
     }
 
+    /// Whether any surface has different `x` and `y` meridian powers, so the
+    /// system is astigmatic to first order (a cylinder, biconic or toroid
+    /// somewhere in it).
+    ///
+    /// An astigmatic system has no single EFL, BFL, ABCD matrix or pupil:
+    /// [`ParaxialSystem::abcd`] and the pupil/`F/#` queries refuse it
+    /// explicitly, `efl()`/`bfl()`/`magnification()` return `None`, and the
+    /// per‑meridian queries (`efl_x`, `efl_y`, `abcd_x`, `abcd_y`, …) answer
+    /// instead. The scalar [`ParaxialSystem::trace`] is the `x` meridian.
+    #[must_use]
+    pub fn is_astigmatic(&self) -> bool {
+        self.surfaces.iter().any(|s| s.power != s.power_y)
+    }
+
+    /// The explicit refusal shared by the scalar queries an astigmatic system
+    /// does not have.
+    fn refuse_astigmatic(&self, what: &str) -> Result<()> {
+        if self.is_astigmatic() {
+            Err(SeqError::Analysis(format!(
+                "{what} is undefined for an astigmatic system (its x and y meridians differ); \
+                 ask per meridian (efl_x/efl_y, abcd_x/abcd_y, bfl_x/bfl_y)"
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
     /// The ABCD matrix from just before the first surface to just after the
     /// last: the product of the element matrices and the transfers.
     ///
@@ -256,15 +325,43 @@ impl ParaxialSystem {
     /// [`crate::abcd::refracting_surface`] and [`crate::abcd::mirror`].
     ///
     /// # Errors
-    /// [`SeqError::NoSurfaces`] for an empty model.
+    /// [`SeqError::NoSurfaces`] for an empty model, and
+    /// [`SeqError::Analysis`] for an astigmatic system, which has two matrices
+    /// ([`ParaxialSystem::abcd_x`] / [`ParaxialSystem::abcd_y`]) and not one.
     pub fn abcd(&self) -> Result<taffeta_core::nalgebra::Matrix2<f64>> {
+        self.refuse_astigmatic("a single ABCD matrix")?;
+        self.abcd_meridian(false)
+    }
+
+    /// The ABCD matrix of the `x` meridian.
+    ///
+    /// # Errors
+    /// [`SeqError::NoSurfaces`] for an empty model.
+    pub fn abcd_x(&self) -> Result<taffeta_core::nalgebra::Matrix2<f64>> {
+        self.abcd_meridian(false)
+    }
+
+    /// The ABCD matrix of the `y` meridian.
+    ///
+    /// # Errors
+    /// [`SeqError::NoSurfaces`] for an empty model.
+    pub fn abcd_y(&self) -> Result<taffeta_core::nalgebra::Matrix2<f64>> {
+        self.abcd_meridian(true)
+    }
+
+    fn abcd_meridian(&self, y_meridian: bool) -> Result<taffeta_core::nalgebra::Matrix2<f64>> {
         use taffeta_core::nalgebra::Matrix2;
         if self.surfaces.is_empty() {
             return Err(SeqError::NoSurfaces);
         }
         let mut m = Matrix2::identity();
         for (i, s) in self.surfaces.iter().enumerate() {
-            let element = Matrix2::new(1.0, 0.0, -s.power / s.n_after, s.n_before / s.n_after);
+            let element = Matrix2::new(
+                1.0,
+                0.0,
+                -s.power_meridian(y_meridian) / s.n_after,
+                s.n_before / s.n_after,
+            );
             m = element * m;
             if i + 1 < self.surfaces.len() {
                 m = crate::abcd::free_space(s.thickness_mm) * m;
@@ -273,15 +370,28 @@ impl ParaxialSystem {
         Ok(m)
     }
 
-    /// Traces a paraxial ray from the first surface vertex to the last,
-    /// returning the state after each surface.
+    /// Traces a paraxial ray from the first surface vertex to the last in the
+    /// `x` meridian, returning the state after each surface.
+    ///
+    /// For the `y` meridian use [`ParaxialSystem::trace_y`]; on a rotationally
+    /// symmetric system the two agree.
     #[must_use]
     pub fn trace(&self, y0: f64, u0: f64) -> Vec<(f64, f64)> {
+        self.trace_meridian(y0, u0, false)
+    }
+
+    /// Traces a paraxial ray in the `y` meridian.
+    #[must_use]
+    pub fn trace_y(&self, y0: f64, u0: f64) -> Vec<(f64, f64)> {
+        self.trace_meridian(y0, u0, true)
+    }
+
+    fn trace_meridian(&self, y0: f64, u0: f64, y_meridian: bool) -> Vec<(f64, f64)> {
         let mut states = Vec::with_capacity(self.surfaces.len());
         let mut y = y0;
         let mut u = u0;
         for s in &self.surfaces {
-            let (y2, u2) = s.refract(y, u);
+            let (y2, u2) = if y_meridian { s.refract_y(y, u) } else { s.refract(y, u) };
             states.push((y2, u2));
             y = y2 + s.thickness_mm * u2;
             u = u2;
@@ -323,11 +433,17 @@ impl ParaxialSystem {
         (y, u)
     }
 
-    /// The paraxial marginal ray: a parallel ray at unit height, i.e. the ray
-    /// whose launch height is 1 mm at the first surface.
+    /// The paraxial marginal ray of the `x` meridian: a parallel ray at unit
+    /// height, i.e. the ray whose launch height is 1 mm at the first surface.
     #[must_use]
     pub fn marginal_ray(&self) -> Vec<(f64, f64)> {
         self.trace(1.0, 0.0)
+    }
+
+    /// The paraxial marginal ray of the `y` meridian.
+    #[must_use]
+    pub fn marginal_ray_y(&self) -> Vec<(f64, f64)> {
+        self.trace_y(1.0, 0.0)
     }
 
     /// The paraxial ray from the axial object point with unit slope, for a
@@ -344,8 +460,10 @@ impl ParaxialSystem {
     /// object space: the ray that crosses the stop centre.
     ///
     /// # Errors
-    /// [`SeqError::NoStop`] without a stop.
+    /// [`SeqError::NoStop`] without a stop, and [`SeqError::Analysis`] for an
+    /// astigmatic system, whose chief ray differs per meridian.
     pub fn chief_ray(&self, field_angle_rad: f64) -> Result<Vec<(f64, f64)>> {
+        self.refuse_astigmatic("a single chief ray")?;
         let stop = self.stop_index.ok_or(SeqError::NoStop)?;
         let u0 = field_angle_rad.tan();
         // Two trial traces: the field ray through the first vertex, and the
@@ -386,6 +504,7 @@ impl ParaxialSystem {
     /// launch is a height, not a slope), and [`SeqError::Analysis`] when the
     /// two planes coincide, so that no slope reaches `target`.
     pub fn launch_slope_at(&self, index: usize, height: (f64, f64), target: (f64, f64)) -> Result<(f64, f64)> {
+        self.refuse_astigmatic("a single launch slope")?;
         let distance_mm = match self.conjugate {
             Conjugate::Finite { distance_mm } => distance_mm,
             Conjugate::Infinite => {
@@ -413,10 +532,30 @@ impl ParaxialSystem {
     }
 
     /// Effective focal length in mm (`−y/u'` for a collimated axial beam);
-    /// `None` for an afocal system.
+    /// `None` for an afocal system and for an astigmatic one, which has two
+    /// ([`ParaxialSystem::efl_x`] / [`ParaxialSystem::efl_y`]).
     #[must_use]
     pub fn efl(&self) -> Option<f64> {
+        if self.is_astigmatic() {
+            return None;
+        }
+        self.efl_x()
+    }
+
+    /// Effective focal length of the `x` meridian in mm; `None` when that
+    /// meridian is afocal.
+    #[must_use]
+    pub fn efl_x(&self) -> Option<f64> {
         let (_, u) = *self.marginal_ray().last()?;
+        if u.abs() < 1e-14 { None } else { Some(-1.0 / u) }
+    }
+
+    /// Effective focal length of the `y` meridian in mm; `None` when that
+    /// meridian is afocal (a cylinder lens has no `y` EFL: it focuses to a
+    /// line, not a point).
+    #[must_use]
+    pub fn efl_y(&self) -> Option<f64> {
+        let (_, u) = *self.marginal_ray_y().last()?;
         if u.abs() < 1e-14 { None } else { Some(-1.0 / u) }
     }
 
@@ -429,10 +568,40 @@ impl ParaxialSystem {
     /// plane appended by [`SequentialSystem::with_image_plane`](crate::system::SequentialSystem::with_image_plane)
     /// or a dummy row does not move the focal point. For a finite conjugate
     /// this is the image distance from that surface for the axial object
-    /// point.
+    /// point. `None` for an afocal or astigmatic system (use
+    /// [`ParaxialSystem::bfl_x`] / [`ParaxialSystem::bfl_y`]).
     #[must_use]
     pub fn bfl(&self) -> Option<f64> {
-        let states = self.object_ray().unwrap_or_else(|| self.marginal_ray());
+        if self.is_astigmatic() {
+            return None;
+        }
+        self.bfl_meridian(false)
+    }
+
+    /// Back focal distance of the `x` meridian in mm.
+    #[must_use]
+    pub fn bfl_x(&self) -> Option<f64> {
+        self.bfl_meridian(false)
+    }
+
+    /// Back focal distance of the `y` meridian in mm.
+    #[must_use]
+    pub fn bfl_y(&self) -> Option<f64> {
+        self.bfl_meridian(true)
+    }
+
+    fn bfl_meridian(&self, y_meridian: bool) -> Option<f64> {
+        let trace = |y0: f64, u0: f64| {
+            if y_meridian {
+                self.trace_y(y0, u0)
+            } else {
+                self.trace(y0, u0)
+            }
+        };
+        let states = match self.conjugate {
+            Conjugate::Infinite => trace(1.0, 0.0),
+            Conjugate::Finite { distance_mm } => trace(distance_mm, 1.0),
+        };
         // A stack with no optical row at all falls back to its last surface.
         let index = self.bfl_index.or_else(|| states.len().checked_sub(1))?;
         let (y, u) = *states.get(index)?;
@@ -443,10 +612,42 @@ impl ParaxialSystem {
     /// positive toward the image.
     ///
     /// # Errors
-    /// [`SeqError::IndexOutOfRange`] when `index` is not a surface, and
-    /// [`SeqError::Afocal`] when the marginal ray does not cross the axis.
+    /// [`SeqError::IndexOutOfRange`] when `index` is not a surface,
+    /// [`SeqError::Afocal`] when the marginal ray does not cross the axis, and
+    /// [`SeqError::Analysis`] for an astigmatic system (see
+    /// [`ParaxialSystem::focus_distance_from_x`] /
+    /// [`ParaxialSystem::focus_distance_from_y`]).
     pub fn focus_distance_from(&self, index: usize) -> Result<f64> {
-        let states = self.marginal_ray();
+        self.refuse_astigmatic("a single focus distance")?;
+        self.focus_distance_from_meridian(index, false)
+    }
+
+    /// Distance in mm from the vertex of surface `index` to the `x` meridian's
+    /// axial focus.
+    ///
+    /// # Errors
+    /// [`SeqError::IndexOutOfRange`] / [`SeqError::Afocal`] as
+    /// [`ParaxialSystem::focus_distance_from`].
+    pub fn focus_distance_from_x(&self, index: usize) -> Result<f64> {
+        self.focus_distance_from_meridian(index, false)
+    }
+
+    /// Distance in mm from the vertex of surface `index` to the `y` meridian's
+    /// axial focus.
+    ///
+    /// # Errors
+    /// [`SeqError::IndexOutOfRange`] / [`SeqError::Afocal`] as
+    /// [`ParaxialSystem::focus_distance_from`].
+    pub fn focus_distance_from_y(&self, index: usize) -> Result<f64> {
+        self.focus_distance_from_meridian(index, true)
+    }
+
+    fn focus_distance_from_meridian(&self, index: usize, y_meridian: bool) -> Result<f64> {
+        let states = if y_meridian {
+            self.marginal_ray_y()
+        } else {
+            self.marginal_ray()
+        };
         let (y, u) = *states.get(index).ok_or(SeqError::IndexOutOfRange {
             index,
             count: self.surfaces.len(),
@@ -457,9 +658,14 @@ impl ParaxialSystem {
         Ok(-y / u)
     }
 
-    /// Transverse magnification, for a finite conjugate only.
+    /// Transverse magnification, for a finite conjugate only; `None` for an
+    /// astigmatic system (its two meridians magnify differently), an afocal
+    /// image, or an infinite conjugate.
     #[must_use]
     pub fn magnification(&self) -> Option<f64> {
+        if self.is_astigmatic() {
+            return None;
+        }
         let states = self.object_ray()?;
         let (_, u_image) = *states.last()?;
         if u_image.abs() < 1e-14 {
@@ -493,8 +699,11 @@ impl ParaxialSystem {
     /// this much.
     ///
     /// # Errors
-    /// [`SeqError::NoStop`] when the system declares no stop.
+    /// [`SeqError::NoStop`] when the system declares no stop, and
+    /// [`SeqError::Analysis`] for an astigmatic system, whose entrance pupil
+    /// is elliptical (two meridians, two pupils).
     pub fn entrance_pupil_position(&self) -> Result<f64> {
+        self.refuse_astigmatic("a single entrance pupil")?;
         let stop = self.stop_index.ok_or(SeqError::NoStop)?;
         if self.surfaces.get(stop).is_none() {
             return Err(SeqError::IndexOutOfRange {
@@ -513,8 +722,9 @@ impl ParaxialSystem {
     ///
     /// # Errors
     /// [`SeqError::NoStop`] / [`SeqError::StopWithoutAperture`] when the stop is
-    /// unusable.
+    /// unusable, and [`SeqError::Analysis`] for an astigmatic system.
     pub fn entrance_pupil(&self) -> Result<PupilSize> {
+        self.refuse_astigmatic("a single entrance pupil")?;
         let stop = self.stop_index.ok_or(SeqError::NoStop)?;
         let radius = self.stop_radius()?;
         // Unit parallel ray: its height at the stop scales the stop radius to
@@ -552,8 +762,10 @@ impl ParaxialSystem {
     /// [`crate::analysis::Wavefront`], needs only this much.
     ///
     /// # Errors
-    /// [`SeqError::NoStop`] when the system declares no stop.
+    /// [`SeqError::NoStop`] when the system declares no stop, and
+    /// [`SeqError::Analysis`] for an astigmatic system (two exit pupils).
     pub fn exit_pupil_position(&self) -> Result<f64> {
+        self.refuse_astigmatic("a single exit pupil")?;
         let stop = self.stop_index.ok_or(SeqError::NoStop)?;
         if self.surfaces.get(stop).is_none() {
             return Err(SeqError::IndexOutOfRange {
@@ -575,8 +787,9 @@ impl ParaxialSystem {
     ///
     /// # Errors
     /// [`SeqError::NoStop`] / [`SeqError::StopWithoutAperture`] when the stop is
-    /// unusable.
+    /// unusable, and [`SeqError::Analysis`] for an astigmatic system.
     pub fn exit_pupil(&self) -> Result<PupilSize> {
+        self.refuse_astigmatic("a single exit pupil")?;
         let radius = self.stop_radius()?;
         let position_mm = self.exit_pupil_position()?;
         let stop = self.stop_index.ok_or(SeqError::NoStop)?;
@@ -597,8 +810,10 @@ impl ParaxialSystem {
     /// Paraxial `F/#`: `EFL / EPD`, with the EPD from the stop.
     ///
     /// # Errors
-    /// [`SeqError::NoStop`] and friends, or [`SeqError::Afocal`].
+    /// [`SeqError::NoStop`] and friends, [`SeqError::Afocal`], or
+    /// [`SeqError::Analysis`] for an astigmatic system (two EFLs, two pupils).
     pub fn f_number(&self) -> Result<f64> {
+        self.refuse_astigmatic("a single F/#")?;
         let efl = self.efl().ok_or(SeqError::Afocal { what: "F/#" })?;
         let epd = self.entrance_pupil()?.diameter_mm;
         if epd <= 0.0 {
@@ -611,9 +826,11 @@ impl ParaxialSystem {
     /// marginal ray that fills the stop.
     ///
     /// # Errors
-    /// [`SeqError::NoStop`] and friends, or [`SeqError::Afocal`] when the
-    /// marginal ray does not cross the axis.
+    /// [`SeqError::NoStop`] and friends, [`SeqError::Afocal`] when the
+    /// marginal ray does not cross the axis, or [`SeqError::Analysis`] for an
+    /// astigmatic system (two working angles).
     pub fn working_f_number(&self) -> Result<f64> {
+        self.refuse_astigmatic("a single working F/#")?;
         self.stop_radius()?;
         let marginal = self.marginal_states();
         let (_, u) = *marginal.last().ok_or(SeqError::NoSurfaces)?;
@@ -662,7 +879,11 @@ impl ParaxialSystem {
     pub fn properties(&self) -> ParaxialProperties {
         ParaxialProperties {
             efl_mm: self.efl(),
+            efl_x_mm: self.efl_x(),
+            efl_y_mm: self.efl_y(),
             bfl_mm: self.bfl(),
+            bfl_x_mm: self.bfl_x(),
+            bfl_y_mm: self.bfl_y(),
             f_number: self.f_number().ok(),
             working_f_number: self.working_f_number().ok(),
             magnification: self.magnification(),
@@ -805,7 +1026,9 @@ mod tests {
     fn a_transfer_round_trips_through_a_surface() {
         let s = ParaxialSurface {
             curvature_mm: 0.02,
+            curvature_y_mm: 0.02,
             power: 0.01,
+            power_y: 0.01,
             thickness_mm: 5.0,
             n_before: 1.0,
             n_after: 1.5,

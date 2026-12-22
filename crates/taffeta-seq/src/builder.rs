@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use taffeta_core::coating::Coating;
+use taffeta_core::geometry::{Biconic, Toroidal};
 use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
 use taffeta_core::phase::LinearGrating;
 use taffeta_core::snell::Side;
@@ -120,6 +121,38 @@ impl PartialEq for RowCoating {
     }
 }
 
+/// A biconic surface profile: independent radii and conic constants along
+/// the local `x` and `y` meridians.
+///
+/// A cylinder is the special case with one radius infinite (a flat
+/// meridian): power in one meridian only. Radii follow the row convention —
+/// `f64::INFINITY` is a flat meridian; a zero radius is refused at build.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BiconicSpec {
+    /// Radius of curvature along `x`, in mm (`f64::INFINITY` = flat in `x`).
+    pub radius_x_mm: f64,
+    /// Conic constant along `x`.
+    pub conic_x: f64,
+    /// Radius of curvature along `y`, in mm (`f64::INFINITY` = flat in `y`).
+    pub radius_y_mm: f64,
+    /// Conic constant along `y`.
+    pub conic_y: f64,
+}
+
+/// A toroidal surface profile: a base conic in the `y`–`z` plane swept about
+/// an axis parallel to `y` at the rotation radius.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToroidalSpec {
+    /// Radius of the rotation in mm; its reciprocal is the `x`-meridian
+    /// curvature. Must be finite and non-zero.
+    pub rotation_radius_mm: f64,
+    /// Base-curve radius in the `y`–`z` plane, in mm (`f64::INFINITY` = a
+    /// flat base curve).
+    pub base_radius_mm: f64,
+    /// Base-curve conic constant.
+    pub base_conic: f64,
+}
+
 /// One surface of a prescription table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -148,6 +181,14 @@ pub struct Row {
     /// the ordering of [`taffeta_core::geometry::Asphere::odd_coefficients`].
     /// Empty is an even asphere.
     pub odd_asphere: Vec<f64>,
+    /// A biconic profile (independent `x`/`y` meridians), when the surface
+    /// is one. Set by [`Row::biconic`]; takes precedence over `radius_mm` /
+    /// `conic_constant`, and cannot combine with asphere terms.
+    pub biconic: Option<BiconicSpec>,
+    /// A toroidal profile, when the surface is one. Set by
+    /// [`Row::toroidal`]; takes precedence over `radius_mm` /
+    /// `conic_constant`, and cannot combine with asphere terms or a biconic.
+    pub toroidal: Option<ToroidalSpec>,
     /// Whether the surface is a mirror (the axis folds after it).
     pub mirror: bool,
     /// Whether the row is a reference plane: a `PassThrough` face that does
@@ -186,6 +227,8 @@ impl Row {
             conic_constant: 0.0,
             even_asphere: Vec::new(),
             odd_asphere: Vec::new(),
+            biconic: None,
+            toroidal: None,
             mirror: false,
             pass_through: false,
             grating: None,
@@ -282,6 +325,47 @@ impl Row {
     #[must_use]
     pub fn is_asphere(&self) -> bool {
         !self.even_asphere.is_empty() || !self.odd_asphere.is_empty()
+    }
+
+    /// Makes the row a biconic: independent radii and conic constants along
+    /// the local `x` and `y` meridians, Zemax `BICONICX` style.
+    ///
+    /// A cylinder along `x` is `radius_y_mm = f64::INFINITY` (power in `x`
+    /// only); along `y`, the `x` radius is infinite. The row's `radius_mm` /
+    /// `conic_constant` mirror the `x` meridian for reporting, but the biconic
+    /// profile is what builds.
+    #[must_use]
+    pub fn biconic(mut self, radius_x_mm: f64, conic_x: f64, radius_y_mm: f64, conic_y: f64) -> Self {
+        self.radius_mm = radius_x_mm;
+        self.conic_constant = conic_x;
+        self.biconic = Some(BiconicSpec {
+            radius_x_mm,
+            conic_x,
+            radius_y_mm,
+            conic_y,
+        });
+        self
+    }
+
+    /// Makes the row a toroid: a base conic in the `y`–`z` plane (radius
+    /// `base_radius_mm`, conic `base_conic`) swept about an axis parallel to
+    /// `y` at `rotation_radius_mm`.
+    #[must_use]
+    pub fn toroidal(mut self, rotation_radius_mm: f64, base_radius_mm: f64, base_conic: f64) -> Self {
+        self.radius_mm = base_radius_mm;
+        self.conic_constant = base_conic;
+        self.toroidal = Some(ToroidalSpec {
+            rotation_radius_mm,
+            base_radius_mm,
+            base_conic,
+        });
+        self
+    }
+
+    /// Whether the row carries a biconic or toroidal profile.
+    #[must_use]
+    pub fn is_anamorphic(&self) -> bool {
+        self.biconic.is_some() || self.toroidal.is_some()
     }
 
     /// Makes the row a mirror.
@@ -432,6 +516,32 @@ impl SystemBuilder {
             {
                 return Err(SeqError::surface(index, "semi-diameter must be positive and finite"));
             }
+            if row.biconic.is_some() && row.toroidal.is_some() {
+                return Err(SeqError::surface(index, "a row cannot be both biconic and toroidal"));
+            }
+            if row.is_anamorphic() && row.is_asphere() {
+                return Err(SeqError::surface(
+                    index,
+                    "a biconic or toroidal profile cannot carry radial asphere terms; the row \
+                     model has no such surface",
+                ));
+            }
+            if let Some(spec) = &row.biconic
+                && [spec.conic_x, spec.conic_y].iter().any(|value| !value.is_finite())
+            {
+                return Err(SeqError::surface(index, "biconic conic constants must be finite"));
+            }
+            if let Some(spec) = &row.toroidal
+                && !(spec.rotation_radius_mm.is_finite()
+                    && spec.rotation_radius_mm.abs() >= 1e-12
+                    && spec.base_conic.is_finite())
+            {
+                return Err(SeqError::surface(
+                    index,
+                    "a toroidal profile needs a finite, non-zero rotation radius and a finite \
+                     base conic",
+                ));
+            }
             if let Some(grating) = &row.grating {
                 if row.pass_through {
                     return Err(SeqError::surface(
@@ -449,7 +559,20 @@ impl SystemBuilder {
                     ));
                 }
             }
-            let geometry: Arc<dyn taffeta_core::Geometry> = if row.is_asphere() {
+            let geometry: Arc<dyn taffeta_core::Geometry> = if let Some(spec) = &row.biconic {
+                Arc::new(Biconic::from_radii(
+                    spec.radius_x_mm,
+                    spec.conic_x,
+                    spec.radius_y_mm,
+                    spec.conic_y,
+                )?)
+            } else if let Some(spec) = &row.toroidal {
+                Arc::new(Toroidal::from_radii(
+                    spec.rotation_radius_mm,
+                    spec.base_radius_mm,
+                    spec.base_conic,
+                )?)
+            } else if row.is_asphere() {
                 // A flat asphere base is legitimate (a polynomial phase plate),
                 // and `Asphere::from_radius` refuses a zero radius, so the
                 // curvature is taken from the radius here.

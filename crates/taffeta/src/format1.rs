@@ -6,7 +6,8 @@
 //! where the prescription has an air gap between surfaces; cemented groups stay together as one
 //! stack whose surfaces carry their own `medium_after` transitions.
 //!
-//! The exporter keeps geometry (plane, conic, even and odd asphere), interaction (refractive and
+//! The exporter keeps geometry (plane, conic, even and odd asphere, biconic),
+//! interaction (refractive and
 //! reflective), clear apertures, catalogue-scoped glass references with `nd`/`Vd` fallbacks, and
 //! axial spacing. Format 1 has no stop role, no coordinate breaks and no image-plane role, so those
 //! are reported as findings or refused rather than silently dropped.
@@ -182,6 +183,19 @@ fn air_medium() -> MediumRef {
 }
 
 fn geometry_of(surface: &Surface, index: usize) -> crate::Result<GeometrySpec> {
+    if let Some(biconic) = surface.geometry.biconic() {
+        // The document bridge reads a zero (or non-finite) radius as a flat
+        // meridian — the cylinder case — so a flat side exports as 0.0.
+        let radius = |radius_mm: f64| {
+            if radius_mm.is_finite() { radius_mm } else { 0.0 }
+        };
+        return Ok(GeometrySpec::Biconic {
+            radius_x_mm: radius(biconic.radius_x()),
+            conic_x: biconic.kx,
+            radius_y_mm: radius(biconic.radius_y()),
+            conic_y: biconic.ky,
+        });
+    }
     match surface.geometry.radial_profile() {
         Some(RadialProfile::Conic(conic)) => {
             if conic.curvature.abs() < 1e-300 {

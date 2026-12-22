@@ -18,12 +18,12 @@ Final pass over the 4,556-entry `overview.json`:
 | Metric | Count |
 |---|---:|
 | Total design entries | 4,556 |
-| Converted designs | 4,434 |
-| Failed designs | 109 |
+| Converted designs | 4,480 |
+| Failed designs | 63 |
 | Skipped designs (no machine-readable prescription) | 13 |
-| Written output sets | 4,463 |
+| Written output sets | 4,509 |
 | Component outputs | 172 |
-| Assembly outputs | 4,291 |
+| Assembly outputs | 4,337 |
 | Multi-variant converted designs | 23 |
 | Extra outputs from variants | 29 |
 | Generator matches | 1 (`Singlet`, `Sphere.optc`) |
@@ -62,10 +62,10 @@ The generated Format 1 tree is local only and is ignored by Git along with the r
 |---|---:|---:|---:|---:|---:|---|
 | `os-optics-lens` | 2,803 | 2,803 | 0 | 0 | 2,803 | Complete: 2,801 assemblies, 2 components; mapping findings live here |
 | `OpticsDatabase` | 1,227 | 1,206 | 21 | 0 | 1,206 | 1,036 assemblies, 170 components; 15 prior failures + 6 `Common/Crown` `.optc` refusals; `Capsule.optc` and `Sphere.optc` restored from source water `.mtrl` |
-| `ZemaxSims` | 148 | 141 | 6 | 1 | 170 | 23 multi-variant entries contribute extra outputs |
-| `lensed` | 271 | 226 | 45 | 0 | 226 | Missing set is almost entirely anamorphic cylinders |
+| `ZemaxSims` | 148 | 143 | 4 | 1 | 172 | 23 multi-variant entries contribute extra outputs; the 2 `BICONICX` anamorphic adapters convert since Phase 7 Part A |
+| `lensed` | 271 | 270 | 1 | 0 | 270 | Anamorphic `cylinder` surfaces convert since Phase 7 Part A; the one remaining failure is an odd-asphere patent example |
 | `LensLibrary` | 107 | 58 | 37 | 12 | 58 | Largest share of skipped and instrumental designs |
-| **Total** | **4,556** | **4,434** | **109** | **13** | **4,463** | |
+| **Total** | **4,556** | **4,480** | **63** | **13** | **4,509** | |
 
 Skipped entries are:
 
@@ -166,7 +166,7 @@ literature/lens-designs/format1/<source>/<slug>_<fnv1a64-hash>/
 - Supports `sphere`, `flat`, `stop`, and `asphere` surfaces.
 - `coefficients` are shifted behind a zero r² term.
 - Glass can be a catalogue name, air/vacuum, `MIRROR`, a constant index, or an `{n, v}` modelled glass.
-- `cylinder`, `biconic`, `toric`, and non-empty `oddCoefficients` are refused because the sequential row model does not carry them.
+- `cylinder` (power along `axis`, default +x) and `biconic` (`radiusX`/`conicX`/`radiusY`/`conicY` in a frame turned by `axis`) are carried as biconic rows since Phase 7 Part A; a frame angle other than 0 or π/2 becomes a z-rotation break, which the exporter then refuses by name. `toric` (not a lensed type) and non-empty `oddCoefficients` are refused.
 
 ### 4.5 os-optics-lens projects
 
@@ -233,7 +233,7 @@ glasses are in [glass-mapping.md](glass-mapping.md). In summary:
 
 ## 5. Findings in converted outputs
 
-Across 4,463 output records there are 8,185 recorded findings:
+Across 4,509 output records there are 8,219 recorded findings:
 
 | Finding category | Occurrences |
 |---|---:|
@@ -280,7 +280,7 @@ Because the index caps stored warnings at 40 per output while retaining the full
 
 ## 7. Generator matching findings
 
-The generator pass matched 1 of 4,434 converted designs:
+The generator pass matched 1 of 4,480 converted designs:
 `OpticsDatabase:Optics/Simple/Sphere.optc` matched `Singlet` with bending
 `0.0`, center thickness `50.0 mm`, focal length `49.99212633115727 mm`, and
 glass `Common/Water`. The companion `Capsule.optc` also converts with the
@@ -292,14 +292,15 @@ other generator candidates (`AsphericSinglet`, `Achromat`, `AirSpacedDoublet`,
 
 This count is expected under the strict verification policy: a generator is accepted only when its reconstructed geometry, gaps, media, and profile match the parsed prescription within tolerance. Most real photographic prescriptions are optimized multi-element systems that do not satisfy a generator's fixed bending/achromat/apochromat constraints exactly. The parsed rows are retained when no generator matches.
 
-## 8. Failure breakdown (109 designs)
+## 8. Failure breakdown (63 designs)
 
 | Failure category | Count | Main examples / notes |
 |---|---:|---|
-| Cylindrical / anamorphic lensed surfaces | 44 | All `cylinder` surfaces in `lensed`; includes most anamorphic primes and patent examples |
 | PARAXIAL surfaces | 15 | LensLibrary spectrometers/prisms and `.zmx`/`.txt` pairs |
 | Mirror return path / negative thickness | 20 | 19 import refusals in LensLibrary and OpticsDatabase double-pass/catadioptric files + 1 negative-thickness export refusal |
-| Unsupported ZMX/LensLibrary surface types or apertures | 14 | `APER`, `COORDBRK`/dummy reference planes, `DGRATING`/`TOROGRAT`, `TILTSURF`, `HIDE`, `DATASURF`, `BICONICX` |
+| Unsupported ZMX/LensLibrary surface types or apertures | 12 | `APER`, `COORDBRK`/dummy reference planes, `DGRATING`/`TOROGRAT`, `TILTSURF`, `HIDE`, `DATASURF` |
+
+(The 44 lensed `cylinder` refusals and the 2 ZemaxSims `BICONICX` refusals of the previous pass are gone: non-rotational surfaces are carried since Phase 7 Part A.)
 | `.optc` generic material names refused | 6 | All `Common/Crown`; hidden mappings removed, water restored from source `.mtrl` |
 | Malformed source record | 6 | OCR/transcription damage such as `_`, `??`, `5AS`, `3.5` in numeric operands |
 | Export geometry limitation | 1 | `7301707-spherical.zmx`: component ends inside a medium |
@@ -309,10 +310,10 @@ This count is expected under the strict verification policy: a generator is acce
 
 By source:
 
-- `lensed`: 44 cylinders + 1 odd asphere = 45 failures.
+- `lensed`: 1 failure (the odd-asphere patent example); all anamorphic cylinders convert.
 - `LensLibrary`: 37 failures concentrated in spectrometers/prisms, double-pass/mirror systems, and unsupported surface types.
 - `OpticsDatabase`: 21 failures = 15 prior failures (mirror/return paths, malformed files, unsupported apertures) + 6 `.optc` `Common/Crown` refusals. `Capsule.optc` and `Sphere.optc` convert using the sourced water material.
-- `ZemaxSims`: 6 failures: `BICONICX` (2), `DATASURF`, `HIDE`, a mirror return path, and a finite-conjugate angle-field entry.
+- `ZemaxSims`: 4 failures: `DATASURF`, `HIDE`, a mirror return path, and a finite-conjugate angle-field entry. The 2 `BICONICX` anamorphic adapters convert.
 - `os-optics-lens`: 0 failures.
 
 One converted `ZemaxSims` entry, `ZemaxSims:Jupiter/Jupiter-12`, has one failed variant recorded in `variant_errors` while another variant converted. Design-level `status = converted` means at least one variant succeeded; `variant_errors` must be inspected for partial success.
@@ -329,7 +330,7 @@ One converted `ZemaxSims` entry, `ZemaxSims:Jupiter/Jupiter-12`, has one failed 
 6. **No absorbing, thin-lens, or diffractive/grating surface export.** Those interactions are refused at export; this blocks spectrometer and some instrument designs even when the source parser understands part of them.
 7. **Air-air planes become standalone components.** This preserves stations/apertures but makes an assembly with optically inert single-surface parts; downstream consumers must not assume every component has optical power.
 8. **Sequential bridge refuses odd aspheres.** The exporter can emit odd coefficients in `GeometrySpec::Asphere`, but `taffeta::document::component_rows` rejects odd aspheres; `Row`/builder support also needs alignment for full round-trip parity.
-9. **Non-rotationally symmetric surfaces are unsupported** across the sequential bridge and exporter: cylinders, torics, biconics, and related anamorphic shapes.
+9. ~~**Non-rotationally symmetric surfaces are unsupported** across the sequential bridge and exporter.~~ Resolved in Phase 7 Part A for biconics/cylinders (rows, document bridge, Format 1 both ways, ZMX `BICONIC`/`BICONICX` both ways) and for toroidal sweeps in rows and ZMX. Still open: Format 1 has no toroidal geometry (the exporter refuses a toroid by name), and paraxial pupils/`F/#`/Seidel sums refuse astigmatic systems explicitly rather than answering per meridian.
 
 ### 9.2 Source parsing and conversion gaps
 
@@ -367,7 +368,7 @@ cargo run -p taffeta-literature -- --data literature/lens-designs
 Result:
 
 ```text
-converted 4434 of 4556 designs (109 failed, 13 skipped); wrote 4463 output set(s)
+converted 4480 of 4556 designs (63 failed, 13 skipped); wrote 4509 output set(s)
 index: literature/lens-designs\format1\index.json
 ```
 
@@ -391,7 +392,7 @@ Test coverage added/updated across Tasks 1–follow-up:
   - dispersion-mismatched vendor mapping rejected and exported inline;
   - all-candidate raw/air-scaled mapping, tie keeping earliest catalogue, validity-clipped span and narrow-validity refusal;
   - placeholders never mapped even when a catalogue entry has the exact same name;
-  - `.optc` catalogue-known/synthetic glasses/spacing, unknown generic `Common/Crown` refusal, sourced water `.mtrl` mappings (`Common/Water`, `Materials/water`), LensLibrary text tables, lensed JSON stop/asphere/modelled glass/cylinder refusal, os-optics compound and separate projects with declared validity retention, generator match/rejection, AGF formulas 12/13 and malformed-record skip, and end-to-end overview conversion/deterministic outputs/patents/counts.
+  - `.optc` catalogue-known/synthetic glasses/spacing, unknown generic `Common/Crown` refusal, sourced water `.mtrl` mappings (`Common/Water`, `Materials/water`), LensLibrary text tables, lensed JSON stop/asphere/modelled glass/cylinder+biconic conversion and `toric` refusal, os-optics compound and separate projects with declared validity retention, generator match/rejection, AGF formulas 12/13 and malformed-record skip, and end-to-end overview conversion/deterministic outputs/patents/counts.
 - Glass policy and library tests:
   - `taffeta-materials`: distinct classic `BK7`/`SK16` entries with terms verified against the Schott 2025 datasheets and CC0 refractiveindex.info entries, `SiO2`/fused-silica synonym, corrected fits and docs; source `Common/Water.mtrl` citation/validity test; `.mtrl` `range` parser test.
   - `taffeta-core`: `matches()` returning all winning-spelling entries and `locate()` ownership by pointer identity.
@@ -401,7 +402,7 @@ Test coverage added/updated across Tasks 1–follow-up:
 
 ## 11. Recommended next steps
 
-1. **Decide the Format 1 version 2 surface/assembly model.** The highest-impact missing feature is non-rotationally symmetric geometry (cylinders/anamorphic, torics, biconics), followed by return-path/double-pass semantics and coordinate breaks/tilts.
+1. **Decide the Format 1 version 2 surface/assembly model.** Non-rotationally symmetric geometry (cylinders/anamorphic, biconics) landed in Phase 7 Part A; toroids still have no Format 1 geometry. Next highest impact: return-path/double-pass semantics and coordinate breaks/tilts.
 2. **Extend or refine glass coverage.** Reuse `taffeta-literature/src/mapping.rs` if another format exposes vendor-prefixed source media; expand source catalogues or provide authoritative melt data for the 18 rejected source identifiers and the 421 unresolved inline names recorded in [glass-mapping.md](glass-mapping.md).
 3. **Define how ignored ZMX solves/pickups are handled.** Either prove they do not affect geometry, implement the common ones, or require explicit rejection when they do; at minimum separate high-fidelity warnings from display/barrel metadata warnings.
 4. **Add corpus-level regression and parity checks.** Record checksums/counts for the local snapshot and ray-trace a curated subset of converted designs against source metrics to catch silent geometry drift.

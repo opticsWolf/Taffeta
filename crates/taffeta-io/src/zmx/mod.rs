@@ -61,9 +61,9 @@ use taffeta_core::Aperture;
 
 use crate::error::FormatParseError;
 use crate::model::{
-    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatDiffractionGrating, FormatExtendedAsphere,
-    FormatField, FormatFieldType, FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit,
-    SurfaceType, Warning, WarningKind,
+    CoordinateBreakOrder, FieldType, FormatBiconic, FormatCoordinateBreak, FormatDiffractionGrating,
+    FormatExtendedAsphere, FormatField, FormatFieldType, FormatGlass, FormatOpticalSystem, FormatSurface,
+    FormatToroidal, FormatWavelength, LengthUnit, SurfaceType, Warning, WarningKind,
 };
 
 /// Operands that can change the ray path but that this reader does not apply.
@@ -411,6 +411,103 @@ impl Reader {
             }
             SurfaceType::DiffractionGrating => {
                 surface.diffraction_grating = Some(read_grating(&parameters)?);
+            }
+            SurfaceType::Biconic => {
+                // Zemax BICONICX layout: CURV/CONI are the y meridian,
+                // PARM 1 the x radius (0 = infinite) and PARM 2 the x conic.
+                // PARM 3 onwards are aperture parameters this crate does not
+                // interpret: they stay in `parameters` verbatim for a round
+                // trip, and a non-millimetre file carrying one non-zero is
+                // refused (its unit exponent is not known).
+                let mut radius_x_mm = f64::INFINITY;
+                let mut conic_x = 0.0;
+                for parameter in &parameters {
+                    match parameter.index {
+                        1 => {
+                            radius_x_mm = if parameter.value == 0.0 {
+                                f64::INFINITY
+                            } else {
+                                parameter.value * unit_mm
+                            };
+                        }
+                        2 => conic_x = parameter.value,
+                        other_index => {
+                            if self.unit != LengthUnit::Millimetre && parameter.value != 0.0 {
+                                return Err(FormatParseError::UnsupportedParameter {
+                                    line: parameter.line,
+                                    message: format!(
+                                        "the unit exponent of PARM {other_index} on a BICONIC surface is not known, so a file in {} cannot be rescaled to mm",
+                                        self.unit_name()
+                                    ),
+                                });
+                            }
+                            surface.parameters.insert(parameter.index, parameter.value);
+                        }
+                    }
+                    if !parameter.solve.is_empty() {
+                        parameter_solves.insert(parameter.index, parameter.solve.clone());
+                    }
+                }
+                surface.biconic = Some(FormatBiconic {
+                    radius_x_mm,
+                    conic_x,
+                    radius_y_mm: surface.radius_mm(),
+                    conic_y: surface.conic_constant,
+                });
+            }
+            SurfaceType::Toroidal => {
+                // Zemax TOROIDAL layout: CURV/CONI are the base curve in the
+                // y–z plane, PARM 1 the radius of rotation (0 = infinite),
+                // PARM 2 onwards y-polynomial coefficients this crate keeps
+                // verbatim. The rotation radius rescales like any length;
+                // the polynomial exponents are not modelled, so a
+                // non-millimetre file carrying one is refused.
+                let mut rotation_radius_mm = f64::INFINITY;
+                let mut y_polynomial: Vec<f64> = Vec::new();
+                for parameter in &parameters {
+                    match parameter.index {
+                        1 => {
+                            rotation_radius_mm = if parameter.value == 0.0 {
+                                f64::INFINITY
+                            } else {
+                                parameter.value * unit_mm
+                            };
+                        }
+                        index if index >= 2 => {
+                            if self.unit != LengthUnit::Millimetre && parameter.value != 0.0 {
+                                return Err(FormatParseError::UnsupportedParameter {
+                                    line: parameter.line,
+                                    message: format!(
+                                        "the unit exponent of PARM {index} on a TOROIDAL surface is not known, so a file in {} cannot be rescaled to mm",
+                                        self.unit_name()
+                                    ),
+                                });
+                            }
+                            let slot = index - 2;
+                            if y_polynomial.len() <= slot {
+                                y_polynomial.resize(slot + 1, 0.0);
+                            }
+                            y_polynomial[slot] = parameter.value;
+                        }
+                        other_index => {
+                            return Err(FormatParseError::UnsupportedParameter {
+                                line: parameter.line,
+                                message: format!(
+                                    "PARM {other_index} has no meaning on a TOROIDAL surface (1 is the rotation radius, 2 onwards the y polynomial)"
+                                ),
+                            });
+                        }
+                    }
+                    if !parameter.solve.is_empty() {
+                        parameter_solves.insert(parameter.index, parameter.solve.clone());
+                    }
+                }
+                surface.toroidal = Some(FormatToroidal {
+                    rotation_radius_mm,
+                    base_radius_mm: surface.radius_mm(),
+                    base_conic: surface.conic_constant,
+                    y_polynomial,
+                });
             }
             other => {
                 // The unit exponent of these higher-order parameters depends

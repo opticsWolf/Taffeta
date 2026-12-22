@@ -743,6 +743,48 @@ fn row_for(
                 }
             }
         }
+        SurfaceType::Biconic => {
+            let Some(biconic) = &surface.biconic else {
+                return Err(Error::InvalidParameter(format!(
+                    "surface {number}: a `BICONIC` surface carries no resolved meridians, so there \
+                     is no biconic to build"
+                )));
+            };
+            row = row.biconic(
+                biconic.radius_x_mm,
+                biconic.conic_x,
+                biconic.radius_y_mm,
+                biconic.conic_y,
+            );
+        }
+        SurfaceType::Toroidal => {
+            let Some(toroidal) = &surface.toroidal else {
+                return Err(Error::InvalidParameter(format!(
+                    "surface {number}: a `TOROIDAL` surface carries no resolved sweep, so there \
+                     is no toroid to build"
+                )));
+            };
+            if toroidal.y_polynomial.iter().any(|coefficient| *coefficient != 0.0) {
+                report.surface(
+                    number,
+                    ImportWarningKind::UnsupportedSurfaceType,
+                    format!(
+                        "the `TOROIDAL` surface is built as its toroid sweep (rotation radius \
+                         {} mm, base radius {} mm, base conic {}); its y-polynomial terms {:?} \
+                         are not modelled by the sequential row",
+                        toroidal.rotation_radius_mm,
+                        toroidal.base_radius_mm,
+                        toroidal.base_conic,
+                        toroidal.y_polynomial
+                    ),
+                );
+            }
+            row = row.toroidal(
+                toroidal.rotation_radius_mm,
+                toroidal.base_radius_mm,
+                toroidal.base_conic,
+            );
+        }
         SurfaceType::DiffractionGrating => {
             let Some(grating) = surface.diffraction_grating else {
                 return Err(Error::InvalidParameter(format!(
