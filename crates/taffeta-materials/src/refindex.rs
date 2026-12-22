@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! - type: formula 2                 # one of formulas 1–9
-//!   wavelength_range: 0.3 2.5       # µm, optional
+//!   wavelength_range: 0.3 2.5       # µm, optional (`range` in .mtrl exports)
 //!   coefficients: 0 1.03961212 0.00600069867 …
 //!
 //! - type: tabulated nk              # n, nk or k
@@ -332,19 +332,26 @@ fn numbers(value: &Value) -> Option<Vec<f64>> {
     }
 }
 
-/// The block's `wavelength_range`, in µm, converted to nm.
+/// The block's wavelength range, in µm, converted to nm.
+///
+/// refractiveindex.info YAML uses `wavelength_range`; the `.mtrl` exports in
+/// OpticsDatabase use the shorter `range` for the same field.
 fn wavelength_range(block: &Value, name: &str) -> Result<Option<(f64, f64)>> {
-    let Some(value) = block.get("wavelength_range") else {
+    let Some((key, value)) = block
+        .get("wavelength_range")
+        .map(|value| ("wavelength_range", value))
+        .or_else(|| block.get("range").map(|value| ("range", value)))
+    else {
         return Ok(None);
     };
     let limits = numbers(value).ok_or_else(|| Error::Invalid {
         origin: name.to_owned(),
-        message: "`wavelength_range` is not a pair of numbers in µm".to_owned(),
+        message: format!("`{key}` is not a pair of numbers in µm"),
     })?;
     if limits.len() != 2 || !(limits[0] > 0.0 && limits[1] > limits[0]) {
         return Err(Error::Invalid {
             origin: name.to_owned(),
-            message: format!("`wavelength_range` must be two increasing positive wavelengths, got {limits:?}"),
+            message: format!("`{key}` must be two increasing positive wavelengths, got {limits:?}"),
         });
     }
     Ok(Some((
@@ -532,6 +539,20 @@ DATA:
         // Inside the declared range the material is usable; outside it, loud.
         assert!(source.material.nk_checked(587.56).is_ok());
         assert!(source.material.nk_checked(100.0).is_err());
+    }
+
+    #[test]
+    fn an_mtrl_range_key_is_accepted_as_the_published_wavelength_range() {
+        let yaml = "\
+DATA:
+  - type: formula 2
+    range: 0.182 1.129
+    coefficients: 0 5.684027565E-1 5.101829712E-3 1.726177391E-1 1.821153936E-2 2.086189578E-2 2.620722293E-2 1.130748688E-1 1.069792721E1
+";
+        let material = source(yaml).material;
+        assert_eq!(material.validity_nm(), Some((182.0, 1129.0)));
+        let nd = material.n(lines::D);
+        assert!((nd - 1.3330).abs() < 2e-3, "distilled water n_d = {nd}");
     }
 
     #[test]

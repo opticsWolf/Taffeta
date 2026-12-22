@@ -119,6 +119,30 @@ fn the_reference_presets_are_their_database_fits() {
 }
 
 #[test]
+fn the_source_water_mtrl_uses_the_published_daimon_masumura_fit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../literature/lens-designs/sources/OpticsDatabase/Materials/Common/Water.mtrl");
+    if !root.is_file() {
+        return;
+    }
+    let source = match load_refindex(&root) {
+        Ok(source) => source,
+        Err(error) => panic!("{}: {error}", root.display()),
+    };
+    assert_eq!(source.material.validity_nm(), Some((182.0, 1129.0)));
+    let references = source.references.unwrap_or_default();
+    assert!(
+        references.contains("Daimon")
+            && references.contains("Masumura")
+            && references.contains("Appl. Opt.")
+            && references.contains("3811"),
+        "the source citation must travel with the water model: {references}"
+    );
+    let nd = source.material.n(D);
+    assert!((nd - 1.3330).abs() < 2e-3, "distilled water n_d = {nd}");
+}
+
+#[test]
 fn n_bk7_through_an_attached_extinction_is_continuous() {
     let root = database!();
     let path = root.join("glass").join("schott").join("N-BK7.yml");

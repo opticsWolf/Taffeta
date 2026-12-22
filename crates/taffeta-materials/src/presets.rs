@@ -41,7 +41,13 @@ pub fn presets() -> MaterialLibrary {
     // their own names. The Schott AGF catalog used by the literature converter
     // publishes the same Sellmeier terms for its classic `BK7` and `N-BK7`
     // records; they are still distinct catalog entries, and neither is an alias
-    // of the other here.
+    // of the other here. Source: `ZemaxSims/_Presets/AGF/Schott_Opt.AGF`,
+    // header `CC SCHOTT April 2024` (catalogue date April 2024), classic
+    // `NM BK7 2 517642 1.516800 64.167336` record with CD
+    // `1.039612120E+00 6.000698670E-03 2.317923440E-01 2.001791440E-02
+    //  1.010469450E+00 1.035606530E+02`; the same file's `N-BK7` record (line
+    // 923) publishes the same six coefficients, and its classic record's LD
+    // line gives the 310–2325 nm range.
     let classic_bk7 = named(
         SellmeierN::from_pairs([
             (1.039_612_12, 0.006_000_698_67),
@@ -49,8 +55,8 @@ pub fn presets() -> MaterialLibrary {
             (1.010_469_45, 103.560_653),
         ]),
         "BK7",
-        300.0,
-        2500.0,
+        310.0,
+        2325.0,
     );
     library.insert_in("presets", classic_bk7);
     let n_bk7 = named(SellmeierN::bk7(), "N-BK7", 300.0, 2500.0);
@@ -64,9 +70,14 @@ pub fn presets() -> MaterialLibrary {
     // The glasses of the published reference prescriptions, from the
     // refractiveindex.info shelf (CC0 1.0): the SCHOTT 2017-01-20b catalog for
     // the crowns and flints, the OHARA 2017-11-30 catalog for the lanthanum
-    // and barium glasses. The shelf carries no `schott/SK16.yml`; the classic
-    // Schott SK16 and the N-SK16 entries are registered separately under their
-    // own names (the AGF corpus publishes the same terms for both records).
+    // and barium glasses. The shelf carries no `schott/SK16.yml`; classic
+    // Schott SK16 and N-SK16 are registered separately under their own names.
+    // The Schott AGF catalogue (`ZemaxSims/_Presets/AGF/Schott_Opt.AGF`,
+    // header `CC SCHOTT April 2024`, catalogue date April 2024) publishes
+    // these same terms for its classic `NM SK16 2 620603 1.620410 60.323649`
+    // record (CD `1.343177740E+00 7.046873390E-03 2.411443990E-01
+    // 2.290050000E-02 9.943179690E-01 9.275085260E+01`); its `N-SK16` record
+    // (line 2851) carries the same coefficients.
     let classic_sk16 = named(
         SellmeierN::from_pairs([
             (1.343_177_74, 0.007_046_873_39),

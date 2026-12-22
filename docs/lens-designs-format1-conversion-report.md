@@ -18,27 +18,38 @@ Final pass over the 4,556-entry `overview.json`:
 | Metric | Count |
 |---|---:|
 | Total design entries | 4,556 |
-| Converted designs | 4,432 |
-| Failed designs | 111 |
+| Converted designs | 4,434 |
+| Failed designs | 109 |
 | Skipped designs (no machine-readable prescription) | 13 |
-| Written output sets | 4,461 |
-| Component outputs | 170 |
+| Written output sets | 4,463 |
+| Component outputs | 172 |
 | Assembly outputs | 4,291 |
 | Multi-variant converted designs | 23 |
 | Extra outputs from variants | 29 |
-| Generator matches | 0 |
+| Generator matches | 1 (`Singlet`, `Sphere.optc`) |
 | AGF glasses loaded | 3,063 from 8 AGF files |
 | AGF records skipped | 1 malformed record |
+| `.mtrl` files loaded | 1,805 files / 1,806 material entries (1 alias), 0 skipped |
+| `.abbe` material-map glasses loaded | 4 |
+| `lensed/core/glass.js` fallback new names | 0 |
 
-Task 3 changed the documented glass policy and added dispersion-checked
-vendor-catalogue mapping; see [glass-mapping.md](glass-mapping.md) for the full
-policy, code map, case classes, classic-vs-N audit, and mapping statistics. The
-eight fewer converted designs relative to the pre-Task-3 snapshot are all `.optc`
-files whose generic material names (`Common/Crown`, `Common/Water`,
-`Materials/water`) are now refused instead of silently mapped. The four ZMX
-files with invalid `___BLANK` records remain converted after treating the pure
-air placeholders as air and parsing the decimal-comma hint in Yongnuo
-`YN40mm F2.8N.zmx`. The importer cache now keys modelled glasses by source name
+The latest follow-up keeps the no-shortcut glass policy and adds:
+source `.mtrl` material loading for the `.optc` water names, dispersion-checked
+mapping that compares every exact-name candidate in both raw and air-scaled
+bases over a source-validity-clipped span, exact Schott AGF citations for the
+classic presets, and the EVENASPH before/after parity audit. See
+[glass-mapping.md](glass-mapping.md) for the policy, code map, case classes,
+classic-vs-N audit, mapping statistics, and before/after totals.
+
+Relative to the pre-Task-3 snapshot, six fewer `.optc` designs convert because
+their `Common/Crown` material has no definition in the source tree. The two
+`.optc` designs that the Task 3 snapshot had refused for water names
+(`Capsule.optc` and `Sphere.optc`) are restored by modelling `Common/Water`
+and `Materials/water` from the cited source `OpticsDatabase/Materials/Common/Water.mtrl`;
+the six remaining `.optc` refusals are all `Common/Crown`. The four ZMX files
+with invalid `___BLANK` records remain converted after treating the pure air
+placeholders as air and parsing the decimal-comma hint in Yongnuo
+`YN40mm F2.8N.zmx`. The importer cache keys modelled glasses by source name
 and hint values, and the exporter emits `MediumRef::ScopedRef` for every
 catalogue-owned material.
 
@@ -49,11 +60,11 @@ The generated Format 1 tree is local only and is ignored by Git along with the r
 | Source | Total | Converted | Failed | Skipped | Outputs | Notes |
 |---|---:|---:|---:|---:|---:|---|
 | `os-optics-lens` | 2,803 | 2,803 | 0 | 0 | 2,803 | Complete: 2,801 assemblies, 2 components; mapping findings live here |
-| `OpticsDatabase` | 1,227 | 1,204 | 23 | 0 | 1,204 | 1,036 assemblies, 168 components; 15 prior failures + 8 `.optc` generic-material refusals |
+| `OpticsDatabase` | 1,227 | 1,206 | 21 | 0 | 1,206 | 1,036 assemblies, 170 components; 15 prior failures + 6 `Common/Crown` `.optc` refusals; `Capsule.optc` and `Sphere.optc` restored from source water `.mtrl` |
 | `ZemaxSims` | 148 | 141 | 6 | 1 | 170 | 23 multi-variant entries contribute extra outputs |
 | `lensed` | 271 | 226 | 45 | 0 | 226 | Missing set is almost entirely anamorphic cylinders |
 | `LensLibrary` | 107 | 58 | 37 | 12 | 58 | Largest share of skipped and instrumental designs |
-| **Total** | **4,556** | **4,432** | **111** | **13** | **4,461** | |
+| **Total** | **4,556** | **4,434** | **109** | **13** | **4,463** | |
 
 Skipped entries are:
 
@@ -93,8 +104,8 @@ Modules:
 | Module | Responsibility |
 |---|---|
 | `source.rs` | ZMX, `.optc`, LensLibrary text, lensed JSON, and os-optics project parsers |
-| `mapping.rs` | Dispersion-checked vendor-prefix mapping for source glass identifiers |
-| `glass.rs` | Combined catalogue loader and converter-local AGF parser/evaluator |
+| `mapping.rs` | Dispersion-checked vendor-prefix and all-candidate exact-name mapping for source glass identifiers |
+| `glass.rs` | Combined catalogue loader (presets, AGF, `.abbe`, `.mtrl`, lensed fallback) and converter-local AGF parser/evaluator |
 | `generator.rs` | Strict generator matching and reconstruction (`Singlet`, `AsphericSinglet`, `Achromat`, `AirSpacedDoublet`, `Apochromat` variants, `Mirror`) |
 | `run.rs` | `overview.json` walk, deterministic output layout, findings/index writing |
 | `main.rs` | CLI |
@@ -117,7 +128,7 @@ literature/lens-designs/format1/<source>/<slug>_<fnv1a64-hash>/
 ### 4.1 Format 1 semantics and approximations
 
 - **Air gaps split components.** Each manufactured glass run becomes a component; assemblies place those components along the axis.
-- **Air-air refractive planes are kept as standalone components.** They have no optical power but can carry a stop/aperture or axial station. There are 178 finding occurrences for such surfaces.
+- **Air-air refractive planes are kept as standalone components.** They have no optical power but can carry a stop/aperture or axial station. There are 179 finding occurrences for such surfaces.
 - **Trailing image plane is dropped.** Format 1 stack documents do not model a sensor/image plane. A finding records this (1,404 finding occurrences).
 - **Stops have no Format 1 v1 role.** Stop surfaces carry their aperture and `meta.stop = true`, with a finding (4,325 finding occurrences).
 - **Coatings are not carried.** Source coating assignments/coatings are omitted with a finding (217 finding occurrences).
@@ -127,7 +138,7 @@ literature/lens-designs/format1/<source>/<slug>_<fnv1a64-hash>/
 
 ### 4.2 ZMX-specific handling
 
-- **EVENASPH ordering:** the `taffeta-io` reader treats `PARM 1` = coefficient of r², `PARM 2` = r⁴, and so on (`PARM 8` = r¹⁶), rescales each term for the file's length unit, and the importer passes the coefficients straight to `Row::even_asphere`. The converter no longer patches EVENASPH rows; its former 401 correction findings are gone.
+- **EVENASPH ordering:** the `taffeta-io` reader treats `PARM 1` = coefficient of r², `PARM 2` = r⁴, and so on (`PARM 8` = r¹⁶), rescales each term for the file's length unit, and the importer passes the coefficients straight to `Row::even_asphere`. The converter no longer patches EVENASPH rows; its former 401 correction findings are gone. The 401 output records across 394 designs that the old patched converter produced are byte-identical under the old patched converter (`9666f9f`) and the upstream-fix converter (`ab55978`), so no EVENASPH output changed in that before/after comparison. Relative to the current follow-up snapshot, 400 of those 401 remain geometry-identical; the sole geometry difference is `Panasonic Lumix S Pro 70-200mm F4 OIS.zmx`, caused by the Task 3 repeated-`___BLANK` cache and air-placeholder fixes rather than EVENASPH scaling. See §10 for the exact comparison.
 - **XOSPHERE / XASPHERE:** the `taffeta-io` reader normalizes `XDAT`-based extended aspheres (including the normalization radius and `XASPHERE` even-power term indexing) and `PARM`-based `XASPHERE` aliases into even and odd coefficients in `FormatSurface::extended_asphere`. The ZMX writer emits canonical `XOSPHERE`/`XDAT` text that round trips, and the importer carries both term sets through `Row::even_asphere` and `Row::odd_asphere`. The converter no longer normalizes or rebuilds these surfaces; its former 127 extended-asphere findings are gone.
 - **Missing object row:** if a file starts directly with a glass/curved surface and a finite thickness, a plane object at infinity is inserted before it. This affected 24 output findings.
 - **Missing wavelengths:** files with no WAVM/WAVL fall back to the helium d-line, 587.5618 nm, with a finding (17 occurrences).
@@ -147,7 +158,7 @@ literature/lens-designs/format1/<source>/<slug>_<fnv1a64-hash>/
   - `IMA` is not emitted as an optical row;
   - glass names resolve through the catalogue, with decimal `nd, vd` tokens modelled as synthetic glasses.
 - `.optc` elements parse spherical/planar faces, thickness, spacing, and either material names or `n:`/`v:` synthetic glass data. Adjacent elements with matching radius and zero spacing merge at a cemented interface.
-- `.optc` material names no longer have hidden shortcuts: `Common/Crown`, `Common/Water`, `Materials/water`, and slash-tail names are refused if the catalogue does not hold them (8 designs now fail for this reason). Source `POWER_SERIES` coefficients are fitted in `n²` (`PowerSeries::new(true)`).
+- `.optc` material names keep no hidden shortcuts: `Common/Water` and the legacy spelling `Materials/water` resolve in the `OpticsDatabase` scope from the cited source `OpticsDatabase/Materials/Common/Water.mtrl` (Daimon & Masumura 2007), so `Capsule.optc` and `Sphere.optc` convert. The six `Common/Crown` `.optc` files still fail as unknown glass because the source has no Crown definition; slash-tail name stripping remains removed. Source `POWER_SERIES` coefficients are fitted in `n²` (`PowerSeries::new(true)`).
 
 ### 4.4 lensed JSON
 
@@ -170,7 +181,8 @@ literature/lens-designs/format1/<source>/<slug>_<fnv1a64-hash>/
   - `CONSTANT_INDEX`.
 - Synthetic `M-nd-vd` Sellmeier materials with no explicit `index_reference` are detected by comparing the raw index at d-line against the printed `nd` and wrapped in `AirScaledMaterial` when dividing by the Edlen air index improves the match.
 - The sibling `record.json` supplies the reference wavelength when present.
-- Source media pass through `mapping::map_source_material()` before insertion: known vendor prefixes are normalized and accepted only when dispersion matches over 400–1000 nm; rejected or unmatched names remain under the source identifier. Results are recorded as `glass mapping accepted:`/`rejected:` findings.
+- os-optics `SELLMEIER`, `POWER_SERIES`, and `CONSTANT_INDEX` materials retain the source's declared validity band.
+- Source media pass through `mapping::map_source_material()` before insertion: known vendor prefixes are normalized and every exact-name candidate across the vendor scopes (or all loaded catalogues for an unprefixed name) is compared in both the raw source index and the source index divided by dry-air index. The comparison span is 400–1000 nm clipped to the source's declared validity, on a 10 nm grid plus the d line, and needs at least one 10 nm step. The candidate with the smallest `max |dn|` wins; only `max |dn| < 2e-5` is accepted. Ties keep the earliest loaded catalogue. Results are recorded as `glass mapping accepted:`/`rejected:` findings with scope, basis, span, and selection reason; rejected or unmatched names remain under the source identifier.
 
 ### 4.6 Glass catalogue loader
 
@@ -180,9 +192,10 @@ The catalogue starts with `taffeta_materials::presets()`, then loads:
 |---|---:|
 | AGF files under `sources/ZemaxSims/_Presets/AGF` | 8 files, 3,063 glasses, 1 malformed record skipped, 0 file errors |
 | `.abbe` material maps under `sources/OpticsDatabase/Material Maps` | 4 new glasses |
+| `sources/OpticsDatabase/Materials/**/*.mtrl` | 1,805 files, 1,806 material entries (1 legacy alias), 0 skipped, loaded recursively into the `OpticsDatabase` scope by relative path |
 | `sources/lensed/core/glass.js` fallback table | 0 new names beyond earlier catalogues |
 
-The converter-local AGF parser supports formula codes 1–13, including Extended 2 and Extended 3, with padded 10-slot `CD` lines and decimal formula tokens. Malformed records (for example a coefficient token of `_`) drop only that record.
+The converter-local AGF parser supports formula codes 1–13, including Extended 2 and Extended 3, with padded 10-slot `CD` lines and decimal formula tokens. Malformed records (for example a coefficient token of `_`) drop only that record. The `.mtrl` loader reads the refractiveindex.info YAML schema via `parse_refindex`, accepting both `wavelength_range` and the `.mtrl` `range` spelling, and registers the legacy `.optc` spelling `Materials/water` from the same `Common/Water.mtrl` source file under the `OpticsDatabase` scope.
 
 ### 4.7 Glass policy and vendor-catalogue mapping
 
@@ -192,37 +205,54 @@ glasses are in [glass-mapping.md](glass-mapping.md). In summary:
 
 - `presets()` holds separate classic `BK7`/`SK16` entries and their N successors,
   plus classic `F2` and the true `SiO2`/`fused silica` synonym; no shortcut
-  aliases remain.
+  aliases remain. The classic preset comments cite `Schott_Opt.AGF` (header
+  `CC SCHOTT April 2024`, catalogue date April 2024), its classic `BK7`/`SK16`
+  records and matching `N-BK7`/`N-SK16` records, and classic `BK7` validity is
+  aligned to 310–2325 nm from that file's `LD` line.
 - `mapping.rs` normalizes vendor prefixes (`CDGM_`, `NIKON_HIKARI_`,
   `HIKARI_`, `NIKON_`, `OHARA_`, `SCHOTT_`, `HOYA_`, `SUMITA_`, `NHG_`) and
-  accepts a candidate only with `max |dn| < 2e-5` over 400–1000 nm (10 nm grid
-  plus d line). Placeholders `___BLANK`, `M-*`, `MODEL_*`, and `glass(...)` are
-  never mapped. In the local corpus: 1,959 accepted mappings and 48 rejected
-  (40 dispersion mismatches, 8 missing exact entries).
+  compares every exact-name candidate across the vendor scopes (or all loaded
+  catalogues for unprefixed names) in both raw and air-scaled bases over
+  `400–1000 nm` clipped to source validity (10 nm grid plus d line, at least
+  one 10 nm step). Acceptance requires `max |dn| < 2e-5`; the smallest wins,
+  ties keep the earliest loaded catalogue. Placeholders `___BLANK`, `M-*`,
+  `MODEL_*`, and `glass(...)` are never mapped. In the local corpus: 1,968
+  accepted mappings (496 distinct source IDs; 1,962 raw + 6 air-scaled; max
+  `max |dn|` `1.858e-5`; 1,821 exact-zero) and 39 rejected (30 dispersion
+  mismatches + 8 missing exact vendor entries + 1 insufficient-validity-overlap
+  `LAK10`; 18 distinct source IDs; max mismatch `1.844e-4`).
+- At the time of the prior Task 3 snapshot the mapping counts were 1,959
+  accepted and 48 rejected. The follow-up's all-candidate raw/air-scaled
+  comparison and validity clipping changed that split to 1,968/39 without
+  changing the total of 2,007 mapping findings.
 - `format1::export_system()` emits `MediumRef::ScopedRef` with owning catalogue
-  and `nd`/`Vd` fallback for catalogue-owned materials, and inline media for
-  modelled/unmatched glasses.
+  and `nd`/`Vd` fallback for catalogue-owned materials (including the sourced
+  `Common/Water`/`Materials/water` entries in `OpticsDatabase`), and inline
+  media for modelled/unmatched glasses.
 
 ## 5. Findings in converted outputs
 
-Across 4,461 output records there are 8,185 recorded findings:
+Across 4,463 output records there are 8,185 recorded findings:
 
 | Finding category | Occurrences |
 |---|---:|
 | Stop role represented by aperture + `meta.stop` | 4,325 |
 | Trailing image plane dropped | 1,404 |
 | Source coatings omitted or unavailable | 217 |
-| Air-spaced plane kept as standalone component | 178 |
-| Vendor mapping accepted (`glass mapping accepted:`) | 1,959 |
-| Vendor mapping rejected (`glass mapping rejected:`) | 48 |
+| Air-spaced plane kept as standalone component | 179 |
+| Vendor mapping accepted (`glass mapping accepted:`) | 1,968 |
+| Vendor mapping rejected (`glass mapping rejected:`) | 39 |
 | Missing ZMX object row restored | 24 |
 | Missing ZMX wavelength defaulted to d-line | 17 |
-| Other (final glass-closing plane 2 + object in `___BLANK` 4) | 6 |
+| Other (final glass-closing plane 1 + object in `___BLANK` 4) | 5 |
 | ZMX field points dropped on object-row repair | 7 |
 
-The former 8 OpticExplorer findings (`Common/Crown` -> `N-BK7` and water
-synthetic mappings) are gone because those hidden mappings were removed; those
-designs now fail with `unknown glass` instead. The mapping findings are
+The former 8 OpticExplorer findings came from hidden mappings (`Common/Crown`
+to `N-BK7` and water synthetic mappings); those shortcuts are removed. The six
+`Common/Crown` `.optc` designs now fail with `unknown glass` because the source
+has no Crown definition, while `Common/Water` and `Materials/water` are modelled
+from the cited source `Water.mtrl` and convert (`Capsule.optc` and `Sphere.optc`)
+with catalogue-scoped refs in `OpticsDatabase`. The mapping findings are
 detailed in [glass-mapping.md](glass-mapping.md).
 
 These are deliberate, recorded approximations. They mean a converted document is traceable for its geometry/media but is not a full fidelity copy of every annotation in the original source.
@@ -249,18 +279,19 @@ Because the index caps stored warnings at 40 per output while retaining the full
 
 ## 7. Generator matching findings
 
-The generator pass matched 0 of 4,432 converted designs. The previous snapshot
-matched the eight simple `.optc` singlets (`Biconcave`, `Biconvex`, `Capsule`,
-`Negative Meniscus`, `Plano Concave`, `Plano Convex`, `Positive Meniscus`,
-`Sphere`) as `Singlet`; those files now fail because their generic material names
-(`Common/Crown`, `Common/Water`, `Materials/water`) are refused instead of
-hardcoded, so none of them reaches the generator.
+The generator pass matched 1 of 4,434 converted designs:
+`OpticsDatabase:Optics/Simple/Sphere.optc` matched `Singlet` with bending
+`0.0`, center thickness `50.0 mm`, focal length `49.99212633115727 mm`, and
+glass `Common/Water`. The companion `Capsule.optc` also converts with the
+sourced water material, but the thick equiconvex solver picks an alternate
+near-coincident root so it is not generator-matched. The six `Common/Crown`
+`.optc` files still fail at material lookup before the generator stage. The
+other generator candidates (`AsphericSinglet`, `Achromat`, `AirSpacedDoublet`,
+`Apochromat` variants, `Mirror`) produced no matches on this corpus.
 
-This zero count is expected under the strict verification policy: a generator is accepted only when its reconstructed geometry, gaps, media, and profile match the parsed prescription within tolerance. Most real photographic prescriptions are optimized multi-element systems that do not satisfy a generator's fixed bending/achromat/apochromat constraints exactly. The parsed rows are retained when no generator matches.
+This count is expected under the strict verification policy: a generator is accepted only when its reconstructed geometry, gaps, media, and profile match the parsed prescription within tolerance. Most real photographic prescriptions are optimized multi-element systems that do not satisfy a generator's fixed bending/achromat/apochromat constraints exactly. The parsed rows are retained when no generator matches.
 
-The other generator candidates (`AsphericSinglet`, `Achromat`, `AirSpacedDoublet`, `Apochromat` variants, `Mirror`) produced no matches on this corpus.
-
-## 8. Failure breakdown (111 designs)
+## 8. Failure breakdown (109 designs)
 
 | Failure category | Count | Main examples / notes |
 |---|---:|---|
@@ -268,7 +299,7 @@ The other generator candidates (`AsphericSinglet`, `Achromat`, `AirSpacedDoublet
 | PARAXIAL surfaces | 15 | LensLibrary spectrometers/prisms and `.zmx`/`.txt` pairs |
 | Mirror return path / negative thickness | 20 | 19 import refusals in LensLibrary and OpticsDatabase double-pass/catadioptric files + 1 negative-thickness export refusal |
 | Unsupported ZMX/LensLibrary surface types or apertures | 14 | `APER`, `COORDBRK`/dummy reference planes, `DGRATING`/`TOROGRAT`, `TILTSURF`, `HIDE`, `DATASURF`, `BICONICX` |
-| `.optc` generic material names refused | 8 | 6 `Common/Crown`, 1 `Materials/water`, 1 `Common/Water`; hidden mappings removed |
+| `.optc` generic material names refused | 6 | All `Common/Crown`; hidden mappings removed, water restored from source `.mtrl` |
 | Malformed source record | 6 | OCR/transcription damage such as `_`, `??`, `5AS`, `3.5` in numeric operands |
 | Export geometry limitation | 1 | `7301707-spherical.zmx`: component ends inside a medium |
 | Odd asphere unsupported | 1 | `lensed` photo patent example with odd coefficients |
@@ -279,7 +310,7 @@ By source:
 
 - `lensed`: 44 cylinders + 1 odd asphere = 45 failures.
 - `LensLibrary`: 37 failures concentrated in spectrometers/prisms, double-pass/mirror systems, and unsupported surface types.
-- `OpticsDatabase`: 23 failures = 15 prior failures (mirror/return paths, malformed files, unsupported apertures) + 8 `.optc` generic-material refusals.
+- `OpticsDatabase`: 21 failures = 15 prior failures (mirror/return paths, malformed files, unsupported apertures) + 6 `.optc` `Common/Crown` refusals. `Capsule.optc` and `Sphere.optc` convert using the sourced water material.
 - `ZemaxSims`: 6 failures: `BICONICX` (2), `DATASURF`, `HIDE`, a mirror return path, and a finite-conjugate angle-field entry.
 - `os-optics-lens`: 0 failures.
 
@@ -301,15 +332,15 @@ One converted `ZemaxSims` entry, `ZemaxSims:Jupiter/Jupiter-12`, has one failed 
 
 ### 9.2 Source parsing and conversion gaps
 
-1. ~~`taffeta-io` ZMX EVENASPH convention mismatch.~~ Resolved upstream: the reader and writer now use `PARM 1` as r² through `PARM 8` as r¹⁶ and rescale by `unit^-(2k-1)`.
+1. ~~`taffeta-io` ZMX EVENASPH convention mismatch.~~ Resolved upstream: the reader and writer now use `PARM 1` as r² through `PARM 8` as r¹⁶ and rescale by `unit^-(2k-1)`. Before/after parity is verified: all 401 output records across 394 designs from the old patched converter (`9666f9f`) are byte-identical under the upstream-fix converter (`ab55978`), with zero EVENASPH outputs changed; the geometry difference of one of those outputs in the current follow-up tree is the unrelated Task 3 blank-hint cache/air fix on `Panasonic Lumix S Pro 70-200mm F4 OIS.zmx`.
 2. ~~Extended asphere workaround is converter-local.~~ Resolved upstream: `XOSPHERE`/`XASPHERE` `XDAT` normalization and the `PARM` alias live in `taffeta-io` and the importer carries even and odd terms.
 3. **ZMX mirror/double-pass geometry** is partially rejected because negative gaps and return-path legs do not map to a simple positive-gap Format 1 stack. Folded or multi-pass representation remains an open design problem.
 4. **Warnings expose unimplemented ZMX semantics.** Solves/pickups (`CURV`, `DIAM`), `MIRR`, `POPS`, `SLAB`, and display-unit fields are preserving-only. If any of these affect the manufactured prescription in a given file, the converted geometry may not match the evaluated source design. This is not detectable from the warning list alone.
 5. **Malformed source files are not repaired.** Operator/OCR-damaged numbers cause whole-file failures; only the AGF parser skips malformed individual records.
 6. **Object-in-glass / missing-object heuristics are approximate.** Inserting a plane object at infinity and entering from air are pragmatic Format 1 choices and are recorded as findings, but they can differ from the source's intended immersion/object space.
-7. **Glass mapping and remaining unresolved inline names.** The new vendor mapping is dispersion-checked (1,959 accepted, 48 rejected in the local os-optics corpus), but 3,017 named inline slots (426 distinct names) still have no catalogue entry and 23 source identifiers were rejected for mismatch or missing entry; see [glass-mapping.md](glass-mapping.md). Extending the same mapping to other source formats or expanding catalogue coverage remains future work.
+7. **Glass mapping and remaining unresolved inline names.** The vendor/exact-name mapping is dispersion-checked (1,968 accepted, 39 rejected in the local os-optics corpus), but 2,995 named inline slots (421 distinct names) still have no catalogue entry and 18 distinct rejected source identifiers remain (14 dispersion mismatches, 3 missing prefixed exact entries, and narrow-validity `LAK10`); see [glass-mapping.md](glass-mapping.md). Extending the same mapping to other source formats or expanding catalogue coverage remains future work.
 8. **Lensed/core/glass.js fallback contributed 0 new glass names.** Either all names were already in the earlier catalogues or none parsed as new; the fallback should not be relied on as an independent catalogue source without a test against the current file layout.
-9. **Generator coverage is very narrow.** The strict generator matched 0 designs in the final pass; the eight previously matched `.optc` singlets are now refused at the material-name stage. Broad corpus use of `taffeta::lenses` would require looser fitting criteria or optimized generator parameter recovery, with explicit tolerance reporting.
+9. **Generator coverage is very narrow.** The strict generator matched 1 design in the final pass (`Sphere.optc` as `Singlet` with sourced water); the six `Common/Crown` `.optc` singlets fail at material lookup and `Capsule.optc` converts but does not match the thick equiconvex root. Broad corpus use of `taffeta::lenses` would require looser fitting criteria or optimized generator parameter recovery, with explicit tolerance reporting.
 10. **Design-level status hides partial variant success.** One converted record has a failed variant in `variant_errors`.
 
 ### 9.3 Index and test gaps
@@ -323,7 +354,7 @@ One converted `ZemaxSims` entry, `ZemaxSims:Jupiter/Jupiter-12`, has one failed 
 ## 10. Validation performed
 
 - `cargo fmt --all -- --check` — clean
-- `cargo test --workspace` — 1,340 passed, 0 failed, 86 ignored
+- `cargo test --workspace` — 1,350 passed, 0 failed, 86 ignored
 - `cargo clippy --workspace --all-targets` — clean, 0 warnings
 - Full conversion rerun:
 
@@ -335,40 +366,42 @@ cargo run -p taffeta-literature -- --data literature/lens-designs
 Result:
 
 ```text
-converted 4432 of 4556 designs (111 failed, 13 skipped); wrote 4461 output set(s)
+converted 4434 of 4556 designs (109 failed, 13 skipped); wrote 4463 output set(s)
 index: literature/lens-designs\format1\index.json
 ```
 
 Generated corpus checks:
 
-- 1,959 accepted and 48 rejected `glass mapping` findings (see [glass-mapping.md](glass-mapping.md)).
-- Medium slots: 91,380 total = 8,557 catalogue-scoped references + 82,823 inline, including 3,017 named unresolved inline slots across 426 names.
-- No generator matches in this final pass.
-- Index and generated documents were inspected for scoped refs, fallbacks, air-placeholder handling, and the real-corpus `6744570a.zmx` (EFL ~7.271731 mm) and `9201224a.txt` (EFL ~19.95679 mm) checks.
+- 1,968 accepted and 39 rejected `glass mapping` findings (see [glass-mapping.md](glass-mapping.md)); `max |dn|` max `1.858e-5` accepted and `1.844e-4` rejected; 1,962 raw + 6 air-scaled accepted.
+- Medium slots: 91,384 total = 8,583 catalogue-scoped references + 82,801 inline, including 2,995 named unresolved inline slots across 421 names; `OpticsDatabase` contributes 4 scoped refs (the two sourced-water component outputs).
+- Generator matches: 1 (`Sphere.optc` as `Singlet`, `Common/Water`).
+- `.mtrl`: 1,805 files, 1,806 entries (1 alias), 0 skipped; `Capsule.optc` and `Sphere.optc` convert, six `Common/Crown` `.optc` files still fail with unknown glass.
+- EVENASPH parity: compared all 401 outputs whose old findings carried `EVENASPH` (394 designs) between old patched converter `9666f9f` and upstream-fix commit `ab55978`: 401/401 output records, all files byte-identical, 0 changed. Against the current follow-up output, 400/401 are geometry-identical; the only changed geometry is `OpticsDatabase:Optics/Photography/Panasonic/Panasonic Lumix/Panasonic Lumix S Pro 70-200mm F4 OIS.zmx` (`OpticsDatabase/Panasonic_Lumix_S_Pro_70-200mm_F4_OIS_5740e7409154f625/`), from Task 3 repeated-`___BLANK` cache/air handling, not EVENASPH.
+- Index and generated documents were inspected for scoped refs, fallbacks, air-placeholder handling, sourced water refs, and the real-corpus `6744570a.zmx` (EFL ~7.271731 mm) and `9201224a.txt` (EFL ~19.95679 mm) checks.
 
-Test coverage added/updated across Tasks 1–3:
+Test coverage added/updated across Tasks 1–follow-up:
 
 - Format 1 exporter tests cover conic + stop + aperture + EFL round trip, even asphere terms, an assembly with an air-plane component, gaps/stop metadata, helper smoke checks, and catalogue-scoped `MediumRef::ScopedRef` with `nd`/`Vd` fallback through the converter integration tests.
-- Converter integration tests (15 in `crates/taffeta-literature/tests/convert.rs`):
+- Converter integration tests (17 in `crates/taffeta-literature/tests/convert.rs`):
   - ZMX EVENASPH r² ordering and unit scaling;
   - XOSPHERE / XASPHERE handling and reader/writer round trips;
   - real-corpus `9201224a.txt` EFL and `6744570a.zmx` repeated-`___BLANK` EFL checks (skipped when the local corpus is absent);
   - vendor-prefixed mapping accepted with `ScopedRef` + fallback and max `|dn|` finding;
   - dispersion-mismatched vendor mapping rejected and exported inline;
+  - all-candidate raw/air-scaled mapping, tie keeping earliest catalogue, validity-clipped span and narrow-validity refusal;
   - placeholders never mapped even when a catalogue entry has the exact same name;
-  - `.optc` generic material names refused instead of mapped;
-  - `.optc` glasses/spacing, LensLibrary text tables, lensed JSON stop/asphere/modelled glass/cylinder refusal, os-optics compound and separate projects, generator match/rejection, AGF formulas 12/13 and malformed-record skip, and end-to-end overview conversion/deterministic outputs/patents/counts.
+  - `.optc` catalogue-known/synthetic glasses/spacing, unknown generic `Common/Crown` refusal, sourced water `.mtrl` mappings (`Common/Water`, `Materials/water`), LensLibrary text tables, lensed JSON stop/asphere/modelled glass/cylinder refusal, os-optics compound and separate projects with declared validity retention, generator match/rejection, AGF formulas 12/13 and malformed-record skip, and end-to-end overview conversion/deterministic outputs/patents/counts.
 - Glass policy and library tests:
-  - `taffeta-materials`: distinct classic `BK7`/`SK16` entries, `SiO2`/fused-silica synonym, corrected fits and docs.
+  - `taffeta-materials`: distinct classic `BK7`/`SK16` entries with cited Schott AGF terms, validity alignment, `SiO2`/fused-silica synonym, corrected fits and docs; source `Common/Water.mtrl` citation/validity test; `.mtrl` `range` parser test.
   - `taffeta-core`: `matches()` returning all winning-spelling entries and `locate()` ownership by pointer identity.
   - `taffeta-io`: decimal-comma glass hint parsing.
   - `taffeta` import tests: case-insensitive and classic-name resolution, repeated `___BLANK` hints as distinct models, blank-air and decimal-comma handling, named invalid glass still refused, classic `SK16` refused/modelled without borrowing `N-SK16`, and explicit classic catalogue entry winning.
-  - `taffeta-materials`: mapping unit tests for acceptance, dispersion rejection, and placeholder exclusion.
+  - `taffeta-materials` / `taffeta-literature`: mapping unit tests for acceptance, dispersion rejection, air-scaled basis, validity clipping/narrow refusal, all-candidate comparison and tie handling, and placeholder exclusion.
 
 ## 11. Recommended next steps
 
 1. **Decide the Format 1 version 2 surface/assembly model.** The highest-impact missing feature is non-rotationally symmetric geometry (cylinders/anamorphic, torics, biconics), followed by return-path/double-pass semantics and coordinate breaks/tilts.
-2. **Extend or refine glass coverage.** Reuse `taffeta-literature/src/mapping.rs` if another format exposes vendor-prefixed source media; expand source catalogues or provide authoritative melt data for the 23 rejected identifiers and the 426 unresolved inline names recorded in [glass-mapping.md](glass-mapping.md).
+2. **Extend or refine glass coverage.** Reuse `taffeta-literature/src/mapping.rs` if another format exposes vendor-prefixed source media; expand source catalogues or provide authoritative melt data for the 18 rejected source identifiers and the 421 unresolved inline names recorded in [glass-mapping.md](glass-mapping.md).
 3. **Define how ignored ZMX solves/pickups are handled.** Either prove they do not affect geometry, implement the common ones, or require explicit rejection when they do; at minimum separate high-fidelity warnings from display/barrel metadata warnings.
 4. **Add corpus-level regression and parity checks.** Record checksums/counts for the local snapshot and ray-trace a curated subset of converted designs against source metrics to catch silent geometry drift.
 5. **Expand generator matching carefully.** Add parameter recovery for common singlet/doublet/triplet families with explicit fit residuals in the index.

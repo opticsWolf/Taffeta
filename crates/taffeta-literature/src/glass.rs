@@ -2,20 +2,26 @@
 //!
 //! The base is Taffeta's own presets, extended by the AGF catalogs in
 //! `ZemaxSims/_Presets/AGF`. The `.abbe` material maps in `OpticsDatabase` come next and fill
-//! names the AGF files do not define, and the small `CATALOG` table in `lensed/core/glass.js`
-//! fills any remaining names. Each catalog keeps its own scope in the [`MaterialLibrary`], so
-//! a glass token is still recorded with its source catalogue.
+//! names the AGF files do not define, then the source's `.mtrl` material files
+//! (`Materials/**/*.mtrl`) supply the materials the `.optc` files name, and the small `CATALOG`
+//! table in `lensed/core/glass.js` fills any remaining names. Each catalog keeps its own scope
+//! in the [`MaterialLibrary`], so a glass token is still recorded with its source catalogue.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use taffeta_core::fresnel::Index;
 use taffeta_core::material::{Material, MaterialLibrary};
 use taffeta_io::text::decode;
 use taffeta_materials::dispersion::SellmeierN;
-use taffeta_materials::{ModelGlass, NavetteMaterial};
+use taffeta_materials::{ModelGlass, NavetteMaterial, parse_refindex};
 
 use crate::error::{Error, Result};
+
+/// Legacy `.mtrl` spellings used by `.optc` files and the source material file
+/// they name. `Capsule.optc` uses `Materials/water`; the only water material in
+/// `OpticsDatabase/Materials` is `Common/Water.mtrl` (Daimon & Masumura 2007).
+const MTRL_SOURCE_ALIASES: &[(&str, &str)] = &[("Materials/water", "Common/Water")];
 
 /// What the catalog loader read.
 #[derive(Debug, Clone)]
@@ -32,6 +38,16 @@ pub struct CatalogueLoad {
     pub agf_errors: Vec<String>,
     /// Entries read from `.abbe` material maps.
     pub abbe_glasses: usize,
+    /// `.mtrl` material source files found under `OpticsDatabase/Materials`.
+    pub mtrl_files: usize,
+    /// Materials loaded from `.mtrl` files (including the documented `.optc` alias).
+    pub mtrl_materials: usize,
+    /// `.mtrl` files whose schema was not readable; the conversion continues.
+    pub mtrl_skipped: usize,
+    /// Alias entries added on top of the `.mtrl` files.
+    pub mtrl_aliases: usize,
+    /// Reasons for skipped `.mtrl` files.
+    pub mtrl_errors: Vec<String>,
     /// Entries read from `lensed/core/glass.js`.
     pub lensed_glasses: usize,
 }
@@ -55,6 +71,11 @@ pub fn load_catalogue(data_root: &Path) -> Result<CatalogueLoad> {
         agf_skipped: 0,
         agf_errors: Vec::new(),
         abbe_glasses: 0,
+        mtrl_files: 0,
+        mtrl_materials: 0,
+        mtrl_skipped: 0,
+        mtrl_aliases: 0,
+        mtrl_errors: Vec::new(),
         lensed_glasses: 0,
     };
 
@@ -124,6 +145,58 @@ pub fn load_catalogue(data_root: &Path) -> Result<CatalogueLoad> {
         }
     }
 
+    let mtrl_root = sources.join("OpticsDatabase/Materials");
+    if mtrl_root.is_dir() {
+        let mut files = Vec::new();
+        collect_mtrl_files(&mtrl_root, &mut files)?;
+        files.sort();
+        let mut paths_by_name: std::collections::BTreeMap<String, PathBuf> = std::collections::BTreeMap::new();
+        for path in files {
+            load.mtrl_files += 1;
+            let name = mtrl_name(&mtrl_root, &path);
+            let text = match std::fs::read(&path)
+                .map_err(|error| Error::io(&path, error))
+                .and_then(|bytes| decode(&bytes).map_err(|error| Error::io(&path, error)))
+            {
+                Ok(text) => text,
+                Err(error) => {
+                    load.mtrl_skipped += 1;
+                    load.mtrl_errors.push(format!("{}: {error}", path.display()));
+                    continue;
+                }
+            };
+            match parse_refindex(&name, &text) {
+                Ok(source) => {
+                    paths_by_name.insert(name.clone(), path);
+                    library.insert_as_in("OpticsDatabase", &name, source.material);
+                    load.mtrl_materials += 1;
+                }
+                Err(error) => {
+                    load.mtrl_skipped += 1;
+                    load.mtrl_errors.push(format!("{}: {error}", path.display()));
+                }
+            }
+        }
+        for (alias, target) in MTRL_SOURCE_ALIASES {
+            let Some(path) = paths_by_name.get(*target) else {
+                continue;
+            };
+            let bytes = std::fs::read(path).map_err(|error| Error::io(path, error))?;
+            let text = decode(&bytes).map_err(|error| Error::io(path, error))?;
+            match parse_refindex(alias, &text) {
+                Ok(source) => {
+                    library.insert_as_in("OpticsDatabase", alias, source.material);
+                    load.mtrl_aliases += 1;
+                    load.mtrl_materials += 1;
+                }
+                Err(error) => {
+                    load.mtrl_skipped += 1;
+                    load.mtrl_errors.push(format!("{} ({alias}): {error}", path.display()));
+                }
+            }
+        }
+    }
+
     let glass_js = sources.join("lensed/core/glass.js");
     if glass_js.is_file() {
         let bytes = std::fs::read(&glass_js).map_err(|error| Error::io(&glass_js, error))?;
@@ -142,6 +215,29 @@ pub fn load_catalogue(data_root: &Path) -> Result<CatalogueLoad> {
 
     load.library = library;
     Ok(load)
+}
+
+fn collect_mtrl_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    let entries = std::fs::read_dir(dir).map_err(|error| Error::io(dir, error))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| Error::io(dir, error))?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_mtrl_files(&path, out)?;
+        } else if path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mtrl"))
+        {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn mtrl_name(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative.with_extension("").to_string_lossy().replace('\\', "/")
 }
 
 /// A glass read from an AGF catalogue, with its catalog-formula index.

@@ -539,6 +539,60 @@ fn optc_generic_material_names_are_not_mapped_by_nearest_or_hardcoded_glass() {
 }
 
 #[test]
+fn os_optics_materials_keep_their_declared_validity() {
+    let mut material = os_sellmeier_material("VALIDITY-ONLY", F2_TERMS);
+    material["valid_band_nm"] = json!({"min_nm": 420.0, "max_nm": 680.0});
+    let project = os_single_lens_project(&material);
+    let parsed = parse_os_optics(&project, None, &presets()).expect("parse os-optics material");
+    let resolved = parsed.system.resolve().expect("resolve system");
+    assert_eq!(resolved.surfaces()[0].medium_after.validity_nm(), Some((420.0, 680.0)));
+}
+
+#[test]
+fn real_corpus_source_water_models_optc_water_and_leaves_crown_refused() {
+    let data_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../literature/lens-designs");
+    let simple = data_root.join("sources/OpticsDatabase/Optics/Simple");
+    if !simple.join("Sphere.optc").is_file() {
+        return;
+    }
+    let loaded = load_catalogue(&data_root).expect("load the local corpus catalogues");
+    assert!(loaded.mtrl_files >= 1);
+    assert_eq!(loaded.mtrl_skipped, 0, "{:?}", loaded.mtrl_errors);
+    assert!(loaded.mtrl_aliases >= 1);
+    let common_water = loaded
+        .library
+        .get("Common/Water")
+        .expect("Common/Water from Water.mtrl");
+    let legacy_water = loaded
+        .library
+        .get("Materials/water")
+        .expect("Materials/water alias from Water.mtrl");
+    assert_eq!(common_water.name(), "Common/Water");
+    assert_eq!(legacy_water.name(), "Materials/water");
+    for water in [&common_water, &legacy_water] {
+        assert_eq!(water.validity_nm(), Some((182.0, 1129.0)));
+        assert!(
+            (water.n(lines::D) - 1.3334).abs() < 2e-3,
+            "water n_d = {}",
+            water.n(lines::D)
+        );
+    }
+    for (file, expected_name) in [("Capsule.optc", "Materials/water"), ("Sphere.optc", "Common/Water")] {
+        let text = fs::read_to_string(simple.join(file)).expect("read .optc");
+        let parsed = parse_optc(&text, &loaded.library).expect("convert .optc with sourced water");
+        assert_eq!(parsed.system.surfaces[0].medium_after.name(), expected_name);
+        assert!(
+            (parsed.system.surfaces[0].medium_after.n(lines::D) - 1.3334).abs() < 2e-3,
+            "{file}: n_d = {}",
+            parsed.system.surfaces[0].medium_after.n(lines::D)
+        );
+    }
+    let crown = fs::read_to_string(simple.join("Biconcave.optc")).expect("read crown .optc");
+    let error = parse_optc(&crown, &loaded.library).expect_err("Common/Crown has no source definition");
+    assert!(error.to_string().contains("unknown glass `Common/Crown`"), "{error}");
+}
+
+#[test]
 fn lenslibrary_text_parses_summary_asphere_and_stop() {
     let catalogue = presets();
     let parsed = parse_lenslibrary_txt(&lenslibrary_text(), &catalogue).expect("parse LensLibrary txt");

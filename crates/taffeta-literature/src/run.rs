@@ -90,6 +90,11 @@ struct CatalogReport {
     agf_skipped: usize,
     agf_errors: Vec<String>,
     abbe_glasses: usize,
+    mtrl_files: usize,
+    mtrl_materials: usize,
+    mtrl_skipped: usize,
+    mtrl_aliases: usize,
+    mtrl_errors: Vec<String>,
     lensed_glasses: usize,
 }
 
@@ -572,6 +577,11 @@ pub fn convert_overview(options: &ConvertOptions) -> Result<IndexSummary> {
             agf_skipped: loaded.agf_skipped,
             agf_errors: loaded.agf_errors,
             abbe_glasses: loaded.abbe_glasses,
+            mtrl_files: loaded.mtrl_files,
+            mtrl_materials: loaded.mtrl_materials,
+            mtrl_skipped: loaded.mtrl_skipped,
+            mtrl_aliases: loaded.mtrl_aliases,
+            mtrl_errors: loaded.mtrl_errors,
             lensed_glasses: loaded.lensed_glasses,
         },
         designs: records,

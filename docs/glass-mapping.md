@@ -6,10 +6,12 @@
 - **Generated output:** `literature/lens-designs/format1` (local, git-ignored)
 - **Companion report:** [lens-designs-format1-conversion-report.md](lens-designs-format1-conversion-report.md)
 
-This document records the Task 3 policy and conversion changes: no shortcut
-aliases for classic glasses, a dispersion-checked vendor-catalogue mapping for
-source glass identifiers, the classic-vs-N audit, and the before/after corpus
-statistics.
+This document records the Task 3 glass policy and the follow-up corrections:
+no shortcut aliases for classic glasses, a dispersion-checked vendor- and
+exact-name mapping that compares every loaded candidate in both raw and
+air-scaled source bases over the source's declared validity, source `.mtrl`
+material loading for the `.optc` water names, cited Schott catalogue terms for
+the classic presets, and the before/after corpus statistics.
 
 ## 1. Policy
 
@@ -29,20 +31,33 @@ statistics.
   between different glass families.
 - **Vendor identifiers need evidence.** A source name with a known vendor prefix
   (`HIKARI_...`, `OHARA_...`, `CDGM_...`, ...) is mapped to an unprefixed
-  catalogue entry only inside that vendor's catalogue scope and only when the
-  two dispersion curves agree across the comparison span. A mismatch or missing
-  entry keeps the source material under its original name and records a finding.
+  catalogue entry only inside that vendor's catalogue scopes. An unprefixed
+  source name is mapped only to catalogue entries with the exact same spelling
+  (or ASCII-folded when no exact spelling exists), across **all** loaded
+  catalogues. All candidates are compared in both the source's raw index and
+  the source index divided by dry-air index. A candidate is accepted only when
+  one basis matches within tolerance over the comparison span; the chosen
+  catalogue, basis, span, candidate count and selection reason are recorded.
+- **Source validity bounds the check.** The comparison span is `400–1000 nm`
+  clipped to the source material's declared validity (`valid_band_nm`). A
+  declared band covering less than one 10 nm comparison step cannot support a
+  dispersion check and the name stays a source model (this is what keeps the
+  single-wavelength constant-index `LAK10` model refused).
 - **Placeholders never map.** `___BLANK`, `M-*`, `MODEL_*`, and `glass(...)`
   source names are never mapped by nearest `n_d`/`V_d` or by name. Valid
   `___BLANK` hints are modelled under the name `___BLANK`; an unnamed `___BLANK`
   with no usable index above 1 is air and is reported as ignored data.
 - **Format 1 carries scope and fallback.** When an exported material is a
   catalogue entry, the exporter emits `MediumRef::ScopedRef` with the owning
-  catalogue, its registered entry name, and an `nd`/`Vd` fallback. Materials that
-  are modelled or otherwise outside the catalogue are exported as `Inline`.
-- **No hidden guesses.** `.optc` generic names (`Common/Crown`, `Common/Water`,
-  `Materials/water`) are refused rather than hardcoded to `N-BK7` or a synthetic
-  water glass. Slash-tail name stripping was removed as well.
+  catalogue, its registered entry name, and an `n_d`/`V_d` fallback. Materials
+  that are modelled or otherwise outside the catalogue are exported as `Inline`.
+- **No hidden guesses, but source data wins.** `Common/Water` and its legacy
+  `.optc` spelling `Materials/water` are modelled from the real source file
+  `OpticsDatabase/Materials/Common/Water.mtrl` (Daimon & Masumura 2007, cited
+  below) in the `OpticsDatabase` scope. `Common/Crown` has no definition in the
+  source tree (the `Materials` tree has no Crown `.mtrl`, the `.abbe` maps have
+  no `Common/Crown`, and the path map has no entry), so it remains refused
+  rather than hardcoded to `N-BK7`. Slash-tail name stripping remains removed.
 
 ## 2. Pipeline, Code Locations, and Scoping
 
@@ -50,28 +65,31 @@ The converter pipeline and the relevant locations are:
 
 | Stage | Code | Behaviour |
 |---|---|---|
-| Catalogue loading | `crates/taffeta-literature/src/glass.rs` | Starts from `taffeta_materials::presets()`, then loads the 8 local AGF files (3,063 glasses, 1 malformed record skipped), 4 `.abbe` material-map glasses, and the fallback lensed table (0 new names). |
-| Source parsing | `crates/taffeta-literature/src/source.rs` | Parses ZMX, `.optc`, LensLibrary text, lensed JSON, and os-optics-lens projects. Unknown material names in `.optc` are errors; os-optics media go through the mapping module. `POWER_SERIES` uses the source's `n²` law (`PowerSeries::new(true)`). |
-| Vendor mapping | `crates/taffeta-literature/src/mapping.rs` | Normalizes known vendor prefixes, resolves candidates in the vendor's catalogues, checks dispersion over 400–1000 nm, and records accepted/rejected findings. Called by `parse_os_optics`. |
+| Catalogue loading | `crates/taffeta-literature/src/glass.rs` | Starts from `taffeta_materials::presets()`, loads the 8 local AGF files (3,063 glasses, 1 malformed record skipped), 4 `.abbe` material-map glasses, 1,805 `.mtrl` source files (1,806 material entries including the `Materials/water` alias, 0 skipped), and the fallback lensed table (0 new names). |
+| Source parsing | `crates/taffeta-literature/src/source.rs` | Parses ZMX, `.optc`, LensLibrary text, lensed JSON, and os-optics-lens projects. Unknown material names in `.optc` are errors. `POWER_SERIES` uses the source's `n²` law (`PowerSeries::new(true)`). os-optics `SELLMEIER`, `POWER_SERIES` and `CONSTANT_INDEX` materials retain their declared validity bands. |
+| Vendor/exact-name mapping | `crates/taffeta-literature/src/mapping.rs` | Normalizes known vendor prefixes, collects every exact-name candidate across the vendor scopes (or all loaded catalogues for unprefixed names), compares raw and air-scaled source dispersion over `400–1000 nm` clipped to source validity and at least one 10 nm step, and records accepted/rejected findings with chosen catalogue and basis. Called by `parse_os_optics`. |
 | ZMX import | `crates/taffeta/src/import/mod.rs`, `glass.rs` | Resolves names by exact spelling then ASCII-case-folded lookup in GCAT order; no classic-to-N redirection. Modelled glasses are cached by lower-case name **and** `n_d`/`V_d` bits, so repeated `___BLANK` records with different hints stay distinct. Air placeholders and comma-decimal hints are handled explicitly. |
 | Format 1 export | `crates/taffeta/src/format1.rs` | `medium_ref()` uses `MaterialLibrary::locate()` pointer identity to emit `ScopedRef { ref, catalogue, fallback }` for catalogue-owned materials and `Inline { name, nd, vd }` otherwise. |
-| Lookup helpers | `crates/taffeta-core/src/material/library.rs` | `MaterialLibrary::matches(name)` returns all entries at the winning spelling rank (exact matches first, otherwise ASCII-folded matches) and `locate(material)` returns the owning catalogue and registered name by pointer identity, preferring the material's own display name over an explicit alias. |
+| Refractiveindex reader | `crates/taffeta-materials/src/refindex.rs` | Reads the refractiveindex.info YAML schema used by `.mtrl` files; accepts both `wavelength_range` and the `.mtrl` `range` spelling. |
+| Lookup helpers | `crates/taffeta-core/src/material/library.rs` | `MaterialLibrary::matches(name)` returns all entries at the winning spelling rank (exact matches first, otherwise ASCII-folded matches); `locate(material)` returns the owning catalogue and registered name by pointer identity, preferring the material's own display name over an explicit alias. |
 
 Scoping rules for mapping:
 
 - Vendor-prefixed names are searched only in the ordered catalogue scope(s) for
-  that prefix; they are not allowed to match an unrelated catalogue.
+  that prefix; they are not allowed to match an unrelated catalogue. Every
+  vendor scope that resolves the candidate is compared.
 - Unprefixed names are searched across all loaded catalogues, but only among
   entries with the same spelling (exact first, then ASCII-folded same-spelling
-  entries) — never by nearest index or nearest name.
+  entries) — never by nearest index or nearest name. Every match is compared.
 - Placeholders are skipped before any catalogue lookup.
 - The owning catalogue recorded in an accepted finding and in `ScopedRef` is the
-  catalogue of the winning candidate.
+  catalogue of the winning candidate. When several candidates have the same
+  smallest `max |dn|`, the earliest loaded catalogue wins and the finding says
+  so.
 
 ## 3. Vendor Prefixes and Dispersion Check
 
-Vendor prefixes and their ordered catalogue scopes (first existing exact match
-wins; `resolve` uses the catalogue name list):
+Vendor prefixes and their ordered catalogue scopes:
 
 | Source prefix | Candidate catalogue scopes |
 |---|---|
@@ -90,25 +108,50 @@ Longer prefixes are checked before shorter prefixes (`NIKON_HIKARI_` before
 named catalogues; the unprefixed name is the candidate registered there.
 
 For each candidate, `mapping::map_source_material()` compares the source
-material's refractive index with the candidate over **400–1000 nm** on a 10 nm
-grid plus the helium d line (587.5618 nm). The recorded metric is the maximum
-absolute index difference, `max |dn|`. Acceptance requires:
+material's refractive index with the candidate over the **comparison span**:
 
-- both curves are finite at every sample; and
+- Base span: **400–1000 nm**, sampled on a 10 nm grid, including the upper
+  endpoint when it is not on the grid and the helium d line (`587.5618 nm`) when
+  it lies inside the span.
+- The base span is clipped to the source material's declared validity band (or
+  taken from the candidate/source as declared); a source with no declared band
+  is checked over full 400–1000 nm.
+- An overlap shorter than one 10 nm step (the grid spacing) is not enough to
+  verify dispersion; the attempt is rejected with the validity overlap named.
+
+Two bases are compared for every candidate:
+
+- `raw`: the source model's index as returned.
+- `air-scaled`: source index divided by the dry-air index from
+  `taffeta_materials::air` at the glass reference environment (20 °C,
+  101 325 Pa) at each wavelength.
+
+The smaller of the two `max |dn|` values is the candidate's result and its
+`basis`; the recorded metric is the maximum absolute index difference in that
+basis. Acceptance requires:
+
+- both curves are finite at every sample;
+- the comparison span has at least one 10 nm step; and
 - `max |dn| < 2.0e-5` (strict inequality; `DISPERSION_TOLERANCE = 2.0e-5`).
 
-Among exact-name candidates, the smallest `max |dn|` wins. Findings use the
-prefixes `glass mapping accepted:` or `glass mapping rejected:` and record the
-source identifier, target entry and catalogue when one exists, and `max |dn|`.
-A rejection keeps the source material under its original name (and the exporter
-therefore writes it inline). There is no nearest-index fallback.
+Among all exact-name candidates, the smallest `max |dn|` wins (ties keep the
+earliest loaded catalogue). Findings use the prefixes `glass mapping accepted:`
+or `glass mapping rejected:` and record the source identifier, target entry,
+catalogue, `max |dn|`, span, basis, and candidate/selection reason; a rejection
+keeps the source material under its original name (the exporter therefore
+writes it inline). There is no nearest-index fallback.
 
 Inputs to the current corpus produce:
 
 | Result | Occurrences | Distinct source IDs | Notes |
 |---|---:|---:|---|
-| Accepted | 1,959 | 492 | `max |dn|` max `9.161e-6` (`FCD705` -> `FCD705` in `HOYA_Opt`); median `0`, 1,836 exact-zero comparisons |
-| Rejected | 48 | 23 | 40 dispersion mismatches + 8 no-exact-entry; mismatches max `2.733e-2` (`LAK10` in `Schott_Opt`), median `4.8835e-4`; no dispersion-undefined rejections |
+| Accepted | 1,968 | 496 | `max |dn|` max `1.858e-5` (`N-BK7` -> `presets`, raw); median `0`, 1,821 exact-zero comparisons; 1,962 raw + 6 air-scaled |
+| Rejected | 39 | 18 | 30 dispersion mismatches + 8 no-exact-entry + 1 insufficient validity overlap (`LAK10`); mismatch max `1.844e-4` (`H-ZF7LA` raw over 404.813–1000 nm), median `4.8855e-5`; 0 undefined-curve rejections |
+
+Rejected breakdown by basis (dispersion mismatches only): raw 24, air-scaled 6.
+The no-exact-entry rejections are the three prefixed IDs `CDGM_D-FK61B-25`,
+`CDGM_H-ZF86`, `CDGM_QF71GTI` (8 occurrences across 4 CDGM/+NHG source
+projects). `LAK10` is the one validity-overlap rejection.
 
 Accepted mappings by source prefix / target catalogue:
 
@@ -118,17 +161,57 @@ Accepted mappings by source prefix / target catalogue:
 | unprefixed | `OHARA_Opt` | 328 |
 | `OHARA_` | `OHARA_Opt` | 317 |
 | `CDGM_` | `CDGM_Opt` | 223 |
-| unprefixed | `Schott_Opt` | 212 |
+| unprefixed | `Schott_Opt` | 214 |
 | `HOYA_` | `HOYA_Opt` | 124 |
 | `SCHOTT_` | `Schott_Opt` | 124 |
 | `SUMITA_` | `Sumita_Opt` | 75 |
-| unprefixed | `presets` | 69 |
+| unprefixed | `presets` | 73 |
 | `OHARA_` | `OHARA_OptExt` | 57 |
 | unprefixed | `CDGM_Opt` | 53 |
-| unprefixed | `HOYA_Opt` | 1 |
+| unprefixed | `HOYA_Opt` | 3 |
+| unprefixed | `Sumita_Opt` | 1 |
 
 All 2,007 mapping findings occur in `os-optics-lens` outputs; other parsers use
-exact catalogue lookup or source models rather than this vendor-prefix mapping.
+exact catalogue lookup or source models rather than this mapping path.
+
+### 3.1 Named-glass rechecks
+
+- **N-BK7 (4 previously rejected occurrences, now all accepted).** The
+  `lens-efd7c9a51436` fixed-poles Sellmeier model (no `index_reference`) matches
+  `presets`/`Schott_Opt` after air scaling: `max |dn| = 9.831e-6` over
+  486.266–656.451 nm. The three `POWER_SERIES` F/d/C interpolation models
+  (`lens-65d0e603e6f8`, `lens-70d6c1b4c155`, `lens-99d6a7e01246`) match in the
+  raw basis: `max |dn| = 1.858e-5` over 486.266–656.451 nm. `presets` wins the
+  tie with `Schott_Opt` because both publish identical terms and `presets` is
+  loaded first.
+- **LAC7 (2 occurrences, accepted).** The fixed-poles Sellmeier source matches
+  `HOYA_Opt` after air scaling: `max |dn| = 1.350e-5` over 486.266–656.451 nm.
+  Raw differs by `4.691e-4`; over full 400–1000 nm the air-scaled difference is
+  `2.144e-4` because the source declares only the visible band.
+- **H-LAF3B (6 occurrences, still rejected).** Both loaded exact-name candidates
+  are compared: the best is `CDGM_Opt` in the raw basis at `7.310e-5` over
+  400–1000 nm; `NHG_Opt` is worse and air scaling moves away from both. The
+  source's fitted power series still differs from the current catalogue curve
+  beyond the 2e-5 tolerance.
+- **LAK10 (1 occurrence, still rejected).** The source is a `CONSTANT_INDEX`
+  1.718259547999371 at a single stated wavelength 620.168612 nm with a declared
+  band only 619.669–620.669 nm (1.000 nm). Both exact-name candidates
+  (`Schott_Opt` and `Sumita_Opt`) are checked; over 400–1000 nm the Schott
+  curve differs by `2.733e-2`. There is no dispersion curve to verify, the
+  overlap is below one 10 nm comparison step, and the finding records both
+  candidates rather than guessing.
+- **Other newly accepted air-scaled fixed-poles fits:** `BK10` -> `BK10` in
+  `Schott_Opt` (`8.846e-6` over 486.266–656.451 nm), `LAK14` -> `LAK14` in
+  `Sumita_Opt` (`1.653e-5`), `SK14` -> `SK14` in `Schott_Opt` (`1.262e-5`).
+- **Other residual mismatches (all checked in both baselines and all loaded
+  candidates):** `N-SF11` power fit `5.090e-5` raw over 486.266–656.451 nm
+  (3 occurrences; `presets`/`Schott_Opt` tie), `N-LASF31A` power fit `2.499e-5`
+  raw (3), `H-K51` `2.041e-5` raw, `H-ZF4A` `2.967e-5` raw (5), `H-ZF7LA`
+  power fit `1.844e-4` raw over 404.813–1000 nm, `H-ZF10` `4.468e-5` raw,
+  `H-ZBAF50` `4.681e-5` raw, `F5` `4.251e-5` air-scaled, `FDS9` `1.543e-4`
+  air-scaled, `KZFS4` `3.069e-5` air-scaled, `LAFN21` `2.949e-5` air-scaled,
+  `NBFD5` `4.618e-5` air-scaled, and `SF15` `7.997e-5` air-scaled. These are
+  inter-line/fit differences above tolerance, not air-basis mismatches.
 
 ## 4. Case Classes with Corpus Examples
 
@@ -137,8 +220,9 @@ index and documents.
 
 | Case class | Example(s) | Result |
 |---|---|---|
-| Unprefixed exact catalogue match with matching dispersion | `N-SF2` -> `N-SF2` in `Schott_Opt`; `FCD705` -> `FCD705` in `HOYA_Opt` (`max |dn| = 9.161e-6`) | Accepted, scoped ref |
-| Unprefixed same-spelling candidate with dispersion mismatch | `LAK10` -> `LAK10` in `Schott_Opt` (`max |dn| = 2.733e-2`); `H-LAF3B` in `CDGM_Opt` (`7.310e-5`); `LAC7` in `HOYA_Opt` (`6.563e-4`); `N-BK7` and `N-SF11` in `presets` for source curves that differ from the preset fits (`4.578e-4` to `9.459e-4` / `2.271e-3`, 4 and 3 occurrences respectively) | Rejected, kept inline under source name |
+| Unprefixed exact catalogue match with matching dispersion | `N-SF2` -> `N-SF2` in `Schott_Opt`; `FCD705` -> `FCD705` in `HOYA_Opt` (`max |dn| = 9.161e-6`); `BK10` -> `BK10` in `Schott_Opt` air-scaled (`8.846e-6`); `LAC7` -> `LAC7` in `HOYA_Opt` air-scaled (`1.350e-5`); `LAK14` -> `LAK14` in `Sumita_Opt` air-scaled (`1.653e-5`); `SK14` -> `SK14` in `Schott_Opt` air-scaled (`1.262e-5`) | Accepted, scoped ref |
+| Unprefixed same-spelling candidate with residual dispersion mismatch | `N-SF11` power fit in `presets` (`5.090e-5` raw over 486.266–656.451 nm, 3); `N-LASF31A` (`2.499e-5`, 3); `H-LAF3B` in `CDGM_Opt` (`7.310e-5` raw over 400–1000 nm, 6; `NHG_Opt` also checked); `H-ZF7LA` power fit (`1.844e-4` over 404.813–1000 nm, 4); `H-K51`, `H-ZF4A`, `H-ZF10`, `H-ZBAF50`, `F5`, `FDS9`, `KZFS4`, `LAFN21`, `NBFD5`, `SF15` | Rejected, kept inline under source name |
+| Insufficient source validity span | `LAK10` constant index at 620.168612 nm with 1 nm declared band; `Schott_Opt` and `Sumita_Opt` both checked (`2.733e-2` over 400–1000 nm for Schott) | Rejected, kept inline under source name |
 | Vendor-prefixed exact vendor match with matching dispersion | `HIKARI_J-FKH1` -> `J-FKH1` in `NIKON_HIKARI_Opt`; `OHARA_S-BSL7` -> `S-BSL7` in `OHARA_Opt`; `CDGM_H-ZK9B` -> `H-ZK9B` in `CDGM_Opt`; `SCHOTT_P-BK7` -> `P-BK7` in `Schott_Opt`; `HOYA_M-TAF1` -> `M-TAF1` in `HOYA_Opt`; `SUMITA_K-LAK14` -> `K-LaK14` in `Sumita_Opt`; `OHARA_S-TIM3` -> `S-TIM3` in `OHARA_OptExt`; `CDGM_H-LAK5A` -> `H-LAK5A` in `CDGM_Opt` | Accepted, scoped ref with fallback |
 | Vendor-prefixed name with no exact vendor entry | `CDGM_H-ZF86` -> `H-ZF86`; `CDGM_D-FK61B-25` -> `D-FK61B-25`; `CDGM_QF71GTI` -> `QF71GTI` (8 occurrences across 3 IDs) | Rejected, kept inline under source name |
 | Classic name with a loaded classic entry | `BK7` -> `BK7` in `presets` (4 accepted os-optics designs, `max |dn| = 0`); `SCHOTT_BK7` -> `BK7` in `Schott_Opt` | Resolves to classic entry, never N-BK7 |
@@ -147,16 +231,17 @@ index and documents.
 | Placeholder with no usable index | `___BLANK 1 0 1.00000 0.00` (Panasonic surface 20); `___BLANK 1 0 1.0000 0` (Ricoh smc Pentax 17mm F4 Fish-Eye surface 11); `___BLANK 1 0 -1 0` (Zeiss Mirotar f4.5 500mm surface 6) | Treated as air, reported as ignored data; never mapped |
 | Placeholder with decimal-comma hint | `___BLANK 1 0 1,5168 64.2` in `Yongnuo YN40mm F2.8N.zmx` surface 12 | Hint parsed as `1.5168`, modelled under `___BLANK` |
 | `M-*` / `MODEL_*` / `glass(...)` source placeholders | e.g. `M-1.50000-50.00`, `MODEL_F2`, `glass(nd=1.620040,Vd=36.37)` in unit tests and corpus outputs | Never mapped; remain inline with source name |
-| Synthetic/source-only named glasses | `SIG-1.43700-95.10`, `P01`, `COC`, `Untitled`, `S-LAL18N`, `CAF2`, `LZ_TK14`, ... (3,017 slots, 426 distinct names) | Remain inline; no catalogue entry is invented |
-| `.optc` generic names and slash tails | `Common/Crown`, `Common/Water`, `Materials/water`; e.g. `Biconcave.optc`, `Capsule.optc`, `Sphere.optc` | Refused as unknown glass (8 failures); hidden mappings removed |
+| Synthetic/source-only named glasses | `SIG-1.43700-95.10`, `P01`, `COC`, `Untitled`, `S-LAL18N`, `CAF2`, `LZ_TK14`, ... (2,995 slots, 421 distinct names) | Remain inline; no catalogue entry is invented |
+| `.optc` generic water names | `Common/Water` (`Sphere.optc`) and `Materials/water` (`Capsule.optc`) | Loaded from source `OpticsDatabase/Materials/Common/Water.mtrl`; scoped refs in `OpticsDatabase` |
+| `.optc` generic crown name | `Common/Crown` (`Biconcave.optc`, `Biconvex.optc`, `Negative Meniscus.optc`, `Plano Concave.optc`, `Plano Convex.optc`, `Positive Meniscus.optc`) | Refused as unknown glass (6 failures): source contains no definition |
 
 ## 5. Classic-vs-N Table
 
 | Glass name | Kind | Definition / behaviour in presets | Never redirected to |
 |---|---|---|---|
-| `BK7` | Classic | Separate `BK7` entry with its own classic Sellmeier fit (Schott AGF corpus publishes the same terms as `N-BK7`; entries remain distinct) | `N-BK7` |
-| `N-BK7` | N successor | `N-BK7` entry with `SellmeierN::bk7()` | `BK7` |
-| `SK16` | Classic | Separate `SK16` entry with its own classic Sellmeier fit (same published terms as `N-SK16` in this corpus; distinct entry) | `N-SK16` |
+| `BK7` | Classic | Separate `BK7` entry with its own classic Sellmeier fit. Cited source: `literature/lens-designs/sources/ZemaxSims/_Presets/AGF/Schott_Opt.AGF`, header `CC SCHOTT April 2024` (catalogue date April 2024), classic record line 5584 `NM BK7 2 517642 1.516800 64.167336 0 2 0` with CD line 5587 `1.039612120E+000 6.000698670E-003 2.317923440E-001 2.001791440E-002 1.010469450E+000 1.035606530E+002 …`; same six terms as its `N-BK7` record (line 923/926). Validity 310–2325 nm from the classic record's `LD` line. | `N-BK7` |
+| `N-BK7` | N successor | `N-BK7` entry with `SellmeierN::bk7()`, valid 300–2500 nm | `BK7` |
+| `SK16` | Classic | Separate `SK16` entry with its own classic Sellmeier fit. Cited source: same `Schott_Opt.AGF` (catalogue date April 2024), classic record line 9103 `NM SK16 2 620603 1.620410 60.323649 0 2 0` with CD line 9106 `1.343177740E+000 7.046873390E-003 2.411443990E-001 2.290050000E-002 9.943179690E-001 9.275085260E+001 …`; same six terms as its `N-SK16` record (line 2851/2854). Validity 310–2500 nm from its `LD` line. | `N-SK16` |
 | `N-SK16` | N successor | `N-SK16` entry with `SellmeierN::n_sk16()` | `SK16` |
 | `F2` | Classic | `F2` entry with `SellmeierN::f2()` (`n_d` 1.62004, `V_d` 36.37); documented as classic F2, not N-F2 | `N-F2` |
 | `SiO2` | True synonym | Explicit alias sharing the `fused silica` material (`Arc` pointer identity) | Not a family shortcut |
@@ -164,9 +249,11 @@ index and documents.
 Audit points:
 
 - `crates/taffeta-materials/src/presets.rs` no longer creates `BK7`/`SK16` aliases;
-  both classic and N entries are literal named materials.
-- `SellmeierN::f2()` and `n_sk16()` docs now state classic F2 vs N-SK16
-  respectively; `f2()` was already the classic Schott fit and remains so.
+  both classic and N entries are literal named materials. The comments in
+  `presets.rs` cite the exact `Schott_Opt.AGF` file, its `CC SCHOTT April 2024`
+  catalogue date, the classic `CD` terms, and the matching N records.
+- `SellmeierN::f2()` and `n_sk16()` docs state classic F2 vs N-SK16 respectively;
+  `f2()` was already the classic Schott fit and remains so.
 - Default lookup is exact spelling first, then ASCII case folded; classic
   spellings are looked up as themselves. Explicit aliases are only true
   synonyms, and `locate()` prefers the material's own name when emitting a
@@ -175,115 +262,139 @@ Audit points:
   `BK7`/`SK16`, classic exact entry winning, refusal when only the N successor
   is loaded, and modelling under the classic name from hints.
 
-## 6. Changes, Presets Audit, and Removed Hidden Mappings
+## 6. Changes, Presets Audit, and Sourced `.optc` Materials
 
-Code changes in this task:
+Code changes in the follow-up:
 
-- `crates/taffeta-literature/src/mapping.rs` (new): vendor-prefix scopes,
-  placeholder exclusion, 400–1000 nm dispersion comparison, strict `< 2e-5`
-  tolerance, accepted/rejected findings with `max |dn|`.
-- `crates/taffeta-literature/src/source.rs`: removed `canonical_catalogue_material`
-  slash-tail stripping (renamed exact `catalogue_material`); removed `.optc`
-  `Common/Crown` -> `N-BK7` hardcode and `Common/Water` / `Materials/water`
-  synthetic mappings; fixed `.optc`/os-optics `POWER_SERIES` to `n²`
-  (`PowerSeries::new(true)`); os-optics now calls the mapping module and keeps
-  findings.
-- `crates/taffeta/src/import/mod.rs`: modelled cache keys include lower-case name
-  plus exact `nd`/`Vd` bits; cached source kinds are preserved; row bindings are
-  tracked by `Arc` identity to share keys without inserting modelled materials
-  under their original names; blank-air and ignored-data reporting added.
-- `crates/taffeta/src/import/glass.rs`: docs and `is_blank_air()` recognize the
-  unnamed air placeholder; classic names are never aliased to N successors.
-- `crates/taffeta-io/src/model.rs`: `FormatGlass::index_hint()` / `abbe_hint()`
-  accept decimal-comma tokens while leaving arguments verbatim for round trips.
-- `crates/taffeta/src/format1.rs`: catalogue-owned materials export as
-  `MediumRef::ScopedRef` with fallback; unmatched/modelled media stay `Inline`.
-- `crates/taffeta-core/src/material/library.rs`: added `matches()` and `locate()`.
-- `crates/taffeta-materials/src/presets.rs` and `dispersion.rs`: separate classic
-  entries, true `SiO2` synonym, corrected docs.
-- Tests updated/added across `taffeta-core`, `taffeta-materials`, `taffeta-io`,
-  `taffeta`, `taffeta-seq`, and `taffeta-literature` (see companion report).
+- `crates/taffeta-literature/src/mapping.rs`: evaluates every exact-name
+  candidate across loaded catalogues/vendor scopes instead of only one; compares
+  both raw and air-scaled source dispersion; clips the comparison span to the
+  source's declared validity and requires at least one 10 nm step; records basis,
+  span, candidate count and tie/selection reason in findings.
+- `crates/taffeta-literature/src/source.rs`: attaches declared validity bands to
+  os-optics `SELLMEIER`, `POWER_SERIES` and `CONSTANT_INDEX` materials (with a
+  validity wrapper for constant materials) instead of discarding them.
+- `crates/taffeta-literature/src/glass.rs`: recursively loads
+  `OpticsDatabase/Materials/**/*.mtrl` through the refractiveindex reader into
+  the `OpticsDatabase` scope under source-relative names
+  (`Common/Water.mtrl` -> `Common/Water`), and registers the documented legacy
+  `Materials/water` alias from the same source file. It reports file/material/
+  alias/skipped counts in the index catalog block.
+- `crates/taffeta-materials/src/refindex.rs`: accepts the `.mtrl` `range` key as
+  an alias for `wavelength_range`.
+- `crates/taffeta-materials/src/presets.rs`: adds exact Schott AGF source
+  citations for classic `BK7` and `SK16` and aligns classic `BK7` validity with
+  the cited AGF `LD` line (310–2325 nm).
+- Tests added/updated: mapping unit tests for air-scaled matching, validity
+  clipping, narrow-validity refusal, all-catalogue candidate comparison and tie
+  keeping earliest catalogue; real-corpus source-water `.optc` and Crown refusal
+  test; declared-validity retention test; source water `.mtrl` citation test;
+  `.mtrl` `range` parser test.
 
 Presets audit result: classic `BK7`, `SK16`, `F2` are present under their own
 names; N counterparts are separate; `SiO2` remains only as the fused-silica
 synonym. No alias shortcuts remain in `presets()`.
+The classic `BK7`/`SK16` Sellmeier terms are not an alias in disguise: they are
+separately registered materials whose coefficients are published for the classic
+records in the cited Schott AGF catalogue.
+
+### 6.1 Source water citation and Crown refusal
+
+`literature/lens-designs/sources/OpticsDatabase/Materials/Common/Water.mtrl`
+(CC0 1.0 refractiveindex.info data) cites:
+
+> M. Daimon and A. Masumura. Measurement of the refractive index of distilled
+> water from the near-infrared region to the ultraviolet region, *Appl. Opt.*
+> **46**, 3811–3820 (2007), doi:10.1364/AO.46.003811.
+
+It states `formula 2`, range `0.182 1.129` µm (182–1129 nm), and HPLC distilled
+water at 20.0 °C, with absolute index at vacuum wavelengths. The loader checks
+the parsed `n_d` (`~1.3334`) and validity in `taffeta-materials/tests/database.rs`.
+`Common/Water` and `Materials/water` resolve to scoped entries in
+`OpticsDatabase`; `Capsule.optc` and `Sphere.optc` convert, while all six
+`Common/Crown` `.optc` files still fail with `unknown glass Common/Crown`
+because the source has no Crown definition.
 
 ## 7. Before/After Stats and Top-20 Unresolved Inline Glasses
 
 ### 7.1 Conversion totals
 
-Baseline is the post-Task-2/pre-Task-3 generated snapshot; after is the current
-conversion with the same local data tree.
+Baseline is the post-Task-2/pre-Task-3 generated snapshot; Task 3 is the
+previous committed run; Follow-up is the current run with sourced water, cited
+classic presets and the updated mapping.
 
-| Metric | Before Task 3 | After Task 3 | Change |
-|---|---:|---:|---:|
-| Total design entries | 4,556 | 4,556 | 0 |
-| Converted designs | 4,440 | 4,432 | -8 |
-| Failed designs | 103 | 111 | +8 |
-| Skipped designs | 13 | 13 | 0 |
-| Written output sets | 4,469 | 4,461 | -8 |
-| Component outputs | 178 | 170 | -8 |
-| Assembly outputs | 4,291 | 4,291 | 0 |
-| Multi-variant converted designs | 23 | 23 | 0 |
-| Extra outputs from variants | 29 | 29 | 0 |
-| Generator matches | 8 (`Singlet` only) | 0 | -8 |
-| AGF glasses loaded | 3,063 / 8 files | 3,063 / 8 files | 0 |
+| Metric | Before Task 3 | After Task 3 | After Follow-up | Follow-up change |
+|---|---:|---:|---:|---:|
+| Total design entries | 4,556 | 4,556 | 4,556 | 0 |
+| Converted designs | 4,440 | 4,432 | 4,434 | +2 |
+| Failed designs | 103 | 111 | 109 | -2 |
+| Skipped designs | 13 | 13 | 13 | 0 |
+| Written output sets | 4,469 | 4,461 | 4,463 | +2 |
+| Component outputs | 178 | 170 | 172 | +2 |
+| Assembly outputs | 4,291 | 4,291 | 4,291 | 0 |
+| Multi-variant converted designs | 23 | 23 | 23 | 0 |
+| Extra outputs from variants | 29 | 29 | 29 | 0 |
+| Generator matches | 8 (`Singlet` only) | 0 | 1 (`Singlet`) | +1 |
+| AGF glasses loaded | 3,063 / 8 files | 3,063 / 8 files | 3,063 / 8 files | 0 |
+| `.mtrl` files loaded | 0 | 0 | 1,805 files / 1,806 entries (1 alias) | +1,805 files |
+| `.abbe` material-map glasses | 4 | 4 | 4 | 0 |
+| `lensed/core/glass.js` new names | 0 | 0 | 0 | 0 |
 
-The eight fewer converted designs are the `.optc` files that name
-`Common/Crown`, `Common/Water`, or `Materials/water`; those hidden mappings were
-removed. The four ZMX files affected by the cache fix remain converted after
-handling air placeholders and the decimal-comma hint correctly.
+The two additional converted designs are `OpticsDatabase/Optics/Simple/Capsule.optc`
+and `Sphere.optc`, restored from the sourced water `.mtrl` after Task 3 had
+refused all eight `.optc` generic material names. The six remaining `.optc`
+refusals are all `Common/Crown`, which has no source definition.
+The `.mtrl` loader parsed all 1,805 source files with zero skipped; 1,805
+entries plus the documented `Materials/water` alias make 1,806 entries.
 
 Medium-slot breakdown (top-level component `medium` plus non-null `medium_after`
-on surfaces, across all component documents):
+on surfaces, across all 41,980 component documents in the follow-up run):
 
-| Medium slot class | Before | After | Change |
-|---|---:|---:|---:|
-| Total medium slots | 91,397 | 91,380 | -17 |
-| Catalogue-resolved (`Ref` -> `ScopedRef`) | 5,449 `Ref` (591 distinct) | 8,557 `ScopedRef` (857 distinct catalogue/ref pairs) | +3,108 |
-| Inline total | 85,948 | 82,823 | -3,125 |
-| `M-*` inline | 34,608 | 34,608 | 0 |
-| `___BLANK` inline | 21,440 | 21,436 | -4 |
-| `MODEL_*` inline | 16,258 | 16,258 | 0 |
-| Named unresolved inline | 6,137 (818 distinct) | 3,017 (426 distinct) | -3,120 |
-| Vacuum inline | 4,334 | 4,337 | +3 |
-| `glass(nd,Vd)` inline | 3,171 | 3,167 | -4 |
+| Medium slot class | Before | After Task 3 | After Follow-up | Follow-up change |
+|---|---:|---:|---:|---:|
+| Total medium slots | 91,397 | 91,380 | 91,384 | +4 |
+| Catalogue-resolved (`Ref` -> `ScopedRef`) | 5,449 `Ref` (591 distinct) | 8,557 `ScopedRef` (857 distinct) | 8,583 `ScopedRef` (860 distinct) | +26 |
+| Inline total | 85,948 | 82,823 | 82,801 | -22 |
+| `M-*` inline | 34,608 | 34,608 | 34,608 | 0 |
+| `___BLANK` inline | 21,440 | 21,436 | 21,436 | 0 |
+| `MODEL_*` inline | 16,258 | 16,258 | 16,258 | 0 |
+| Named unresolved inline | 6,137 (818 distinct) | 3,017 (426 distinct) | 2,995 (421 distinct) | -22 |
+| Vacuum inline | 4,334 | 4,337 | 4,337 | 0 |
+| `glass(nd,Vd)` inline | 3,171 | 3,167 | 3,167 | 0 |
 
-After scoped references by catalogue: `Schott_Opt` 2,728, `OHARA_Opt` 1,411,
-`NIKON_HIKARI_Opt` 1,286, `Sumita_Opt` 928, `CDGM_Opt` 801, `HOYA_Opt` 654,
-`OHARA_OptExt` 395, `presets` 210, `NHG_Opt` 144.
+After-scoped references by catalogue: `Schott_Opt` 2,732, `OHARA_Opt` 1,411,
+`NIKON_HIKARI_Opt` 1,286, `Sumita_Opt` 930, `CDGM_Opt` 801, `HOYA_Opt` 662,
+`OHARA_OptExt` 395, `presets` 218, `NHG_Opt` 144, `OpticsDatabase` 4 (the two
+water designs).
 
 ### 7.2 Mapping and findings
 
-- Mapping findings: 1,959 accepted + 48 rejected = 2,007.
-- Total output findings: 6,185 -> 8,185 (+2,000 net: +1,959 accepted, +48
-  rejected, -8 removed hidden `.optc` findings, +1 recovered image-plane
-  finding).
-- Output `warning_count` sum: 103,470 -> 114,610; outputs with at least one
-  warning 1,422 (unchanged); outputs whose stored 40-warning list is truncated
-  1,211 -> 1,233. The increase comes from correctly reporting `GlassModelled`
-  for each repeated placeholder surface rather than only the first cached use,
-  plus the blank-air ignored-data reports.
+- Mapping findings: 1,968 accepted + 39 rejected = 2,007.
+- Total output findings: 6,185 -> 8,185 (Task 3) -> 8,185 (follow-up; the
+  accepted/rejected split moved from 1,959/48 to 1,968/39).
+- Output `warning_count` sum: 103,470 -> 114,610 (unchanged from Task 3; the
+  two restored `.optc` outputs carry no warnings); outputs with at least one
+  warning 1,422; outputs whose stored 40-warning list is truncated 1,233.
 
 Final findings by category:
 
-| Finding category | After Task 3 |
+| Finding category | After Follow-up |
 |---|---:|
 | Stop role represented by aperture + `meta.stop` | 4,325 |
 | Trailing image plane dropped | 1,404 |
 | Source coatings omitted | 217 |
-| Air-spaced plane kept as standalone component | 178 |
-| Vendor mapping accepted | 1,959 |
-| Vendor mapping rejected | 48 |
+| Air-spaced plane kept as standalone component | 179 |
+| Vendor mapping accepted | 1,968 |
+| Vendor mapping rejected | 39 |
 | Missing ZMX object row restored | 24 |
 | Missing ZMX wavelength defaulted to d-line | 17 |
 | ZMX field points dropped on object-row repair | 7 |
-| Other (final glass-closing plane 2 + object in `___BLANK` 4) | 6 |
+| Other (final glass-closing plane 1 + object in `___BLANK` 4) | 5 |
 
 ### 7.3 Top-20 unresolved inline glasses
 
-Counted by inline medium-slot occurrences across generated component documents;
-426 distinct named unresolved inline glasses remain.
+Counted by inline medium-slot occurrences across all component documents; 421
+distinct named unresolved glasses remain (2,995 slots).
 
 | Rank | Inline glass name | Slots |
 |---:|---|---:|
@@ -292,52 +403,85 @@ Counted by inline medium-slot occurrences across generated component documents;
 | 3 | `SIG-1.85451-25.15` | 78 |
 | 4 | `P02` | 67 |
 | 5 | `SIG-1.49700-81.61` | 58 |
-| 6 | `SIG-1.85135-40.10` | 44 |
-| 7 | `P03` | 44 |
+| 6 | `P03` | 44 |
+| 7 | `SIG-1.85135-40.10` | 44 |
 | 8 | `P09` | 41 |
 | 9 | `COC` | 40 |
 | 10 | `P06` | 40 |
 | 11 | `SIG-1.98612-16.48` | 40 |
-| 12 | `SIG-1.80610-40.73` | 38 |
-| 13 | `SIG-1.77047-29.74` | 38 |
+| 12 | `SIG-1.77047-29.74` | 38 |
+| 13 | `SIG-1.80610-40.73` | 38 |
 | 14 | `SIG-2.00100-29.13` | 38 |
 | 15 | `P04` | 37 |
 | 16 | `P05` | 37 |
 | 17 | `P08` | 37 |
 | 18 | `Untitled` | 36 |
-| 19 | `S-LAL18N` | 35 |
-| 20 | `P07` | 35 |
+| 19 | `P07` | 35 |
+| 20 | `S-LAL18N` | 35 |
+
+### 7.4 EVENASPH before/after parity
+
+The 401 output records across 394 designs whose old findings carried
+`ZMX EVENASPH surface(s): PARM 1..8 carried as the r^2..r^16 coefficients`
+were compared between the old patched converter at `9666f9f` and the
+upstream-fix commit `ab55978`:
+
+| Comparison | Output records | Files byte-identical | Geometry changed | Changed outputs |
+|---|---:|---:|---:|---|
+| old patched `9666f9f` vs upstream fix `ab55978` | 401 | 401/401 (every file, including all geometry) | 0 | none |
+| old patched `9666f9f` vs current follow-up | 401 | 0 full-metadata identical; 400/401 geometry-identical | 1 | `OpticsDatabase:Optics/Photography/Panasonic/Panasonic Lumix/Panasonic Lumix S Pro 70-200mm F4 OIS.zmx` (`OpticsDatabase/Panasonic_Lumix_S_Pro_70-200mm_F4_OIS_5740e7409154f625/`) |
+
+All 401 previously EVENASPH-patched output records are numerically identical
+before and after the upstream EVENASPH fix: every output file is byte-identical
+between `9666f9f` and `ab55978`, with zero changed outputs or geometries. The
+only geometry change seen when comparing those 401 outputs against the current
+follow-up tree is the Panasonic file above; it is caused by Task 3's
+repeated-`___BLANK` cache and air-placeholder handling, not by EVENASPH
+coefficient ordering or unit scaling. All other 400 outputs remain
+geometry-identical to the old snapshot; intervening export metadata changes
+account for full-file differences.
 
 ## 8. Open Issues and Extension
 
-- **Remaining unresolved inline names.** 3,017 named slots (426 distinct names)
+- **Remaining unresolved inline names.** 2,995 named slots (421 distinct names)
   still have no catalogue entry and are exported inline. They include synthetic
   source names (`SIG-...`, `P01`-`P09`), opaque names (`Untitled`, `COC`), and
   catalogue-style names absent from the loaded local catalogues (`S-LAL18N`,
-  `CAF2`, `LZ_TK14`, `G188815`, ...). A future catalogue expansion
-  or explicit source-specific vendor scope could resolve some of them.
-- **Rejected dispersion-checked IDs.** 23 distinct source identifiers were
-  rejected: `H-LAF3B`, `H-ZF4A`, `H-ZF7LA`, `N-BK7`, `CDGM_D-FK61B-25`,
-  `CDGM_QF71GTI`, `N-LASF31A`, `N-SF11`, `CDGM_H-ZF86`, `LAC7`, `LAK10`,
-  `H-K51`, `BK10`, `FDS9`, `KZFS4`, `LAK14`, `NBFD5`, `SK14`, `F5`, `LAFN21`,
-  `SF15`, `H-ZBAF50`, `H-ZF10`. They remain under their source names by design;
-  resolving them requires an authoritative matching source curve or melt data,
-  not a nearest-index fit.
-- **Scope of vendor mapping.** The dispersion-checked prefix mapping currently
-  runs in the os-optics-lens parser. Other formats either use exact catalogue
-  lookup (ZMX import, `.optc`, LensLibrary, lensed) or source models; extending
-  the same mapping helper to a future parser should reuse `mapping.rs` and its
-  placeholder/scope rules rather than adding format-specific hardcodes.
+  `CAF2`, `LZ_TK14`, `G188815`, ...). A future catalogue expansion or explicit
+  source-specific vendor scope could resolve some of them.
+- **Residual rejected dispersion-checked IDs.** 18 distinct source identifiers
+  remain rejected: 14 residual dispersion mismatches (`F5`, `FDS9`, `H-K51`,
+  `H-LAF3B`, `H-ZBAF50`, `H-ZF10`, `H-ZF4A`, `H-ZF7LA`, `KZFS4`, `LAFN21`,
+  `N-LASF31A`, `N-SF11`, `NBFD5`, `SF15`), three missing prefixed exact entries
+  (`CDGM_D-FK61B-25`, `CDGM_H-ZF86`, `CDGM_QF71GTI`), and `LAK10` (constant-index
+  source, 1 nm declared validity). They remain under their source names by
+  design; resolving the mismatches requires an authoritative matching source
+  curve/melt data, not a nearest-index fit or a wider tolerance.
+- **`Common/Crown` still has no source data.** Six `.optc` designs fail on it.
+  The source tree's only Common `.mtrl` is `Water.mtrl`; no Crown `n_d`/`V_d` or
+  dispersion definition exists in `Materials`, the `.abbe` maps, or the path
+  map. Inventing one would reverse the no-hidden-guesses policy.
+- **Scope of vendor mapping.** The dispersion-checked mapping currently runs in
+  the os-optics-lens parser. Other formats use exact catalogue lookup (ZMX
+  import, `.optc`, LensLibrary, lensed) or source models; extending the mapping
+  helper to a future parser should reuse `mapping.rs` and its placeholder,
+  validity-span, raw/air-scaled and scope rules rather than adding
+  format-specific hardcodes. The `.mtrl` loader is source-specific to the
+  `OpticsDatabase` material tree; its `Materials/water` alias is explicitly
+  documented.
 - **Classic entries in external catalogues.** The built-in presets contain
-  separate classic `BK7`/`SK16` entries, and the loaded Schott AGF catalogue has
-  its own entries. Future AGF/catalogue loaders must preserve classic and N
-  records as distinct entries and avoid reintroducing aliases at load time.
+  separate classic `BK7`/`SK16` entries (now with exact Schott `Schott_Opt.AGF`
+  April 2024 citations), and the loaded Schott AGF catalogue has its own classic
+  entries with the same published terms. Future AGF/catalogue loaders must
+  preserve classic and N records as distinct entries and avoid reintroducing
+  aliases at load time.
 - **Format 1 medium coverage.** Scoped references with fallback are emitted for
-  all catalogue-resolved media, but `ScopedRef` does not validate that a
-  downstream consumer honours the requested catalogue if multiple catalogues
-  register the same name. The exporter records the catalogue, and validation of
+  all catalogue-resolved media (including the sourced water entries in
+  `OpticsDatabase`), but `ScopedRef` does not validate that a downstream
+  consumer honours the requested catalogue if multiple catalogues register the
+  same name. The exporter records the catalogue, and validation of
   cross-catalogue resolution remains a consumer/format-v1-v2 question.
-- **Placeholder semantics.** `___BLANK` with no index above 1 is now treated as
+- **Placeholder semantics.** `___BLANK` with no index above 1 is treated as
   air; this matches the observed Zemax corpus but is a convention. Other
   placeholder names (`M-*`, `MODEL_*`, `glass(...)`) remain opaque source
   models and are never mapped.

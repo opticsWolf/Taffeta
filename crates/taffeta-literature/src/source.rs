@@ -956,6 +956,35 @@ impl Material for AirScaledMaterial {
     }
 }
 
+/// A constant-index or other material paired with the source's declared validity band.
+#[derive(Debug)]
+struct ValidityMaterial {
+    inner: Arc<dyn Material>,
+    validity_nm: (f64, f64),
+}
+
+impl Material for ValidityMaterial {
+    fn nk(&self, wavelength_nm: f64) -> Index {
+        self.inner.nk(wavelength_nm)
+    }
+
+    fn nk_env(&self, wavelength_nm: f64, environment: &Environment) -> Index {
+        self.inner.nk_env(wavelength_nm, environment)
+    }
+
+    fn nk_on(&self, wavelengths_nm: &[f64]) -> Vec<Index> {
+        self.inner.nk_on(wavelengths_nm)
+    }
+
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn validity_nm(&self) -> Option<(f64, f64)> {
+        Some(self.validity_nm)
+    }
+}
+
 fn printed_nd_from(id: &str, basis: &str) -> Option<f64> {
     if let Some(rest) = id.strip_prefix("M-")
         && let Some(first) = rest.split('-').next()
@@ -989,7 +1018,7 @@ fn validity_of(material: &Value) -> Option<(f64, f64)> {
     let band = material.get("valid_band_nm")?;
     let lo = opt_f64(band, "min_nm")?;
     let hi = opt_f64(band, "max_nm")?;
-    (lo.is_finite() && hi.is_finite() && lo > 0.0 && hi > 0.0).then_some((lo, hi))
+    (lo.is_finite() && hi.is_finite() && lo > 0.0 && hi > lo).then_some((lo, hi))
 }
 
 fn parse_os_material(material: &Value) -> Result<Arc<dyn Material>> {
@@ -1034,7 +1063,11 @@ fn parse_os_material(material: &Value) -> Result<Arc<dyn Material>> {
                 let c = value_f64(c).ok_or_else(|| Error::Invalid(format!("os-optics material `{id}`: bad c_um2")))?;
                 model = model.with_term(b, c);
             }
-            let inner: Arc<dyn Material> = Arc::new(NavetteMaterial::new(id.clone(), model));
+            let mut material = NavetteMaterial::new(id.clone(), model);
+            if let Some((lo, hi)) = validity {
+                material = material.with_validity(lo, hi);
+            }
+            let inner: Arc<dyn Material> = Arc::new(material);
             let divide_by_air = if relative_to_air {
                 false
             } else if index_reference.is_none() {
@@ -1085,14 +1118,25 @@ fn parse_os_material(material: &Value) -> Result<Arc<dyn Material>> {
                     .ok_or_else(|| Error::Invalid(format!("os-optics material `{id}`: bad exponent")))?;
                 model = model.with_term(coefficient, exponent);
             }
-            Arc::new(NavetteMaterial::new(id.clone(), model))
+            let mut material = NavetteMaterial::new(id.clone(), model);
+            if let Some((lo, hi)) = validity {
+                material = material.with_validity(lo, hi);
+            }
+            Arc::new(material)
         }
         "CONSTANT_INDEX" => {
             let nd = dispersion
                 .get("refractive_index")
                 .and_then(value_f64)
                 .ok_or_else(|| Error::Invalid(format!("os-optics material `{id}`: missing refractive_index")))?;
-            Arc::new(Constant::real(id.clone(), nd))
+            let material: Arc<dyn Material> = Arc::new(Constant::real(id.clone(), nd));
+            match validity {
+                Some((lo, hi)) => Arc::new(ValidityMaterial {
+                    inner: material,
+                    validity_nm: (lo, hi),
+                }),
+                None => material,
+            }
         }
         other => {
             return Err(Error::Unsupported(format!(
@@ -1100,10 +1144,6 @@ fn parse_os_material(material: &Value) -> Result<Arc<dyn Material>> {
             )));
         }
     };
-    if let Some((lo, hi)) = validity {
-        // Validity is checked only by `nk_checked`; the tracer's inner loop calls `nk`.
-        let _ = (lo, hi);
-    }
     Ok(arc)
 }
 
