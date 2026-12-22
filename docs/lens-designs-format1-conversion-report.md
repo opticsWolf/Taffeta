@@ -36,8 +36,9 @@ Final pass over the 4,556-entry `overview.json`:
 The latest follow-up keeps the no-shortcut glass policy and adds:
 source `.mtrl` material loading for the `.optc` water names, dispersion-checked
 mapping that compares every exact-name candidate in both raw and air-scaled
-bases over a source-validity-clipped span, exact Schott AGF citations for the
-classic presets, and the EVENASPH before/after parity audit. See
+bases over a source-validity-clipped span, primary Schott 2025 datasheet and
+CC0 refractiveindex.info citations for the classic presets, and the EVENASPH
+before/after parity audit. See
 [glass-mapping.md](glass-mapping.md) for the policy, code map, case classes,
 classic-vs-N audit, mapping statistics, and before/after totals.
 
@@ -205,10 +206,10 @@ glasses are in [glass-mapping.md](glass-mapping.md). In summary:
 
 - `presets()` holds separate classic `BK7`/`SK16` entries and their N successors,
   plus classic `F2` and the true `SiO2`/`fused silica` synonym; no shortcut
-  aliases remain. The classic preset comments cite `Schott_Opt.AGF` (header
-  `CC SCHOTT April 2024`, catalogue date April 2024), its classic `BK7`/`SK16`
-  records and matching `N-BK7`/`N-SK16` records, and classic `BK7` validity is
-  aligned to 310–2325 nm from that file's `LD` line.
+  aliases remain. The classic preset comments cite the SCHOTT 2025
+  `schott-optical-glass-datasheet-collection-en_2025.pdf` and the CC0
+  refractiveindex.info `specs/schott/optical/N-BK7.yml` and `N-SK16.yml`
+  entries, with coefficients verified identical at published precision.
 - `mapping.rs` normalizes vendor prefixes (`CDGM_`, `NIKON_HIKARI_`,
   `HIKARI_`, `NIKON_`, `OHARA_`, `SCHOTT_`, `HOYA_`, `SUMITA_`, `NHG_`) and
   compares every exact-name candidate across the vendor scopes (or all loaded
@@ -392,7 +393,7 @@ Test coverage added/updated across Tasks 1–follow-up:
   - placeholders never mapped even when a catalogue entry has the exact same name;
   - `.optc` catalogue-known/synthetic glasses/spacing, unknown generic `Common/Crown` refusal, sourced water `.mtrl` mappings (`Common/Water`, `Materials/water`), LensLibrary text tables, lensed JSON stop/asphere/modelled glass/cylinder refusal, os-optics compound and separate projects with declared validity retention, generator match/rejection, AGF formulas 12/13 and malformed-record skip, and end-to-end overview conversion/deterministic outputs/patents/counts.
 - Glass policy and library tests:
-  - `taffeta-materials`: distinct classic `BK7`/`SK16` entries with cited Schott AGF terms, validity alignment, `SiO2`/fused-silica synonym, corrected fits and docs; source `Common/Water.mtrl` citation/validity test; `.mtrl` `range` parser test.
+  - `taffeta-materials`: distinct classic `BK7`/`SK16` entries with terms verified against the Schott 2025 datasheets and CC0 refractiveindex.info entries, `SiO2`/fused-silica synonym, corrected fits and docs; source `Common/Water.mtrl` citation/validity test; `.mtrl` `range` parser test.
   - `taffeta-core`: `matches()` returning all winning-spelling entries and `locate()` ownership by pointer identity.
   - `taffeta-io`: decimal-comma glass hint parsing.
   - `taffeta` import tests: case-insensitive and classic-name resolution, repeated `___BLANK` hints as distinct models, blank-air and decimal-comma handling, named invalid glass still refused, classic `SK16` refused/modelled without borrowing `N-SK16`, and explicit classic catalogue entry winning.
@@ -412,3 +413,24 @@ Test coverage added/updated across Tasks 1–follow-up:
 ## 12. Provenance note
 
 This report describes local conversion of five source repositories gathered under `literature/lens-designs/sources/` (details and licensing notes are in `literature/lens-designs/README.md`). No data was scraped from `photonstophotos.net`; the collection uses repositories that already redistribute or cite transcriptions, including Claff-permitted examples and repositories recording Claff-prepared files. Nothing under `literature/` is committed or redistributed by Taffeta.
+
+## 13. Data provenance and licences
+
+| Source | Licence / provenance |
+|---|---|
+| `os-optics-lens` | MIT (code and records), with per-record third-party notices in `licenses/attributions.json` and `licenses/notice-*.txt`; `licenses/notice-08.txt` is Bill Claff's `Prepared and converted by Bill Claff` notice. |
+| `OpticsDatabase` | MIT (`LICENSE.md`); README credits Bill Claff, Mikhail Polyanskiy, Michael Hayford and Katsumoto Ikeda. 1,027 `.zmx` files carry the `NOTE` line `Prepared and converted by Bill Claff` (`is_claff_prepared`). |
+| `ZemaxSims` | No licence file (all rights reserved by default); local reference only. Its README says some `.zmx` files come from Bill Claff's Optical Bench Hub, with no per-record marker in the source. |
+| `lensed` | Apache-2.0 with its `NOTICE`; the 178 `patents/photo` examples are transcribed from Bill Claff's PhotonsToPhotos Optical Bench and used with permission (`is_claff_transcription`). |
+| `LensLibrary` | MIT (Nathan Hagen); includes patent/paper prescriptions and 25 source patent PDFs. |
+
+Corrected Bill Claff-derived record counts (after fixing `is_claff_derived` in `literature/lens-designs/build_overview.py` to test both `notice_paths` and attribution/notes):
+
+| Source | Before | After | Rule(s) |
+|---|---:|---:|---|
+| `os-optics-lens` | 29 | 590 | 561 records link `licenses/notice-08.txt` (all new) plus 29 attribution/notes mentions of Claff/PhotonsToPhotos (already caught; disjoint from the notice set) |
+| `OpticsDatabase` | 1,027 | 1,027 | `is_claff_prepared` from `NOTE` field |
+| `lensed` (`patents/photo`) | 178 | 178 | `is_claff_transcription` / `NOTICE` Claff-permission group; other groups 0 |
+| `ZemaxSims` | not per-record detectable | not per-record detectable | README statement only; no per-entry Claff marker |
+
+The known per-record total is 1,795 (sources overlap; not globally deduplicated). Converted outputs are not redistributed: nothing under `literature/` is committed. Claff-derived and ZemaxSims-derived outputs must not be published without permission. `overview.json` was regenerated with the corrected 590 os-optics-lens flags; the Format 1 `index.json` schema carries no provenance flags, so no converter output change was needed.

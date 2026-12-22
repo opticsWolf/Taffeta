@@ -239,9 +239,9 @@ index and documents.
 
 | Glass name | Kind | Definition / behaviour in presets | Never redirected to |
 |---|---|---|---|
-| `BK7` | Classic | Separate `BK7` entry with its own classic Sellmeier fit. Cited source: `literature/lens-designs/sources/ZemaxSims/_Presets/AGF/Schott_Opt.AGF`, header `CC SCHOTT April 2024` (catalogue date April 2024), classic record line 5584 `NM BK7 2 517642 1.516800 64.167336 0 2 0` with CD line 5587 `1.039612120E+000 6.000698670E-003 2.317923440E-001 2.001791440E-002 1.010469450E+000 1.035606530E+002 …`; same six terms as its `N-BK7` record (line 923/926). Validity 310–2325 nm from the classic record's `LD` line. | `N-BK7` |
+| `BK7` | Classic | Separate `BK7` entry with its own classic Sellmeier fit. Coefficient sources: SCHOTT "Optical Glass Datasheets" 2025 collection, `schott-optical-glass-datasheet-collection-en_2025.pdf` (N-BK7 sheet dated 01-Dec-2023, `https://media.schott.com/api/public/content/38cbbe876d324e03b1881d33f3d26635`), and CC0 1.0 refractiveindex.info entry `specs/schott/optical/N-BK7.yml` (`https://refractiveindex.info/database/data/specs/schott/optical/N-BK7.yml`, formula 2, 0.3–2.5 µm). Coefficients: B1 1.03961212, C1 0.00600069867, B2 0.231792344, C2 0.0200179144, B3 1.01046945, C3 103.560653; identical to the CC0 entry and to the Schott sheet at its printed precision (sheet prints C1 as 0.006000699). Validity 310–2325 nm is kept on the preset. | `N-BK7` |
 | `N-BK7` | N successor | `N-BK7` entry with `SellmeierN::bk7()`, valid 300–2500 nm | `BK7` |
-| `SK16` | Classic | Separate `SK16` entry with its own classic Sellmeier fit. Cited source: same `Schott_Opt.AGF` (catalogue date April 2024), classic record line 9103 `NM SK16 2 620603 1.620410 60.323649 0 2 0` with CD line 9106 `1.343177740E+000 7.046873390E-003 2.411443990E-001 2.290050000E-002 9.943179690E-001 9.275085260E+001 …`; same six terms as its `N-SK16` record (line 2851/2854). Validity 310–2500 nm from its `LD` line. | `N-SK16` |
+| `SK16` | Classic | Separate `SK16` entry with its own classic Sellmeier fit. Coefficient sources: same SCHOTT "Optical Glass Datasheets" 2025 collection `schott-optical-glass-datasheet-collection-en_2025.pdf` (N-SK16 sheet dated 01-Feb-2014, `https://media.schott.com/api/public/content/38cbbe876d324e03b1881d33f3d26635`), and CC0 1.0 refractiveindex.info entry `specs/schott/optical/N-SK16.yml` (`https://refractiveindex.info/database/data/specs/schott/optical/N-SK16.yml`, formula 2, 0.31–2.5 µm). Coefficients: B1 1.34317774, C1 0.00704687339, B2 0.241144399, C2 0.0229005, B3 0.994317969, C3 92.7508526; identical to the CC0 entry and to the Schott sheet at its printed precision (sheet prints C1 as 0.007046873). Validity 310–2500 nm from the CC0 entry's range. | `N-SK16` |
 | `N-SK16` | N successor | `N-SK16` entry with `SellmeierN::n_sk16()` | `SK16` |
 | `F2` | Classic | `F2` entry with `SellmeierN::f2()` (`n_d` 1.62004, `V_d` 36.37); documented as classic F2, not N-F2 | `N-F2` |
 | `SiO2` | True synonym | Explicit alias sharing the `fused silica` material (`Arc` pointer identity) | Not a family shortcut |
@@ -250,8 +250,9 @@ Audit points:
 
 - `crates/taffeta-materials/src/presets.rs` no longer creates `BK7`/`SK16` aliases;
   both classic and N entries are literal named materials. The comments in
-  `presets.rs` cite the exact `Schott_Opt.AGF` file, its `CC SCHOTT April 2024`
-  catalogue date, the classic `CD` terms, and the matching N records.
+  `presets.rs` cite the SCHOTT 2025 datasheet collection and the CC0
+  refractiveindex.info `N-BK7`/`N-SK16` entries, with the published
+  coefficients verified against both.
 - `SellmeierN::f2()` and `n_sk16()` docs state classic F2 vs N-SK16 respectively;
   `f2()` was already the classic Schott fit and remains so.
 - Default lookup is exact spelling first, then ASCII case folded; classic
@@ -282,9 +283,10 @@ Code changes in the follow-up:
   alias/skipped counts in the index catalog block.
 - `crates/taffeta-materials/src/refindex.rs`: accepts the `.mtrl` `range` key as
   an alias for `wavelength_range`.
-- `crates/taffeta-materials/src/presets.rs`: adds exact Schott AGF source
-  citations for classic `BK7` and `SK16` and aligns classic `BK7` validity with
-  the cited AGF `LD` line (310–2325 nm).
+- `crates/taffeta-materials/src/presets.rs`: adds primary Schott 2025 datasheet
+  and CC0 refractiveindex.info citations for classic `BK7` and `SK16`
+  coefficients (verified identical at published precision; no coefficient
+  changes) and keeps classic `BK7` validity at 310–2325 nm.
 - Tests added/updated: mapping unit tests for air-scaled matching, validity
   clipping, narrow-validity refusal, all-catalogue candidate comparison and tie
   keeping earliest catalogue; real-corpus source-water `.optc` and Crown refusal
@@ -295,8 +297,8 @@ Presets audit result: classic `BK7`, `SK16`, `F2` are present under their own
 names; N counterparts are separate; `SiO2` remains only as the fused-silica
 synonym. No alias shortcuts remain in `presets()`.
 The classic `BK7`/`SK16` Sellmeier terms are not an alias in disguise: they are
-separately registered materials whose coefficients are published for the classic
-records in the cited Schott AGF catalogue.
+separately registered materials whose coefficients are published in the cited
+Schott datasheet collection and CC0 refractiveindex.info entries.
 
 ### 6.1 Source water citation and Crown refusal
 
@@ -470,11 +472,11 @@ account for full-file differences.
   `OpticsDatabase` material tree; its `Materials/water` alias is explicitly
   documented.
 - **Classic entries in external catalogues.** The built-in presets contain
-  separate classic `BK7`/`SK16` entries (now with exact Schott `Schott_Opt.AGF`
-  April 2024 citations), and the loaded Schott AGF catalogue has its own classic
-  entries with the same published terms. Future AGF/catalogue loaders must
-  preserve classic and N records as distinct entries and avoid reintroducing
-  aliases at load time.
+  separate classic `BK7`/`SK16` entries (with coefficients verified against the
+  SCHOTT 2025 datasheet collection and CC0 refractiveindex.info entries), and
+  the local Schott AGF loaded at runtime has its own classic entries with the
+  same published terms. Future AGF/catalogue loaders must preserve classic and
+  N records as distinct entries and avoid reintroducing aliases at load time.
 - **Format 1 medium coverage.** Scoped references with fallback are emitted for
   all catalogue-resolved media (including the sourced water entries in
   `OpticsDatabase`), but `ScopedRef` does not validate that a downstream
