@@ -34,6 +34,7 @@ use crate::catadioptric;
 use crate::spectro;
 use serde_json::{Value, json};
 use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
+use taffeta_materials::{ModelGlass, NavetteMaterial};
 use taffeta_seq::SequentialSystem;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::paraxial::ParaxialSystem;
@@ -188,6 +189,42 @@ pub const ENTRIES: &[CatalogueEntry] = &[
         description: "The published six-element Double Gauss prescription scaled uniformly from its \
                       100.2 mm form to a 50 mm focal length.",
         provenance: "published prescription, scaled (`catalogue::double_gauss_scaled`)",
+    },
+    CatalogueEntry {
+        id: "system.tessar-50mm",
+        name: "Tessar, f = 50 mm at f/5.5 (1902 patent)",
+        kind: EntryKind::LensSystem,
+        description: "Rudolph's four-element Tessar: two singlets ahead of the stop and a cemented \
+                      rear doublet, at the patent's 50 mm / f/5.5 form. The patent's four glasses \
+                      are specified by nD/Vd only and are modelled from those numbers on the normal \
+                      line under their own names.",
+        provenance: "published prescription (P. Rudolph, Carl Zeiss, US 721,240 / DE 142,294, 1902, \
+                     single example; via the lensed corpus record tessar-1902.50mm), scaled \
+                     (`catalogue::tessar_scaled`); patent glasses modelled from nD/Vd, not presets",
+    },
+    CatalogueEntry {
+        id: "system.sonnar-50mm",
+        name: "Sonnar, f = 50 mm at f/2 (1931 patent)",
+        kind: EntryKind::LensSystem,
+        description: "Bertele's six-element Sonnar in three groups (two cemented pairs) at the \
+                      patent's 50 mm / f/2 form, stop mid‑way ahead of the rear group. The N‑SK16 \
+                      front element resolves to the exact preset; N‑BAF10 and the three unnamed \
+                      patent glasses are modelled from their nD/Vd.",
+        provenance: "published prescription (L. Bertele, Zeiss Ikon, US 1,998,704 Example I, 1931 \
+                     priority; via the lensed corpus record sonnar-1931.50mm), scaled \
+                     (`catalogue::sonnar_scaled`)",
+    },
+    CatalogueEntry {
+        id: "system.heliar-100mm",
+        name: "Heliar, f = 100 mm at f/4 (1901 patent)",
+        kind: EntryKind::LensSystem,
+        description: "Harting's symmetric five-element Heliar: cemented doublet, central singlet, \
+                      stop just behind it, mirrored doublet, at the patent's 100 mm / f/4 form \
+                      (80 mm image circle). Its two alternating patent glasses are modelled from \
+                      their nD/Vd under their own names.",
+        provenance: "published prescription (C. A. H. Harting, Voigtländer, US 716,035, 1901, single \
+                     example; via the lensed corpus record heliar-1901.100mm), scaled \
+                     (`catalogue::heliar_scaled`); patent glasses modelled from nD/Vd, not presets",
     },
     CatalogueEntry {
         id: "system.telephoto-300mm",
@@ -897,6 +934,9 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         "system.double-gauss-100mm" => Ok(Built::Sequential(taffeta_seq::presets::double_gauss_100mm(catalogue)?)),
         "system.cooke-triplet-75mm" => Ok(Built::Sequential(cooke_triplet_scaled(catalogue, 75.0)?)),
         "system.double-gauss-50mm" => Ok(Built::Sequential(double_gauss_scaled(catalogue, 50.0)?)),
+        "system.tessar-50mm" => Ok(Built::Sequential(tessar_scaled(catalogue, 50.0)?)),
+        "system.sonnar-50mm" => Ok(Built::Sequential(sonnar_scaled(catalogue, 50.0)?)),
+        "system.heliar-100mm" => Ok(Built::Sequential(heliar_scaled(catalogue, 100.0)?)),
         "system.telephoto-300mm" => Ok(Built::Sequential(telephoto_system(catalogue, 300.0)?)),
         "system.retrofocus-35mm" => Ok(Built::Sequential(retrofocus_system(catalogue, 35.0)?)),
         "system.petzval-100mm" => Ok(Built::Sequential(petzval_system(catalogue, 100.0)?)),
@@ -1438,6 +1478,266 @@ pub fn double_gauss_scaled(catalogue: &MaterialLibrary, efl_mm: f64) -> Result<S
         },
     ];
     scaled_template(catalogue, ROWS, scale, Some(6))
+}
+
+/// One glass of a patent prescription: either a preset catalogue glass by
+/// exact name, or a glass the patent specifies only by `n_d`/`V_d`, modelled
+/// under its own name on the normal line ([`ModelGlass`]).
+enum PatentGlass {
+    /// A real catalogue glass, resolved by exact name in the caller's catalogue.
+    Preset(&'static str),
+    /// A patent glass specified by index and Abbe number alone.
+    Modelled(&'static str, f64, f64),
+}
+
+/// One row of a patent prescription, at its reference focal length. The stop
+/// is its own plane row, as published; `scaled_patent_template` marks it.
+struct PatentRow {
+    radius_mm: f64,
+    thickness_mm: f64,
+    glass: Option<PatentGlass>,
+    semi_diameter_mm: f64,
+}
+
+/// Builds a patent prescription scaled by `scale` (radii, thicknesses and
+/// semi‑diameters alike), modelling each `n_d`/`V_d` glass into a copy of
+/// the caller's catalogue under its own name, marking `stop_index`, and
+/// appending the image plane at the measured back focal distance.
+fn scaled_patent_template(
+    catalogue: &MaterialLibrary,
+    rows: &[PatentRow],
+    scale: f64,
+    stop_index: usize,
+) -> Result<SequentialSystem> {
+    let mut owned = catalogue.clone();
+    for row in rows {
+        if let Some(PatentGlass::Modelled(name, nd, vd)) = &row.glass
+            && owned.get(name).is_none()
+        {
+            let model = ModelGlass::new(*nd, *vd)
+                .map_err(|e| Error::InvalidParameter(format!("patent glass `{name}`: {e}")))?;
+            owned.insert(Arc::new(NavetteMaterial::new(*name, model)));
+        }
+    }
+    let mut builder = SystemBuilder::new().with_stop(stop_index);
+    for row in rows {
+        let glass_name = match &row.glass {
+            Some(PatentGlass::Preset(name) | PatentGlass::Modelled(name, ..)) => *name,
+            None => "air",
+        };
+        builder = builder.row(glass_row(
+            row.radius_mm * scale,
+            row.thickness_mm * scale,
+            glass_name,
+            row.semi_diameter_mm * scale,
+        ));
+    }
+    let system = builder.build(&owned)?;
+    let last_semi = rows.last().map_or(10.0, |row| row.semi_diameter_mm * scale);
+    let bfl = measured_bfl(&system)?;
+    Ok(system.with_image_plane(bfl, Some(last_semi))?)
+}
+
+/// The Tessar prescription scaled to `efl_mm`: Paul Rudolph's 1902 Zeiss
+/// Tessar (U.S. Patent 721,240, single example at unit focal length 1:5.5,
+/// scaled by 50 in the source record), four elements in three groups with a
+/// cemented rear pair and the stop between the second element and the rear
+/// pair. The patent gives `n_D` and `V` for its four glasses but no catalogue
+/// names, so each is modelled from those numbers under its own name.
+pub fn tessar_scaled(catalogue: &MaterialLibrary, efl_mm: f64) -> Result<SequentialSystem> {
+    let scale = positive_nominal(efl_mm, "scaled Tessar")? / 50.0;
+    const ROWS: &[PatentRow] = &[
+        PatentRow {
+            radius_mm: 10.75,
+            thickness_mm: 1.65,
+            glass: Some(PatentGlass::Modelled("tessar-1902-crown-16113-587", 1.61132, 58.7)),
+            semi_diameter_mm: 4.79,
+        },
+        PatentRow {
+            radius_mm: 0.0,
+            thickness_mm: 0.95,
+            glass: None,
+            semi_diameter_mm: 4.79,
+        },
+        PatentRow {
+            radius_mm: -37.1,
+            thickness_mm: 0.55,
+            glass: Some(PatentGlass::Modelled("tessar-1902-flint-16046-437", 1.60457, 43.7)),
+            semi_diameter_mm: 5.33,
+        },
+        PatentRow {
+            radius_mm: 10.4,
+            thickness_mm: 1.5,
+            glass: None,
+            semi_diameter_mm: 5.33,
+        },
+        PatentRow {
+            radius_mm: 0.0,
+            thickness_mm: 1.5,
+            glass: None,
+            semi_diameter_mm: 3.996,
+        },
+        PatentRow {
+            radius_mm: -55.65,
+            thickness_mm: 0.55,
+            glass: Some(PatentGlass::Modelled("tessar-1902-rear-crown-15211-520", 1.5211, 52.0)),
+            semi_diameter_mm: 4.2,
+        },
+        PatentRow {
+            radius_mm: 12.6,
+            thickness_mm: 1.5,
+            glass: Some(PatentGlass::Modelled("tessar-1902-rear-flint-16113-567", 1.61132, 56.7)),
+            semi_diameter_mm: 4.2,
+        },
+        PatentRow {
+            radius_mm: -18.35,
+            thickness_mm: 0.0,
+            glass: None,
+            semi_diameter_mm: 4.2,
+        },
+    ];
+    scaled_patent_template(catalogue, ROWS, scale, 4)
+}
+
+/// The Sonnar prescription scaled to `efl_mm`: Ludwig Bertele's 1931 Zeiss
+/// Ikon Sonnar (U.S. Patent 1,998,704, Example I at f = 100, 1:2, scaled by
+/// 0.5 in the source record), six elements in three groups with two cemented
+/// pairs. Its N‑SK16 front element resolves to the exact preset; N‑BAF10 and
+/// the three unnamed patent glasses are modelled from their `n_d`/`V_d`.
+/// The patent gives no iris position, so the stop sits mid‑way in the air
+/// space ahead of the rear group, as in the related f/1.5 patent.
+pub fn sonnar_scaled(catalogue: &MaterialLibrary, efl_mm: f64) -> Result<SequentialSystem> {
+    let scale = positive_nominal(efl_mm, "scaled Sonnar")? / 50.0;
+    const ROWS: &[PatentRow] = &[
+        PatentRow {
+            radius_mm: 28.5,
+            thickness_mm: 4.0,
+            glass: Some(PatentGlass::Preset("n-sk16")),
+            semi_diameter_mm: 16.59,
+        },
+        PatentRow {
+            radius_mm: 73.15,
+            thickness_mm: 0.2,
+            glass: None,
+            semi_diameter_mm: 16.59,
+        },
+        PatentRow {
+            radius_mm: 18.1,
+            thickness_mm: 5.0,
+            glass: Some(PatentGlass::Modelled("N-BAF10", 1.67003, 47.11)),
+            semi_diameter_mm: 13.63,
+        },
+        PatentRow {
+            radius_mm: 55.0,
+            thickness_mm: 3.0,
+            glass: Some(PatentGlass::Modelled("sonnar-1931-crown-14645-657", 1.4645, 65.7)),
+            semi_diameter_mm: 13.63,
+        },
+        PatentRow {
+            radius_mm: -150.0,
+            thickness_mm: 3.4,
+            glass: Some(PatentGlass::Modelled("sonnar-1931-flint-16890-312", 1.689, 31.2)),
+            semi_diameter_mm: 14.19,
+        },
+        PatentRow {
+            radius_mm: 11.85,
+            thickness_mm: 3.75,
+            glass: None,
+            semi_diameter_mm: 11.49,
+        },
+        PatentRow {
+            radius_mm: 0.0,
+            thickness_mm: 3.75,
+            glass: None,
+            semi_diameter_mm: 7.278,
+        },
+        PatentRow {
+            radius_mm: 100.0,
+            thickness_mm: 1.0,
+            glass: Some(PatentGlass::Modelled("sonnar-1931-rear-15647-558", 1.5647, 55.8)),
+            semi_diameter_mm: 9.49,
+        },
+        PatentRow {
+            radius_mm: 15.35,
+            thickness_mm: 6.0,
+            glass: Some(PatentGlass::Modelled("N-BAF10", 1.67003, 47.11)),
+            semi_diameter_mm: 9.49,
+        },
+        PatentRow {
+            radius_mm: -76.32,
+            thickness_mm: 0.0,
+            glass: None,
+            semi_diameter_mm: 9.49,
+        },
+    ];
+    scaled_patent_template(catalogue, ROWS, scale, 6)
+}
+
+/// The Heliar prescription scaled to `efl_mm`: Hans Harting's 1901
+/// Voigtländer Heliar (U.S. Patent 716,035, single example at f = 100,
+/// 1:4), the symmetric five‑element anastigmat whose two cemented doublets
+/// flank a central singlet with the stop just behind it. Its two patent
+/// glasses alternate between the doublets and the centre and are modelled
+/// from their `n_D`/`V` under their own names.
+pub fn heliar_scaled(catalogue: &MaterialLibrary, efl_mm: f64) -> Result<SequentialSystem> {
+    let scale = positive_nominal(efl_mm, "scaled Heliar")? / 100.0;
+    const ROWS: &[PatentRow] = &[
+        PatentRow {
+            radius_mm: 41.0,
+            thickness_mm: 1.6,
+            glass: Some(PatentGlass::Modelled("heliar-1901-flint-15638-414", 1.5638, 41.4)),
+            semi_diameter_mm: 17.05,
+        },
+        PatentRow {
+            radius_mm: 25.76,
+            thickness_mm: 3.6,
+            glass: Some(PatentGlass::Modelled("heliar-1901-crown-16080-564", 1.608, 56.4)),
+            semi_diameter_mm: 12.6,
+        },
+        PatentRow {
+            radius_mm: -583.8,
+            thickness_mm: 8.1,
+            glass: None,
+            semi_diameter_mm: 12.6,
+        },
+        PatentRow {
+            radius_mm: -44.76,
+            thickness_mm: 1.6,
+            glass: Some(PatentGlass::Modelled("heliar-1901-flint-15638-414", 1.5638, 41.4)),
+            semi_diameter_mm: 11.15,
+        },
+        PatentRow {
+            radius_mm: 44.76,
+            thickness_mm: 1.3,
+            glass: None,
+            semi_diameter_mm: 11.15,
+        },
+        PatentRow {
+            radius_mm: 0.0,
+            thickness_mm: 6.8,
+            glass: None,
+            semi_diameter_mm: 10.228,
+        },
+        PatentRow {
+            radius_mm: 583.8,
+            thickness_mm: 3.6,
+            glass: Some(PatentGlass::Modelled("heliar-1901-crown-16080-564", 1.608, 56.4)),
+            semi_diameter_mm: 11.86,
+        },
+        PatentRow {
+            radius_mm: -25.76,
+            thickness_mm: 1.6,
+            glass: Some(PatentGlass::Modelled("heliar-1901-flint-15638-414", 1.5638, 41.4)),
+            semi_diameter_mm: 11.86,
+        },
+        PatentRow {
+            radius_mm: -41.0,
+            thickness_mm: 0.0,
+            glass: None,
+            semi_diameter_mm: 13.94,
+        },
+    ];
+    scaled_patent_template(catalogue, ROWS, scale, 5)
 }
 
 /// The rows of one cemented achromat group, the last row carrying `gap_after`.

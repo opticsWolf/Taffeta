@@ -21,12 +21,14 @@ pub mod error;
 pub mod generator;
 pub mod glass;
 mod mapping;
+pub mod matcher;
 pub mod run;
 pub mod source;
 
 pub use error::{Error, Result};
 pub use generator::{GeneratedMatch, GeneratorInfo, try_generate};
 pub use glass::{CatalogueLoad, load_catalogue};
+pub use matcher::{TemplateMatch, best_template_match};
 pub use run::{ConvertOptions, IndexSummary, convert_overview};
 pub use source::{
     Prescription, convert_design_file, parse_lensed, parse_lenslibrary_txt, parse_optc, parse_os_optics,

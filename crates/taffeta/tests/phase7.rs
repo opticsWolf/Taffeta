@@ -752,3 +752,53 @@ fn prism_spectrometer_dispersion_matches_minimum_deviation_theory() {
     assert!(r_material > 1_000.0, "prism material-limit R = {r_material}");
     assert!(r_slit > 40.0 && r_slit < r_material, "slit-limit R = {r_slit}");
 }
+
+// ---- Part E: patent photographic templates --------------------------------
+
+#[test]
+fn patent_templates_recover_their_published_focal_lengths() {
+    // (entry, nominal EFL mm, stop surface index) from the patent examples
+    // as recorded in the lensed corpus (focalMm 49.608 / 50.062 / 100.102).
+    let cases = [
+        ("system.tessar-50mm", 50.0, 4usize),
+        ("system.sonnar-50mm", 50.0, 6),
+        ("system.heliar-100mm", 100.0, 5),
+    ];
+    for (id, nominal, stop) in cases {
+        let system = built_sequential(id);
+        let efl = paraxial_of(&system).efl().expect("EFL");
+        assert!(
+            (efl - nominal).abs() < 0.02 * nominal,
+            "{id}: measured EFL {efl} mm vs published {nominal} mm"
+        );
+        assert_eq!(system.stop_index(), Some(stop), "{id} stop position");
+    }
+}
+
+#[test]
+fn patent_templates_scale_exactly() {
+    let cat = catalogue();
+    let ratio = |a: &taffeta_seq::SequentialSystem, b: &taffeta_seq::SequentialSystem| {
+        paraxial_of(a).efl().expect("EFL a") / paraxial_of(b).efl().expect("EFL b")
+    };
+    let tessar_50 = taffeta::catalogue::tessar_scaled(&cat, 50.0).expect("tessar 50");
+    let tessar_75 = taffeta::catalogue::tessar_scaled(&cat, 75.0).expect("tessar 75");
+    assert!((ratio(&tessar_75, &tessar_50) - 1.5).abs() < 0.005, "Tessar scaling");
+    let sonnar_50 = taffeta::catalogue::sonnar_scaled(&cat, 50.0).expect("sonnar 50");
+    let sonnar_85 = taffeta::catalogue::sonnar_scaled(&cat, 85.0).expect("sonnar 85");
+    assert!((ratio(&sonnar_85, &sonnar_50) - 1.7).abs() < 0.005, "Sonnar scaling");
+    let heliar_100 = taffeta::catalogue::heliar_scaled(&cat, 100.0).expect("heliar 100");
+    let heliar_150 = taffeta::catalogue::heliar_scaled(&cat, 150.0).expect("heliar 150");
+    assert!((ratio(&heliar_150, &heliar_100) - 1.5).abs() < 0.005, "Heliar scaling");
+    // The modelled patent glasses carry their published nD at the d line.
+    let tessar_glass = tessar_50
+        .surfaces
+        .iter()
+        .find(|row| row.medium_after.name().starts_with("tessar-1902-crown"))
+        .expect("tessar crown surface");
+    assert!(
+        (tessar_glass.medium_after.n(587.5618) - 1.61132).abs() < 1e-4,
+        "patent crown nD = {}",
+        tessar_glass.medium_after.n(587.5618)
+    );
+}
