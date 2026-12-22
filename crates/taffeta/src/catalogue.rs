@@ -159,8 +159,10 @@ pub const ENTRIES: &[CatalogueEntry] = &[
         id: "system.cooke-triplet-50mm",
         name: "Cooke triplet, f = 50 mm",
         kind: EntryKind::LensSystem,
-        description: "Three-element Cooke triplet at 50 mm (SK16/F2), stop on the middle element's back surface.",
-        provenance: "published prescription (Taylor's Cooke triplet via Optiland's tutorial case study)",
+        description: "Three-element Cooke triplet at 50 mm (N-SK16/F2), stop on the middle element's back surface; \
+                      the published design's SK16 crown is modelled with the current N-SK16 preset.",
+        provenance: "published prescription (Taylor's Cooke triplet via Optiland's tutorial case study); \
+                     published SK16 modelled with the current N-SK16 preset",
     },
     CatalogueEntry {
         id: "system.double-gauss-100mm",
@@ -591,6 +593,103 @@ pub const ENTRIES: &[CatalogueEntry] = &[
                       (f = 100 mm), the gap solved paraxially for zero power: collimated in, collimated out at ten times the height.",
         provenance: "original generator (`auxiliary::galilean_expander`); N-BK7/N-SF11 chosen deliberately",
     },
+    CatalogueEntry {
+        id: "lens.cylinder.plano-convex.x-f50.n-bk7",
+        name: "Plano-convex cylinder lens, f_x = 50 mm, N-BK7",
+        kind: EntryKind::Lens,
+        description: "Cylinder singlet with power in x only (front radius 25.8 mm, flat back): a \
+                      collimated beam focuses to a line parallel to y at the x focal plane.",
+        provenance: "original generator (`anamorphic::plano_convex_cylinder`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "lens.cylinder.plano-concave.x-f50.n-bk7",
+        name: "Plano-concave cylinder lens, f_x = −50 mm, N-BK7",
+        kind: EntryKind::Lens,
+        description: "Diverging cylinder singlet with power in x only (front radius −25.8 mm, flat \
+                      back): the cylindrical beam expander of laser-line optics.",
+        provenance: "original generator (`anamorphic::plano_concave_cylinder`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "lens.acylinder.aspheric.x.n-bk7",
+        name: "Acylindrical lens, paraboloid x meridian, N-BK7",
+        kind: EntryKind::Lens,
+        description: "Aspheric cylinder singlet: a paraboloid (K = −1) meridian along x (R = 30 mm), \
+                      flat in y — the moulded acylindrical form for line generation and diode collimation.",
+        provenance: "original generator (`anamorphic::acylindrical_lens`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "optics.crossed-cylinders.n-bk7",
+        name: "Crossed cylinder pair, f_x = 50 / f_y = 80 mm, N-BK7",
+        kind: EntryKind::LensSystem,
+        description: "Two plano-convex cylinders crossed at 90°: the classic astigmatism generator. \
+                      x focuses at 50 mm, y at 80 mm — the interval between the line foci is the \
+                      astigmatic difference, as in a toric ophthalmic prescription.",
+        provenance: "original generator (`anamorphic::crossed_cylinders`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "lens.toric.n-bk7",
+        name: "Toric lens, rotation R 50 / base R 100 mm, N-BK7",
+        kind: EntryKind::Lens,
+        description: "Toroidal front surface (50 mm rotation radius, 100 mm base radius) over a flat \
+                      back: sagittal and tangential foci apart by design, the toric lens of \
+                      ophthalmic optics.",
+        provenance: "original generator (`anamorphic::toric_lens`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "anamorphic.attachment-1.33x",
+        name: "Anamorphic attachment, 1.33× squeeze, N-BK7",
+        kind: EntryKind::LensSystem,
+        description: "Afocal cylindrical Galilean pair (plano-concave f_x = −50 mm, plano-convex \
+                      f_x = 66.5 mm, gap solved for zero x power): squeezes the horizontal beam \
+                      by 1/1.33 ahead of a taking lens, vertical meridian untouched.",
+        provenance: "original generator (`anamorphic::anamorphic_attachment`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "anamorphic.attachment-1.5x",
+        name: "Anamorphic attachment, 1.5× squeeze, N-BK7",
+        kind: EntryKind::LensSystem,
+        description: "Afocal cylindrical Galilean pair (plano-concave f_x = −50 mm, plano-convex \
+                      f_x = 75 mm, gap solved for zero x power): squeezes the horizontal beam \
+                      by 1/1.5 ahead of a taking lens, vertical meridian untouched.",
+        provenance: "original generator (`anamorphic::anamorphic_attachment`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "anamorphic.attachment-2x",
+        name: "Anamorphic attachment, 2× squeeze, N-BK7",
+        kind: EntryKind::LensSystem,
+        description: "Afocal cylindrical Galilean pair (plano-concave f_x = −50 mm, plano-convex \
+                      f_x = 100 mm, gap solved for zero x power): squeezes the horizontal beam \
+                      by 1/2 ahead of a taking lens, vertical meridian untouched.",
+        provenance: "original generator (`anamorphic::anamorphic_attachment`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "optics.powell.n-bk7",
+        name: "Powell line-generator lens, 25° roof, N-BK7",
+        kind: EntryKind::Lens,
+        description: "Flat entrance and an acylindrical roof exit face (cylindrical x meridian \
+                      R = −25 mm, roof face normal 25° from the axis along y): from a diverging \
+                      diode beam the roof splits the fan into two overlapping sub-fans, flattening \
+                      the line intensity a plain cylinder leaves peaked.",
+        provenance: "original generator (`anamorphic::powell_lens` over `taffeta_core::geometry::AcylindricalRoof`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "illumination.fly-eye-crossed-3x3",
+        name: "Crossed-cylinder fly's-eye homogenizer, 3×3, N-BK7",
+        kind: EntryKind::LensSystem,
+        description: "Crossed cylindrical strip arrays (power in x crossed by power in y; combined \
+                      lenslet focal length 18 mm at 6 mm pitch) with a plano-convex condenser — \
+                      the moulded form of the Phase 6 spherical fly's-eye.",
+        provenance: "original generator (`illumination::fly_eye_crossed_cylinders`); N-BK7 chosen deliberately",
+    },
+    CatalogueEntry {
+        id: "optics.beam-circularizer-3x",
+        name: "Beam circularizer, cylindrical telescope 3×, N-BK7",
+        kind: EntryKind::LensSystem,
+        description: "Afocal cylindrical Galilean telescope (plano-concave f_x = −20 mm, plano-convex \
+                      f_x = 60 mm, gap solved for zero x power): expands the narrow meridian of a \
+                      laser-diode beam 3× so the far field is round, other meridian untouched.",
+        provenance: "original generator (`anamorphic::cylindrical_telescope`); N-BK7 chosen deliberately",
+    },
 ];
 
 /// Every catalogue entry, in listed order.
@@ -815,6 +914,39 @@ pub fn build(id: &str, catalogue: &MaterialLibrary) -> Result<Built> {
         )?)),
         "expander.galilean-10x" => Ok(Built::Sequential(crate::auxiliary::galilean_expander(
             catalogue, 10.0, 2.0,
+        )?)),
+        "lens.cylinder.plano-convex.x-f50.n-bk7" => Ok(Built::Sequential(crate::anamorphic::plano_convex_cylinder(
+            catalogue, 50.0, 6.0, "N-BK7", 12.0, true,
+        )?)),
+        "lens.cylinder.plano-concave.x-f50.n-bk7" => Ok(Built::Sequential(crate::anamorphic::plano_concave_cylinder(
+            catalogue, 50.0, 6.0, "N-BK7", 12.0, true,
+        )?)),
+        "lens.acylinder.aspheric.x.n-bk7" => Ok(Built::Sequential(crate::anamorphic::acylindrical_lens(
+            catalogue, 30.0, -1.0, 4.0, "N-BK7", 10.0,
+        )?)),
+        "optics.crossed-cylinders.n-bk7" => Ok(Built::Sequential(crate::anamorphic::crossed_cylinders(
+            catalogue, 50.0, 80.0, 10.0, 4.0, "N-BK7", 12.0,
+        )?)),
+        "lens.toric.n-bk7" => Ok(Built::Sequential(crate::anamorphic::toric_lens(
+            catalogue, 50.0, 100.0, 0.0, 6.0, "N-BK7", 12.0,
+        )?)),
+        "anamorphic.attachment-1.33x" => Ok(Built::Sequential(crate::anamorphic::anamorphic_attachment(
+            catalogue, 1.33, 12.0,
+        )?)),
+        "anamorphic.attachment-1.5x" => Ok(Built::Sequential(crate::anamorphic::anamorphic_attachment(
+            catalogue, 1.5, 12.0,
+        )?)),
+        "anamorphic.attachment-2x" => Ok(Built::Sequential(crate::anamorphic::anamorphic_attachment(
+            catalogue, 2.0, 12.0,
+        )?)),
+        "optics.powell.n-bk7" => Ok(Built::Sequential(crate::anamorphic::powell_lens(
+            catalogue, -25.0, 0.0, 25.0, 6.0, "N-BK7", 10.0,
+        )?)),
+        "illumination.fly-eye-crossed-3x3" => Ok(Built::Scene(
+            crate::illumination::fly_eye_crossed_cylinders(catalogue, 3, 6.0)?.scene,
+        )),
+        "optics.beam-circularizer-3x" => Ok(Built::Sequential(crate::anamorphic::cylindrical_telescope(
+            catalogue, 3.0, 1.5,
         )?)),
         other => Err(Error::InvalidParameter(format!(
             "unknown catalogue entry `{other}`; the catalogue holds {} entries",
@@ -1062,7 +1194,8 @@ fn scaled_template(
 
 /// The Cooke triplet prescription scaled to `efl_mm`: the published 50 mm design
 /// (see `taffeta_seq::presets::cooke_triplet_50mm`) with every length multiplied
-/// by `efl_mm / 50`, glasses unchanged.
+/// by `efl_mm / 50`, glasses unchanged. The published design's SK16 crown is
+/// modelled with the current N-SK16 preset.
 ///
 /// # Errors
 /// [`Error::InvalidParameter`] for a non‑positive target, or the builder's errors.
@@ -1072,7 +1205,7 @@ pub fn cooke_triplet_scaled(catalogue: &MaterialLibrary, efl_mm: f64) -> Result<
         TemplateRow {
             radius_mm: 30.0189,
             thickness_mm: 4.0,
-            glass: Some("sk16"),
+            glass: Some("n-sk16"),
             semi_diameter_mm: 6.0,
         },
         TemplateRow {
@@ -1096,7 +1229,7 @@ pub fn cooke_triplet_scaled(catalogue: &MaterialLibrary, efl_mm: f64) -> Result<
         TemplateRow {
             radius_mm: 623.507,
             thickness_mm: 4.0,
-            glass: Some("sk16"),
+            glass: Some("n-sk16"),
             semi_diameter_mm: 6.0,
         },
         TemplateRow {

@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use taffeta_core::geometry::Conic;
+use taffeta_core::geometry::{Biconic, Conic};
 use taffeta_core::material::{MaterialLibrary, Vacuum};
 use taffeta_core::{Aperture, Frame, Surface, Vec3};
 use taffeta_seq::SequentialSystem;
@@ -272,6 +272,139 @@ pub fn fly_eye_homogenizer(catalogue: &MaterialLibrary, lenslets_per_side: usize
         pitch_mm: pitch,
         lenslet_focal_mm: focal,
         lenslet_thickness_mm: thickness,
+        array_half_extent_mm: half_extent,
+    })
+}
+
+/// One cylindrical strip of a crossed-cylinder fly's-eye: a biconic front
+/// (power in one meridian only) over a plane back, with a rectangular clear
+/// aperture one pitch wide across the power meridian and the full array
+/// extent along it — the strip is the moulded form, the lenslet is where
+/// the two strip arrays cross.
+#[allow(clippy::too_many_arguments)]
+fn cylinder_strip(
+    scene: &mut Scene,
+    glass: &Arc<dyn taffeta_core::Material>,
+    cx: f64,
+    cy: f64,
+    z0: f64,
+    thickness: f64,
+    curvature: f64,
+    power_in_x: bool,
+    half_across_mm: f64,
+    half_along_mm: f64,
+    name: &str,
+) -> Result<()> {
+    let vacuum: Arc<dyn taffeta_core::Material> = Arc::new(Vacuum);
+    let (cx_curv, cy_curv) = if power_in_x { (curvature, 0.0) } else { (0.0, curvature) };
+    let geometry = Biconic::from_curvature(cx_curv, 0.0, cy_curv, 0.0)?;
+    let aperture = if power_in_x {
+        Aperture::rectangular(half_across_mm, half_along_mm)
+    } else {
+        Aperture::rectangular(half_along_mm, half_across_mm)
+    };
+    let front = Surface::new(Arc::new(geometry), WallBehaviour::Polished.interaction(Vec3::z()))
+        .with_frame(Frame::translation(Vec3::new(cx, cy, z0))?)
+        .with_aperture(aperture.clone());
+    scene.push(SceneSurface::new(front, vacuum.clone(), glass.clone()).named(format!("{name}.front")));
+    let back = Surface::new(Arc::new(Conic::plane()), WallBehaviour::Polished.interaction(Vec3::z()))
+        .with_frame(Frame::translation(Vec3::new(cx, cy, z0 + thickness))?)
+        .with_aperture(aperture);
+    scene.push(SceneSurface::new(back, glass.clone(), vacuum).named(format!("{name}.back")));
+    Ok(())
+}
+
+/// Builds a crossed-cylinder fly's-eye homogenizer: an array of cylindrical
+/// lenslet strips with power in `x`, crossed by an identical array with
+/// power in `y`, followed by a plano-convex condenser. Where the strips
+/// cross they form square lenslets whose combined focal length is
+/// `3·pitch` (each cylinder array alone focuses at twice that), the same
+/// nominal as the spherical [`fly_eye_homogenizer`]. The crossed form is
+/// what moulded glass/plastic fly's-eyes actually are.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] for a zero lenslet count or a non-positive
+/// pitch, or a surface construction error.
+pub fn fly_eye_crossed_cylinders(
+    catalogue: &MaterialLibrary,
+    lenslets_per_side: usize,
+    pitch_mm: f64,
+) -> Result<FlyEye> {
+    if lenslets_per_side == 0 {
+        return Err(Error::InvalidParameter(
+            "a crossed-cylinder fly's-eye needs at least one lenslet per side".to_string(),
+        ));
+    }
+    let pitch = positive_nominal(pitch_mm, "crossed fly's-eye pitch")?;
+    let glass = glass(catalogue, "N-BK7")?;
+    let n = glass.n(587.5618);
+    let focal = 3.0 * pitch;
+    let cylinder_focal = 2.0 * focal;
+    let radius = (n - 1.0) * cylinder_focal;
+    let curvature = 1.0 / radius;
+    let thickness = 0.35 * pitch;
+    let gap = 0.1 * pitch;
+    let clear_half = 0.48 * pitch;
+    let count = lenslets_per_side as f64;
+    let centre = (count - 1.0) / 2.0;
+    let half_extent = centre * pitch + pitch / 2.0;
+    let mut scene = Scene::new();
+    // Array 1: strips powering x, centred on each column.
+    for col in 0..lenslets_per_side {
+        let cx = (col as f64 - centre) * pitch;
+        cylinder_strip(
+            &mut scene,
+            &glass,
+            cx,
+            0.0,
+            0.0,
+            thickness,
+            curvature,
+            true,
+            clear_half,
+            half_extent,
+            &format!("fly-eye-crossed.x.{col}"),
+        )?;
+    }
+    // Array 2: strips powering y, centred on each row.
+    let z_second = thickness + gap;
+    for row in 0..lenslets_per_side {
+        let cy = (row as f64 - centre) * pitch;
+        cylinder_strip(
+            &mut scene,
+            &glass,
+            0.0,
+            cy,
+            z_second,
+            thickness,
+            curvature,
+            false,
+            clear_half,
+            half_extent,
+            &format!("fly-eye-crossed.y.{row}"),
+        )?;
+    }
+    // Condenser, as in the spherical fly's-eye.
+    let condenser_focal = 4.0 * pitch;
+    let condenser_z = z_second + thickness + focal + 2.0 * pitch;
+    lenslet(
+        &mut scene,
+        &glass,
+        &LensletSpec {
+            cx: 0.0,
+            cy: 0.0,
+            z0: condenser_z,
+            thickness: 0.3 * pitch,
+            radius: (n - 1.0) * condenser_focal,
+            clear_mm: half_extent * std::f64::consts::SQRT_2,
+        },
+        "fly-eye-crossed.condenser",
+    )?;
+    Ok(FlyEye {
+        scene,
+        pitch_mm: pitch,
+        lenslet_focal_mm: focal,
+        lenslet_thickness_mm: 2.0 * thickness + gap,
         array_half_extent_mm: half_extent,
     })
 }

@@ -4,15 +4,22 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::sync::Arc;
+
+use taffeta::anamorphic::powell_lens;
+use taffeta::catalogue::{Built, build};
 use taffeta::document::component_rows;
 use taffeta::format1::export_system;
 use taffeta::import;
-use taffeta_core::{Ray, Vec3};
+use taffeta_core::interaction::Absorbing;
+use taffeta_core::material::Vacuum;
+use taffeta_core::{Aperture, Conic, Frame, Ray, Surface, Vec3};
 use taffeta_io::document::{ComponentDocument, GeometrySpec};
 use taffeta_materials::presets::presets;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::trace;
+use taffeta_waveguide::{SceneSurface, TraceConfig, Tracer};
 
 fn catalogue() -> taffeta_core::material::MaterialLibrary {
     presets()
@@ -241,4 +248,277 @@ fn biconic_round_trips_document_rows_format1_and_zmx() {
     let round_tripped = reparsed.surfaces[1].biconic.expect("round-tripped biconic");
     assert_eq!(original, round_tripped);
     assert!(written.contains("BICONICX"), "written as BICONICX:\n{written}");
+}
+
+// ---- Part B: anamorphic / cylindrical generators ---------------------------
+
+fn paraxial_of(system: &taffeta_seq::SequentialSystem) -> ParaxialSystem {
+    let resolved = system.resolve().expect("resolves");
+    ParaxialSystem::new(&resolved, 587.5618).expect("paraxial model")
+}
+
+fn built_sequential(id: &str) -> taffeta_seq::SequentialSystem {
+    match build(id, &catalogue()).expect("entry builds") {
+        Built::Sequential(system) => system,
+        other => panic!("{id} must build a sequential system, got {other:?}"),
+    }
+}
+
+#[test]
+fn cylinder_lenses_have_power_in_one_meridian_only() {
+    let n = catalogue().get("N-BK7").expect("N-BK7").n(587.5618);
+    let convex = paraxial_of(&built_sequential("lens.cylinder.plano-convex.x-f50.n-bk7"));
+    assert!(
+        (convex.efl_x().expect("x EFL") - 50.0).abs() < 0.05,
+        "EFL_x {}",
+        convex.efl_x().unwrap()
+    );
+    assert_eq!(convex.efl_y(), None);
+    let concave = paraxial_of(&built_sequential("lens.cylinder.plano-concave.x-f50.n-bk7"));
+    assert!(
+        (concave.efl_x().expect("x EFL") + 50.0).abs() < 0.05,
+        "EFL_x {}",
+        concave.efl_x().unwrap()
+    );
+    assert_eq!(concave.efl_y(), None);
+    let acyl = paraxial_of(&built_sequential("lens.acylinder.aspheric.x.n-bk7"));
+    let hand = 30.0 / (n - 1.0);
+    assert!(
+        (acyl.efl_x().expect("x EFL") - hand).abs() < 1e-9 * hand,
+        "paraboloid meridian is paraxially spherical"
+    );
+    assert_eq!(acyl.efl_y(), None);
+}
+
+#[test]
+fn crossed_cylinders_split_the_sagittal_and_tangential_foci() {
+    let system = built_sequential("optics.crossed-cylinders.n-bk7");
+    let paraxial = paraxial_of(&system);
+    assert!((paraxial.efl_x().expect("x EFL") - 50.0).abs() < 0.05);
+    assert!((paraxial.efl_y().expect("y EFL") - 80.0).abs() < 0.05);
+    let (bfl_x, bfl_y) = (paraxial.bfl_x().expect("x BFL"), paraxial.bfl_y().expect("y BFL"));
+    assert!(bfl_y - bfl_x > 20.0, "line foci separated by {} mm", bfl_y - bfl_x);
+    // Traced: an x-offset ray crosses the axis at the x focal plane; a
+    // y-offset ray is still converging there and crosses only at its own.
+    let resolved = system.resolve().expect("resolves");
+    let z_back = resolved.surfaces()[3].vertex().z;
+    let at_plane = |x0: f64, y0: f64, z_plane: f64| -> Vec3 {
+        let ray = Ray::new(Vec3::new(x0, y0, -10.0), Vec3::z(), 587.5618, 1.0).expect("ray");
+        let result = trace::trace(&resolved, &ray).expect("traces");
+        let last = result.record(3).expect("the back face is reached");
+        last.point + last.direction * ((z_plane - last.point.z) / last.direction.z)
+    };
+    let x_at_xfocus = at_plane(3.0, 0.0, z_back + bfl_x);
+    assert!(x_at_xfocus.x.abs() < 0.05, "x ray at x focus: {}", x_at_xfocus.x);
+    let y_at_xfocus = at_plane(0.0, 3.0, z_back + bfl_x);
+    assert!(
+        y_at_xfocus.y.abs() > 0.5,
+        "y ray has not focused at the x plane: {}",
+        y_at_xfocus.y
+    );
+    let y_at_yfocus = at_plane(0.0, 3.0, z_back + bfl_y);
+    assert!(y_at_yfocus.y.abs() < 0.05, "y ray at y focus: {}", y_at_yfocus.y);
+}
+
+#[test]
+fn toric_lens_meridians_follow_rotation_and_base_radii() {
+    let n = catalogue().get("N-BK7").expect("N-BK7").n(587.5618);
+    let paraxial = paraxial_of(&built_sequential("lens.toric.n-bk7"));
+    let (hand_x, hand_y) = (50.0 / (n - 1.0), 100.0 / (n - 1.0));
+    assert!((paraxial.efl_x().expect("x EFL") - hand_x).abs() < 1e-9 * hand_x);
+    assert!((paraxial.efl_y().expect("y EFL") - hand_y).abs() < 1e-9 * hand_y);
+}
+
+#[test]
+fn anamorphic_attachments_squeeze_one_meridian_and_leave_the_other() {
+    for (id, magnification) in [
+        ("anamorphic.attachment-1.33x", 1.33_f64),
+        ("anamorphic.attachment-1.5x", 1.5),
+        ("anamorphic.attachment-2x", 2.0),
+    ] {
+        let paraxial = paraxial_of(&built_sequential(id));
+        let mx = paraxial.abcd_x().expect("x matrix");
+        let my = paraxial.abcd_y().expect("y matrix");
+        assert!(
+            mx[(1, 0)].abs() < 1e-3,
+            "{id}: x power element {} must vanish (afocal)",
+            mx[(1, 0)]
+        );
+        assert!(
+            (mx[(0, 0)] - magnification).abs() < 0.02 * magnification,
+            "{id}: x magnification {} vs {magnification}",
+            mx[(0, 0)]
+        );
+        assert!(
+            (my[(0, 0)] - 1.0).abs() < 1e-9,
+            "{id}: y magnification must be unit, {}",
+            my[(0, 0)]
+        );
+        assert!(my[(1, 0)].abs() < 1e-12, "{id}: y power must vanish, {}", my[(1, 0)]);
+    }
+}
+
+#[test]
+fn beam_circularizer_expands_the_narrow_meridian_threefold() {
+    let system = built_sequential("optics.beam-circularizer-3x");
+    let paraxial = paraxial_of(&system);
+    let mx = paraxial.abcd_x().expect("x matrix");
+    assert!(mx[(1, 0)].abs() < 1e-3, "x must be afocal, C = {}", mx[(1, 0)]);
+    assert!((mx[(0, 0)] - 3.0).abs() < 0.06, "x magnification {}", mx[(0, 0)]);
+    // Traced: a collimated beam 1 mm tall in x leaves 3 mm tall; in y, 1 mm.
+    let resolved = system.resolve().expect("resolves");
+    let z_plane = resolved.surfaces()[3].vertex().z + 20.0;
+    let height_at_plane = |ray: &Ray| -> Vec3 {
+        let result = trace::trace(&resolved, ray).expect("traces");
+        let last = result.record(3).expect("the back face is reached");
+        last.point + last.direction * ((z_plane - last.point.z) / last.direction.z)
+    };
+    let in_x = Ray::new(Vec3::new(1.0, 0.0, -5.0), Vec3::z(), 587.5618, 1.0).expect("ray");
+    let out_x = height_at_plane(&in_x);
+    assert!((out_x.x - 3.0).abs() < 0.2, "x height 1 mm in, {} out", out_x.x);
+    let in_y = Ray::new(Vec3::new(0.0, 1.0, -5.0), Vec3::z(), 587.5618, 1.0).expect("ray");
+    let out_y = height_at_plane(&in_y);
+    assert!((out_y.y - 1.0).abs() < 0.02, "y height unchanged: {}", out_y.y);
+}
+
+/// Far-field line profile of a system under a Gaussian-angle point source:
+/// centre RMS/mean over 10 mm bins on a screen 300 mm past the element.
+fn line_uniformity(system: &taffeta_seq::SequentialSystem) -> f64 {
+    let resolved = system.resolve().expect("resolves");
+    let source = Vec3::new(0.0, 0.0, -12.0);
+    let screen_z = 300.0_f64;
+    let mut bins = vec![0.0_f64; 31];
+    for xi in [-3.0_f64, -1.5, 0.0, 1.5, 3.0] {
+        let mut yi = -9.0_f64;
+        while yi <= 9.0 {
+            let target = Vec3::new(xi, yi, 0.0);
+            let dir = (target - source).normalize();
+            let weight = (-2.0 * (dir.y.atan2(dir.z) / 0.35).powi(2) - 2.0 * (dir.x.atan2(dir.z) / 0.20).powi(2)).exp();
+            let ray = Ray::new(source, dir, 587.5618, 1.0).expect("ray");
+            if let Ok(result) = trace::trace(&resolved, &ray)
+                && result.blocked.is_none()
+                && let Some(last) = result.record(result.reached().saturating_sub(1))
+                && last.direction.z > 0.3
+            {
+                let t = (screen_z - last.point.z) / last.direction.z;
+                let y = last.point.y + last.direction.y * t;
+                if y.abs() < 155.0 {
+                    bins[((y + 155.0) / 10.0) as usize] += weight;
+                }
+            }
+            yi += 0.15;
+        }
+    }
+    let centre: Vec<f64> = bins[8..23].to_vec();
+    let mean = centre.iter().sum::<f64>() / centre.len() as f64;
+    let rms = (centre.iter().map(|b| (b - mean).powi(2)).sum::<f64>() / centre.len() as f64).sqrt();
+    rms / mean.max(1e-9)
+}
+
+#[test]
+fn powell_lens_splits_the_fan_and_flattens_the_line() {
+    let cat = catalogue();
+    let system = built_sequential("optics.powell.n-bk7");
+    let resolved = system.resolve().expect("resolves");
+    // Collimated rays: the roof deflects each half by a constant angle.
+    // Hand value: incidence on the roof face is the 25° face-normal angle;
+    // Snell in glass (n at d) gives the exit angle from the axis.
+    let n = cat.get("N-BK7").expect("N-BK7").n(587.5618);
+    let expected = ((n * 25.0_f64.to_radians().sin()).asin() - 25.0_f64.to_radians()).sin();
+    let deflection = |y0: f64| -> f64 {
+        let ray = Ray::new(Vec3::new(0.0, y0, -10.0), Vec3::z(), 587.5618, 1.0).expect("ray");
+        let result = trace::trace(&resolved, &ray).expect("traces");
+        result.record(1).expect("the roof is reached").direction.y
+    };
+    let (above, below) = (deflection(4.0), deflection(-4.0));
+    assert!(above * below < 0.0, "roof halves deflect oppositely: {above}, {below}");
+    assert!(
+        (above.abs() - expected).abs() < 0.02,
+        "|deflection| {above} vs hand {expected}"
+    );
+    assert!(
+        (below.abs() - expected).abs() < 0.02,
+        "|deflection| {below} vs hand {expected}"
+    );
+    // The x meridian still focuses to a line.
+    let paraxial = ParaxialSystem::new(&resolved, 587.5618).expect("paraxial");
+    let bfl_x = paraxial.bfl_x().expect("x focus");
+    let z_focus = resolved.surfaces()[1].vertex().z + bfl_x;
+    // On the ridge (y=0) the roof face normal has no y component, so the x
+    // meridian focuses cleanly; off-ridge the roof slope couples into the
+    // x power through the normal's normalization, which is real surface
+    // physics, not an error.
+    for x0 in [-2.0_f64, 2.0] {
+        let ray = Ray::new(Vec3::new(x0, 0.0, -10.0), Vec3::z(), 587.5618, 1.0).expect("ray");
+        let result = trace::trace(&resolved, &ray).expect("traces");
+        let last = result.record(1).expect("the roof is reached");
+        let at = last.point + last.direction * ((z_focus - last.point.z) / last.direction.z);
+        assert!(at.x.abs() < 0.05, "x-height {x0}: |x| at line focus {}", at.x);
+    }
+    // Uniformity: from a Gaussian diode fan the Powell flattens the line
+    // against a plain cylinder of the same x power.
+    let plain =
+        taffeta::anamorphic::cylinder_singlet(&cat, 25.0, 0.0, 6.0, "N-BK7", 10.0, true).expect("plain cylinder");
+    let (powell_rms, plain_rms) = (line_uniformity(&system), line_uniformity(&plain));
+    assert!(
+        powell_rms < 0.6 * plain_rms,
+        "line uniformity RMS/mean: Powell {powell_rms:.3} vs plain cylinder {plain_rms:.3}"
+    );
+    let _ = powell_lens(&cat, -25.0, 0.0, 25.0, 6.0, "N-BK7", 10.0).expect("the generator agrees");
+}
+
+#[test]
+fn crossed_cylinder_fly_eye_focuses_to_lenslet_spots() {
+    let cat = catalogue();
+    let mut fly = taffeta::illumination::fly_eye_crossed_cylinders(&cat, 3, 6.0).expect("builds");
+    // Detector at the combined lenslet focal plane: back of the second
+    // strip array (2×0.35 + 0.1 pitches) plus the 3-pitch focal length.
+    let z_detector = fly.lenslet_thickness_mm + fly.lenslet_focal_mm;
+    fly.scene.push(
+        SceneSurface::new(
+            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                .with_frame(
+                    Frame::looking_along(Vec3::new(0.0, 0.0, z_detector), Vec3::new(0.0, 0.0, -1.0)).expect("frame"),
+                )
+                .with_aperture(Aperture::circular(30.0)),
+            Arc::new(Vacuum),
+            Arc::new(Vacuum),
+        )
+        .detector()
+        .named("detector"),
+    );
+    let mut config = TraceConfig::deterministic();
+    config.max_paths = 64;
+    config.energy_cutoff = 1e-12;
+    config.max_depth = 16;
+    let tracer = Tracer::new(&fly.scene, &config);
+    let mut worst = 0.0_f64;
+    let mut delivered = 0.0;
+    for (cx, cy) in [(0.0_f64, 0.0_f64), (6.0, -6.0), (-6.0, 6.0)] {
+        for (ox, oy) in [(0.4_f64, 0.3_f64), (2.0, 0.0), (-1.5, 1.5)] {
+            let ray = Ray::new(
+                Vec3::new(cx + ox, cy + oy, -5.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                587.5618,
+                1.0,
+            )
+            .expect("ray");
+            let traced = tracer.trace_one(&ray, 1).expect("traces");
+            let hit = traced
+                .detector_hits
+                .iter()
+                .max_by(|a, b| a.energy.partial_cmp(&b.energy).unwrap_or(core::cmp::Ordering::Equal))
+                .unwrap_or_else(|| panic!("crossed lenslet ray never reached the focal plane"));
+            delivered += hit.energy;
+            worst = worst.max((hit.point.x - cx).hypot(hit.point.y - cy));
+        }
+    }
+    assert!(
+        worst < 2.0,
+        "worst focal-spot offset {worst:.2} mm from lenslet axis (pitch 6 mm)"
+    );
+    assert!(
+        delivered > 7.0,
+        "crossed fly's-eye delivered energy {delivered:.2} of 9 rays"
+    );
 }

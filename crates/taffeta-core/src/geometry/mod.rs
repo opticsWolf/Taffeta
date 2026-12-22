@@ -21,6 +21,7 @@ mod forbes;
 mod horner;
 pub mod newton;
 mod polynomial;
+mod powell;
 mod sag_delta;
 #[cfg(test)]
 mod test_support;
@@ -30,6 +31,7 @@ pub use biconic::{Biconic, Toroidal};
 pub use conic::Conic;
 pub use forbes::{ForbesQbfs, ForbesQcon};
 pub use polynomial::{XyPolynomial, XyTerm, Zernike, noll_to_nm};
+pub use powell::AcylindricalRoof;
 pub use sag_delta::SagDelta;
 
 use nalgebra::Matrix3;
