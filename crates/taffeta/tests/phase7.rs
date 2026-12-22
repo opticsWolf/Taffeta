@@ -801,4 +801,21 @@ fn patent_templates_scale_exactly() {
         "patent crown nD = {}",
         tessar_glass.medium_after.n(587.5618)
     );
+    // Sonnar: every glass is the patent's own Example I data — no modern
+    // N- glass names anywhere in the built system (the lensed record had
+    // substituted N-SK16/N-BAF10; those are not carried over).
+    let sonnar = built_sequential("system.sonnar-50mm");
+    for row in &sonnar.surfaces {
+        let name = row.medium_after.name();
+        assert!(
+            !name.eq_ignore_ascii_case("N-SK16") && !name.eq_ignore_ascii_case("N-BAF10"),
+            "modern substitute glass {name} in the Sonnar"
+        );
+    }
+    let front = &sonnar.surfaces[0];
+    assert!(
+        (front.medium_after.n(587.5618) - 1.6185).abs() < 1e-4,
+        "Sonnar patent front glass nD = {}",
+        front.medium_after.n(587.5618)
+    );
 }
