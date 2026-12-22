@@ -4,9 +4,10 @@ use taffeta_view::{Role, ViewScene, import_zmx};
 
 const PLANO_CONVEX: &[u8] =
     include_bytes!("../../../crates/taffeta-io/tests/fixtures/plano_convex_100mm.zmx");
+// Zemax `EVENASPH` `PARM 1` is the r² coefficient; the r⁴ term is `PARM 2`.
 const ASPHERE: &str = "MODE SEQ\nUNIT MM\nENPD 8\nWAVL 0.58756 1\nYFLD 0\n\
     SURF 0\nTYPE STANDARD\nDISZ INFINITY\n\
-    SURF 1\nTYPE EVENASPH\nCURV 0.025\nCONI -0.5\nPARM 1 1e-6\nDISZ 3\nGLAS N-BK7\nDIAM 5\nSTOP\n\
+    SURF 1\nTYPE EVENASPH\nCURV 0.025\nCONI -0.5\nPARM 2 1e-6\nDISZ 3\nGLAS N-BK7\nDIAM 5\nSTOP\n\
     SURF 2\nTYPE STANDARD\nDISZ 42\nDIAM 5\n\
     SURF 3\nTYPE STANDARD\nDISZ 0\nDIAM 6\n";
 
