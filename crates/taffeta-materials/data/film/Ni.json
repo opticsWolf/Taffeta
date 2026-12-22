@@ -1,0 +1,62 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "Ni",
+  "formula": "Ni",
+  "form": "film",
+  "process": "evaporation",
+  "range_nm": [
+    190.0,
+    1930.0
+  ],
+  "optical": {
+    "model": "DrudeLorentz",
+    "params": {
+      "omega_p": 6.538517191,
+      "gamma": 0.003,
+      "epsilon_inf": 1.0,
+      "osc": [
+        [
+          6.517210363,
+          1.558935347,
+          0.3480977023
+        ],
+        [
+          4.814375268,
+          2.488242822,
+          3.116441549
+        ],
+        [
+          0.6537490362,
+          0.360284101,
+          13.65454319
+        ],
+        [
+          1.182490963,
+          1.96951142,
+          44.99290142
+        ],
+        [
+          2.765535255,
+          3.312576188,
+          3.770636616
+        ],
+        [
+          7.684336959,
+          0.03000743798,
+          0.9701496622
+        ]
+      ]
+    }
+  },
+  "fit": {
+    "rms_n": 0.078,
+    "rms_k": 0.049,
+    "quality": "fair"
+  },
+  "source": {
+    "reference": "Johnson and Christy, Phys. Rev. B 9, 5056 (1974)",
+    "doi": "10.1103/PhysRevB.9.5056",
+    "data": "refractiveindex.info database (CC0)"
+  }
+}

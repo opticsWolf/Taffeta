@@ -1,0 +1,74 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "ZnS",
+  "formula": "ZnS",
+  "form": "film",
+  "process": "e-beam evaporation, 120 C (above 420 nm)",
+  "range_nm": [
+    220.02,
+    10000.0
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 3.589477475,
+          "Ec": 6.649482725,
+          "Eu": 0.05904141166,
+          "A": 34.34823664,
+          "Gamma": 14.84459789,
+          "gamma": 0.4171366023
+        },
+        {
+          "Eg": 4.570230873,
+          "Ec": 5.484606346,
+          "Eu": 0.4543246381,
+          "A": 12.57297619,
+          "Gamma": 2.029662815,
+          "gamma": 1.778139178
+        },
+        {
+          "Eg": 6.935598712,
+          "Ec": 6.990512683,
+          "Eu": 0.6023033104,
+          "A": 0.006121648822,
+          "Gamma": 0.1928032036,
+          "gamma": 1.856351985
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 30.8690242,
+          "Eu": 0.001,
+          "A": 4.86745424e-05,
+          "Gamma": 0.05012119739,
+          "gamma": 1.0
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 0.034,
+          "Eu": 0.05,
+          "A": 0.003700680839,
+          "Gamma": 0.03,
+          "gamma": 0.0
+        }
+      ],
+      "epsilon_inf": 1.224654687
+    }
+  },
+  "fit": {
+    "rms_n": 0.0056,
+    "rms_k": 0.027,
+    "quality": "fair"
+  },
+  "source": {
+    "reference": "Amotchkina et al., Appl. Opt. 59, A40 (2020); below 380 nm Querry, CRDEC-CR-88009 (1987)",
+    "doi": "10.1364/AO.59.000A40",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  },
+  "notes": "Two sources joined; 380-420 nm is interpolated by the model."
+}

@@ -1,0 +1,74 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "HfO2-dense",
+  "formula": "HfO2",
+  "form": "film",
+  "process": "e-beam evaporation",
+  "range_nm": [
+    120.0,
+    5000.0
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 3.5,
+          "Ec": 4.587559659,
+          "Eu": 0.1423490479,
+          "A": 0.06542948027,
+          "Gamma": 0.7041516322,
+          "gamma": 0.3
+        },
+        {
+          "Eg": 5.379263388,
+          "Ec": 7.023847367,
+          "Eu": 0.04033061827,
+          "A": 0.3114304541,
+          "Gamma": 1.791207523,
+          "gamma": 1.418217192
+        },
+        {
+          "Eg": 6.409462075,
+          "Ec": 10.62553773,
+          "Eu": 0.2942988131,
+          "A": 50.31334694,
+          "Gamma": 6.387617617,
+          "gamma": 0.6986448917
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 24.21015015,
+          "Eu": 0.001,
+          "A": 1.017140491e-05,
+          "Gamma": 0.05000000082,
+          "gamma": 1.0
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 0.055,
+          "Eu": 0.05,
+          "A": 0.02281436626,
+          "Gamma": 0.03,
+          "gamma": 0.0
+        }
+      ],
+      "epsilon_inf": 1.208609325
+    }
+  },
+  "fit": {
+    "rms_n": 0.0009,
+    "rms_k": 0.0012,
+    "quality": "fair"
+  },
+  "source": {
+    "reference": "Franta et al., Appl. Opt. 54, 9108 (2015)",
+    "doi": "10.1364/AO.54.009108",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  },
+  "notes": "High index for an evaporated film (n = 2.10 at 550 nm)."
+}

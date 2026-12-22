@@ -1,0 +1,50 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "ZrO2",
+  "formula": "ZrO2",
+  "form": "film",
+  "process": "e-beam evaporation, substrate 200 C",
+  "range_nm": [
+    300.0,
+    2000.0
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 5.481842732,
+          "Ec": 6.981972599,
+          "Eu": 0.6117532894,
+          "A": 36.91307402,
+          "Gamma": 0.08000555735,
+          "gamma": 0.761833543
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 39.42660152,
+          "Eu": 0.001,
+          "A": 9.856106937e-05,
+          "Gamma": 0.3453672978,
+          "gamma": 1.0
+        }
+      ],
+      "epsilon_inf": 2.455583279
+    }
+  },
+  "fit": {
+    "rms_n": 0.0018,
+    "rms_k": 9.8e-08,
+    "quality": "fair"
+  },
+  "source": {
+    "reference": "Merck/EMD Patinal ZrO2 data sheet",
+    "doi": null,
+    "data": "data sheet"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  },
+  "notes": "Fitted to 5 data-sheet points; the gap was held near 5.25 eV. The sheet lists k = 1.6e-4 at 500 nm, the model gives 0.7e-4. Cold substrates give n of about 1.9."
+}

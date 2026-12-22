@@ -1,0 +1,65 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "MgF2",
+  "formula": "MgF2",
+  "form": "film",
+  "process": "e-beam evaporation",
+  "range_nm": [
+    115.0,
+    5000.0
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 9.000801762,
+          "Ec": 11.76574202,
+          "Eu": 0.2117361352,
+          "A": 5.364336968,
+          "Gamma": 0.08901556466,
+          "gamma": 0.5243040054
+        },
+        {
+          "Eg": 9.665260077,
+          "Ec": 16.31737279,
+          "Eu": 0.2494994108,
+          "A": 4.711722771,
+          "Gamma": 1.58685939,
+          "gamma": 1.109381568
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 28.09553162,
+          "Eu": 0.001,
+          "A": 1.008637627e-05,
+          "Gamma": 0.05972525823,
+          "gamma": 1.0
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 0.05,
+          "Eu": 0.05,
+          "A": 0.006931941163,
+          "Gamma": 0.03,
+          "gamma": 0.0
+        }
+      ],
+      "epsilon_inf": 1.123240898
+    }
+  },
+  "fit": {
+    "rms_n": 0.00035,
+    "rms_k": 0.00041,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Franta et al., Appl. Surf. Sci. 421, 424 (2017)",
+    "doi": "10.1016/j.apsusc.2016.09.149",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  }
+}

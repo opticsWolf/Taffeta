@@ -32,6 +32,14 @@ trademarks; the vendors' files state no redistribution licence, and Taffeta's
 own licence does not extend to this data. The vendors' current catalogues are
 authoritative.
 
+## Film material data
+
+`crates/taffeta-materials/data/film` holds dispersion models that Taffeta fitted
+to published optical constants, not the constants themselves. Most sources were
+read from the refractiveindex.info database (CC0); the others are Merck Patinal
+data sheets, a HORIBA technical note and printed figures. Each file names its
+source.
+
 ## Licence
 
 Taffeta itself is licensed under the Mozilla Public License 2.0 (`LICENSE`).

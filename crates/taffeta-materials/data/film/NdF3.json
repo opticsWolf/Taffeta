@@ -1,0 +1,50 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "NdF3",
+  "formula": "NdF3",
+  "form": "film",
+  "process": "boat evaporation",
+  "range_nm": [
+    190.0,
+    500.0
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 5.065891712,
+          "Ec": 9.611153959,
+          "Eu": 0.3369920832,
+          "A": 4.871280833,
+          "Gamma": 0.3531996938,
+          "gamma": 0.7991542621
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 40.0,
+          "Eu": 0.001,
+          "A": 0.003609221921,
+          "Gamma": 3.0,
+          "gamma": 1.0
+        }
+      ],
+      "epsilon_inf": 2.010467057
+    }
+  },
+  "fit": {
+    "rms_n": 0.00039,
+    "rms_k": 2.2e-05,
+    "quality": "low"
+  },
+  "source": {
+    "reference": "Xue et al., Chin. Opt. Lett. 7, 449 (2009), scaled to n(500 nm) of Akhtar et al., J. Optoelectron. Adv. Mater. 10, 2105 (2008)",
+    "doi": "10.3788/COL20090705.0449",
+    "data": "publication"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  },
+  "notes": "Read off printed figures, and scaled between two papers."
+}

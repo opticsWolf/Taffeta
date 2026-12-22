@@ -1,0 +1,57 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "Al",
+  "formula": "Al",
+  "form": "film",
+  "process": "evaporation",
+  "range_nm": [
+    150.0,
+    20000.0
+  ],
+  "optical": {
+    "model": "DrudeLorentz",
+    "params": {
+      "omega_p": 11.96558852,
+      "gamma": 0.06928512082,
+      "epsilon_inf": 1.0,
+      "osc": [
+        [
+          0.3396733577,
+          0.5226033859,
+          200.0
+        ],
+        [
+          0.2,
+          0.2276213381,
+          200.0
+        ],
+        [
+          2.09164995,
+          2.437830105,
+          7.330195249
+        ],
+        [
+          1.788861943,
+          0.7786650279,
+          5.044638156
+        ],
+        [
+          1.545499549,
+          0.3356278833,
+          5.273762752
+        ]
+      ]
+    }
+  },
+  "fit": {
+    "rms_n": 1.4,
+    "rms_k": 0.76,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Rakic, Appl. Opt. 34, 4755 (1995)",
+    "doi": "10.1364/AO.34.004755",
+    "data": "refractiveindex.info database (CC0)"
+  }
+}

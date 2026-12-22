@@ -1,0 +1,58 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "Y2O3-bulk",
+  "formula": "Y2O3",
+  "form": "bulk",
+  "process": "bulk crystal",
+  "range_nm": [
+    250.03,
+    5000.0
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 6.199999965,
+          "Ec": 8.935138453,
+          "Eu": 0.0415067037,
+          "A": 4.94673306,
+          "Gamma": 0.08007564495,
+          "gamma": 0.8922952768
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 35.92778355,
+          "Eu": 0.001,
+          "A": 1.00000255e-05,
+          "Gamma": 0.05829431625,
+          "gamma": 1.0
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 0.05,
+          "Eu": 0.05,
+          "A": 0.0134403544,
+          "Gamma": 0.03,
+          "gamma": 0.0
+        }
+      ],
+      "epsilon_inf": 1.0
+    }
+  },
+  "fit": {
+    "rms_n": 0.00021,
+    "rms_k": null,
+    "quality": "fair"
+  },
+  "source": {
+    "reference": "Nigara, Jpn. J. Appl. Phys. 7, 404 (1968)",
+    "doi": "10.1143/JJAP.7.404",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  },
+  "notes": "Bulk crystal, not a film: use Y2O3 for coatings. The source gives n only; k = 0 was assumed for the fit."
+}

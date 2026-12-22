@@ -1,0 +1,54 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "ITO",
+  "formula": "In2O3:Sn",
+  "form": "film",
+  "process": "commercial 110 nm layer on glass",
+  "range_nm": [
+    200.0,
+    987.03
+  ],
+  "optical": {
+    "model": "ForouhiBloomerMetal2021",
+    "params": {
+      "n_inf": 1.876613866,
+      "fe": [
+        0.002228810212,
+        2.343316165,
+        1.421099206
+      ],
+      "ib": [
+        [
+          2.743912772,
+          0.01394422148,
+          1.75516378,
+          0.7921847248
+        ],
+        [
+          3.826262464,
+          0.114134398,
+          9.120448813,
+          21.04974947
+        ],
+        [
+          2.478247592,
+          0.1291604907,
+          10.90160209,
+          33.63189954
+        ]
+      ]
+    }
+  },
+  "fit": {
+    "rms_n": 0.0043,
+    "rms_k": 0.0018,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Minenkov et al., ACS Appl. Mater. Interfaces 16, 9517 (2024)",
+    "doi": "10.1021/acsami.3c17923",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "notes": "Do not use above 1000 nm, see ITO-NIR. ITO varies strongly with process and carrier density."
+}

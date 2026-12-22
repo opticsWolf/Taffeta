@@ -1,0 +1,58 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "LaF3",
+  "formula": "LaF3",
+  "form": "film",
+  "process": "boat evaporation, 250 C",
+  "range_nm": [
+    115.0,
+    2000.0
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 7.000000183,
+          "Ec": 12.73589837,
+          "Eu": 0.254838607,
+          "A": 33.87530681,
+          "Gamma": 0.4005536717,
+          "gamma": 0.4050245738
+        },
+        {
+          "Eg": 9.000000443,
+          "Ec": 11.01130221,
+          "Eu": 0.2637790786,
+          "A": 0.45503437,
+          "Gamma": 0.3449308753,
+          "gamma": 2.040065795
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 39.77026606,
+          "Eu": 0.001,
+          "A": 1.069020346e-05,
+          "Gamma": 0.05000000001,
+          "gamma": 1.0
+        }
+      ],
+      "epsilon_inf": 1.491221711
+    }
+  },
+  "fit": {
+    "rms_n": 0.0019,
+    "rms_k": 0.0017,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Rodriguez-de Marcos et al., Opt. Mater. Express 7, 989 (2017)",
+    "doi": "10.1364/OME.7.000989",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  },
+  "notes": "Source k below 4e-3 is measurement background: left out in the UV, k = 0 assumed above 300 nm."
+}

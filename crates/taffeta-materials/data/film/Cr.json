@@ -1,0 +1,58 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "Cr",
+  "formula": "Cr",
+  "form": "film",
+  "process": "compiled from several sources",
+  "range_nm": [
+    250.0,
+    20000.0
+  ],
+  "optical": {
+    "model": "DrudeLorentz",
+    "params": {
+      "omega_p": 4.285779023,
+      "gamma": 0.04912154943,
+      "epsilon_inf": 1.016490248,
+      "osc": [
+        [
+          2.1114108,
+          2.257067538,
+          8.599458184
+        ],
+        [
+          5.561462091,
+          9.311078455,
+          0.7251029837
+        ],
+        [
+          0.4593167424,
+          2.742004564,
+          196.2610771
+        ],
+        [
+          0.9224159836,
+          3.092700948,
+          4.953653167
+        ],
+        [
+          1.835482142,
+          2.484529633,
+          19.84782462
+        ]
+      ]
+    }
+  },
+  "fit": {
+    "rms_n": 0.00054,
+    "rms_k": 0.00062,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Rakic et al., Appl. Opt. 37, 5271 (1998)",
+    "doi": "10.1364/AO.37.005271",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "notes": "Source is itself a Brendel-Bormann fit; thin films can differ clearly."
+}

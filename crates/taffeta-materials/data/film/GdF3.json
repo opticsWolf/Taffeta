@@ -1,0 +1,65 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "GdF3",
+  "formula": "GdF3",
+  "form": "film",
+  "process": "thermal evaporation",
+  "range_nm": [
+    121.0,
+    6000.0
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 9.603722673,
+          "Ec": 12.08824832,
+          "Eu": 0.03782245494,
+          "A": 0.4148735382,
+          "Gamma": 2.977342996,
+          "gamma": 1.462110143
+        },
+        {
+          "Eg": 8.0,
+          "Ec": 8.05,
+          "Eu": 0.8,
+          "A": 0.004338963272,
+          "Gamma": 25.0,
+          "gamma": 0.3
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 22.67865792,
+          "Eu": 0.001,
+          "A": 1.136430752e-05,
+          "Gamma": 0.05,
+          "gamma": 1.0
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 0.04,
+          "Eu": 0.05,
+          "A": 0.006899791743,
+          "Gamma": 0.03,
+          "gamma": 0.0
+        }
+      ],
+      "epsilon_inf": 1.174906462
+    }
+  },
+  "fit": {
+    "rms_n": 0.00015,
+    "rms_k": 0.0002,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Franta et al., Coatings 13, 218 (2023)",
+    "doi": "10.3390/coatings13020218",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "YbF3",
+  "formula": "YbF3",
+  "form": "film",
+  "process": "evaporation",
+  "range_nm": [
+    250.0,
+    12500.0
+  ],
+  "optical": {
+    "model": "DrudeLorentz",
+    "params": {
+      "omega_p": 0.0,
+      "gamma": 0.0,
+      "epsilon_inf": 1.970909425,
+      "osc": [
+        [
+          9.476351512,
+          0.02667417404,
+          0.3946793493
+        ],
+        [
+          0.05610799881,
+          0.0002749153031,
+          1.852996797
+        ],
+        [
+          0.3138892549,
+          0.6258627218,
+          0.007700201902
+        ]
+      ]
+    }
+  },
+  "fit": {
+    "rms_n": 0.0025,
+    "rms_k": 8.6e-05,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Merck Patinal YbF3 data sheet (02/2018)",
+    "doi": null,
+    "data": "data sheet"
+  },
+  "notes": "Fitted to the sheet's table and to two extra points from its plot (1.5 and 3 um). The infrared oscillator only describes the background loss."
+}

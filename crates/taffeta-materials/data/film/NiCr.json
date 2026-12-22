@@ -1,0 +1,31 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "NiCr",
+  "formula": "NiCr",
+  "form": "film",
+  "process": "not stated",
+  "range_nm": [
+    248.0,
+    827.0
+  ],
+  "optical": {
+    "model": "Drude",
+    "params": {
+      "omega_p": 14.27,
+      "gamma": 4.02,
+      "epsilon_inf": 1.0
+    }
+  },
+  "fit": {
+    "rms_n": null,
+    "rms_k": null,
+    "quality": "unverified"
+  },
+  "source": {
+    "reference": "HORIBA Scientific, technical note TN09, Drude dispersion model",
+    "doi": null,
+    "data": "publication"
+  },
+  "notes": "Published Drude parameters; no measured n,k table was found to compare with."
+}

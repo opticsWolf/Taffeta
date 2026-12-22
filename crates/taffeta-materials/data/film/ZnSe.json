@@ -1,0 +1,74 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "ZnSe",
+  "formula": "ZnSe",
+  "form": "film",
+  "process": "evaporated film (above 470 nm)",
+  "range_nm": [
+    235.0,
+    10000.0
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 2.799999996,
+          "Ec": 3.046735774,
+          "Eu": 0.02413528101,
+          "A": 0.007446368667,
+          "Gamma": 0.2494760588,
+          "gamma": 2.481650214
+        },
+        {
+          "Eg": 3.35994871,
+          "Ec": 4.888557438,
+          "Eu": 0.01200019139,
+          "A": 10.88836862,
+          "Gamma": 1.009476951,
+          "gamma": 0.3000006122
+        },
+        {
+          "Eg": 5.104271779,
+          "Ec": 7.288499794,
+          "Eu": 0.08207171906,
+          "A": 31.36609148,
+          "Gamma": 1.012159034,
+          "gamma": 0.3000002485
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 30.82037733,
+          "Eu": 0.001,
+          "A": 4.995554142e-05,
+          "Gamma": 0.05034661692,
+          "gamma": 1.0
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 0.026,
+          "Eu": 0.05,
+          "A": 0.002848649106,
+          "Gamma": 0.03,
+          "gamma": 0.0
+        }
+      ],
+      "epsilon_inf": 1.000000865
+    }
+  },
+  "fit": {
+    "rms_n": 0.016,
+    "rms_k": 0.056,
+    "quality": "poor below 550 nm"
+  },
+  "source": {
+    "reference": "Amotchkina et al., Appl. Opt. 59, A40 (2020); below 385 nm Adachi and Taguchi, Phys. Rev. B 43, 9569 (1991)",
+    "doi": "10.1364/AO.59.000A40",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  },
+  "notes": "The two sources disagree at the band edge; n is up to 0.06 high at 470 nm. Use from 550 nm."
+}

@@ -1,0 +1,57 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "Ag",
+  "formula": "Ag",
+  "form": "film",
+  "process": "evaporated, template-stripped",
+  "range_nm": [
+    272.0,
+    20000.0
+  ],
+  "optical": {
+    "model": "DrudeLorentz",
+    "params": {
+      "omega_p": 8.83600067,
+      "gamma": 0.03670904841,
+      "epsilon_inf": 1.452036396,
+      "osc": [
+        [
+          5.120084175,
+          0.03000012095,
+          0.9764776633
+        ],
+        [
+          4.541678843,
+          0.1820170116,
+          0.1079950045
+        ],
+        [
+          4.138601501,
+          0.1861531033,
+          0.1149105643
+        ],
+        [
+          4.350562867,
+          0.2060021546,
+          0.1563305755
+        ],
+        [
+          3.500435427,
+          11.77256548,
+          0.1324910386
+        ]
+      ]
+    }
+  },
+  "fit": {
+    "rms_n": 0.023,
+    "rms_k": 0.012,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Yang et al., Phys. Rev. B 91, 235137 (2015)",
+    "doi": "10.1103/PhysRevB.91.235137",
+    "data": "refractiveindex.info database (CC0)"
+  }
+}

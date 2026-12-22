@@ -1,0 +1,53 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "YF3",
+  "formula": "YF3",
+  "form": "film",
+  "process": "evaporation",
+  "range_nm": [
+    250.0,
+    12000.0
+  ],
+  "optical": {
+    "model": "DrudeLorentz",
+    "params": {
+      "omega_p": 0.0,
+      "gamma": 0.0,
+      "epsilon_inf": 1.026354042,
+      "osc": [
+        [
+          14.05799603,
+          0.02645907023,
+          1.218185062
+        ],
+        [
+          0.03857401726,
+          0.004787798112,
+          3.445151058
+        ],
+        [
+          0.3789911317,
+          0.35,
+          0.002072598726
+        ],
+        [
+          0.7182718714,
+          0.35,
+          0.0005395028719
+        ]
+      ]
+    }
+  },
+  "fit": {
+    "rms_n": 0.0028,
+    "rms_k": 0.00039,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Merck Patinal YF3 data sheet (02/2018)",
+    "doi": null,
+    "data": "data sheet"
+  },
+  "notes": "Fitted to the sheet's table and to its plot, which shows n more finely than the two-decimal table. The table prints k at 1 um as 8.5E-E; read as 8.5e-5, as in the plot. Model k there is 1.5 times higher. The infrared oscillators only describe the background loss."
+}

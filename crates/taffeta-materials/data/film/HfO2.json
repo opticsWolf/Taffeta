@@ -1,0 +1,66 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "HfO2",
+  "formula": "HfO2",
+  "form": "film",
+  "process": "plasma-enhanced ALD",
+  "range_nm": [
+    124.0,
+    619.86
+  ],
+  "optical": {
+    "model": "UBF",
+    "params": {
+      "osc": [
+        {
+          "Eg": 6.199999039,
+          "Ec": 8.014609637,
+          "Eu": 0.03799814991,
+          "A": 6.685866094,
+          "Gamma": 1.87806481,
+          "gamma": 0.4108307321
+        },
+        {
+          "Eg": 5.53476704,
+          "Ec": 7.130803125,
+          "Eu": 0.01200000224,
+          "A": 0.348301305,
+          "Gamma": 1.412088705,
+          "gamma": 0.8782983661
+        },
+        {
+          "Eg": 7.116483395,
+          "Ec": 11.38283953,
+          "Eu": 0.01441324844,
+          "A": 48.77338751,
+          "Gamma": 2.89568963,
+          "gamma": 0.3000001028
+        },
+        {
+          "Eg": 0.0,
+          "Ec": 38.88203359,
+          "Eu": 0.001,
+          "A": 1.001416398e-05,
+          "Gamma": 0.08933740095,
+          "gamma": 1.0
+        }
+      ],
+      "epsilon_inf": 1.0
+    }
+  },
+  "fit": {
+    "rms_n": 0.016,
+    "rms_k": 0.018,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Siefke et al., J. Eur. Opt. Soc.-Rapid Publ. 22, 33 (2026)",
+    "doi": "10.1051/jeos/2026036",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "requires": {
+    "navette": ">=0.13.0"
+  },
+  "notes": "Source data stop at 620 nm."
+}

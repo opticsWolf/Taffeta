@@ -1,0 +1,54 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "AZO",
+  "formula": "ZnO:Al",
+  "form": "film",
+  "process": "RF magnetron sputtering, 2 wt% Al",
+  "range_nm": [
+    300.03,
+    899.91
+  ],
+  "optical": {
+    "model": "ForouhiBloomerMetal2021",
+    "params": {
+      "n_inf": 2.282873241,
+      "fe": [
+        0.0003257147285,
+        2.66300768,
+        1.817258688
+      ],
+      "ib": [
+        [
+          3.424325735,
+          0.02063961043,
+          7.085052356,
+          12.55965129
+        ],
+        [
+          2.911151887,
+          0.06431587084,
+          2.28773724e-31,
+          0.3418899057
+        ],
+        [
+          3.290147805,
+          0.1076084019,
+          7.111572497,
+          12.86051346
+        ]
+      ]
+    }
+  },
+  "fit": {
+    "rms_n": 0.0042,
+    "rms_k": 0.00051,
+    "quality": "good"
+  },
+  "source": {
+    "reference": "Treharne et al., J. Phys. Conf. Ser. 286, 012038 (2011)",
+    "doi": "10.1088/1742-6596/286/1/012038",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "notes": "Do not use above 900 nm: the model's free-electron term is not constrained there."
+}

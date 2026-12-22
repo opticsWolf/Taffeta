@@ -1,0 +1,58 @@
+{
+  "format": "taffeta-film",
+  "version": 1,
+  "name": "ITO-NIR",
+  "formula": "In2O3:Sn",
+  "form": "film",
+  "process": "commercial 110 nm layer on glass",
+  "range_nm": [
+    200.0,
+    1688.0
+  ],
+  "optical": {
+    "model": "DrudeLorentz",
+    "params": {
+      "omega_p": 1.963049593,
+      "gamma": 0.08301700833,
+      "epsilon_inf": 1.915442657,
+      "osc": [
+        [
+          5.417423183,
+          0.3581028947,
+          0.1470378835
+        ],
+        [
+          5.908416087,
+          0.3977977566,
+          0.1647369614
+        ],
+        [
+          4.986961392,
+          0.3121799512,
+          0.1388053679
+        ],
+        [
+          4.597876565,
+          0.337482516,
+          0.1270788133
+        ],
+        [
+          7.48304057,
+          0.03,
+          1.420294646
+        ]
+      ]
+    }
+  },
+  "fit": {
+    "rms_n": 0.031,
+    "rms_k": 0.05,
+    "quality": "fair"
+  },
+  "source": {
+    "reference": "Minenkov et al., ACS Appl. Mater. Interfaces 16, 9517 (2024)",
+    "doi": "10.1021/acsami.3c17923",
+    "data": "refractiveindex.info database (CC0)"
+  },
+  "notes": "For the near infrared; visible k is about 0.007 too high, use ITO there."
+}
