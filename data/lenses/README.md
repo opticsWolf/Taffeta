@@ -1,10 +1,10 @@
 # Lens catalogue
 
-1,770 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents.
+1,771 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents.
 
 | Folder | Lenses | |
 |---|---:|---|
-| `camera` | 1,620 | photographic, cine and phone lenses, primes and zoom positions |
+| `camera` | 1,621 | photographic, cine and phone lenses, primes and zoom positions |
 | `eyepiece` | 52 | |
 | `microscope` | 18 | objectives |
 | `anamorphic` | 11 | lenses with cylindrical surfaces |
@@ -43,6 +43,7 @@ The surfaces, spacings, clear apertures and glasses are in `instances`. `meta` a
 | `f_number`, `half_field_deg` | as the source states them |
 | `family` | shared by the zoom positions and variants of one design |
 | `glass_note` | glasses the source named without giving data |
+| `correction` | the source file differed from the patent; says which publication the corrected values come from |
 | `source` | collection, id there, and the licence texts in `licenses/` that apply |
 
 ## Glasses
@@ -72,7 +73,7 @@ aspheres, and designs whose origin does not allow redistribution.
 
 | Collection | Lenses | Licence |
 |---|---:|---|
-| [os-optics-lens](https://github.com/JunLin615/os-optics-lens) | 1,687 | MIT; 300 of them come from [lens-designs.com](https://www.lens-designs.com/) (MIT) |
+| [os-optics-lens](https://github.com/JunLin615/os-optics-lens) | 1,688 | MIT; 301 of them come from [lens-designs.com](https://www.lens-designs.com/) (MIT) |
 | [LensLibrary](https://github.com/nzhagen/LensLibrary) | 54 | MIT |
 | [lensed](https://github.com/sethgjosephson/lensed) | 29 | Apache-2.0 |
 
