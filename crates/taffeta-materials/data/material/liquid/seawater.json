@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "liquid",
+  "name": "seawater",
+  "aliases": ["sea water"],
+  "composition": "H2O with 35 g/kg sea salt",
+  "range_nm": [400.0, 1300.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 0.7436460679, 0.0082, 0.03429276092, 0.02675, 0.1150173272, 10.69792721]
+  },
+  "n_d": 1.339805,
+  "v_d": 54.80,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "X. Quan and E. S. Fry. Empirical equation for the index of refraction of seawater. Appl. Opt. 34, 3477-3480 (1995); M. Daimon and A. Masumura. Appl. Opt. 46, 3811-3820 (2007)",
+    "doi": "10.1364/AO.34.003477",
+    "data": "Sellmeier fit to the water of Daimon and Masumura plus the salinity terms of Quan and Fry at 35 g/kg and 20 °C; coefficients of the latter as printed in arXiv:2007.02226, equation 12"
+  },
+  "notes": "The salinity terms were measured from 400 to 700 nm and the water up to 1129 nm; beyond that both are extrapolated. Salt adds 0.0064 to the index of water at the d line. Atmospheric pressure."
+}

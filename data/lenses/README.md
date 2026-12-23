@@ -1,6 +1,6 @@
 # Lens catalogue
 
-1,968 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
+1,969 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
 159 are catalogue achromats of Edmund Optics.
 
 | Folder | Lenses | |
@@ -8,7 +8,7 @@
 | `camera` | 1,646 | photographic, cine and phone lenses, primes and zoom positions |
 | `achromat` | 159 | catalogue lenses of Edmund Optics, by stock number |
 | `eyepiece` | 58 | |
-| `microscope` | 34 | objectives |
+| `microscope` | 35 | objectives |
 | `anamorphic` | 11 | lenses with cylindrical surfaces |
 | `machine-vision` | 8 | |
 | `projection` | 7 | |
@@ -79,9 +79,9 @@ aspheres, and designs whose origin does not allow redistribution.
 ## Limits
 
 - Clear apertures and stop sizes are often derived from the f-number and field, because patents rarely state them.
-- `image` is in the 76 files whose source states it, and need not be the best focus. `bfl_mm` always gives the
+- `image` is in the 80 files whose source states it, and need not be the best focus. `bfl_mm` always gives the
   paraxial focus for an infinite object.
-- `object` is in the 14 files whose source states a finite object distance.
+- `object` is in the 23 files whose source states a finite object distance.
 - The stop is the surface with `"stop": true`; 40 lenses have none.
 - A patent example is not necessarily the lens that was sold.
 
@@ -91,7 +91,7 @@ aspheres, and designs whose origin does not allow redistribution.
 |---|---:|---|
 | [os-optics-lens](https://github.com/JunLin615/os-optics-lens) | 1,686 | MIT; 300 of them come from [lens-designs.com](https://www.lens-designs.com/) (MIT) |
 | [OpticsDatabase](https://github.com/amegahed/OpticsDatabase) | 177 | MIT; 159 of them are Edmund Optics catalogue lenses |
-| [LensLibrary](https://github.com/nzhagen/LensLibrary) | 76 | MIT |
+| [LensLibrary](https://github.com/nzhagen/LensLibrary) | 77 | MIT |
 | [lensed](https://github.com/sethgjosephson/lensed) | 29 | Apache-2.0 |
 
 The files were changed from their originals: converted to Taffeta's format, glasses renamed to Taffeta's
