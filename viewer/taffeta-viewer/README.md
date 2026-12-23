@@ -86,7 +86,7 @@ verification results, and screenshots.
 | `taffeta` | Optical builders, coatings, glass catalogue and Zemax import through `taffeta-io` |
 | `earcutr` | Pure Rust triangulation of polygonal apertures and obscurations |
 | `taffeta-view` | Camera and optical display data |
-| `taffeta-color` / `navette` 0.12.0 (MPL-2.0) | Standard observer, spectrum integration and display gamut mapping |
+| `taffeta-color` / `navette` 0.13.0 (MPL-2.0) | Standard observer, spectrum integration and display gamut mapping |
 | `gpui` 0.2.2 (Apache-2.0) | Shared native window, input and image compositing backend |
 | `gpui-component` / `gpui-component-assets` 0.5.1 (Apache-2.0) | Native controls, theme and icons |
 | `gpui-px` 0.5.10 (ISC) | Spectrum line and scalar heatmaps |
