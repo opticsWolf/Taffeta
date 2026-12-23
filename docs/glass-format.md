@@ -10,7 +10,7 @@ One JSON file per glass, one folder per vendor:
 
 - **Format and loader:** `taffeta_materials::glass_record` (`GlassRecord`, `load_glass`, `load_glass_dir`)
 - **Catalogues:** `crates/taffeta-materials/data/glass`, about 2,970 glasses of Schott,
-  Ohara, HOYA, CDGM, NHG, Hikari and Sumita
+  Ohara, HOYA, CDGM, NHG, Hikari and Sumita, and 55 older glasses (below)
 - **Converter:** `crates/taffeta-glasscat`
 
 Plastics, crystals, adhesives and liquids have their own files, see
@@ -38,6 +38,19 @@ newest AGF of a vendor first: later ones only add glasses it does not have.
 The vendors' own files are not in the repository. They state no licence for
 redistribution; the converted values are included by the owner's decision, see
 `NOTICE.md`. Do not edit the JSON files by hand: convert again.
+
+## Glasses that do not come from the converter
+
+- **`lzos`**, 53 glasses of the Russian maker LZOS, for older lenses. 51 are
+  formulas that Taffeta fitted to the maker's indices in the refractiveindex.info
+  database; `remarks` gives the fit error and any index that was not used.
+  `LZ_BF7` and `LZ_K100` are the formulas of an old Zemax catalogue.
+- **`cdgm-old`**, `H-QK3` and `H-LAF50A`, which CDGM no longer lists. They are not
+  aliases of `H-QK3L` and `H-LAF50B`: the formulas differ.
+
+LZOS names keep Zemax's prefix, `LZ_TK14` for TK14. Many of the maker's names are
+also names of other glasses (F8, LF7, TF3), and a lookup without a vendor would
+return the wrong one. The converter does not write or count these folders.
 
 ## Loading
 

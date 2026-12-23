@@ -1,0 +1,31 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "LZOS",
+  "name": "LZ_BF7",
+  "availability": {
+    "remarks": [
+      "From an old edition of the Zemax catalogue; not checked against a second source.",
+      "The maker's name is BF7; LZ_ is the prefix of Zemax's catalogue."
+    ]
+  },
+  "optical": {
+    "n_d": 1.579596,
+    "v_d": 53.768,
+    "formula_range_nm": [365.0, 2325.4],
+    "partial_dispersion_deviations": {"g,F": 0.0002}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.45333363, -0.00901476781, 0.0140101066, 0.000646259728, -5.55612527e-05, 3.50414686e-06]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 6.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.51},
+  "sources": [
+    {"file": "lzos.agf", "location": "line 40", "edition": "github.com/nzhagen/zemaxglass, 2013"}
+  ]
+}

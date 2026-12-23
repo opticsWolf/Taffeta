@@ -32,6 +32,12 @@ trademarks; the vendors' files state no redistribution licence, and Taffeta's
 own licence does not extend to this data. The vendors' current catalogues are
 authoritative.
 
+The folders `lzos` and `cdgm-old` have other sources: 51 LZOS glasses are formulas
+fitted by Taffeta to indices from the refractiveindex.info database (CC0), and
+`LZ_BF7`, `LZ_K100`, `H-QK3` and `H-LAF50A` are entries of old Zemax catalogues
+distributed with [zemaxglass](https://github.com/nzhagen/zemaxglass), which state
+"Reproduced here by permission of RadiantZemax".
+
 ## Film material data
 
 `crates/taffeta-materials/data/film` holds dispersion models that Taffeta fitted

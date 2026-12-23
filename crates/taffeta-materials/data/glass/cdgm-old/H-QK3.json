@@ -1,0 +1,32 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "CDGM",
+  "name": "H-QK3",
+  "codes": {"glass_code": "487700"},
+  "availability": {
+    "remarks": [
+      "From an old edition of the Zemax catalogue; not checked against a second source.",
+      "Not in CDGM's current catalogue; a different formula from its successor."
+    ]
+  },
+  "optical": {
+    "n_d": 1.487461,
+    "v_d": 70.131,
+    "formula_range_nm": [365.0, 706.5],
+    "partial_dispersion_deviations": {"g,F": 0.0046}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.1889024, -0.0096265297, 0.0088081122, 0.00019486918, -9.3438567e-06, 5.3917929e-07]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 10.0]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 2.43},
+  "sources": [
+    {"file": "cdgm.agf", "location": "line 29", "edition": "github.com/nzhagen/zemaxglass, 2013"}
+  ]
+}

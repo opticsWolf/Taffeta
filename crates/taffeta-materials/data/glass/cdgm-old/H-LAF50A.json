@@ -1,0 +1,32 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "CDGM",
+  "name": "H-LAF50A",
+  "codes": {"glass_code": "773496"},
+  "availability": {
+    "remarks": [
+      "From an old edition of the Zemax catalogue; not checked against a second source.",
+      "Not in CDGM's current catalogue; a different formula from its successor."
+    ]
+  },
+  "optical": {
+    "n_d": 1.772506,
+    "v_d": 49.64,
+    "formula_range_nm": [365.0, 1014.0],
+    "partial_dispersion_deviations": {"g,F": -0.011}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.06081412, -0.00907538398, 0.0327882763, -0.00233198133, 0.000425126244, -2.3389117e-05]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [100.0, 300.0, 7.1]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.5},
+  "sources": [
+    {"file": "cdgm.agf", "location": "line 4934", "edition": "github.com/nzhagen/zemaxglass, 2013"}
+  ]
+}

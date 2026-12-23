@@ -1,0 +1,61 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "LZOS",
+  "name": "LZ_TK20",
+  "availability": {
+    "remarks": [
+      "The maker's name is TK20; LZ_ is the prefix of Zemax's catalogue.",
+      "Formula fitted by Taffeta to the 31 indices, largest difference 2.6e-05."
+    ]
+  },
+  "optical": {
+    "n_d": 1.622088,
+    "v_d": 56.66,
+    "formula_range_nm": [365.0, 2325.4],
+    "indices": [
+      {"line": "2325.4", "wavelength_nm": 2325.4, "n": 1.59296},
+      {"line": "2249.3", "wavelength_nm": 2249.3, "n": 1.59409},
+      {"line": "1970.1", "wavelength_nm": 1970.1, "n": 1.59797},
+      {"line": "1813.1", "wavelength_nm": 1813.1, "n": 1.59998},
+      {"line": "1529.6", "wavelength_nm": 1529.6, "n": 1.60342},
+      {"line": "1395.1", "wavelength_nm": 1395.1, "n": 1.60501},
+      {"line": "1128.6", "wavelength_nm": 1128.6, "n": 1.60835},
+      {"line": "1060.0", "wavelength_nm": 1060.0, "n": 1.60932},
+      {"line": "t", "wavelength_nm": 1013.9, "n": 1.61002},
+      {"line": "890.0", "wavelength_nm": 890.0, "n": 1.61219},
+      {"line": "s", "wavelength_nm": 852.1, "n": 1.61297},
+      {"line": "768.2", "wavelength_nm": 768.2, "n": 1.61501},
+      {"line": "r", "wavelength_nm": 706.52, "n": 1.61689},
+      {"line": "694.3", "wavelength_nm": 694.3, "n": 1.61732},
+      {"line": "C", "wavelength_nm": 656.27, "n": 1.618769},
+      {"line": "647.1", "wavelength_nm": 647.1, "n": 1.61916},
+      {"line": "C'", "wavelength_nm": 643.85, "n": 1.619296},
+      {"line": "632.8", "wavelength_nm": 632.8, "n": 1.61979},
+      {"line": "D", "wavelength_nm": 589.29, "n": 1.622},
+      {"line": "d", "wavelength_nm": 587.56, "n": 1.622097},
+      {"line": "568.2", "wavelength_nm": 568.2, "n": 1.62324},
+      {"line": "e", "wavelength_nm": 546.07, "n": 1.624702},
+      {"line": "530.0", "wavelength_nm": 530.0, "n": 1.62589},
+      {"line": "520.8", "wavelength_nm": 520.8, "n": 1.62661},
+      {"line": "514.0", "wavelength_nm": 514.0, "n": 1.62717},
+      {"line": "488.0", "wavelength_nm": 488.0, "n": 1.62955},
+      {"line": "F", "wavelength_nm": 486.13, "n": 1.629739},
+      {"line": "F'", "wavelength_nm": 479.99, "n": 1.630367},
+      {"line": "g", "wavelength_nm": 435.83, "n": 1.635746},
+      {"line": "h", "wavelength_nm": 404.66, "n": 1.64074},
+      {"line": "i", "wavelength_nm": 365.0, "n": 1.6493}
+    ]
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.586948812, -0.009647417394, 0.01507519922, 0.0005851287902, -5.14350924e-05, 3.202627541e-06]
+  },
+  "sources": [
+    {
+      "file": "refractiveindex.info database (CC0), specs/lzos/optical/TK20.yml",
+      "location": "tabulated n",
+      "edition": "LZOS Clear optical glass catalogue"
+    }
+  ]
+}

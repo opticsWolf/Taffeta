@@ -1,0 +1,61 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "LZOS",
+  "name": "LZ_F1",
+  "availability": {
+    "remarks": [
+      "The maker's name is F1; LZ_ is the prefix of Zemax's catalogue.",
+      "Formula fitted by Taffeta to the 31 indices, largest difference 5.0e-05."
+    ]
+  },
+  "optical": {
+    "n_d": 1.612939,
+    "v_d": 36.893,
+    "formula_range_nm": [365.0, 2325.4],
+    "indices": [
+      {"line": "2325.4", "wavelength_nm": 2325.4, "n": 1.57785},
+      {"line": "2249.3", "wavelength_nm": 2249.3, "n": 1.57899},
+      {"line": "1970.1", "wavelength_nm": 1970.1, "n": 1.58289},
+      {"line": "1813.1", "wavelength_nm": 1813.1, "n": 1.58493},
+      {"line": "1529.6", "wavelength_nm": 1529.6, "n": 1.5885},
+      {"line": "1395.1", "wavelength_nm": 1395.1, "n": 1.59021},
+      {"line": "1128.6", "wavelength_nm": 1128.6, "n": 1.59404},
+      {"line": "1060.0", "wavelength_nm": 1060.0, "n": 1.59522},
+      {"line": "t", "wavelength_nm": 1013.9, "n": 1.59609},
+      {"line": "890.0", "wavelength_nm": 890.0, "n": 1.59889},
+      {"line": "s", "wavelength_nm": 852.1, "n": 1.59994},
+      {"line": "768.2", "wavelength_nm": 768.2, "n": 1.60273},
+      {"line": "r", "wavelength_nm": 706.52, "n": 1.60537},
+      {"line": "694.3", "wavelength_nm": 694.3, "n": 1.60597},
+      {"line": "C", "wavelength_nm": 656.27, "n": 1.608067},
+      {"line": "647.1", "wavelength_nm": 647.1, "n": 1.60863},
+      {"line": "C'", "wavelength_nm": 643.85, "n": 1.608833},
+      {"line": "632.8", "wavelength_nm": 632.8, "n": 1.60955},
+      {"line": "D", "wavelength_nm": 589.29, "n": 1.6128},
+      {"line": "d", "wavelength_nm": 587.56, "n": 1.612945},
+      {"line": "568.2", "wavelength_nm": 568.2, "n": 1.61467},
+      {"line": "e", "wavelength_nm": 546.07, "n": 1.616878},
+      {"line": "530.0", "wavelength_nm": 530.0, "n": 1.61868},
+      {"line": "520.8", "wavelength_nm": 520.8, "n": 1.61979},
+      {"line": "514.0", "wavelength_nm": 514.0, "n": 1.62066},
+      {"line": "488.0", "wavelength_nm": 488.0, "n": 1.62436},
+      {"line": "F", "wavelength_nm": 486.13, "n": 1.624657},
+      {"line": "F'", "wavelength_nm": 479.99, "n": 1.625647},
+      {"line": "g", "wavelength_nm": 435.83, "n": 1.634312},
+      {"line": "h", "wavelength_nm": 404.66, "n": 1.64269},
+      {"line": "i", "wavelength_nm": 365.0, "n": 1.65782}
+    ]
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.535754053, -0.009225514318, 0.02078792306, 0.001237559659, -8.9159912e-05, 8.130101968e-06]
+  },
+  "sources": [
+    {
+      "file": "refractiveindex.info database (CC0), specs/lzos/optical/F1.yml",
+      "location": "tabulated n",
+      "edition": "LZOS Clear optical glass catalogue"
+    }
+  ]
+}

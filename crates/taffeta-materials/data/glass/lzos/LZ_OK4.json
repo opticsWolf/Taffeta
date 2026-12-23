@@ -1,0 +1,41 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "LZOS",
+  "name": "LZ_OK4",
+  "availability": {
+    "remarks": [
+      "The maker's name is OK4; LZ_ is the prefix of Zemax's catalogue.",
+      "Formula fitted by Taffeta to the 11 indices, largest difference 4.4e-06."
+    ]
+  },
+  "optical": {
+    "n_d": 1.447342,
+    "v_d": 92.011,
+    "formula_range_nm": [365.0, 706.52],
+    "indices": [
+      {"line": "r", "wavelength_nm": 706.52, "n": 1.444984},
+      {"line": "C", "wavelength_nm": 656.27, "n": 1.445849},
+      {"line": "C'", "wavelength_nm": 643.85, "n": 1.446084},
+      {"line": "D", "wavelength_nm": 589.29, "n": 1.447303},
+      {"line": "d", "wavelength_nm": 587.56, "n": 1.447341},
+      {"line": "e", "wavelength_nm": 546.07, "n": 1.4485},
+      {"line": "F", "wavelength_nm": 486.13, "n": 1.450709},
+      {"line": "F'", "wavelength_nm": 479.99, "n": 1.450984},
+      {"line": "g", "wavelength_nm": 435.83, "n": 1.45331},
+      {"line": "h", "wavelength_nm": 404.66, "n": 1.45544},
+      {"line": "i", "wavelength_nm": 365.0, "n": 1.459}
+    ]
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.079737402, -0.007040031375, 0.00540675811, 0.0002583761998, -1.479130692e-05, 3.136860429e-07]
+  },
+  "sources": [
+    {
+      "file": "refractiveindex.info database (CC0), specs/lzos/optical/OK4.yml",
+      "location": "tabulated n",
+      "edition": "LZOS Clear optical glass catalogue"
+    }
+  ]
+}
