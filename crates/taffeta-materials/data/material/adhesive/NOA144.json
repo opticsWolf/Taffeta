@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA144",
+  "aliases": ["NOA 144"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.47
+  },
+  "uncured_index": 1.421,
+  "source": {
+    "reference": "Norland Products, NOA 144 data sheet",
+    "data": "norlandproducts.com"
+  }
+}

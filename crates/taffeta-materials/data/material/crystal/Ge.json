@@ -1,0 +1,20 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "Ge",
+  "aliases": ["germanium"],
+  "composition": "Ge",
+  "range_nm": [2000.0, 14000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 0.4886331, 1.393959, 14.5142535, 0.1626427, 0.0091224, 752.19]
+  },
+  "temperature_c": 22.0,
+  "source": {
+    "reference": "J. H. Burnett, S. G. Kaplan, E. Stover, A. Phenis. Refractive index measurements of Ge. Proc. SPIE 9974, 99740X (2016)",
+    "doi": "10.1117/12.2237978",
+    "data": "refractiveindex.info database (CC0), main/Ge/nk/Burnett"
+  }
+}

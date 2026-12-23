@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "CsBr",
+  "aliases": ["caesium bromide"],
+  "composition": "CsBr",
+  "range_nm": [210.0, 55000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.146, 1.26628, 0.12, 0.01137, 0.146, 0.00975, 0.16, 0.00672, 0.173, 0.34557, 0.187, 3.76339, 136.05]
+  },
+  "n_d": 1.697602,
+  "v_d": 34.186,
+  "temperature_c": 24.0,
+  "source": {
+    "reference": "H. H. Li. Refractive index of alkali halides and its wavelength and temperature derivatives. J. Phys. Chem. Ref. Data 5, 329-528 (1976) and references therein.",
+    "doi": "10.1063/1.555536",
+    "data": "refractiveindex.info database (CC0), main/CsBr/nk/Li"
+  }
+}

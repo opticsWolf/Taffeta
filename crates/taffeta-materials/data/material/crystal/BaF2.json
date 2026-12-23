@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "BaF2",
+  "aliases": ["barium fluoride"],
+  "composition": "BaF2",
+  "range_nm": [265.2, 10346.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 0.643356, 0.057789, 0.506762, 0.10968, 3.8261, 46.3864]
+  },
+  "n_d": 1.474478,
+  "v_d": 81.612,
+  "temperature_c": 25.0,
+  "source": {
+    "reference": "I. H. Malitson. Refractive properties of barium fluoride. J. Opt. Soc. Am. 54, 628-630 (1964)",
+    "doi": "10.1364/JOSA.54.000628",
+    "data": "refractiveindex.info database (CC0), main/BaF2/nk/Malitson"
+  }
+}

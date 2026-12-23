@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "EP6000",
+  "aliases": ["Iupizeta EP6000"],
+  "vendor": "Mitsubishi Gas Chemical",
+  "composition": "special polycarbonate",
+  "range_nm": [404.656, 1013.98],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "sellmeier_1",
+    "coefficients": [0.950126786, 2.76415051e-12, 0.630596602, 0.0510098195, 0.0937067922, 25.5006887]
+  },
+  "n_d": 1.639746,
+  "v_d": 23.503,
+  "source": {
+    "reference": "Mitsubishi Gas Chemical, Iupizeta EP6000",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

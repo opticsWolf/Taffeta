@@ -250,6 +250,13 @@ class MaterialLibrary:
         """The built-in presets: the glasses the reference prescriptions name."""
 
     @staticmethod
+    def optical_materials() -> MaterialLibrary:
+        """The built-in plastics, crystals, adhesives and liquids with a dispersion formula."""
+
+    def extend(self, other: MaterialLibrary) -> None:
+        """Adds every material of ``other``, replacing entries of the same name."""
+
+    @staticmethod
     def from_glass_dir(path: str) -> MaterialLibrary:
         """Loads a directory of glass files, ``<root>/<vendor>/<glass>.json``."""
 

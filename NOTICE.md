@@ -41,6 +41,18 @@ read from the refractiveindex.info database (CC0); the others are Merck Patinal
 data sheets, a HORIBA technical note and printed figures. Each file names its
 source.
 
+## Optical material data
+
+`crates/taffeta-materials/data/material` holds published formulas and indices of
+plastics, crystals, adhesives and liquids. Crystals, generic polymers and
+matching liquids were read from the refractiveindex.info database (CC0), some
+of them fitted by Taffeta. The commercial plastics come from the catalogue
+`PLASTIC2022.AGF` distributed with [DeepLens](https://github.com/singer-yang/DeepLens)
+(Apache-2.0), two generic ones from Zemax's `MISC` catalogue, and the adhesives
+from data sheets of Norland Products, Epoxy Technology and Dymax, Thorlabs'
+product page and a dissertation. Each file names its source. The values remain
+their publishers' data, and product names are trademarks of their owners.
+
 ## Licence
 
 Taffeta itself is licensed under the Mozilla Public License 2.0 (`LICENSE`).

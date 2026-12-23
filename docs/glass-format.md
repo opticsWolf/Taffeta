@@ -13,6 +13,9 @@ One JSON file per glass, one folder per vendor:
   Ohara, HOYA, CDGM, NHG, Hikari and Sumita
 - **Converter:** `crates/taffeta-glasscat`
 
+Plastics, crystals, adhesives and liquids have their own files, see
+[material-format.md](material-format.md).
+
 This is Taffeta's only glass definition. The presets are compiled from these
 files, and the AGF reader (`taffeta_materials::agf`) returns the same
 `GlassRecord`.

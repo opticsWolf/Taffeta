@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "CR-39",
+  "vendor": "PPG",
+  "composition": "allyl diglycol carbonate",
+  "single_index": {
+    "n": 1.498,
+    "wavelength_nm": 589.29
+  },
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "CR-39 Product Bulletin, PPG Industries (2006)",
+    "data": "refractiveindex.info database (CC0), other/commercial polymers/CR-39/nk/poly"
+  }
+}

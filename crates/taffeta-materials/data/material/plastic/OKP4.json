@@ -1,0 +1,30 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "OKP4",
+  "vendor": "Osaka Gas Chemicals",
+  "composition": "polyester (O-PET)",
+  "range_nm": [400.0, 750.0],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [1.6768, 0.55567, 0.49774, -0.1329, 0.01906, -0.001068]
+  },
+  "n_d": 1.607283,
+  "v_d": 26.645,
+  "temperature_c": 20.0,
+  "thermo_optic": {
+    "d0": -0.0002256,
+    "d1": 3.0803e-07,
+    "d2": -1.1263e-09,
+    "e0": -1.8023e-05,
+    "e1": -1.444e-07,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 20.0
+  },
+  "source": {
+    "reference": "Osaka Gas Chemicals, OKP OKP4",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  }
+}

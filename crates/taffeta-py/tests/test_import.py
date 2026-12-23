@@ -185,6 +185,18 @@ def test_the_glass_files_make_a_catalogue() -> None:
     assert library.contains("H-K9L")
 
 
+def test_the_optical_materials_extend_the_presets() -> None:
+    """Plastics and cements are one call away from a design's catalogue."""
+    library = taffeta.presets()
+    assert not library.contains("PMMA")
+    library.extend(taffeta.MaterialLibrary.optical_materials())
+    plastic = library.get("PMMA")
+    assert plastic is not None and plastic.n(D_LINE) == pytest.approx(1.4925, abs=1e-4)
+    assert library.contains("NOA61") and library.contains("N-BK7")
+    # Only a single index is published for this one.
+    assert not library.contains("NOA68")
+
+
 def test_a_catalogue_from_agf_drives_a_build(tmp_path: Path) -> None:
     """The glasses an `.agf` file parses to are enough to design a lens."""
     path = tmp_path / "glasses.agf"

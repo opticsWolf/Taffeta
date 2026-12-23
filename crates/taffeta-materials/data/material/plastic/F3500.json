@@ -1,0 +1,31 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "F3500",
+  "aliases": ["ARTON F3500"],
+  "vendor": "JSR",
+  "composition": "cyclic olefin polymer (COP)",
+  "range_nm": [404.7, 1550.0],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.2516832, -0.0020244698, 0.01245252, 0.00020020564, 3.1660247e-05, -3.8488958e-06]
+  },
+  "n_d": 1.513021,
+  "v_d": 56.4,
+  "temperature_c": 25.0,
+  "thermo_optic": {
+    "d0": -0.00026859,
+    "d1": -7.3252e-13,
+    "d2": 1.3028e-17,
+    "e0": -1.7168e-06,
+    "e1": 1.1127e-13,
+    "lambda_tk_um": 0.35331,
+    "reference_temperature_c": 25.0
+  },
+  "source": {
+    "reference": "JSR, ARTON F3500",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  }
+}

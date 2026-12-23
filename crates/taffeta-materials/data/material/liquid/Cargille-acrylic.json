@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "liquid",
+  "name": "Cargille-acrylic",
+  "vendor": "Cargille",
+  "composition": "index matching liquid",
+  "range_nm": [310.0, 1550.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.47842, 0.00463182, -2.0, -8.63733e-06, -4.0]
+  },
+  "n_d": 1.491764,
+  "v_d": 56.286,
+  "temperature_c": 25.0,
+  "source": {
+    "reference": "Acrylic Matching Liquid Code 5032 Data Sheet 30-NOV-17 (obtained from https://www.cargille.com)",
+    "data": "refractiveindex.info database (CC0), specs/cargille/index-matching liquids/nk/acrylic_matching_liquid"
+  }
+}

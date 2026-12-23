@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "Dymax-OP-29",
+  "aliases": ["OP-29"],
+  "vendor": "Dymax",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.5
+  },
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "Dymax, OP-29 product data sheet",
+    "data": "manufacturer's data sheet"
+  }
+}

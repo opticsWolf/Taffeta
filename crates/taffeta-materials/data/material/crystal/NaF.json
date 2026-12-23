@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "NaF",
+  "aliases": ["sodium fluoride"],
+  "composition": "NaF",
+  "range_nm": [150.0, 17000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.41572, 0.32785, 0.117, 3.18248, 40.57]
+  },
+  "n_d": 1.325307,
+  "v_d": 88.288,
+  "temperature_c": 24.0,
+  "source": {
+    "reference": "H. H. Li. Refractive index of alkali halides and its wavelength and temperature derivatives. J. Phys. Chem. Ref. Data 5, 329-528 (1976) and references therein.",
+    "doi": "10.1063/1.555536",
+    "data": "refractiveindex.info database (CC0), main/NaF/nk/Li"
+  }
+}

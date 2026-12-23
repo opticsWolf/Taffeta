@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "CaF2",
+  "aliases": ["calcium fluoride", "fluorite"],
+  "composition": "CaF2",
+  "range_nm": [230.0, 9700.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 0.5675888, 0.050263605, 0.4710914, 0.1003909, 3.8484723, 34.64904]
+  },
+  "n_d": 1.433849,
+  "v_d": 94.996,
+  "temperature_c": 24.0,
+  "source": {
+    "reference": "I. H. Malitson. A redetermination of some optical properties of calcium fluoride. Appl. Opt. 2, 1103-1107 (1963)",
+    "doi": "10.1364/AO.2.001103",
+    "data": "refractiveindex.info database (CC0), main/CaF2/nk/Malitson"
+  }
+}

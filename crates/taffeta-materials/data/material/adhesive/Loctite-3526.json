@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "Loctite-3526",
+  "aliases": ["Loctite 3526"],
+  "vendor": "Henkel",
+  "composition": "UV-curing adhesive, cured",
+  "range_nm": [400.0, 1000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.478416, 0.012194552, -2.0, -0.00044376842, -4.0]
+  },
+  "n_d": 1.510016,
+  "v_d": 28.76,
+  "source": {
+    "reference": "B. Iezzi, Z. Afkhami, S. Sanvordenker, D. Hoelzle, K. Barton, M. Shtein. Electrohydrodynamic jet printing of 1D photonic crystals: Part II — Optical design and reflectance characteristics. Adv. Mater Technol. 5, 2000431 (2020) (Numerical data kindly provided by Brian Iezzi)",
+    "doi": "10.1002/admt.202000431",
+    "data": "refractiveindex.info database (CC0), other/optical adhesives/Loctite-3526/nk/Iezzi"
+  },
+  "notes": "Cauchy formula fitted by Taffeta to 601 measured values, rms error 6e-08. Measured on a 2 um film."
+}

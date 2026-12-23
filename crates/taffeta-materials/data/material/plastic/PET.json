@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "PET",
+  "composition": "polyethylene terephthalate",
+  "range_nm": [400.0, 1600.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.544608, 0.0073180258, -2.0, 0.00050546149, -4.0, -0.002413529, 2.0]
+  },
+  "n_d": 1.569213,
+  "v_d": 27.406,
+  "source": {
+    "reference": "X. Zhang, J. Qiu, X. Li, J. Zhao, L. Liu. Complex refractive indices measurements of polymers in visible and near-infrared bands. Appl. Opt. 59, 2337-2344 (2020) (0.4-2 µm)",
+    "doi": "10.1364/AO.383831",
+    "data": "refractiveindex.info database (CC0), organic/(C10H8O4)n - polyethylene terephthalate/nk/Zhang"
+  },
+  "notes": "Cauchy formula fitted by Taffeta to 121 measured values, rms error 4e-04."
+}

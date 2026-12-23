@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "YVO4-e",
+  "composition": "YVO4",
+  "axis": "extraordinary",
+  "range_nm": [480.0, 1340.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 4,
+    "coefficients": [4.6072, 0.108087, 0.0, 0.052495, 1.0, 0.0, 0.0, 0.0, 1.0, -0.014305, 2.0]
+  },
+  "n_d": 2.229685,
+  "v_d": 18.102,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "H. S. Shi, G. Zhang and H. Y. Shen. Measurement of principal refractive indices and the thermal refractive index coefficients of yttrium vanadate, J. Synthetic Cryst. 30, 85-88 (2001)",
+    "data": "refractiveindex.info database (CC0), main/YVO4/nk/Shi-e-20C"
+  }
+}

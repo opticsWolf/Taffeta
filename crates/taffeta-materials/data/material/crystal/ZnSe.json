@@ -1,0 +1,20 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "ZnSe",
+  "aliases": ["zinc selenide"],
+  "composition": "ZnSe",
+  "range_nm": [540.0, 18200.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 4.45813734, 0.200859853, 0.467216334, 0.391371166, 2.8956629, 47.1362108]
+  },
+  "temperature_c": 23.0,
+  "source": {
+    "reference": "J. Connolly, B. diBenedetto, R. Donadio. Specifications of Raytran material. Proc. SPIE, 181, 141-144 (1979)",
+    "doi": "10.1117/12.957359",
+    "data": "refractiveindex.info database (CC0), main/ZnSe/nk/Connolly"
+  }
+}

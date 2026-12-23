@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "NaCl",
+  "aliases": ["sodium chloride"],
+  "composition": "NaCl",
+  "range_nm": [200.0, 30000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.00055, 0.198, 0.05, 0.48398, 0.1, 0.38696, 0.128, 0.25998, 0.158, 0.08796, 40.5, 3.17064, 60.98, 0.30038, 120.34]
+  },
+  "n_d": 1.544207,
+  "v_d": 42.888,
+  "temperature_c": 24.0,
+  "source": {
+    "reference": "H. H. Li. Refractive index of alkali halides and its wavelength and temperature derivatives. J. Phys. Chem. Ref. Data 5, 329-528 (1976) and references therein.",
+    "doi": "10.1063/1.555536",
+    "data": "refractiveindex.info database (CC0), main/NaCl/nk/Li"
+  }
+}

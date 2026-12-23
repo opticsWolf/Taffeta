@@ -1,0 +1,20 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "spinel",
+  "aliases": ["MgAl2O4"],
+  "composition": "MgAl2O4",
+  "range_nm": [350.0, 5500.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 1.8938, 0.09942, 3.0755, 15.826]
+  },
+  "n_d": 1.71621,
+  "v_d": 60.667,
+  "source": {
+    "reference": "W. J. Tropf and M. E. Thomas, Magnesium aluminum spinel (MgAlO4), in E. D. Palik (ed.), Handbook of Optical Constants of Solids II, Academic Press, Orlando, 1991, pp. 881-895",
+    "data": "refractiveindex.info database (CC0), main/MgAl2O4/nk/Tropf"
+  }
+}

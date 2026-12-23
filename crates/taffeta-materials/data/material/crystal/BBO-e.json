@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "BBO-e",
+  "composition": "beta-BaB2O4",
+  "axis": "extraordinary",
+  "range_nm": [188.0, 5200.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 1.151075, 0.007142, 0.21803, 0.02259, 0.656, 263.0]
+  },
+  "n_d": 1.551717,
+  "v_d": 61.392,
+  "source": {
+    "reference": "G. Tamošauskas, G. Beresnevičius, D. Gadonas, A. Dubietis. Transmittance and phase matching of BBO crystal in the 3−5 μm range and its application for the characterization of mid-infrared laser pulses. Opt. Mater. Express 8, 1410-1418 (2018)",
+    "doi": "10.1364/OME.8.001410",
+    "data": "refractiveindex.info database (CC0), main/BaB2O4/nk/Tamosauskas-e"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "SP-5580",
+  "aliases": ["Panlite SP-5580"],
+  "vendor": "Teijin",
+  "composition": "polycarbonate",
+  "range_nm": [404.656, 1550.0],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.42524036, -0.00185766985, 0.0318333753, -0.00229465608, 0.000729396715, -4.33637567e-05]
+  },
+  "n_d": 1.585002,
+  "v_d": 28.21,
+  "temperature_c": 20.0,
+  "thermo_optic": {
+    "d0": -0.0002211,
+    "d1": 1.1088e-07,
+    "d2": -1.3998e-09,
+    "e0": 1.7384e-06,
+    "e1": -4.1263e-09,
+    "lambda_tk_um": 0.24541,
+    "reference_temperature_c": 20.0
+  },
+  "source": {
+    "reference": "Teijin, Panlite SP-5580",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  }
+}

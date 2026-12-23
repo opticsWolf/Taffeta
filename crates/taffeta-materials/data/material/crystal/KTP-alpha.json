@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "KTP-alpha",
+  "aliases": ["KTiOPO4-alpha"],
+  "composition": "KTiOPO4",
+  "axis": "alpha",
+  "range_nm": [430.0, 3540.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 4,
+    "coefficients": [3.291, 0.0414, 0.0, 0.03978, 1.0, 9.35522, 0.0, 31.45571, 1.0]
+  },
+  "n_d": 1.768001,
+  "v_d": 25.565,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "K. Kato and E. Takaoka. Sellmeier and thermo-optic dispersion formulas for KTP. Appl. Opt. 41, 5040-5044 (2002).",
+    "doi": "10.1364/AO.41.005040",
+    "data": "refractiveindex.info database (CC0), main/KTiOPO4/nk/Kato-alpha"
+  }
+}

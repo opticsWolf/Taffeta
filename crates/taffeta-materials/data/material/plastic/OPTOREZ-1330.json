@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "OPTOREZ-1330",
+  "vendor": "Hitachi Chemical",
+  "composition": "alicyclic methacrylate",
+  "range_nm": [436.8, 1052.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 1.235, 0.01174]
+  },
+  "n_d": 1.509462,
+  "v_d": 51.42,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "N. Sultanova, S. Kasarova and I. Nikolov. Dispersion properties of optical polymers, Acta Physica Polonica A 116, 585-587 (2009)",
+    "data": "refractiveindex.info database (CC0), other/commercial polymers/Optorez1330/nk/Sultanova"
+  }
+}

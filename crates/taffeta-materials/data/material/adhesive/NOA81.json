@@ -1,0 +1,25 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA81",
+  "aliases": ["NOA 81"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "range_nm": [450.0, 656.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.5462764, 0.0070317842, -2.0]
+  },
+  "single_index": {
+    "n": 1.56
+  },
+  "uncured_index": 1.52,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "J. Li, Refractive Indices of Liquid Crystals and Their Applications in Display and Photonic Devices, dissertation, University of Central Florida (2005), tables 21 and 23",
+    "data": "stars.library.ucf.edu/etd"
+  },
+  "notes": "Cauchy formula fitted by Taffeta to 6 measured values, rms error 4e-04. Uncertain by about 0.005: the same author's NOA65 is that much above the supplier's data, and Norland prints 1.56 here. Thorlabs gives the formula of NOA61 for this adhesive, 0.007 lower."
+}

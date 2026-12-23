@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA1375",
+  "aliases": ["NOA 1375"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.43
+  },
+  "uncured_index": 1.38,
+  "source": {
+    "reference": "Norland Products, NOA 1375 data sheet",
+    "data": "norlandproducts.com"
+  }
+}

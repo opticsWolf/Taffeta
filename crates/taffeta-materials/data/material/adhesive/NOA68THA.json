@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA68THA",
+  "aliases": ["NOA 68THA"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.54
+  },
+  "uncured_index": 1.51,
+  "source": {
+    "reference": "Norland Products, NOA 68THA data sheet",
+    "data": "norlandproducts.com"
+  }
+}

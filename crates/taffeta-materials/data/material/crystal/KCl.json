@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "KCl",
+  "aliases": ["potassium chloride"],
+  "composition": "KCl",
+  "range_nm": [180.0, 35000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.26486, 0.30523, 0.1, 0.4162, 0.131, 0.1887, 0.162, 2.62, 70.42]
+  },
+  "n_d": 1.490372,
+  "v_d": 44.388,
+  "temperature_c": 24.0,
+  "source": {
+    "reference": "H. H. Li. Refractive index of alkali halides and its wavelength and temperature derivatives. J. Phys. Chem. Ref. Data 5, 329-528 (1976) and references therein.",
+    "doi": "10.1063/1.555536",
+    "data": "refractiveindex.info database (CC0), main/KCl/nk/Li"
+  }
+}

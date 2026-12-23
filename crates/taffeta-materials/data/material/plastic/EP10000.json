@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "EP10000",
+  "aliases": ["Iupizeta EP10000"],
+  "vendor": "Mitsubishi Gas Chemical",
+  "composition": "special polycarbonate",
+  "range_nm": [404.656, 1013.98],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "sellmeier_1",
+    "coefficients": [0.226653736, 0.0839739187, 1.44779973, 0.0175145203, 1370.75761, 1767905.91]
+  },
+  "n_d": 1.6806,
+  "v_d": 18.436,
+  "source": {
+    "reference": "Mitsubishi Gas Chemical, Iupizeta EP10000",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

@@ -1,0 +1,26 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA61",
+  "aliases": ["NOA 61"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "range_nm": [435.8, 1550.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.5375, 0.00829045, -2.0, -0.000211046, -4.0]
+  },
+  "n_d": 1.559744,
+  "v_d": 42.435,
+  "single_index": {
+    "n": 1.56
+  },
+  "uncured_index": 1.52,
+  "source": {
+    "reference": "Thorlabs, UV-Curing Optical Adhesives, optical properties (web page, archived 2022-12-10); Norland NOA 61 data sheet",
+    "data": "refractiveindex.info database (CC0), other/optical adhesives/NOA-61/nk/Norland"
+  },
+  "notes": "The formula meets the five values of Norland's data sheet (435.8 to 643.8 nm) within 5e-4; nothing is printed above 644 nm."
+}

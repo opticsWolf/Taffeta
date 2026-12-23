@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "liquid",
+  "name": "IML150",
+  "aliases": ["IML 150"],
+  "vendor": "Norland",
+  "composition": "index matching liquid monomer",
+  "single_index": {
+    "n": 1.52,
+    "wavelength_nm": 589.29
+  },
+  "source": {
+    "reference": "Norland Products, IML 150 data sheet",
+    "data": "norlandproducts.com"
+  }
+}

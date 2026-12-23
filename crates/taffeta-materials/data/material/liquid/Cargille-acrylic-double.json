@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "liquid",
+  "name": "Cargille-acrylic-double",
+  "vendor": "Cargille",
+  "composition": "index matching liquid",
+  "range_nm": [310.0, 1550.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.473749, 0.006550312, -2.0, -1.269442e-05, -4.0]
+  },
+  "n_d": 1.492616,
+  "v_d": 39.889,
+  "temperature_c": 25.0,
+  "source": {
+    "reference": "Acrylic Double Matching Liquid Code 4213295 Data Sheet 29-MAR-17 (obtained from https://www.cargille.com)",
+    "data": "refractiveindex.info database (CC0), specs/cargille/index-matching liquids/nk/acrylic_double_matching_liquid"
+  }
+}

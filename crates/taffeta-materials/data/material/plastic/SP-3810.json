@@ -1,0 +1,31 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "SP-3810",
+  "aliases": ["Panlite SP-3810"],
+  "vendor": "Teijin",
+  "composition": "polycarbonate",
+  "range_nm": [404.656, 1550.0],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.5719454, -0.00153171331, 0.0376407578, -7.54700947e-05, 0.000313489509, -3.36864703e-06]
+  },
+  "n_d": 1.639267,
+  "v_d": 23.352,
+  "temperature_c": 20.0,
+  "thermo_optic": {
+    "d0": -0.00020575,
+    "d1": 4.7569e-09,
+    "d2": -5.6654e-10,
+    "e0": 5.6628e-07,
+    "e1": 5.706e-10,
+    "lambda_tk_um": 0.3251,
+    "reference_temperature_c": 20.0
+  },
+  "source": {
+    "reference": "Teijin, Panlite SP-3810",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  }
+}

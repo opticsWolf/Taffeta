@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "PS",
+  "aliases": ["polystyrene", "POLYSTYR"],
+  "composition": "polystyrene",
+  "range_nm": [436.8, 1052.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 1.4435, 0.020216]
+  },
+  "n_d": 1.59163,
+  "v_d": 29.531,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "N. Sultanova, S. Kasarova, I. Nikolov. Dispersion properties of optical polymers. Acta Physica Polonica A 116, 585-587 (2009)",
+    "data": "refractiveindex.info database (CC0), organic/(C8H8)n - polystyrene/nk/Sultanova"
+  }
+}

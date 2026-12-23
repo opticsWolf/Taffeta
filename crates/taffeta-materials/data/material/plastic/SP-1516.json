@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "SP-1516",
+  "aliases": ["Panlite SP-1516"],
+  "vendor": "Teijin",
+  "composition": "polycarbonate",
+  "range_nm": [404.656, 1550.0],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.50168878, -0.00106454176, 0.0367432605, -0.00149180506, 0.000505078976, -2.19259805e-05]
+  },
+  "n_d": 1.614301,
+  "v_d": 25.754,
+  "source": {
+    "reference": "Teijin, Panlite SP-1516",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

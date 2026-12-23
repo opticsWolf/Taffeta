@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "KBr",
+  "aliases": ["potassium bromide"],
+  "composition": "KBr",
+  "range_nm": [200.0, 42000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.39408, 0.79221, 0.146, 0.01981, 0.173, 0.15587, 0.187, 0.17673, 60.61, 2.06217, 87.72]
+  },
+  "n_d": 1.55995,
+  "v_d": 33.645,
+  "temperature_c": 24.0,
+  "source": {
+    "reference": "H. H. Li. Refractive index of alkali halides and its wavelength and temperature derivatives. J. Phys. Chem. Ref. Data 5, 329-528 (1976) and references therein.",
+    "doi": "10.1063/1.555536",
+    "data": "refractiveindex.info database (CC0), main/KBr/nk/Li"
+  }
+}

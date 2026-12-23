@@ -1,0 +1,27 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA1348",
+  "aliases": ["NOA 1348"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "range_nm": [400.0, 1000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.3544847, 0.0034186758, -2.0, -1.7612978e-05, -4.0]
+  },
+  "n_d": 1.36424,
+  "v_d": 57.743,
+  "single_index": {
+    "n": 1.37
+  },
+  "uncured_index": 1.348,
+  "source": {
+    "reference": "B. Iezzi, Z. Afkhami, S. Sanvordenker, D. Hoelzle, K. Barton, M. Shtein. Electrohydrodynamic jet printing of 1D photonic crystals: Part II — Optical design and reflectance characteristics. Adv. Mater Technol. 5, 2000431 (2020) (Numerical data kindly provided by Brian Iezzi)",
+    "doi": "10.1002/admt.202000431",
+    "data": "refractiveindex.info database (CC0), other/optical adhesives/NOA-1348/nk/Iezzi"
+  },
+  "notes": "Cauchy formula fitted by Taffeta to 601 measured values, rms error 5e-08. Measured on a 2 um film; 0.006 below the cured index of Norland's data sheet, 1.370."
+}

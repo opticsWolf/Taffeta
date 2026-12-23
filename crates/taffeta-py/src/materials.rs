@@ -121,6 +121,20 @@ impl Library {
         }
     }
 
+    /// The built-in plastics, crystals, adhesives and liquids that have a
+    /// dispersion formula.
+    #[staticmethod]
+    fn optical_materials() -> Self {
+        Self {
+            inner: taffeta::materials::optical_material_library(),
+        }
+    }
+
+    /// Adds every material of `other`, replacing entries of the same name.
+    fn extend(&mut self, other: &Self) {
+        self.inner.extend(other.inner.clone());
+    }
+
     /// Loads a directory of Taffeta glass files, `<root>/<vendor>/<glass>.json`,
     /// such as `crates/taffeta-materials/data/glass`.
     ///

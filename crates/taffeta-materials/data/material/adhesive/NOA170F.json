@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA170F",
+  "aliases": ["NOA 170F"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.7
+  },
+  "uncured_index": 1.67,
+  "source": {
+    "reference": "Norland Products, NOA 170F data sheet",
+    "data": "norlandproducts.com"
+  }
+}

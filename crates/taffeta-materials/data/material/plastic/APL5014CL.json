@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "APL5014CL",
+  "aliases": ["APEL APL5014CL"],
+  "vendor": "Mitsui Chemicals",
+  "composition": "cyclic olefin copolymer (COC)",
+  "range_nm": [404.7, 1553.7],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.34293446, -0.00120366577, 0.0143823152, 0.000124866987, 7.68349698e-06, 4.8333631e-07]
+  },
+  "n_d": 1.544489,
+  "v_d": 56.345,
+  "density_g_per_cm3": 1.0489,
+  "source": {
+    "reference": "Mitsui Chemicals, APEL APL5014CL",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

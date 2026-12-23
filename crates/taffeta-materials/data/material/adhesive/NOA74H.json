@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA74H",
+  "aliases": ["NOA 74H"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.52
+  },
+  "uncured_index": 1.49,
+  "source": {
+    "reference": "Norland Products, NOA 74H data sheet",
+    "data": "norlandproducts.com"
+  }
+}

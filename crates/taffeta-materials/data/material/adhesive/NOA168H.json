@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA168H",
+  "aliases": ["NOA 168H"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.664
+  },
+  "uncured_index": 1.644,
+  "source": {
+    "reference": "Norland Products, NOA 168H data sheet",
+    "data": "norlandproducts.com"
+  }
+}

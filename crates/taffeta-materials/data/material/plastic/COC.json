@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "COC",
+  "composition": "cyclic olefin copolymer (COC)",
+  "range_nm": [334.0, 2325.0],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.28448546, 0.0102952211, 0.0373493703, -0.00928409653, 0.00173289808, -0.000115203047]
+  },
+  "n_d": 1.533732,
+  "v_d": 56.228,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "Hoechst Celanese Spec sheet",
+    "data": "Zemax MISC catalogue"
+  },
+  "notes": "The source names no grade; n_d and V_d are those of TOPAS 5013 (1.533, 56)."
+}

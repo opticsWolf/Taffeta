@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA1422",
+  "aliases": ["NOA 1422"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.409
+  },
+  "uncured_index": 1.397,
+  "source": {
+    "reference": "Norland Products, NOA 1422 data sheet",
+    "data": "norlandproducts.com"
+  }
+}

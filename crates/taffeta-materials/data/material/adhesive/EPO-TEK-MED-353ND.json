@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "EPO-TEK-MED-353ND",
+  "aliases": ["EPO-TEK MED-353ND"],
+  "vendor": "Epoxy Technology",
+  "composition": "two-component epoxy, cured",
+  "single_index": {
+    "n": 1.5701,
+    "wavelength_nm": 589.0
+  },
+  "source": {
+    "reference": "Epoxy Technology, EPO-TEK MED-353ND technical data sheet",
+    "data": "manufacturer's data sheet"
+  }
+}

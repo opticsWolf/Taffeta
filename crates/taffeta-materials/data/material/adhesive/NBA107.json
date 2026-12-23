@@ -1,0 +1,18 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NBA107",
+  "aliases": ["NBA 107"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.51
+  },
+  "uncured_index": 1.48,
+  "source": {
+    "reference": "Norland Products, NBA 107 data sheet",
+    "data": "norlandproducts.com"
+  },
+  "notes": "Thorlabs gives the formula of NOA65 for this adhesive; it does not fit the printed index and is not used."
+}

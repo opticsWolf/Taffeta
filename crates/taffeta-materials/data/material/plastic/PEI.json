@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "PEI",
+  "aliases": ["polyetherimide"],
+  "composition": "polyetherimide",
+  "range_nm": [400.0, 1600.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.6193425, -0.00092943282, -2.0, 0.0010758079, -4.0, -0.0014004275, 2.0]
+  },
+  "n_d": 1.625193,
+  "v_d": 52.272,
+  "source": {
+    "reference": "X. Zhang, J. Qiu, X. Li, J. Zhao, L. Liu. Complex refractive indices measurements of polymers in visible and near-infrared bands. Appl. Opt. 59, 2337-2344 (2020) (0.4-2 µm)",
+    "doi": "10.1364/AO.383831",
+    "data": "refractiveindex.info database (CC0), organic/(C37H24O6N2)n - polyetherimide/nk/Zhang"
+  },
+  "notes": "Cauchy formula fitted by Taffeta to 121 measured values, rms error 9e-04."
+}

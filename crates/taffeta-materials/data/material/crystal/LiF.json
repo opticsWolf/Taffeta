@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "LiF",
+  "aliases": ["lithium fluoride"],
+  "composition": "LiF",
+  "range_nm": [100.0, 11000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 0.92549, 0.07376, 6.96747, 32.79]
+  },
+  "n_d": 1.392146,
+  "v_d": 97.295,
+  "temperature_c": 24.0,
+  "source": {
+    "reference": "H. H. Li. Refractive index of alkali halides and its wavelength and temperature derivatives. J. Phys. Chem. Ref. Data 5, 329-528 (1976) and references therein.",
+    "doi": "10.1063/1.555536",
+    "data": "refractiveindex.info database (CC0), main/LiF/nk/Li"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "SrF2",
+  "aliases": ["strontium fluoride"],
+  "composition": "SrF2",
+  "range_nm": [210.0, 11500.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 0.67805894, 0.05628989, 0.37140533, 0.10801027, 3.3485284, 39.906666]
+  },
+  "n_d": 1.438057,
+  "v_d": 93.081,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "A. Feldman, D. Horowitz, R. Waxier and M. Dodge. Optical materials characterization final technical report, February 1, 1978.",
+    "data": "refractiveindex.info database (CC0), main/SrF2/nk/Feldman"
+  }
+}

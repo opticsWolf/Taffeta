@@ -1,0 +1,20 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "KRS-5",
+  "aliases": ["KRS5"],
+  "composition": "TlBr-TlI",
+  "range_nm": [577.0, 39380.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 1.8293958, 0.0225, 1.6675593, 0.0625, 1.1210424, 0.1225, 0.04513366, 0.2025, 12.380234, 27089.737]
+  },
+  "temperature_c": 25.0,
+  "source": {
+    "reference": "W. S. Rodney and I. H. Malitson. Refraction and dispersion of thallium bromide iodide. J. Opt. Soc. Am. 46, 956-960 (1956)",
+    "doi": "10.1364/JOSA.46.000956",
+    "data": "refractiveindex.info database (CC0), other/mixed crystals/TlBr-TlI/nk/Rodney"
+  }
+}

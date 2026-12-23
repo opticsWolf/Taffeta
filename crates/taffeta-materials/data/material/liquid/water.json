@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "liquid",
+  "name": "water",
+  "aliases": ["H2O"],
+  "composition": "H2O",
+  "range_nm": [182.0, 1129.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 0.5684027565, 0.005101829712, 0.1726177391, 0.01821153936, 0.02086189578, 0.02620722293, 0.1130748688, 10.69792721]
+  },
+  "n_d": 1.333403,
+  "v_d": 55.76,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "M. Daimon and A. Masumura. Measurement of the refractive index of distilled water from the near-infrared region to the ultraviolet region. Appl. Opt. 46, 3811-3820 (2007)",
+    "doi": "10.1364/AO.46.003811",
+    "data": "refractiveindex.info database (CC0), main/H2O/nk/Daimon-20.0C"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "sapphire-o",
+  "aliases": ["Al2O3-o"],
+  "composition": "Al2O3",
+  "axis": "ordinary",
+  "range_nm": [200.0, 5000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 1.4313493, 0.0726631, 0.65054713, 0.1193242, 5.3414021, 18.028251]
+  },
+  "n_d": 1.768172,
+  "v_d": 72.309,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "I. H. Malitson and M. J. Dodge. Refractive index and birefringence of synthetic sapphire. J. Opt. Soc. Am. 62, 1405 (1972)",
+    "data": "refractiveindex.info database (CC0), main/Al2O3/nk/Malitson-o"
+  }
+}

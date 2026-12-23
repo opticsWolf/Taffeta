@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "E48R",
+  "aliases": ["ZEONEX E48R"],
+  "vendor": "Zeon",
+  "composition": "cyclo-olefin polymer (COP)",
+  "range_nm": [404.656, 1548.1],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.30106078, -0.000128756306, 0.0152770469, -0.000302038756, 7.89711444e-05, -4.1310096e-06]
+  },
+  "n_d": 1.531131,
+  "v_d": 55.754,
+  "density_g_per_cm3": 1.01,
+  "source": {
+    "reference": "Zeon, ZEONEX E48R",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

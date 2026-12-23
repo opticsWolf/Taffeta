@@ -27,6 +27,7 @@
 //!   pressure, rebuilt per environment by [`AirMaterial`];
 //!   [`thermal`] is Schott's TIE-19 `dn/dT` over any model;
 //!   [`model_glass`] fits a glass from `n_d` and `V_d` alone.
+//! - [`optical_material`](mod@optical_material) is plastics, crystals, adhesives and liquids, built in.
 //! - [`glass_record`] is Taffeta's own glass definition, one JSON file per
 //!   glass. Every catalogue glass in this crate is a [`GlassRecord`]: the
 //!   vendor catalogues in `data/glass` ([`load_glass_dir`]), the glasses
@@ -70,6 +71,7 @@ pub mod dispersion;
 pub mod film;
 pub mod glass_record;
 pub mod model_glass;
+pub mod optical_material;
 pub mod presets;
 pub mod refindex;
 pub mod table;
@@ -82,6 +84,9 @@ pub use dispersion::{Cauchy, Conrady, DrudeLorentz, Herzberger, Oscillator, Refi
 pub use film::{FilmForm, FilmRecord, film, film_library, films, load_film};
 pub use glass_record::{GlassDirectory, GlassRecord, load_glass, load_glass_dir};
 pub use model_glass::ModelGlass;
+pub use optical_material::{
+    MaterialClass, MaterialRecord, load_optical_material, optical_material, optical_material_library, optical_materials,
+};
 pub use presets::presets;
 pub use refindex::{Directory, RefindexSource, load_refindex, load_refindex_dir, load_refindex_dir_in, parse_refindex};
 pub use table::{Absorbing, Interpolation, OutOfRange, SampleTable, Table, TableError};

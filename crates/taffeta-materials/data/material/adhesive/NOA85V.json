@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA85V",
+  "aliases": ["NOA 85V"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.484
+  },
+  "uncured_index": 1.447,
+  "source": {
+    "reference": "Norland Products, NOA 85V data sheet",
+    "data": "norlandproducts.com"
+  }
+}

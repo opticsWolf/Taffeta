@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "LBO-alpha",
+  "aliases": ["LiB3O5-alpha"],
+  "composition": "LiB3O5",
+  "axis": "alpha",
+  "range_nm": [289.4, 1064.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 4,
+    "coefficients": [2.45768, 0.0098877, 0.0, 0.026095, 1.0, 0.0, 0.0, 0.0, 1.0, -0.013847, 2.0]
+  },
+  "n_d": 1.576034,
+  "v_d": 71.877,
+  "source": {
+    "reference": "C Chen, Y. Wu, A. Jiang, B. Wu, G. You, R. Li, S. Lin. New nonlinear-optical crystal: LiB3O5. J Opt. Soc. Am. 6, 616-621 (1989)",
+    "doi": "10.1364/JOSAB.6.000616",
+    "data": "refractiveindex.info database (CC0), main/LiB3O5/nk/Chen-alpha"
+  }
+}

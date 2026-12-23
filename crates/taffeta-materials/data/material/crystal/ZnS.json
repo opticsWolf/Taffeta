@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "ZnS",
+  "aliases": ["zinc sulfide"],
+  "composition": "ZnS",
+  "range_nm": [405.0, 13000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 4,
+    "coefficients": [8.393, 0.14383, 0.0, 0.2421, 2.0, 4430.99, 0.0, 36.71, 2.0]
+  },
+  "n_d": 2.367694,
+  "v_d": 15.43,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "M. Debenham. Refractive indices of zinc sulfide in the 0.405-13-µm wavelength range. Appl. Opt., 23, 2238-2239 (1984)",
+    "doi": "10.1364/AO.23.002238",
+    "data": "refractiveindex.info database (CC0), main/ZnS/nk/Debenham"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "YAG",
+  "aliases": ["Y3Al5O12"],
+  "composition": "Y3Al5O12",
+  "range_nm": [400.0, 5000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 2.282, 0.01185, 3.27644, 282.734]
+  },
+  "n_d": 1.832787,
+  "v_d": 52.575,
+  "source": {
+    "reference": "D. E. Zelmon, D. L. Small and R. Page. Refractive-index measurements of undoped yttrium aluminum garnet from 0.4 to 5.0 μm. Appl. Opt. 37, 4933-4935 (1998)",
+    "doi": "10.1364/AO.37.004933",
+    "data": "refractiveindex.info database (CC0), main/Y3Al5O12/nk/Zelmon"
+  }
+}

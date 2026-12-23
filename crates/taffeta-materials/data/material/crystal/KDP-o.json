@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "KDP-o",
+  "aliases": ["KH2PO4-o"],
+  "composition": "KH2PO4",
+  "axis": "ordinary",
+  "range_nm": [213.8, 1529.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 4,
+    "coefficients": [2.259276, 13.00522, 2.0, 400.0, 1.0, 0.01008956, 0.0, 0.0129426, 1.0]
+  },
+  "n_d": 1.509439,
+  "v_d": 56.299,
+  "temperature_c": 25.0,
+  "source": {
+    "reference": "F. Zernike, Jr. Refractive indices of ammonium dihydrogen phosphate and potassium dihydrogen phosphate between 2000 Å and 1.5 µ. J. Opt. Soc. Am. 54, 1215-1219 (1964).",
+    "doi": "10.1364/JOSA.54.001215",
+    "data": "refractiveindex.info database (CC0), main/KH2PO4/nk/Zernike-o"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "quartz-o",
+  "composition": "SiO2, crystalline",
+  "axis": "ordinary",
+  "range_nm": [198.0, 2053.1],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.28604141, 1.07044083, 0.0100585997, 1.10202242, 100.0]
+  },
+  "n_d": 1.544276,
+  "v_d": 69.689,
+  "source": {
+    "reference": "G. Ghosh. Dispersion-equation coefficients for the refractive index and birefringence of calcite and quartz crystals. Opt. Commun. 163, 95-102 (1999)",
+    "doi": "10.1016/S0030-4018(99)00091-7",
+    "data": "refractiveindex.info database (CC0), main/SiO2/nk/Ghosh-o"
+  }
+}

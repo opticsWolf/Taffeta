@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "RTV615",
+  "vendor": "Momentive",
+  "composition": "polydimethylsiloxane (PDMS)",
+  "range_nm": [350.0, 700.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 1.0057, 0.013217]
+  },
+  "n_d": 1.430292,
+  "v_d": 44.436,
+  "source": {
+    "reference": "F. Schneider, J. Draheim, R. Kamberger, U. Wallrabe. Process and material properties of polydimethylsiloxane (PDMS) for Optical MEMS. Sens. Actuators A Phys. 151, 95-99 (2009)",
+    "doi": "10.1016/j.sna.2009.01.026",
+    "data": "refractiveindex.info database (CC0), organic/(C2H6OSi)n - polydimethylsiloxane/nk/Schneider-RTV615"
+  }
+}

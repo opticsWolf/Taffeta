@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "KDP-e",
+  "aliases": ["KH2PO4-e"],
+  "composition": "KH2PO4",
+  "axis": "extraordinary",
+  "range_nm": [213.8, 1529.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 4,
+    "coefficients": [2.132668, 3.2279924, 2.0, 400.0, 1.0, 0.008637494, 0.0, 0.012281, 1.0]
+  },
+  "n_d": 1.468272,
+  "v_d": 70.65,
+  "temperature_c": 25.0,
+  "source": {
+    "reference": "F. Zernike, Jr. Refractive indices of ammonium dihydrogen phosphate and potassium dihydrogen phosphate between 2000 Å and 1.5 µ. J. Opt. Soc. Am. 54, 1215-1219 (1964).",
+    "doi": "10.1364/JOSA.54.001215",
+    "data": "refractiveindex.info database (CC0), main/KH2PO4/nk/Zernike-e"
+  }
+}

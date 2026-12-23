@@ -1,0 +1,20 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "SAN",
+  "composition": "styrene acrylonitrile",
+  "range_nm": [365.0, 1014.0],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.38687023, -0.00123063994, 0.0229467817, 0.000369810122, 2.67577106e-05, 2.84806182e-06]
+  },
+  "n_d": 1.56744,
+  "v_d": 34.812,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "Handbook of Optics Vol. II",
+    "data": "Zemax MISC catalogue"
+  }
+}

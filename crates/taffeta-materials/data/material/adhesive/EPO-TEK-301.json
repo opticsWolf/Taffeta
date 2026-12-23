@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "EPO-TEK-301",
+  "aliases": ["EPO-TEK 301"],
+  "vendor": "Epoxy Technology",
+  "composition": "two-component epoxy, cured",
+  "single_index": {
+    "n": 1.519,
+    "wavelength_nm": 589.0
+  },
+  "source": {
+    "reference": "Epoxy Technology, EPO-TEK 301 technical data sheet",
+    "data": "manufacturer's data sheet"
+  }
+}

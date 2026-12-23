@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "rutile-e",
+  "composition": "TiO2, rutile",
+  "axis": "extraordinary",
+  "range_nm": [430.0, 1530.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 4,
+    "coefficients": [7.197, 0.3322, 0.0, 0.0843, 1.0, 0.0, 0.0, 0.0, 1.0]
+  },
+  "n_d": 2.910351,
+  "v_d": 9.222,
+  "source": {
+    "reference": "J. R. Devore. Refractive indices of rutile and sphalerite. J. Opt. Soc. Am. 41, 416-419 (1951)",
+    "doi": "10.1364/JOSA.41.000416",
+    "data": "refractiveindex.info database (CC0), main/TiO2/nk/Devore-e"
+  }
+}

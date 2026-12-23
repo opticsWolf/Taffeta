@@ -1,0 +1,20 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "GaAs",
+  "aliases": ["gallium arsenide"],
+  "composition": "GaAs",
+  "range_nm": [970.0, 17000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [4.372514, 5.466742, 0.4431307, 0.0242996, 0.8746453, 1.957522, 36.9166]
+  },
+  "temperature_c": 22.0,
+  "source": {
+    "reference": "T. Skauli, P. S. Kuo, K. L. Vodopyanov, T. J. Pinguet, O. Levi, L. A. Eyres, J. S. Harris, M. M. Fejer, B. Gerard, L. Becouarn, E. Lallier. Improved dispersion relations for GaAs and applications to nonlinear optics. J. Appl. Phys., 94, 6447-6455 (2003)",
+    "doi": "10.1063/1.1621740",
+    "data": "refractiveindex.info database (CC0), main/GaAs/nk/Skauli"
+  }
+}

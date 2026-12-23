@@ -1,0 +1,17 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "adhesive",
+  "name": "NOA1639H",
+  "aliases": ["NOA 1639H"],
+  "vendor": "Norland",
+  "composition": "UV-curing adhesive, cured",
+  "single_index": {
+    "n": 1.639
+  },
+  "uncured_index": 1.61,
+  "source": {
+    "reference": "Norland Products, NOA 1639H data sheet",
+    "data": "norlandproducts.com"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "MgO",
+  "aliases": ["magnesium oxide"],
+  "composition": "MgO",
+  "range_nm": [360.0, 5400.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 4,
+    "coefficients": [2.956362, 0.0219577, 0.0, 0.01428322, 1.0, 0.0, 0.0, 0.0, 1.0, -0.01062387, 2.0, -2.04968e-05, 4.0]
+  },
+  "n_d": 1.737539,
+  "v_d": 53.229,
+  "temperature_c": 23.3,
+  "source": {
+    "reference": "R. E. Stephens and I. H. Malitson. Index of refraction of magnesium oxide. J. Res. Natl. Bur. Stand. 49 249-252 (1952)",
+    "doi": "10.6028/jres.049.025",
+    "data": "refractiveindex.info database (CC0), main/MgO/nk/Stephens"
+  }
+}

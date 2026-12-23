@@ -1,0 +1,32 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "APL5016SL",
+  "aliases": ["APEL APL5016SL"],
+  "vendor": "Mitsui Chemicals",
+  "composition": "cyclic olefin copolymer (COC)",
+  "range_nm": [404.7, 1553.7],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.34388171, -0.00134170245, 0.0139335113, 0.000332017643, -2.36112754e-05, 2.17877793e-06]
+  },
+  "n_d": 1.544715,
+  "v_d": 55.859,
+  "temperature_c": 20.0,
+  "thermo_optic": {
+    "d0": -0.00020322,
+    "d1": -2.0776e-07,
+    "d2": -2.8405e-10,
+    "e0": -6.5776e-07,
+    "e1": 6.4189e-09,
+    "lambda_tk_um": 0.32819,
+    "reference_temperature_c": 20.0
+  },
+  "density_g_per_cm3": 1.0461,
+  "source": {
+    "reference": "Mitsui Chemicals, APEL APL5016SL",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  }
+}

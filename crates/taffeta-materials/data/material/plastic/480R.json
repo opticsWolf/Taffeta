@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "480R",
+  "aliases": ["ZEONEX 480R"],
+  "vendor": "Zeon",
+  "composition": "cyclo-olefin polymer (COP)",
+  "range_nm": [404.656, 1548.1],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.28513946, -0.000713166355, 0.0138969692, 1.79078997e-05, 3.40716088e-05, -1.92359386e-06]
+  },
+  "n_d": 1.52512,
+  "v_d": 56.282,
+  "density_g_per_cm3": 1.01,
+  "source": {
+    "reference": "Zeon, ZEONEX 480R",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

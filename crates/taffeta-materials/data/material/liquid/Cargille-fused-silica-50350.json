@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "liquid",
+  "name": "Cargille-fused-silica-50350",
+  "vendor": "Cargille",
+  "composition": "index matching liquid",
+  "range_nm": [225.0, 1550.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.446902, 0.00398963, -2.0, 3.757747e-05, -4.0]
+  },
+  "n_d": 1.458774,
+  "v_d": 56.716,
+  "temperature_c": 25.0,
+  "source": {
+    "reference": "Fused Silica Matching Liquid Code 50350 Data Sheet 30-NOV-17 (obtained from https://www.cargille.com)",
+    "data": "refractiveindex.info database (CC0), specs/cargille/index-matching liquids/nk/fused_silica_matching_liquid-50350"
+  }
+}

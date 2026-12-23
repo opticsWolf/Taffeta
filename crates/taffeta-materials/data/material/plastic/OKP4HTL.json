@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "OKP4HTL",
+  "vendor": "Osaka Gas Chemicals",
+  "composition": "polyester (O-PET)",
+  "range_nm": [404.656, 1013.98],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.55219289, 6.51281952e-05, 0.0357452103, 0.000849831079, 8.47776721e-05, 1.58990204e-05]
+  },
+  "n_d": 1.632809,
+  "v_d": 23.336,
+  "source": {
+    "reference": "Osaka Gas Chemicals, OKP OKP4HTL",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

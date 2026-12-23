@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "PC",
+  "aliases": ["polycarbonate", "POLYCARB"],
+  "composition": "polycarbonate",
+  "range_nm": [436.8, 1052.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 1.4182, 0.021304]
+  },
+  "n_d": 1.584763,
+  "v_d": 27.858,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "N. Sultanova, S. Kasarova, I. Nikolov. Dispersion properties of optical polymers. Acta Physica Polonica A 116, 585-587 (2009)",
+    "data": "refractiveindex.info database (CC0), organic/(C16H14O3)n - polycarbonate/nk/Sultanova"
+  }
+}

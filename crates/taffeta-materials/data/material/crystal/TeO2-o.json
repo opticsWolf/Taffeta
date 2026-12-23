@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "TeO2-o",
+  "composition": "TeO2, paratellurite",
+  "axis": "ordinary",
+  "range_nm": [400.0, 1000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 2.584, 0.1342, 1.157, 0.2638]
+  },
+  "n_d": 2.274935,
+  "v_d": 16.223,
+  "source": {
+    "reference": "N. Uchida. Optical properties of single-crystal paratellurite (TeO2). Phys. Rev.B 4, 3736-3745 (1971)",
+    "doi": "10.1103/PhysRevB.4.3736",
+    "data": "refractiveindex.info database (CC0), main/TeO2/nk/Uchida-o"
+  }
+}

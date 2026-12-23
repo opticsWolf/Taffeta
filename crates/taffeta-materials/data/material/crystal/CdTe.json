@@ -1,0 +1,20 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "CdTe",
+  "aliases": ["cadmium telluride"],
+  "composition": "CdTe",
+  "range_nm": [6000.0, 22000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 6.1977889, 0.1005326, 3.2243821, 5279.518]
+  },
+  "temperature_c": 27.0,
+  "source": {
+    "reference": "A. G. DeBell, E. L. Dereniak, J. Harvey, J. Nissley, J. Palmer, A. Selvarajan, W. L. Wolfe. Cryogenic refractive indices and temperature coefficients of cadmium telluride from 6 µm to 22 µm. Appl. Opt. 18, 3114-3115 (1979)",
+    "doi": "10.1364/AO.18.003114",
+    "data": "refractiveindex.info database (CC0), main/CdTe/nk/DeBell-300K"
+  }
+}

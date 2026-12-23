@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "T62R",
+  "aliases": ["ZEONEX T62R"],
+  "vendor": "Zeon",
+  "composition": "cyclo-olefin polymer (COP)",
+  "range_nm": [404.656, 1548.1],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.31802625, -0.000547948981, 0.0148220131, -0.000144792903, 6.29788296e-05, -3.75442664e-06]
+  },
+  "n_d": 1.536497,
+  "v_d": 55.981,
+  "density_g_per_cm3": 1.03,
+  "source": {
+    "reference": "Zeon, ZEONEX T62R",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

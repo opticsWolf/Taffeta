@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "KTP-gamma",
+  "aliases": ["KTiOPO4-gamma"],
+  "composition": "KTiOPO4",
+  "axis": "gamma",
+  "range_nm": [430.0, 3540.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 4,
+    "coefficients": [4.59423, 0.06206, 0.0, 0.04763, 1.0, 110.80672, 0.0, 86.12171, 1.0]
+  },
+  "n_d": 1.873755,
+  "v_d": 19.383,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "K. Kato and E. Takaoka. Sellmeier and thermo-optic dispersion formulas for KTP. Appl. Opt. 41, 5040-5044 (2002).",
+    "doi": "10.1364/AO.41.005040",
+    "data": "refractiveindex.info database (CC0), main/KTiOPO4/nk/Kato-gamma"
+  }
+}

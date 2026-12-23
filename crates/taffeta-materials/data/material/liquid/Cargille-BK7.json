@@ -1,0 +1,21 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "liquid",
+  "name": "Cargille-BK7",
+  "vendor": "Cargille",
+  "composition": "index matching liquid",
+  "range_nm": [350.0, 1550.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 5,
+    "coefficients": [1.502639, 0.004708942, -2.0, 6.367045e-05, -4.0]
+  },
+  "n_d": 1.516813,
+  "v_d": 52.795,
+  "temperature_c": 25.0,
+  "source": {
+    "reference": "BK-7 Matching Liquid Data Sheet 27-March-2023 (obtained from https://www.cargille.com)",
+    "data": "refractiveindex.info database (CC0), specs/cargille/index-matching liquids/nk/BK7_matching_liquid"
+  }
+}

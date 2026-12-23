@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "EP4500",
+  "aliases": ["Iupizeta EP4500"],
+  "vendor": "Mitsubishi Gas Chemical",
+  "composition": "special polycarbonate",
+  "range_nm": [404.656, 1083.03],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "sellmeier_1",
+    "coefficients": [0.155937061, 0.0692334117, 1.35648029, 0.014808796, 19704.6024, 11955227.5]
+  },
+  "n_d": 1.616094,
+  "v_d": 25.795,
+  "source": {
+    "reference": "Mitsubishi Gas Chemical, Iupizeta EP4500",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "LiNbO3-o",
+  "composition": "LiNbO3, congruent",
+  "axis": "ordinary",
+  "range_nm": [400.0, 5000.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 2.6734, 0.01764, 1.229, 0.05914, 12.614, 474.6]
+  },
+  "n_d": 2.300268,
+  "v_d": 18.742,
+  "temperature_c": 21.0,
+  "source": {
+    "reference": "D. E. Zelmon, D. L. Small, D. Jundt. Infrared corrected Sellmeier coefficients for congruently grown lithium niobate and 5 mol.% magnesium oxide-doped lithium niobate. J. Opt. Soc. Am. B 14, 3319-3322 (1997)",
+    "doi": "10.1364/JOSAB.14.003319",
+    "data": "refractiveindex.info database (CC0), main/LiNbO3/nk/Zelmon-o"
+  }
+}

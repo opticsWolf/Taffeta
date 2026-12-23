@@ -1,0 +1,20 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "crystal",
+  "name": "PbF2",
+  "aliases": ["lead fluoride"],
+  "composition": "PbF2",
+  "range_nm": [300.0, 11900.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 0.66959342, 0.00034911, 1.3086319, 0.17144455, 0.01670641, 0.28125513, 2007.8865, 796.67469]
+  },
+  "n_d": 1.76652,
+  "v_d": 28.51,
+  "source": {
+    "reference": "I. H. Malitson and M. J. Dodge. Refraction and dispersion of lead fluoride, J. Opt. Soc. Am. 59, 500A (1969) (as cited in Handbook of Optics, 2nd edition, Vol. 2. McGraw-Hill 1994)",
+    "data": "refractiveindex.info database (CC0), main/PbF2/nk/Malitson"
+  }
+}

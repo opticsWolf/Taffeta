@@ -1,0 +1,32 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "F52R",
+  "aliases": ["ZEONEX F52R"],
+  "vendor": "Zeon",
+  "composition": "cyclo-olefin polymer (COP)",
+  "range_nm": [404.656, 1548.1],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.3115288, -0.00042264186, 0.0156229604, -0.00044671491, 0.000104210068, -5.54635812e-06]
+  },
+  "n_d": 1.534611,
+  "v_d": 56.072,
+  "temperature_c": 25.0,
+  "thermo_optic": {
+    "d0": -0.00021088,
+    "d1": -2.0105e-08,
+    "d2": 6.5168e-10,
+    "e0": 1.9288e-06,
+    "e1": 1.7439e-08,
+    "lambda_tk_um": -0.080414,
+    "reference_temperature_c": 25.0
+  },
+  "density_g_per_cm3": 1.02,
+  "source": {
+    "reference": "Zeon, ZEONEX F52R",
+    "data": "Zemax-format plastics catalogue PLASTIC2022.AGF, distributed with DeepLens (Apache-2.0)"
+  }
+}
