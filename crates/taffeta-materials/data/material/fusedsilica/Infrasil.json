@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "Infrasil",
+  "aliases": ["Infrasil-301", "Infrasil-302", "Herasil", "Herasil-102", "Homosil", "HOQ"],
+  "vendor": "Heraeus",
+  "composition": "SiO2, fused natural quartz",
+  "range_nm": [202.54, 3500.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 0.47652307, 0.00284888095, 0.627786368, 0.0118369052, 0.872274404, 95.6856012]
+  },
+  "n_d": 1.458563,
+  "v_d": 67.665,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "Heraeus, Quartz Glass for Optics, Data and Properties",
+    "data": "data sheet, copies at UQG Optics and WISAG; wavelength range from Heraeus's Zemax catalogue"
+  },
+  "notes": "One formula for Infrasil, Herasil, Homosil and HOQ, all melted from natural quartz."
+}

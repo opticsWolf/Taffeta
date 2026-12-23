@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "HPFS-7979",
+  "aliases": ["HPFS 7979", "Corning 7979", "C7979", "HPFS-8655", "HPFS 8655", "Corning 8655", "C8655"],
+  "vendor": "Corning",
+  "composition": "SiO2, synthetic fused silica, low OH",
+  "range_nm": [184.95, 2326.05],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 0.03550277875, -0.004826183477, 0.7353314507, 0.005808687673, 0.33345603, 0.01399572492, 0.9269506614, 101.2182926]
+  },
+  "n_d": 1.458527,
+  "v_d": 67.809,
+  "temperature_c": 22.0,
+  "source": {
+    "reference": "Corning, HPFS Fused Silica, product information, codes 7979 and 8655",
+    "data": "data sheet, copy at Edmund Optics"
+  },
+  "notes": "Corning gives one formula for both codes, measured in nitrogen at 1 atm. dn/dT at 20-25 °C is 10.2e-6/K at the d line."
+}

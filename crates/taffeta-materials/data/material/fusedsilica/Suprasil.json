@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "Suprasil",
+  "aliases": ["Suprasil-1", "Suprasil-2", "Suprasil-311", "Suprasil-312", "Suprasil-300", "Suprasil-3001", "Suprasil-3002", "Spectrosil", "Spectrosil-2000"],
+  "vendor": "Heraeus",
+  "composition": "SiO2, synthetic fused silica",
+  "range_nm": [190.0, 3500.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 0.473115591, 0.012995717, 0.631038719, 0.0041280922, 0.906404498, 98.7685322]
+  },
+  "n_d": 1.458464,
+  "v_d": 67.878,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "Heraeus, Quartz Glass for Optics, Data and Properties",
+    "data": "data sheet, copies at UQG Optics and WISAG; wavelength range from Heraeus's Zemax catalogue"
+  },
+  "notes": "One formula for the whole Suprasil family and Spectrosil. The grades differ in OH content and so in absorption near 1.4, 2.2 and 2.7 µm."
+}

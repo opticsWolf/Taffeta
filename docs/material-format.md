@@ -1,6 +1,6 @@
 # Taffeta optical material files
 
-Plastics, crystals, adhesives and liquids: one JSON file per material in
+Plastics, crystals, fused silica, adhesives and liquids: one JSON file per material in
 `crates/taffeta-materials/data/material/<class>`. Glasses are in `data/glass`
 ([glass-format.md](glass-format.md)), coating films in `data/film`
 ([film-format.md](film-format.md)).
@@ -9,6 +9,7 @@ Plastics, crystals, adhesives and liquids: one JSON file per material in
 |---|---|---:|---:|
 | Optical plastics | `plastics` | 49 | 48 |
 | Crystals, semiconductors and infrared materials | `crystals` | 48 | 48 |
+| Fused silica and fused quartz | `fusedsilica` | 12 | 12 |
 | Cements and adhesives, cured | `adhesives` | 82 | 6 |
 | Immersion and index-matching liquids | `liquids` | 8 | 7 |
 
@@ -35,7 +36,7 @@ also be added to the list in `src/optical_material.rs`, which a test checks.
 | Field | Meaning |
 |---|---|
 | `format`, `version` | `"taffeta-material"`, `1` |
-| `class` | `plastic`, `crystal`, `adhesive` or `liquid`, equal to the folder |
+| `class` | `plastic`, `crystal`, `fusedsilica`, `adhesive` or `liquid`, equal to the folder |
 | `name`, `aliases` | unique over all classes, ignoring case; `name` is the file name |
 | `vendor`, `composition` | the maker of a commercial product; what it is |
 | `axis` | the ray or principal axis of a birefringent crystal, one file each |
@@ -75,4 +76,30 @@ the end of their range.
 
 A birefringent crystal has no entry without a ray: use `sapphire-o` or
 `sapphire-e`. For KTP and LBO the axes are `alpha`, `beta` and `gamma`, in
-order of increasing index. `quartz` is crystalline; fused silica is in `presets()`.
+order of increasing index. `quartz` is crystalline; for the glass see below.
+
+## Fused silica
+
+| File | Also found as | n_d | V_d | Range, nm |
+|---|---|---:|---:|---|
+| `fused-silica` | `fused silica`, `UVFS`, `F_SILICA`, `SILICA` | 1.458464 | 67.82 | 210-3710 |
+| `HPFS-7979` | `C7979`, `HPFS-8655`, `C8655` | 1.458527 | 67.81 | 184.95-2326.05 |
+| `HPFS-7980` | `C7980` | 1.458467 | 67.80 | 184.95-1128.95 |
+| `Infrasil` | `Infrasil-301`, `Infrasil-302`, `Herasil`, `Herasil-102`, `Homosil`, `HOQ` | 1.458563 | 67.67 | 202.54-3500 |
+| `Lithosil` | `Lithosil-Q0`, `Lithosil-Q1`, `Lithosil-Q2`, `Lithosil-QT` | 1.458435 | 67.79 | 193-2325.59 |
+| `NIFS-A` | `NIFS-S`, `NIFS-U` | 1.458477 | 67.83 | 184.89-2325.42 |
+| `NIFS-V` |  | 1.458564 | 67.86 | 184.89-2325.42 |
+| `SK-1300` |  | 1.458567 | 67.84 | 365.015-2325.42 |
+| `SK-1310` |  | 1.458663 | 67.86 | 365.015-2325.42 |
+| `Suprasil` | `Suprasil-1`, `Suprasil-2`, `Suprasil-311`, `Suprasil-312`, `Suprasil-300`, `Suprasil-3001`, `Suprasil-3002`, `Spectrosil`, `Spectrosil-2000` | 1.458464 | 67.88 | 190-3500 |
+| `Tosoh-ED-H` |  | 1.458611 | 67.76 | 184.95-1530 |
+| `Tosoh-ES` | `Tosoh-ESL-1`, `Tosoh-ESL-1000`, `Tosoh-ESL-2`, `Tosoh-ESL-2000` | 1.458497 | 67.73 | 184.95-1530 |
+
+- `fused-silica` is Malitson's formula, the one to use when the grade is unknown.
+- The makers differ by up to 2e-4 in `n_d`. Part of this is the temperature of the
+  data, 20 to 25 °C (`temperature_c`), at about 1e-5 per K.
+- Makers often give one formula for several grades. The grades then differ in
+  absorption, homogeneity and laser resistance, which the files do not describe.
+- `Lithosil`, `NIFS-V` and `NIFS-A` follow the temperature; the others have no
+  thermal model.
+- `SK-1300` and `SK-1310` are also in `data/glass/ohara`, with the same formula.

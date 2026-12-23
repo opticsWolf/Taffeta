@@ -27,7 +27,8 @@
 //!   pressure, rebuilt per environment by [`AirMaterial`];
 //!   [`thermal`] is Schott's TIE-19 `dn/dT` over any model;
 //!   [`model_glass`] fits a glass from `n_d` and `V_d` alone.
-//! - [`optical_material`](mod@optical_material) is plastics, crystals, adhesives and liquids, built in.
+//! - [`optical_material`](mod@optical_material) is plastics, crystals, fused silica, adhesives and
+//!   liquids, built in.
 //! - [`glass_record`] is Taffeta's own glass definition, one JSON file per
 //!   glass. Every catalogue glass in this crate is a [`GlassRecord`]: the
 //!   vendor catalogues in `data/glass` ([`load_glass_dir`]), the glasses

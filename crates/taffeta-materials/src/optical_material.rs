@@ -1,5 +1,5 @@
-//! Optical materials that are not glasses: plastics, crystals, adhesives and
-//! liquids, one JSON file each.
+//! Optical materials outside the glass catalogues: plastics, crystals, fused
+//! silica, adhesives and liquids, one JSON file each.
 //!
 //! A [`MaterialRecord`] holds a dispersion formula with its range and source.
 //! `docs/material-format.md` describes the fields. The files of this crate's
@@ -53,6 +53,7 @@ macro_rules! material_files {
 material_files![
     "plastic": "330R", "350R", "480R", "AD5503", "APL5013VH", "APL5014", "APL5014CL", "APL5014GH", "APL5014XH", "APL5015AL", "APL5016SL", "APL5514ML", "COC", "CR-39", "E48R", "EP10000", "EP3500", "EP4500", "EP5000", "EP6000", "EP7000", "EP7500", "EP8000", "EP9000", "F3500", "F4520", "F52R", "K22R", "K26R", "NAS-21", "OKP-A2", "OKP1", "OKP4", "OKP4HT", "OKP4HTL", "OPTOREZ-1330", "PC", "PEI", "PET", "PMMA", "PS", "RTV615", "SAN", "SP-1516", "SP-3810", "SP-5580", "SP5590", "Sylgard-184", "T62R";
     "crystal": "AgCl", "BaF2", "BBO-e", "BBO-o", "CaF2", "calcite-e", "calcite-o", "CdTe", "CsBr", "CsI", "GaAs", "Ge", "KBr", "KCl", "KDP-e", "KDP-o", "KRS-5", "KTP-alpha", "KTP-beta", "KTP-gamma", "LBO-alpha", "LBO-beta", "LBO-gamma", "LiF", "LiNbO3-e", "LiNbO3-o", "MgF2-e", "MgF2-o", "MgO", "NaCl", "NaF", "PbF2", "quartz-e", "quartz-o", "rutile-e", "rutile-o", "sapphire-e", "sapphire-o", "Si", "spinel", "SrF2", "TeO2-e", "TeO2-o", "YAG", "YVO4-e", "YVO4-o", "ZnS", "ZnSe";
+    "fusedsilica": "fused-silica", "HPFS-7979", "HPFS-7980", "Infrasil", "Lithosil", "NIFS-A", "NIFS-V", "SK-1300", "SK-1310", "Suprasil", "Tosoh-ED-H", "Tosoh-ES";
     "adhesive": "Dymax-OP-29", "EPO-TEK-301", "EPO-TEK-MED-353ND", "Loctite-3526", "NBA107", "NBA108", "NBA108H", "NOA1315", "NOA132", "NOA1327", "NOA1328", "NOA133", "NOA1348", "NOA136", "NOA13685", "NOA1369", "NOA1375", "NOA13775", "NOA138", "NOA13825", "NOA139", "NOA141", "NOA142", "NOA1422", "NOA1422H", "NOA144", "NOA1442", "NOA1442H", "NOA145", "NOA1459", "NOA146H", "NOA147", "NOA148", "NOA1485", "NOA1492", "NOA1504", "NOA1533", "NOA160", "NOA161H", "NOA1622H", "NOA1624", "NOA1639H", "NOA165H", "NOA1665", "NOA168H", "NOA170", "NOA170C", "NOA170F", "NOA60", "NOA61", "NOA63", "NOA65", "NOA68", "NOA68T", "NOA68TH", "NOA68THA", "NOA71", "NOA72", "NOA73", "NOA74", "NOA74H", "NOA75", "NOA76", "NOA78", "NOA81", "NOA83H", "NOA83HA", "NOA84", "NOA85", "NOA85V", "NOA86", "NOA86H", "NOA86HA", "NOA86HO", "NOA86S", "NOA86TH", "NOA86TKH", "NOA86TLH", "NOA86UV", "NOA86UVH", "NOA87", "NOA88";
     "liquid": "Cargille-acrylic", "Cargille-acrylic-double", "Cargille-BK7", "Cargille-fused-silica-06350", "Cargille-fused-silica-50350", "glycerol", "IML150", "water";
 ];
@@ -65,6 +66,8 @@ pub enum MaterialClass {
     Plastic,
     /// Crystals and semiconductors, including infrared materials.
     Crystal,
+    /// Fused silica and fused quartz, by maker.
+    FusedSilica,
     /// Cements and adhesives, in the cured state.
     Adhesive,
     /// Immersion and index-matching liquids.
@@ -73,7 +76,13 @@ pub enum MaterialClass {
 
 impl MaterialClass {
     /// Every class.
-    pub const ALL: [Self; 4] = [Self::Plastic, Self::Crystal, Self::Adhesive, Self::Liquid];
+    pub const ALL: [Self; 5] = [
+        Self::Plastic,
+        Self::Crystal,
+        Self::FusedSilica,
+        Self::Adhesive,
+        Self::Liquid,
+    ];
 
     /// The catalogue scope of the class in [`optical_material_library`].
     #[must_use]
@@ -81,6 +90,7 @@ impl MaterialClass {
         match self {
             Self::Plastic => "plastics",
             Self::Crystal => "crystals",
+            Self::FusedSilica => "fusedsilica",
             Self::Adhesive => "adhesives",
             Self::Liquid => "liquids",
         }
@@ -142,7 +152,7 @@ pub struct MaterialSource {
     pub data: String,
 }
 
-/// One plastic, crystal, adhesive or liquid.
+/// One plastic, crystal, fused silica, adhesive or liquid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialRecord {
@@ -297,7 +307,7 @@ static LIBRARY: LazyLock<MaterialLibrary> = LazyLock::new(|| {
     library
 });
 
-/// The built-in plastics, crystals, adhesives and liquids, by class and name.
+/// The built-in plastics, crystals, fused silicas, adhesives and liquids, by class and name.
 #[must_use]
 pub fn optical_materials() -> &'static [MaterialRecord] {
     &MATERIALS
@@ -445,6 +455,16 @@ mod tests {
             ("NOA65", 365.0, 1.5487, 1e-4),   // Thorlabs
             ("NOA65", 1064.8, 1.51112, 1e-4),
             ("NOA81", 546.0, 1.5692, 1e-3),   // UCF dissertation
+            ("HPFS-7980", 184.95, 1.575017, 3e-6), // the makers' data sheets
+            ("HPFS-7980", 1128.95, 1.448866, 3e-6),
+            ("HPFS-8655", 184.95, 1.575091, 3e-6),
+            ("HPFS-7979", 2326.05, 1.433027, 3e-6),
+            ("Lithosil-Q1", 193.0, 1.56080, 1e-5),
+            ("Lithosil", 2325.59, 1.43290, 1e-5),
+            ("NIFS-V", 193.4, 1.56020, 1e-5),
+            ("NIFS-U", 193.4, 1.56013, 1e-5),
+            ("Tosoh-ES", 248.0, 1.50865, 1e-5),
+            ("Tosoh-ED-H", 248.0, 1.50876, 1e-5),
         ] {
             let n = optical_material(name).unwrap().n(nm);
             assert!((n - printed).abs() < tolerance, "{name} {nm} nm: {n}");

@@ -121,8 +121,8 @@ impl Library {
         }
     }
 
-    /// The built-in plastics, crystals, adhesives and liquids that have a
-    /// dispersion formula.
+    /// The built-in plastics, crystals, fused silicas, adhesives and liquids
+    /// that have a dispersion formula.
     #[staticmethod]
     fn optical_materials() -> Self {
         Self {

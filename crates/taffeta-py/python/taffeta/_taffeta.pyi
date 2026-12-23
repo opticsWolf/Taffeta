@@ -251,7 +251,7 @@ class MaterialLibrary:
 
     @staticmethod
     def optical_materials() -> MaterialLibrary:
-        """The built-in plastics, crystals, adhesives and liquids with a dispersion formula."""
+        """The built-in plastics, crystals, fused silicas, adhesives and liquids with a dispersion formula."""
 
     def extend(self, other: MaterialLibrary) -> None:
         """Adds every material of ``other``, replacing entries of the same name."""

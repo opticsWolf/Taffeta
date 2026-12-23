@@ -1,0 +1,33 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "NIFS-A",
+  "aliases": ["NIFS-S", "NIFS-U"],
+  "vendor": "Nikon",
+  "composition": "SiO2, synthetic fused silica",
+  "range_nm": [184.89, 2325.42],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 0.565169763, 0.003823156, 0.422092787, 0.011444418, 0.11689465, 0.015169704, 0.883720207, 96.4254081]
+  },
+  "n_d": 1.458477,
+  "v_d": 67.826,
+  "temperature_c": 22.5,
+  "thermo_optic": {
+    "d0": 2.15e-05,
+    "d1": 3.84e-08,
+    "d2": -5.68e-13,
+    "e0": 3.33e-07,
+    "e1": 3.98e-10,
+    "lambda_tk_um": 0.184,
+    "reference_temperature_c": 22.5
+  },
+  "density_g_per_cm3": 2.2,
+  "source": {
+    "reference": "Nikon, NIFS series synthetic silica glass",
+    "data": "refractiveindex.info database (CC0), specs/hikari/SiO2/NIFS-A"
+  },
+  "notes": "Nikon gives the same formula for the grades A, S and U."
+}

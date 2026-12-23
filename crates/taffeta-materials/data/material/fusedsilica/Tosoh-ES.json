@@ -1,0 +1,24 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "Tosoh-ES",
+  "aliases": ["Tosoh-ESL-1", "Tosoh-ESL-1000", "Tosoh-ESL-2", "Tosoh-ESL-2000"],
+  "vendor": "Tosoh",
+  "composition": "SiO2, synthetic fused silica",
+  "range_nm": [184.95, 1530.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 0.6961852, 0.0685886, 0.4079779, 0.1162043, 0.8974798, 9.8961609]
+  },
+  "n_d": 1.458497,
+  "v_d": 67.729,
+  "temperature_c": 25.0,
+  "density_g_per_cm3": 2.2,
+  "source": {
+    "reference": "Tosoh, Optical Silica Glass",
+    "data": "catalogue from tosoh.com"
+  },
+  "notes": "One formula for the ES grades, measured in dry nitrogen. The range is that of the printed indices. dn/dT in nitrogen at 20-40 °C is 10.6e-6/K at 546 nm."
+}

@@ -52,13 +52,15 @@ source.
 ## Optical material data
 
 `crates/taffeta-materials/data/material` holds published formulas and indices of
-plastics, crystals, adhesives and liquids. Crystals, generic polymers and
+plastics, crystals, fused silica, adhesives and liquids. Crystals, generic polymers and
 matching liquids were read from the refractiveindex.info database (CC0), some
 of them fitted by Taffeta. The commercial plastics come from the catalogue
 `PLASTIC2022.AGF` distributed with [DeepLens](https://github.com/singer-yang/DeepLens)
 (Apache-2.0), two generic ones from Zemax's `MISC` catalogue, and the adhesives
 from data sheets of Norland Products, Epoxy Technology and Dymax, Thorlabs'
-product page and a dissertation. Each file names its source. The values remain
+product page and a dissertation. The fused silicas are from data sheets of
+Corning, SCHOTT Lithotec, Heraeus and Tosoh, the Nikon and OHARA catalogues and
+Malitson's paper. Each file names its source. The values remain
 their publishers' data, and product names are trademarks of their owners.
 
 ## Licence

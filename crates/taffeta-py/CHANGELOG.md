@@ -16,7 +16,7 @@ owner to take.
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as
   the vendor catalogues in `crates/taffeta-materials/data/glass`.
 - **`MaterialLibrary.optical_materials()`** gives the built-in plastics, crystals,
-  adhesives and liquids, and **`MaterialLibrary.extend(other)`** adds one library to
+  fused silicas, adhesives and liquids, and **`MaterialLibrary.extend(other)`** adds one library to
   another.
 - **`AgfCatalog`** uses the reader of the glass converter. It now accepts
   zero-padded `CD` lines and formula 13, reads `TD` in the SI units the files use

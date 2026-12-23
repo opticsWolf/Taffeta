@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "HPFS-7980",
+  "aliases": ["HPFS 7980", "Corning 7980", "C7980"],
+  "vendor": "Corning",
+  "composition": "SiO2, synthetic fused silica",
+  "range_nm": [184.95, 1128.95],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 0.683740494, 0.00460352869, 0.420323613, 0.0133968856, 0.58502748, 64.4932732]
+  },
+  "n_d": 1.458467,
+  "v_d": 67.795,
+  "temperature_c": 22.0,
+  "source": {
+    "reference": "Corning, HPFS Fused Silica, product information, code 7980",
+    "data": "data sheet, copy at Edmund Optics"
+  },
+  "notes": "Measured in nitrogen at 1 atm. Corning fitted no point beyond 1129 nm; use HPFS-7979 or Malitson's `fused-silica` there. dn/dT at 20-25 °C is 10.1e-6/K at the d line."
+}

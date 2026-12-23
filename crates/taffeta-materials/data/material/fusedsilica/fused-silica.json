@@ -1,0 +1,23 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "fused-silica",
+  "aliases": ["fused silica", "UVFS", "F_SILICA", "SILICA"],
+  "composition": "SiO2, synthetic fused silica",
+  "range_nm": [210.0, 3710.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 0.6961663, 0.0684043, 0.4079426, 0.1162414, 0.8974794, 9.896161]
+  },
+  "n_d": 1.458464,
+  "v_d": 67.821,
+  "temperature_c": 20.0,
+  "source": {
+    "reference": "I. H. Malitson. Interspecimen comparison of the refractive index of fused silica. J. Opt. Soc. Am. 55, 1205-1208 (1965)",
+    "doi": "10.1364/JOSA.55.001205",
+    "data": "refractiveindex.info database (CC0), main/SiO2/nk/Malitson"
+  },
+  "notes": "The usual reference when the grade is not known: a mean over specimens of several makers. The same formula as `fused silica` of the presets, and as Zemax's `F_SILICA` and `SILICA`."
+}

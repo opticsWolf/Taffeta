@@ -1,0 +1,33 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "Lithosil",
+  "aliases": ["Lithosil-Q0", "Lithosil-Q1", "Lithosil-Q2", "Lithosil-QT"],
+  "vendor": "SCHOTT Lithotec",
+  "composition": "SiO2, synthetic fused silica",
+  "range_nm": [193.0, 2325.59],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "sellmeier_1",
+    "coefficients": [0.669422575, 0.00448011239, 0.434583937, 0.0132847049, 0.871694723, 95.3414824]
+  },
+  "n_d": 1.458435,
+  "v_d": 67.793,
+  "temperature_c": 20.0,
+  "thermo_optic": {
+    "d0": 2.06e-05,
+    "d1": 2.51e-08,
+    "d2": -2.47e-11,
+    "e0": 3.12e-07,
+    "e1": 4.22e-10,
+    "lambda_tk_um": 0.16,
+    "reference_temperature_c": 20.0
+  },
+  "density_g_per_cm3": 2.2,
+  "source": {
+    "reference": "SCHOTT Lithotec, Optical and technical grades, synthetic fused silica Lithosil",
+    "data": "data sheet, copy at JMC Glass"
+  },
+  "notes": "No longer made. One formula for all grades. Schott's glass catalogue has `LITHOSIL-Q` with slightly different constants, valid from 250 nm."
+}

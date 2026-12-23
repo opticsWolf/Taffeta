@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "SK-1300",
+  "vendor": "OHARA",
+  "composition": "SiO2, synthetic fused silica",
+  "range_nm": [365.015, 2325.42],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "sellmeier_1",
+    "coefficients": [0.792122197, 0.00526428733, 0.312281689, 0.014730178, 0.914368121, 99.87201]
+  },
+  "n_d": 1.458567,
+  "v_d": 67.837,
+  "temperature_c": 25.0,
+  "density_g_per_cm3": 2.2,
+  "source": {
+    "reference": "OHARA glass catalogue, SK-1300",
+    "data": "OHARA_261118.AGF, as in `data/glass/ohara`"
+  }
+}

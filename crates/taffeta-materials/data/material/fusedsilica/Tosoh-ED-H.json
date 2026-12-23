@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "Tosoh-ED-H",
+  "vendor": "Tosoh",
+  "composition": "SiO2, synthetic fused silica, low OH",
+  "range_nm": [184.95, 1530.0],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 1,
+    "coefficients": [0.0, 0.6963511, 0.0685337, 0.4081467, 0.1162167, 0.8974786, 9.8961611]
+  },
+  "n_d": 1.458611,
+  "v_d": 67.757,
+  "temperature_c": 25.0,
+  "source": {
+    "reference": "Tosoh, Optical Silica Glass",
+    "data": "catalogue from tosoh.com"
+  },
+  "notes": "Measured in dry nitrogen. The range is that of the printed indices."
+}

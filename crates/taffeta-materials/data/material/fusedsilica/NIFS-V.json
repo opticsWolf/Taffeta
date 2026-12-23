@@ -1,0 +1,31 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "fusedsilica",
+  "name": "NIFS-V",
+  "vendor": "Nikon",
+  "composition": "SiO2, synthetic fused silica",
+  "range_nm": [184.89, 2325.42],
+  "dispersion": {
+    "model": "refractiveindex",
+    "formula": 2,
+    "coefficients": [0.0, 0.640349086, 0.004253794, 0.374308316, 0.012779842, 0.089750539, 0.014004437, 0.908924481, 99.3231891]
+  },
+  "n_d": 1.458564,
+  "v_d": 67.859,
+  "temperature_c": 22.5,
+  "thermo_optic": {
+    "d0": 2.21e-05,
+    "d1": 3e-08,
+    "d2": -1.14e-12,
+    "e0": 2.52e-07,
+    "e1": 4.92e-10,
+    "lambda_tk_um": 0.235,
+    "reference_temperature_c": 22.5
+  },
+  "density_g_per_cm3": 2.2,
+  "source": {
+    "reference": "Nikon, NIFS series synthetic silica glass",
+    "data": "refractiveindex.info database (CC0), specs/hikari/SiO2/NIFS-V"
+  }
+}

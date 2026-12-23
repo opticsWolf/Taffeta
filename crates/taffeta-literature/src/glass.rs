@@ -5,7 +5,7 @@
 //! names the AGF files do not define, then the source's `.mtrl` material files
 //! (`Materials/**/*.mtrl`) supply the materials the `.optc` files name, and the small `CATALOG`
 //! table in `lensed/core/glass.js` fills any remaining names. Last come Taffeta's own older glasses
-//! (LZOS, Corning, IRphotonics and discontinued CDGM) and its plastics, crystals, adhesives and liquids, again only for
+//! (LZOS, Corning, IRphotonics and discontinued CDGM) and its plastics, crystals, fused silicas, adhesives and liquids, again only for
 //! names that nothing before them defines. Each catalog keeps its own scope
 //! in the [`MaterialLibrary`], so a glass token is still recorded with its source catalogue.
 
