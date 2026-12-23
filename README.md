@@ -22,7 +22,7 @@ diffractive and reflective systems, prismatic components, and any combination of
 
 ## Lens catalogue
 
-[data/lenses](data/lenses/README.md) holds 1,770 lens designs, mostly examples from patents: camera lenses,
+[data/lenses](data/lenses/README.md) holds 1,947 lens designs, mostly examples from patents: camera lenses,
 eyepieces, microscope and endoscope objectives, projection and anamorphic lenses. Each is one self-contained
 JSON file whose glasses are either entries of Taffeta's catalogues or stated by index and Abbe number.
 `cargo run --release --example lens_catalogue -- tessar` loads and lists the matching ones.

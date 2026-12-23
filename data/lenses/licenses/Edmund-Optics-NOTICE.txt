@@ -1,0 +1,12 @@
+Notice for the achromats of Edmund Optics
+
+The lens prescriptions in the folder `achromat` describe catalogue lenses of
+Edmund Optics (https://www.edmundoptics.com). Each file names the stock number.
+The prescription data come from Edmund Optics. Taffeta took them from the
+OpticsDatabase repository (https://github.com/amegahed/OpticsDatabase), which
+distributes them under the MIT License, see OpticsDatabase-MIT.txt.
+
+Edmund Optics has not reviewed or endorsed these files. "Edmund Optics" is a
+trademark of its owner. The files were converted to Taffeta's format; the
+anti-reflection coatings are not included. For purchasing or production, use
+the current data and drawings from Edmund Optics.

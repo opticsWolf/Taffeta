@@ -1,17 +1,19 @@
 # Lens catalogue
 
-1,771 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents.
+1,947 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
+159 are catalogue achromats of Edmund Optics.
 
 | Folder | Lenses | |
 |---|---:|---|
-| `camera` | 1,621 | photographic, cine and phone lenses, primes and zoom positions |
-| `eyepiece` | 52 | |
-| `microscope` | 18 | objectives |
+| `camera` | 1,622 | photographic, cine and phone lenses, primes and zoom positions |
+| `achromat` | 159 | catalogue lenses of Edmund Optics, by stock number |
+| `eyepiece` | 58 | |
+| `microscope` | 19 | objectives |
 | `anamorphic` | 11 | lenses with cylindrical surfaces |
 | `machine-vision` | 8 | |
 | `projection` | 4 | |
-| `telescope` | 3 | |
-| `other` | 54 | the LensLibrary collection, which states no type |
+| `telescope` | 7 | |
+| `other` | 59 | the LensLibrary collection, which states no type, and a few others |
 
 `index.json` lists every lens with its file, name, patents, focal length and f-number.
 
@@ -51,7 +53,7 @@ The surfaces, spacings, clear apertures and glasses are in `instances`. `meta` a
 Every glass in the catalogue is certain in one of two ways:
 
 - **By name**: `{"ref": "N-BK7", "catalogue": "SCHOTT"}`. The source names the glass, and its indices at the
-  F, d and C lines agree with Taffeta's entry to 0.0005 (the largest difference is 0.00015).
+  F, d and C lines agree with Taffeta's entry to 0.0005.
 - **By numbers**: `{"inline": {"name": "1.51633/64.14", "nd": 1.51633, "vd": 64.14}}`. The source, usually a
   patent, prints only the index and the Abbe number. No glass name is guessed. Between the lines the
   dispersion is a model, so treat secondary colour with care.
@@ -66,7 +68,7 @@ aspheres, and designs whose origin does not allow redistribution.
 
 - Clear apertures and stop sizes are often derived from the f-number and field, because patents rarely state them.
 - The object and image distances are not in the files; `bfl_mm` gives the paraxial focus for an infinite object.
-- The stop is the surface with `"stop": true` in its `meta`; 34 lenses have none.
+- The stop is the surface with `"stop": true` in its `meta`; 40 lenses have none.
 - A patent example is not necessarily the lens that was sold.
 
 ## Sources and licences
@@ -74,9 +76,14 @@ aspheres, and designs whose origin does not allow redistribution.
 | Collection | Lenses | Licence |
 |---|---:|---|
 | [os-optics-lens](https://github.com/JunLin615/os-optics-lens) | 1,688 | MIT; 301 of them come from [lens-designs.com](https://www.lens-designs.com/) (MIT) |
+| [OpticsDatabase](https://github.com/amegahed/OpticsDatabase) | 176 | MIT; 159 of them are Edmund Optics catalogue lenses |
 | [LensLibrary](https://github.com/nzhagen/LensLibrary) | 54 | MIT |
 | [lensed](https://github.com/sethgjosephson/lensed) | 29 | Apache-2.0 |
 
 The files were changed from their originals: converted to Taffeta's format, glasses renamed to Taffeta's
 catalogues, focal lengths recomputed. The licence texts are in [licenses/](licenses/) and must stay with the
 files. Product and glass names are trademarks of their owners.
+
+The prescriptions in `achromat` come from Edmund Optics, which has not reviewed or endorsed these files. For
+purchasing or production, use Edmund's current data; see
+[Edmund-Optics-NOTICE.txt](licenses/Edmund-Optics-NOTICE.txt).
