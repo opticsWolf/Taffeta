@@ -171,12 +171,12 @@ mod tests {
         let inside = coating.sample(1.0, 550.0, air, glass, true)?;
         assert!(inside.rs > 0.05 && inside.rs < 0.3, "{inside:?}");
         let error = coating
-            .sample(1.0, 700.0, air, glass, true)
+            .sample(1.0, 1200.0, air, glass, true)
             .err()
             .map(|error| error.to_string());
         let error = error.unwrap_or_default();
         assert!(
-            error.contains("'HfO2' has no index at 700 nm; its range is 124–619.86 nm"),
+            error.contains("'HfO2' has no index at 1200 nm; its range is 124–1100 nm"),
             "{error}"
         );
         Ok(())

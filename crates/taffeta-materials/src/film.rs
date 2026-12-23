@@ -125,7 +125,8 @@ pub struct FilmRecord {
     pub form: FilmForm,
     /// How the sample was made.
     pub process: String,
-    /// The wavelength range of the fit in nm. The model is not used outside it.
+    /// The wavelength range of the model in nm; it is not used outside it. This
+    /// is the range of the fit unless the notes say otherwise.
     pub range_nm: [f64; 2],
     /// The navette model and its parameters, energies in eV.
     pub optical: MaterialSpec,
@@ -343,13 +344,13 @@ mod tests {
     #[test]
     fn the_model_is_not_extrapolated() {
         let film = film("HfO2").unwrap();
-        assert_eq!(film.validity_nm(), Some((124.0, 619.86)));
-        assert!(film.nk_checked(700.0).is_err());
-        let grid = [100.0, 550.0, 700.0, 600.0];
+        assert_eq!(film.validity_nm(), Some((124.0, 1100.0)));
+        assert!(film.nk_checked(1200.0).is_err());
+        let grid = [100.0, 550.0, 1200.0, 600.0];
         let on_grid = film.nk_on(&grid);
         assert!(on_grid[0].re.is_nan() && on_grid[2].re.is_nan());
         assert_eq!((on_grid[1], on_grid[3]), (film.nk(550.0), film.nk(600.0)));
-        assert!(film.nk_on(&[700.0]).iter().all(|index| index.re.is_nan()));
+        assert!(film.nk_on(&[1200.0]).iter().all(|index| index.re.is_nan()));
     }
 
     #[test]

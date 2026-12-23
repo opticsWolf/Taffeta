@@ -31,7 +31,7 @@ Older versions evaluate them without an error message, but n is off by up to 0.0
 | `name` | unique, equal to the file name |
 | `formula`, `process` | what the film is and how it was made |
 | `form` | `film`, or `bulk` for crystal data that is not meant for coatings |
-| `range_nm` | wavelength range of the fit; do not use the model outside it |
+| `range_nm` | wavelength range of the model, the range of the fit unless `notes` says otherwise; do not use the model outside it |
 | `optical` | a navette `MaterialSpec`: `model` and `params`, energies in eV |
 | `fit` | `rms_n` and `rms_k` against the source over the whole range, and `quality` |
 | `source` | `reference`, `doi`, and where the numbers were taken from |
@@ -53,6 +53,8 @@ The rms values include the strongly absorbing ultraviolet. Between 400 and
 - Several materials have variants. The plain name is the one for coatings:
   `Y2O3` and `ZrO2`, not `Y2O3-bulk` and `ZrO2-bulk`.
 - `ITO` covers 200-987 nm; use `ITO-NIR` above that.
+- `HfO2` is extrapolated from 620 to 1100 nm, with about 0.01 uncertainty in n.
+  `NdF3` ends at 500 nm.
 - `ZnSe` is poor below 550 nm, `NdF3` was read off printed figures, and `NiCr`
   is an unverified published Drude model.
 - Real films depend on the process. These are starting points for a design, not
