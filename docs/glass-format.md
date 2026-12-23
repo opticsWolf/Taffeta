@@ -45,7 +45,7 @@ redistribution; the converted values are included by the owner's decision, see
   formulas that Taffeta fitted to the maker's indices in the refractiveindex.info
   database; `remarks` gives the fit error and any index that was not used.
   `LZ_BF7` and `LZ_K100` are the formulas of an old Zemax catalogue.
-- **`cdgm-old`**, `H-QK3` and `H-LAF50A`, which CDGM no longer lists. They are not
+- **`H-QK3` and `H-LAF50A`** in `cdgm`, which CDGM no longer lists. They are not
   aliases of `H-QK3L` and `H-LAF50B`: the formulas differ.
 - **`corning`**, eight glasses that old photographic lenses use (`D28-28`, `C90-55`,
   …), and **`irphotonics`**, the fluoride glass `UVIR`. Both are old Zemax
@@ -53,7 +53,8 @@ redistribution; the converted values are included by the owner's decision, see
 
 LZOS names keep Zemax's prefix, `LZ_TK14` for TK14. Many of the maker's names are
 also names of other glasses (F8, LF7, TF3), and a lookup without a vendor would
-return the wrong one. The converter does not write or count these folders.
+return the wrong one. The converter does not write these glasses, and
+`index.json` does not count them.
 
 ## Loading
 
