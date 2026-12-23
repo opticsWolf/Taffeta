@@ -162,18 +162,24 @@ fn a_coordinate_break_parameter_out_of_range_is_an_error() {
 }
 
 #[test]
-fn a_parameter_this_crate_cannot_rescale_is_an_error() {
-    // The unit exponent of a Zernike term is not modelled, so a centimetre
-    // file cannot be converted; a millimetre file needs no conversion.
-    let metric = b"MODE SEQ\nUNIT CM\nSURF 0\nTYPE ZERNIKE\nPARM 1 0.5\n";
-    let error = common::parse_error(metric);
+fn the_terms_of_a_zernike_surface_are_rescaled() {
+    // PARM 1 is the r^2 coefficient, in 1/cm; XDAT 2 the normalisation radius
+    // and XDAT 6 a sag, both in cm.
+    let system =
+        common::parse(b"MODE SEQ\nUNIT CM\nSURF 0\nTYPE SZERNSAG\nPARM 1 0.5\nXDAT 1 4\nXDAT 2 2\nXDAT 6 0.1\n");
+    common::assert_near(system.surfaces[0].parameters[&1], 0.05, 1e-12);
+    common::assert_near(system.surfaces[0].extra_data[&2], 20.0, 1e-12);
+    common::assert_near(system.surfaces[0].extra_data[&6], 1.0, 1e-12);
+}
+
+#[test]
+fn a_parameter_without_a_meaning_is_an_error() {
+    let error = common::parse_error(b"MODE SEQ\nUNIT MM\nSURF 0\nTYPE PARAXIAL\nPARM 1 50\nPARM 7 0.5\n");
     assert!(
-        matches!(error, FormatParseError::UnsupportedParameter { line: 5, .. }),
+        matches!(error, FormatParseError::UnsupportedParameter { line: 6, .. }),
         "{error}"
     );
-    assert!(error.to_string().contains("CM"), "{error}");
-    let millimetres = common::parse(b"MODE SEQ\nUNIT MM\nSURF 0\nTYPE ZERNIKE\nPARM 1 0.5\n");
-    assert_eq!(millimetres.surfaces[0].parameters[&1], 0.5);
+    assert!(error.to_string().contains("PARM 7"), "{error}");
 }
 
 #[test]

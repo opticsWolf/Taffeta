@@ -236,6 +236,13 @@ impl SeidelSums {
         wavelength_nm: f64,
         options: SeidelOptions,
     ) -> Result<Self> {
+        if system.surfaces().iter().any(|s| s.medium_after.gradient().is_some()) {
+            return Err(SeqError::Analysis(
+                "Seidel sums count surfaces only and leave out the aberration a gradient medium \
+                 adds along the way"
+                    .into(),
+            ));
+        }
         let paraxial = ParaxialSystem::new(system, wavelength_nm)?;
         if paraxial.is_astigmatic() {
             // Seidel sums are rotational theory: one marginal and one chief

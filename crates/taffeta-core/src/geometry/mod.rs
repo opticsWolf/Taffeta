@@ -8,31 +8,39 @@
 //! Shapes: [`Conic`]; [`Asphere`] with even and odd terms; [`Biconic`] and
 //! [`Toroidal`]; the freeforms [`XyPolynomial`] and [`Zernike`] (Noll
 //! indices); and the Forbes orthogonal aspheres [`ForbesQcon`] and
-//! [`ForbesQbfs`]. Every freeform intersects through the shared [`newton`]
+//! [`ForbesQbfs`]; the Powell roof [`AcylindricalRoof`]; the cone [`Axicon`];
+//! and the [`Fresnel`] lens. [`SagDelta`] adds Zernike terms to any of them, and
+//! [`Shape`] holds any of their prescriptions. Every freeform intersects through the shared [`newton`]
 //! iteration, seeded on the exact root of its conic base.
 
 mod asphere;
+mod axicon;
 mod biconic;
 mod bounds;
 mod conic;
 #[cfg(test)]
 mod cull_tests;
 mod forbes;
+mod fresnel_lens;
 mod horner;
 pub mod newton;
 mod polynomial;
 mod powell;
 mod sag_delta;
+mod shape;
 #[cfg(test)]
 mod test_support;
 
 pub use asphere::Asphere;
+pub use axicon::Axicon;
 pub use biconic::{Biconic, Toroidal};
 pub use conic::Conic;
 pub use forbes::{ForbesQbfs, ForbesQcon};
-pub use polynomial::{XyPolynomial, XyTerm, Zernike, noll_to_nm};
+pub use fresnel_lens::Fresnel;
+pub use polynomial::{XyPolynomial, XyTerm, Zernike, fringe_to_noll, noll_to_nm};
 pub use powell::AcylindricalRoof;
 pub use sag_delta::SagDelta;
+pub use shape::Shape;
 
 use nalgebra::Matrix3;
 
@@ -143,6 +151,14 @@ pub trait Geometry: Send + Sync + core::fmt::Debug {
     /// The Format 1 exporter reads this to emit a `biconic` geometry; shapes
     /// that are not biconics return `None`.
     fn biconic(&self) -> Option<Biconic> {
+        None
+    }
+
+    /// The full prescription, for a built-in shape.
+    ///
+    /// Writers read this; a shape from outside this crate returns `None` and
+    /// cannot be written to a file.
+    fn shape(&self) -> Option<Shape> {
         None
     }
 

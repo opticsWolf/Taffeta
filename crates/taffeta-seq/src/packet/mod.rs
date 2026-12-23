@@ -78,6 +78,9 @@ impl<'a> PacketProgram<'a> {
             .iter()
             .enumerate()
             .map(|(i, row)| {
+                if row.detour {
+                    return None;
+                }
                 let surface = &row.surface;
                 let profile = surface.geometry.radial_profile()?;
                 let (interaction, coating) = surface.interaction.simple_interaction()?;

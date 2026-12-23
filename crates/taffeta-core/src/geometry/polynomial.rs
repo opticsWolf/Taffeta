@@ -34,7 +34,7 @@
 use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, bounds, make_hit, newton, shape_operator_from_derivatives};
+use super::{Geometry, Shape, bounds, make_hit, newton, shape_operator_from_derivatives};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
 use crate::types::{Hit, Ray, Vec3};
@@ -231,6 +231,10 @@ impl XyPolynomial {
 }
 
 impl Geometry for XyPolynomial {
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::XyPolynomial(self.clone()))
+    }
+
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let base = self.base_conic()?.sag(x, y)?;
         let mut poly = 0.0;
@@ -294,7 +298,21 @@ impl Geometry for XyPolynomial {
     }
 
     fn paraxial_curvature(&self) -> f64 {
-        self.curvature
+        let (cx, cy) = self.paraxial_curvatures();
+        0.5 * (cx + cy)
+    }
+
+    /// The base curvature plus the `x²` and `y²` terms. A cross term `xy`
+    /// turns the meridians and has no place in this pair.
+    fn paraxial_curvatures(&self) -> (f64, f64) {
+        let quadratic = |x_power, y_power| -> f64 {
+            self.terms
+                .iter()
+                .filter(|t| t.x_power == x_power && t.y_power == y_power)
+                .map(|t| 2.0 * t.coefficient)
+                .sum()
+        };
+        (self.curvature + quadratic(2, 0), self.curvature + quadratic(0, 2))
     }
 }
 
@@ -461,6 +479,10 @@ impl Zernike {
 }
 
 impl Geometry for Zernike {
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Zernike(self.clone()))
+    }
+
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let base = self.base_conic()?.sag(x, y)?;
         Some(base + self.zernike_part(x, y).0)
@@ -510,6 +532,34 @@ pub fn noll_to_nm(j: usize) -> Option<(u32, i32)> {
     };
     let m = i32::try_from(m_abs).ok()?;
     Some((u32::try_from(n).ok()?, if j.is_multiple_of(2) { m } else { -m }))
+}
+
+/// The Noll index and the factor that turn a Zernike Fringe coefficient into
+/// the normalised Noll one: `A_noll = A_fringe · factor`.
+///
+/// Fringe terms 1 to 36 run by `(n + |m|)/2`, within it by falling `|m|`, the
+/// cosine before the sine; term 37 is the extra `(n, m) = (12, 0)`. Fringe
+/// polynomials have unit amplitude at the edge, Noll's have unit variance.
+/// `None` for 0 and above 37.
+#[must_use]
+pub fn fringe_to_noll(term: usize) -> Option<(usize, f64)> {
+    let (n, m_abs, sine) = match term {
+        0 | 38.. => return None,
+        37 => (12, 0, false),
+        _ => {
+            let block = (term - 1).isqrt();
+            let position = term - 1 - block * block;
+            let m_abs = block - position / 2;
+            (2 * block - m_abs, m_abs, position % 2 == 1)
+        }
+    };
+    let first = n * (n + 1) / 2 + 1;
+    let m = i32::try_from(m_abs).ok()?;
+    let m = if sine { -m } else { m };
+    let noll = (first..=first + n)
+        .find(|&j| noll_to_nm(j).is_some_and(|(_, found)| if m_abs == 0 { found == 0 } else { found == m }))?;
+    let scale = normalization(u32::try_from(n).ok()?, u32::try_from(m_abs).ok()?);
+    Some((noll, 1.0 / scale))
 }
 
 /// Noll normalization: `√(n+1)` for `m = 0`, `√(2n+2)` otherwise.

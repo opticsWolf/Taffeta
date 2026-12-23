@@ -61,6 +61,10 @@
           "description": "Optional stable name, addressable from an assembly as <instance>/<id> instead of <instance>/<index>."
         },
         "geometry": { "$ref": "#/$defs/geometry" },
+        "frame": {
+          "$ref": "https://taffeta.dev/schema/taffeta.assembly/1#/$defs/frame",
+          "description": "Decenter and tilt of this surface alone, measured from its station on the component axis. The stations of the other surfaces do not move."
+        },
         "interaction": { "$ref": "#/$defs/interaction" },
         "coating": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/coating_ref" },
         "coating_spec": {
@@ -68,6 +72,11 @@
           "description": "What the drawing requires of that coating, ISO 10110-9: the band of reflectance or transmittance limits it has to meet, the area it covers and its own imperfections. `coating` names the design stack and this states the numbers, so neither is derived from the other."
         },
         "aperture": { "$ref": "#/$defs/aperture" },
+        "stop": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether this surface is the aperture stop of the design. At most one surface of a system is; where the light meets it twice, the first pass counts."
+        },
         "to_next_mm": {
           "type": "number",
           "minimum": 0,
@@ -77,10 +86,15 @@
           "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/medium_ref",
           "description": "Medium between this surface and the next. The last surface omits it: what follows a component is the assembly's business, and an assembly interface may override it."
         },
+        "gradient_after": {
+          "$ref": "#/$defs/gradient",
+          "description": "How the index of medium_after varies with position. medium_after is required beside it and gives the index at this surface's vertex."
+        },
         "tolerances": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/surface_tolerances" },
         "fabrication": { "$ref": "https://taffeta.dev/schema/taffeta.fabrication/1" },
         "meta": { "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta" }
-      }
+      },
+      "dependentRequired": { "gradient_after": ["medium_after"] }
     },
     "geometry": {
       "description": "A surface shape with its vertex at the local origin and its axis along +z.",
@@ -112,12 +126,12 @@
             "even_coefficients_mm": {
               "type": "array",
               "items": { "type": "number" },
-              "description": "Even departure coefficients [A2, A4, ...] in mm^(2i-1), the same convention as taffeta_core::geometry::Asphere."
+              "description": "Even departure coefficients [A2, A4, ...] of r^2, r^4, ... in mm^(1-2i): A2 is in mm^-1 and A4 in mm^-3, for r and the sag in mm. The same convention as taffeta_core::geometry::Asphere."
             },
             "odd_coefficients_mm": {
               "type": "array",
               "items": { "type": "number" },
-              "description": "Odd departure coefficients [B1, B3, ...] in mm^(2j-2); omit for an even asphere."
+              "description": "Odd departure coefficients [B1, B3, ...] of r, r^3, ... in mm^(2-2j): B1 has no unit and B3 is in mm^-2. Omit for an even asphere."
             }
           }
         },
@@ -201,6 +215,105 @@
             "r_max_mm": { "type": "number", "exclusiveMinimum": 0 },
             "coefficients": { "type": "array", "items": { "type": "number" } }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "rotation_radius_mm", "base_radius_mm"],
+          "properties": {
+            "type": { "const": "toroidal" },
+            "rotation_radius_mm": {
+              "type": "number",
+              "description": "Radius of the sweep, which is the radius along x. 0 is a cylinder, flat along x."
+            },
+            "base_radius_mm": {
+              "type": "number",
+              "description": "Radius of the base curve in the y-z plane. 0 is flat."
+            },
+            "base_conic": { "type": "number", "default": 0 },
+            "base_even_coefficients_mm": {
+              "type": "array",
+              "items": { "type": "number" },
+              "description": "Coefficients of y^2, y^4, ... on the base curve, in mm^(1-2i)."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "radius_x_mm", "slope"],
+          "properties": {
+            "type": { "const": "acylindrical_roof" },
+            "radius_x_mm": { "type": "number", "description": "Radius along x. 0 is flat." },
+            "conic_x": { "type": "number", "default": 0 },
+            "slope": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Roof slope dz/d|y| of a Powell lens."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "slope"],
+          "properties": {
+            "type": { "const": "axicon" },
+            "slope": {
+              "type": "number",
+              "description": "Slope dz/dr of the cone, the tangent of its base angle. Not zero."
+            },
+            "tip_radius_mm": {
+              "type": "number",
+              "default": 0,
+              "description": "Radius of curvature of the tip. 0 is a sharp tip."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "facets"],
+          "properties": {
+            "type": { "const": "fresnel" },
+            "facets": {
+              "$ref": "#/$defs/radial_profile",
+              "description": "The smooth profile the facets are cut from. The facets have its slope; their height is not modelled."
+            },
+            "substrate": {
+              "$ref": "#/$defs/radial_profile",
+              "description": "The shape the grooves lie on. Omitted means flat."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "base", "norm_radius_mm", "coefficients"],
+          "properties": {
+            "type": { "const": "zernike_departure" },
+            "base": { "$ref": "#/$defs/geometry", "description": "The shape the terms are added to." },
+            "norm_radius_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "coefficients": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["noll", "coefficient_mm"],
+                "properties": {
+                  "noll": { "type": "integer", "minimum": 1, "description": "1-based Noll index." },
+                  "coefficient_mm": { "type": "number" }
+                }
+              }
+            },
+            "decenter_mm": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "Position [x, y] of the Zernike centre."
+            }
+          }
         }
       ]
     },
@@ -280,16 +393,92 @@
               }
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "coefficients_rad", "norm_radius_mm", "design_order"],
+          "properties": {
+            "type": { "const": "diffractive_lens" },
+            "coefficients_rad": {
+              "type": "array",
+              "items": { "type": "number" },
+              "description": "Phase coefficients a_1, a_2, ... in radians for the first order: the surface adds sum a_i (r/norm_radius_mm)^(2i)."
+            },
+            "norm_radius_mm": { "type": "number", "exclusiveMinimum": 0 },
+            "side": { "type": "string", "enum": ["transmit", "reflect"], "default": "transmit" },
+            "design_order": { "type": "integer", "description": "Order the trace follows." }
+          }
         }
       ]
+    },
+    "radial_profile": {
+      "type": "object",
+      "description": "A rotationally symmetric profile: a conic with even and odd terms.",
+      "additionalProperties": false,
+      "required": ["radius_mm"],
+      "properties": {
+        "radius_mm": { "type": "number", "description": "Vertex radius. 0 is flat." },
+        "conic": { "type": "number", "default": 0 },
+        "even_coefficients_mm": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Coefficients of r^2, r^4, ... in mm^(1-2i)."
+        },
+        "odd_coefficients_mm": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Coefficients of r, r^3, ... in mm^(2-2j)."
+        }
+      }
+    },
+    "gradient": {
+      "type": "object",
+      "description": "Departure of a gradient-index medium from its index at the vertex of the surface it follows. Lengths are in mm in that surface's frame; the terms add up.",
+      "additionalProperties": false,
+      "properties": {
+        "form": {
+          "type": "string",
+          "enum": ["index", "index_squared"],
+          "default": "index",
+          "description": "Whether the departure is added to n or to n^2."
+        },
+        "radial_linear": { "type": "number", "default": 0, "description": "Coefficient of r." },
+        "radial_even": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Coefficients of r^2, r^4, ..."
+        },
+        "x": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Coefficients of x, x^2, ..."
+        },
+        "y": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Coefficients of y, y^2, ..."
+        },
+        "z": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Coefficients of z, z^2, ..."
+        }
+      }
     },
     "aperture": {
       "type": "object",
       "description": "Clear aperture as an outer boundary minus obscurations, all in surface-local x/y. This covers the 2-D cuts that matter in practice: a hole in a Cassegrain primary, a truncated or D-shaped lens, a spider vane, a slotted stop. Full 3-D solids are deliberately out of scope.",
       "additionalProperties": false,
-      "required": ["outer"],
+      "anyOf": [
+        { "required": ["outer"] },
+        { "required": ["obscurations"], "properties": { "obscurations": { "minItems": 1 } } }
+      ],
       "properties": {
-        "outer": { "$ref": "#/$defs/shape" },
+        "outer": {
+          "$ref": "#/$defs/shape",
+          "description": "Outer boundary of the clear region. Without it, light passes everywhere but through the obscurations, as at a central stop on its own."
+        },
         "obscurations": {
           "type": "array",
           "items": { "$ref": "#/$defs/shape" },

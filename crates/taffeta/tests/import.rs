@@ -605,9 +605,9 @@ fn the_simple_fold_mirror_fixture_imports_its_double_pass() {
 }
 
 #[test]
-fn a_negative_thickness_before_any_mirror_is_still_refused() {
-    // A return path needs a reflection to turn the light around; without one a
-    // negative gap would put the next surface behind the ray.
+fn a_negative_thickness_before_any_mirror_keeps_its_place() {
+    // Designs start with a reference plane behind the first vertex, or a stop
+    // inside the glass; the light is carried back to the next surface.
     let text = "\
 MODE SEQ
 UNIT MM
@@ -628,14 +628,10 @@ SURF 2
   DIAM 10
 ";
     let model = taffeta_io::zmx::read(text).expect("the file reads");
-    match import::from_model(&model, &presets_catalogue()) {
-        Err(Error::InvalidParameter(message)) => {
-            assert!(message.contains("surface 1"), "{message}");
-            assert!(message.contains("negative"), "{message}");
-            assert!(message.contains("has not met a mirror"), "{message}");
-        }
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    let imported = import::from_model(&model, &presets_catalogue()).expect("a negative gap imports");
+    let resolved = imported.system.resolve().expect("it resolves");
+    let distance = resolved.surfaces()[1].vertex().z - resolved.surfaces()[0].vertex().z;
+    assert_relative(distance, -10.0, 1e-12, "the second plane sits before the first");
 }
 
 #[test]

@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::assembly::{AssemblyDocument, ComponentRef, InterfaceKind, SurfaceAddress};
-use super::component::{ApertureSpec, ComponentDocument, InteractionSpec, ShapeSpec};
+use super::component::{ApertureSpec, ComponentDocument, GeometrySpec, InteractionSpec, ShapeSpec, SurfaceSpec};
 use super::tolerances::{
     CoatingRequirement, CoatingSpec, Imperfections, SlopeTolerances, SurfaceTolerances, TestArea, WavefrontTolerances,
 };
@@ -99,6 +99,7 @@ pub fn validate_component(doc: &ComponentDocument) -> Vec<Diagnostic> {
             )),
             _ => {}
         }
+        check_surface_numbers(&path, surface, &mut out);
         if let Some(tolerances) = &surface.tolerances {
             check_surface_tolerances(&path, tolerances, &doc.datums, surface.aperture.as_ref(), &mut out);
         }
@@ -153,6 +154,153 @@ pub fn validate_component(doc: &ComponentDocument) -> Vec<Diagnostic> {
     check_component_datums(doc, &mut out);
     check_outline(doc, &mut out);
     out
+}
+
+/// Checks that an aperture bounds or blocks something.
+fn check_aperture(path: &str, aperture: &ApertureSpec, out: &mut Vec<Diagnostic>) {
+    if aperture.outer.is_none() && aperture.obscurations.is_empty() {
+        out.push(Diagnostic::error(
+            "E047",
+            path,
+            "an aperture needs an outer boundary, an obscuration or both",
+        ));
+    }
+}
+
+/// Checks where the light comes from and where the image is.
+fn check_ends(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
+    let mut refuse = |path: &str, message: &str| out.push(Diagnostic::error("E046", path, message));
+    if let Some(distance_mm) = doc.object.as_ref().and_then(|object| object.distance_mm)
+        && !distance_mm.is_finite()
+    {
+        refuse(
+            "object.distance_mm",
+            "the object distance is not finite; omit it for an object at infinity",
+        );
+    }
+    let Some(image) = &doc.image else {
+        return;
+    };
+    match &image.frame {
+        Some(frame) if !(finite(&frame.decenter_mm) && finite(&frame.tilt_deg)) => {
+            refuse("image.frame", "a decenter or tilt is not finite");
+        }
+        None if image.geometry.is_some() || image.aperture.is_some() => {
+            refuse("image", "an image surface with a shape or an aperture needs a `frame`");
+        }
+        _ => {}
+    }
+    if let Some(geometry) = &image.geometry {
+        check_geometry("image.geometry", geometry, out);
+    }
+    if let Some(aperture) = &image.aperture {
+        check_aperture("image.aperture", aperture, out);
+    }
+}
+
+/// Checks the numbers of a surface's shape, physics, placement and gradient.
+fn check_surface_numbers(path: &str, surface: &SurfaceSpec, out: &mut Vec<Diagnostic>) {
+    check_geometry(&format!("{path}.geometry"), &surface.geometry, out);
+    if let Some(aperture) = &surface.aperture {
+        check_aperture(&format!("{path}.aperture"), aperture, out);
+    }
+    let mut physics = |message: &str| {
+        out.push(Diagnostic::error("E044", format!("{path}.interaction"), message));
+    };
+    match &surface.interaction {
+        InteractionSpec::ThinLens { focal_length_mm } if focal_length_mm.is_nan() || *focal_length_mm == 0.0 => {
+            physics("a thin lens needs a non-zero focal length");
+        }
+        InteractionSpec::Diffractive { grating, .. } if !(grating.period_mm.is_finite() && grating.period_mm > 0.0) => {
+            physics("a grating needs a positive period");
+        }
+        InteractionSpec::DiffractiveLens {
+            coefficients_rad,
+            norm_radius_mm,
+            ..
+        } if !(positive(*norm_radius_mm) && finite(coefficients_rad)) => {
+            physics("a diffractive lens needs a positive norm radius and finite coefficients");
+        }
+        _ => {}
+    }
+    if let Some(frame) = &surface.frame
+        && !(finite(&frame.decenter_mm) && finite(&frame.tilt_deg))
+    {
+        out.push(Diagnostic::error(
+            "E044",
+            format!("{path}.frame"),
+            "a decenter or tilt is not finite",
+        ));
+    }
+    if let Some(gradient) = &surface.gradient_after {
+        if surface.medium_after.is_none() {
+            out.push(Diagnostic::error(
+                "E045",
+                format!("{path}.gradient_after"),
+                "a gradient needs `medium_after`, which gives the index at the vertex",
+            ));
+        }
+        if ![&gradient.radial_even, &gradient.x, &gradient.y, &gradient.z]
+            .iter()
+            .all(|terms| finite(terms))
+            || !gradient.radial_linear.is_finite()
+        {
+            out.push(Diagnostic::error(
+                "E044",
+                format!("{path}.gradient_after"),
+                "a gradient coefficient is not finite",
+            ));
+        }
+    }
+}
+
+fn finite(values: &[f64]) -> bool {
+    values.iter().all(|value| value.is_finite())
+}
+
+fn positive(value: f64) -> bool {
+    value.is_finite() && value > 0.0
+}
+
+/// Checks the numbers of a shape that no radius convention covers.
+fn check_geometry(path: &str, geometry: &GeometrySpec, out: &mut Vec<Diagnostic>) {
+    let message = match geometry {
+        GeometrySpec::Zernike {
+            norm_radius_mm,
+            coefficients,
+            ..
+        }
+        | GeometrySpec::ZernikeDeparture {
+            norm_radius_mm,
+            coefficients,
+            ..
+        } => {
+            if !positive(*norm_radius_mm) {
+                Some("a Zernike surface needs a positive normalization radius")
+            } else if coefficients.iter().any(|term| term.noll == 0) {
+                Some("Noll indices start at 1")
+            } else {
+                None
+            }
+        }
+        GeometrySpec::ForbesQcon { r_max_mm, .. } | GeometrySpec::ForbesQbfs { r_max_mm, .. } => {
+            (!positive(*r_max_mm)).then_some("a Forbes surface needs a positive normalization radius")
+        }
+        GeometrySpec::Axicon { slope, tip_radius_mm } => {
+            (!(slope.is_finite() && *slope != 0.0 && tip_radius_mm.is_finite()))
+                .then_some("an axicon needs a non-zero slope and a finite tip radius")
+        }
+        GeometrySpec::AcylindricalRoof { slope, .. } => {
+            (!(slope.is_finite() && *slope >= 0.0)).then_some("a roof slope cannot be negative")
+        }
+        _ => None,
+    };
+    if let Some(message) = message {
+        out.push(Diagnostic::error("E044", path, message));
+    }
+    if let GeometrySpec::ZernikeDeparture { base, .. } = geometry {
+        check_geometry(&format!("{path}.base"), base, out);
+    }
 }
 
 /// Checks an ISO 10110-8 texture block: the deprecated alias (`W013`), the two
@@ -341,7 +489,9 @@ fn check_test_area(path: &str, area: &TestArea, aperture: Option<&ApertureSpec>,
     // an aperture that is itself decentred is off that aperture's centre.
     let [ax, ay] = aperture.decenter_mm.unwrap_or([0.0, 0.0]);
     let relative = decenter_mm.map(|[dx, dy]| [dx - ax, dy - ay]);
-    if let Some(overhang) = overhang(region, relative, &aperture.outer, "the test area", "the clear aperture") {
+    if let Some(outer) = &aperture.outer
+        && let Some(overhang) = overhang(region, relative, outer, "the test area", "the clear aperture")
+    {
         out.push(Diagnostic::warning(
             "W014",
             path.to_owned(),
@@ -641,8 +791,11 @@ fn check_outline(doc: &ComponentDocument, out: &mut Vec<Diagnostic>) {
                 let Some(aperture) = &surface.aperture else {
                     continue;
                 };
+                let Some(outer) = &aperture.outer else {
+                    continue;
+                };
                 if let Some(overhang) = overhang(
-                    &aperture.outer,
+                    outer,
                     aperture.decenter_mm,
                     &outline.shape,
                     "the surface's effective aperture",
@@ -852,6 +1005,8 @@ pub fn validate_assembly_with(
     check_interfaces(doc, &mut out);
     check_instance_datums(doc, &mut out);
     check_addresses(doc, resolve, &mut out);
+    check_light_path(doc, resolve, &mut out);
+    check_ends(doc, &mut out);
     if let Some(fabrication) = &doc.fabrication {
         check_fabrication("fabrication", fabrication, &mut out);
     }
@@ -1155,6 +1310,37 @@ fn check_addresses(
     }
 }
 
+fn check_light_path(
+    doc: &AssemblyDocument,
+    resolve: &dyn Fn(&ComponentRef) -> Option<ComponentDocument>,
+    out: &mut Vec<Diagnostic>,
+) {
+    for (i, text) in doc.light_path.iter().enumerate() {
+        let path = format!("light_path[{i}]");
+        let Some(address) = SurfaceAddress::parse(text) else {
+            out.push(Diagnostic::error(
+                "E043",
+                path,
+                format!("{text} is not an address of the form <instance> or <instance>/<surface>"),
+            ));
+            continue;
+        };
+        let Some(instance) = doc.instance(&address.instance) else {
+            out.push(Diagnostic::error(
+                "E043",
+                path,
+                format!("the light path names unknown instance {}", address.instance),
+            ));
+            continue;
+        };
+        if (address.index.is_some() || address.id.is_some())
+            && let Some(component) = resolve(&instance.component)
+        {
+            check_address(&component, text, &path, out);
+        }
+    }
+}
+
 fn check_address(component: &ComponentDocument, text: &str, path: &str, out: &mut Vec<Diagnostic>) {
     let Some(address) = SurfaceAddress::parse(text) else {
         return;
@@ -1339,7 +1525,7 @@ mod tests {
         };
         for surface in &mut doc.surfaces {
             if let Some(aperture) = surface.aperture.as_mut() {
-                aperture.outer = square.clone();
+                aperture.outer = Some(square.clone());
             }
         }
         let diags = validate_component(&doc);

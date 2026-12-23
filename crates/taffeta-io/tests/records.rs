@@ -9,6 +9,7 @@
 mod common;
 
 use taffeta_core::aperture::ApertureShape;
+use taffeta_core::geometry::Shape;
 use taffeta_io::model::{FieldType, FormatFieldType, SurfaceType};
 use taffeta_io::{WarningKind, zmx};
 
@@ -202,7 +203,7 @@ fn a_note_before_the_first_surface_is_kept() {
 }
 
 #[test]
-fn a_toroidal_and_a_forbes_surface_keep_their_parameters() {
+fn toroidal_forbes_and_zernike_surfaces_keep_their_parameters() {
     let text = "\
 MODE SEQ
 UNIT MM
@@ -212,25 +213,34 @@ SURF 0
   PARM 1 12.5
   PARM 2 0.5
 SURF 1
-  TYPE QCON
+  TYPE QED_TYPE
   CURV 0.01
-  PARM 1 10
-  PARM 2 1e-5
+  CONI -1
+  XDAT 1 1
+  XDAT 2 1
+  XDAT 3 10
+  XDAT 4 0
+  XDAT 5 1e-5
 SURF 2
-  TYPE QBFS
+  TYPE QED_TYPE
   CURV 0.01
-  PARM 1 10
+  XDAT 1 0
+  XDAT 2 0
+  XDAT 3 10
+  XDAT 4 2e-5
 SURF 3
-  TYPE ZERNIKE
+  TYPE SZERNSAG
   CURV 0
-  PARM 1 10
-  PARM 2 0.25
+  PARM 0 1
+  XDAT 1 4
+  XDAT 2 10
+  XDAT 6 0.25
 ";
     let system = common::parse(text.as_bytes());
     assert_eq!(system.surfaces[0].surface_type, SurfaceType::Toroidal);
-    assert_eq!(system.surfaces[1].surface_type, SurfaceType::ForbesQcon);
-    assert_eq!(system.surfaces[2].surface_type, SurfaceType::ForbesQbfs);
-    assert_eq!(system.surfaces[3].surface_type, SurfaceType::ZernikeSag);
+    assert_eq!(system.surfaces[1].surface_type, SurfaceType::QType);
+    assert_eq!(system.surfaces[2].surface_type, SurfaceType::QType);
+    assert_eq!(system.surfaces[3].surface_type, SurfaceType::ZernikeStandardSag);
     // The toroid's PARMs are resolved into its sweep (rotation radius from
     // PARM 1, the y polynomial from PARM 2 onwards); the Forbes and Zernike
     // surfaces keep theirs verbatim.
@@ -238,8 +248,57 @@ SURF 3
     assert_eq!(toroidal.rotation_radius_mm, 12.5);
     assert_eq!(toroidal.base_radius_mm, 50.0);
     assert_eq!(toroidal.y_polynomial, [0.5]);
-    assert_eq!(system.surfaces[1].parameters[&2], 1e-5);
-    assert_eq!(system.surfaces[3].parameters[&2], 0.25);
+    assert_eq!(system.surfaces[1].extra_data[&5], 1e-5);
+    assert_eq!(system.surfaces[3].extra_data[&6], 0.25);
+    // And each one is a shape of its own, not its conic base.
+    let shape = |index: usize| system.surfaces[index].profile().expect("a profile").shape;
+    assert!(matches!(shape(0), Shape::Toroidal(_)));
+    assert!(matches!(shape(1), Shape::ForbesQcon(_)));
+    assert!(matches!(shape(2), Shape::ForbesQbfs(_)));
+    assert!(matches!(shape(3), Shape::Zernike(_)));
+    common::round_trip(&system);
+}
+
+#[test]
+fn ideal_lenses_diffractive_lenses_and_gradients_are_read() {
+    let text = "\
+MODE SEQ
+UNIT MM
+SURF 0
+  TYPE PARAXIAL
+  CURV 0
+  PARM 1 100
+  PARM 2 1
+SURF 1
+  TYPE BINARY_2
+  CURV 0.01
+  PARM 0 1
+  XDAT 1 2
+  XDAT 2 10
+  XDAT 3 -30
+  XDAT 4 0.5
+SURF 2
+  TYPE GRINSUR1
+  CURV 0
+  PARM 1 1
+  PARM 2 1.6
+  PARM 3 -0.002
+SURF 3
+  TYPE FRESNELS
+  CURV 0.02
+  CONI -1
+";
+    let system = common::parse(text.as_bytes());
+    let profile = |index: usize| system.surfaces[index].profile().expect("a profile");
+    assert_eq!(profile(0).thin_lens_mm, Some(100.0));
+    let (phase, order) = profile(1).diffractive_lens.expect("a diffractive lens");
+    assert_eq!(
+        (phase.coefficients, phase.norm_radius_mm, order),
+        (vec![-30.0, 0.5], 10.0, 1)
+    );
+    let (index, gradient) = profile(2).gradient.expect("a gradient");
+    assert_eq!((index, gradient.radial_even), (1.6, vec![-0.002]));
+    assert!(matches!(profile(3).shape, Shape::Fresnel(_)));
     common::round_trip(&system);
 }
 

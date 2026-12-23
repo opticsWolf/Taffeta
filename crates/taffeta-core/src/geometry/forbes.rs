@@ -27,7 +27,7 @@
 use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, bounds, make_hit, newton, shape_operator_from_derivatives};
+use super::{Geometry, Shape, bounds, make_hit, newton, shape_operator_from_derivatives};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
 use crate::types::{Hit, Ray, Vec3};
@@ -343,6 +343,10 @@ impl ForbesQcon {
 }
 
 impl Geometry for ForbesQcon {
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::ForbesQcon(self.clone()))
+    }
+
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let r = (x * x + y * y).sqrt();
         if !r.is_finite() {
@@ -460,6 +464,10 @@ impl ForbesQbfs {
 }
 
 impl Geometry for ForbesQbfs {
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::ForbesQbfs(self.clone()))
+    }
+
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let r = (x * x + y * y).sqrt();
         if !r.is_finite() {

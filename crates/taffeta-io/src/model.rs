@@ -164,12 +164,40 @@ pub enum SurfaceType {
     /// Biconic surface with independent curvatures (`BICONIC`, written by
     /// Zemax as `BICONICX`).
     Biconic,
-    /// Zernike sag surface (`ZERNIKE`).
-    ZernikeSag,
-    /// Forbes Q-con asphere (`QCON`).
-    ForbesQcon,
-    /// Forbes Q-bfs asphere (`QBFS`).
-    ForbesQbfs,
+    /// Asphere with every power from r¹ to r⁸ (`ODDASPHE`).
+    OddAsphere,
+    /// Polynomial in even powers of `x` and `y` (`POLYNOMI`).
+    Polynomial,
+    /// Conic with polynomial terms in `x` and `y` (`XPOLYNOM`).
+    ExtendedPolynomial,
+    /// Plane with a slope but untilted axes (`TILTSURF`).
+    Tilted,
+    /// Conic asphere with Zernike Standard terms (`SZERNSAG`).
+    ZernikeStandardSag,
+    /// Conic asphere with Zernike Fringe terms (`FZERNSAG`).
+    ZernikeFringeSag,
+    /// Forbes Q-bfs or Q-con asphere (`QED_TYPE`).
+    QType,
+    /// Flat Fresnel lens (`FRESNELS`).
+    Fresnel,
+    /// Fresnel lens on an aspheric substrate (`XFRESNEL`).
+    ExtendedFresnel,
+    /// Ideal lens (`PARAXIAL`).
+    Paraxial,
+    /// Even asphere with a radial diffractive phase (`BINARY_2`).
+    Binary2,
+    /// Grating on a toroidal surface (`TOROGRAT`).
+    ToroidalGrating,
+    /// Radial gradient index (`GRINSUR1`).
+    Gradient1,
+    /// Radial gradient of the squared index (`GRINSUR2`).
+    Gradient2,
+    /// Radial and axial gradient index (`GRINSUR3`).
+    Gradient3,
+    /// Gradient index along `x`, `y` and `z` (`GRINSUR4`).
+    Gradient4,
+    /// Radial and axial gradient index with a tilted face (`GRINSUR5`).
+    Gradient5,
     /// Coordinate break: a tilt and decenter with no optical power
     /// (`COORDBRK`).
     CoordinateBreak,
@@ -189,9 +217,23 @@ impl SurfaceType {
             "XOSPHERE" | "XASPHERE" => Some(Self::ExtendedAsphere),
             "TOROIDAL" => Some(Self::Toroidal),
             "BICONIC" | "BICONICX" => Some(Self::Biconic),
-            "ZERNIKE" | "ZERNIKESAG" | "ZERNIKE_SAG" => Some(Self::ZernikeSag),
-            "QCON" | "QCONIC" | "FORBES_QCON" => Some(Self::ForbesQcon),
-            "QBFS" | "Q2D" | "FORBES_QBFS" => Some(Self::ForbesQbfs),
+            "ODDASPHE" => Some(Self::OddAsphere),
+            "POLYNOMI" => Some(Self::Polynomial),
+            "XPOLYNOM" => Some(Self::ExtendedPolynomial),
+            "TILTSURF" => Some(Self::Tilted),
+            "SZERNSAG" => Some(Self::ZernikeStandardSag),
+            "FZERNSAG" => Some(Self::ZernikeFringeSag),
+            "QED_TYPE" => Some(Self::QType),
+            "FRESNELS" => Some(Self::Fresnel),
+            "XFRESNEL" => Some(Self::ExtendedFresnel),
+            "PARAXIAL" => Some(Self::Paraxial),
+            "BINARY_2" => Some(Self::Binary2),
+            "TOROGRAT" => Some(Self::ToroidalGrating),
+            "GRINSUR1" => Some(Self::Gradient1),
+            "GRINSUR2" => Some(Self::Gradient2),
+            "GRINSUR3" => Some(Self::Gradient3),
+            "GRINSUR4" => Some(Self::Gradient4),
+            "GRINSUR5" => Some(Self::Gradient5),
             "COORDBRK" | "COORDINATE_BREAK" => Some(Self::CoordinateBreak),
             "DGRATING" | "DIFFRACTION_GRATING" => Some(Self::DiffractionGrating),
             _ => None,
@@ -207,9 +249,23 @@ impl SurfaceType {
             Self::ExtendedAsphere => "XOSPHERE",
             Self::Toroidal => "TOROIDAL",
             Self::Biconic => "BICONICX",
-            Self::ZernikeSag => "ZERNIKE",
-            Self::ForbesQcon => "QCON",
-            Self::ForbesQbfs => "QBFS",
+            Self::OddAsphere => "ODDASPHE",
+            Self::Polynomial => "POLYNOMI",
+            Self::ExtendedPolynomial => "XPOLYNOM",
+            Self::Tilted => "TILTSURF",
+            Self::ZernikeStandardSag => "SZERNSAG",
+            Self::ZernikeFringeSag => "FZERNSAG",
+            Self::QType => "QED_TYPE",
+            Self::Fresnel => "FRESNELS",
+            Self::ExtendedFresnel => "XFRESNEL",
+            Self::Paraxial => "PARAXIAL",
+            Self::Binary2 => "BINARY_2",
+            Self::ToroidalGrating => "TOROGRAT",
+            Self::Gradient1 => "GRINSUR1",
+            Self::Gradient2 => "GRINSUR2",
+            Self::Gradient3 => "GRINSUR3",
+            Self::Gradient4 => "GRINSUR4",
+            Self::Gradient5 => "GRINSUR5",
             Self::CoordinateBreak => "COORDBRK",
             Self::DiffractionGrating => "DGRATING",
         }
@@ -404,21 +460,21 @@ pub struct FormatBiconic {
 /// A `TOROIDAL` surface, in millimetres.
 ///
 /// In a `.zmx` file `CURV`/`CONI` are the base curve in the `y`–`z` plane and
-/// `PARM 1` is the radius of rotation (0 = infinite); `PARM 2` onwards are
-/// polynomial coefficients in `y`, kept here verbatim so a round trip is
-/// exact even though the sequential row model cannot carry them yet.
+/// `PARM 1` is the radius of rotation (0 = infinite); `PARM 2` to `PARM 8` are
+/// the coefficients of y², y⁴, … on the base curve. Zernike terms, when the
+/// file gives any, stay in [`FormatSurface::extra_data`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct FormatToroidal {
-    /// Radius of the rotation in mm; infinite for a cylindrical sweep at
-    /// infinity (a biconic-like surface flat along the sweep).
+    /// Radius of the rotation in mm; infinite for a cylinder, flat along the
+    /// sweep.
     pub rotation_radius_mm: f64,
     /// Base-curve radius in the `y`–`z` plane in mm; infinite for a flat
     /// base curve.
     pub base_radius_mm: f64,
     /// Base-curve conic constant.
     pub base_conic: f64,
-    /// Polynomial coefficients in `y` from `PARM 2` onwards, verbatim as the
-    /// file gives them; empty when the file carries none.
+    /// Coefficients of y², y⁴, … in 1/mm^(2i−1); empty when the file carries
+    /// none.
     pub y_polynomial: Vec<f64>,
 }
 
@@ -453,9 +509,9 @@ pub struct FormatSurface {
     ///
     /// An even asphere's `PARM k` is the coefficient of r^(2k) — `PARM 1` is
     /// the r² term — rescaled from the file's unit so that the sag keeps its
-    /// meaning in mm. The higher-order types keep their parameters exactly as
-    /// the file gives them, which is exact because the reader only accepts
-    /// them from a millimetre file. A standard surface takes no parameter, a
+    /// meaning in mm. The special types keep theirs the same way, and
+    /// [`FormatSurface::profile`] says what they mean. A standard surface takes
+    /// no parameter, a
     /// coordinate break keeps its tilt and decenter in
     /// [`FormatSurface::coordinate_break`], a grating its density and order in
     /// [`FormatSurface::diffraction_grating`], a biconic its two meridians in
@@ -465,6 +521,11 @@ pub struct FormatSurface {
     /// apart from records this crate does not interpret (a biconic's
     /// aperture parameters, for instance), which stay here verbatim.
     pub parameters: BTreeMap<usize, f64>,
+    /// Extra data (`XDAT`), by 1-based term, in mm-based units: the term
+    /// counts, normalisation radii and coefficients of the special types. An
+    /// extended asphere keeps its terms in [`FormatSurface::extended_asphere`]
+    /// instead.
+    pub extra_data: BTreeMap<usize, f64>,
     /// The normalised even and odd terms of an `XOSPHERE` or `XASPHERE`
     /// surface, in mm-based units.
     pub extended_asphere: Option<FormatExtendedAsphere>,
@@ -510,6 +571,7 @@ impl Default for FormatSurface {
             coating: None,
             is_stop: false,
             parameters: BTreeMap::new(),
+            extra_data: BTreeMap::new(),
             extended_asphere: None,
             coordinate_break: None,
             diffraction_grating: None,

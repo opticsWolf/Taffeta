@@ -27,7 +27,12 @@
 //!   trace follows that order with `taffeta_core`'s diffractive interaction. The
 //!   orders either side of it are not emitted, which is reported: a file gives
 //!   no efficiency model, so the grating is ideal and sends all its power into
-//!   the one order.
+//!   the one order. `TOROGRAT` is the same on a toroidal surface.
+//! - **Special surfaces.** Toroids, polynomials, Zernike and Q-type surfaces,
+//!   Fresnel lenses, tilted planes, ideal lenses, diffractive lenses and
+//!   gradient-index media are built from
+//!   [`FormatSurface::profile`](taffeta_io::FormatSurface::profile), exactly or
+//!   not at all: a surface with no exact equivalent stops the import.
 //! - **Glasses.** Names resolve by exact spelling first, then ASCII case folded, in
 //!   GCAT order. A match outside GCAT or an ambiguous match adds a finding. A name
 //!   no loaded catalogue holds is modelled from the file's `n_d`/`V_d` hints (or as
@@ -49,9 +54,8 @@
 //!   where the sequential model applies a break. A break that carries a
 //!   thickness of its own is the exception, because its gap has to run along the
 //!   frame the break just turned: that surface becomes a reference row of its
-//!   own ([`Row::dummy`], [`SurfaceRole::Dummy`]), which is exact. The sum of
-//!   several breaks onto one vertex is reported, as it is exact only for
-//!   rotations about a single axis.
+//!   own ([`Row::dummy`], [`SurfaceRole::Dummy`]). Several breaks in a row are
+//!   combined as frames, in the file's own order, so the result is exact.
 //! - **Clear apertures.** A `DIAM` becomes the row's semi-diameter, a `CLAP`
 //!   replaces it with the file's own [`Aperture`], and a floating aperture
 //!   (`FLAP`) marks the row for
@@ -77,14 +81,15 @@
 //! the reflection, and a return `COORDBRK` that turns the frame so the next leg
 //! carries on in the file's own axes. Both are imported as they stand:
 //!
-//! - a negative thickness is kept, and the stack is then written "as it says":
-//!   `SequentialSystem::folds_at_mirrors` is `false`, so the rows keep the axes
-//!   the file gives them and the light runs backwards along them after a mirror
-//!   (`ResolvedSurface::reversed`);
+//! - in a file with a mirror the stack is written "as it says"
+//!   ([`AxisConvention::AsWritten`]): the rows keep the axes the file gives them
+//!   and the light runs backwards along them after a mirror
+//!   (`ResolvedSurface::reversed`). A file whose gaps only make sense along the
+//!   reflected light is read that way instead, which is reported;
 //! - a break that carries a thickness becomes a reference row, so its gap runs
 //!   along the frame the break turned rather than along the previous vertex's;
-//! - a negative thickness before the first reflection is still refused: nothing
-//!   has turned the light around, so the next surface would sit behind the ray.
+//! - a negative thickness elsewhere puts a surface in front of the previous
+//!   one, for example a stop inside a lens; the light is traced back to it.
 //!
 //! The two layouts `one_mirror_up_45deg.zmx` and `simple_fold_mirror_up.zmx` are
 //! the regression for this: they import to the file's own vertex chain, and a
@@ -94,8 +99,8 @@
 //! # What it refuses
 //!
 //! A file the sequential model cannot trace is an error naming the surface
-//! rather than a quietly different system: a negative thickness before any
-//! reflection, an infinite thickness with surfaces behind it, a glass with
+//! rather than a quietly different system: a surface type or parameter without
+//! an exact equivalent, an infinite thickness with surfaces behind it, a glass with
 //! neither a catalogue entry nor an index hint, a field coordinate type this
 //! crate does not name, or a surface table with nothing after the object.
 //! Everything else that had to be approximated is a warning in the returned
@@ -107,13 +112,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use taffeta_core::Aperture;
 use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
 use taffeta_core::types::Vec3;
+use taffeta_core::{Aperture, CoordinateBreak, Frame};
 use taffeta_io::FormatGlass;
-use taffeta_io::model::{FieldType, FormatOpticalSystem, FormatSurface, FormatWavelength, SurfaceType};
-use taffeta_seq::builder::{Grating, Row, SystemBuilder};
-use taffeta_seq::{Conjugate, Field, FieldGroup, SeqSurface, SequentialSystem, SurfaceRole};
+use taffeta_io::model::{
+    CoordinateBreakOrder, FieldType, FormatCoordinateBreak, FormatOpticalSystem, FormatSurface, FormatWavelength,
+    SurfaceType,
+};
+use taffeta_seq::builder::{Grating, MediumSpec, Row, SystemBuilder};
+use taffeta_seq::{AxisConvention, Conjugate, Field, FieldGroup, SeqSurface, SequentialSystem, SurfaceRole};
 
 pub mod glass;
 pub mod report;
@@ -252,8 +260,8 @@ pub fn from_zmx_file(path: impl AsRef<Path>, catalogue: &MaterialLibrary) -> Res
 ///
 /// # Errors
 /// [`Error::InvalidParameter`] when the file is not a sequential prescription
-/// this model can express — no surface after the object, a negative thickness
-/// before any reflection, an infinite thickness with surfaces behind it, no
+/// this model can express — no surface after the object, a special surface
+/// without an exact equivalent, an infinite thickness with surfaces behind it, no
 /// wavelength, an unnamed field type — [`Error::UnknownGlass`] for a glass with
 /// neither a catalogue entry nor an index hint, and the builder's and core's
 /// errors while the rows are built.
@@ -295,13 +303,15 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
     // The file's own surface number of each row, so a warning can name it.
     let mut row_numbers: Vec<usize> = Vec::with_capacity(rows.len());
     let mut row_count = 0usize;
-    // Whether the light has met a mirror: only a gap after one may be negative.
-    let mut turned = false;
+    // Whether any surface turns the light around, which is what the spelling of
+    // the gaps depends on.
+    let turned = rows.iter().any(FormatSurface::is_mirror);
+    // Whether the medium in front of the next surface is air.
+    let mut in_air = object_surface.glass.as_ref().is_none_or(glass::is_blank_air);
     for (offset, surface) in rows.iter().enumerate() {
         let number = surface_number(surface, offset + 1);
         let after = rows.len() - offset - 1;
-        turned |= surface.is_mirror();
-        check_thickness(surface, number, after, turned)?;
+        check_thickness(surface, number, after)?;
         if surface.surface_type == SurfaceType::CoordinateBreak {
             if surface.is_stop {
                 report.surface(
@@ -310,21 +320,24 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
                     "a `COORDBRK` surface is flagged as the stop, and a break carries no aperture,                      so no stop is recorded",
                 );
             }
-            pending.met(surface, number, &mut report);
+            pending.met(surface, number, &mut report)?;
             if surface.thickness_mm != 0.0 {
                 // A break that carries a thickness of its own is a vertex the
                 // stack has to have: its gap runs along the frame the break
                 // turned, so it becomes a reference plane of its own rather
                 // than a turn folded onto the next row.
-                builder = builder.row(pending.take_reference_row(&mut report));
+                builder = builder.row(pending.take_reference_row());
                 apertures.push(None);
                 row_numbers.push(number);
                 row_count += 1;
             }
             continue;
         }
-        let break_before = pending.take(&mut report);
-        let (row, aperture) = row_for(surface, number, &mut glasses, &mut report, break_before)?;
+        let break_before = pending.take().break_before;
+        let (row, aperture) = row_for(surface, number, &mut glasses, &mut report, break_before, in_air)?;
+        if !row.mirror {
+            in_air = row.medium.is_air();
+        }
         if surface.is_stop {
             if stop_index.is_some() {
                 report.surface(
@@ -346,7 +359,29 @@ pub fn from_model(model: &FormatOpticalSystem, catalogue: &MaterialLibrary) -> R
         builder = builder.with_stop(stop);
     }
 
-    let mut system = builder.build(&glasses.working)?;
+    // Zemax never folds the axes at a mirror: the file's gaps are signed along
+    // the axes its breaks give. A file whose gaps say otherwise was written
+    // with the axis folded.
+    let mut system = if turned {
+        match builder
+            .clone()
+            .with_axis_convention(AxisConvention::AsWritten)
+            .build(&glasses.working)
+        {
+            Ok(system) => system,
+            Err(as_written) => {
+                let system = builder.build(&glasses.working).map_err(|_| as_written)?;
+                report.system(
+                    ImportWarningKind::CoordinateBreak,
+                    "the gaps after the mirrors do not follow the file's own axes, so they are read as distances \
+                     along the reflected light",
+                );
+                system
+            }
+        }
+    } else {
+        builder.build(&glasses.working)?
+    };
     let image_plane = is_image_plane(&system.surfaces, last_surface);
     if image_plane && let Some(last) = system.surfaces.last_mut() {
         last.role = SurfaceRole::Image;
@@ -567,18 +602,10 @@ fn conjugate_of(surface: &FormatSurface) -> Result<Conjugate> {
 ///
 /// `after` is how many surfaces follow this one in the file, so the last row's
 /// own thickness — the image distance, which the model does not use — is not
-/// checked; `turned` is whether the light has met a mirror, which is what makes
-/// a negative gap the return path of a double pass rather than a vertex behind
-/// a ray that is still travelling forwards.
-fn check_thickness(surface: &FormatSurface, number: usize, after: usize, turned: bool) -> Result<()> {
+/// checked. A negative gap is legitimate everywhere: a return path after a
+/// mirror, or a surface placed in front of the previous one.
+fn check_thickness(surface: &FormatSurface, number: usize, after: usize) -> Result<()> {
     let thickness = surface.thickness_mm;
-    if thickness < 0.0 && after > 0 && !turned {
-        return Err(Error::InvalidParameter(format!(
-            "surface {number}: the thickness {thickness} mm is negative, which is how a double pass \
-             writes a return path, but the light has not met a mirror yet: a negative gap runs \
-             against the axis, so nothing before the first reflection can have one"
-        )));
-    }
     if after > 0 && !thickness.is_finite() {
         return Err(Error::InvalidParameter(format!(
             "surface {number}: the thickness is infinite with {after} surface(s) after it, so the \
@@ -588,89 +615,83 @@ fn check_thickness(surface: &FormatSurface, number: usize, after: usize, turned:
     Ok(())
 }
 
-/// The break a `COORDBRK` surface declares: a tilt and a decenter, and the gap
-/// the break surface itself carries.
-#[derive(Debug, Clone, Copy, Default)]
+/// The frame a `COORDBRK` surface turns the axes into.
+///
+/// The tilts are right-handed rotations about axes that move along. In the
+/// usual order the surface decenters, then tilts about `x`, the new `y` and the
+/// newer `z`; in the other order all of that runs backwards.
+fn break_frame(b: &FormatCoordinateBreak) -> Result<Frame> {
+    let shift = Frame::translation(Vec3::new(b.decenter_x_mm, b.decenter_y_mm, 0.0))?;
+    let turn = |x: f64, y: f64, z: f64| Frame::from_tilts_deg(Vec3::zeros(), x, y, z);
+    let (x, y, z) = (
+        turn(b.tilt_x_deg, 0.0, 0.0)?,
+        turn(0.0, b.tilt_y_deg, 0.0)?,
+        turn(0.0, 0.0, b.tilt_z_deg)?,
+    );
+    Ok(match b.order {
+        CoordinateBreakOrder::DecenterThenTilt => shift.then(&x).then(&y).then(&z),
+        CoordinateBreakOrder::TiltThenDecenter => z.then(&y).then(&x).then(&shift),
+    })
+}
+
+/// The break a row carries and the gap that runs after it.
 struct Break {
-    tilt_deg: Vec3,
-    decenter_mm: Vec3,
+    break_before: Option<CoordinateBreak>,
     gap_mm: f64,
 }
 
-/// The breaks met since the last optical row.
+/// The breaks met since the last row.
+///
+/// Consecutive breaks are combined as frames, so any number of them folds onto
+/// one vertex exactly.
 #[derive(Debug, Default)]
 struct PendingBreak {
-    tilt_deg: Vec3,
-    decenter_mm: Vec3,
-    /// The gap the break surfaces themselves carry, summed.
+    /// The combined break, when any of them moves something.
+    frame: Option<Frame>,
+    /// The break to use as written, when there is only one and the row model
+    /// spells it the same way.
+    single: Option<CoordinateBreak>,
+    /// The gap the last break surface carries.
     gap_mm: f64,
-    /// How many break surfaces were folded in.
-    count: usize,
 }
 
 impl PendingBreak {
     /// Adds one `COORDBRK` surface to the break the next row will carry.
-    fn met(&mut self, surface: &FormatSurface, number: usize, report: &mut ImportReport) {
-        let Some(break_surface) = surface.coordinate_break else {
+    fn met(&mut self, surface: &FormatSurface, number: usize, report: &mut ImportReport) -> Result<()> {
+        self.gap_mm = surface.thickness_mm;
+        let Some(b) = &surface.coordinate_break else {
             report.surface(
                 number,
                 ImportWarningKind::CoordinateBreak,
                 "a `COORDBRK` surface declares no tilt or decenter, so it does nothing",
             );
-            self.gap_mm += surface.thickness_mm;
-            return;
+            return Ok(());
         };
-        if break_surface.order == taffeta_io::model::CoordinateBreakOrder::TiltThenDecenter {
-            report.surface(
-                number,
-                ImportWarningKind::CoordinateBreak,
-                "the break tilts before it decenters (PARM 6 non-zero); the row model decenters \
-                 first, which differs unless the tilt is zero",
-            );
+        let tilts = Vec3::new(b.tilt_x_deg, b.tilt_y_deg, b.tilt_z_deg);
+        let decenter = Vec3::new(b.decenter_x_mm, b.decenter_y_mm, 0.0);
+        if tilts == Vec3::zeros() && decenter == Vec3::zeros() {
+            return Ok(());
         }
-        self.tilt_deg += Vec3::new(
-            break_surface.tilt_x_deg,
-            break_surface.tilt_y_deg,
-            break_surface.tilt_z_deg,
-        );
-        self.decenter_mm += Vec3::new(break_surface.decenter_x_mm, break_surface.decenter_y_mm, 0.0);
-        self.gap_mm += surface.thickness_mm;
-        // A break with no tilt and no decenter turns nothing, so folding it onto
-        // a vertex is exact and it is not one of the turns the count reports.
-        if break_surface.tilt_x_deg != 0.0
-            || break_surface.tilt_y_deg != 0.0
-            || break_surface.tilt_z_deg != 0.0
-            || break_surface.decenter_x_mm != 0.0
-            || break_surface.decenter_y_mm != 0.0
-        {
-            self.count += 1;
-        }
+        // One tilt axis has no order, so the file's own digits can stay.
+        let plain = tilts.iter().filter(|tilt| **tilt != 0.0).count() <= 1
+            && (b.order == CoordinateBreakOrder::DecenterThenTilt
+                || tilts == Vec3::zeros()
+                || decenter == Vec3::zeros());
+        self.single = (self.frame.is_none() && plain).then(|| CoordinateBreak::new(decenter, tilts));
+        let frame = break_frame(b)?;
+        self.frame = Some(self.frame.map_or(frame, |before| before.then(&frame)));
+        Ok(())
     }
 
-    /// Takes the accumulated break for the next row.
-    fn take(&mut self, report: &mut ImportReport) -> Break {
-        if self.count > 1 {
-            report.system(
-                ImportWarningKind::CoordinateBreak,
-                format!(
-                    "{} coordinate breaks were folded onto one vertex; that is exact only for \
-                     rotations about a single axis",
-                    self.count
-                ),
-            );
+    /// Takes the accumulated break and gap.
+    fn take(&mut self) -> Break {
+        let taken = core::mem::take(self);
+        Break {
+            break_before: taken
+                .single
+                .or_else(|| taken.frame.map(|frame| CoordinateBreak::from_frame(&frame))),
+            gap_mm: taken.gap_mm,
         }
-        self.take_bare()
-    }
-
-    /// The accumulated break, with the row counter reset.
-    fn take_bare(&mut self) -> Break {
-        let taken = Break {
-            tilt_deg: self.tilt_deg,
-            decenter_mm: self.decenter_mm,
-            gap_mm: self.gap_mm,
-        };
-        *self = Self::default();
-        taken
     }
 
     /// Takes the accumulated break and gap as a row of its own: a reference
@@ -679,30 +700,27 @@ impl PendingBreak {
     /// A break that carries a thickness has to be a vertex of the stack: its
     /// gap is measured along the frame the break has just turned, so folding
     /// the turn onto the next row would run the gap along the wrong axis.
-    fn take_reference_row(&mut self, report: &mut ImportReport) -> Row {
-        let break_before = self.take(report);
-        let mut row = Row::new(0.0, break_before.gap_mm).dummy();
-        if break_before.tilt_deg != Vec3::zeros() {
-            row = row.tilt_deg(break_before.tilt_deg);
-        }
-        if break_before.decenter_mm != Vec3::zeros() {
-            row = row.decenter_mm(break_before.decenter_mm);
-        }
-        row
+    fn take_reference_row(&mut self) -> Row {
+        let taken = self.take();
+        with_break(Row::new(0.0, taken.gap_mm).dummy(), taken.break_before)
     }
 
     /// Reports a break with no surface after it.
     fn finish(&mut self, report: &mut ImportReport) {
-        if self.count > 0 {
+        if self.frame.take().is_some() {
             report.system(
                 ImportWarningKind::CoordinateBreak,
-                format!(
-                    "{} coordinate break(s) at the end of the file have no surface to apply to",
-                    self.count
-                ),
+                "a coordinate break at the end of the file has no surface to apply to",
             );
-            self.count = 0;
         }
+    }
+}
+
+/// The row with a break at its vertex.
+fn with_break(row: Row, break_before: Option<CoordinateBreak>) -> Row {
+    match break_before {
+        Some(b) => row.tilt_deg(b.tilt_deg).decenter_mm(b.decenter_mm),
+        None => row,
     }
 }
 
@@ -712,7 +730,8 @@ fn row_for(
     number: usize,
     glasses: &mut ImportGlasses<'_>,
     report: &mut ImportReport,
-    break_before: Break,
+    break_before: Option<CoordinateBreak>,
+    in_air: bool,
 ) -> Result<(Row, Option<Aperture>)> {
     let radius_mm = if surface.curvature_per_mm == 0.0 {
         0.0
@@ -743,78 +762,17 @@ fn row_for(
                 }
             }
         }
-        SurfaceType::Biconic => {
-            let Some(biconic) = &surface.biconic else {
-                return Err(Error::InvalidParameter(format!(
-                    "surface {number}: a `BICONIC` surface carries no resolved meridians, so there \
-                     is no biconic to build"
-                )));
-            };
-            row = row.biconic(
-                biconic.radius_x_mm,
-                biconic.conic_x,
-                biconic.radius_y_mm,
-                biconic.conic_y,
-            );
-        }
-        SurfaceType::Toroidal => {
-            let Some(toroidal) = &surface.toroidal else {
-                return Err(Error::InvalidParameter(format!(
-                    "surface {number}: a `TOROIDAL` surface carries no resolved sweep, so there \
-                     is no toroid to build"
-                )));
-            };
-            if toroidal.y_polynomial.iter().any(|coefficient| *coefficient != 0.0) {
-                report.surface(
-                    number,
-                    ImportWarningKind::UnsupportedSurfaceType,
-                    format!(
-                        "the `TOROIDAL` surface is built as its toroid sweep (rotation radius \
-                         {} mm, base radius {} mm, base conic {}); its y-polynomial terms {:?} \
-                         are not modelled by the sequential row",
-                        toroidal.rotation_radius_mm,
-                        toroidal.base_radius_mm,
-                        toroidal.base_conic,
-                        toroidal.y_polynomial
-                    ),
+        SurfaceType::Biconic if surface.biconic.is_some() => {
+            if let Some(biconic) = &surface.biconic {
+                row = row.biconic(
+                    biconic.radius_x_mm,
+                    biconic.conic_x,
+                    biconic.radius_y_mm,
+                    biconic.conic_y,
                 );
             }
-            row = row.toroidal(
-                toroidal.rotation_radius_mm,
-                toroidal.base_radius_mm,
-                toroidal.base_conic,
-            );
         }
-        SurfaceType::DiffractionGrating => {
-            let Some(grating) = surface.diffraction_grating else {
-                return Err(Error::InvalidParameter(format!(
-                    "surface {number}: a `DGRATING` surface needs a line density and an order, and \
-                     this one carries neither, so there is no grating to trace"
-                )));
-            };
-            let period_mm = grating.period_mm();
-            row = row.grating(Grating::new(period_mm, grating.order));
-            report.surface(
-                number,
-                ImportWarningKind::GratingOrder,
-                format!(
-                    "the `DGRATING` surface is traced into order {} of a {period_mm} mm period \
-                     ({} lines per micrometre) only: the file gives no efficiency model, so the \
-                     grating is ideal and sends all its power into that order, and the orders \
-                     either side of it are not traced",
-                    grating.order, grating.lines_per_um
-                ),
-            );
-        }
-        other => report.surface(
-            number,
-            ImportWarningKind::UnsupportedSurfaceType,
-            format!(
-                "the `{other}` surface is built as its conic base (radius {radius_mm} mm, conic \
-                 constant {}); its profile parameters are not modelled",
-                surface.conic_constant
-            ),
-        ),
+        _ => row = profiled(row, surface, number, report, in_air)?,
     }
 
     if surface.is_mirror() {
@@ -868,12 +826,7 @@ fn row_for(
     if surface.aperture_is_floating {
         row = row.solve_semi_diameter();
     }
-    if break_before.tilt_deg != Vec3::zeros() {
-        row = row.tilt_deg(break_before.tilt_deg);
-    }
-    if break_before.decenter_mm != Vec3::zeros() {
-        row = row.decenter_mm(break_before.decenter_mm);
-    }
+    row = with_break(row, break_before);
 
     let aperture = surface.aperture.clone();
     if let Some(aperture) = &aperture
@@ -899,6 +852,59 @@ fn row_for(
         );
     }
     Ok((row, aperture))
+}
+
+/// The row of a special surface type, from the meaning of its parameters.
+fn profiled(
+    mut row: Row,
+    surface: &FormatSurface,
+    number: usize,
+    report: &mut ImportReport,
+    in_air: bool,
+) -> Result<Row> {
+    let kind = surface.surface_type;
+    let refuse = |message: String| Error::InvalidParameter(format!("surface {number}: {message}"));
+    let profile = surface.profile().map_err(refuse)?;
+    row = row.shape(profile.shape);
+    if let Some(grating) = profile.grating {
+        let period_mm = grating.period_mm();
+        row = row.grating(Grating::new(period_mm, grating.order));
+        report.surface(
+            number,
+            ImportWarningKind::GratingOrder,
+            format!(
+                "the `{kind}` surface is traced into order {} of a {period_mm} mm period \
+                 ({} lines per micrometre) only: the file gives no efficiency model, so the \
+                 grating is ideal and sends all its power into that order, and the orders \
+                 either side of it are not traced",
+                grating.order, grating.lines_per_um
+            ),
+        );
+    } else if kind == SurfaceType::DiffractionGrating {
+        return Err(refuse(format!(
+            "a `{kind}` surface needs a line density and an order, and this one carries neither, so there is no \
+             grating to trace"
+        )));
+    }
+    if let Some((phase, order)) = profile.diffractive_lens {
+        row = row.diffractive_lens(phase, order);
+    }
+    if let Some(focal_length_mm) = profile.thin_lens_mm {
+        if surface.glass.as_ref().is_some_and(|g| !glass::is_blank_air(g)) || !in_air {
+            return Err(refuse(
+                "an ideal lens (`PARAXIAL`) is supported in air only, and this one touches a glass".into(),
+            ));
+        }
+        row = row.thin_lens(focal_length_mm);
+    }
+    if let Some((n0, gradient)) = profile.gradient {
+        row.medium = if gradient.is_uniform() {
+            MediumSpec::Index(n0)
+        } else {
+            MediumSpec::Index(n0).with_gradient(gradient)
+        };
+    }
+    Ok(row)
 }
 
 /// Whether the last surface is the image plane the file writes.

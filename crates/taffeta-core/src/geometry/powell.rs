@@ -14,7 +14,7 @@
 //! `y` power, which is what [`Geometry::paraxial_curvatures`] reports
 //! (`(cx, 0)`).
 
-use super::{Geometry, make_hit, newton};
+use super::{Geometry, Shape, make_hit, newton};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
 use crate::types::{Hit, Ray};
@@ -67,6 +67,10 @@ impl AcylindricalRoof {
 }
 
 impl Geometry for AcylindricalRoof {
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::AcylindricalRoof(*self))
+    }
+
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         Some(self.conic_x_sag(x)? - self.slope * y.abs())
     }

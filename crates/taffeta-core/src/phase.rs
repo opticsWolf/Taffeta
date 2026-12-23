@@ -30,6 +30,16 @@ pub trait PhaseProfile: Send + Sync + core::fmt::Debug {
     fn paraxial_power(&self, _wavelength_nm: f64) -> f64 {
         0.0
     }
+
+    /// The grating prescription, when this phase is a [`LinearGrating`].
+    fn linear_grating(&self) -> Option<&LinearGrating> {
+        None
+    }
+
+    /// The radial prescription, when this phase is a [`RadialPhase`].
+    fn radial_phase(&self) -> Option<&RadialPhase> {
+        None
+    }
 }
 
 /// A straight-line grating: period `Λ` and grating vector at `angle` from
@@ -60,6 +70,10 @@ impl LinearGrating {
 }
 
 impl PhaseProfile for LinearGrating {
+    fn linear_grating(&self) -> Option<&LinearGrating> {
+        Some(self)
+    }
+
     fn phase(&self, x: f64, y: f64, _wavelength_nm: f64) -> f64 {
         self.k() * (x * self.angle_rad.cos() + y * self.angle_rad.sin())
     }
@@ -125,6 +139,10 @@ impl RadialPhase {
 }
 
 impl PhaseProfile for RadialPhase {
+    fn radial_phase(&self) -> Option<&RadialPhase> {
+        Some(self)
+    }
+
     fn phase(&self, x: f64, y: f64, _wavelength_nm: f64) -> f64 {
         let u = (x * x + y * y) / (self.norm_radius_mm * self.norm_radius_mm);
         let mut u_pow = u;

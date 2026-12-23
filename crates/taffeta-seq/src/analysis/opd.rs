@@ -331,7 +331,18 @@ impl Reference {
         let mut segments_mm = vec![0.0; launcher.system().len()];
         for record in &result.records {
             if let Some(slot) = segments_mm.get_mut(record.index) {
-                *slot = record.segment_mm;
+                let medium = record
+                    .index
+                    .checked_sub(1)
+                    .and_then(|before| launcher.system().surfaces().get(before))
+                    .map(|before| &before.medium_after)
+                    .filter(|medium| medium.gradient().is_some());
+                *slot = match medium {
+                    None => record.segment_mm,
+                    // Along a bent path the index varies, so the reference is
+                    // the optical path in units of the vertex index.
+                    Some(medium) => record.opl_mm / medium.n(launcher.wavelength_nm()),
+                };
             }
         }
         Ok(Self {

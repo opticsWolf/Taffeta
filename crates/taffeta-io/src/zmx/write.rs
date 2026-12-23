@@ -161,6 +161,9 @@ fn write_surface(out: &mut String, surface: &FormatSurface) {
     if let Some(extended) = &surface.extended_asphere {
         write_extended_asphere(out, extended);
     }
+    for (term, value) in &surface.extra_data {
+        let _ = writeln!(out, "  XDAT {term} {}", number(*value));
+    }
     write_aperture(out, surface);
     for line in &surface.extra_lines {
         let _ = writeln!(out, "  {line}");
@@ -213,7 +216,7 @@ fn write_parameters(out: &mut String, surface: &FormatSurface) {
     }
     if let Some(toroidal) = &surface.toroidal {
         // PARM 1 is the rotation radius (0 = infinite); PARM 2 onwards are
-        // the y-polynomial coefficients, written verbatim.
+        // the y-polynomial coefficients.
         let rotation = if toroidal.rotation_radius_mm.is_infinite() {
             0.0
         } else {

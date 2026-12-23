@@ -8,13 +8,17 @@ use std::sync::Arc;
 
 use taffeta::anamorphic::powell_lens;
 use taffeta::catalogue::{Built, build};
-use taffeta::document::component_rows;
+use taffeta::document::{assembly_system, component_rows};
 use taffeta::format1::export_system;
 use taffeta::import;
+use taffeta_core::geometry::{
+    AcylindricalRoof, Asphere, Axicon, ForbesQbfs, ForbesQcon, Fresnel, Shape, Toroidal, XyPolynomial, XyTerm, Zernike,
+};
 use taffeta_core::interaction::Absorbing;
-use taffeta_core::material::Vacuum;
+use taffeta_core::material::{GradientForm, GradientProfile, Vacuum};
+use taffeta_core::phase::RadialPhase;
 use taffeta_core::{Aperture, Conic, Frame, Ray, Surface, Vec3};
-use taffeta_io::document::{ComponentDocument, GeometrySpec};
+use taffeta_io::document::{ComponentDocument, ComponentRef, GeometrySpec};
 use taffeta_materials::presets::presets;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::paraxial::ParaxialSystem;
@@ -261,6 +265,125 @@ fn built_sequential(id: &str) -> taffeta_seq::SequentialSystem {
     match build(id, &catalogue()).expect("entry builds") {
         Built::Sequential(system) => system,
         other => panic!("{id} must build a sequential system, got {other:?}"),
+    }
+}
+
+/// `system` written as Format 1 and read back.
+fn reloaded(
+    system: &taffeta_seq::SequentialSystem,
+) -> (taffeta::format1::Format1Export, taffeta_seq::SequentialSystem) {
+    let cat = catalogue();
+    let export = export_system(system, &cat, &taffeta::format1::ExportOptions::new("test")).expect("it exports");
+    export.validate().expect("the export is valid");
+    let back = if let Some(assembly) = &export.assembly {
+        let load = |reference: &ComponentRef| match reference {
+            ComponentRef::Path { path } => export
+                .components
+                .iter()
+                .find(|component| component.file == *path)
+                .map(|component| component.document.clone()),
+            _ => None,
+        };
+        assembly_system(assembly, &load, &cat).expect("it loads").system
+    } else {
+        let built = component_rows(export.component.as_ref().expect("a component"), &cat).expect("it loads");
+        built.builder().build(&built.catalogue(&cat)).expect("it builds")
+    };
+    (export, back)
+}
+
+/// A plate of glass, 5 mm thick, with `front` as its first row.
+fn plate(front: Row) -> taffeta_seq::SequentialSystem {
+    SystemBuilder::new()
+        .row(front.thickness(5.0).semi_diameter(4.0))
+        .row(Row::new(0.0, 0.0).semi_diameter(4.0))
+        .build(&catalogue())
+        .expect("the plate builds")
+}
+
+#[test]
+fn every_shape_survives_the_document() {
+    let zernike = Zernike::delta(8.0, vec![(4, 1e-3), (8, -2e-4)]).expect("terms");
+    let shapes: Vec<Shape> = vec![
+        Toroidal::from_radii(40.0, -60.0, 0.5)
+            .and_then(|toroid| toroid.with_y_terms(vec![0.0, 1e-6]))
+            .expect("a toroid")
+            .into(),
+        AcylindricalRoof::from_curvature(0.4, -3.0, 0.1).expect("a roof").into(),
+        Axicon::new(0.2, 0.05).expect("a cone").into(),
+        Fresnel::flat(Asphere::from_curvature(0.03, -1.0, vec![0.0, 1e-6]).expect("a profile")).into(),
+        XyPolynomial::from_curvature(
+            0.01,
+            0.0,
+            vec![XyTerm {
+                x_power: 2,
+                y_power: 1,
+                coefficient: 1e-5,
+            }],
+        )
+        .expect("a polynomial")
+        .into(),
+        Zernike::from_curvature(0.01, -1.0, 8.0, vec![(5, 1e-3)])
+            .expect("terms")
+            .into(),
+        ForbesQcon::from_curvature(0.01, -1.0, 8.0, vec![0.0, 1e-3])
+            .expect("terms")
+            .into(),
+        ForbesQbfs::from_curvature(0.01, 8.0, vec![1e-3]).expect("terms").into(),
+        Shape::ZernikeDeparture {
+            base: Box::new(Toroidal::from_radii(40.0, 60.0, 0.0).expect("a toroid").into()),
+            departure: zernike,
+            decenter_mm: [0.5, -0.25],
+        },
+    ];
+    for shape in shapes {
+        let system = plate(Row::new(0.0, 0.0).shape(shape.clone()).glass("N-BK7"));
+        let (_, back) = reloaded(&system);
+        let geometry = &back.surfaces[0].surface.geometry;
+        let kind = core::mem::discriminant::<Shape>;
+        assert_eq!(geometry.shape().as_ref().map(kind), Some(kind(&shape)), "{shape:?}");
+        for (x, y) in [(0.5, 0.0), (1.0, -2.0), (-1.5, 1.0)] {
+            let (given, read) = (system.surfaces[0].surface.geometry.sag(x, y), geometry.sag(x, y));
+            let (given, read) = (given.expect("in range"), read.expect("in range"));
+            assert!(
+                (given - read).abs() < 1e-12,
+                "{shape:?} at ({x}, {y}): {given} vs {read}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ideal_and_diffractive_lenses_and_gradients_survive_the_document() {
+    let ray = Ray::new(Vec3::new(1.0, 0.5, -10.0), Vec3::z(), 587.5618, 1.0).expect("ray");
+    let last = |system: &taffeta_seq::SequentialSystem| {
+        let resolved = system.resolve().expect("resolves");
+        let result = trace::trace(&resolved, &ray).expect("traces");
+        let record = result.record(1).expect("the ray gets through");
+        (record.point, record.direction)
+    };
+    let phase = RadialPhase {
+        coefficients: vec![-40.0, 0.5],
+        norm_radius_mm: 5.0,
+    };
+    let gradient = GradientProfile::radial(GradientForm::Index, vec![-2e-3]);
+    for system in [
+        plate(Row::new(0.0, 0.0).thin_lens(80.0)),
+        plate(Row::new(50.0, 0.0).diffractive_lens(phase, 1).glass("N-BK7")),
+        plate(Row::new(0.0, 0.0).glass("N-BK7").gradient(gradient)),
+        plate(Row::new(0.0, 0.0).glass("N-BK7").tilt_deg(Vec3::new(3.0, 0.0, 0.0))),
+    ] {
+        let (_, back) = reloaded(&system);
+        let ((point, direction), (point_back, direction_back)) = (last(&system), last(&back));
+        assert!((point - point_back).norm() < 1e-9, "{point:?} vs {point_back:?}");
+        assert!(
+            (direction - direction_back).norm() < 1e-9,
+            "{direction:?} vs {direction_back:?}"
+        );
+        assert!(
+            (direction - Vec3::z()).norm() > 1e-6 || (point.x - 1.0).abs() > 1e-6 || (point.y - 0.5).abs() > 1e-6,
+            "the surface does something"
+        );
     }
 }
 
@@ -613,7 +736,7 @@ fn ritchey_chretien_is_aplanatic_to_third_order() {
 }
 
 #[test]
-fn mangin_mirror_focuses_and_the_exporter_refuses_its_return_leg() {
+fn mangin_mirror_focuses_and_its_return_leg_is_exported() {
     let cat = catalogue();
     let system = built_sequential("catadioptric.mangin-mirror.n-bk7");
     assert!(!system.folds_at_mirrors(), "written as a negative-gap double pass");
@@ -634,10 +757,14 @@ fn mangin_mirror_focuses_and_the_exporter_refuses_its_return_leg() {
         (crossing - image).norm() < 3.0,
         "marginal crossing {crossing:?} vs image plane {image:?}"
     );
-    // Format 1 has no negative-thickness spelling: explicit refusal.
-    let err = export_system(&system, &cat, &taffeta::format1::ExportOptions::default())
-        .expect_err("the Mangin return leg must be refused at export");
-    assert!(err.to_string().contains("negative thickness"), "{err}");
+    // The light passes the front surface twice; it is one surface of one part.
+    let (export, back) = reloaded(&system);
+    let assembly = export.assembly.expect("a light path needs an assembly");
+    assert_eq!(export.components.len(), 1, "one piece of glass");
+    assert_eq!(assembly.light_path.len(), 3, "front, mirror, front again");
+    assert_eq!(assembly.light_path[0], assembly.light_path[2]);
+    let efl_back = paraxial_of(&back).efl().expect("EFL");
+    assert!((efl_back - efl).abs() < 1e-9 * efl.abs(), "{efl_back} vs {efl}");
 }
 
 // ---- Part D: spectrometers ------------------------------------------------
@@ -684,11 +811,24 @@ fn czerny_turner_dispersion_matches_the_grating_equation() {
         r_slit > 1_000.0 && r_slit < r_groove,
         "slit-limit R = {r_slit} (groove {r_groove})"
     );
-    // Folded break spelling: the Format 1 exporter refuses by name.
-    let cat = catalogue();
-    let err = export_system(&system, &cat, &taffeta::format1::ExportOptions::default())
-        .expect_err("a break‑spelled spectrometer must be refused at export");
-    assert!(err.to_string().contains("coordinate break"), "{err}");
+    // Every mirror keeps its place: the light leaves the camera mirror at the
+    // same angle to its first leg, at every wavelength.
+    let (_, back) = reloaded(&system);
+    for wavelength in [500.0, 550.0, 600.0] {
+        let turn = |system: &taffeta_seq::SequentialSystem| {
+            let resolved = system.resolve().expect("resolves");
+            let ray = Ray::new(slit, Vec3::z(), wavelength, 1.0).expect("ray");
+            let result = trace::trace(&resolved, &ray).expect("traces");
+            let record = |index| *result.record(index).expect("the ray gets there");
+            (
+                record(0).direction.dot(&record(2).direction),
+                (record(2).point - record(0).point).norm(),
+            )
+        };
+        let ((angle, length), (angle_back, length_back)) = (turn(&system), turn(&back));
+        assert!((angle - angle_back).abs() < 1e-9, "{angle} vs {angle_back}");
+        assert!((length - length_back).abs() < 1e-9, "{length} vs {length_back}");
+    }
 }
 
 #[test]
@@ -818,4 +958,60 @@ fn patent_templates_scale_exactly() {
         "Sonnar patent front glass nD = {}",
         front.medium_after.n(587.5618)
     );
+}
+
+/// An immersed relay: water in front, a finite object, a curved image inside glass, a marked stop.
+#[test]
+fn both_ends_of_the_light_path_survive_the_document() {
+    let system = SystemBuilder::new()
+        .with_object_index(1.333)
+        .with_conjugate(taffeta_seq::Conjugate::Finite { distance_mm: 80.0 })
+        .row(Row::new(30.0, 4.0).index(1.6).semi_diameter(6.0))
+        .row(Row::new(-30.0, 10.0).semi_diameter(6.0).stop())
+        .row(Row::new(25.0, 12.0).index(1.5).semi_diameter(6.0))
+        .row(Row::new(-40.0, 0.0).semi_diameter(8.0).image())
+        .build(&catalogue())
+        .expect("the relay builds");
+    let (export, back) = reloaded(&system);
+    assert!(export.assembly.is_some());
+    assert_eq!(back.conjugate, system.conjugate);
+    assert!((back.object.n(587.56) - 1.333).abs() < 1e-12);
+    assert_eq!(back.surfaces.len(), system.surfaces.len());
+    for (own, read) in system.surfaces.iter().zip(&back.surfaces) {
+        assert_eq!(own.role, read.role);
+        assert!((own.thickness_mm - read.thickness_mm).abs() < 1e-12);
+        assert_eq!(own.surface.geometry.sag(3.0, 1.0), read.surface.geometry.sag(3.0, 1.0));
+    }
+    assert!((back.surfaces[2].medium_after.n(587.56) - 1.5).abs() < 1e-12);
+}
+
+/// A central stop on its own blocks the middle and nothing else.
+#[test]
+fn a_central_stop_without_an_outer_edge_survives_the_document() {
+    let mut block = taffeta_core::aperture::Aperture::circular(1.5);
+    block.is_obscuration = true;
+    let system = SystemBuilder::new()
+        .row(Row::new(50.0, 5.0).index(1.5).aperture(block.clone()))
+        .row(Row::new(0.0, 0.0))
+        .build(&catalogue())
+        .expect("it builds");
+    let (_, back) = reloaded(&system);
+    assert_eq!(back.surfaces[0].surface.aperture.as_ref(), Some(&block));
+}
+
+/// Light that comes off a mirror and through one lens again is written as two passes, and a face
+/// standing twice at one place is not read as one pass that stays in the part.
+#[test]
+fn a_face_met_twice_in_a_row_gets_two_parts() {
+    let system = SystemBuilder::new()
+        .with_axis_convention(taffeta_seq::AxisConvention::AsWritten)
+        .row(Row::new(-200.0, 0.0).mirror().semi_diameter(10.0))
+        .row(Row::new(-200.0, 0.0).semi_diameter(10.0))
+        .row(Row::new(-200.0, -3.0).semi_diameter(10.0))
+        .row(Row::new(100.0, -3.0).index(1.5).semi_diameter(10.0))
+        .row(Row::new(110.0, 0.0).semi_diameter(10.0))
+        .build(&catalogue())
+        .expect("it builds");
+    let (_, back) = reloaded(&system);
+    assert_eq!(back.surfaces.len(), system.surfaces.len());
 }

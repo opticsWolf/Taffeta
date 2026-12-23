@@ -30,13 +30,26 @@
 //! and leaves `parameters` empty. A file that gives neither is an error rather
 //! than a plane.
 //!
+//! # Special surface types
+//!
+//! `ODDASPHE`, `POLYNOMI`, `XPOLYNOM`, `TILTSURF`, `SZERNSAG`, `FZERNSAG`,
+//! `QED_TYPE`, `FRESNELS`, `XFRESNEL`, `PARAXIAL`, `BINARY_2`, `TOROGRAT` and
+//! `GRINSUR1` to `GRINSUR5` keep their `PARM` and `XDAT` numbers in
+//! millimetres, and
+//! [`FormatSurface::profile`](crate::model::FormatSurface::profile) says what
+//! they describe. A set of numbers it cannot represent exactly is an error.
+//!
+//! # Multiple configurations
+//!
+//! Everything from `MNUM` on is the table of the other configurations. It is
+//! kept verbatim at system level; the surfaces themselves are configuration 1.
+//!
 //! # Unsupported geometry is an error, not a silent drop
 //!
 //! A record that would change the traced geometry and that this crate does not
 //! model is an error, as in tpt-optics: a `TYPE` other than the ones in
 //! [`SurfaceType`], a non-zero `PARM` on a `STANDARD` surface, a `PARM` index
-//! the surface type does not use, a parameter of a type whose unit exponent is
-//! unknown in a non-millimetre file, `SPID` and `USAP` apertures, a `HIDE`
+//! the surface type does not use, `SPID` and `USAP` apertures, a `HIDE`
 //! record that ignores the surface, a `MODE` other than `SEQ`, and a `UNIT`
 //! after the first `SURF` (the scale then has no single value).
 //!
@@ -65,6 +78,7 @@ use crate::model::{
     FormatExtendedAsphere, FormatField, FormatFieldType, FormatGlass, FormatOpticalSystem, FormatSurface,
     FormatToroidal, FormatWavelength, LengthUnit, SurfaceType, Warning, WarningKind,
 };
+use crate::profile::{extra_power, is_parametric, parameter_power};
 
 /// Operands that can change the ray path but that this reader does not apply.
 ///
@@ -88,6 +102,8 @@ struct InProgress {
     parameters: Vec<PendingParameter>,
     /// `XDAT` records, in file order, with the line they came from.
     xdat: Vec<PendingXdat>,
+    /// Line of the `TYPE` record, for errors about the surface as a whole.
+    type_line: usize,
     /// Whether `TYPE` named the even-only `XASPHERE` rather than `XOSPHERE`.
     xasphere_type: bool,
     /// Decenter of the clear aperture, from `OBDC`.
@@ -101,7 +117,7 @@ struct InProgress {
 struct PendingParameter {
     /// 1-based line the record came from, for errors.
     line: usize,
-    /// 1-based parameter index.
+    /// Parameter index as the file writes it, from 0.
     index: usize,
     /// The value, still in the file's unit.
     value: f64,
@@ -129,6 +145,8 @@ struct Reader {
     seen_surface: bool,
     /// The surface block being read.
     current: Option<InProgress>,
+    /// Whether the multi-configuration table has started (`MNUM`).
+    in_configurations: bool,
     /// Highest `SURF` index read so far.
     last_index: Option<usize>,
     /// Wavelength slots given by `WAVM`, by 1-based slot.
@@ -161,6 +179,7 @@ impl Reader {
             unit: LengthUnit::Millimetre,
             seen_surface: false,
             current: None,
+            in_configurations: false,
             last_index: None,
             wavm_slots: BTreeMap::new(),
             wavl: Vec::new(),
@@ -217,22 +236,39 @@ impl Reader {
         };
         let InProgress {
             mut surface,
-            parameters,
+            mut parameters,
             xdat,
+            type_line,
             xasphere_type,
             aperture_decenter,
             aperture_decenter_record,
         } = block;
         let unit_mm = self.unit.mm_per_unit();
         let mut parameter_solves = std::mem::take(&mut surface.solves.parameters);
-        if !xdat.is_empty() && surface.surface_type != SurfaceType::ExtendedAsphere {
-            return Err(FormatParseError::UnsupportedParameter {
-                line: xdat[0].line,
-                message: format!(
-                    "XDAT supplies asphere terms and needs TYPE XOSPHERE or XASPHERE, not {}",
-                    surface.surface_type
-                ),
-            });
+        if surface.surface_type != SurfaceType::Binary2 {
+            // Newer files write an unused `PARM 0 0` on every surface.
+            parameters.retain(|p| p.index != 0 || p.value != 0.0 || !p.solve.is_empty());
+        }
+        if surface.surface_type != SurfaceType::ExtendedAsphere {
+            for record in &xdat {
+                match extra_power(surface.surface_type, record.term) {
+                    Some(power) => {
+                        surface
+                            .extra_data
+                            .insert(record.term, record.value * unit_mm.powi(power));
+                    }
+                    None if record.value == 0.0 => {}
+                    None => {
+                        return Err(FormatParseError::UnsupportedParameter {
+                            line: record.line,
+                            message: format!(
+                                "XDAT {} has no meaning on a {} surface",
+                                record.term, surface.surface_type
+                            ),
+                        });
+                    }
+                }
+            }
         }
         match surface.surface_type {
             SurfaceType::Standard => {
@@ -458,10 +494,8 @@ impl Reader {
             SurfaceType::Toroidal => {
                 // Zemax TOROIDAL layout: CURV/CONI are the base curve in the
                 // y–z plane, PARM 1 the radius of rotation (0 = infinite),
-                // PARM 2 onwards y-polynomial coefficients this crate keeps
-                // verbatim. The rotation radius rescales like any length;
-                // the polynomial exponents are not modelled, so a
-                // non-millimetre file carrying one is refused.
+                // PARM 2 to 8 the coefficients of y² to y¹⁴. PARM 0 says
+                // whether Zernike terms continue past their norm radius.
                 let mut rotation_radius_mm = f64::INFINITY;
                 let mut y_polynomial: Vec<f64> = Vec::new();
                 for parameter in &parameters {
@@ -473,27 +507,23 @@ impl Reader {
                                 parameter.value * unit_mm
                             };
                         }
-                        index if index >= 2 => {
-                            if self.unit != LengthUnit::Millimetre && parameter.value != 0.0 {
-                                return Err(FormatParseError::UnsupportedParameter {
-                                    line: parameter.line,
-                                    message: format!(
-                                        "the unit exponent of PARM {index} on a TOROIDAL surface is not known, so a file in {} cannot be rescaled to mm",
-                                        self.unit_name()
-                                    ),
-                                });
-                            }
+                        0 => {
+                            surface.parameters.insert(0, parameter.value);
+                        }
+                        index @ 2..=8 => {
                             let slot = index - 2;
                             if y_polynomial.len() <= slot {
                                 y_polynomial.resize(slot + 1, 0.0);
                             }
-                            y_polynomial[slot] = parameter.value;
+                            let power = parameter_power(SurfaceType::Toroidal, index).unwrap_or(0);
+                            y_polynomial[slot] = parameter.value * unit_mm.powi(power);
                         }
+                        _ if parameter.value == 0.0 && parameter.solve.is_empty() => {}
                         other_index => {
                             return Err(FormatParseError::UnsupportedParameter {
                                 line: parameter.line,
                                 message: format!(
-                                    "PARM {other_index} has no meaning on a TOROIDAL surface (1 is the rotation radius, 2 onwards the y polynomial)"
+                                    "PARM {other_index} has no meaning on a TOROIDAL surface (1 is the rotation radius, 2 to 8 the y polynomial)"
                                 ),
                             });
                         }
@@ -510,28 +540,33 @@ impl Reader {
                 });
             }
             other => {
-                // The unit exponent of these higher-order parameters depends
-                // on the term, which this crate does not model; a millimetre
-                // file needs no rescaling, so only those are read.
-                if self.unit != LengthUnit::Millimetre
-                    && let Some(parameter) = parameters.iter().find(|p| p.value != 0.0)
-                {
-                    return Err(FormatParseError::UnsupportedParameter {
-                        line: parameter.line,
-                        message: format!(
-                            "the unit exponent of PARM {} on a {other} surface is not known, so a file in {} cannot be rescaled to mm",
-                            parameter.index,
-                            self.unit_name()
-                        ),
-                    });
-                }
                 for parameter in &parameters {
-                    surface.parameters.insert(parameter.index, parameter.value);
+                    let unused = parameter.value == 0.0 && parameter.solve.is_empty();
+                    let Some(power) = parameter_power(other, parameter.index) else {
+                        if unused {
+                            continue;
+                        }
+                        return Err(FormatParseError::UnsupportedParameter {
+                            line: parameter.line,
+                            message: format!("PARM {} has no meaning on a {other} surface", parameter.index),
+                        });
+                    };
+                    surface
+                        .parameters
+                        .insert(parameter.index, parameter.value * unit_mm.powi(power));
                     if !parameter.solve.is_empty() {
                         parameter_solves.insert(parameter.index, parameter.solve.clone());
                     }
                 }
             }
+        }
+        if is_parametric(surface.surface_type) || surface.surface_type == SurfaceType::Toroidal {
+            surface
+                .profile()
+                .map_err(|message| FormatParseError::UnsupportedParameter {
+                    line: type_line,
+                    message: format!("{} surface: {message}", surface.surface_type),
+                })?;
         }
         surface.solves.parameters = parameter_solves;
         if let Some((x, y)) = aperture_decenter {
@@ -589,7 +624,19 @@ impl Reader {
         let key = tokens.next().unwrap_or_default().to_ascii_uppercase();
         let args: Vec<&str> = tokens.collect();
         let unit_mm = self.unit.mm_per_unit();
+        if self.in_configurations && key != "SURF" {
+            // The operands of the multi-configuration table name surfaces and
+            // values of the other configurations; `APER`, `WAVE` and the like
+            // are not records of this one.
+            self.keep(line);
+            return Ok(());
+        }
         match key.as_str() {
+            "MNUM" => {
+                self.finish_surface()?;
+                self.in_configurations = true;
+                self.keep(line);
+            }
             "MODE" => self.read_mode(line_no, &args)?,
             "UNIT" => self.read_unit(line_no, &args)?,
             "NAME" => {
@@ -891,6 +938,7 @@ impl Reader {
     fn read_surf(&mut self, line: usize, args: &[&str]) -> Result<(), FormatParseError> {
         self.finish_surface()?;
         self.seen_surface = true;
+        self.in_configurations = false;
         let index = match args.first() {
             Some(token) => {
                 let index = token.parse::<usize>().map_err(|_| FormatParseError::InvalidInteger {
@@ -932,13 +980,14 @@ impl Reader {
             operand: "TYPE".to_string(),
             message: "this record must appear after a SURF record".to_string(),
         })?;
+        block.type_line = line;
         block.xasphere_type = token.eq_ignore_ascii_case("XASPHERE");
         Ok(())
     }
 
-    /// `XDAT <term> <value>` is a polynomial term of an extended asphere; its
-    /// meaning depends on the surface type and dialect, so it is resolved when
-    /// the surface block ends.
+    /// `XDAT <term> <value>` is a term count, normalisation radius or
+    /// coefficient; its meaning depends on the surface type, so it is resolved
+    /// when the surface block ends.
     fn read_xdat(&mut self, line: usize, args: &[&str]) -> Result<(), FormatParseError> {
         let term = parse_usize(args, 0, line, "XDAT")?;
         if term == 0 {
@@ -978,13 +1027,6 @@ impl Reader {
     /// block ends because its meaning depends on the surface type.
     fn read_parameter(&mut self, line: usize, args: &[&str]) -> Result<(), FormatParseError> {
         let index = parse_usize(args, 0, line, "PARM")?;
-        if index == 0 {
-            return Err(FormatParseError::InvalidInteger {
-                line,
-                operand: "PARM",
-                token: "0".to_string(),
-            });
-        }
         let value = parse_f64(args, 1, line, "PARM")?;
         let solve = solve_fields(&args[2..]);
         self.note_solves(line, "PARM", &solve);
@@ -997,8 +1039,9 @@ impl Reader {
         Ok(())
     }
 
-    /// `APER` is not a Zemax record: this crate never writes it, and reading
-    /// one would mean guessing which aperture it describes.
+    /// `APER` is an operand of the multi-configuration table, which is kept
+    /// verbatim. On a surface it is not a record, and reading one would mean
+    /// guessing which aperture it describes.
     fn read_aperture(&mut self, line: usize, _args: &[&str]) -> Result<(), FormatParseError> {
         Err(FormatParseError::UnsupportedAperture { line, operand: "APER" })
     }

@@ -32,7 +32,8 @@ rounding must not be fatal.
   frame it computed; the loader keeps it as a cross-check instead.
 
 **Orientation.** A relation also decides which way the part faces, and it is the only thing that
-does: a tilt in an authored frame is checked, never obeyed.
+does: a tilt in an authored frame beside relations is checked, never obeyed. An instance with a `frame`
+and no relations sits exactly where the frame says, tilt included.
 
 - `face_contact` makes the instance coaxial with its target. Its rotation is the target's,
   followed by a half turn about local x when `flip` is true.
@@ -56,6 +57,39 @@ relation's own `gap_mm`, otherwise zero.
 **Not in version 1: edge or mechanical contact.** That case depends on the sag of both faces and
 on where the edge is, so it needs a geometry the format does not carry; a `face_contact` is always
 vertex to vertex.
+
+**The order the light meets the parts.** Without mirrors the parts are met in order along z and
+nothing has to be said. With a mirror on the way that is no longer true, so the assembly lists the
+surfaces in `light_path`:
+
+```json
+"light_path": ["corrector", "primary/0", "secondary/0", "corrector"]
+```
+
+An entry is an address, `<instance>/<surface>`; a bare instance id stands for all its surfaces,
+first to last. A part the light passes twice is one instance and is listed twice. An assembly with a
+mirror before its last part and no `light_path` is refused instead of guessed at.
+
+**Object and image.** What lies in front of the first part and behind the last one belongs to the
+assembly:
+
+```json
+"object": {"distance_mm": 120.0, "medium": {"ref": "WATER"}},
+"image": {"frame": {"decenter_mm": [0, 0, 84.2]}, "geometry": {"type": "conic", "radius_mm": -50}}
+```
+
+`object.distance_mm` counts from the object plane to the first vertex the light meets; without it the
+object is at infinity. `image.frame` places the image surface like an instance, and `image.geometry`
+bends it. A `medium` at either end says that the lens works in water, in immersion oil or against the
+inside of an eye; without one that end is in air. Both blocks and all their fields are optional. A
+bare component has neither, because the same part can be used at any distance.
+
+**The stop.** `"stop": true` on a surface makes it the aperture stop, with its `aperture` as the stop
+size. The loader also reads the older `"meta": {"stop": true}`.
+
+**Tilted and decentered surfaces.** A surface's own `frame` moves that surface alone, measured from
+its station on the component axis: a wedge, the faces of a prism, the off-axis section of a
+parabola. `to_next_mm` keeps counting along the component axis.
 
 ### 2. Cemented doublets, two ways, one rule
 
@@ -413,7 +447,7 @@ outline to apply to (`W011`).
 `validate_component` / `validate_assembly_with` return `Diagnostic { severity, code, path,
 message }`. Errors block loading, warnings do not. Codes are stable: `E001`–`E010` component
 structure, `E011`–`E027` assembly structure and placement, `E028`–`E042` component tolerance,
-test-area, slope, wavefront and coating conflicts, `W001`–`W015` warnings (redundant frame, unread
+test-area, slope, wavefront and coating conflicts, `E043`–`E047` light path, surface numbers, object and image, `W001`–`W015` warnings (redundant frame, unread
 `replace_with`, unresolved component, unstated standard, frame disagreement, an untoleranced
 diameter, two deprecated forms, a test area past the aperture, a requirement on an absorbing face).
 
@@ -451,6 +485,21 @@ The codes added for test areas, slope, wavefront and the coating requirement:
 | `E042` | A `coating_spec` with an empty `requirements`: a coating named with no limit says nothing a shop can hold. The schema requires at least one item. |
 | `W014` | A test area that reaches beyond the surface's clear aperture. A shop may deliberately test a larger area, so this is a warning; the comparison is the `E028` bounding-box rule and it allows for the aperture's decenter. |
 | `W015` | A `coating_spec` on a surface whose `interaction` is `absorbing`. Nothing evaluates a stack at a face that ends the ray, so the requirement has nothing to hold. |
+
+The codes added for light paths, tilted surfaces and the newer shapes:
+
+| Code | Meaning |
+|---|---|
+| `E043` | A `light_path` entry that is not an address, or names an instance the assembly does not have. A surface the component does not have is `E024`, as for any other address. |
+| `E044` | Numbers a surface cannot be built from: a normalization radius that is not positive, a Noll index below 1, a cone with no slope, a negative roof slope, an ideal lens with no focal length, a grating with no period, or a value that is not finite in `frame` or `gradient_after`. |
+| `E045` | `gradient_after` without `medium_after`. The medium gives the index at the vertex, and the gradient only the departure from it. |
+
+The codes added for the object, the image and central stops:
+
+| Code | Meaning |
+|---|---|
+| `E046` | An `object.distance_mm` or `image.frame` that is not finite, or an image `geometry` or `aperture` without the `frame` that places it. |
+| `E047` | An `aperture` with neither an `outer` boundary nor an obscuration. |
 
 The placement codes, added with the resolver:
 
@@ -513,15 +562,26 @@ schema when an older build has to read a scoped file.
 
 The cemented gap becomes the previous part's trailing row thickness and the cement becomes that
 row's medium, so the 5 µm of `bond_thickness_mm` appears in exactly one place in the traced chain.
-An assembly with no image plane leaves the last row at zero thickness and says so.
+An assembly whose `image` has no `frame` leaves the last row at zero thickness and says so.
 
-`Row` carries a radius, a conic, an even asphere, a mirror flag, one grating, one circular
-semi-diameter, one medium and an optional coating. A `Finding` records a
-grating vector away from x, orders other than the design order, and any
-non-circular or decentered aperture carried by its extent. Version 1 also refuses what a sequential chain cannot represent at all — an absorbing
-face, an ideal thin lens, a biconic/freeform base, an instance off the axis, and two instances
-that overlap along it — because a surface that passes light when the file says it stops is worse
-than an error.
+The rows carry every shape, ideal lens, grating, diffractive lens and gradient the format has, with
+the stated numbers, and circles, rings, rectangles, ellipses and polygons as clear apertures, decentered or
+not. An aperture without `outer` and with one obscuration is a central stop on its own. A `Finding` records orders other than the design order, and an aperture of any other shape.
+
+| `geometry.type` | the shape |
+| --- | --- |
+| `plane`, `conic`, `asphere` | the usual surfaces of revolution |
+| `biconic`, `toroidal`, `acylindrical_roof` | two different sections in x and y: cylinders, toric lenses, Powell lenses |
+| `xy_polynomial`, `zernike`, `forbes_qcon`, `forbes_qbfs` | freeforms and orthogonal aspheres on a conic |
+| `zernike_departure` | Zernike terms on any other shape, with their own centre |
+| `axicon` | a cone, with a sharp or a rounded tip |
+| `fresnel` | facets with the slope of a smooth profile, on a flat or curved substrate |
+
+Three limits remain. A Fresnel surface has the slope of its facets but not their height, so the
+shadowing at the steps is not traced. A gradient medium with a mirror or an inert plane inside it
+is refused unless the profile is purely radial and the surface sits straight on the axis. An
+absorbing face is refused, as are two parts that overlap along the axis of a straight stack,
+because a surface that passes light when the file says it stops is worse than an error.
 
 ### Media
 

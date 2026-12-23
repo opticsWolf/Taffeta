@@ -223,10 +223,15 @@ pub struct SeqSurface {
     /// folded one, in which a mirror turns the axis and the gap after it runs
     /// onward along the reflected direction; a negative gap is the one a
     /// double-pass file writes for a return leg, where the light travels
-    /// backwards along the surface's own local `+z`. A negative gap is
-    /// refused before any mirror — the light would have to run backwards out
-    /// of the object space — and is measured along the local axis, so the
-    /// vertices of a return leg sit in decreasing `z`.
+    /// backwards along the surface's own local `+z`. It is measured along the
+    /// local axis, so the vertices of a return leg sit in decreasing `z`.
+    ///
+    /// A gap that runs against the light — negative before any mirror, or
+    /// positive on a return leg — is a *virtual* one: the next vertex is
+    /// behind this surface, as when a stop is written before the lens it sits
+    /// inside, and the ray is followed backwards to it. A mirror cannot be
+    /// followed by such a gap, because its light would have to pass through
+    /// it; that is refused.
     pub thickness_mm: f64,
     /// Decenter and tilt of this surface inside the frame carried forward from
     /// the previous one (a coordinate break placed *at* the vertex).
@@ -314,6 +319,20 @@ impl SeqSurface {
     }
 }
 
+/// How the gaps after a mirror are written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AxisConvention {
+    /// Read from the gaps: a negative one anywhere means [`Self::AsWritten`],
+    /// none means [`Self::Folded`].
+    #[default]
+    Auto,
+    /// A mirror turns the axis, and the light always runs along `+z`.
+    Folded,
+    /// A mirror leaves the axes alone; rows are placed exactly where their
+    /// breaks and signed gaps put them.
+    AsWritten,
+}
+
 /// A sequential prescription: surfaces in propagation order plus the object.
 #[derive(Debug, Clone)]
 pub struct SequentialSystem {
@@ -326,6 +345,8 @@ pub struct SequentialSystem {
     /// role is [`SurfaceRole::Image`]; a stack without them falls back to the
     /// first apertured row and to the last row.
     pub surfaces: Vec<SeqSurface>,
+    /// How the gaps after a mirror are written.
+    pub axis: AxisConvention,
 }
 
 impl SequentialSystem {
@@ -336,7 +357,16 @@ impl SequentialSystem {
             object,
             conjugate,
             surfaces: Vec::new(),
+            axis: AxisConvention::Auto,
         }
+    }
+
+    /// Says how the gaps after a mirror are written, instead of leaving it to
+    /// be read from their signs.
+    #[must_use]
+    pub fn with_axis_convention(mut self, axis: AxisConvention) -> Self {
+        self.axis = axis;
+        self
     }
 
     /// An empty system in vacuum, object at infinity.
@@ -505,8 +535,15 @@ impl SequentialSystem {
     /// cannot be mixed: a negative gap decides the orientation of every frame
     /// downstream of the mirror that starts its leg, so folding anywhere in
     /// such a stack would move the surfaces that follow.
+    ///
+    /// [`SequentialSystem::axis`] overrides the reading.
     #[must_use]
     pub fn folds_at_mirrors(&self) -> bool {
+        match self.axis {
+            AxisConvention::Auto => {}
+            AxisConvention::Folded => return true,
+            AxisConvention::AsWritten => return false,
+        }
         let last = self.surfaces.len().saturating_sub(1);
         !self
             .surfaces
@@ -519,63 +556,57 @@ impl SequentialSystem {
     ///
     /// # Errors
     /// [`SeqError::NoSurfaces`] for an empty stack; [`SeqError::InvalidSurface`]
-    /// for a non-finite thickness, a negative thickness on a gap the light
-    /// meets before it has turned around (or a mirror that would pass its light
-    /// straight through in a stack written with negative gaps), a break or
-    /// frame that cannot be built, or more than one stop or image row.
+    /// for a non-finite thickness, a mirror whose next surface is behind it, a
+    /// break or frame that cannot be built, a gradient medium where none can
+    /// be traced, or more than one stop or image row.
     pub fn validate(&self) -> Result<()> {
+        self.place().map(|_| ())
+    }
+
+    /// The checks that need no placement.
+    fn check_rows(&self) -> Result<()> {
         if self.surfaces.is_empty() {
             return Err(SeqError::NoSurfaces);
         }
+        if self.object.gradient().is_some() {
+            return Err(SeqError::surface(
+                0,
+                "the object space cannot be a gradient medium: its index is measured from the \
+                 surface in front of it, and there is none",
+            ));
+        }
         let last = self.surfaces.len() - 1;
-        let folds = self.folds_at_mirrors();
-        // Whether the light has turned around: an odd number of mirrors so far.
-        // A mirror reflects *at* the surface, so its own gap is already on the
-        // returning leg — `backwards` is turned before the gap is checked.
-        let mut backwards = false;
         for (i, s) in self.surfaces.iter().enumerate() {
-            if s.surface.interaction.is_reflective() {
-                backwards = !backwards;
+            if i != last && !s.thickness_mm.is_finite() {
+                return Err(SeqError::surface(
+                    i,
+                    format!("thickness must be finite, got {}", s.thickness_mm),
+                ));
             }
-            if i != last {
-                if !s.thickness_mm.is_finite() {
-                    return Err(SeqError::surface(
-                        i,
-                        format!("thickness must be finite, got {}", s.thickness_mm),
-                    ));
-                }
-                if s.thickness_mm < 0.0 && !backwards {
-                    return Err(SeqError::surface(
-                        i,
-                        format!(
-                            "the thickness {} mm is negative, but the light still travels forward \
-                             here: a negative gap runs against the local axis, so only a gap the \
-                             light meets after a reflection may have one",
-                            s.thickness_mm
-                        ),
-                    ));
-                }
-                if s.thickness_mm > 0.0 && !folds && s.surface.interaction.is_reflective() {
-                    return Err(SeqError::surface(
-                        i,
-                        format!(
-                            "this mirror carries a thickness of {} mm and the stack writes its \
-                             return legs with negative gaps, so its light runs backwards: a mirror \
-                             cannot pass the beam on to a surface in front of it. Fold the axis \
-                             with a positive thickness everywhere, or write the return gap as a \
-                             negative one",
-                            s.thickness_mm
-                        ),
-                    ));
-                }
-            }
-            if let Some(b) = &s.break_before {
-                // Building the frame both checks finiteness and normalizes the
-                // rotation; the result is recomputed during resolution.
-                b.to_frame()?;
-            }
-            if let Some(b) = &s.local_break {
-                b.to_frame()?;
+        }
+        // A profile is measured from the surface its medium starts at. A
+        // mirror or a reference plane inside the medium would start it again
+        // at its own vertex, which only a profile that depends on nothing but
+        // the distance from an unbroken axis survives.
+        for (i, pair) in self.surfaces.windows(2).enumerate() {
+            let (before, here) = (&pair[0], &pair[1]);
+            let carries_on = here.surface.interaction.is_reflective()
+                || here.surface.interaction.kind() == taffeta_core::InteractionKind::PassThrough;
+            let gradients = before.medium_after.gradient().zip(here.medium_after.gradient());
+            let Some((profile, _)) = gradients.filter(|_| carries_on && i + 1 != last) else {
+                continue;
+            };
+            let on_axis = here.break_before.is_none() && here.local_break.is_none();
+            let radial = [&profile.x, &profile.y, &profile.z]
+                .iter()
+                .all(|terms| terms.iter().all(|&a| a == 0.0));
+            if !(on_axis && radial) {
+                return Err(SeqError::surface(
+                    i + 1,
+                    "a mirror or reference plane inside a gradient medium would start its index \
+                     profile again at the wrong vertex; only a purely radial profile on an \
+                     unbroken axis can carry on past one",
+                ));
             }
         }
         // A stop or an image surface is a single position in the stack.
@@ -593,6 +624,87 @@ impl SequentialSystem {
         Ok(())
     }
 
+    /// Follows the light from vertex to vertex.
+    ///
+    /// What is followed is a direction, not a ray: `+z` at the start, turned
+    /// at every mirror, and otherwise leaning with the axes of the rows, which
+    /// is how a design tilts its frames along a deviated beam. It decides
+    /// which way each gap runs and from which side each surface is met.
+    fn follow_light(&self, frames: &[Frame]) -> Result<Vec<Leg>> {
+        let folds = self.folds_at_mirrors();
+        let mut light = Vec3::z();
+        let mut legs = Vec::with_capacity(self.surfaces.len());
+        let mut virtual_approach = false;
+        for (i, s) in self.surfaces.iter().enumerate() {
+            let axis = frames[i].axis();
+            let sense = if light.dot(&axis) < 0.0 { -1.0 } else { 1.0 };
+            let reversed = sense < 0.0 && !folds;
+            let next = self.surfaces.get(i + 1);
+            let gap = frames
+                .get(i + 1)
+                .map_or_else(Vec3::zeros, |f| f.origin() - frames[i].origin());
+            // Round-off in a sum of vertex positions is not a direction.
+            let slight = 1e-9 * gap.norm();
+            let mut behind = false;
+            if s.surface.interaction.is_reflective() {
+                let facing = axis * -sense;
+                behind = gap.dot(&facing) < -slight;
+                if behind && next.is_some_and(|n| n.role != SurfaceRole::Dummy) {
+                    return Err(SeqError::surface(
+                        i,
+                        format!(
+                            "the surface after this mirror lies behind it (thickness {} mm), so the \
+                             reflected light cannot reach it. Return legs are written either with the \
+                             axis folded and positive gaps, or with the axes left alone and the gap \
+                             after the mirror negative",
+                            s.thickness_mm
+                        ),
+                    ));
+                }
+                // A grating sends its light where its order goes, and the next
+                // vertex is the only thing here that says where that is.
+                let diffracts = s.surface.interaction.kind() == taffeta_core::InteractionKind::Diffract;
+                light = if diffracts && gap.dot(&facing) > slight {
+                    gap.normalize()
+                } else {
+                    taffeta_core::snell::reflect(&light, &facing)
+                };
+            } else {
+                let leaning = light + axis * sense;
+                if leaning.norm() > 1e-9 {
+                    light = leaning.normalize();
+                }
+            }
+            let along = gap.dot(&light);
+            if !s.surface.interaction.is_reflective() {
+                behind = along < -slight;
+            }
+            if behind && s.medium_after.gradient().is_some() {
+                return Err(SeqError::surface(
+                    i,
+                    "the gap after this surface runs against the light, which a gradient medium \
+                     cannot be traced through",
+                ));
+            }
+            // The row's own number wherever it is the whole gap, so that a
+            // straight stack keeps its digits.
+            let plain = next.is_none_or(|n| n.break_before.is_none_or(|b| b.decenter_mm.z == 0.0));
+            let distance = if plain { s.thickness_mm.abs() } else { along.abs() };
+            legs.push(Leg {
+                reversed,
+                virtual_approach,
+                light_distance_mm: if behind { -distance } else { distance },
+                depth_mm: if plain && !(folds && s.surface.interaction.is_reflective()) {
+                    s.thickness_mm
+                } else {
+                    gap.dot(&axis)
+                },
+            });
+            virtual_approach = behind;
+        }
+        Ok(legs)
+    }
+
     /// One global frame per surface, the vertex position in mm along the axis.
     ///
     /// # Errors
@@ -602,18 +714,17 @@ impl SequentialSystem {
         Ok(self.place()?.0)
     }
 
-    /// The frames and, per surface, whether the ray reaches it against the
-    /// surface's own local `+z`.
-    fn place(&self) -> Result<(Vec<Frame>, Vec<bool>)> {
-        self.validate()?;
+    /// The frame of every surface and the leg of light that starts there.
+    fn place(&self) -> Result<(Vec<Frame>, Vec<Leg>)> {
+        self.check_rows()?;
         let folds = self.folds_at_mirrors();
         let mut frames = Vec::with_capacity(self.surfaces.len());
-        let mut reversed = Vec::with_capacity(self.surfaces.len());
+        // The frames without the local breaks: the ones the axis is carried in.
+        let mut nominals = Vec::with_capacity(self.surfaces.len());
         // The axis carried into the next vertex: identity at the first surface,
         // then the previous vertex frame with the (signed) thickness applied,
         // folded at a mirror in the folded spelling.
         let mut axis = Frame::identity();
-        let mut backwards = false;
         for (i, s) in self.surfaces.iter().enumerate() {
             let mut nominal = if i == 0 {
                 axis
@@ -636,19 +747,12 @@ impl SequentialSystem {
                 _ => nominal,
             };
             frames.push(frame);
-            // In the as-written spelling the axes are the rows' own, so after a
-            // reflection the light runs against them; the folded spelling keeps
-            // every frame oriented with its light instead.
-            reversed.push(backwards && !folds);
-            let reflective = s.surface.interaction.is_reflective();
-            if reflective {
-                backwards = !backwards;
-            }
+            nominals.push(nominal);
             // A mirror folds the axis; a face whose total internal reflection
             // does not (see `taffeta_core::Frame::folded`) must be declared
             // reflective to fold it. A local break does not move the axis, so
             // the fold is taken from the nominal orientation.
-            axis = if reflective && folds {
+            axis = if s.surface.interaction.is_reflective() && folds {
                 let normal = nominal.to_global_direction(Vec3::new(0.0, 0.0, -1.0));
                 let reflected = taffeta_core::snell::reflect(&incoming, &normal);
                 nominal.folded(reflected)?
@@ -656,7 +760,8 @@ impl SequentialSystem {
                 nominal
             };
         }
-        Ok((frames, reversed))
+        let legs = self.follow_light(&nominals)?;
+        Ok((frames, legs))
     }
 
     /// Places every surface by one global frame, ready to trace.
@@ -664,9 +769,11 @@ impl SequentialSystem {
     /// # Errors
     /// See [`SequentialSystem::frames`].
     pub fn resolve(&self) -> Result<ResolvedSystem> {
-        let (frames, reversed) = self.place()?;
+        let (frames, legs) = self.place()?;
         let mut surfaces = Vec::with_capacity(self.surfaces.len());
-        for (i, ((s, frame), reversed)) in self.surfaces.iter().zip(frames).zip(reversed).enumerate() {
+        let mut gradient_before = false;
+        for (i, ((s, frame), leg)) in self.surfaces.iter().zip(frames).zip(legs).enumerate() {
+            let gradient_after = s.medium_after.gradient().is_some();
             let mut surface = s.surface.clone();
             surface.frame = frame;
             surfaces.push(ResolvedSurface {
@@ -675,8 +782,13 @@ impl SequentialSystem {
                 role: s.role,
                 medium_after: Arc::clone(&s.medium_after),
                 thickness_mm: s.thickness_mm,
-                reversed,
+                reversed: leg.reversed,
+                virtual_approach: leg.virtual_approach,
+                light_distance_mm: leg.light_distance_mm,
+                depth_mm: leg.depth_mm,
+                detour: leg.virtual_approach || gradient_before || gradient_after,
             });
+            gradient_before = gradient_after;
         }
         Ok(ResolvedSystem {
             object: Arc::clone(&self.object),
@@ -685,6 +797,18 @@ impl SequentialSystem {
             effective_stop: self.effective_stop(),
         })
     }
+}
+
+/// The light's way from one vertex to the next.
+struct Leg {
+    /// Whether the surface is met against its local `+z`.
+    reversed: bool,
+    /// Whether the gap *before* the surface runs against the light.
+    virtual_approach: bool,
+    /// Length of the gap after it, negative when that runs against the light.
+    light_distance_mm: f64,
+    /// The same gap along the surface's own local `z`.
+    depth_mm: f64,
 }
 
 /// One surface with its global placement.
@@ -702,14 +826,26 @@ pub struct ResolvedSurface {
     pub thickness_mm: f64,
     /// Whether the ray reaching this surface runs against its local `+z`.
     ///
-    /// True on a return leg of a stack written with negative gaps, i.e. after
-    /// an odd number of mirrors. The geometry, the aperture and the trace need
+    /// True on a return leg of a stack that leaves its axes alone at a mirror,
+    /// normally after an odd number of them. The geometry, the aperture and the trace need
     /// nothing from this — `taffeta_core` orients a surface's normal against
     /// the incoming ray either way — but a first-order quantity does: seen from
     /// the other side, a curvature has the opposite sign, so the paraxial power
     /// of a reversed surface is the negative of the descending one
     /// ([`ResolvedSurface::paraxial_power`]).
     pub reversed: bool,
+    /// Whether the gap in front of this surface runs against the light, so the
+    /// ray is followed backwards to it with a negative path.
+    pub virtual_approach: bool,
+    /// Length of the gap after this surface along the light, in mm: the size of
+    /// [`ResolvedSurface::thickness_mm`], negative where the gap is a virtual
+    /// one.
+    pub light_distance_mm: f64,
+    /// The gap after this surface along its own local `z`, in mm.
+    pub(crate) depth_mm: f64,
+    /// Whether the trace has to do more than run straight to this surface and
+    /// read two constant indices: see [`crate::approach`].
+    pub(crate) detour: bool,
 }
 
 impl ResolvedSurface {
@@ -999,25 +1135,28 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_gap_before_any_mirror_is_refused() {
+    fn a_negative_gap_before_any_mirror_is_a_virtual_one() -> TestResult {
         let air: Arc<dyn Material> = Arc::new(Vacuum);
         let mut system = SequentialSystem::vacuum();
         system.push(plane(Arc::new(Refractive::default()), Arc::clone(&air), -1.0));
         system.push(plane(Arc::new(PassThrough), air, 0.0));
-        match system.validate() {
-            Err(SeqError::InvalidSurface { index: 0, reason }) => {
-                assert!(reason.contains("negative"), "{reason}");
-                assert!(reason.contains("after a reflection"), "{reason}");
-            }
-            other => panic!("expected a refusal at surface 0, got {other:?}"),
-        }
+        let resolved = system.resolve()?;
+        assert!(resolved.surfaces()[1].virtual_approach);
+        assert_eq!(resolved.surfaces()[0].light_distance_mm, -1.0);
+        let ray = taffeta_core::Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), 550.0, 1.0)?;
+        let trace = crate::trace::trace(&resolved, &ray)?;
+        assert!(trace.blocked.is_none(), "{:?}", trace.blocked);
+        assert!((trace.opl_mm - 4.0).abs() < 1e-12, "{}", trace.opl_mm);
         // The same stack with the light already turned around is legal.
         let air: Arc<dyn Material> = Arc::new(Vacuum);
         let mut system = SequentialSystem::vacuum();
         system.push(plane(Arc::new(Reflective::default()), Arc::clone(&air), 0.0));
         system.push(plane(Arc::new(Refractive::default()), Arc::clone(&air), -1.0));
         system.push(plane(Arc::new(PassThrough), air, 0.0));
-        assert!(system.validate().is_ok(), "a return gap after a mirror is legal");
+        let resolved = system.resolve()?;
+        assert!(resolved.surfaces().iter().all(|s| !s.virtual_approach));
+        assert_eq!(resolved.surfaces()[1].light_distance_mm, 1.0);
+        Ok(())
     }
 
     #[test]
@@ -1031,10 +1170,7 @@ mod tests {
         system.push(plane(Arc::new(PassThrough), air, 0.0));
         match system.validate() {
             Err(SeqError::InvalidSurface { index: 0, reason }) => {
-                assert!(
-                    reason.contains("returns legs") || reason.contains("return legs"),
-                    "{reason}"
-                );
+                assert!(reason.contains("Return legs"), "{reason}");
             }
             other => panic!("expected a refusal at surface 0, got {other:?}"),
         }

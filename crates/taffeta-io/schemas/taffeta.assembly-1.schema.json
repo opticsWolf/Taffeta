@@ -13,7 +13,10 @@
   "properties": {
     "catalogue_order": {
       "type": "array",
-      "items": { "type": "string", "minLength": 1 },
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
       "description": "Catalogue search order for bare glass and coating references."
     },
     "format": {
@@ -32,6 +35,12 @@
     "datums": {
       "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/datums"
     },
+    "object": {
+      "$ref": "#/$defs/object"
+    },
+    "image": {
+      "$ref": "#/$defs/image"
+    },
     "instances": {
       "type": "array",
       "minItems": 1,
@@ -46,6 +55,13 @@
       },
       "description": "Where two instances meet. An interface is where a cement layer, a bond-line thickness or an optical-contact rule belongs, because neither component owns the gap between them."
     },
+    "light_path": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/surface_ref"
+      },
+      "description": "The surfaces in the order the light meets them. A bare instance id stands for all its surfaces, first to last; a surface the light meets twice is listed twice. Omitted means the parts are met in order along z, which only works without a mirror on the way."
+    },
     "fabrication": {
       "$ref": "https://taffeta.dev/schema/taffeta.fabrication/1"
     },
@@ -58,6 +74,48 @@
     }
   },
   "$defs": {
+    "object": {
+      "type": "object",
+      "description": "Where the light comes from. Omitted means an object at infinity, in air.",
+      "additionalProperties": false,
+      "properties": {
+        "distance_mm": {
+          "type": "number",
+          "description": "Distance in mm from the object plane to the first vertex the light meets, positive in front of it. Omitted means an object at infinity."
+        },
+        "medium": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/medium_ref",
+          "description": "What the object lies in, up to the first surface: water, immersion oil. Omitted means air."
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "description": "Where the image is formed.",
+      "additionalProperties": false,
+      "properties": {
+        "frame": {
+          "$ref": "#/$defs/frame",
+          "description": "The image surface's place in the assembly's root frame, like an instance's. Omitted means the file does not say where the image is."
+        },
+        "geometry": {
+          "$ref": "https://taffeta.dev/schema/taffeta.component/1#/$defs/geometry",
+          "description": "Shape of the image surface. Omitted means flat."
+        },
+        "aperture": {
+          "$ref": "https://taffeta.dev/schema/taffeta.component/1#/$defs/aperture",
+          "description": "The part of the image surface that is used."
+        },
+        "medium": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/medium_ref",
+          "description": "What the image lies in, from the last surface on: a sensor's cover glass, the inside of an eye. Omitted means air."
+        }
+      },
+      "dependentRequired": {
+        "geometry": ["frame"],
+        "aperture": ["frame"]
+      }
+    },
     "assembly_tolerances": {
       "type": "object",
       "description": "Tolerances of a whole assembly document. ISO 10110-14 states wavefront deformation for an assembly as it does for a component, so the block is the same definition; this object exists so that later assembly-level tolerances join it instead of the document root.",
@@ -168,7 +226,7 @@
     },
     "frame": {
       "type": "object",
-      "description": "Placement in the assembly's root frame. Absolute, not relative: relative placement is what relations are for.",
+      "description": "A position and a tilt. On an instance it is the placement in the assembly's root frame, absolute and not relative: relative placement is what relations are for. On a component surface it is measured from the surface's station on the component axis.",
       "additionalProperties": false,
       "required": [
         "decenter_mm"

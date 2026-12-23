@@ -5,12 +5,14 @@
 //!
 //! ```text
 //! biconic:  z = (cx·x² + cy·y²) / (1 + √(1 − (1+kx)cx²x² − (1+ky)cy²y²))
-//! toroid:   z = Rx − sign(Rx)·√((Rx − zy(y))² − x²),
-//!           zy(y) = cy·y² / (1 + √(1 − (1+ky)cy²y²))
+//! toroid:   z = (zy·(2 − cx·zy) + cx·x²) / (1 + √((1 − cx·zy)² − cx²x²)),
+//!           zy(y) = cy·y² / (1 + √(1 − (1+ky)cy²y²)) + Σ α_i·y^2i
 //! ```
 //!
 //! The biconic is the generalisation of the conic to independent `x` and `y`
 //! meridians; the toroid sweeps its base curve about an axis parallel to `y`.
+//! Its sag is `Rx − √((Rx − zy)² − x²)` rewritten in the curvature `cx = 1/Rx`,
+//! so `cx = 0` is a cylinder rather than a special case.
 //!
 //! Changes from OpticsLab:
 //! - The vertex sits at the local origin and there is no semi-diameter: the
@@ -31,7 +33,7 @@
 use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, make_hit, newton, shape_operator_from_derivatives};
+use super::{Geometry, Shape, make_hit, newton, shape_operator_from_derivatives};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
 use crate::types::{Hit, Ray, Vec3};
@@ -172,53 +174,85 @@ impl Geometry for Biconic {
         Some(*self)
     }
 
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Biconic(*self))
+    }
+
     fn is_rotationally_symmetric(&self) -> bool {
         self.cx == self.cy && self.kx == self.ky
     }
 }
 
-/// The surface swept by a base conic in the `y`–`z` plane about an axis
-/// parallel to `y` at `z = Rx`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// The surface swept by a base curve in the `y`–`z` plane about an axis
+/// parallel to `y` at `z = 1/cx`.
+///
+/// The base curve is a conic plus even powers of `y`. A zero rotation
+/// curvature gives a cylinder: the base curve carried along `x` unchanged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Toroidal {
-    /// Radius of the rotation in mm; the reciprocal is the `x`-meridian
-    /// curvature.
-    pub rx_mm: f64,
+    /// Curvature of the rotation in 1/mm: the reciprocal of the rotation
+    /// radius, which is the `x`-meridian curvature (0 for a cylinder).
+    pub cx: f64,
     /// Curvature of the base curve in the `y`–`z` plane, in 1/mm.
     pub cy: f64,
     /// Conic constant of the base curve.
     pub ky: f64,
+    /// Even polynomial coefficients of the base curve, `[α_1, α_2, …]` on
+    /// `y², y⁴, …`, in 1/mm^(2i−1).
+    #[serde(default)]
+    pub y_even_coefficients: Vec<f64>,
 }
 
 impl Toroidal {
-    /// Toroid from the rotation radius in mm and the base-curve curvature in
-    /// 1/mm.
+    /// Toroid from the rotation radius in mm (`f64::INFINITY` for a cylinder)
+    /// and the base-curve curvature in 1/mm.
     ///
     /// # Errors
-    /// [`Error::InvalidSurface`] if the radius is zero or an input is
-    /// non-finite.
+    /// [`Error::InvalidSurface`] if the rotation radius is zero or NaN, or
+    /// another input is non-finite.
     pub fn from_curvature(rx_mm: f64, cy: f64, ky: f64) -> Result<Self> {
-        if !rx_mm.is_finite() || rx_mm.abs() < 1e-12 {
-            return Err(Error::InvalidSurface(format!(
-                "toroid rotation radius {rx_mm} mm must be finite and non-zero"
-            )));
-        }
+        let cx = curvature_from_radius(rx_mm, "rotation")?;
         if !cy.is_finite() || !ky.is_finite() {
             return Err(Error::InvalidSurface(
                 "toroid base-curve parameters must be finite".into(),
             ));
         }
-        Ok(Self { rx_mm, cy, ky })
+        Ok(Self {
+            cx,
+            cy,
+            ky,
+            y_even_coefficients: Vec::new(),
+        })
     }
 
     /// Toroid from the rotation radius and the base-curve radius, in mm
-    /// (`f64::INFINITY` for a flat base curve).
+    /// (`f64::INFINITY` for a cylinder or a flat base curve).
     ///
     /// # Errors
-    /// [`Error::InvalidSurface`] if either radius is zero or an input is
-    /// non-finite.
+    /// [`Error::InvalidSurface`] if either radius is zero or an input is NaN.
     pub fn from_radii(rx_mm: f64, ry_mm: f64, ky: f64) -> Result<Self> {
         Self::from_curvature(rx_mm, curvature_from_radius(ry_mm, "base")?, ky)
+    }
+
+    /// Adds even polynomial terms `[α_1, α_2, …]` on `y², y⁴, …` to the base
+    /// curve.
+    ///
+    /// # Errors
+    /// [`Error::InvalidSurface`] if a coefficient is non-finite.
+    pub fn with_y_terms(mut self, y_even_coefficients: Vec<f64>) -> Result<Self> {
+        if !y_even_coefficients.iter().all(|a| a.is_finite()) {
+            return Err(Error::InvalidSurface(
+                "toroid base-curve coefficients must be finite".into(),
+            ));
+        }
+        self.y_even_coefficients = y_even_coefficients;
+        Ok(self)
+    }
+
+    /// `Rx = 1/cx`, the rotation radius in mm (infinite for a cylinder).
+    #[must_use]
+    pub fn radius_x(&self) -> f64 {
+        inverse_or_infinite(self.cx)
     }
 
     /// `Ry = 1/cy` in mm (infinite for a flat base curve).
@@ -227,9 +261,20 @@ impl Toroidal {
         inverse_or_infinite(self.cy)
     }
 
-    /// `+1` for a convex-to-−z rotation, `−1` otherwise.
-    fn sign(&self) -> f64 {
-        if self.rx_mm >= 0.0 { 1.0 } else { -1.0 }
+    /// `Σ α_i·y^2i` and its first two derivatives.
+    fn y_terms(&self, y: f64) -> (f64, f64, f64) {
+        let y2 = y * y;
+        let (mut value, mut first, mut second) = (0.0, 0.0, 0.0);
+        // y^(2i−2) for i = 1, 2, …
+        let mut power = 1.0;
+        for (index, &a) in self.y_even_coefficients.iter().enumerate() {
+            let order = 2.0 * (index as f64 + 1.0);
+            value += a * power * y2;
+            first += a * order * power * y;
+            second += a * order * (order - 1.0) * power;
+            power *= y2;
+        }
+        (value, first, second)
     }
 
     /// Base-curve sag `zy(y)`.
@@ -238,75 +283,78 @@ impl Toroidal {
         if sheet.is_nan() || sheet < 0.0 {
             return None;
         }
-        Some(self.cy * y * y / (1.0 + sheet.sqrt()))
+        Some(self.cy * y * y / (1.0 + sheet.sqrt()) + self.y_terms(y).0)
     }
 
-    /// Base-curve sag `zy(y)` and slope `dzy/dy`.
-    fn base_curve(&self, y: f64) -> Option<(f64, f64)> {
+    /// Base-curve sag `zy(y)` with `dzy/dy` and `d²zy/dy²`.
+    fn base_curve(&self, y: f64) -> Option<(f64, f64, f64)> {
         let sheet = 1.0 - (1.0 + self.ky) * self.cy * self.cy * y * y;
         if sheet.is_nan() || sheet <= 0.0 {
             return None;
         }
         let s = sheet.sqrt();
-        Some((self.cy * y * y / (1.0 + s), self.cy * y / s))
+        let (value, first, second) = self.y_terms(y);
+        Some((
+            self.cy * y * y / (1.0 + s) + value,
+            self.cy * y / s + first,
+            self.cy / (sheet * s) + second,
+        ))
+    }
+
+    /// `t = 1 − cx·zy` and `q = √(t² − cx²x²)`: the distance from the rotation
+    /// axis to the base curve and its `z` part, in units of the rotation
+    /// radius. Written with `cx` rather than its reciprocal, so a cylinder
+    /// (`t = q = 1`) is an ordinary value and a long radius loses no digits.
+    fn sweep(&self, x: f64, zy: f64) -> Option<(f64, f64)> {
+        let t = 1.0 - self.cx * zy;
+        let cx_x = self.cx * x;
+        let radicand = t * t - cx_x * cx_x;
+        // `t > 0` keeps the sheet that carries the vertex.
+        if t.is_nan() || t <= 0.0 || radicand.is_nan() || radicand < 0.0 {
+            return None;
+        }
+        Some((t, radicand.sqrt()))
     }
 
     fn base_conic(&self) -> Option<super::Conic> {
-        super::Conic::from_curvature(0.5 * (1.0 / self.rx_mm + self.cy), 0.0).ok()
+        super::Conic::from_curvature(self.paraxial_curvature(), 0.0).ok()
+    }
+
+    /// Curvature of the base curve at the vertex, polynomial included.
+    fn vertex_cy(&self) -> f64 {
+        self.cy + 2.0 * self.y_even_coefficients.first().copied().unwrap_or(0.0)
     }
 }
 
 impl Geometry for Toroidal {
     fn sag(&self, x: f64, y: f64) -> Option<f64> {
         let zy = self.base_sag(y)?;
-        let term = self.rx_mm - zy;
-        let radicand = term * term - x * x;
-        if radicand.is_nan() || radicand < 0.0 {
-            return None;
-        }
-        Some(self.rx_mm - self.sign() * radicand.sqrt())
+        let (_, q) = self.sweep(x, zy)?;
+        Some((zy * (2.0 - self.cx * zy) + self.cx * x * x) / (1.0 + q))
     }
 
     fn sag_gradient(&self, x: f64, y: f64) -> Option<(f64, f64)> {
-        let (zy, dzy) = self.base_curve(y)?;
-        let term = self.rx_mm - zy;
-        let radicand = term * term - x * x;
-        if radicand.is_nan() || radicand <= 0.0 {
+        let (zy, dzy, _) = self.base_curve(y)?;
+        let (t, q) = self.sweep(x, zy)?;
+        if q <= 0.0 {
             return None;
         }
-        let s = radicand.sqrt();
-        let sign = self.sign();
-        Some((sign * x / s, sign * term * dzy / s))
+        Some((self.cx * x / q, t * dzy / q))
     }
 
     fn shape_operator(&self, p: &Vec3) -> Option<Matrix3<f64>> {
         let (x, y) = (p.x, p.y);
-        let base_sheet = 1.0 - (1.0 + self.ky) * self.cy * self.cy * y * y;
-        if base_sheet.is_nan() || base_sheet <= 0.0 {
+        let (zy, dzy, d2zy) = self.base_curve(y)?;
+        let (t, q) = self.sweep(x, zy)?;
+        if q <= 0.0 {
             return None;
         }
-        let bs = base_sheet.sqrt();
-        let zy = self.cy * y * y / (1.0 + bs);
-        let dzy = self.cy * y / bs;
-        let d2zy = self.cy / (base_sheet * bs);
-
-        let term = self.rx_mm - zy;
-        let radicand = term * term - x * x;
-        if radicand.is_nan() || radicand <= 0.0 {
-            return None;
-        }
-        let s = radicand.sqrt();
-        let inv_s = 1.0 / s;
-        let inv_s3 = inv_s / radicand;
-        let sign = self.sign();
-
-        let zx = sign * x * inv_s;
-        let zy_grad = sign * term * dzy * inv_s;
-        let zxx = sign * term * term * inv_s3;
-        let zxy = sign * x * term * dzy * inv_s3;
-        let zyy = sign * (term * d2zy * inv_s + dzy * dzy * x * x * inv_s3);
-
-        Some(shape_operator_from_derivatives(zx, zy_grad, zxx, zxy, zyy))
+        let c = self.cx;
+        let q3 = q * q * q;
+        let zxx = c * t * t / q3;
+        let zxy = c * c * x * t * dzy / q3;
+        let zyy = t * d2zy / q + c * dzy * dzy * c * c * x * x / q3;
+        Some(shape_operator_from_derivatives(c * x / q, t * dzy / q, zxx, zxy, zyy))
     }
 
     fn intersect(&self, ray: &Ray, t_min: f64, aperture: Option<&Aperture>) -> Option<Hit> {
@@ -318,11 +366,15 @@ impl Geometry for Toroidal {
     }
 
     fn paraxial_curvature(&self) -> f64 {
-        0.5 * (1.0 / self.rx_mm + self.cy)
+        0.5 * (self.cx + self.vertex_cy())
     }
 
     fn paraxial_curvatures(&self) -> (f64, f64) {
-        (1.0 / self.rx_mm, self.cy)
+        (self.cx, self.vertex_cy())
+    }
+
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Toroidal(self.clone()))
     }
 }
 
@@ -459,6 +511,29 @@ mod tests {
             assert!((n.norm() - 1.0).abs() < 1e-12);
             assert!(n.z < 0.0);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn toroid_with_y_terms_and_cylinders_have_exact_derivatives() -> TestResult {
+        let shapes = [
+            Toroidal::from_curvature(-80.0, 1.0 / 50.0, -0.5)?.with_y_terms(vec![1e-4, -2e-6])?,
+            Toroidal::from_curvature(f64::INFINITY, 1.0 / 40.0, 0.0)?.with_y_terms(vec![0.0, 1e-6])?,
+        ];
+        for g in &shapes {
+            for (x, y) in [(4.0, 6.0), (0.0, 0.0), (-7.0, 2.0)] {
+                let (ax, ay) = g.sag_gradient(x, y).ok_or("gradient")?;
+                let (nx, ny) = finite_difference(g, x, y);
+                assert!((ax - nx).abs() < 1e-9 && (ay - ny).abs() < 1e-9);
+                let p = Vec3::new(x, y, g.sag(x, y).ok_or("sag")?);
+                let exact = g.shape_operator(&p).ok_or("shape operator")?;
+                let numeric = super::super::shape_operator_fd(g, &p).ok_or("numeric")?;
+                assert!((exact - numeric).norm() < 1e-7, "{exact} vs {numeric}");
+            }
+        }
+        // A cylinder does not depend on x.
+        assert_eq!(shapes[1].sag(0.0, 5.0), shapes[1].sag(30.0, 5.0));
+        assert!((shapes[0].paraxial_curvatures().1 - (0.02 + 2e-4)).abs() < 1e-15);
         Ok(())
     }
 

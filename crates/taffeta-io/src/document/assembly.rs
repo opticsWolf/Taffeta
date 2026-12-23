@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::common::{CoatingRef, Conventions, Datum, Datums, Fabrication, MediumRef, Meta, PlusMinus};
-use super::component::ComponentDocument;
+use super::component::{ApertureSpec, ComponentDocument, GeometrySpec};
 use super::tolerances::AssemblyTolerances;
 
 /// The `format` tag of an assembly document.
@@ -264,6 +264,40 @@ pub struct InterfaceSpec {
     pub meta: Option<Meta>,
 }
 
+/// Where the light comes from.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectSpec {
+    /// Distance in mm from the object plane to the first vertex the light
+    /// meets, positive in front of it. Omitted means an object at infinity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_mm: Option<f64>,
+    /// What the object lies in, up to the first surface: water, immersion oil.
+    /// Omitted means air.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medium: Option<MediumRef>,
+}
+
+/// Where the image is formed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageSpec {
+    /// The image surface's place in the assembly's root frame, like an
+    /// instance's. Omitted means the file does not say where the image is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<FrameSpec>,
+    /// Shape of the image surface; omitted means flat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<GeometrySpec>,
+    /// The part of the image surface that is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aperture: Option<ApertureSpec>,
+    /// What the image lies in, from the last surface on: a sensor's cover
+    /// glass, the inside of an eye. Omitted means air.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medium: Option<MediumRef>,
+}
+
 /// A `taffeta.assembly/1` document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -284,11 +318,29 @@ pub struct AssemblyDocument {
     /// Named datums for instance centering.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub datums: Datums,
+    /// Where the light comes from; omitted means an object at infinity, in air.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<ObjectSpec>,
+    /// Where the image is formed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageSpec>,
     /// Placed components.
     pub instances: Vec<InstanceSpec>,
     /// Joints between them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interfaces: Vec<InterfaceSpec>,
+    /// The surfaces in the order the light meets them, when that is not
+    /// simply front to back.
+    ///
+    /// Each entry is a surface address. A bare instance id stands for all its
+    /// surfaces from first to last. A surface the light meets twice, as in a
+    /// lens in front of a mirror, is listed twice; the part itself is placed
+    /// once.
+    ///
+    /// Without it, the parts are met in order along z, each from the side it
+    /// faces the light with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub light_path: Vec<String>,
     /// Tolerances of the assembled stack as a whole, ISO 10110-14 wavefront.
     ///
     /// An assembly has no surfaces of its own, so this is the only place a

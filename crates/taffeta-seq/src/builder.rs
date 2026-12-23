@@ -18,15 +18,15 @@
 use std::sync::Arc;
 
 use taffeta_core::coating::Coating;
-use taffeta_core::geometry::{Biconic, Toroidal};
-use taffeta_core::material::{Material, MaterialLibrary, Vacuum};
-use taffeta_core::phase::LinearGrating;
+use taffeta_core::geometry::{Biconic, Shape, Toroidal};
+use taffeta_core::material::{GradientMedium, GradientProfile, Material, MaterialLibrary, Vacuum};
+use taffeta_core::phase::{LinearGrating, RadialPhase};
 use taffeta_core::snell::Side;
 use taffeta_core::types::Vec3;
 use taffeta_core::{Aperture, Conic, CoordinateBreak, Surface, interaction};
 
 use crate::error::{Result, SeqError};
-use crate::system::{Conjugate, SeqSurface, SequentialSystem, SurfaceRole};
+use crate::system::{AxisConvention, Conjugate, SeqSurface, SequentialSystem, SurfaceRole};
 
 /// The medium after a row.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -38,6 +38,13 @@ pub enum MediumSpec {
     Glass(String),
     /// A constant real index, independent of wavelength.
     Index(f64),
+    /// An index that varies with position, measured from the row's vertex.
+    Gradient {
+        /// The medium at the vertex, which gives the dispersion.
+        base: Box<MediumSpec>,
+        /// The departure from it.
+        profile: GradientProfile,
+    },
 }
 
 impl MediumSpec {
@@ -51,6 +58,15 @@ impl MediumSpec {
     #[must_use]
     pub fn index(index: f64) -> Self {
         Self::Index(index)
+    }
+
+    /// This medium with an index that varies with position.
+    #[must_use]
+    pub fn with_gradient(self, profile: GradientProfile) -> Self {
+        Self::Gradient {
+            base: Box::new(self),
+            profile,
+        }
     }
 
     /// Whether the row declares air.
@@ -111,6 +127,16 @@ impl Grating {
     }
 }
 
+/// A rotationally symmetric diffractive structure on a row: a diffractive lens
+/// or the kinoform of a hybrid lens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiffractiveLens {
+    /// The phase added at the surface, in radians for the first order.
+    pub phase: RadialPhase,
+    /// The order the sequential trace follows.
+    pub order: i32,
+}
+
 /// A shared surface coating. Equality compares the identity of the model.
 #[derive(Debug, Clone)]
 pub struct RowCoating(pub Arc<dyn Coating>);
@@ -144,7 +170,7 @@ pub struct BiconicSpec {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToroidalSpec {
     /// Radius of the rotation in mm; its reciprocal is the `x`-meridian
-    /// curvature. Must be finite and non-zero.
+    /// curvature. Infinite is a cylinder, flat along `x`; zero is refused.
     pub rotation_radius_mm: f64,
     /// Base-curve radius in the `y`–`z` plane, in mm (`f64::INFINITY` = a
     /// flat base curve).
@@ -164,6 +190,16 @@ pub struct Row {
     pub medium: MediumSpec,
     /// Clear semi-diameter in mm; `None` leaves the surface unbounded.
     pub semi_diameter_mm: Option<f64>,
+    /// A clear aperture that is not a centred circle: a ring, a rectangle, a
+    /// decentered shape. Set by [`Row::aperture`]; takes precedence over
+    /// `semi_diameter_mm`.
+    pub aperture: Option<Aperture>,
+    /// Whether the row is the aperture stop. The first such row counts, unless
+    /// [`SystemBuilder::with_stop`] names another.
+    pub stop: bool,
+    /// Whether the row is the image surface, which has to be the last one. It
+    /// leaves the light and its medium alone.
+    pub image: bool,
     /// Whether the clear semi-diameter is solved from the ray footprint
     /// ([`Row::solve_semi_diameter`]) instead of being pinned here.
     pub semi_diameter_solved: bool,
@@ -189,6 +225,17 @@ pub struct Row {
     /// [`Row::toroidal`]; takes precedence over `radius_mm` /
     /// `conic_constant`, and cannot combine with asphere terms or a biconic.
     pub toroidal: Option<ToroidalSpec>,
+    /// Any other built-in surface shape, given by its full prescription. Set
+    /// by [`Row::shape`]; takes precedence over `radius_mm` /
+    /// `conic_constant`, and cannot combine with asphere terms, a biconic or a
+    /// toroidal profile.
+    pub shape: Option<Shape>,
+    /// Focal length in mm of an ideal thin lens, when the row is one. Set by
+    /// [`Row::thin_lens`].
+    pub thin_lens_mm: Option<f64>,
+    /// A diffractive lens on the surface, if it has one. Set by
+    /// [`Row::diffractive_lens`].
+    pub diffractive_lens: Option<DiffractiveLens>,
     /// Whether the surface is a mirror (the axis folds after it).
     pub mirror: bool,
     /// Whether the row is a reference plane: a `PassThrough` face that does
@@ -223,12 +270,18 @@ impl Row {
             thickness_mm,
             medium: MediumSpec::Air,
             semi_diameter_mm: None,
+            aperture: None,
+            stop: false,
+            image: false,
             semi_diameter_solved: false,
             conic_constant: 0.0,
             even_asphere: Vec::new(),
             odd_asphere: Vec::new(),
             biconic: None,
             toroidal: None,
+            shape: None,
+            thin_lens_mm: None,
+            diffractive_lens: None,
             mirror: false,
             pass_through: false,
             grating: None,
@@ -263,6 +316,14 @@ impl Row {
         self
     }
 
+    /// Gives the medium after the surface an index that varies with position.
+    /// Call it after the medium itself is set.
+    #[must_use]
+    pub fn gradient(mut self, profile: GradientProfile) -> Self {
+        self.medium = self.medium.with_gradient(profile);
+        self
+    }
+
     /// Sets the coating applied at the built surface.
     #[must_use]
     pub fn coating(mut self, coating: Arc<dyn Coating>) -> Self {
@@ -274,6 +335,13 @@ impl Row {
     #[must_use]
     pub fn semi_diameter(mut self, semi_diameter_mm: f64) -> Self {
         self.semi_diameter_mm = Some(semi_diameter_mm);
+        self
+    }
+
+    /// Sets a clear aperture of any shape, in the surface's own frame.
+    #[must_use]
+    pub fn aperture(mut self, aperture: Aperture) -> Self {
+        self.aperture = Some(aperture);
         self
     }
 
@@ -362,6 +430,32 @@ impl Row {
         self
     }
 
+    /// Gives the row any built-in surface shape by its full prescription: an
+    /// XY polynomial, Zernike or Forbes surface, a Powell roof, an axicon, a
+    /// Fresnel lens.
+    #[must_use]
+    pub fn shape(mut self, shape: impl Into<Shape>) -> Self {
+        self.shape = Some(shape.into());
+        self
+    }
+
+    /// Makes the row an ideal thin lens of the given focal length in mm.
+    #[must_use]
+    pub fn thin_lens(mut self, focal_length_mm: f64) -> Self {
+        self.thin_lens_mm = Some(focal_length_mm);
+        self
+    }
+
+    /// Puts a diffractive lens on the row, followed in `order`.
+    ///
+    /// The row keeps its own shape and glass: they are the substrate the
+    /// structure sits on. On a [`Row::mirror`] the order is reflected.
+    #[must_use]
+    pub fn diffractive_lens(mut self, phase: RadialPhase, order: i32) -> Self {
+        self.diffractive_lens = Some(DiffractiveLens { phase, order });
+        self
+    }
+
     /// Whether the row carries a biconic or toroidal profile.
     #[must_use]
     pub fn is_anamorphic(&self) -> bool {
@@ -387,6 +481,20 @@ impl Row {
     #[must_use]
     pub fn dummy(mut self) -> Self {
         self.pass_through = true;
+        self
+    }
+
+    /// Makes the row the aperture stop.
+    #[must_use]
+    pub fn stop(mut self) -> Self {
+        self.stop = true;
+        self
+    }
+
+    /// Makes the row the image surface.
+    #[must_use]
+    pub fn image(mut self) -> Self {
+        self.image = true;
         self
     }
 
@@ -429,7 +537,9 @@ impl Row {
 #[derive(Debug, Clone, Default)]
 pub struct SystemBuilder {
     object: Option<Arc<dyn Material>>,
+    object_medium: MediumSpec,
     conjugate: Conjugate,
+    axis: AxisConvention,
     stop_index: Option<usize>,
     rows: Vec<Row>,
 }
@@ -448,6 +558,14 @@ impl SystemBuilder {
         self
     }
 
+    /// Sets the object-space medium as a row states its own, resolved when the
+    /// system is built. [`SystemBuilder::with_object`] takes precedence.
+    #[must_use]
+    pub fn with_object_medium(mut self, medium: MediumSpec) -> Self {
+        self.object_medium = medium;
+        self
+    }
+
     /// Sets the object-space medium to a constant index.
     #[must_use]
     pub fn with_object_index(self, index: f64) -> Self {
@@ -458,6 +576,13 @@ impl SystemBuilder {
     #[must_use]
     pub fn with_conjugate(mut self, conjugate: Conjugate) -> Self {
         self.conjugate = conjugate;
+        self
+    }
+
+    /// Says how the gaps after a mirror are written.
+    #[must_use]
+    pub fn with_axis_convention(mut self, axis: AxisConvention) -> Self {
+        self.axis = axis;
         self
     }
 
@@ -501,8 +626,11 @@ impl SystemBuilder {
         if self.rows.is_empty() {
             return Err(SeqError::NoSurfaces);
         }
-        let object = self.object.clone().unwrap_or_else(|| Arc::new(Vacuum));
-        let mut system = SequentialSystem::new(object.clone(), self.conjugate);
+        let object = match &self.object {
+            Some(object) => Arc::clone(object),
+            None => resolve_medium(&self.object_medium, catalogue)?,
+        };
+        let mut system = SequentialSystem::new(object.clone(), self.conjugate).with_axis_convention(self.axis);
         let mut current: Arc<dyn Material> = object;
         for (index, row) in self.rows.iter().enumerate() {
             if !row.radius_mm.is_finite() && !row.radius_mm.is_infinite() {
@@ -532,34 +660,23 @@ impl SystemBuilder {
                 return Err(SeqError::surface(index, "biconic conic constants must be finite"));
             }
             if let Some(spec) = &row.toroidal
-                && !(spec.rotation_radius_mm.is_finite()
-                    && spec.rotation_radius_mm.abs() >= 1e-12
-                    && spec.base_conic.is_finite())
+                && !(spec.rotation_radius_mm.abs() >= 1e-12 && spec.base_conic.is_finite())
             {
                 return Err(SeqError::surface(
                     index,
-                    "a toroidal profile needs a finite, non-zero rotation radius and a finite \
-                     base conic",
+                    "a toroidal profile needs a non-zero rotation radius and a finite base conic",
                 ));
             }
-            if let Some(grating) = &row.grating {
-                if row.pass_through {
-                    return Err(SeqError::surface(
-                        index,
-                        "a reference plane does nothing to the light, so it cannot carry a grating",
-                    ));
-                }
-                if !(grating.period_mm.is_finite() && grating.period_mm > 0.0) {
-                    return Err(SeqError::surface(
-                        index,
-                        format!(
-                            "a grating period must be positive and finite, got {} mm",
-                            grating.period_mm
-                        ),
-                    ));
-                }
+            if row.shape.is_some() && (row.is_anamorphic() || row.is_asphere()) {
+                return Err(SeqError::surface(
+                    index,
+                    "a row with an explicit shape cannot also carry asphere terms, a biconic or a toroidal profile",
+                ));
             }
-            let geometry: Arc<dyn taffeta_core::Geometry> = if let Some(spec) = &row.biconic {
+            check_interaction(index, row)?;
+            let geometry: Arc<dyn taffeta_core::Geometry> = if let Some(shape) = &row.shape {
+                shape.clone().into_geometry()
+            } else if let Some(spec) = &row.biconic {
                 Arc::new(Biconic::from_radii(
                     spec.radius_x_mm,
                     spec.conic_x,
@@ -607,7 +724,16 @@ impl SystemBuilder {
                     side,
                     grating.order,
                 ))
-            } else if row.pass_through {
+            } else if let Some(lens) = &row.diffractive_lens {
+                let side = if row.mirror { Side::Reflect } else { Side::Transmit };
+                Arc::new(interaction::Diffractive::ideal(
+                    Arc::new(lens.phase.clone()),
+                    side,
+                    lens.order,
+                ))
+            } else if let Some(focal_length_mm) = row.thin_lens_mm {
+                Arc::new(interaction::ThinLens { focal_length_mm })
+            } else if row.pass_through || row.image {
                 Arc::new(interaction::PassThrough)
             } else if row.mirror {
                 Arc::new(interaction::Reflective::default())
@@ -618,10 +744,14 @@ impl SystemBuilder {
             if let Some(coating) = &row.coating {
                 surface = surface.with_coating(Arc::clone(&coating.0));
             }
-            if let Some(sd) = row.semi_diameter_mm {
+            if let Some(aperture) = &row.aperture {
+                surface = surface.with_aperture(aperture.clone());
+            } else if let Some(sd) = row.semi_diameter_mm {
                 surface = surface.with_aperture(Aperture::circular(sd));
             }
-            let mut entry = if row.pass_through {
+            let mut entry = if row.image {
+                SeqSurface::new(surface, Arc::clone(&current), row.thickness_mm).with_role(SurfaceRole::Image)
+            } else if row.pass_through {
                 // A reference plane is transparent: it neither acts on the ray
                 // nor changes the medium the next row is measured in.
                 SeqSurface::new(surface, Arc::clone(&current), row.thickness_mm).with_role(SurfaceRole::Dummy)
@@ -642,7 +772,7 @@ impl SystemBuilder {
             }
             system.push(entry);
         }
-        if let Some(index) = self.stop_index {
+        if let Some(index) = self.stop_index.or_else(|| self.rows.iter().position(|row| row.stop)) {
             let count = system.len();
             let stop = system
                 .surfaces
@@ -653,6 +783,51 @@ impl SystemBuilder {
         system.validate()?;
         Ok(system)
     }
+}
+
+/// Checks that a row asks for one interaction, with usable numbers.
+fn check_interaction(index: usize, row: &Row) -> Result<()> {
+    let refuse = |message: String| Err(SeqError::surface(index, message));
+    let special = [
+        row.grating.is_some(),
+        row.diffractive_lens.is_some(),
+        row.thin_lens_mm.is_some(),
+    ];
+    let count = special.iter().filter(|&&set| set).count();
+    if row.pass_through && count > 0 {
+        return refuse(
+            "a reference plane does nothing to the light, so it cannot carry a grating, a diffractive lens or a \
+             thin lens"
+                .into(),
+        );
+    }
+    if count > 1 {
+        return refuse("a row can be only one of a grating, a diffractive lens and a thin lens".into());
+    }
+    if let Some(grating) = &row.grating
+        && !(grating.period_mm.is_finite() && grating.period_mm > 0.0)
+    {
+        return refuse(format!(
+            "a grating period must be positive and finite, got {} mm",
+            grating.period_mm
+        ));
+    }
+    if let Some(lens) = &row.diffractive_lens
+        && !(lens.phase.norm_radius_mm.is_finite()
+            && lens.phase.norm_radius_mm > 0.0
+            && lens.phase.coefficients.iter().all(|a| a.is_finite()))
+    {
+        return refuse("a diffractive lens needs a positive norm radius and finite phase coefficients".into());
+    }
+    if let Some(focal_length_mm) = row.thin_lens_mm {
+        if row.mirror {
+            return refuse("a thin lens transmits; it cannot also be a mirror".into());
+        }
+        if focal_length_mm.is_nan() || focal_length_mm.abs() <= 1e-12 {
+            return refuse("a thin lens needs a non-zero focal length".into());
+        }
+    }
+    Ok(())
 }
 
 /// Resolves a medium specification against the catalogue.
@@ -670,6 +845,11 @@ fn resolve_medium(spec: &MediumSpec, catalogue: &MaterialLibrary) -> Result<Arc<
                 format!("n={index}"),
                 *index,
             )))
+        }
+        MediumSpec::Gradient { base, profile } => {
+            let base = resolve_medium(base, catalogue)?;
+            let name = format!("gradient {}", base.name());
+            Ok(Arc::new(GradientMedium::new(name, base, profile.clone())?))
         }
         MediumSpec::Glass(name) => catalogue.get(name).ok_or_else(|| SeqError::UnknownGlass {
             name: name.clone(),

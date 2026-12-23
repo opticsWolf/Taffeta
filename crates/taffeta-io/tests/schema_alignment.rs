@@ -133,6 +133,69 @@ fn catalogue_fields_round_trip_and_are_declared_in_the_schemas() {
 }
 
 #[test]
+fn the_newer_shapes_round_trip_and_are_declared() {
+    // One of each: the surface kinds no example document uses.
+    let shapes = serde_json::json!([
+        {"type": "toroidal", "rotation_radius_mm": 40.0, "base_radius_mm": -60.0, "base_conic": 0.0,
+         "base_even_coefficients_mm": [0.0, 1e-6]},
+        {"type": "acylindrical_roof", "radius_x_mm": 2.0, "conic_x": -3.0, "slope": 0.1},
+        {"type": "axicon", "slope": 0.2, "tip_radius_mm": 0.05},
+        {"type": "fresnel", "facets": {"radius_mm": 30.0, "conic": -1.0},
+         "substrate": {"radius_mm": 0.0, "conic": 0.0}},
+        {"type": "zernike_departure", "base": {"type": "biconic", "radius_x_mm": 50.0, "conic_x": 0.0,
+         "radius_y_mm": 60.0, "conic_y": 0.0}, "norm_radius_mm": 10.0,
+         "coefficients": [{"noll": 4, "coefficient_mm": 1e-3}], "decenter_mm": [1.0, 2.0]}
+    ]);
+    let schema = schema_file("taffeta.component-1.schema.json");
+    let variants = |name: &str| schema["$defs"][name]["oneOf"].as_array().expect("variants").clone();
+    let mut component: Value = serde_json::from_str(&example("example-l1.component.json")).expect("example");
+    for shape in shapes.as_array().expect("shapes") {
+        component["surfaces"][0]["geometry"] = shape.clone();
+        component["surfaces"][0]["frame"] =
+            serde_json::json!({"decenter_mm": [0.0, 1.0, 0.0], "tilt_deg": [2.0, 0.0, 0.0]});
+        component["surfaces"][0]["gradient_after"] =
+            serde_json::json!({"form": "index_squared", "radial_linear": 1e-4, "radial_even": [-1e-3], "z": [1e-3]});
+        component["surfaces"][0]["interaction"] = serde_json::json!({"type": "diffractive_lens",
+            "coefficients_rad": [-20.0, 0.5], "norm_radius_mm": 10.0, "side": "transmit", "design_order": 1});
+        let parsed: ComponentDocument = serde_json::from_value(component.clone()).expect("the shape parses");
+        let output = serde_json::to_value(parsed).expect("the shape serializes");
+        let (surface, given) = (&output["surfaces"][0], &component["surfaces"][0]);
+        assert_declared(surface, &schema["$defs"]["surface"], "surface");
+        assert_declared(&surface["gradient_after"], &schema["$defs"]["gradient"], "gradient");
+        for key in ["geometry", "frame", "gradient_after", "interaction"] {
+            assert_eq!(surface[key], given[key]);
+        }
+        for key in ["geometry", "interaction"] {
+            let variant = variants(key)
+                .into_iter()
+                .find(|variant| variant["properties"]["type"]["const"] == surface[key]["type"])
+                .unwrap_or_else(|| panic!("the schema has no {key} {}", surface[key]["type"]));
+            assert_declared(&surface[key], &variant, key);
+        }
+    }
+}
+
+#[test]
+fn the_ends_of_the_light_path_round_trip_and_are_declared() {
+    let schema = schema_file("taffeta.assembly-1.schema.json");
+    let mut assembly: Value = serde_json::from_str(&example("example-doublet.assembly.json")).expect("example");
+    let object = serde_json::json!({"distance_mm": 120.0, "medium": {"ref": "WATER"}});
+    let image = serde_json::json!({
+        "frame": {"decenter_mm": [0.0, 1.0, 84.2], "tilt_deg": [3.0, 0.0, 0.0]},
+        "geometry": {"type": "conic", "radius_mm": -50.0, "conic": 0.0},
+        "aperture": {"obscurations": [{"type": "circle", "radius_mm": 2.0}]},
+        "medium": {"ref": "N-BK7"}
+    });
+    assembly["object"] = object.clone();
+    assembly["image"] = image.clone();
+    let parsed: AssemblyDocument = serde_json::from_value(assembly).expect("both ends parse");
+    let output = serde_json::to_value(parsed).expect("both ends serialize");
+    assert_eq!((&output["object"], &output["image"]), (&object, &image));
+    assert_declared(&output["object"], &schema["$defs"]["object"], "object");
+    assert_declared(&output["image"], &schema["$defs"]["image"], "image");
+}
+
+#[test]
 fn every_schema_referenced_by_id_is_present() {
     // The documents reference each other by $id, so a missing file is only
     // noticed at validation time. Catch it here instead.
@@ -170,6 +233,9 @@ const UNEXERCISED: &[(&str, &str)] = &[
     ("aperture", "decenter_mm"),
     ("assembly", "catalogue_order"),
     ("assembly", "fabrication"),
+    ("assembly", "image"),
+    ("assembly", "light_path"),
+    ("assembly", "object"),
     ("bulk_tolerances", "inhomogeneity_class"),
     ("bulk_tolerances", "striae_class"),
     ("centering", "decenter_mm"),
@@ -183,27 +249,45 @@ const UNEXERCISED: &[(&str, &str)] = &[
     ("component_ref", "ref"),
     ("conventions", "angle_units"),
     ("frame", "tilt_deg"),
+    ("geometry", "base"),
+    ("geometry", "base_conic"),
+    ("geometry", "base_even_coefficients_mm"),
+    ("geometry", "base_radius_mm"),
     ("geometry", "coefficient_mm"),
     ("geometry", "coefficients"),
     ("geometry", "conic_x"),
     ("geometry", "conic_y"),
+    ("geometry", "decenter_mm"),
     ("geometry", "even_coefficients_mm"),
+    ("geometry", "facets"),
     ("geometry", "noll"),
     ("geometry", "norm_radius_mm"),
     ("geometry", "odd_coefficients_mm"),
     ("geometry", "r_max_mm"),
     ("geometry", "radius_x_mm"),
     ("geometry", "radius_y_mm"),
+    ("geometry", "rotation_radius_mm"),
+    ("geometry", "slope"),
+    ("geometry", "substrate"),
     ("geometry", "terms"),
+    ("geometry", "tip_radius_mm"),
     ("geometry", "x_power"),
     ("geometry", "y_power"),
+    ("gradient", "form"),
+    ("gradient", "radial_even"),
+    ("gradient", "radial_linear"),
+    ("gradient", "x"),
+    ("gradient", "y"),
+    ("gradient", "z"),
     ("instance", "fabrication"),
     ("interaction", "angle_deg"),
+    ("interaction", "coefficients_rad"),
     ("interaction", "design_order"),
     ("interaction", "efficiency"),
     ("interaction", "focal_length_mm"),
     ("interaction", "grating"),
     ("interaction", "guided_order0"),
+    ("interaction", "norm_radius_mm"),
     ("interaction", "order"),
     ("interaction", "orders"),
     ("interaction", "period_mm"),
@@ -216,12 +300,25 @@ const UNEXERCISED: &[(&str, &str)] = &[
     ("medium_ref", "nd"),
     ("medium_ref", "vd"),
     ("plus_minus", "comment"),
+    ("radial_profile", "conic"),
+    ("radial_profile", "even_coefficients_mm"),
+    ("radial_profile", "odd_coefficients_mm"),
+    ("radial_profile", "radius_mm"),
     ("relation", "flip"),
     ("shape", "half_height_mm"),
     ("shape", "half_width_mm"),
     ("shape", "semi_axis_x_mm"),
     ("shape", "semi_axis_y_mm"),
     ("shape", "vertices_mm"),
+    ("image", "aperture"),
+    ("image", "frame"),
+    ("image", "geometry"),
+    ("image", "medium"),
+    ("object", "distance_mm"),
+    ("object", "medium"),
+    ("surface", "frame"),
+    ("surface", "gradient_after"),
+    ("surface", "stop"),
     ("surface_tolerances", "lidt"),
     ("surface_tolerances", "mode"),
     ("surface_tolerances", "pulse_ns"),

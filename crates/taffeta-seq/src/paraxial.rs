@@ -100,9 +100,38 @@ pub struct ParaxialSurface {
     pub reflective: bool,
     /// Clear semi-diameter in mm, when the surface has an aperture.
     pub semi_diameter_mm: Option<f64>,
+    /// Transfer `[A, B, C, D]` of `(y, u)` across the gap after the surface in
+    /// the `x` and the `y` meridian, when that gap is a gradient medium.
+    pub gradient_transfer: Option<[[f64; 4]; 2]>,
 }
 
 impl ParaxialSurface {
+    /// The ray state just before the next surface, from the one just after
+    /// this one.
+    #[must_use]
+    pub fn transfer(&self, y: f64, u: f64, y_meridian: bool) -> (f64, f64) {
+        match &self.gradient_transfer {
+            None => (y + self.thickness_mm * u, u),
+            Some(meridians) => {
+                let [a, b, c, d] = meridians[usize::from(y_meridian)];
+                (a * y + b * u, c * y + d * u)
+            }
+        }
+    }
+
+    /// Undoes [`ParaxialSurface::transfer`].
+    #[must_use]
+    pub fn untransfer(&self, y: f64, u: f64, y_meridian: bool) -> (f64, f64) {
+        match &self.gradient_transfer {
+            None => (y - self.thickness_mm * u, u),
+            Some(meridians) => {
+                let [a, b, c, d] = meridians[usize::from(y_meridian)];
+                let determinant = a * d - b * c;
+                ((d * y - b * u) / determinant, (a * u - c * y) / determinant)
+            }
+        }
+    }
+
     /// Applies the surface to a paraxial state in the `x` meridian.
     #[must_use]
     pub fn refract(&self, y: f64, u: f64) -> (f64, f64) {
@@ -231,18 +260,24 @@ impl ParaxialSystem {
             let n_after = if reflective { n_before } else { n_medium };
             let (power_x, power_y) = s.paraxial_powers(n_before, n_after, wavelength_nm);
             let (curvature_x, curvature_y) = s.surface.geometry.paraxial_curvatures();
+            let gradient = s
+                .medium_after
+                .gradient()
+                .filter(|_| i + 1 < system.len())
+                .map(|profile| crate::approach::paraxial_transfer(profile, n_after, s.depth_mm));
             surfaces.push(ParaxialSurface {
                 curvature_mm: curvature_x,
                 curvature_y_mm: curvature_y,
                 power: power_x,
                 power_y,
-                thickness_mm: s.thickness_mm.abs(),
+                thickness_mm: s.light_distance_mm,
                 n_before,
                 n_after,
                 reflective,
                 semi_diameter_mm: s.semi_diameter_mm(),
+                gradient_transfer: gradient.map(|(meridians, _)| meridians),
             });
-            n_before = n_after;
+            n_before = gradient.map_or(n_after, |(_, n_end)| n_end);
         }
         Ok(Self {
             surfaces,
@@ -300,7 +335,9 @@ impl ParaxialSystem {
     /// instead. The scalar [`ParaxialSystem::trace`] is the `x` meridian.
     #[must_use]
     pub fn is_astigmatic(&self) -> bool {
-        self.surfaces.iter().any(|s| s.power != s.power_y)
+        self.surfaces
+            .iter()
+            .any(|s| s.power != s.power_y || s.gradient_transfer.is_some_and(|[x, y]| x != y))
     }
 
     /// The explicit refusal shared by the scalar queries an astigmatic system
@@ -364,7 +401,14 @@ impl ParaxialSystem {
             );
             m = element * m;
             if i + 1 < self.surfaces.len() {
-                m = crate::abcd::free_space(s.thickness_mm) * m;
+                let gap = match &s.gradient_transfer {
+                    None => crate::abcd::free_space(s.thickness_mm),
+                    Some(meridians) => {
+                        let [a, b, c, d] = meridians[usize::from(y_meridian)];
+                        Matrix2::new(a, b, c, d)
+                    }
+                };
+                m = gap * m;
             }
         }
         Ok(m)
@@ -393,8 +437,7 @@ impl ParaxialSystem {
         for s in &self.surfaces {
             let (y2, u2) = if y_meridian { s.refract_y(y, u) } else { s.refract(y, u) };
             states.push((y2, u2));
-            y = y2 + s.thickness_mm * u2;
-            u = u2;
+            (y, u) = s.transfer(y2, u2, y_meridian);
         }
         states
     }
@@ -407,7 +450,7 @@ impl ParaxialSystem {
         let mut y = y0;
         let mut u = u0;
         for i in start + 1..self.surfaces.len() {
-            y += self.surfaces[i - 1].thickness_mm * u;
+            (y, u) = self.surfaces[i - 1].transfer(y, u, false);
             let (y2, u2) = self.surfaces[i].refract(y, u);
             y = y2;
             u = u2;
@@ -427,7 +470,7 @@ impl ParaxialSystem {
         for i in (0..from.min(self.surfaces.len())).rev() {
             // The height is continuous at a vertex; only the transfer and the
             // (undone) refraction differ.
-            y -= self.surfaces[i].thickness_mm * u;
+            (y, u) = self.surfaces[i].untransfer(y, u, false);
             u = self.surfaces[i].unrefract(y, u);
         }
         (y, u)
@@ -1034,6 +1077,7 @@ mod tests {
             n_after: 1.5,
             reflective: false,
             semi_diameter_mm: None,
+            gradient_transfer: None,
         };
         let (y, u) = s.refract(2.0, 0.1);
         assert!((s.unrefract(y, u) - 0.1).abs() < 1e-15);

@@ -9,7 +9,8 @@ use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{BranchKind, InteractionKind};
 use taffeta_core::types::Ray;
 
-use crate::error::Result;
+use crate::approach::approach;
+use crate::error::{Result, SeqError};
 use crate::system::{ResolvedSystem, SurfaceRole};
 use crate::trace::{BlockReason, Indices, SurfaceRecord, TraceResult, t_min};
 
@@ -38,7 +39,8 @@ impl DifferentialTraceResult {
 /// Traces one ray with its initial [`RayDifferential`] through `system`.
 ///
 /// # Errors
-/// As [`crate::trace::trace`].
+/// As [`crate::trace::trace`]; also [`SeqError::Analysis`] for a system with a
+/// gradient medium, whose bent rays the differentials do not follow.
 pub fn trace_differential(
     system: &ResolvedSystem,
     ray: &Ray,
@@ -56,7 +58,8 @@ pub fn trace_differential(
 /// hot paths are completely untouched.
 ///
 /// # Errors
-/// As [`crate::trace::trace`].
+/// As [`crate::trace::trace`]; also [`SeqError::Analysis`] for a system with a
+/// gradient medium, whose bent rays the differentials do not follow.
 pub fn trace_with_differential(
     system: &ResolvedSystem,
     ray: &Ray,
@@ -78,6 +81,25 @@ pub fn trace_with_differential(
 
     for (index, s) in system.surfaces().iter().enumerate() {
         let n_next: Index = indices.after(index).unwrap_or_else(|| s.medium_after.nk(wavelength_nm));
+        if s.medium_after.gradient().is_some() {
+            return Err(SeqError::Analysis(format!(
+                "ray differentials are not carried through a gradient medium (after surface {})",
+                s.index
+            )));
+        }
+        let lead = if s.detour {
+            let Some(lead) = approach(system, index, &current, n_current, n_next)? else {
+                if s.role == SurfaceRole::Dummy {
+                    continue;
+                }
+                blocked = Some(BlockReason::Miss { surface: s.index });
+                break;
+            };
+            current = lead.ray;
+            Some(lead)
+        } else {
+            None
+        };
         outgoing.clear();
         let Some(hit) = s.surface.trace(&current, t_min(), n_current, n_next, &mut outgoing)? else {
             if s.role == SurfaceRole::Dummy {
@@ -86,8 +108,8 @@ pub fn trace_with_differential(
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         };
-        let segment_mm = hit.global.t;
-        if segment_mm < 0.0 {
+        let segment_mm = lead.map_or(0.0, |lead| lead.path_mm) + hit.global.t;
+        if segment_mm < 0.0 && lead.is_none() {
             if s.role == SurfaceRole::Dummy {
                 continue;
             }

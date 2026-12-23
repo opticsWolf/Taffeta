@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::assembly::FrameSpec;
 use super::common::{CoatingRef, Conventions, Datum, Datums, Fabrication, MediumRef, Meta};
 use super::tolerances::{CoatingSpec, ComponentTolerances, SurfaceTolerances};
 
@@ -55,6 +56,14 @@ pub struct SurfaceSpec {
     pub id: Option<String>,
     /// Shape with its vertex at the local origin and its axis along +z.
     pub geometry: GeometrySpec,
+    /// Decenter and tilt of this surface alone, measured from its station on
+    /// the component axis: a wedge, a prism face, the section of an off-axis
+    /// parabola.
+    ///
+    /// The stations of the other surfaces do not move, so `to_next_mm` keeps
+    /// counting along the component axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<FrameSpec>,
     /// Physics at the surface.
     pub interaction: InteractionSpec,
     /// Coating, by catalog name or explicit stack.
@@ -70,12 +79,21 @@ pub struct SurfaceSpec {
     /// Clear aperture in surface-local x/y.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aperture: Option<ApertureSpec>,
+    /// Whether this is the aperture stop of the design. At most one surface of
+    /// a system is; where the light meets it twice, the first pass counts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop: bool,
     /// Axial distance to the next surface in mm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_next_mm: Option<f64>,
     /// Medium between this surface and the next.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub medium_after: Option<MediumRef>,
+    /// How the index of `medium_after` varies with position, for a
+    /// gradient-index part. The medium itself gives the index at this
+    /// surface's vertex, from which the profile is measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_after: Option<GradientSpec>,
     /// ISO 10110 tolerances for this surface.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tolerances: Option<SurfaceTolerances>,
@@ -85,6 +103,65 @@ pub struct SurfaceSpec {
     /// Reserved escape hatch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Meta>,
+}
+
+/// What the departure of a [`GradientSpec`] is added to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GradientFormSpec {
+    /// The departure is added to the index `n`.
+    #[default]
+    Index,
+    /// The departure is added to the squared index `n²`.
+    IndexSquared,
+}
+
+/// The departure of an index from its value at the surface vertex:
+/// `b·r + Σ R_i·r^2i + Σ X_i·x^i + Σ Y_i·y^i + Σ Z_i·z^i`, lengths in mm.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradientSpec {
+    /// Whether the departure is added to `n` or to `n²`.
+    #[serde(default)]
+    pub form: GradientFormSpec,
+    /// Coefficient of `r`, in 1/mm.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub radial_linear: f64,
+    /// Coefficients of `r², r⁴, …`, in 1/mm^2i.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radial_even: Vec<f64>,
+    /// Coefficients of `x, x², …`, in 1/mm^i.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub x: Vec<f64>,
+    /// Coefficients of `y, y², …`, in 1/mm^i.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub y: Vec<f64>,
+    /// Coefficients of `z, z², …`, in 1/mm^i.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub z: Vec<f64>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
+/// A rotationally symmetric profile: a conic with even and odd terms, as in
+/// [`GeometrySpec::Asphere`]. A radius of 0 is flat.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RadialProfileSpec {
+    /// Vertex radius in mm; 0 is flat.
+    pub radius_mm: f64,
+    /// Conic constant of the base.
+    #[serde(default)]
+    pub conic: f64,
+    /// Even coefficients `[A2, A4, …]` of `r², r⁴, …`, in mm^(1−2i): `A4` is in mm⁻³.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub even_coefficients_mm: Vec<f64>,
+    /// Odd coefficients `[B1, B3, …]` of `r, r³, …`, in mm^(2−2j): `B3` is in mm⁻².
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub odd_coefficients_mm: Vec<f64>,
 }
 
 /// A surface shape.
@@ -111,10 +188,10 @@ pub enum GeometrySpec {
         /// Conic constant of the base.
         #[serde(default)]
         conic: f64,
-        /// Even coefficients `[A2, A4, …]` in mm^(2i−1).
+        /// Even coefficients `[A2, A4, …]` of `r², r⁴, …`, in mm^(1−2i): `A4` is in mm⁻³.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         even_coefficients_mm: Vec<f64>,
-        /// Odd coefficients `[B1, B3, …]` in mm^(2j−2).
+        /// Odd coefficients `[B1, B3, …]` of `r, r³, …`, in mm^(2−2j): `B3` is in mm⁻².
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         odd_coefficients_mm: Vec<f64>,
     },
@@ -173,6 +250,59 @@ pub enum GeometrySpec {
         r_max_mm: f64,
         /// Departure coefficients `b_m`.
         coefficients: Vec<f64>,
+    },
+    /// A base curve in the y–z plane swept about an axis parallel to y.
+    Toroidal {
+        /// Radius of the sweep in mm, which is the radius along x; 0 is a
+        /// cylinder, flat along x.
+        rotation_radius_mm: f64,
+        /// Radius of the base curve in mm; 0 is flat.
+        base_radius_mm: f64,
+        /// Conic constant of the base curve.
+        #[serde(default)]
+        base_conic: f64,
+        /// Coefficients of `y², y⁴, …` on the base curve, in mm^(1−2i).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        base_even_coefficients_mm: Vec<f64>,
+    },
+    /// The roof of a Powell lens: a conic along x, a straight slope along y.
+    AcylindricalRoof {
+        /// Radius along x in mm; 0 is flat.
+        radius_x_mm: f64,
+        /// Conic constant along x.
+        #[serde(default)]
+        conic_x: f64,
+        /// Roof slope `dz/d|y|`.
+        slope: f64,
+    },
+    /// A cone.
+    Axicon {
+        /// Slope `dz/dr`, the tangent of the base angle.
+        slope: f64,
+        /// Radius of curvature of the tip in mm; 0 is a sharp tip.
+        #[serde(default)]
+        tip_radius_mm: f64,
+    },
+    /// Fresnel facets on a substrate. The facets have the slope of the smooth
+    /// profile they are cut from; their height is not modelled.
+    Fresnel {
+        /// The smooth profile the facets are cut from.
+        facets: RadialProfileSpec,
+        /// The shape the grooves lie on; flat when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        substrate: Option<RadialProfileSpec>,
+    },
+    /// Zernike terms added to any other shape.
+    ZernikeDeparture {
+        /// The shape the terms are added to.
+        base: Box<GeometrySpec>,
+        /// Pupil normalization radius in mm.
+        norm_radius_mm: f64,
+        /// `(Noll index, coefficient)` pairs, coefficient in mm.
+        coefficients: Vec<ZernikeCoefficient>,
+        /// Position `[x, y]` of the Zernike centre in mm.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decenter_mm: Option<[f64; 2]>,
     },
 }
 
@@ -241,6 +371,18 @@ pub enum InteractionSpec {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         efficiency: Vec<OrderEfficiency>,
     },
+    /// A diffractive lens: the surface adds the phase `Σ a_i·(r/ρ)^2i`.
+    DiffractiveLens {
+        /// Coefficients `a₁, a₂, …` in radians, for the first order.
+        coefficients_rad: Vec<f64>,
+        /// Normalization radius ρ in mm.
+        norm_radius_mm: f64,
+        /// Transmitted or reflected light.
+        #[serde(default)]
+        side: GratingSide,
+        /// Order the trace follows.
+        design_order: i32,
+    },
 }
 
 /// A linear grating.
@@ -283,8 +425,10 @@ pub struct OrderEfficiency {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApertureSpec {
-    /// Outer boundary of the clear region.
-    pub outer: ShapeSpec,
+    /// Outer boundary of the clear region. Without one, light passes everywhere
+    /// but through the obscurations: a central stop on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outer: Option<ShapeSpec>,
     /// Regions removed from the outer one, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub obscurations: Vec<ShapeSpec>,
@@ -456,7 +600,8 @@ mod tests {
         let lens: ComponentDocument =
             serde_json::from_str(include_str!("../../tests/data/example-dcut-lens.component.json"))
                 .expect("d-cut lens parses");
-        let outer = &lens.surfaces[0].aperture.as_ref().expect("aperture").outer;
+        let aperture = lens.surfaces[0].aperture.as_ref().expect("aperture");
+        let outer = aperture.outer.as_ref().expect("outer");
         assert!(matches!(outer, ShapeSpec::Intersection { shapes } if shapes.len() == 2));
     }
 

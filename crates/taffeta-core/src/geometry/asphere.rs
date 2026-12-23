@@ -28,7 +28,7 @@
 use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, bounds, horner, make_hit, newton, shape_operator_from_derivatives};
+use super::{Geometry, Shape, bounds, horner, make_hit, newton, shape_operator_from_derivatives};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
 use crate::types::{Hit, Ray, Vec3};
@@ -168,6 +168,10 @@ impl Asphere {
 }
 
 impl Geometry for Asphere {
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Asphere(self.clone()))
+    }
+
     fn radial_profile(&self) -> Option<super::RadialProfile<'_>> {
         Some(super::RadialProfile::Asphere(self))
     }

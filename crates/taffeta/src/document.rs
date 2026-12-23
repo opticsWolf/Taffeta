@@ -4,9 +4,13 @@
 //! [`assembly_system`] places those components and builds a [`SequentialSystem`] from the whole
 //! assembly. Placement comes from the document resolver, never from a second implementation here.
 //!
-//! A [`Row`] carries a radius, conic constant, even asphere, mirror flag, grating, circular
-//! semi-diameter, medium and coating. The bridge reports approximations such as a grating vector
-//! away from x or a non-circular aperture. An absorbing face or thin lens is a build error.
+//! Every shape the format states becomes the same shape in the engine. The bridge reports
+//! approximations such as a non-circular aperture. An absorbing face is a build error.
+//!
+//! An assembly whose parts all stand on the axis, front to back, is chained by its gaps. One with
+//! a decentered, tilted or reversed part, a surface with a frame of its own, or a `light_path` is
+//! placed instead: every surface gets its position in space from the document, and the rows step
+//! from one to the next in the order the light meets them.
 //!
 //! A medium the catalogue does not hold is modelled here rather than dropped: `n_d` with `V_d`
 //! becomes a [`ModelGlass`], registered in a copy of the catalogue under a key that carries the
@@ -18,21 +22,25 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use taffeta_coatings::{CoatingCatalogue, LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
+use taffeta_core::aperture::{Aperture, ApertureShape};
 use taffeta_core::coating::Coating;
 use taffeta_core::material::{Constant, Material, MaterialLibrary};
+use taffeta_core::phase::RadialPhase;
+use taffeta_core::types::Vec3;
+use taffeta_core::{CoordinateBreak, Frame};
 use taffeta_io::document::{
     ApertureSpec, AssemblyDocument, CoatingLayer, CoatingPolicy, CoatingRef, ComponentDocument, ComponentKind,
     ComponentRef, FrameSpec, GeometrySpec, GratingSide, InteractionSpec, MediumRef, ShapeSpec, SurfaceAddress,
     SurfaceSpec, resolve_placements,
 };
 use taffeta_materials::{ModelGlass, NavetteMaterial};
-use taffeta_seq::SequentialSystem;
 use taffeta_seq::builder::{Grating, MediumSpec, Row, SystemBuilder};
+use taffeta_seq::{AxisConvention, Conjugate, SequentialSystem};
 
-use crate::{Error, Result};
+use crate::{Error, Result, spec};
 
-/// How close an assembly must be to the axis for the sequential bridge to accept it, in mm or
-/// degrees. A sequential system has one axis; a part off it is another system.
+/// How close an instance must be to the axis to be chained by its gaps, in mm or degrees. A part
+/// further off is placed by its frame.
 const ON_AXIS: f64 = 1e-9;
 
 /// The wavelength range a modelled glass is declared valid over, in nm.
@@ -64,9 +72,7 @@ pub enum FindingKind {
     CoatingAmbiguous,
     /// Only the design order was carried; neighbouring orders and the efficiency table were not.
     GratingOrderSingle,
-    /// The grating vector is not along x, and a [`Row`] has no other direction.
-    GratingDirectionDropped,
-    /// The clear aperture is not a centred circle; only its extent could be carried.
+    /// The clear aperture is a shape no surface can carry; only its extent was kept, or nothing.
     ApertureApproximated,
     /// The catalogue does not hold the medium, so the bridge modelled it: a normal-line glass
     /// fitted from `n_d` and `V_d`, or a constant index when either is unusable.
@@ -101,9 +107,17 @@ pub struct ComponentBuild {
     /// These have to be registered in the catalogue the rows are built against —
     /// [`ComponentBuild::catalogue`] does it.
     pub materials: Vec<(String, Arc<dyn Material>)>,
+    /// How the rows spell the gaps after a mirror; [`ComponentBuild::builder`] applies it.
+    pub axis: AxisConvention,
 }
 
 impl ComponentBuild {
+    /// A builder holding this component's rows, ready for further rows or a stop.
+    #[must_use]
+    pub fn builder(&self) -> SystemBuilder {
+        chain(&self.rows, self.axis)
+    }
+
     /// `base` with this component's modelled media and aliases registered in `document`.
     #[must_use]
     pub fn catalogue(&self, base: &MaterialLibrary) -> MaterialLibrary {
@@ -118,10 +132,12 @@ impl ComponentBuild {
 /// An assembly as a traceable system, plus its placements and findings.
 #[derive(Debug, Clone)]
 pub struct AssemblyBuild {
-    /// The sequential system: every instance on one axis, in placement order.
+    /// The sequential system: every surface in the order the light meets it.
     pub system: SequentialSystem,
     /// The row chain the system was built from, with each joint's gap and medium filled in.
     pub rows: Vec<Row>,
+    /// How the rows spell the gaps after a mirror.
+    pub axis: AxisConvention,
     /// The resolved placement of each instance, in the assembly root frame.
     pub placements: BTreeMap<String, FrameSpec>,
     /// Everything the conversion could not carry exactly.
@@ -151,12 +167,34 @@ pub fn component_rows_with_coatings(
     };
     let mut findings = Vec::new();
     let mut media = Media::default();
-    let rows = rows_for(component, &catalogues, &mut findings, &mut media)?;
+    let mut rows = rows_for(component, &catalogues, &mut findings, &mut media)?;
+    let placed = component.surfaces.iter().any(|surface| surface.frame.is_some());
+    if placed {
+        let part = Part::new(component.name.clone(), component, &Frame::identity(), rows)?;
+        let path: Vec<(usize, usize)> = (0..part.rows.len()).map(|face| (0, face)).collect();
+        rows = step(&[part], &path);
+    }
     Ok(ComponentBuild {
         rows,
         findings,
         materials: media.materials.into_iter().collect(),
+        axis: convention(placed),
     })
+}
+
+/// Placed rows leave the axes alone at a mirror; chained ones say so by their signs.
+fn convention(placed: bool) -> AxisConvention {
+    if placed {
+        AxisConvention::AsWritten
+    } else {
+        AxisConvention::Auto
+    }
+}
+
+fn chain(rows: &[Row], axis: AxisConvention) -> SystemBuilder {
+    rows.iter()
+        .cloned()
+        .fold(SystemBuilder::new().with_axis_convention(axis), SystemBuilder::row)
 }
 
 /// One component's rows, accumulating its media into `media`.
@@ -216,11 +254,17 @@ fn surface_row(
             *conic_y,
         ),
         other => {
-            return Err(Error::InvalidParameter(format!(
-                "{path}: {} is not a surface a sequential row carries; it is a stack element with \
-                 a non-conic base, and flattening it would trace another system",
-                geometry_name(other)
-            )));
+            // The radius is for reporting; the shape is what builds.
+            let radius_mm = match other {
+                GeometrySpec::XyPolynomial { radius_mm, .. }
+                | GeometrySpec::Zernike { radius_mm, .. }
+                | GeometrySpec::ForbesQcon { radius_mm, .. }
+                | GeometrySpec::ForbesQbfs { radius_mm, .. } => *radius_mm,
+                GeometrySpec::Toroidal { base_radius_mm, .. } => *base_radius_mm,
+                _ => 0.0,
+            };
+            let shape = spec::shape_of(other).map_err(|error| Error::InvalidParameter(format!("{path}: {error}")))?;
+            Row::new(radius_mm, thickness_mm).shape(shape)
         }
     };
 
@@ -248,11 +292,21 @@ fn surface_row(
                  so; drop the face or trace the assembly non-sequentially"
             )));
         }
-        InteractionSpec::ThinLens { focal_length_mm } => {
-            return Err(Error::InvalidParameter(format!(
-                "{path}: an ideal thin lens (f = {focal_length_mm} mm) is not a sequential row; \
-                 give it a real radius and a glass"
-            )));
+        InteractionSpec::ThinLens { focal_length_mm } => row = row.thin_lens(*focal_length_mm),
+        InteractionSpec::DiffractiveLens {
+            coefficients_rad,
+            norm_radius_mm,
+            side,
+            design_order,
+        } => {
+            let phase = RadialPhase {
+                coefficients: coefficients_rad.clone(),
+                norm_radius_mm: *norm_radius_mm,
+            };
+            row = row.diffractive_lens(phase, *design_order);
+            if matches!(side, GratingSide::Reflect) {
+                row = row.mirror();
+            }
         }
         InteractionSpec::Diffractive {
             grating,
@@ -262,17 +316,6 @@ fn surface_row(
             guided_order0: _,
             efficiency,
         } => {
-            if grating.angle_deg.abs() > ON_AXIS {
-                findings.push(Finding::new(
-                    FindingKind::GratingDirectionDropped,
-                    format!("{path}.interaction.grating.angle_deg"),
-                    format!(
-                        "the grating vector is {} deg from +x; the row model carries it along x \
-                         only",
-                        grating.angle_deg
-                    ),
-                ));
-            }
             if orders.len() > 1 || !efficiency.is_empty() {
                 findings.push(Finding::new(
                     FindingKind::GratingOrderSingle,
@@ -284,7 +327,11 @@ fn surface_row(
                     ),
                 ));
             }
-            row = row.grating(Grating::new(grating.period_mm, *design_order).along_x());
+            row = row.grating(Grating {
+                period_mm: grating.period_mm,
+                order: *design_order,
+                angle_rad: grating.angle_deg.to_radians(),
+            });
             if matches!(side, GratingSide::Reflect) {
                 row = row.mirror();
             }
@@ -300,6 +347,9 @@ fn surface_row(
     if let Some(aperture) = &surface.aperture {
         row = apply_aperture(row, aperture, path, findings);
     }
+    // Files written before the field existed say it in `meta`.
+    let noted = surface.meta.as_ref().and_then(|meta| meta.get("stop"));
+    row.stop = surface.stop || noted.and_then(serde_json::Value::as_bool) == Some(true);
 
     let medium = match &surface.medium_after {
         Some(reference) => medium_spec(
@@ -312,51 +362,87 @@ fn surface_row(
         )?,
         None => MediumSpec::Air,
     };
-    Ok(match medium {
-        MediumSpec::Air => row,
-        MediumSpec::Glass(name) => row.glass(name),
-        MediumSpec::Index(index) => row.index(index),
-    })
+    row.medium = medium;
+    if let Some(gradient) = &surface.gradient_after {
+        row = row.gradient(spec::gradient_of(gradient));
+    }
+    Ok(row)
 }
 
 fn apply_aperture(row: Row, aperture: &ApertureSpec, path: &str, findings: &mut Vec<Finding>) -> Row {
-    let exact = aperture.obscurations.is_empty() && aperture.decenter_mm.is_none();
-    let (radius, exact) = match &aperture.outer {
-        ShapeSpec::Circle { radius_mm } if exact => (*radius_mm, true),
-        ShapeSpec::Circle { radius_mm } => (*radius_mm, false),
-        ShapeSpec::Ellipse {
-            semi_axis_x_mm,
-            semi_axis_y_mm,
-        } => (semi_axis_x_mm.max(*semi_axis_y_mm), false),
-        ShapeSpec::Rectangle {
-            half_width_mm,
-            half_height_mm,
-        } => (half_width_mm.hypot(*half_height_mm), false),
-        ShapeSpec::Polygon { vertices_mm } => (
-            vertices_mm.iter().map(|[x, y]| x.hypot(*y)).fold(0.0_f64, f64::max),
-            false,
-        ),
-        ShapeSpec::HalfPlane { .. } | ShapeSpec::Intersection { .. } => {
-            findings.push(Finding::new(
-                FindingKind::ApertureApproximated,
-                format!("{path}.aperture"),
-                "the clear region is a half-plane or an intersection of shapes, which a row cannot \
-                 carry; the surface is left unbounded",
-            ));
-            return row;
-        }
-    };
-    if !exact {
+    let mut approximated = |detail: String| {
         findings.push(Finding::new(
             FindingKind::ApertureApproximated,
             format!("{path}.aperture"),
-            format!(
-                "the clear region is not a centred circle; the row carries its extent, {radius} mm \
-                 semi-diameter, so the shape and any obscuration are not applied"
-            ),
+            detail,
         ));
+    };
+    // Without an outer boundary the one obscuration is the shape, and it blocks instead of bounding.
+    let (region, holes) = match (&aperture.outer, aperture.obscurations.as_slice()) {
+        (Some(outer), holes) => (outer, holes),
+        (None, [only]) => (only, [].as_slice()),
+        (None, _) => {
+            approximated("a surface can carry one obscuration without an outer boundary; none is applied".into());
+            return row;
+        }
+    };
+    let mut shape = match region {
+        ShapeSpec::Circle { radius_mm } => ApertureShape::Circular { radius_mm: *radius_mm },
+        ShapeSpec::Ellipse {
+            semi_axis_x_mm,
+            semi_axis_y_mm,
+        } => ApertureShape::Elliptical {
+            semi_axis_x_mm: *semi_axis_x_mm,
+            semi_axis_y_mm: *semi_axis_y_mm,
+        },
+        ShapeSpec::Rectangle {
+            half_width_mm,
+            half_height_mm,
+        } => ApertureShape::Rectangular {
+            half_width_mm: *half_width_mm,
+            half_height_mm: *half_height_mm,
+        },
+        ShapeSpec::Polygon { vertices_mm } => ApertureShape::Polygonal {
+            vertices: vertices_mm.iter().map(|[x, y]| (*x, *y)).collect(),
+        },
+        ShapeSpec::HalfPlane { .. } | ShapeSpec::Intersection { .. } => {
+            approximated(
+                "the clear region is a half-plane or an intersection of shapes, which a surface cannot carry; the \
+                 surface is left unbounded"
+                    .into(),
+            );
+            return row;
+        }
+    };
+    // A hole in the middle of a round aperture makes a ring; no other obscuration has a shape here.
+    match (&shape, holes) {
+        (_, []) => {}
+        (ApertureShape::Circular { radius_mm: outer }, [ShapeSpec::Circle { radius_mm: inner }]) if inner < outer => {
+            shape = ApertureShape::Annular {
+                inner_radius_mm: *inner,
+                outer_radius_mm: *outer,
+            };
+        }
+        _ => approximated(
+            "only a round hole in a round aperture can be carried; the obscurations are not applied".to_owned(),
+        ),
     }
-    if radius > 0.0 { row.semi_diameter(radius) } else { row }
+    let decenter = aperture.decenter_mm.unwrap_or_default();
+    match shape {
+        ApertureShape::Circular { radius_mm } if decenter == [0.0, 0.0] && aperture.outer.is_some() => {
+            if radius_mm > 0.0 {
+                row.semi_diameter(radius_mm)
+            } else {
+                row
+            }
+        }
+        shape => {
+            let mut built = Aperture::new(shape);
+            built.is_obscuration = aperture.outer.is_none();
+            [built.decenter_x_mm, built.decenter_y_mm] = decenter;
+            row.aperture(built)
+        }
+    }
 }
 
 /// The media one document declares that the catalogue does not hold.
@@ -559,6 +645,9 @@ fn layer_material(
             .ok_or_else(|| Error::InvalidParameter(format!("{path}: unresolved layer material `{key}`"))),
         MediumSpec::Index(index) => Ok(Arc::new(Constant::real(reference.name(), index))),
         MediumSpec::Air => Ok(Arc::new(taffeta_core::material::Vacuum)),
+        MediumSpec::Gradient { .. } => Err(Error::InvalidParameter(format!(
+            "{path}: a coating layer cannot be a gradient medium"
+        ))),
     }
 }
 
@@ -656,19 +745,6 @@ fn conflicts(name: &str, declared: &[(String, f64, Option<f64>)]) -> Vec<Finding
         .collect()
 }
 
-fn geometry_name(geometry: &GeometrySpec) -> &'static str {
-    match geometry {
-        GeometrySpec::Plane => "a plane",
-        GeometrySpec::Conic { .. } => "a conic",
-        GeometrySpec::Asphere { .. } => "an asphere",
-        GeometrySpec::Biconic { .. } => "a biconic",
-        GeometrySpec::XyPolynomial { .. } => "an XY polynomial",
-        GeometrySpec::Zernike { .. } => "a Zernike surface",
-        GeometrySpec::ForbesQcon { .. } => "a Forbes Q-con",
-        GeometrySpec::ForbesQbfs { .. } => "a Forbes Q-bfs",
-    }
-}
-
 /// One instance's rows and where its first vertex sits.
 struct Piece {
     id: String,
@@ -677,11 +753,179 @@ struct Piece {
     rows: Vec<Row>,
 }
 
+/// One instance with every surface at its place in space.
+struct Part {
+    id: String,
+    rows: Vec<Row>,
+    /// The global frame of each surface.
+    faces: Vec<Frame>,
+    /// Whether the surface sits on its station on the component axis.
+    on_station: Vec<bool>,
+}
+
+impl Part {
+    fn new(id: String, component: &ComponentDocument, frame: &Frame, rows: Vec<Row>) -> Result<Self> {
+        let mut station_mm = 0.0;
+        let mut faces = Vec::with_capacity(rows.len());
+        let mut on_station = Vec::with_capacity(rows.len());
+        for surface in &component.surfaces {
+            let station = frame.then(&Frame::translation(Vec3::new(0.0, 0.0, station_mm))?);
+            faces.push(match &surface.frame {
+                Some(own) => station.then(&spec::frame_of(own)?),
+                None => station,
+            });
+            on_station.push(surface.frame.is_none());
+            station_mm += surface.to_next_mm.unwrap_or(0.0);
+        }
+        Ok(Self {
+            id,
+            rows,
+            faces,
+            on_station,
+        })
+    }
+
+    /// The medium between two of this part's surfaces, met in this order.
+    fn medium_between(&self, from: usize, to: usize) -> Result<MediumSpec> {
+        let refuse = |what: String| Err(Error::InvalidParameter(format!("instance `{}`: {what}", self.id)));
+        if from == to {
+            return refuse(format!("the light path meets surface {from} twice in a row"));
+        }
+        let gaps = &self.rows[from.min(to)..from.max(to)];
+        let medium = &gaps[0].medium;
+        if gaps.iter().any(|row| row.medium != *medium) {
+            return refuse(format!(
+                "the light path runs from surface {from} to surface {to} through more than one medium; name the \
+                 surfaces between them"
+            ));
+        }
+        if let MediumSpec::Gradient { profile, .. } = medium {
+            // The profile is measured from the surface the medium starts at, and a row measures it
+            // from the surface the light enters by.
+            let same_axis = gaps.len() == 1 && self.on_station[from] && self.on_station[to];
+            if from > to && !(same_axis && profile.z.iter().all(|&a| a == 0.0)) || gaps.len() > 1 {
+                return refuse(format!(
+                    "the light path crosses the gradient medium from surface {from} to surface {to}, where its \
+                     index profile is measured from another surface"
+                ));
+            }
+        }
+        Ok(medium.clone())
+    }
+}
+
+/// The rows for a path through placed parts, each entry a part and one of its surfaces.
+///
+/// Every row steps from the frame before it to its own. The media are left to the caller.
+fn step(parts: &[Part], path: &[(usize, usize)]) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::with_capacity(path.len());
+    let mut previous: Option<(usize, usize)> = None;
+    for &(part, face) in path {
+        let frame = &parts[part].faces[face];
+        let mut row = parts[part].rows[face].clone();
+        row.thickness_mm = 0.0;
+        let step = match previous {
+            // The first vertex is where z starts.
+            None => {
+                let start = Frame::translation(Vec3::new(0.0, 0.0, frame.origin().z));
+                start.map_or(*frame, |start| start.inverse().then(frame))
+            }
+            Some((p, f)) => parts[p].faces[f].inverse().then(frame),
+        };
+        let clean = |value: f64| if value.abs() < 1e-12 { 0.0 } else { value };
+        let step = CoordinateBreak::from_frame(&step);
+        let mut gap_mm = clean(step.decenter_mm.z);
+        row.decenter_mm = Vec3::new(clean(step.decenter_mm.x), clean(step.decenter_mm.y), 0.0);
+        row.tilt_deg = step.tilt_deg.map(clean);
+        if let Some((p, f)) = previous {
+            // Neighbours on one axis keep the file's own number.
+            let owner = &parts[p];
+            if p == part && owner.on_station[f] && owner.on_station[face] && f.abs_diff(face) == 1 {
+                let written = owner.rows[f.min(face)].thickness_mm;
+                gap_mm = if face > f { written } else { -written };
+                row.decenter_mm = Vec3::zeros();
+                row.tilt_deg = Vec3::zeros();
+            }
+            if let Some(last) = rows.last_mut() {
+                last.thickness_mm = gap_mm;
+            }
+        }
+        rows.push(row);
+        previous = Some((part, face));
+    }
+    rows
+}
+
+/// The surfaces in the order the light meets them, as `(part, surface)`.
+fn light_path(
+    assembly: &AssemblyDocument,
+    parts: &[Part],
+    components: &[ComponentDocument],
+) -> Result<Vec<(usize, usize)>> {
+    if assembly.light_path.is_empty() {
+        // Front to back along z, each part from the side it turns towards the light.
+        let reflects = parts
+            .iter()
+            .flat_map(|part| &part.rows)
+            .filter(|row| row.mirror)
+            .count();
+        let surfaces: usize = parts.iter().map(|part| part.rows.len()).sum();
+        let mut order: Vec<(f64, Vec<(usize, usize)>)> = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| !part.rows.is_empty())
+            .map(|(index, part)| {
+                let mut faces: Vec<(usize, usize)> = (0..part.rows.len()).map(|face| (index, face)).collect();
+                if part.faces[0].axis().z < 0.0 {
+                    faces.reverse();
+                }
+                let (_, entry) = faces[0];
+                (part.faces[entry].origin().z, faces)
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let path: Vec<(usize, usize)> = order.into_iter().flat_map(|(_, faces)| faces).collect();
+        let ends_on_mirror = path.last().is_some_and(|&(part, face)| parts[part].rows[face].mirror);
+        if surfaces > 1 && reflects > usize::from(ends_on_mirror) {
+            return Err(Error::InvalidParameter(format!(
+                "`{}` has a mirror and parts off the axis, so their order along z is not the order the light meets \
+                 them in; state it in `light_path`",
+                assembly.name
+            )));
+        }
+        return Ok(path);
+    }
+    let mut path = Vec::new();
+    for (index, text) in assembly.light_path.iter().enumerate() {
+        let refuse = || Error::InvalidParameter(format!("light_path[{index}]: `{text}` names no surface here"));
+        let address = SurfaceAddress::parse(text).ok_or_else(refuse)?;
+        let part = parts
+            .iter()
+            .position(|part| part.id == address.instance)
+            .ok_or_else(refuse)?;
+        let count = parts[part].rows.len();
+        match (&address.index, &address.id) {
+            (None, None) => path.extend((0..count).map(|face| (part, face))),
+            (Some(face), _) if *face < count => path.push((part, *face)),
+            (None, Some(id)) => {
+                let face = components[part]
+                    .surfaces
+                    .iter()
+                    .position(|surface| surface.id.as_deref() == Some(id.as_str()))
+                    .ok_or_else(refuse)?;
+                path.push((part, face));
+            }
+            _ => return Err(refuse()),
+        }
+    }
+    Ok(path)
+}
+
 /// An assembly as one sequential system.
 ///
-/// Version 1 is a stack: every instance must sit on the axis, in one order, without overlapping
-/// its neighbour. That is what the sequential engine can trace, and an assembly that is two
-/// branches rather than one chain is not one — it is refused instead of flattened into fiction.
+/// Parts on the axis, front to back, become a plain stack. Decentered, tilted and reversed parts
+/// keep their place in space. The light meets the parts in order along z unless the document's
+/// `light_path` says otherwise, which any system with a mirror in the middle has to.
 pub fn assembly_system(
     assembly: &AssemblyDocument,
     load: &dyn Fn(&ComponentRef) -> Option<ComponentDocument>,
@@ -720,6 +964,8 @@ pub fn assembly_system_with_coatings(
     let mut findings = Vec::new();
     let mut media = Media::default();
     let mut pieces = Vec::with_capacity(assembly.instances.len());
+    let mut frames = Vec::with_capacity(assembly.instances.len());
+    let mut components = Vec::with_capacity(assembly.instances.len());
     for instance in &assembly.instances {
         let Some(frame) = placements.get(&instance.id) else {
             continue;
@@ -730,7 +976,6 @@ pub fn assembly_system_with_coatings(
                 instance.id
             )));
         };
-        check_on_axis(&instance.id, frame)?;
         let replacements = interface_coatings(assembly, &instance.id, &mut component)?;
         let component_order = catalogue_order(component.catalogue_order.as_deref());
         let component_catalogues = Catalogues {
@@ -757,7 +1002,206 @@ pub fn assembly_system_with_coatings(
             track_mm,
             rows,
         });
+        frames.push(*frame);
+        components.push(component);
     }
+    if pieces.is_empty() {
+        return Err(Error::InvalidParameter(format!(
+            "`{}` has no placeable instance",
+            assembly.name
+        )));
+    }
+
+    let ends = Ends::of(assembly, &catalogues, &mut findings, &mut media)?;
+    let mirrors = pieces.iter().flat_map(|piece| &piece.rows).any(|row| row.mirror);
+    let placed = !assembly.light_path.is_empty()
+        || ends
+            .image
+            .as_ref()
+            .is_some_and(|(frame, _)| mirrors || !is_on_axis(frame))
+        || frames.iter().any(|frame| !is_on_axis(frame))
+        || components
+            .iter()
+            .flat_map(|component| &component.surfaces)
+            .any(|surface| surface.frame.is_some());
+    let rows = if placed {
+        let mut parts = Vec::with_capacity(pieces.len() + 1);
+        for ((piece, frame), component) in pieces.into_iter().zip(&frames).zip(&components) {
+            parts.push(Part::new(piece.id, component, &spec::frame_of(frame)?, piece.rows)?);
+        }
+        placed_rows(
+            assembly,
+            parts,
+            &components,
+            &ends,
+            &catalogues,
+            &mut findings,
+            &mut media,
+        )?
+    } else {
+        stacked_rows(assembly, pieces, &ends, &catalogues, &mut findings, &mut media)?
+    };
+
+    for finding in conflicts(&assembly.name, &media.declared) {
+        findings.push(finding);
+    }
+
+    // The rows name modelled media by key, so the build runs against a copy of the caller's
+    // catalogue with every component's and every cement's material registered. The caller's
+    // catalogue is left as it was.
+    let mut working = catalogue.clone();
+    for (key, material) in media.materials {
+        working.insert_as_in("document", &key, material);
+    }
+
+    let axis = convention(placed);
+    let system = chain(&rows, axis)
+        .with_object_medium(ends.object)
+        .with_conjugate(ends.conjugate)
+        .build(&working)?;
+
+    Ok(AssemblyBuild {
+        system,
+        rows,
+        axis,
+        placements,
+        findings,
+    })
+}
+
+/// What lies at the two ends of the light's way through an assembly.
+struct Ends {
+    object: MediumSpec,
+    conjugate: Conjugate,
+    /// The image surface and its place, when the file states one.
+    image: Option<(FrameSpec, Row)>,
+    /// What follows the last surface, when the file says so.
+    image_medium: Option<MediumSpec>,
+}
+
+impl Ends {
+    fn of(
+        assembly: &AssemblyDocument,
+        catalogues: &Catalogues<'_>,
+        findings: &mut Vec<Finding>,
+        media: &mut Media,
+    ) -> Result<Self> {
+        let mut ends = Self {
+            object: MediumSpec::Air,
+            conjugate: Conjugate::Infinite,
+            image: None,
+            image_medium: None,
+        };
+        if let Some(object) = &assembly.object {
+            if let Some(distance_mm) = object.distance_mm {
+                ends.conjugate = Conjugate::Finite { distance_mm };
+            }
+            if let Some(medium) = &object.medium {
+                ends.object = medium_spec(medium, 0, "object.medium", catalogues, findings, media)?;
+            }
+        }
+        if let Some(image) = &assembly.image {
+            if let Some(medium) = &image.medium {
+                ends.image_medium = Some(medium_spec(medium, 0, "image.medium", catalogues, findings, media)?);
+            }
+            if let Some(frame) = image.frame {
+                let mut row = Row::new(0.0, 0.0).image();
+                if let Some(geometry) = &image.geometry {
+                    row = row.shape(spec::shape_of(geometry)?);
+                }
+                if let Some(aperture) = &image.aperture {
+                    row = apply_aperture(row, aperture, "image", findings);
+                }
+                ends.image = Some((frame, row));
+            }
+        }
+        Ok(ends)
+    }
+
+    /// The medium after the last surface, which a mirror or reference plane takes from before it.
+    fn after(&self, last: &Row, before: &MediumSpec) -> MediumSpec {
+        match &self.image_medium {
+            Some(medium) => medium.clone(),
+            None if last.mirror || last.pass_through => before.clone(),
+            None => MediumSpec::Air,
+        }
+    }
+}
+
+fn no_image_plane(assembly: &AssemblyDocument, last: &str) -> Finding {
+    Finding::new(
+        FindingKind::NoImagePlane,
+        format!("{}.instances[{last}]", assembly.name),
+        "the assembly states no image plane, so the last row carries no thickness",
+    )
+}
+
+/// The rows of an assembly whose surfaces are placed in space.
+fn placed_rows(
+    assembly: &AssemblyDocument,
+    mut parts: Vec<Part>,
+    components: &[ComponentDocument],
+    ends: &Ends,
+    catalogues: &Catalogues<'_>,
+    findings: &mut Vec<Finding>,
+    media: &mut Media,
+) -> Result<Vec<Row>> {
+    let mut path = light_path(assembly, &parts, components)?;
+    let count = path.len();
+    // The image is one more place to step to.
+    if let Some((frame, row)) = &ends.image {
+        path.push((parts.len(), 0));
+        parts.push(Part {
+            id: "image".into(),
+            rows: vec![row.clone()],
+            faces: vec![spec::frame_of(frame)?],
+            on_station: vec![false],
+        });
+    }
+    let mut rows = step(&parts, &path);
+    let mut before = ends.object.clone();
+    for index in 0..count {
+        let (part, face) = path[index];
+        let after = match path[..count].get(index + 1) {
+            Some(&(next, to)) if next == part => parts[part].medium_between(face, to)?,
+            Some(&(next, _)) => joint_medium(
+                assembly,
+                &parts[part].id,
+                &parts[next].id,
+                index,
+                catalogues,
+                findings,
+                media,
+            )?,
+            None => ends.after(&rows[index], &before),
+        };
+        if (rows[index].mirror || rows[index].pass_through) && after != before {
+            return Err(Error::InvalidParameter(format!(
+                "`{}`: the light reaches surface {face} of `{}` in one medium and leaves it in another, but a mirror \
+                 or reference plane does not change the medium; check `light_path`",
+                assembly.name, parts[part].id
+            )));
+        }
+        rows[index].medium = after.clone();
+        before = after;
+    }
+    if ends.image.is_none()
+        && let Some(&(part, _)) = path.last()
+    {
+        findings.push(no_image_plane(assembly, &parts[part].id));
+    }
+    Ok(rows)
+}
+
+/// The rows of an assembly whose parts stand on the axis, front to back.
+fn stacked_rows(
+    assembly: &AssemblyDocument,
+    mut pieces: Vec<Piece>,
+    ends: &Ends,
+    catalogues: &Catalogues<'_>,
+    findings: &mut Vec<Finding>,
+    media: &mut Media,
+) -> Result<Vec<Row>> {
     pieces.sort_by(|a, b| a.origin_mm.total_cmp(&b.origin_mm));
 
     for pair in pieces.windows(2) {
@@ -769,13 +1213,6 @@ pub fn assembly_system_with_coatings(
                 first.id, second.id, first.track_mm, first.origin_mm, second.origin_mm
             )));
         }
-    }
-
-    if pieces.is_empty() {
-        return Err(Error::InvalidParameter(format!(
-            "`{}` has no placeable instance",
-            assembly.name
-        )));
     }
 
     // The joint of piece `index` is the gap to piece `index + 1`, and what fills it.
@@ -795,61 +1232,31 @@ pub fn assembly_system_with_coatings(
                     &ids[index],
                     &ids[index + 1],
                     rows.len(),
-                    &catalogues,
-                    &mut findings,
-                    &mut media,
+                    catalogues,
+                    findings,
+                    media,
                 )?;
-                Some((gap_mm, medium))
+                (gap_mm, medium)
             }
             None => {
-                findings.push(Finding::new(
-                    FindingKind::NoImagePlane,
-                    format!("{}.instances[{}]", assembly.name, ids[index]),
-                    "the assembly states no image plane, so the last row carries no thickness",
-                ));
-                None
+                let image_z_mm = ends.image.as_ref().map(|(frame, _)| frame.decenter_mm[2]);
+                if image_z_mm.is_none() {
+                    findings.push(no_image_plane(assembly, &ids[index]));
+                }
+                let medium = ends.image_medium.clone().unwrap_or_default();
+                (image_z_mm.map_or(0.0, |z| z - (origin_mm + track_mm)), medium)
             }
         };
         let piece = &mut pieces[index];
         if let Some(last) = piece.rows.last_mut() {
-            match joint {
-                Some((gap_mm, medium)) => {
-                    last.thickness_mm = gap_mm;
-                    last.medium = medium;
-                }
-                None => {
-                    last.thickness_mm = 0.0;
-                    last.medium = MediumSpec::Air;
-                }
-            }
+            (last.thickness_mm, last.medium) = joint;
         }
         rows.extend(piece.rows.iter().cloned());
     }
-
-    for finding in conflicts(&assembly.name, &media.declared) {
-        findings.push(finding);
+    if let Some((_, image)) = &ends.image {
+        rows.push(image.clone());
     }
-
-    // The rows name modelled media by key, so the build runs against a copy of the caller's
-    // catalogue with every component's and every cement's material registered. The caller's
-    // catalogue is left as it was.
-    let mut working = catalogue.clone();
-    for (key, material) in media.materials {
-        working.insert_as_in("document", &key, material);
-    }
-
-    let mut builder = SystemBuilder::new();
-    for row in &rows {
-        builder = builder.row(row.clone());
-    }
-    let system = builder.build(&working)?;
-
-    Ok(AssemblyBuild {
-        system,
-        rows,
-        placements,
-        findings,
-    })
+    Ok(rows)
 }
 
 /// The medium the joint between two parts puts in the gap: the cement when an interface spans
@@ -959,18 +1366,9 @@ fn component_of(
     }
 }
 
-fn check_on_axis(instance: &str, frame: &FrameSpec) -> Result<()> {
-    let [x, y, z] = frame.decenter_mm;
-    let [tx, ty, tz] = frame.tilt_deg;
-    let off_axis = x.abs() > ON_AXIS || y.abs() > ON_AXIS;
-    let off_axis = off_axis || tx.abs() > ON_AXIS || ty.abs() > ON_AXIS || tz.abs() > ON_AXIS;
-    if off_axis {
-        return Err(Error::InvalidParameter(format!(
-            "instance `{instance}` sits off the axis at [{x}, {y}, {z}] mm with tilt [{tx}, {ty}, \
-             {tz}] deg; a sequential system has one axis"
-        )));
-    }
-    Ok(())
+fn is_on_axis(frame: &FrameSpec) -> bool {
+    let [x, y, _] = frame.decenter_mm;
+    [x, y].iter().chain(&frame.tilt_deg).all(|value| value.abs() <= ON_AXIS)
 }
 
 #[cfg(test)]
@@ -1262,14 +1660,17 @@ mod tests {
     }
 
     #[test]
-    fn an_off_axis_instance_is_refused() {
+    fn an_off_axis_instance_keeps_its_place() {
         let catalogue = presets();
         let text = std::fs::read_to_string(data_path("example-airspace.assembly.json"))
             .expect("readable")
             .replace("\"decenter_mm\": [0, 0, 0]", "\"decenter_mm\": [1.5, 0, 0]");
         let doc: AssemblyDocument = serde_json::from_str(&text).expect("parses");
-        let error = assembly_system(&doc, &load_example, &catalogue).expect_err("refused");
-        assert!(error.to_string().contains("off the axis"), "{error}");
+        let built = assembly_system(&doc, &load_example, &catalogue).expect("the assembly builds");
+        let resolved = built.system.resolve().expect("the system resolves");
+        let x: Vec<f64> = resolved.surfaces().iter().map(|surface| surface.vertex().x).collect();
+        assert!((x[0] - 1.5).abs() < 1e-12 && (x[1] - 1.5).abs() < 1e-12, "{x:?}");
+        assert!(x[2..].iter().all(|x| x.abs() < 1e-12), "{x:?}");
     }
 
     /// The example singlet with its own glass declared in the document.

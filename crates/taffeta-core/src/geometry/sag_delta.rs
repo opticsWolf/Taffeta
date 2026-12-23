@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use nalgebra::Matrix3;
 
-use super::{Geometry, RadialProfile, Zernike, make_hit, newton, shape_operator_fd};
+use super::{Geometry, RadialProfile, Shape, Zernike, make_hit, newton, shape_operator_fd};
 use crate::aperture::Aperture;
 use crate::types::{Hit, Ray, Vec3};
 
@@ -34,13 +34,32 @@ pub struct SagDelta {
     pub base: Arc<dyn Geometry>,
     /// The Zernike departure; only its Zernike polynomial terms are used.
     pub zernike: Zernike,
+    /// Lateral position `[x, y]` of the Zernike centre in mm.
+    pub decenter_mm: [f64; 2],
 }
 
 impl SagDelta {
     /// A base plus the Zernike departure `zernike`.
     #[must_use]
     pub fn new(base: Arc<dyn Geometry>, zernike: Zernike) -> Self {
-        Self { base, zernike }
+        Self {
+            base,
+            zernike,
+            decenter_mm: [0.0; 2],
+        }
+    }
+
+    /// Moves the centre of the Zernike terms to `[x, y]` mm.
+    #[must_use]
+    pub fn with_decenter(mut self, decenter_mm: [f64; 2]) -> Self {
+        self.decenter_mm = decenter_mm;
+        self
+    }
+
+    /// The departure and its gradient at `(x, y)`.
+    fn departure(&self, x: f64, y: f64) -> (f64, f64, f64) {
+        self.zernike
+            .zernike_part(x - self.decenter_mm[0], y - self.decenter_mm[1])
     }
 
     /// A base plus Noll-indexed Zernike coefficients over `norm_radius_mm`.
@@ -72,6 +91,14 @@ impl SagDelta {
 }
 
 impl Geometry for SagDelta {
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::ZernikeDeparture {
+            base: Box::new(self.base.shape()?),
+            departure: self.zernike.clone(),
+            decenter_mm: self.decenter_mm,
+        })
+    }
+
     fn radial_profile(&self) -> Option<RadialProfile<'_>> {
         if self.is_zero_delta() {
             self.base.radial_profile()
@@ -85,7 +112,7 @@ impl Geometry for SagDelta {
             return self.base.sag(x, y);
         }
         let base = self.base.sag(x, y)?;
-        let (departure, _, _) = self.zernike.zernike_part(x, y);
+        let (departure, _, _) = self.departure(x, y);
         Some(base + departure)
     }
 
@@ -94,7 +121,7 @@ impl Geometry for SagDelta {
             return self.base.sag_gradient(x, y);
         }
         let (mut zx, mut zy) = self.base.sag_gradient(x, y)?;
-        let (_, dx, dy) = self.zernike.zernike_part(x, y);
+        let (_, dx, dy) = self.departure(x, y);
         zx += dx;
         zy += dy;
         Some((zx, zy))
@@ -145,6 +172,7 @@ impl Geometry for SagDelta {
             return self.base.is_rotationally_symmetric();
         }
         self.base.is_rotationally_symmetric()
+            && self.decenter_mm == [0.0; 2]
             && self
                 .zernike
                 .coefficients

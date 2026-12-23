@@ -23,6 +23,7 @@
 pub mod document;
 pub mod error;
 pub mod model;
+pub mod profile;
 pub mod text;
 pub mod zmx;
 
@@ -32,4 +33,5 @@ pub use model::{
     FormatGlass, FormatOpticalSystem, FormatSurface, FormatWavelength, LengthUnit, SurfaceSolves, SurfaceType, Warning,
     WarningKind,
 };
+pub use profile::SurfaceProfile;
 pub use text::DecodeError;

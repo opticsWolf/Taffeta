@@ -18,7 +18,7 @@
 use nalgebra::Matrix3;
 use serde::{Deserialize, Serialize};
 
-use super::{Geometry, make_hit};
+use super::{Geometry, Shape, make_hit};
 use crate::aperture::Aperture;
 use crate::error::{Error, Result};
 use crate::types::{Hit, Ray, Vec3};
@@ -127,6 +127,10 @@ impl Conic {
 }
 
 impl Geometry for Conic {
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Conic(*self))
+    }
+
     fn radial_profile(&self) -> Option<super::RadialProfile<'_>> {
         Some(super::RadialProfile::Conic(*self))
     }

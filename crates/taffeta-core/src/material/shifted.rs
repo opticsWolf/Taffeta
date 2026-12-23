@@ -156,6 +156,10 @@ impl ShiftedMaterial {
 }
 
 impl Material for ShiftedMaterial {
+    fn gradient(&self) -> Option<&super::GradientProfile> {
+        self.base.gradient()
+    }
+
     fn nk(&self, wavelength_nm: f64) -> Index {
         let index = self.base.nk(wavelength_nm);
         if self.is_identity() {

@@ -405,6 +405,15 @@ impl CoordinateBreak {
         Frame::from_quaternion(origin, rotation)
     }
 
+    /// The break, written decenter-then-tilt, that places `frame`.
+    ///
+    /// Several breaks in a row become one this way: combine their frames with
+    /// [`Frame::then`] and read the result back.
+    #[must_use]
+    pub fn from_frame(frame: &Frame) -> Self {
+        Self::new(frame.origin(), tilts_from_matrix(&frame.rotation_matrix()) / DEG)
+    }
+
     /// The break that undoes this one — the usual return break placed after a
     /// fold mirror — as the exact inverse of [`CoordinateBreak::to_frame`]:
     /// `b.to_frame()?.then(&b.reversed()?.to_frame()?)` is the identity.
@@ -417,12 +426,7 @@ impl CoordinateBreak {
     /// # Errors
     /// [`Error::NumericalSingularity`] if the decenter or a tilt is not finite.
     pub fn reversed(&self) -> Result<Self> {
-        let inverse = self.to_frame()?.inverse();
-        Ok(Self {
-            decenter_mm: inverse.origin(),
-            tilt_deg: tilts_from_matrix(&inverse.rotation_matrix()) / DEG,
-            tilt_first: false,
-        })
+        Ok(Self::from_frame(&self.to_frame()?.inverse()))
     }
 }
 

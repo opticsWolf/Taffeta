@@ -78,6 +78,7 @@
 pub mod abcd;
 pub mod aiming;
 pub mod analysis;
+mod approach;
 pub mod builder;
 pub mod differential;
 pub mod error;
@@ -101,7 +102,8 @@ pub use packet::{
 pub use perturbation::SurfacePerturbation;
 pub use polarized::{PolarizedStep, PolarizedTrace, trace_polarized, trace_polarized_field, trace_polarized_recording};
 pub use system::{
-    ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole,
+    AxisConvention, ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem,
+    SurfaceRole,
 };
 pub use trace::{
     BlockReason, DifferentialTraceResult, SurfaceRecord, TraceBuffers, TraceResult, TraceSummary, trace_differential,

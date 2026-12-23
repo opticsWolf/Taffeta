@@ -34,9 +34,9 @@ pub mod tolerances;
 pub mod validate;
 
 pub use assembly::{
-    AssemblyDocument, AssemblyFormat, CoatingPolicy, ComponentRef, FrameSpec, InstanceSpec, InstanceTolerances,
-    InterfaceCoatings, InterfaceKind, InterfaceSpec, InterfaceTolerances, RelationKind, RelationSpec, SurfaceAddress,
-    SurfaceSelector,
+    AssemblyDocument, AssemblyFormat, CoatingPolicy, ComponentRef, FrameSpec, ImageSpec, InstanceSpec,
+    InstanceTolerances, InterfaceCoatings, InterfaceKind, InterfaceSpec, InterfaceTolerances, ObjectSpec, RelationKind,
+    RelationSpec, SurfaceAddress, SurfaceSelector,
 };
 pub use common::{
     AngleUnits, Bubbles, BulkTolerances, Chamfer, CoatingFallback, CoatingLayer, CoatingRef, Conventions, Datum,
@@ -45,8 +45,9 @@ pub use common::{
     StriaeDirection,
 };
 pub use component::{
-    ApertureSpec, ComponentDocument, ComponentFormat, ComponentKind, GeometrySpec, GratingSide, GratingSpec,
-    InteractionSpec, OrderEfficiency, OutlineSpec, ShapeSpec, SurfaceSpec, XyTermSpec, ZernikeCoefficient,
+    ApertureSpec, ComponentDocument, ComponentFormat, ComponentKind, GeometrySpec, GradientFormSpec, GradientSpec,
+    GratingSide, GratingSpec, InteractionSpec, OrderEfficiency, OutlineSpec, RadialProfileSpec, ShapeSpec, SurfaceSpec,
+    XyTermSpec, ZernikeCoefficient,
 };
 pub use placement::{Resolved, resolve_placements};
 pub use tolerances::{

@@ -2,7 +2,8 @@
 //! Optical materials: a complex refractive index per wavelength.
 //!
 //! A [`Material`] answers `n + ik` at one vacuum wavelength in nm, at a
-//! reference [`Environment`]. This module is the dependency-free half of the
+//! reference [`Environment`]. A [`GradientMedium`] adds a dependence on
+//! position. This module is the dependency-free half of the
 //! material area: the trait, the ambient conditions, the two materials that
 //! need nothing else (a constant index and vacuum), the [`library`] registry
 //! and the [`lines`] the catalogs quote.
@@ -23,10 +24,12 @@
 use crate::error::Result;
 use crate::fresnel::Index;
 
+pub mod gradient;
 pub mod library;
 pub mod lines;
 pub mod shifted;
 
+pub use gradient::{GradientForm, GradientMedium, GradientProfile};
 pub use library::MaterialLibrary;
 pub use lines::{Abbe, FRAUNHOFER_LINES};
 pub use shifted::ShiftedMaterial;
@@ -78,6 +81,20 @@ pub trait Material: Send + Sync + core::fmt::Debug {
 
     /// Display name.
     fn name(&self) -> &str;
+
+    /// How the index varies with position, for a gradient-index medium.
+    ///
+    /// The position is local to the surface the medium starts at, and
+    /// [`Material::nk`] is then the index at that surface's vertex. `None` for
+    /// a homogeneous material, which is every ordinary one.
+    fn gradient(&self) -> Option<&GradientProfile> {
+        None
+    }
+
+    /// The homogeneous material a gradient medium departs from.
+    fn gradient_base(&self) -> Option<&std::sync::Arc<dyn Material>> {
+        None
+    }
 
     /// Wavelength range in nm where the data or formula is valid, if known.
     fn validity_nm(&self) -> Option<(f64, f64)> {

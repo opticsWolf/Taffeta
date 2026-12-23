@@ -49,6 +49,7 @@ use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::{BranchKind, InteractionKind};
 use taffeta_core::types::{Ray, Vec3};
 
+use crate::approach::approach;
 use crate::error::Result;
 use crate::system::{ResolvedSystem, SurfaceRole};
 
@@ -624,11 +625,34 @@ fn trace_from(
         // From `indices` when it covers this surface, and evaluated here when it
         // does not: a trace must never silently stop at the last surface the
         // indices happen to know.
-        let n_next: Index = indices
+        let mut n_next: Index = indices
             .after
             .get(index)
             .copied()
             .unwrap_or_else(|| s.medium_after.nk(wavelength_nm));
+        let lead = if s.detour {
+            let n_before = match index.checked_sub(1) {
+                // The medium's own index at its vertex: `n_current` is the one
+                // at the last hit, which in a gradient is another number.
+                Some(previous) if system.surfaces()[previous].medium_after.gradient().is_some() => indices
+                    .after(previous)
+                    .unwrap_or_else(|| system.surfaces()[previous].medium_after.nk(wavelength_nm)),
+                _ => n_current,
+            };
+            let Some(lead) = approach(system, index, &current, n_before, n_next)? else {
+                if s.role == SurfaceRole::Dummy {
+                    continue;
+                }
+                blocked = Some(BlockReason::Miss { surface: s.index });
+                break;
+            };
+            current = lead.ray;
+            n_current = lead.n_before;
+            n_next = lead.n_after;
+            Some(lead)
+        } else {
+            None
+        };
         outgoing.clear();
         let Some(hit) = s.surface.trace(&current, t_min(), n_current, n_next, outgoing)? else {
             if s.role == SurfaceRole::Dummy {
@@ -640,8 +664,8 @@ fn trace_from(
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         };
-        let segment_mm = hit.global.t;
-        if segment_mm < 0.0 {
+        let segment_mm = lead.map_or(0.0, |lead| lead.path_mm) + hit.global.t;
+        if segment_mm < 0.0 && lead.is_none() {
             // A hit behind the launch point is not a sequential hit: the
             // surface is virtual on the wrong side. A reference plane is the
             // one row that cannot block the light, so it is simply skipped.
@@ -651,9 +675,13 @@ fn trace_from(
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         }
-        let segment_opl = match reference {
-            Some(chief) => n_current.re * (segment_mm - chief.get(index).copied().unwrap_or(0.0)),
-            None => n_current.re * segment_mm,
+        let chief_mm = reference.map(|chief| chief.get(index).copied().unwrap_or(0.0));
+        let segment_opl = match (lead, chief_mm) {
+            (Some(lead), chief_mm) => {
+                lead.opl_mm + n_current.re * hit.global.t - lead.n_reference * chief_mm.unwrap_or(0.0)
+            }
+            (None, Some(chief_mm)) => n_current.re * (segment_mm - chief_mm),
+            (None, None) => n_current.re * segment_mm,
         };
         opl.add(segment_opl);
         path.add(segment_mm);

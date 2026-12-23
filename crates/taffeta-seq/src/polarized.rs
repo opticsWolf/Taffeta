@@ -96,6 +96,7 @@ use taffeta_core::polarization::{
 };
 use taffeta_core::types::{Ray, Vec3};
 
+use crate::approach::approach;
 use crate::error::{Result, SeqError};
 use crate::system::{ResolvedSystem, SurfaceRole};
 use crate::trace::{BlockReason, SurfaceRecord, TraceResult, TraceSummary, t_min};
@@ -385,6 +386,12 @@ impl Polarization {
         }
     }
 
+    /// Carries the field along a bent path between two surfaces.
+    pub(crate) fn turn(&mut self, turn: &Matrix3<f64>) {
+        self.field = turn.map(|v| Index::new(v, 0.0)) * self.field;
+        self.carried = self.carried.take().map(|frame| turned(&frame, turn));
+    }
+
     #[inline]
     pub(crate) fn apply<const OPERATOR: bool>(
         &mut self,
@@ -423,6 +430,19 @@ impl Polarization {
         self.carried_power = Some(after);
         (before, after)
     }
+}
+
+/// A transported pair carried along a bent path by the rotation `turn`.
+fn turned(frame: &BeamFrame, turn: &Matrix3<f64>) -> BeamFrame {
+    let (s, p) = frame.pair();
+    BeamFrame::from_transported_pair(turn * s, turn * p)
+}
+
+/// The index at its own vertex of the gradient medium in front of surface
+/// `index`, or `None` when that medium is homogeneous.
+fn vertex_index(system: &ResolvedSystem, index: usize, wavelength_nm: f64) -> Option<Index> {
+    let medium = &system.surfaces()[index.checked_sub(1)?].medium_after;
+    medium.gradient().map(|_| medium.nk(wavelength_nm))
 }
 
 /// Geometric and optical state at the entrance to a scalar continuation.
@@ -556,9 +576,30 @@ fn trace_polarized_state<const RECORD: bool>(
     // [`BRANCHES`]. It goes back at the end of the trace.
     let mut branches: Vec<Branch> = take_branches();
 
-    for s in system.surfaces() {
-        let n_next: Index = s.medium_after.nk(wavelength_nm);
+    for (index, s) in system.surfaces().iter().enumerate() {
+        let mut n_next: Index = s.medium_after.nk(wavelength_nm);
         check_indices(n_current, n_next)?;
+        let lead = if s.detour {
+            let n_before = vertex_index(system, index, wavelength_nm).unwrap_or(n_current);
+            let Some(lead) = approach(system, index, &current, n_before, n_next)? else {
+                if s.role == SurfaceRole::Dummy {
+                    continue;
+                }
+                blocked = Some(BlockReason::Miss { surface: s.index });
+                break;
+            };
+            current = lead.ray;
+            n_current = lead.n_before;
+            n_next = lead.n_after;
+            if let Some(turn) = lead.transport {
+                e = turn.map(|v| Index::new(v, 0.0)) * e;
+                e_real = turn * e_real;
+                carried = carried.map(|frame| turned(&frame, &turn));
+            }
+            Some(lead)
+        } else {
+            None
+        };
         // A reference plane does nothing to the ray, so one the ray runs past
         // leaves no step and does not block it — the same rule the scalar trace
         // applies.
@@ -569,15 +610,18 @@ fn trace_polarized_state<const RECORD: bool>(
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         };
-        let segment_mm = hit.global.t;
-        if segment_mm < 0.0 {
+        let segment_mm = lead.map_or(0.0, |lead| lead.path_mm) + hit.global.t;
+        if segment_mm < 0.0 && lead.is_none() {
             if s.role == SurfaceRole::Dummy {
                 continue;
             }
             blocked = Some(BlockReason::Miss { surface: s.index });
             break;
         }
-        let segment_opl = n_current.re * segment_mm;
+        let segment_opl = match lead {
+            Some(lead) => lead.opl_mm + n_current.re * hit.global.t,
+            None => n_current.re * segment_mm,
+        };
         opl_mm += segment_opl;
         path_mm += segment_mm;
 
@@ -804,13 +848,32 @@ pub(crate) fn resume_polarized<const OPERATOR: bool>(
     let summary = &mut trace.summary;
     let wavelength = summary.exit.wavelength_nm;
     let mut branches = take_branches();
-    for row in system.surfaces().iter().skip(start) {
-        let n_next = row.medium_after.nk(wavelength);
+    for (index, row) in system.surfaces().iter().enumerate().skip(start) {
+        let mut n_next = row.medium_after.nk(wavelength);
         check_indices(trace.medium, n_next)?;
+        let lead = if row.detour {
+            let n_before = vertex_index(system, index, wavelength).unwrap_or(trace.medium);
+            let Some(lead) = approach(system, index, &summary.exit, n_before, n_next)? else {
+                if row.role == SurfaceRole::Dummy {
+                    continue;
+                }
+                summary.blocked = Some(BlockReason::Miss { surface: row.index });
+                break;
+            };
+            summary.exit = lead.ray;
+            trace.medium = lead.n_before;
+            n_next = lead.n_after;
+            if let Some(turn) = lead.transport {
+                trace.light.turn(&turn);
+            }
+            Some(lead)
+        } else {
+            None
+        };
         let hit = row
             .surface
             .intersect(&summary.exit, t_min())?
-            .filter(|hit| !matches!(hit.global.t.partial_cmp(&0.0), Some(core::cmp::Ordering::Less)));
+            .filter(|hit| lead.is_some() || !matches!(hit.global.t.partial_cmp(&0.0), Some(core::cmp::Ordering::Less)));
         let Some(hit) = hit else {
             if row.role == SurfaceRole::Dummy {
                 continue;
@@ -818,8 +881,11 @@ pub(crate) fn resume_polarized<const OPERATOR: bool>(
             summary.blocked = Some(BlockReason::Miss { surface: row.index });
             break;
         };
-        let segment = hit.global.t;
-        let segment_opl = trace.medium.re * segment;
+        let segment = lead.map_or(0.0, |lead| lead.path_mm) + hit.global.t;
+        let segment_opl = match lead {
+            Some(lead) => lead.opl_mm + trace.medium.re * hit.global.t,
+            None => trace.medium.re * segment,
+        };
         summary.opl_mm += segment_opl;
         summary.path_mm += segment;
         summary.reached += 1;
