@@ -4,6 +4,8 @@ use taffeta_core::coating::{Coating, CoatingError};
 use taffeta_core::fresnel::{self, Amplitudes, Index, Power};
 
 // Visible subsets of refractiveindex.info (CC0 1.0), converted from μm to nm.
+// The films `Ag-table` and `Al-table` of taffeta-materials hold the same values
+// over a wider range; a test compares them.
 // Johnson and Christy (1972), doi:10.1103/PhysRevB.6.4370.
 const SILVER: &[(f64, f64, f64)] = &[
     (397.4, 0.05, 2.070),
@@ -156,6 +158,19 @@ impl Coating for MetalMirror {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_table_films_are_the_same_metals() -> Result<(), taffeta_materials::Error> {
+        for (metal, name) in [(MetalMirror::Silver, "Ag-table"), (MetalMirror::Aluminum, "Al-table")] {
+            let film = taffeta_materials::film(name)?;
+            for step in 0..=600 {
+                let nm = 400.0 + 0.5 * f64::from(step);
+                let distance = metal.index(nm).map(|index| (index - film.nk(nm)).norm());
+                assert!(distance.is_some_and(|d| d < 1e-12), "{name} {nm} nm: {distance:?}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn metal_presets_interpolate_and_report_their_domain() {

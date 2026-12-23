@@ -1,7 +1,7 @@
 //! Coating materials: dispersion models of thin films, one JSON file each.
 //!
 //! A [`FilmRecord`] holds a navette model and its parameters, fitted to
-//! published optical constants, with the source, the fit quality and the known
+//! published optical constants or a published table itself (`Ag-table`), with the source, the fit quality and the known
 //! limits. `docs/film-format.md` describes the fields. The files of this
 //! crate's `data/film` are compiled in: [`films`] lists them, [`film`] gives
 //! one as a [`Material`], and [`film_library`] all of them.
@@ -46,7 +46,9 @@ macro_rules! film_files {
 film_files![
     "AZO",
     "Ag",
+    "Ag-table",
     "Al",
+    "Al-table",
     "Al2O3",
     "Au",
     "Cr",
@@ -93,7 +95,8 @@ pub struct FilmFit {
     pub rms_n: Option<f64>,
     /// Root mean square error of `k`, if there were data to compare with.
     pub rms_k: Option<f64>,
-    /// A short verdict, e.g. `good` or `poor below 550 nm`.
+    /// A short verdict, e.g. `good` or `poor below 550 nm`; `table` for a
+    /// published table, which is not a fit.
     pub quality: String,
 }
 
@@ -335,6 +338,8 @@ mod tests {
             ("ITO", 1.850010037145368, 0.009281106019644596),
             ("Ag", 0.04697105092800622, 3.4876310243399664),
             ("NiCr", 2.2960862062663363, 3.722675049259086),
+            ("Ag-table", 0.05958208955223881, 3.5973671641791043),
+            ("Al-table", 1.015191781988503, 6.6272830743027455),
         ] {
             let index = film(name).unwrap().nk(550.0);
             assert!((index.re - n).abs() < 1e-10 && (index.im - k).abs() < 1e-10, "{name}: {index}");

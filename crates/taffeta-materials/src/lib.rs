@@ -31,7 +31,7 @@
 //!   glass. Every catalogue glass in this crate is a [`GlassRecord`]: the
 //!   vendor catalogues in `data/glass` ([`load_glass_dir`]), the glasses
 //!   [`agf`] reads from Zemax `.agf` files, and the presets.
-//! - [`mod@film`] is the coating materials: 29 fitted film models with their
+//! - [`mod@film`] is the coating materials: 31 film models with their
 //!   sources and limits, built in from `data/film` and reached by name.
 //! - [`refindex`] reads refractiveindex.info YAML into a
 //!   [`taffeta_core::material::MaterialLibrary`].

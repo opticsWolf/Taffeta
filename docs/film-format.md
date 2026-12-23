@@ -2,7 +2,7 @@
 
 One JSON file per coating material in `crates/taffeta-materials/data/film`: 29
 reference-like dispersion models for oxides, fluorides, sulfides, transparent
-conductors and metals. They are built into `taffeta-materials`:
+conductors and metals, and two published tables, `Ag-table` and `Al-table`. They are built into `taffeta-materials`:
 
 ```rust
 use taffeta_materials::{film, films};
@@ -50,6 +50,10 @@ The rms values include the strongly absorbing ultraviolet. Between 400 and
 
 ## Choosing a file
 
+- Silver and aluminium come as a fitted model (`Ag`, `Al`) and as a table
+  (`Ag-table`, `Al-table`). The tables hold the values `MetalMirror` uses, so
+  existing designs keep their numbers; they are interpolated linearly. `Ag` is
+  fitted to a newer measurement than `Ag-table` and differs from it.
 - Several materials have variants. The plain name is the one for coatings:
   `Y2O3` and `ZrO2`, not `Y2O3-bulk` and `ZrO2-bulk`.
 - `ITO` covers 200-987 nm; use `ITO-NIR` above that.

@@ -35,7 +35,8 @@ authoritative.
 ## Film material data
 
 `crates/taffeta-materials/data/film` holds dispersion models that Taffeta fitted
-to published optical constants, not the constants themselves. Most sources were
+to published optical constants, and two published tables, `Ag-table` and
+`Al-table` (both CC0, refractiveindex.info). Most sources were
 read from the refractiveindex.info database (CC0); the others are Merck Patinal
 data sheets, a HORIBA technical note and printed figures. Each file names its
 source.
