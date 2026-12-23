@@ -8,3 +8,6 @@
 
 # Generated glass files: the same bytes on every platform.
 crates/taffeta-materials/data/glass/** text eol=lf
+
+# Generated lens files, likewise.
+data/lenses/** text eol=lf

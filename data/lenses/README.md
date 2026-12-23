@@ -1,0 +1,81 @@
+# Lens catalogue
+
+1,770 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents.
+
+| Folder | Lenses | |
+|---|---:|---|
+| `camera` | 1,620 | photographic, cine and phone lenses, primes and zoom positions |
+| `eyepiece` | 52 | |
+| `microscope` | 18 | objectives |
+| `anamorphic` | 11 | lenses with cylindrical surfaces |
+| `machine-vision` | 8 | |
+| `projection` | 4 | |
+| `telescope` | 3 | |
+| `other` | 54 | the LensLibrary collection, which states no type |
+
+`index.json` lists every lens with its file, name, patents, focal length and f-number.
+
+## Loading a lens
+
+A file is a `taffeta.assembly/1` document (see [docs/format-1.md](../../docs/format-1.md)) with its components
+embedded, so no other lens file is needed. Glass names refer to Taffeta's own catalogues:
+
+```rust
+let mut materials = taffeta_materials::optical_material_library();
+materials.extend(taffeta_materials::load_glass_dir("crates/taffeta-materials/data/glass".as_ref())?.library);
+let document: taffeta_io::document::AssemblyDocument =
+    serde_json::from_str(&std::fs::read_to_string("data/lenses/camera/tessar-1902-50mm.json")?)?;
+let lens = taffeta::document::assembly_system(&document, &|_| None, &materials)?;
+```
+
+`cargo run --release --example lens_catalogue -- tessar` does this for every lens that matches a word.
+
+## What a file says
+
+The surfaces, spacings, clear apertures and glasses are in `instances`. `meta` adds:
+
+| Field | Meaning |
+|---|---|
+| `patents`, `example` | patent numbers, and the example if the source names it |
+| `efl_mm`, `bfl_mm` | focal length and back focal length at the d line, computed by Taffeta |
+| `efl_x_mm`, `efl_y_mm` | the same for a lens with two focal lengths |
+| `afocal` | `true` if the lens has no useful focal length |
+| `f_number`, `half_field_deg` | as the source states them |
+| `family` | shared by the zoom positions and variants of one design |
+| `glass_note` | glasses the source named without giving data |
+| `source` | collection, id there, and the licence texts in `licenses/` that apply |
+
+## Glasses
+
+Every glass in the catalogue is certain in one of two ways:
+
+- **By name**: `{"ref": "N-BK7", "catalogue": "SCHOTT"}`. The source names the glass, and its indices at the
+  F, d and C lines agree with Taffeta's entry to 0.0005 (the largest difference is 0.00015).
+- **By numbers**: `{"inline": {"name": "1.51633/64.14", "nd": 1.51633, "vd": 64.14}}`. The source, usually a
+  patent, prints only the index and the Abbe number. No glass name is guessed. Between the lines the
+  dispersion is a model, so treat secondary colour with care.
+
+Where a source named a glass but gave no data for it, the glass was taken from the catalogue by its exact
+name; `glass_note` lists these. If several makers use the name, Schott's glass was taken and the note says so.
+
+Designs with a glass that stayed uncertain are not in the catalogue. Neither are designs known to lack their
+aspheres, and designs whose origin does not allow redistribution.
+
+## Limits
+
+- Clear apertures and stop sizes are often derived from the f-number and field, because patents rarely state them.
+- The object and image distances are not in the files; `bfl_mm` gives the paraxial focus for an infinite object.
+- The stop is the surface with `"stop": true` in its `meta`; 34 lenses have none.
+- A patent example is not necessarily the lens that was sold.
+
+## Sources and licences
+
+| Collection | Lenses | Licence |
+|---|---:|---|
+| [os-optics-lens](https://github.com/JunLin615/os-optics-lens) | 1,687 | MIT; 300 of them come from [lens-designs.com](https://www.lens-designs.com/) (MIT) |
+| [LensLibrary](https://github.com/nzhagen/LensLibrary) | 54 | MIT |
+| [lensed](https://github.com/sethgjosephson/lensed) | 29 | Apache-2.0 |
+
+The files were changed from their originals: converted to Taffeta's format, glasses renamed to Taffeta's
+catalogues, focal lengths recomputed. The licence texts are in [licenses/](licenses/) and must stay with the
+files. Product and glass names are trademarks of their owners.

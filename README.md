@@ -20,6 +20,13 @@ diffractive and reflective systems, prismatic components, and any combination of
 | `taffeta-glasscat` | Command-line converter from Zemax AGF catalogues and the Excel workbooks of Schott, Ohara, HOYA, CDGM, NHG, Hikari and Sumita to one JSON file per glass, see [docs/glass-format.md](docs/glass-format.md). |
 | `taffeta` | Top-level crate: system builders for lens, planar, diffractive and combined systems (in progress). |
 
+## Lens catalogue
+
+[data/lenses](data/lenses/README.md) holds 1,770 lens designs, mostly examples from patents: camera lenses,
+eyepieces, microscope and endoscope objectives, projection and anamorphic lenses. Each is one self-contained
+JSON file whose glasses are either entries of Taffeta's catalogues or stated by index and Abbe number.
+`cargo run --release --example lens_catalogue -- tessar` loads and lists the matching ones.
+
 ## Conventions
 
 - **Units:** lengths in millimetres, wavelengths in nanometres, plain `f64`, vectors from

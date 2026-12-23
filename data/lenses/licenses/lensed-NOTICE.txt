@@ -1,0 +1,42 @@
+Lensed
+Copyright 2026 Seth Josephson, Enrique De la Garza, and Jeff Hodges
+
+The rig lenses/dgauss.50mm.json is built from the lens file
+lenses/dgauss.50mm.dat of the pbrt-v4-scenes repository
+(https://github.com/mmp/pbrt-v4-scenes). That file cites US patent 2,673,491
+(Tronnier) and Warren J. Smith, Modern Lens Design.
+
+The lens prescriptions in lenses/patents/photo/ are converted from
+transcriptions of the PhotonsToPhotos Optical Bench by Bill Claff
+(https://www.photonstophotos.net), used with his permission.
+
+The sensor noise and film grain presets (core/sensorpresets.json) name
+cameras, sensors, and film stocks by their product names, which are
+trademarks of their owners. The values are derived from the makers'
+published data, cited per preset. No endorsement is implied.
+
+The Sellmeier coefficients of the catalog glasses (core/glass.js,
+engine/lensed-core/src/glass.rs) are transcribed from the refractiveindex.info
+database (https://github.com/polyanskiy/refractiveindex.info-database), and
+the coating materials of core/coatings.js cite its entries.
+
+The relative spectral power of the CIE illuminants LED-B3 and F11
+(core/spectra.js) is from the colour-science dataset (Mansencal et al.).
+
+The CIE 1931 color matching functions (core/color.js,
+engine/lensed-core/src/color.rs) are from the Colour and Vision Research
+Laboratory (CVRL), University College London (http://www.cvrl.org).
+
+Third party code and data in this repository:
+
+The OpenFX headers in plugins/ofx/third_party/openfx/include are copied
+from the OpenFX project (https://github.com/AcademySoftwareFoundation/openfx)
+under the BSD 3-Clause License, in plugins/ofx/third_party/openfx/LICENSE.
+
+The refractiveindex.info database named above is dedicated to the public
+domain under CC0 1.0 Universal, as its repository states.
+
+The WebAssembly modules host/web/wasm/lensed_wasm_bg.wasm and
+host/web/engine/lensed_gpu_web_bg.wasm link Rust crates under the licenses
+each crate states. host/web/THIRD_PARTY_NOTICES.txt lists them with their
+license texts.

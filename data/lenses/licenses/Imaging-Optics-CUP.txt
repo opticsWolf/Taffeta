@@ -1,0 +1,22 @@
+The copyright/permission notice below shall be included in all copies or
+substantial portions of the "Software", together with an  accompanying
+(capitalised) conditional clause:
+
+Cambridge University Press, from Cambridge (UK), makes available this optical
+system prescription, related to the book "Imaging Optics", authors Joseph Braat
+and Peter Török, and hereby grants the permission, free of charge, to any person
+obtaining a copy of this prescription and associated documentation files (the
+"Software"), to deal in the Software without restriction, including without
+limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+THIS OPTICAL SYSTEM PRESCRIPTION (THE "SOFTWARE"), RELATED TO THE BOOK "IMAGING
+OPTICS", IS PROVIDED BY CAMBRIDGE UNIVERSITY PRESS "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OF THE BOOK "IMAGING OPTICS", JOSEPH BRAAT and PETER TÖRÖK, OR
+CAMBRIDGE UNIVERSITY PRESS BE LIABLE FOR FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE."
