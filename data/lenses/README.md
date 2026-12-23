@@ -5,17 +5,18 @@
 
 | Folder | Lenses | |
 |---|---:|---|
-| `camera` | 1,620 | photographic, cine and phone lenses, primes and zoom positions |
+| `camera` | 1,645 | photographic, cine and phone lenses, primes and zoom positions |
 | `achromat` | 159 | catalogue lenses of Edmund Optics, by stock number |
 | `eyepiece` | 58 | |
-| `microscope` | 19 | objectives |
+| `microscope` | 33 | objectives |
 | `anamorphic` | 11 | lenses with cylindrical surfaces |
 | `machine-vision` | 8 | |
-| `projection` | 4 | |
+| `projection` | 6 | |
+| `endoscope` | 10 | objectives |
 | `telescope` | 7 | |
-| `other` | 59 | the LensLibrary collection, which states no type, and a few others |
+| `other` | 8 | designs without a clear type |
 
-`index.json` lists every lens with its file, name, patents, focal length and f-number.
+`index.json` lists every lens with its file, names, patents, focal length and f-number.
 
 ## Loading a lens
 
@@ -39,14 +40,24 @@ The surfaces, spacings, clear apertures and glasses are in `instances`. `meta` a
 | Field | Meaning |
 |---|---|
 | `patents`, `example` | patent numbers, and the example if the source names it |
+| `other_names`, `other_patents` | further names of the same lens, and other patents that print the same prescription |
 | `efl_mm`, `bfl_mm` | focal length and back focal length at the d line, computed by Taffeta |
 | `efl_x_mm`, `efl_y_mm` | the same for a lens with two focal lengths |
 | `afocal` | `true` if the lens has no useful focal length |
-| `f_number`, `half_field_deg` | as the source states them |
+| `f_number`, `numerical_aperture`, `half_field_deg` | as the source states them |
 | `family` | shared by the zoom positions and variants of one design |
 | `glass_note` | glasses the source named without giving data |
 | `correction` | the source file differed from the patent; says which publication the corrected values come from |
 | `source` | collection, id there, and the licence texts in `licenses/` that apply |
+
+## Names
+
+A lens has its product name if one is known, otherwise a description: what it is, focal length, aperture, and
+the author and year of the publication. For a zoom lens the name ends with the focal length of the position.
+
+Most product names were matched to their patents by Bill Claff
+([PhotonsToPhotos Optical Bench](https://www.photonstophotos.net/)). Only the names are taken from there, no lens
+data. The match is his research, not a statement of the maker.
 
 ## Glasses
 
