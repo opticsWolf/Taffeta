@@ -65,9 +65,10 @@ their publishers' data, and product names are trademarks of their owners.
 
 ## Lens catalogue data
 
-`data/lenses` holds lens prescriptions converted to Taffeta's format from four
+`data/lenses` holds lens prescriptions converted to Taffeta's format from five
 collections: [os-optics-lens](https://github.com/JunLin615/os-optics-lens) (MIT),
 [LensLibrary](https://github.com/nzhagen/LensLibrary) (MIT, Nathan Hagen),
+[OpticsDatabase](https://github.com/amegahed/OpticsDatabase) (MIT, OpticExplorer),
 [lensed](https://github.com/sethgjosephson/lensed) (Apache-2.0) and, through
 os-optics-lens, [lens-designs.com](https://www.lens-designs.com/) (MIT, Dan
 Reiley). The files were changed: they were converted, and glasses are named by
@@ -75,6 +76,9 @@ Taffeta's own catalogues. Most prescriptions are numerical examples from
 published patents. Each file names its collection, its patent and the licence
 texts that apply, which are in `data/lenses/licenses`. Taffeta's own licence does
 not replace them.
+
+The prescriptions in `data/lenses/achromat` are catalogue lenses of Edmund Optics and
+come from Edmund Optics, which has not reviewed or endorsed them.
 
 ## Licence
 
