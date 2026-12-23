@@ -66,8 +66,5 @@
     "reference": "Franta et al., Opt. Mater. Express 15, 903 (2025)",
     "doi": "10.1364/OME.550708",
     "data": "refractiveindex.info database (CC0)"
-  },
-  "requires": {
-    "navette": ">=0.13.0"
   }
 }

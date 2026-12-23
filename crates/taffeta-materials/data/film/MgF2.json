@@ -58,8 +58,5 @@
     "reference": "Franta et al., Appl. Surf. Sci. 421, 424 (2017)",
     "doi": "10.1016/j.apsusc.2016.09.149",
     "data": "refractiveindex.info database (CC0)"
-  },
-  "requires": {
-    "navette": ">=0.13.0"
   }
 }

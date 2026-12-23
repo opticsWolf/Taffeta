@@ -66,8 +66,5 @@
     "reference": "Siefke et al., Adv. Opt. Mater. 4, 1780 (2016)",
     "doi": "10.1002/adom.201600250",
     "data": "refractiveindex.info database (CC0)"
-  },
-  "requires": {
-    "navette": ">=0.13.0"
   }
 }

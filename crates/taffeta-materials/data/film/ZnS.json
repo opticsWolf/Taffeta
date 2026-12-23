@@ -67,8 +67,5 @@
     "doi": "10.1364/AO.59.000A40",
     "data": "refractiveindex.info database (CC0)"
   },
-  "requires": {
-    "navette": ">=0.13.0"
-  },
   "notes": "Two sources joined; 380-420 nm is interpolated by the model."
 }

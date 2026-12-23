@@ -31,6 +31,8 @@
 //!   glass. Every catalogue glass in this crate is a [`GlassRecord`]: the
 //!   vendor catalogues in `data/glass` ([`load_glass_dir`]), the glasses
 //!   [`agf`] reads from Zemax `.agf` files, and the presets.
+//! - [`mod@film`] is the coating materials: 29 fitted film models with their
+//!   sources and limits, built in from `data/film` and reached by name.
 //! - [`refindex`] reads refractiveindex.info YAML into a
 //!   [`taffeta_core::material::MaterialLibrary`].
 //! - [`presets()`] is the small built-in reference set.
@@ -65,6 +67,7 @@ pub mod adapter;
 pub mod agf;
 pub mod air;
 pub mod dispersion;
+pub mod film;
 pub mod glass_record;
 pub mod model_glass;
 pub mod presets;
@@ -76,6 +79,7 @@ pub use adapter::{BoxedDispersion, ConstantIndex, NavetteMaterial};
 pub use agf::{AgfRecords, read_agf};
 pub use air::{Air, AirMaterial, air_index};
 pub use dispersion::{Cauchy, Conrady, DrudeLorentz, Herzberger, Oscillator, RefindexFormula, SellmeierN};
+pub use film::{FilmForm, FilmRecord, film, film_library, films, load_film};
 pub use glass_record::{GlassDirectory, GlassRecord, load_glass, load_glass_dir};
 pub use model_glass::ModelGlass;
 pub use presets::presets;

@@ -67,8 +67,5 @@
     "doi": "10.1364/AO.59.000A40",
     "data": "refractiveindex.info database (CC0)"
   },
-  "requires": {
-    "navette": ">=0.13.0"
-  },
   "notes": "The two sources disagree at the band edge; n is up to 0.06 high at 470 nm. Use from 550 nm."
 }

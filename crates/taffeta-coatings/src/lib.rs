@@ -41,6 +41,10 @@
 //! let coating = NavetteCoating::new(stack, registry);
 //! ```
 //!
+//! Real film materials with dispersion and absorption are in
+//! `taffeta_materials`, by name: `MaterialRegistry::new().with(film("TiO2")?)`.
+//! A solve outside a film's wavelength range is an error.
+//!
 //! # Units and conventions
 //!
 //! Lengths are nanometres, wavelengths nanometres, angles radians. Indices are

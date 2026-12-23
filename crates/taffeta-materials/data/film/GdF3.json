@@ -58,8 +58,5 @@
     "reference": "Franta et al., Coatings 13, 218 (2023)",
     "doi": "10.3390/coatings13020218",
     "data": "refractiveindex.info database (CC0)"
-  },
-  "requires": {
-    "navette": ">=0.13.0"
   }
 }

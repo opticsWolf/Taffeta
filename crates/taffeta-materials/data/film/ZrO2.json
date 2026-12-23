@@ -43,8 +43,5 @@
     "doi": null,
     "data": "data sheet"
   },
-  "requires": {
-    "navette": ">=0.13.0"
-  },
   "notes": "Fitted to 5 data-sheet points; the gap was limited to 5.0-5.5 eV. The sheet lists k = 1.6e-4 at 500 nm, the model gives 0.7e-4. Cold substrates give n of about 1.9."
 }

@@ -2,14 +2,26 @@
 
 One JSON file per coating material in `crates/taffeta-materials/data/film`: 29
 reference-like dispersion models for oxides, fluorides, sulfides, transparent
-conductors and metals. Nothing in Taffeta loads them yet.
+conductors and metals. They are built into `taffeta-materials`:
 
-**The files with `"requires": {"navette": ">=0.13.0"}` need that version.** Their
-UBF parameters were fitted with the exact Kramers-Kronig transform of navette
-0.13.0 ([Navette issue 8](https://github.com/opticsWolf/Navette/issues/8)).
-navette 0.12 evaluates them without an error message, but n is off by up to 0.03
-over the whole range. A loader must check this field. The other files give the same
-values in both versions.
+```rust
+use taffeta_materials::{film, films};
+
+let tio2 = film("TiO2")?;                       // a Material, for a coating's registry
+let registry = MaterialRegistry::new().with(tio2).with(film("SiO2")?);
+for record in films() {                         // source, range, fit quality, notes
+    println!("{}: {:?} nm", record.name, record.range_nm);
+}
+```
+
+A film has no index outside its `range_nm`: `nk` gives NaN, and `nk_checked` and
+a coating solve report an error. The films are separate from `presets()`, where
+`SiO2` is bulk fused silica. `load_film` reads a file of your own; a new file in
+the folder must also be added to the list in `src/film.rs`, which a test checks.
+
+If you use the files outside Taffeta: the `UBF` ones need navette 0.13.0 or newer.
+Older versions evaluate them without an error message, but n is off by up to 0.03
+([Navette issue 8](https://github.com/opticsWolf/Navette/issues/8)).
 
 ## Fields
 
@@ -23,7 +35,6 @@ values in both versions.
 | `optical` | a navette `MaterialSpec`: `model` and `params`, energies in eV |
 | `fit` | `rms_n` and `rms_k` against the source over the whole range, and `quality` |
 | `source` | `reference`, `doi`, and where the numbers were taken from |
-| `requires` | the navette version needed, when it matters |
 | `notes` | known limits; read them before using a file |
 
 The rms values include the strongly absorbing ultraviolet. Between 400 and

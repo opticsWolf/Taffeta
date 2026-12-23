@@ -51,8 +51,5 @@
     "doi": "10.1364/OME.7.000989",
     "data": "refractiveindex.info database (CC0)"
   },
-  "requires": {
-    "navette": ">=0.13.0"
-  },
   "notes": "Source k below 4e-3 is measurement background: left out in the UV, k = 0 assumed above 300 nm."
 }

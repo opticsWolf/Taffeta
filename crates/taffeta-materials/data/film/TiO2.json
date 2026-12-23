@@ -66,8 +66,5 @@
     "reference": "Franta et al., Proc. SPIE 9628, 96281U (2015)",
     "doi": "10.1117/12.2190104",
     "data": "refractiveindex.info database (CC0)"
-  },
-  "requires": {
-    "navette": ">=0.13.0"
   }
 }

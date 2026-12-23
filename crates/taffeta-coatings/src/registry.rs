@@ -99,7 +99,20 @@ impl MaterialProvider for MaterialRegistry {
             .materials
             .get(name)
             .ok_or_else(|| format!("material '{name}' is not in the registry"))?;
-        Ok(material.nk_on(wavelengths))
+        let indices = material.nk_on(wavelengths);
+        // An undefined index would run through the solve and come out as a
+        // NaN power; stop it here, where the material is still known.
+        if let Some((_, nm)) = indices
+            .iter()
+            .zip(wavelengths)
+            .find(|(index, _)| !(index.re.is_finite() && index.im.is_finite()))
+        {
+            let range = material
+                .validity_nm()
+                .map_or_else(String::new, |(lo, hi)| format!("; its range is {lo}–{hi} nm"));
+            return Err(format!("material '{name}' has no index at {nm} nm{range}"));
+        }
+        Ok(indices)
     }
 
     fn contains(&self, name: &str) -> bool {
@@ -147,6 +160,26 @@ mod tests {
             })
         );
         assert!(MaterialProvider::nk(&reg, "gold", &[550.0]).is_err());
+    }
+
+    #[test]
+    fn a_film_outside_its_range_stops_the_solve() -> Result<(), Box<dyn std::error::Error>> {
+        let registry = MaterialRegistry::new().with(taffeta_materials::film("HfO2")?);
+        let stack = crate::LayerStack::new(vec![crate::LayerSpec::new("HfO2", 70.0)]);
+        let coating = crate::NavetteCoating::new(stack, registry);
+        let (air, glass) = (Index::new(1.0, 0.0), Index::new(1.52, 0.0));
+        let inside = coating.sample(1.0, 550.0, air, glass, true)?;
+        assert!(inside.rs > 0.05 && inside.rs < 0.3, "{inside:?}");
+        let error = coating
+            .sample(1.0, 700.0, air, glass, true)
+            .err()
+            .map(|error| error.to_string());
+        let error = error.unwrap_or_default();
+        assert!(
+            error.contains("'HfO2' has no index at 700 nm; its range is 124–619.86 nm"),
+            "{error}"
+        );
+        Ok(())
     }
 
     #[test]

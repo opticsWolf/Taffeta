@@ -43,8 +43,5 @@
     "doi": "10.3788/COL20090705.0449",
     "data": "publication"
   },
-  "requires": {
-    "navette": ">=0.13.0"
-  },
   "notes": "Read off printed figures, and scaled between two papers."
 }

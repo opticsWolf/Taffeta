@@ -67,8 +67,5 @@
     "doi": "10.1364/AO.54.009108",
     "data": "refractiveindex.info database (CC0)"
   },
-  "requires": {
-    "navette": ">=0.13.0"
-  },
   "notes": "High index for an evaporated film (n = 2.10 at 550 nm)."
 }

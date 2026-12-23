@@ -67,8 +67,5 @@
     "doi": "10.1016/j.tsf.2004.02.028",
     "data": "refractiveindex.info database (CC0)"
   },
-  "requires": {
-    "navette": ">=0.13.0"
-  },
   "notes": "Bulk crystal, not a film: use ZrO2 for coatings."
 }
