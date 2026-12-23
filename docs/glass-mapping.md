@@ -54,6 +54,22 @@ removed), and the before/after corpus statistics.
   source names are never mapped by nearest `n_d`/`V_d` or by name. Valid
   `___BLANK` hints are modelled under the name `___BLANK`; an unnamed `___BLANK`
   with no usable index above 1 is air and is reported as ignored data.
+- **One exception: `MODEL_<glass>_ND1P5_VD40P0`.** Zemax writes the filler
+  `1.5 40` after every catalogue glass, and `os-optics-lens` fitted a dispersion
+  to it. The converter drops these numbers and looks the glass name up: whole
+  name only, with `_` standing for any punctuation. If vendors sell different
+  glasses under that name (more than `5×10⁻⁴` apart at F, d or C; for example
+  `F2`, `F4`, `LAF20`), Schott's is taken when the design's other names speak
+  for it: at least one is sold by Schott or a vendor with the same glass, and no
+  vendor with a different glass has more of them. Otherwise, or if no catalogue
+  has the name, the filler stays and a finding `glass unresolved:` says why. Of
+  329 designs, 275 got all their glasses back (47 with a glass chosen this way)
+  and 54 have at least one open glass.
+- **Focal lengths in names.** `os-optics-lens` computed them with the filler.
+  For the 275 designs the converter puts in the paraxial focal length with the
+  real glasses and keeps the old name as `source_name` in the index. The names
+  of the 54 open designs are still wrong, and so is the first-order data of all
+  329 in `overview.json`.
 - **Format 1 carries scope and fallback.** When an exported material is a
   catalogue entry, the exporter emits `MediumRef::ScopedRef` with the owning
   catalogue, its registered entry name, and an `n_d`/`V_d` fallback. Materials

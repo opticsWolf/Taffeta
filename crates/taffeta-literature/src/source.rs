@@ -1613,12 +1613,17 @@ pub fn parse_os_optics(
     }
     let mut local = MaterialLibrary::new();
     let mut findings = Vec::new();
+    let restored = crate::mapping::restore_filler_glasses(&used_glasses, catalogue, &mut findings);
     for glass in &used_glasses {
         let Some(material) = material_map.get(glass) else {
             return Err(Error::Invalid(format!(
                 "os-optics project uses glass `{glass}`, which is not in model_materials"
             )));
         };
+        if let Some(restored) = restored.get(glass) {
+            insert_material(&mut local, glass, Arc::clone(restored));
+            continue;
+        }
         let parsed = parse_os_material(material)?;
         let resolved = crate::mapping::map_source_material(glass, &parsed, catalogue, &mut findings);
         insert_material(&mut local, glass, resolved);

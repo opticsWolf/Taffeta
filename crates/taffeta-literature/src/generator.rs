@@ -556,8 +556,13 @@ fn bending(front_curvature: f64, back_curvature: f64) -> Option<f64> {
 }
 
 fn efl_at_d(system: &SequentialSystem) -> Option<f64> {
+    efl_at(system, lines::D)
+}
+
+/// Paraxial focal length in mm.
+pub(crate) fn efl_at(system: &SequentialSystem, wavelength_nm: f64) -> Option<f64> {
     let resolved = system.resolve().ok()?;
-    let paraxial = ParaxialSystem::new(&resolved, lines::D).ok()?;
+    let paraxial = ParaxialSystem::new(&resolved, wavelength_nm).ok()?;
     paraxial.efl().filter(|efl| efl.is_finite() && efl.abs() > 1e-12)
 }
 

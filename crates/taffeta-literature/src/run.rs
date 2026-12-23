@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::error::{Error, Result};
 use crate::generator;
 use crate::glass;
+use crate::mapping::{RESTORED, UNRESOLVED};
 use crate::source::{self, Prescription};
 
 /// Where the conversion reads and writes.
@@ -105,6 +106,9 @@ struct DesignRecord {
     source: String,
     format: Option<String>,
     name: String,
+    /// The source's name, if the converter corrected it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_name: Option<String>,
     status: String,
     reason: Option<String>,
     directory: Option<String>,
@@ -123,6 +127,9 @@ struct DesignRecord {
 
 #[derive(Debug, Clone, Serialize)]
 struct OutputRecord {
+    /// Replaces the design's name if set.
+    #[serde(skip)]
+    corrected_name: Option<String>,
     path: String,
     kind: String,
     surface_count: usize,
@@ -281,6 +288,62 @@ fn cap_warnings(warnings: &[String]) -> (Vec<String>, bool) {
     (capped, truncated)
 }
 
+/// `name` with the focal length replaced. `os-optics-lens` names a design by the
+/// focal length it computed, `Camera lens 662.5 mm f/2.8`; negative ones read `--342 mm`.
+fn with_focal_length(name: &str, replacement: &str) -> Option<String> {
+    let end = name.find(" mm")?;
+    let start = name[..end].rfind(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))? + 1;
+    name[start..end]
+        .ends_with(|c: char| c.is_ascii_digit())
+        .then(|| format!("{}{replacement}{}", &name[..start], &name[end + 3..]))
+}
+
+/// Four significant digits, like the source's own names.
+fn format_focal_length(mm: f64) -> String {
+    let digits = (3 - mm.abs().log10().floor() as i32).max(0) as usize;
+    let text = format!("{mm:.digits$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        text
+    }
+}
+
+/// The name of a design whose filler glasses were all restored: its source
+/// computed the focal length in the name with the filler. `None` keeps the name.
+fn corrected_name(
+    name: &str,
+    system: &taffeta_seq::SequentialSystem,
+    wavelength_nm: f64,
+    findings: &mut Vec<String>,
+) -> Option<String> {
+    let has = |prefix: &str| findings.iter().any(|finding| finding.starts_with(prefix));
+    if !has(RESTORED) || has(UNRESOLVED) {
+        return None;
+    }
+    let efl = generator::efl_at(system, wavelength_nm)?;
+    let length: f64 = system
+        .surfaces
+        .iter()
+        .map(|row| row.thickness_mm)
+        .filter(|t| t.is_finite())
+        .sum();
+    let text = if efl.abs() > 20.0 * length {
+        "(afocal)".to_string()
+    } else {
+        format!("{} mm", format_focal_length(efl))
+    };
+    let corrected = with_focal_length(name, &text)?;
+    if corrected == name {
+        return None;
+    }
+    findings.push(format!(
+        "name corrected: the source computed the focal length in `{name}` with filler glass; \
+         it is {efl:.4} mm at {wavelength_nm:.1} nm"
+    ));
+    Some(corrected)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn export_variant(
     data_root: &Path,
@@ -297,7 +360,7 @@ fn export_variant(
     let Prescription {
         system: parsed_system,
         reference_wavelength_nm,
-        findings: source_findings,
+        findings: mut source_findings,
         warnings,
     } = source::convert_design_file(source, &variant.format, &absolute, catalogue)
         .map_err(|error| format!("{}: {error}", variant.label))?;
@@ -305,6 +368,11 @@ fn export_variant(
         Some(found) => (found.system, Some(found.generator.name), Some(found.generator.detail)),
         None => (parsed_system, None, None),
     };
+
+    let reference_wavelength_nm = reference_wavelength_nm
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(source::DEFAULT_REFERENCE_WAVELENGTH_NM);
+    let corrected_name = corrected_name(display_name, &system, reference_wavelength_nm, &mut source_findings);
 
     let mut meta = Map::new();
     meta.insert("source".to_string(), json!(source));
@@ -318,17 +386,13 @@ fn export_variant(
         meta.insert("generator_detail".to_string(), detail.clone());
     }
     let options = taffeta::format1::ExportOptions {
-        name: display_name.to_string(),
+        name: corrected_name.clone().unwrap_or_else(|| display_name.to_string()),
         description: Some(format!(
             "Converted from {source} record `{design_id}` ({})",
             relative_slash(data_root, &absolute)
         )),
         meta: Some(meta),
-        reference_wavelength_nm: Some(
-            reference_wavelength_nm
-                .filter(|value| value.is_finite() && *value > 0.0)
-                .unwrap_or(source::DEFAULT_REFERENCE_WAVELENGTH_NM),
-        ),
+        reference_wavelength_nm: Some(reference_wavelength_nm),
         meta_on_components: false,
     };
     let export = taffeta::format1::export_system(&system, catalogue, &options)
@@ -370,6 +434,7 @@ fn export_variant(
     let (capped_warnings, warnings_truncated) = cap_warnings(&warnings);
     let warning_count = warnings.len();
     Ok(OutputRecord {
+        corrected_name,
         path: relative_slash(out_root, &primary_path),
         kind,
         surface_count: system.surfaces.len(),
@@ -441,6 +506,7 @@ pub fn convert_overview(options: &ConvertOptions) -> Result<IndexSummary> {
                 source,
                 format,
                 name,
+                source_name: None,
                 status: "skipped".to_string(),
                 reason: Some(reason),
                 directory: None,
@@ -497,6 +563,7 @@ pub fn convert_overview(options: &ConvertOptions) -> Result<IndexSummary> {
                 source,
                 format,
                 name,
+                source_name: None,
                 status: "failed".to_string(),
                 reason: Some(reason),
                 directory: None,
@@ -514,6 +581,10 @@ pub fn convert_overview(options: &ConvertOptions) -> Result<IndexSummary> {
             continue;
         }
 
+        let (name, source_name) = match outputs[0].corrected_name.take() {
+            Some(corrected) => (corrected, Some(name)),
+            None => (name, None),
+        };
         counts.converted += 1;
         source_stat.converted += 1;
         counts.outputs += outputs.len();
@@ -550,6 +621,7 @@ pub fn convert_overview(options: &ConvertOptions) -> Result<IndexSummary> {
             source,
             format,
             name,
+            source_name,
             status: "converted".to_string(),
             reason: None,
             directory: Some(directory),

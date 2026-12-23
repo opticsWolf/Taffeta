@@ -21,7 +21,13 @@
 //! Placeholders (`___BLANK`, `M-*`, `MODEL_*`, `glass(...)`) are never mapped,
 //! in particular not by nearest `n_d`/`V_d`. A rejected attempt stays a source
 //! model under its original name and records why.
+//!
+//! One kind of `MODEL_*` name still says which glass is meant:
+//! `MODEL_<glass>_ND1P5_VD40P0`. Zemax writes the filler `1.5 40` after every
+//! catalogue glass, and `os-optics-lens` fitted a dispersion to it. The numbers
+//! mean nothing, the name does; [`restore_filler_glasses`] looks it up.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use taffeta_core::material::{Environment, Material, MaterialLibrary, lines};
@@ -374,6 +380,173 @@ pub(crate) fn map_source_material(
     }
 }
 
+/// Largest index difference at the F, d and C lines at which same-named glasses
+/// of several vendors count as one glass.
+const SAME_GLASS_TOLERANCE: f64 = 5.0e-4;
+
+/// The glass name in a `MODEL_<glass>_ND1P5_VD40P0` identifier.
+fn filler_glass_name(id: &str) -> Option<&str> {
+    id.strip_prefix("MODEL_")?
+        .strip_suffix("_ND1P5_VD40P0")
+        .filter(|name| !name.is_empty())
+}
+
+/// `os-optics-lens` replaced every other character of a glass name by `_`.
+fn sanitised(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Start of the finding for a glass found by [`restore_filler_glasses`].
+pub(crate) const RESTORED: &str = "glass restored from its name:";
+/// Start of the finding for a glass that keeps its filler index.
+pub(crate) const UNRESOLVED: &str = "glass unresolved:";
+
+/// Whether all candidates have the same index at the F, d and C lines.
+fn are_one_glass<'a>(candidates: impl IntoIterator<Item = &'a Candidate<'a>> + Clone) -> bool {
+    [lines::F, lines::D, lines::C].iter().all(|&wavelength_nm| {
+        let indices = candidates
+            .clone()
+            .into_iter()
+            .map(|candidate| candidate.material.n(wavelength_nm));
+        let (lo, hi) = indices.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), n| {
+            if n.is_finite() {
+                (lo.min(n), hi.max(n))
+            } else {
+                (f64::NEG_INFINITY, f64::INFINITY)
+            }
+        });
+        hi - lo < SAME_GLASS_TOLERANCE
+    })
+}
+
+/// Schott's glass for a name that vendors use differently, if the design's other
+/// unambiguous names speak for it: at least one is sold by Schott or a vendor
+/// whose glass of the disputed name equals Schott's, and no vendor with a
+/// different glass has more of them.
+fn schott_choice<'a>(name: &str, found: &'a BTreeMap<&str, Vec<Candidate<'a>>>) -> Option<&'a Candidate<'a>> {
+    let candidates = &found[name];
+    let schott = candidates
+        .iter()
+        .find(|candidate| candidate.catalogue == "Schott_Opt")?;
+    let (same, different): (Vec<_>, Vec<_>) = candidates
+        .iter()
+        .partition(|&candidate| are_one_glass([schott, candidate]));
+    let count = |vendors: &[&Candidate<'_>]| {
+        found
+            .iter()
+            .filter(|&(&other, others)| other != name && are_one_glass(others))
+            .filter(|(_, others)| {
+                others
+                    .iter()
+                    .any(|o| vendors.iter().any(|v| v.catalogue == o.catalogue))
+            })
+            .count()
+    };
+    let support = count(&same);
+    (support > 0 && different.iter().all(|&vendor| count(&[vendor]) <= support)).then_some(schott)
+}
+
+/// Finds the catalogue glasses that a design's `MODEL_<glass>_ND1P5_VD40P0`
+/// materials name, keyed by identifier.
+///
+/// Only the whole name counts. If vendors sell different glasses under it,
+/// Schott's is taken when the design's other names speak for it (see
+/// [`schott_choice`]). Otherwise, or if no catalogue has the name, the glass is
+/// left out and a finding that starts with [`UNRESOLVED`] says why. Among vendors with the same glass, the one
+/// that has most of the design's names is taken, then Schott, then load order.
+pub(crate) fn restore_filler_glasses(
+    ids: &BTreeSet<String>,
+    catalogue: &MaterialLibrary,
+    findings: &mut Vec<String>,
+) -> BTreeMap<String, Arc<dyn Material>> {
+    let wanted: Vec<(&String, String)> = ids
+        .iter()
+        .filter_map(|id| Some((id, sanitised(filler_glass_name(id)?))))
+        .collect();
+    let mut restored = BTreeMap::new();
+    if wanted.is_empty() {
+        return restored;
+    }
+    let mut found: BTreeMap<&str, Vec<Candidate<'_>>> =
+        wanted.iter().map(|(_, name)| (name.as_str(), Vec::new())).collect();
+    for registered in catalogue.names() {
+        let Some(candidates) = found.get_mut(sanitised(registered).as_str()) else {
+            continue;
+        };
+        for entry in catalogue.matches(registered) {
+            let known = candidates
+                .iter()
+                .any(|known| known.catalogue == entry.catalogue && known.name == entry.name);
+            if !known {
+                candidates.push(Candidate {
+                    catalogue: entry.catalogue.as_str(),
+                    name: entry.name.as_str(),
+                    material: &entry.value,
+                });
+            }
+        }
+    }
+    let coverage = |scope: &str| {
+        found
+            .values()
+            .filter(|candidates| candidates.iter().any(|candidate| candidate.catalogue == scope))
+            .count()
+    };
+    for (id, name) in &wanted {
+        let candidates = &found[name.as_str()];
+        // `min_by_key` keeps the first of equal candidates.
+        let best = candidates.iter().min_by_key(|candidate| {
+            (
+                std::cmp::Reverse(coverage(candidate.catalogue)),
+                candidate.catalogue != "Schott_Opt",
+            )
+        });
+        let Some(best) = best else {
+            findings.push(format!(
+                "{UNRESOLVED} `{id}`; no catalogue has this exact name, index 1.5 and Abbe number 40 are filler"
+            ));
+            continue;
+        };
+        if !are_one_glass(candidates) {
+            if let Some(schott) = schott_choice(name, &found) {
+                findings.push(format!(
+                    "{RESTORED} `{id}` -> `{}` in catalogue `{}` (chosen: other vendors sell a different glass \
+                     under this name, the design's other names speak for Schott's)",
+                    schott.name, schott.catalogue
+                ));
+                restored.insert((*id).clone(), Arc::clone(schott.material));
+                continue;
+            }
+            let list = candidates
+                .iter()
+                .map(|c| format!("`{}` in `{}` (nd {:.5})", c.name, c.catalogue, c.material.n(lines::D)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            findings.push(format!(
+                "{UNRESOLVED} `{id}`; the name means different glasses: {list}; \
+                 index 1.5 and Abbe number 40 are filler"
+            ));
+            continue;
+        }
+        findings.push(format!(
+            "{RESTORED} `{id}` -> `{}` in catalogue `{}` ({} catalogue(s) have it)",
+            best.name,
+            best.catalogue,
+            candidates.len()
+        ));
+        restored.insert((*id).clone(), Arc::clone(best.material));
+    }
+    restored
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,6 +644,50 @@ mod tests {
         assert!(Arc::ptr_eq(&kept, &source));
         assert!(!Arc::ptr_eq(&kept, &exact));
         assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn filler_glasses_are_restored_only_from_an_unambiguous_exact_name() {
+        let mut library = MaterialLibrary::new();
+        let mut add = |scope: &str, name: &str, n: f64| {
+            library.insert_in(scope, Arc::new(Constant::real(name, n)));
+        };
+        add("HOYA_Opt", "N-X7", 1.5168);
+        add("Schott_Opt", "N-X7", 1.5169);
+        add("HOYA_Opt", "LAF20", 1.744);
+        add("Schott_Opt", "LAF20", 1.68248);
+        let ids: BTreeSet<String> = ["N_X7", "LAF20", "X7", "N_X"]
+            .iter()
+            .map(|name| format!("MODEL_{name}_ND1P5_VD40P0"))
+            .chain(["MODEL_LAF20_ND1P7_VD40P0".to_string()])
+            .collect();
+        let mut findings = Vec::new();
+        let restored = restore_filler_glasses(&ids, &library, &mut findings);
+        assert_eq!(restored.len(), 1, "{findings:?}");
+        assert_eq!(restored["MODEL_N_X7_ND1P5_VD40P0"].n(587.6), 1.5169);
+        let unresolved = findings.iter().filter(|f| f.starts_with("glass unresolved:")).count();
+        assert_eq!(unresolved, 3, "{findings:?}");
+    }
+
+    #[test]
+    fn a_disputed_name_is_schotts_only_if_the_other_names_speak_for_it() {
+        let mut library = MaterialLibrary::new();
+        for (scope, name, n) in [
+            ("CDGM_Opt", "F2", 1.6129),
+            ("Schott_Opt", "F2", 1.6200),
+            ("Schott_Opt", "SK4", 1.6127),
+            ("CDGM_Opt", "H-ZF11", 1.6990),
+        ] {
+            library.insert_in(scope, Arc::new(Constant::real(name, n)));
+        }
+        let index = |other: &str| {
+            let ids = ["F2", other].map(|name| format!("MODEL_{name}_ND1P5_VD40P0")).into();
+            let restored = restore_filler_glasses(&ids, &library, &mut Vec::new());
+            restored.get("MODEL_F2_ND1P5_VD40P0").map(|glass| glass.n(587.6))
+        };
+        assert_eq!(index("SK4"), Some(1.6200));
+        assert_eq!(index("H_ZF11"), None);
+        assert_eq!(index("UNKNOWN"), None);
     }
 
     #[test]
