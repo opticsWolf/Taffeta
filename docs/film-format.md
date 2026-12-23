@@ -5,10 +5,10 @@ reference-like dispersion models for oxides, fluorides, sulfides, transparent
 conductors and metals. Nothing in Taffeta loads them yet.
 
 **The files with `"requires": {"navette": ">=0.13.0"}` need that version.** Their
-UBF parameters were fitted with navette's corrected Kramers-Kronig transform
-([Navette issue 8](https://github.com/opticsWolf/Navette/issues/8)). navette 0.12
-evaluates them without an error message, but n is off by up to 0.03 near the
-absorption edge. A loader must check this field. The other files give the same
+UBF parameters were fitted with the exact Kramers-Kronig transform of navette
+0.13.0 ([Navette issue 8](https://github.com/opticsWolf/Navette/issues/8)).
+navette 0.12 evaluates them without an error message, but n is off by up to 0.03
+over the whole range. A loader must check this field. The other files give the same
 values in both versions.
 
 ## Fields
@@ -26,9 +26,16 @@ values in both versions.
 | `requires` | the navette version needed, when it matters |
 | `notes` | known limits; read them before using a file |
 
-The rms values include the strongly absorbing ultraviolet. Where the film is
-transparent the fits of the `good` UBF files are closer, 5e-5 to 1e-3 rms in n
-(HfO2: 2.5e-3).
+The rms values include the strongly absorbing ultraviolet. Between 400 and
+1100 nm the `good` UBF files are closer, 1e-5 to 5e-4 rms in n (HfO2: 1.3e-3).
+
+## Reading UBF parameters
+
+- They describe the curve, not the material. Different sets give nearly the same
+  n and k, so do not take `Eg` as the measured gap.
+- Below the gap k falls as exp(gamma E / Eu): the Urbach energy is `Eu / gamma`,
+  not `Eu`.
+- All fits keep `gamma` below 2, so that the total oscillator strength is finite.
 
 ## Choosing a file
 

@@ -14,28 +14,28 @@
     "params": {
       "osc": [
         {
-          "Eg": 5.481842732,
-          "Ec": 6.981972599,
-          "Eu": 0.6117532894,
-          "A": 36.91307402,
-          "Gamma": 0.08000555735,
-          "gamma": 0.761833543
+          "Eg": 5.475025255,
+          "Ec": 6.963280382,
+          "Eu": 0.7800586198,
+          "A": 37.10075894,
+          "Gamma": 0.08000000008,
+          "gamma": 0.9635862592
         },
         {
           "Eg": 0.0,
-          "Ec": 39.42660152,
+          "Ec": 39.89957738,
           "Eu": 0.001,
-          "A": 9.856106937e-05,
-          "Gamma": 0.3453672978,
+          "A": 2.93671079e-05,
+          "Gamma": 0.05031295976,
           "gamma": 1.0
         }
       ],
-      "epsilon_inf": 2.455583279
+      "epsilon_inf": 2.466404145
     }
   },
   "fit": {
     "rms_n": 0.0018,
-    "rms_k": 9.8e-08,
+    "rms_k": 9.4e-08,
     "quality": "fair"
   },
   "source": {
@@ -46,5 +46,5 @@
   "requires": {
     "navette": ">=0.13.0"
   },
-  "notes": "Fitted to 5 data-sheet points; the gap was held near 5.25 eV. The sheet lists k = 1.6e-4 at 500 nm, the model gives 0.7e-4. Cold substrates give n of about 1.9."
+  "notes": "Fitted to 5 data-sheet points; the gap was limited to 5.0-5.5 eV. The sheet lists k = 1.6e-4 at 500 nm, the model gives 0.7e-4. Cold substrates give n of about 1.9."
 }
