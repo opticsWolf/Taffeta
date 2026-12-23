@@ -119,6 +119,28 @@ fn catalogue_material(catalogue: &MaterialLibrary, name: &str) -> Result<(String
 
 // ---- ZMX ---------------------------------------------------------------------------------
 
+/// Index data for a glass that a source file names wrongly or does not describe.
+struct PublishedGlass {
+    /// The `.zmx` file name.
+    file: &'static str,
+    /// The glass name in that file.
+    glass: &'static str,
+    nd: f64,
+    vd: f64,
+    /// The publication the values were read from.
+    citation: &'static str,
+}
+
+/// Values from the patent of the same design. They replace the named glass: the
+/// patent's element is not the OKP-A2 of Osaka Gas (nd 1.66059, Vd 20.4).
+const PUBLISHED_GLASSES: &[PublishedGlass] = &[PublishedGlass {
+    file: "CanonRF45f1.2.zmx",
+    glass: "OKP-A2",
+    nd: 1.67070,
+    vd: 19.3,
+    citation: "JP 2025-149754 A, numerical example 1, surface 11",
+}];
+
 /// Parse a `.zmx` file from bytes.
 ///
 /// The reader in `taffeta-io` applies the file's units, the Zemax EVENASPH r²
@@ -129,9 +151,30 @@ fn catalogue_material(catalogue: &MaterialLibrary, name: &str) -> Result<(String
 /// Returns an error when the bytes do not decode, the ZMX parser refuses the file, or the
 /// importer/builders refuse its geometry or glasses.
 pub fn parse_zmx_bytes(bytes: &[u8], catalogue: &MaterialLibrary) -> Result<Prescription> {
+    parse_named_zmx(bytes, None, catalogue)
+}
+
+fn parse_named_zmx(bytes: &[u8], file: Option<&str>, catalogue: &MaterialLibrary) -> Result<Prescription> {
     let text = taffeta_io::text::decode(bytes).map_err(|error| Error::Invalid(format!("text decode: {error}")))?;
     let mut model = taffeta_io::zmx::read(&text).map_err(|error| Error::Invalid(format!("zmx: {error}")))?;
     let mut findings = Vec::new();
+    for published in PUBLISHED_GLASSES
+        .iter()
+        .filter(|published| file == Some(published.file))
+    {
+        for glass in model.surfaces.iter_mut().filter_map(|surface| surface.glass.as_mut()) {
+            if glass.name == published.glass && glass.arguments.len() >= 4 {
+                // A name no catalogue has, so that the values below are used.
+                glass.name = synthetic_glass_name(published.nd, published.vd);
+                glass.arguments[2] = published.nd.to_string();
+                glass.arguments[3] = published.vd.to_string();
+                findings.push(format!(
+                    "glass `{}` of the source file replaced: nd {} and Vd {} are from {}",
+                    published.glass, published.nd, published.vd, published.citation
+                ));
+            }
+        }
+    }
     // Some older or hand-written ZMX files omit the vacuum object row and start directly with the
     // first glass surface. `taffeta_io::zmx` keeps the rows as written; the sequential importer
     // treats the first row as the object, so restore the missing plane object at infinity here.
@@ -219,7 +262,7 @@ pub fn parse_zmx_bytes(bytes: &[u8], catalogue: &MaterialLibrary) -> Result<Pres
 /// As [`parse_zmx_bytes`], plus file I/O errors.
 pub fn parse_zmx_file(path: &Path, catalogue: &MaterialLibrary) -> Result<Prescription> {
     let bytes = std::fs::read(path).map_err(|error| Error::io(path, error))?;
-    parse_zmx_bytes(&bytes, catalogue)
+    parse_named_zmx(&bytes, path.file_name().and_then(|name| name.to_str()), catalogue)
 }
 
 fn material_is_air(material: &Arc<dyn Material>) -> bool {

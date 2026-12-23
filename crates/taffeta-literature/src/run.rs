@@ -96,6 +96,7 @@ struct CatalogReport {
     mtrl_aliases: usize,
     mtrl_errors: Vec<String>,
     lensed_glasses: usize,
+    taffeta_materials: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -583,6 +584,7 @@ pub fn convert_overview(options: &ConvertOptions) -> Result<IndexSummary> {
             mtrl_aliases: loaded.mtrl_aliases,
             mtrl_errors: loaded.mtrl_errors,
             lensed_glasses: loaded.lensed_glasses,
+            taffeta_materials: loaded.taffeta_materials,
         },
         designs: records,
     };

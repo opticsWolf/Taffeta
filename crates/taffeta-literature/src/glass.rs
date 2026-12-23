@@ -4,7 +4,9 @@
 //! `ZemaxSims/_Presets/AGF`. The `.abbe` material maps in `OpticsDatabase` come next and fill
 //! names the AGF files do not define, then the source's `.mtrl` material files
 //! (`Materials/**/*.mtrl`) supply the materials the `.optc` files name, and the small `CATALOG`
-//! table in `lensed/core/glass.js` fills any remaining names. Each catalog keeps its own scope
+//! table in `lensed/core/glass.js` fills any remaining names. Last come Taffeta's own older glasses
+//! (LZOS, Corning, IRphotonics and discontinued CDGM) and its plastics, crystals, adhesives and liquids, again only for
+//! names that nothing before them defines. Each catalog keeps its own scope
 //! in the [`MaterialLibrary`], so a glass token is still recorded with its source catalogue.
 
 use std::path::{Path, PathBuf};
@@ -14,7 +16,7 @@ use taffeta_core::fresnel::Index;
 use taffeta_core::material::{Material, MaterialLibrary};
 use taffeta_io::text::decode;
 use taffeta_materials::dispersion::SellmeierN;
-use taffeta_materials::{ModelGlass, NavetteMaterial, parse_refindex};
+use taffeta_materials::{ModelGlass, NavetteMaterial, load_glass, optical_materials, parse_refindex};
 
 use crate::error::{Error, Result};
 
@@ -22,6 +24,9 @@ use crate::error::{Error, Result};
 /// they name. `Capsule.optc` uses `Materials/water`; the only water material in
 /// `OpticsDatabase/Materials` is `Common/Water.mtrl` (Daimon & Masumura 2007).
 const MTRL_SOURCE_ALIASES: &[(&str, &str)] = &[("Materials/water", "Common/Water")];
+
+/// Folders of `taffeta-materials/data/glass` with glasses that no source catalogue has.
+const TAFFETA_GLASS_FOLDERS: &[&str] = &["lzos", "cdgm-old", "corning", "irphotonics"];
 
 /// What the catalog loader read.
 #[derive(Debug, Clone)]
@@ -50,6 +55,8 @@ pub struct CatalogueLoad {
     pub mtrl_errors: Vec<String>,
     /// Entries read from `lensed/core/glass.js`.
     pub lensed_glasses: usize,
+    /// Names filled from Taffeta's own glasses and optical materials.
+    pub taffeta_materials: usize,
 }
 
 /// Load the combined glass catalog for a literature data root (the directory holding `sources/`).
@@ -77,6 +84,7 @@ pub fn load_catalogue(data_root: &Path) -> Result<CatalogueLoad> {
         mtrl_aliases: 0,
         mtrl_errors: Vec::new(),
         lensed_glasses: 0,
+        taffeta_materials: 0,
     };
 
     let agf_dir = sources.join("ZemaxSims/_Presets/AGF");
@@ -213,8 +221,51 @@ pub fn load_catalogue(data_root: &Path) -> Result<CatalogueLoad> {
         }
     }
 
+    load.taffeta_materials = fill_from_taffeta(&mut library)?;
+
     load.library = library;
     Ok(load)
+}
+
+/// Adds Taffeta's own glasses and optical materials under names `library` does
+/// not have yet, and returns how many names were added.
+fn fill_from_taffeta(library: &mut MaterialLibrary) -> Result<usize> {
+    let mut added = 0;
+    let mut fill = |catalogue: &str, names: &mut dyn Iterator<Item = &String>, material: &Arc<dyn Material>| {
+        for name in names {
+            if library.get(name).is_none() {
+                library.insert_as_in(catalogue, name, Arc::clone(material));
+                added += 1;
+            }
+        }
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../taffeta-materials/data/glass");
+    for folder in TAFFETA_GLASS_FOLDERS {
+        let directory = root.join(folder);
+        let mut files = std::fs::read_dir(&directory)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| entry.map(|entry| entry.path()))
+                    .collect::<std::io::Result<Vec<_>>>()
+            })
+            .map_err(|error| Error::io(&directory, error))?;
+        files.sort();
+        for path in files {
+            let read = |error: taffeta_materials::Error| Error::Invalid(format!("{}: {error}", path.display()));
+            let record = load_glass(&path).map_err(read)?;
+            let material = record.material().map_err(read)?;
+            let mut names = std::iter::once(&record.name).chain(&record.aliases);
+            fill(&record.vendor, &mut names, &material);
+        }
+    }
+    for record in optical_materials().iter().filter(|record| record.dispersion.is_some()) {
+        let material = record
+            .material()
+            .map_err(|error| Error::Invalid(format!("{}: {error}", record.name)))?;
+        let mut names = std::iter::once(&record.name).chain(&record.aliases);
+        fill(record.class.catalogue(), &mut names, &material);
+    }
+    Ok(added)
 }
 
 fn collect_mtrl_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {

@@ -11,8 +11,10 @@
 //! 2. by an index and an Abbe number (`GLAS myglass 0 0 1.62041 60.32`), from
 //!    which a [`ModelGlass`] dispersion is fitted when the catalogue has no
 //!    entry under the name; a classic name stays on the model;
-//! 3. by nothing at all, which is an error naming the glass: silently turning
-//!    it into air would trace a different system. The one exception is an
+//! 3. by nothing at all, which is an error naming the glass. Zemax's filler
+//!    `GLAS myglass 0 0 1.5 40` counts as nothing: Zemax writes these numbers
+//!    after every catalogue glass and never uses them. Silently turning
+//!    the glass into air would trace a different system. The one exception is an
 //!    unnamed `___BLANK` placeholder whose hints carry no index above 1; that
 //!    is Zemax's way of writing the absence of glass, so the gap is air and
 //!    the import reports the ignored placeholder.
@@ -35,6 +37,17 @@ use taffeta_materials::{ModelGlass, NavetteMaterial};
 /// reliable across the visible; the range is declared so a trace further into
 /// the infrared reports an undefined index instead of an invented one.
 const MODEL_GLASS_RANGE_NM: (f64, f64) = (400.0, 700.0);
+
+/// The index and Abbe number Zemax writes after the name of every catalogue
+/// glass, whatever the glass is. They are not data.
+const ZEMAX_FILLER: (f64, f64) = (1.5, 40.0);
+
+/// Whether the numbers of a record are [`ZEMAX_FILLER`]. The first argument is
+/// 1 for a model glass, whose numbers are meant even if they are these.
+fn is_filler(glass: &FormatGlass) -> bool {
+    let is_model = glass.arguments.first().is_some_and(|kind| kind.trim() == "1");
+    !is_model && glass.index_hint() == Some(ZEMAX_FILLER.0) && glass.abbe_hint() == Some(ZEMAX_FILLER.1)
+}
 
 /// Where a material came from.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,6 +117,12 @@ pub(super) fn model(
     glass: &FormatGlass,
     catalogue: &MaterialLibrary,
 ) -> core::result::Result<ResolvedGlass, UnknownGlass> {
+    if is_filler(glass) {
+        return Err(UnknownGlass {
+            name: glass.name.clone(),
+            suggestion: catalogue.closest_name(&glass.name).map(str::to_string),
+        });
+    }
     // A file that knows nothing about the glass writes zeros on the record, so a
     // hint only counts when it could be an index or an Abbe number.
     let nd = glass.index_hint().filter(|nd| nd.is_finite() && *nd > 1.0);
