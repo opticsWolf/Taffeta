@@ -1,0 +1,22 @@
+{
+  "format": "taffeta-material",
+  "version": 1,
+  "class": "plastic",
+  "name": "OKP-A2",
+  "vendor": "Osaka Gas Chemicals",
+  "composition": "polyester (O-PET)",
+  "range_nm": [404.66, 1013.98],
+  "dispersion": {
+    "model": "zemax",
+    "formula": "schott",
+    "coefficients": [2.625356549, -0.0008413643432, 0.03950465147, 0.001959228927, -3.117503579e-05, 3.381477607e-05]
+  },
+  "n_d": 1.66059,
+  "v_d": 20.401,
+  "density_g_per_cm3": 1.21,
+  "source": {
+    "reference": "Osaka Gas Chemicals, OKP-A2",
+    "data": "Zemax catalogue OSAKAGASCHEMICAL, copy in github.com/LyraZeta/OptiAgent"
+  },
+  "notes": "The thermal coefficients of the source are not used: they give an implausible dn/dT or have a resonance inside the wavelength range."
+}

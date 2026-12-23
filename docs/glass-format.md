@@ -10,7 +10,7 @@ One JSON file per glass, one folder per vendor:
 
 - **Format and loader:** `taffeta_materials::glass_record` (`GlassRecord`, `load_glass`, `load_glass_dir`)
 - **Catalogues:** `crates/taffeta-materials/data/glass`, about 2,970 glasses of Schott,
-  Ohara, HOYA, CDGM, NHG, Hikari and Sumita, and 55 older glasses (below)
+  Ohara, HOYA, CDGM, NHG, Hikari and Sumita, and 64 other glasses (below)
 - **Converter:** `crates/taffeta-glasscat`
 
 Plastics, crystals, adhesives and liquids have their own files, see
@@ -47,6 +47,9 @@ redistribution; the converted values are included by the owner's decision, see
   `LZ_BF7` and `LZ_K100` are the formulas of an old Zemax catalogue.
 - **`cdgm-old`**, `H-QK3` and `H-LAF50A`, which CDGM no longer lists. They are not
   aliases of `H-QK3L` and `H-LAF50B`: the formulas differ.
+- **`corning`**, eight glasses that old photographic lenses use (`D28-28`, `C90-55`,
+  …), and **`irphotonics`**, the fluoride glass `UVIR`. Both are old Zemax
+  catalogues read by the converter; the makers no longer offer them.
 
 LZOS names keep Zemax's prefix, `LZ_TK14` for TK14. Many of the maker's names are
 also names of other glasses (F8, LF7, TF3), and a lookup without a vendor would

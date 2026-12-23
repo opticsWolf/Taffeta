@@ -7,7 +7,7 @@ Plastics, crystals, adhesives and liquids: one JSON file per material in
 
 | Class | Scope | Files | With dispersion |
 |---|---|---:|---:|
-| Optical plastics | `plastics` | 48 | 47 |
+| Optical plastics | `plastics` | 49 | 48 |
 | Crystals, semiconductors and infrared materials | `crystals` | 48 | 48 |
 | Cements and adhesives, cured | `adhesives` | 82 | 6 |
 | Immersion and index-matching liquids | `liquids` | 8 | 7 |
@@ -68,7 +68,7 @@ the end of their range.
   Zemax-format catalogue. Every formula was checked against the index and Abbe
   number printed there. `PMMA`, `PC` and `PS` are measurements of the generic
   polymer; a commercial grade can differ in the third decimal.
-- For 15 vendor grades the published thermal coefficients were left out because
+- For 16 vendor grades the published thermal coefficients were left out because
   they give an implausible dn/dT or have a resonance inside the wavelength range.
 
 ## Crystals

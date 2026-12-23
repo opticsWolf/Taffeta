@@ -32,11 +32,13 @@ trademarks; the vendors' files state no redistribution licence, and Taffeta's
 own licence does not extend to this data. The vendors' current catalogues are
 authoritative.
 
-The folders `lzos` and `cdgm-old` have other sources: 51 LZOS glasses are formulas
+The folders `lzos`, `cdgm-old`, `corning` and `irphotonics` have other sources: 51 LZOS glasses are formulas
 fitted by Taffeta to indices from the refractiveindex.info database (CC0), and
 `LZ_BF7`, `LZ_K100`, `H-QK3` and `H-LAF50A` are entries of old Zemax catalogues
 distributed with [zemaxglass](https://github.com/nzhagen/zemaxglass), which state
-"Reproduced here by permission of RadiantZemax".
+"Reproduced here by permission of RadiantZemax". The Corning glasses have the same
+source. `UVIR` is from the Zemax catalogue `IRPHOTONICS.AGF` of 2008, and the plastic
+`OKP-A2` from `OSAKAGASCHEMICAL.AGF`, both read from public GitHub copies.
 
 ## Film material data
 

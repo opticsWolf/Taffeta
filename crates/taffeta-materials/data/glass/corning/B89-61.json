@@ -1,0 +1,69 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "CORNING",
+  "name": "B89-61",
+  "codes": {"glass_code": "589612"},
+  "availability": {"status": "standard"},
+  "optical": {
+    "n_d": 1.588998,
+    "v_d": 61.218914,
+    "formula_range_nm": [290.0, 1800.0],
+    "partial_dispersion_deviations": {"g,F": 0.0004}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [2.48627, -0.009790763, 0.01434726, -0.00002972194, 0.00003432458, -1.673268e-6]
+  },
+  "thermo_optic": {"reference_temperature_c": 20.0},
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.006],
+          [300.0, 0.104],
+          [310.0, 0.167],
+          [320.0, 0.366],
+          [330.0, 0.569],
+          [340.0, 0.734],
+          [350.0, 0.848],
+          [360.0, 0.912],
+          [370.0, 0.952],
+          [380.0, 0.97],
+          [390.0, 0.981],
+          [400.0, 0.989],
+          [420.0, 0.994],
+          [440.0, 0.993],
+          [460.0, 0.995],
+          [480.0, 0.996],
+          [500.0, 0.997],
+          [550.0, 0.998],
+          [600.0, 0.997],
+          [700.0, 0.996],
+          [800.0, 0.997],
+          [1000.0, 0.993],
+          [1200.0, 0.993],
+          [1400.0, 0.967],
+          [1600.0, 0.986],
+          [1800.0, 0.974]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 5.3],
+      [100.0, 300.0, 6.3]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 3.3},
+  "sources": [
+    {
+      "file": "corning.agf",
+      "location": "line 788",
+      "edition": "Zemax AGF file. Reproduced here by permission of RadiantZemax (www.radiantzemax.com)."
+    }
+  ]
+}

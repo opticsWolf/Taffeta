@@ -1,0 +1,77 @@
+{
+  "format": "taffeta-glass",
+  "version": 1,
+  "vendor": "CORNING",
+  "name": "D85-26",
+  "codes": {"glass_code": "785259"},
+  "availability": {"status": "standard"},
+  "optical": {
+    "n_d": 1.784994,
+    "v_d": 25.902085,
+    "formula_range_nm": [360.0, 1800.0],
+    "partial_dispersion_deviations": {"g,F": 0.0069}
+  },
+  "dispersion": {
+    "formula": "schott",
+    "coefficients": [3.053982, -0.01079434, 0.03961831, 0.002919793, -0.0002138191, 0.00002680028]
+  },
+  "thermo_optic": {
+    "d0": 0.000016,
+    "d1": 0.0,
+    "d2": 0.0,
+    "e0": 0.0,
+    "e1": 0.0,
+    "lambda_tk_um": 0.0,
+    "reference_temperature_c": 20.0
+  },
+  "transmission": {
+    "internal": [
+      {
+        "thickness_mm": 10.0,
+        "samples": [
+          [280.0, 0.0],
+          [290.0, 0.0],
+          [300.0, 0.0],
+          [310.0, 0.0],
+          [320.0, 0.0],
+          [330.0, 0.0],
+          [340.0, 0.0],
+          [350.0, 0.0],
+          [360.0, 0.001],
+          [370.0, 0.098],
+          [380.0, 0.406],
+          [390.0, 0.688],
+          [400.0, 0.841],
+          [420.0, 0.956],
+          [440.0, 0.983],
+          [460.0, 0.992],
+          [480.0, 0.995],
+          [500.0, 0.996],
+          [550.0, 0.998],
+          [600.0, 0.998],
+          [700.0, 0.997],
+          [800.0, 0.996],
+          [1000.0, 0.995],
+          [1200.0, 0.995],
+          [1400.0, 0.992],
+          [1600.0, 0.992],
+          [1800.0, 0.985]
+        ]
+      }
+    ]
+  },
+  "thermal": {
+    "expansion_1e6_per_k": [
+      [-30.0, 70.0, 7.2],
+      [100.0, 300.0, 8.1]
+    ]
+  },
+  "mechanical": {"density_g_per_cm3": 4.93},
+  "sources": [
+    {
+      "file": "corning.agf",
+      "location": "line 2708",
+      "edition": "Zemax AGF file. Reproduced here by permission of RadiantZemax (www.radiantzemax.com)."
+    }
+  ]
+}
