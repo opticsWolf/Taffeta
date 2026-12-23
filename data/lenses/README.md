@@ -1,11 +1,11 @@
 # Lens catalogue
 
-1,947 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
+1,945 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
 159 are catalogue achromats of Edmund Optics.
 
 | Folder | Lenses | |
 |---|---:|---|
-| `camera` | 1,622 | photographic, cine and phone lenses, primes and zoom positions |
+| `camera` | 1,620 | photographic, cine and phone lenses, primes and zoom positions |
 | `achromat` | 159 | catalogue lenses of Edmund Optics, by stock number |
 | `eyepiece` | 58 | |
 | `microscope` | 19 | objectives |
@@ -75,7 +75,7 @@ aspheres, and designs whose origin does not allow redistribution.
 
 | Collection | Lenses | Licence |
 |---|---:|---|
-| [os-optics-lens](https://github.com/JunLin615/os-optics-lens) | 1,688 | MIT; 301 of them come from [lens-designs.com](https://www.lens-designs.com/) (MIT) |
+| [os-optics-lens](https://github.com/JunLin615/os-optics-lens) | 1,686 | MIT; 300 of them come from [lens-designs.com](https://www.lens-designs.com/) (MIT) |
 | [OpticsDatabase](https://github.com/amegahed/OpticsDatabase) | 176 | MIT; 159 of them are Edmund Optics catalogue lenses |
 | [LensLibrary](https://github.com/nzhagen/LensLibrary) | 54 | MIT |
 | [lensed](https://github.com/sethgjosephson/lensed) | 29 | Apache-2.0 |
