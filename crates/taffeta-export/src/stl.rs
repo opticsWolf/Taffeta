@@ -39,7 +39,7 @@ impl Stl {
     ///
     /// # Errors
     /// [`Error::Invalid`] when there is no solid to write, when the faces of one
-    /// cross at the edge, or when its shell is not closed.
+    /// cross, or when its shell is not closed.
     pub fn new(model: &Model, only: Option<&str>) -> Result<Self> {
         let mut solids = Vec::new();
         let mut skipped = Vec::new();
@@ -94,9 +94,11 @@ fn shell(item: &Item) -> Result<Vec<[[f32; 3]; 3]>> {
     let refuse = |why: &str| Error::Invalid(format!("{} cannot be written as STL: {why}", element.name));
     if let [front, back, ..] = element.surfaces.as_slice() {
         let step = back.surface.frame.origin() - front.surface.frame.origin();
-        let through = step.try_normalize(1e-12).ok_or_else(|| refuse("it has no thickness"))?;
-        if element.mesh.rim_thickness_mm(through).is_some_and(|gap| gap < -1e-9) {
-            return Err(refuse("its two faces cross before the edge"));
+        if step.norm() < 1e-12 {
+            return Err(refuse("it has no thickness"));
+        }
+        if element.faces_cross() {
+            return Err(refuse("its two faces cross"));
         }
     }
     // Points that fall together in f32 become one, and a triangle that loses a

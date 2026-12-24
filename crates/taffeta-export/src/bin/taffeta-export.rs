@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use taffeta_export::document::Document;
 use taffeta_export::layout::Plane;
 use taffeta_export::rays::RaySet;
-use taffeta_export::{Format, Options, Result, save};
+use taffeta_export::{Error, Format, Options, Result, save};
 use taffeta_seq::analysis::FanAxis;
 
 const USAGE: &str = "\
@@ -119,7 +119,12 @@ fn run(args: &Args) -> Result<Vec<String>> {
     }
     let mut model = document.model()?;
     if args.rays > 0 && format != Format::Stl {
-        let rays = RaySet::through(document.system(), &args.fields, &args.wavelengths, args.axis, args.rays)?;
+        let rays = RaySet::through(document.system(), &args.fields, &args.wavelengths, args.axis, args.rays).map_err(
+            |error| match error {
+                Error::Invalid(why) => Error::Invalid(format!("{why}; --rays 0 leaves them out")),
+                other => other,
+            },
+        )?;
         model = model.with_rays(rays);
     }
     let mut notes = document.findings;

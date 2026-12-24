@@ -57,25 +57,6 @@ impl Mesh {
         let six = |&[a, b, c]: &[u32; 3]| point(a).dot(&point(b).cross(&point(c)));
         self.triangles.iter().map(six).sum::<f64>() / 6.0
     }
-
-    /// The smallest distance in mm between the two rims of a solid along
-    /// `direction`, a unit vector. Negative when the two faces cross.
-    #[must_use]
-    pub fn rim_thickness_mm(&self, direction: Vec3) -> Option<f64> {
-        let back = self.back_start?;
-        let mut least: Option<f64> = None;
-        for triangle in &self.triangles[self.wall_start?..] {
-            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
-                let (a, b) = (triangle[i] as usize, triangle[j] as usize);
-                if (a < back) != (b < back) {
-                    let gap = self.vertices[a.max(b)].position - self.vertices[a.min(b)].position;
-                    let gap = gap.dot(&direction);
-                    least = Some(least.map_or(gap, |old| old.min(gap)));
-                }
-            }
-        }
-        least
-    }
 }
 
 /// Visible radius in mm for a surface with no prescribed aperture.

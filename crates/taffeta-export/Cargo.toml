@@ -8,7 +8,7 @@ license.workspace      = true
 
 [features]
 default = []
-# Each renders the SVG drawing. Both bring a tree of some 60 crates.
+# Each renders the SVG drawing. `png` adds 40 crates, and both together 54.
 png     = ["dep:resvg"]
 pdf     = ["dep:svg2pdf"]
 

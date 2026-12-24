@@ -318,7 +318,7 @@ impl Note {
             Self::OffVertex => "Cut beside the vertex, so the drawn radius is not the prescription radius",
             Self::Unbounded => "No aperture given, drawn 10 mm from the centre",
             Self::Open => "The two faces are cut into different numbers of pieces, drawn without edges",
-            Self::Crossing => "The two faces cross before the edge",
+            Self::Crossing => "The two faces cross, so the part cannot be made",
         }
     }
 }
@@ -477,17 +477,15 @@ fn element_shapes(
     if way(&fronts).dot(&way(&backs)) < 0.0 {
         backs = backs.iter().rev().map(Cut::reversed).collect();
     }
-    let through = plane.turn(back.surface.frame.origin() - front.surface.frame.origin());
+    if element.faces_cross() {
+        note(Note::Crossing, &element.name);
+    }
     let edge = |to: Vec2| Piece {
         curve: Curve::Line { to },
         surface: None,
     };
     let mut shapes = Vec::new();
     for (front, back) in fronts.into_iter().zip(backs) {
-        let ends = [back.start - front.start, back.end() - front.end()];
-        if ends.iter().any(|edge| edge.dot(&through) < 0.0) {
-            note(Note::Crossing, &element.name);
-        }
         let back = back.reversed();
         let start = front.start;
         let mut pieces = front.pieces;

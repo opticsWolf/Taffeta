@@ -141,5 +141,23 @@ fn what_is_no_solid_is_refused() -> TestResult {
     let crossing = Model::from_system("Crossing", &crossing)?;
     let refused = message(Stl::new(&crossing, None));
     assert!(refused.contains("Lens 1") && refused.contains("cross"), "{refused}");
+    // A steep front face with the larger rim ends behind the rim of the back
+    // face, and the lens is sound.
+    let meniscus = SystemBuilder::new()
+        .row(Row::new(12.0, 3.0).glass("N-BK7").semi_diameter(10.0).stop())
+        .row(Row::new(25.0, 30.0).semi_diameter(6.0))
+        .build(&taffeta::materials::presets())?;
+    let stl = Stl::new(&Model::from_system("Meniscus", &meniscus)?.within(0.01)?, None)?;
+    // A spherical cap, less the cap and the cone frustum behind it.
+    let cap = |r: f64, h: f64| {
+        let s = r - (r * r - h * h).sqrt();
+        (s, PI * s * (3.0 * h * h + s * s) / 6.0)
+    };
+    let ((s1, front), (s2, back)) = (cap(12.0, 10.0), cap(25.0, 6.0));
+    let frustum = (s1 - 3.0 - s2) * PI * (100.0 + 60.0 + 36.0) / 3.0;
+    let wanted = front - frustum - back;
+    assert!(s1 > 3.0 + s2);
+    let error = volume(&read(&stl.bytes)?) / wanted - 1.0;
+    assert!(error.abs() < 0.01, "{error}");
     Ok(())
 }

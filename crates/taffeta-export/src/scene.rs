@@ -178,6 +178,37 @@ impl Element {
         matches!(self.role, Role::Lens | Role::Plate)
     }
 
+    /// Whether the two faces of a solid cross inside their apertures, so that it
+    /// cannot be made. Every vertex of the mesh is compared with the other face.
+    ///
+    /// Rims of different size may pass each other along the axis without a
+    /// crossing, as on a meniscus whose steep face is the larger one.
+    #[must_use]
+    pub fn faces_cross(&self) -> bool {
+        let (true, [front, back, ..], Some(split)) = (self.is_solid(), self.surfaces.as_slice(), self.mesh.back_start)
+        else {
+            return false;
+        };
+        let through = back.surface.frame.origin() - front.surface.frame.origin();
+        let behind = |vertices: &[crate::mesh::Vertex], other: &Surface, sign: f64| {
+            let along = sign * other.frame.axis().dot(&through).signum();
+            let aperture = crate::mesh::aperture_of(other);
+            let center = taffeta_core::Vec2::new(aperture.decenter_x_mm, aperture.decenter_y_mm);
+            vertices.iter().any(|vertex| {
+                let p = other.frame.to_local_point(vertex.position);
+                // A rim that lies on the other rim counts as inside.
+                let at = center + (p.xy() - center) * (1.0 - 1e-9);
+                aperture.contains(at.x, at.y)
+                    && other
+                        .geometry
+                        .sag(at.x, at.y)
+                        .is_some_and(|sag| (sag - p.z) * along < -1e-6)
+            })
+        };
+        let (first, second) = self.mesh.vertices.split_at(split);
+        behind(first, &back.surface, 1.0) || behind(second, &front.surface, -1.0)
+    }
+
     fn single(surface: ViewSurface, role: Role) -> taffeta_core::Result<Self> {
         let mesh = if matches!(role, Role::Facet | Role::Prism)
             && surface.surface.geometry.paraxial_curvature() == 0.0
