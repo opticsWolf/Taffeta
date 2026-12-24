@@ -194,7 +194,8 @@ reports for the earlier development phases.
   755 µs with six irregular surfaces. The 32-thread run measured about
   10,600 trials/s with paraxial focus and 710 trials/s with best-focus search.
 - **Deferred work.** The T5 [Python bindings](t5-python-tolerancing-report.md)
-  landed on 2026-12-24. T6 inverse budgeting and T7b drawing sheets remain open. T7a schema work is already in place for P1/P2. Its P3
+  and [T6 inverse budgeting](t6-inverse-tolerancing-report.md) landed on
+  2026-12-24. T7b drawing sheets remain open. T7a schema work is already in place for P1/P2. Its P3
   schema work is on demand. The drawing sheet depends on A8's SVG-to-PDF
   path. Python runtime tests were outside the T2–T4 worker run.
 

@@ -149,7 +149,8 @@ and §"ISO 10110 drawing sheet".
 - **T2–T4:** Map supported Format 1 callouts to perturbations, report
   unsupported callouts, and add Monte Carlo sampling with Sobol points (K2),
   compensators, and metrics with error bars.
-- **T6:** inverse tolerancing, i.e. a budget from a target yield.
+- **T6:** inverse tolerancing, i.e. a budget from a target yield. Implemented,
+  see the [T6 report](t6-inverse-tolerancing-report.md).
 - **T7:** generated ISO 10110 drawing sheets. T7a P1/P2 are already in the
   schema; P3 stays on demand. **T7 depends on A8:** it renders the cross
   section through A8's 2-D SVG layout and the `svg2pdf` path, so A8's SVG

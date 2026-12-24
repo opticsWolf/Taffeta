@@ -13,6 +13,7 @@ comparison of F7, and the points found on the way, remain.
 | F6 groups 2 and 3 | [Python detectors and coatings](f6-python-detectors-coatings-report.md) |
 | F6 groups 4, 5 and 6 | [Python ghosts, footprints and assemblies](f6-python-ghosts-assemblies-report.md) |
 | F6 group 7 | [Python Format 1 documents](f6-python-format1-report.md) |
+| F8 | [inverse tolerancing](t6-inverse-tolerancing-report.md) |
 | Hero ray seeds; F7 without long sweeps and PGO | [hero seeds and F7 benches](f7-measurements-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
@@ -247,13 +248,21 @@ F8 and F9 are independent and can run in parallel.
 Design: [plan, T6](plan-2026-12.md#order-t1-to-t5). From a target and a yield to a
 tolerance budget.
 
-- First pass: share the variance by sensitivity and cost, then round to standard
-  drawing values. Second pass: confirm with Monte Carlo and tighten the largest
-  contributor until the yield holds.
+Implemented 2026-12-24, see the [report](t6-inverse-tolerancing-report.md).
+
+- First pass: predict the yield from the sensitivities, along one fixed path of
+  standard drawing values. Second pass: confirm with Monte Carlo and move along the
+  path until the yield holds. The next step is the one with the best gain for its
+  cost, in an order that does not depend on the target. Tightening the largest
+  contributor, as first planned, could make a looser target tighter somewhere.
 - Output: a Format 1 tolerance block.
 - **Done when** a Cooke budget reaches its target yield in an independent run with
   another seed, a looser target never gives a tighter budget, and an unreachable
-  target is reported as such.
+  target is reported as such. All three hold.
+- **Open, for the owner:** the default cost weights (all 1) and the default
+  tightest values are choices of the implementation, not shop data. Three
+  glass steps are ISO 12123 values from secondary sources. Neither ISO 12123 nor
+  ISO 10110-11 has been read.
 
 ### F9. `taffeta-export` (A8)
 
