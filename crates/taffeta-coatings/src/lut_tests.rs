@@ -1528,6 +1528,9 @@ fn frustrated_tir_and_evanescent_exit_match_the_single_layer_airy_solution() -> 
     // glass facing air instead has an evanescent exit and reflects all power.
     // Use the independent one-film Airy sum with tangential admittances.
     let glass = 1.5168;
+    // Nothing is transmitted into an evanescent exit. The complex square root
+    // leaves up to a few 1e-19 of it on some platforms.
+    let none = |t: f64| t.abs() < 1e-15;
     let mut worst = (0.0_f64, 0.0_f64, 0.0_f64);
     for (film, exit, thickness) in [(1.0, glass, 120.0), (2.35, 1.0, 85.0)] {
         let stack = LayerStack::new(vec![LayerSpec::new("film", thickness)]);
@@ -1577,7 +1580,7 @@ fn frustrated_tir_and_evanescent_exit_match_the_single_layer_airy_solution() -> 
                 if exit == glass {
                     assert!(t > 0.0 && t < 1.0);
                 } else {
-                    assert_eq!(t, 0.0);
+                    assert!(none(t), "{t:e}");
                 }
             }
             for (r, t, want) in [(power.rs, power.ts, direct.ts), (power.rp, power.tp, direct.tp)] {
@@ -1586,7 +1589,7 @@ fn frustrated_tir_and_evanescent_exit_match_the_single_layer_airy_solution() -> 
                 if exit == glass {
                     assert!(t > 0.0 && t < 1.0);
                 } else {
-                    assert_eq!(t, 0.0);
+                    assert!(none(t), "{t:e}");
                 }
             }
             if exit == glass {

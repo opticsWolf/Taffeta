@@ -565,10 +565,12 @@ fn shared_path_cv_reduces_variance_by_at_least_10x_on_h2_facet_array() -> TestRe
             "{label}: map RMS variance ratio {:.1}x < 10x",
             res.variance_ratio.map_rms
         );
+        // Not `min_over_max`: one or two batches of the plain run reach the
+        // darkest cell, so its error bar jumps with a single rounding step.
         assert!(
-            res.variance_ratio.min_over_max >= 10.0,
-            "{label}: min/max variance ratio {:.1}x < 10x",
-            res.variance_ratio.min_over_max
+            res.variance_ratio.nine_point >= 10.0,
+            "{label}: nine-point variance ratio {:.1}x < 10x",
+            res.variance_ratio.nine_point
         );
         assert!(
             res.variance_ratio.cv >= 10.0,
@@ -766,7 +768,23 @@ fn crn_curved_vs_planar_correlates_and_stays_unbiased() -> TestResult {
 
 #[test]
 fn shared_path_cv_is_unbiased_over_256_seeds_on_reduced_h2() -> TestResult {
-    const SEEDS: usize = 256;
+    check_shared_path_cv_is_unbiased(256)
+}
+
+/// The same check with enough seeds to judge the rare cells too.
+#[test]
+#[ignore = "about half a minute; run with --release --ignored"]
+fn shared_path_cv_is_unbiased_over_16384_seeds_on_reduced_h2() -> TestResult {
+    check_shared_path_cv_is_unbiased(16_384)
+}
+
+/// Compares the mean over `seeds` runs with the exact map, cell by cell.
+///
+/// A cell is judged only if at least 20 runs left its usual value. In the
+/// darkest cell that happens for 2 of 256 seeds, and then the spread says
+/// nothing about the error of the mean.
+fn check_shared_path_cv_is_unbiased(seeds: usize) -> TestResult {
+    const MIN_EVENTS: usize = 20;
     let fix = reduced_h2()?;
     let rays = facet_discrete_rays(&fix, 3, 1)?;
     let eyebox = Eyebox::new(fix.eye, 8, 1, fix.extent_x, fix.extent_y, 1, 1)?;
@@ -785,14 +803,14 @@ fn shared_path_cv_is_unbiased_over_256_seeds_on_reduced_h2() -> TestResult {
     let ref_map: Vec<f64> = pol_eye.stokes_bins().unwrap().iter().map(|s| s.s0).collect();
     let ref_eff: f64 = ref_map.iter().sum();
 
-    let mut eff_samples = Vec::with_capacity(SEEDS);
-    let mut cell_samples: Vec<Vec<f64>> = (0..ref_map.len()).map(|_| Vec::with_capacity(SEEDS)).collect();
+    let mut eff_samples = Vec::with_capacity(seeds);
+    let mut cell_samples: Vec<Vec<f64>> = (0..ref_map.len()).map(|_| Vec::with_capacity(seeds)).collect();
     let target = TargetError::new(1e-9)
         .with_batch_rays(rays.len())
         .with_min_batches(4)
         .with_max_rays(rays.len() * 4);
 
-    for seed in 0..SEEDS {
+    for seed in 0..seeds {
         let cfg = TraceConfig::roulette(seed as u64 + 1)
             .with_eyebox(fix.eye)
             .with_energy_cutoff(1e-4)
@@ -812,27 +830,36 @@ fn shared_path_cv_is_unbiased_over_256_seeds_on_reduced_h2() -> TestResult {
         }
     }
 
-    let nf = SEEDS as f64;
+    let nf = seeds as f64;
     let mean_eff = eff_samples.iter().sum::<f64>() / nf;
     let se_eff = (eff_samples.iter().map(|&x| (x - mean_eff).powi(2)).sum::<f64>() / (nf * (nf - 1.0))).sqrt();
     assert!(
         (mean_eff - ref_eff).abs() <= 3.0 * se_eff + 1e-12,
-        "256-seed CV efficiency biased: mean={mean_eff:.6} vs ref={ref_eff:.6} (3*se={:.6})",
+        "{seeds}-seed CV efficiency biased: mean={mean_eff:.6} vs ref={ref_eff:.6} (3*se={:.6})",
         3.0 * se_eff
     );
 
+    let mut judged = 0;
     for (c, (&exact, samples)) in ref_map.iter().zip(&cell_samples).enumerate() {
-        if exact <= 1e-6 {
+        let mut sorted = samples.clone();
+        sorted.sort_by(f64::total_cmp);
+        let usual = sorted[seeds / 2];
+        let events = samples.iter().filter(|&&x| (x - usual).abs() > 1e-9 * usual).count();
+        if exact <= 1e-6 || events < MIN_EVENTS {
             continue;
         }
+        judged += 1;
         let m = samples.iter().sum::<f64>() / nf;
         let se = (samples.iter().map(|&x| (x - m).powi(2)).sum::<f64>() / (nf * (nf - 1.0))).sqrt();
         assert!(
             (m - exact).abs() <= 3.5 * se + 1e-12,
-            "256-seed CV bin {c} biased: mean={m:.6} vs ref={exact:.6} (3.5*se={:.6})",
+            "{seeds}-seed CV bin {c} biased: mean={m:.6e} vs ref={exact:.6e} (3.5*se={:.2e}, {events} events)",
             3.5 * se
         );
     }
+    // With many seeds every cell must be judged.
+    let needed = if seeds >= 16_384 { ref_map.len() } else { 5 };
+    assert!(judged >= needed, "only {judged} of {} cells judged", ref_map.len());
     Ok(())
 }
 

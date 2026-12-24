@@ -14,11 +14,15 @@
 //! A digest is a fingerprint, not a proof: it fails loudly if an energy, a
 //! field or a matrix entry changes, and it says nothing about which one did.
 //! That is the trade the exactness of the hot loop is worth here.
+//!
+//! Other platforms round `sin` and `cos` differently, so there the weighted sums
+//! of the same numbers are compared instead (`support/fingerprint.rs`).
 
 mod support;
 
 use std::sync::Arc;
 
+use support::fingerprint::Fingerprint;
 use support::{LAMBDA_NM, air, n_glass, table};
 
 use taffeta_core::geometry::Conic;
@@ -31,13 +35,9 @@ use taffeta_waveguide::{
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
-/// A five-word digest of one fixture's ledger buckets.
-type Digest = [u64; 5];
-
-/// The digest with default seed, as
-/// `acc = (acc ^ bits) * FNV-prime`, one word per bucket, in ray order.
-fn digest(results: &[taffeta_waveguide::TraceResult]) -> (Digest, u64) {
-    let mut acc: Digest = [0xcbf2_9ce4_8422_2325; 5];
+/// The fingerprint of the ledgers, one word per bucket, in ray order.
+fn digest(results: &[taffeta_waveguide::TraceResult]) -> (Fingerprint<5>, u64) {
+    let mut acc = Fingerprint::new();
     let mut interactions = 0;
     for result in results {
         let buckets = [
@@ -47,8 +47,8 @@ fn digest(results: &[taffeta_waveguide::TraceResult]) -> (Digest, u64) {
             result.escaped,
             result.cutoff,
         ];
-        for (word, value) in acc.iter_mut().zip(buckets) {
-            *word = (*word ^ value.to_bits()).wrapping_mul(0x100_0000_01b3);
+        for (word, value) in buckets.into_iter().enumerate() {
+            acc.mix(word, value);
         }
         interactions += u64::from(result.interactions);
     }
@@ -159,8 +159,7 @@ fn the_scalar_ledgers_are_bit_identical_to_the_recorded_ones() -> TestResult {
     let rays = expansion_batch()?;
     let (acc, interactions) = digest(&Tracer::new(&plate.scene, &config).trace(&rays)?);
     assert_eq!(interactions, 776, "expansion interactions");
-    assert_eq!(
-        acc,
+    acc.check(
         [
             0xdeb6_1d39_94a3_9625,
             0x18f2_3f3a_46fd_0825,
@@ -168,14 +167,20 @@ fn the_scalar_ledgers_are_bit_identical_to_the_recorded_ones() -> TestResult {
             0x7ba9_d3d8_68cf_c5a5,
             0xc1be_5783_7e28_8f85,
         ],
-        "expansion ledger"
+        [
+            0.379691879303961,
+            2.7736719743811903e-17,
+            0.0,
+            0.6196287663116986,
+            6.030181874403566e-12,
+        ],
+        "expansion ledger",
     );
 
     let (rimmed, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
     let (acc, interactions) = digest(&Tracer::new(&rimmed.scene, &config).trace(&rays)?);
     assert_eq!(interactions, 808, "rimmed expansion interactions");
-    assert_eq!(
-        acc,
+    acc.check(
         [
             0xdeb6_1d39_94a3_9625,
             0x18f2_3f3a_46fd_0825,
@@ -183,14 +188,20 @@ fn the_scalar_ledgers_are_bit_identical_to_the_recorded_ones() -> TestResult {
             0x7c34_d22d_5bfd_0ba5,
             0xc1be_5783_7e28_8f85,
         ],
-        "rimmed expansion ledger"
+        [
+            0.379691879303961,
+            2.7736719743811903e-17,
+            0.11996844350688377,
+            0.49966032280481476,
+            6.030181874403566e-12,
+        ],
+        "rimmed expansion ledger",
     );
 
     let (plate, rays) = sub_critical_batch()?;
     let (acc, interactions) = digest(&Tracer::new(&plate.scene, &config).trace(&rays)?);
     assert_eq!(interactions, 18_840, "fresnel slab interactions");
-    assert_eq!(
-        acc,
+    acc.check(
         [
             0x79b4_da79_586c_df65,
             0x5c23_e7b8_03c8_bf65,
@@ -198,14 +209,20 @@ fn the_scalar_ledgers_are_bit_identical_to_the_recorded_ones() -> TestResult {
             0x747c_a471_f1b6_7a40,
             0x3eef_3c80_a026_417e,
         ],
-        "fresnel slab ledger"
+        [
+            0.0,
+            1.3181934981928175e-13,
+            0.0,
+            1999.943511039211,
+            6.998016612391317e-10,
+        ],
+        "fresnel slab ledger",
     );
 
     let (scene, rays) = cascade_batch()?;
     let (acc, interactions) = digest(&Tracer::new(&scene, &config).trace(&rays)?);
     assert_eq!(interactions, 80_050, "cascade interactions");
-    assert_eq!(
-        acc,
+    acc.check(
         [
             0xf13a_72ab_586c_df65,
             0x79b4_da79_586c_df65,
@@ -213,14 +230,14 @@ fn the_scalar_ledgers_are_bit_identical_to_the_recorded_ones() -> TestResult {
             0x2536_d899_586c_df65,
             0x79b4_da79_586c_df65,
         ],
-        "cascade ledger"
+        [1472.7492889175917, 0.0, 0.0, 527.1942221223208, 0.0],
+        "cascade ledger",
     );
 
     let (plate, rays) = pipe_batch()?;
     let (acc, interactions) = digest(&Tracer::new(&plate.scene, &config).trace(&rays)?);
     assert_eq!(interactions, 4988, "light pipe interactions");
-    assert_eq!(
-        acc,
+    acc.check(
         [
             0xec42_7190_f725_c8c5,
             0x3702_7190_f725_c8c5,
@@ -228,7 +245,8 @@ fn the_scalar_ledgers_are_bit_identical_to_the_recorded_ones() -> TestResult {
             0x3702_7190_f725_c8c5,
             0x3702_7190_f725_c8c5,
         ],
-        "light pipe ledger"
+        [199.87637612290857, 0.0, 0.0, 0.0, 0.0],
+        "light pipe ledger",
     );
     Ok(())
 }
@@ -274,7 +292,7 @@ fn the_polarized_trace_is_bit_identical_to_the_recorded_one() -> TestResult {
     // light turns in (`turning_pair` in the tracer), and
     // `both_states_deliver_the_scalar_ledger_on_the_expansion_plate` pins the
     // result per ray.
-    let mut acc: Digest = [0xcbf2_9ce4_8422_2325; 5];
+    let mut acc = Fingerprint::<5>::new();
     let mut interactions = 0;
     for result in &results {
         let buckets = [
@@ -284,38 +302,37 @@ fn the_polarized_trace_is_bit_identical_to_the_recorded_one() -> TestResult {
             result.trace.escaped,
             result.trace.cutoff,
         ];
-        for (word, value) in acc.iter_mut().zip(buckets) {
-            *word = (*word ^ value.to_bits()).wrapping_mul(0x100_0000_01b3);
+        for (word, value) in buckets.into_iter().enumerate() {
+            acc.mix(word, value);
         }
         interactions += u64::from(result.trace.interactions);
-        acc[4] = (acc[4] ^ result.power().to_bits()).wrapping_mul(0x100_0000_01b3);
+        acc.mix(4, result.power());
         for value in &result.field {
-            acc[3] = (acc[3] ^ value.re.to_bits()).wrapping_mul(0x100_0000_01b3);
-            acc[3] = (acc[3] ^ value.im.to_bits()).wrapping_mul(0x100_0000_01b3);
+            acc.mix(3, value.re);
+            acc.mix(3, value.im);
         }
         for i in 0..3 {
             for j in 0..3 {
-                acc[2] = (acc[2] ^ result.prt[(i, j)].re.to_bits()).wrapping_mul(0x100_0000_01b3);
-                acc[2] = (acc[2] ^ result.prt[(i, j)].im.to_bits()).wrapping_mul(0x100_0000_01b3);
+                acc.mix(2, result.prt[(i, j)].re);
+                acc.mix(2, result.prt[(i, j)].im);
             }
         }
         for hit in &result.trace.detector_hits {
-            acc[1] = (acc[1] ^ hit.energy.to_bits()).wrapping_mul(0x100_0000_01b3);
-            acc[1] = (acc[1] ^ hit.point.x.to_bits()).wrapping_mul(0x100_0000_01b3);
+            acc.mix(1, hit.energy);
+            acc.mix(1, hit.point.x);
             if let Some(stokes) = hit.stokes {
                 for word in [stokes.s0, stokes.s1, stokes.s2, stokes.s3] {
-                    acc[0] = (acc[0] ^ word.to_bits()).wrapping_mul(0x100_0000_01b3);
+                    acc.mix(0, word);
                 }
             }
         }
         if let Some((s_hat, p_hat)) = result.basis {
-            acc[1] = (acc[1] ^ s_hat.x.to_bits()).wrapping_mul(0x100_0000_01b3);
-            acc[1] = (acc[1] ^ p_hat.y.to_bits()).wrapping_mul(0x100_0000_01b3);
+            acc.mix(1, s_hat.x);
+            acc.mix(1, p_hat.y);
         }
     }
     assert_eq!(interactions, 776, "polarized expansion interactions");
-    assert_eq!(
-        acc,
+    acc.check(
         [
             0x9cc3_b792_af2d_f6e5,
             0xab04_664d_81b0_f985,
@@ -323,7 +340,14 @@ fn the_polarized_trace_is_bit_identical_to_the_recorded_one() -> TestResult {
             0xb2cd_ace0_53ef_7e25,
             0xcfe2_8ad4_f15f_80e5,
         ],
-        "polarized expansion: fields, operators, Stokes and ledger"
+        [
+            1.2409171931054,
+            810.0756134381115,
+            69.09761132444551,
+            3.5839743895314498,
+            0.5372393807982861,
+        ],
+        "polarized expansion: fields, operators, Stokes and ledger",
     );
     Ok(())
 }

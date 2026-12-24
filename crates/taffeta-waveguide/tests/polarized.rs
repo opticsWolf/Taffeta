@@ -13,6 +13,7 @@ mod support;
 
 use std::sync::Arc;
 
+use support::fingerprint::Fingerprint;
 use support::{LAMBDA_NM, air, n_glass, table};
 
 use taffeta_core::coating::Coating;
@@ -696,12 +697,9 @@ fn a_scalar_eyebox_has_no_stokes_map_and_changes_nothing() -> TestResult {
 /// no eyebox — which the eyebox look-ahead must leave bit for bit alone. It is
 /// not a proof: it fails loudly if a bit of a field, a matrix entry or an energy
 /// moves, and says nothing about which one did.
-fn polarized_digest(results: &[PolarizedTraceResult]) -> [u64; 4] {
-    const PRIME: u64 = 0x100_0000_01b3;
-    let mut acc = [0xcbf2_9ce4_8422_2325_u64; 4];
-    let mut mix = |word: usize, value: f64| {
-        acc[word] = (acc[word] ^ value.to_bits()).wrapping_mul(PRIME);
-    };
+fn polarized_digest(results: &[PolarizedTraceResult]) -> Fingerprint<4> {
+    let mut acc = Fingerprint::new();
+    let mut mix = |word: usize, value: f64| acc.mix(word, value);
     for result in results {
         for value in [
             result.trace.delivered,
@@ -757,25 +755,35 @@ fn the_plain_polarized_draw_is_the_one_the_look_ahead_had_to_leave_alone() -> Te
         let traced = Tracer::new(&plate.scene, &config).trace_polarized(&rays, state)?;
         digests.push(polarized_digest(&traced));
     }
-    assert_eq!(
-        digests[0],
+    digests[0].check(
         [
             397807469908599483,
             2351125882242803655,
             11921362545073340028,
-            13691666049596752180
+            13691666049596752180,
         ],
-        "s state"
+        [
+            0.9393691008311618,
+            2.1290664246576343,
+            3.7369466074484756,
+            88.92130289284478,
+        ],
+        "s state",
     );
-    assert_eq!(
-        digests[1],
+    digests[1].check(
         [
             12931514566542838473,
             10063136089798989706,
             9243975751215411093,
-            12862603627251054805
+            12862603627251054805,
         ],
-        "p state"
+        [
+            0.8282579897200506,
+            0.1600281341967906,
+            3.386101088750895,
+            99.63736926496227,
+        ],
+        "p state",
     );
     Ok(())
 }
