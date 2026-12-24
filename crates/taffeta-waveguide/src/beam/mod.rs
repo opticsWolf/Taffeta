@@ -2433,13 +2433,28 @@ impl MergeWorklist {
         };
 
         let key_id = if let Some(id) = existing {
-            debug_assert!(
-                (self.entries[id].direction - direction).norm() <= 1e-12,
-                "beams with equal discrete MergeKey disagree in direction: {:?} vs {:?} (diff {:.3e})",
-                self.entries[id].direction,
-                direction,
-                (self.entries[id].direction - direction).norm()
-            );
+            let entry = &mut self.entries[id];
+            let mismatch = (entry.direction - direction).norm();
+            if mismatch > 1e-12 {
+                // At an edge that two faces share, rounding can leave a sliver on
+                // the wrong side. It then crosses a face twice, and the discrete
+                // key, which only knows the media, cannot tell. Such a sliver must
+                // not lend its direction to a real beam, nor take one.
+                if piece.is_rounding_sliver() {
+                    out.cutoff += piece.power();
+                    return;
+                }
+                let only_slivers = entry.arrangement.pieces.iter().all(ArrPiece::is_rounding_sliver);
+                debug_assert!(
+                    only_slivers,
+                    "beams with equal discrete MergeKey disagree in direction: {:?} vs {direction:?} (diff {mismatch:.3e})",
+                    entry.direction,
+                );
+                if only_slivers {
+                    out.cutoff += entry.arrangement.take().1;
+                    entry.direction = direction;
+                }
+            }
             id
         } else {
             let id = self.entries.len();
@@ -2598,6 +2613,51 @@ mod tests {
 
     fn air() -> Arc<dyn Material> {
         Arc::new(Constant::real("air", 1.0))
+    }
+
+    #[test]
+    fn a_rounding_sliver_neither_gives_nor_takes_a_direction() -> Result<()> {
+        // Seen on Linux and macOS: a 3.6e-14 mm sliver beyond the edge of an entry
+        // face refracted into it a second time and met the real beam's key.
+        let real_dir = Vec3::new(0.8, 0.0, 0.6);
+        let sliver_dir = Vec3::new(0.812_574_643_353_093_6, 0.0, 0.582_857_142_857_143_7);
+        let key = || MergeKey {
+            surface: 10,
+            outgoing_side: true,
+            direction_class: DirectionClass::launch(),
+            signature_exponents: None,
+        };
+        let piece = |width: f64, power: f64| {
+            let poly = aperture_to_poly(&Aperture::rectangular(width / 2.0, 1.0))
+                .ok_or_else(|| Error::InvalidParameter("rectangle".into()))?;
+            let density = power / poly.area();
+            ArrPiece::new(poly, density, None, 0.0).ok_or_else(|| Error::InvalidParameter("empty piece".into()))
+        };
+        let (width, tiny) = (3.6e-14, 1e-28);
+
+        for is_auto in [true, false] {
+            for sliver_first in [true, false] {
+                let mut worklist = MergeWorklist::new(is_auto);
+                let mut out = BeamResult::default();
+                let mut order = [(real_dir, piece(0.5, 0.25)?), (sliver_dir, piece(width, tiny)?)];
+                if sliver_first {
+                    order.reverse();
+                }
+                for (direction, p) in order {
+                    worklist.deposit(key(), direction, p, 1, 0, &mut out);
+                }
+                let id = worklist
+                    .pop_largest_valid()
+                    .ok_or_else(|| Error::InvalidParameter("nothing pending".into()))?;
+                let entry = &worklist.entries[id];
+                assert_eq!(entry.direction, real_dir, "auto {is_auto}, sliver first {sliver_first}");
+                assert_eq!(entry.arrangement.len(), 1);
+                assert!((entry.arrangement.total_power - 0.25).abs() < 1e-15);
+                assert!((out.cutoff - tiny).abs() < 1e-12 * tiny, "the sliver's power is booked");
+                assert!(worklist.pop_largest_valid().is_none_or(|next| next == id));
+            }
+        }
+        Ok(())
     }
 
     fn rect_detector_beam(x0: f64, x1: f64, y0: f64, y1: f64, power: f64) -> DetectorBeam {

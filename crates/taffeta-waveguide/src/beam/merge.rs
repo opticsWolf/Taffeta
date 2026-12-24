@@ -424,6 +424,12 @@ impl ArrPiece {
         })
     }
 
+    /// Whether this piece is only a rounding artefact, thinner than
+    /// [`SLIVER_DIM_MM`].
+    pub(crate) fn is_rounding_sliver(&self) -> bool {
+        is_sliver(&self.poly, self.area, 0.0)
+    }
+
     /// Total power carried by this piece.
     #[inline]
     pub(crate) fn power(&self) -> f64 {

@@ -703,6 +703,10 @@ pub const MIN_UNIFORMITY_BATCHES: usize = 8;
 /// subsamples. Use at least [`MIN_UNIFORMITY_BATCHES`] (`8`) independent
 /// batches before relying on uniformity error bars or stopping on a uniformity
 /// target.
+///
+/// Empty bins do not count towards `min`. So when only one or two batches reach
+/// a bin at all, leaving one out can empty it, the minimum jumps to another
+/// bin, and the error bars of `min / max` and `cv` say nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UniformityEstimate {
     /// Uniformity computed on the pooled mean map across all batches.
