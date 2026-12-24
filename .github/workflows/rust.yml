@@ -53,6 +53,8 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
       - run: cargo check -p taffeta-py --locked
+      # The workspace tests leave these two features out.
+      - run: cargo test -p taffeta-export --features png,pdf --locked
 
   viewer:
     # The viewer has its own workspace and lock file.
@@ -121,3 +123,4 @@ jobs:
         with:
           key: msrv
       - run: cargo check --workspace --all-targets --locked
+      - run: cargo check -p taffeta-export --features png,pdf --all-targets --locked
