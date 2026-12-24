@@ -10,6 +10,7 @@ mod support;
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 
+use support::bench::{Variant, interleave, time_ms};
 use support::{LAMBDA_NM, air, n_glass};
 
 use taffeta_core::coating::{FresnelCoating, IdealCoating};
@@ -501,5 +502,131 @@ fn unsuitable_detectors_and_late_sensors_are_refused() -> Fallible<()> {
         acc.accumulate_complete_group(&good.0, [&trace], 0, 0)?;
         assert!(acc.with_sensor(sensor.clone()).is_err());
     }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// F7 benches. One thread, as the detector's deposit is.
+// `cargo test --release -p taffeta-waveguide --test coherence_sensor -- --ignored --nocapture`
+// ---------------------------------------------------------------------------
+
+/// One deposit of `traces` into a fresh `bins`×`bins` detector over `±half` mm.
+fn filled(
+    setup: &(Scene, usize),
+    traces: &[PhasedBeamResult],
+    bins: usize,
+    half: f64,
+    mode: CoherenceMode,
+    sensor: Option<&ProjectingSensor>,
+) -> CoherenceDetector {
+    let mut acc = grid(setup.1, bins, half, mode, sensor).unwrap();
+    acc.accumulate_complete_group(&setup.0, traces, 0, 0).unwrap();
+    acc
+}
+
+/// An s-polarized wave over the square of half-width `half`, tilted by `theta`
+/// in the x-z plane. Every such wave has its field along y.
+fn s_wave(theta: f64, half: f64) -> Wave {
+    let (k, s, _) = triad(theta, 0.0);
+    Wave {
+        at: [0.0; 2],
+        half,
+        k,
+        e: as_complex(&s),
+    }
+}
+
+#[test]
+#[ignore = "F7 bench: run alone, in release"]
+fn f7_projecting_sensor_on_the_coherence_detector() -> Fallible<()> {
+    let setup = scene(Frame::identity());
+    let traces = [-0.03, -0.018, -0.006, 0.006, 0.018, 0.03]
+        .iter()
+        .map(|&theta| s_wave(theta, 0.9).trace(&setup))
+        .collect::<Fallible<Vec<_>>>()?;
+    let (bins, half) = (128, 0.8);
+    let bare = ProjectingSensor::new();
+    let modes = [
+        ("incoherent", CoherenceMode::Incoherent),
+        ("coherent", CoherenceMode::Coherent),
+        (
+            "partial_2nm",
+            CoherenceMode::PartiallyCoherent { spectral_width_nm: 2.0 },
+        ),
+    ];
+    let (setup, traces, bare) = (&setup, &traces, &bare);
+    let mut variants: Vec<Variant<'_>> = Vec::new();
+    for (name, mode) in modes {
+        // A field in the detector plane is not projected away, so the bare
+        // sensor reads what the plain detector reads.
+        let plain = filled(setup, traces, bins, half, mode, None);
+        let sensed = filled(setup, traces, bins, half, mode, Some(bare));
+        let peak = plain.energy_map().iter().fold(0.0_f64, |a, &b| a.max(b));
+        assert!(peak > 0.0);
+        for (a, b) in plain.energy_map().iter().zip(sensed.signal_map()) {
+            assert!((a - b).abs() <= 1e-12 * peak, "{name}: {a} vs {b}");
+        }
+        for (kind, sensor) in [("plain", None), ("sensor", Some(bare))] {
+            variants.push((
+                format!("{name}_{kind}"),
+                Box::new(move || time_ms(|| filled(setup, traces, bins, half, mode, sensor)).0),
+            ));
+        }
+    }
+    interleave("coherent_sensor beams=6 cells=128x128", 9, variants);
+    Ok(())
+}
+
+#[test]
+#[ignore = "F7 bench: run alone, in release"]
+fn f7_partial_coherence_against_fringes_per_cell() -> Fallible<()> {
+    let setup = scene(Frame::identity());
+    let (bins, half) = (32, 1.6);
+    let cell = 2.0 * half / 32.0;
+    // Narrow enough that the two waves stay coherent across the whole grid.
+    let partial = CoherenceMode::PartiallyCoherent { spectral_width_nm: 0.1 };
+    let fringes = [0.1, 1.0, 10.0, 100.0];
+    let mut cases = Vec::new();
+    for m in fringes {
+        // `m` fringe periods across one cell, along x.
+        let theta = (m * LAMBDA_NM * 1e-6 / cell).asin();
+        let traces = [s_wave(0.0, 1.8).trace(&setup)?, s_wave(theta, 1.8).trace(&setup)?];
+        let reference = filled(&setup, &traces, bins, half, CoherenceMode::Incoherent, None);
+        for (mode, name, allowed) in [
+            // A cosine over `m` periods averages to at most 1/(πm) of its
+            // amplitude. The envelope of the partial mode may add one more
+            // such edge term.
+            (CoherenceMode::Coherent, "coherent", 1.0 / (std::f64::consts::PI * m)),
+            (partial, "partial", 2.0 / (std::f64::consts::PI * m)),
+        ] {
+            let got = filled(&setup, &traces, bins, half, mode, None);
+            let worst = got
+                .energy_map()
+                .iter()
+                .zip(reference.energy_map())
+                .map(|(a, b)| (a - b).abs() / b)
+                .fold(0.0_f64, f64::max);
+            println!("check: {name} fringes_per_cell={m} worst |I - I_inc| / I_inc = {worst:.3e}");
+            assert!(worst <= allowed.min(1.0) + 1e-9, "{name} {m}: {worst}");
+            // Below one fringe per cell the fringes are resolved.
+            assert!(m >= 1.0 || worst > 0.5, "{name} {m}: {worst}");
+        }
+        cases.push((m, traces));
+    }
+    let setup = &setup;
+    let mut variants: Vec<Variant<'_>> = Vec::new();
+    for (m, traces) in &cases {
+        for (name, mode) in [
+            ("partial", partial),
+            ("coherent", CoherenceMode::Coherent),
+            ("incoherent", CoherenceMode::Incoherent),
+        ] {
+            variants.push((
+                format!("{name}_fringes_{m}"),
+                Box::new(move || time_ms(|| filled(setup, traces, bins, half, mode, None)).0),
+            ));
+        }
+    }
+    interleave("fringes_per_cell beams=2 cells=32x32", 9, variants);
     Ok(())
 }

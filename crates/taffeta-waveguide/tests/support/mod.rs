@@ -6,6 +6,7 @@
 
 #![allow(dead_code)]
 
+pub mod bench;
 pub mod fingerprint;
 pub mod oracle;
 pub mod planes;

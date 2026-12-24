@@ -17,6 +17,10 @@ use taffeta::seq::field::Field;
 use taffeta::waveguide::roof::N_BK7_ND;
 use taffeta::waveguide::{RoofCoating, RoofPrism, RoofedFace, SceneSurface, amici_roof, amici_roof_with_coating};
 
+#[path = "../../taffeta-waveguide/tests/support/bench.rs"]
+mod bench;
+use bench::{Variant, interleave, time_ms};
+
 fn amici_routes(amici: &RoofPrism) -> [[usize; 4]; 2] {
     let entrance = amici.surface(RoofedFace::Entrance).expect("entrance");
     let exit = amici.surface(RoofedFace::Exit).expect("exit");
@@ -274,5 +278,94 @@ fn a_phase_correcting_stack_recovers_the_amici_mtf() -> Result<(), Box<dyn std::
         assert!(mtf > ideal.2 - 1e-4);
     }
     assert!((coated.2 - table.2).abs() < 1e-5);
+    Ok(())
+}
+
+/// F7: the Jones pupil bridge and the ridge mask. The trace is serial, so
+/// there is one thread count.
+#[test]
+#[ignore = "F7 bench: run alone, in release"]
+fn f7_jones_pupil_bridge_and_ridge_mask() -> taffeta::Result<()> {
+    let mut amici = amici_roof(30.0, 20.0)?;
+    let routes = amici_routes(&amici);
+    let route_slices = routes.each_ref().map(<[_; 4]>::as_slice);
+    let base = amici_pupil_spec(&mut amici, &route_slices)?;
+    let ridge = amici.ridge();
+    let scene = amici.scene();
+    let input = JonesVector::linear_at(-PI / 4.0);
+    // 64 samples a side repeat more often, so both sizes take about as long.
+    for (size, repeats) in [(64, 16), (256, 1)] {
+        let mut spec = base.clone();
+        spec.size = size;
+        let pitch = spec.diameter_mm / (size - 1) as f64;
+        let masked = |width_mm: f64| {
+            let mut spec = spec.clone();
+            spec.ridge = (width_mm > 0.0).then_some(RidgeMask { ridge, width_mm });
+            spec
+        };
+        let specs = [
+            ("no_ridge", masked(0.0)),
+            ("ridge_20um", masked(0.02)),
+            ("ridge_8_pitches", masked(8.0 * pitch)),
+        ];
+        let pupils = specs
+            .iter()
+            .map(|(_, spec)| trace_prism_pupil(scene, spec))
+            .collect::<taffeta::Result<Vec<_>>>()?;
+        // The mask only removes light: a cell it does not touch is bit for bit
+        // the unmasked one.
+        for ((name, _), pupil) in specs.iter().zip(&pupils) {
+            let (mut whole, mut part, mut dark) = (0, 0, 0);
+            for (sample, plain) in pupil.samples().iter().zip(pupils[0].samples()) {
+                match sample {
+                    Some(sample) if sample.ridge_amplitude == 1.0 => {
+                        whole += 1;
+                        assert_eq!(Some(*sample), *plain);
+                    }
+                    Some(_) => part += 1,
+                    None => dark += 1,
+                }
+            }
+            println!("check: pupil size={size} {name} open={whole} partial={part} dark={dark}");
+            assert_eq!(whole + part + dark, size * size);
+            assert_eq!(part + dark == 0, *name == "no_ridge");
+        }
+        let variants: Vec<Variant<'_>> = specs
+            .iter()
+            .map(|(name, spec)| {
+                let run = move || {
+                    time_ms(|| {
+                        for _ in 0..repeats {
+                            std::hint::black_box(trace_prism_pupil(scene, spec).expect("pupil"));
+                        }
+                    })
+                    .0
+                };
+                (name.to_string(), Box::new(run) as Box<dyn FnMut() -> f64 + Send>)
+            })
+            .collect();
+        interleave(&format!("jones_pupil_trace size={size} pupils={repeats}"), 7, variants);
+
+        let variants: Vec<Variant<'_>> = specs
+            .iter()
+            .zip(&pupils)
+            .map(|((name, _), pupil)| {
+                let run = move || {
+                    time_ms(|| {
+                        for _ in 0..16 * repeats {
+                            std::hint::black_box(pupil.for_polarization(input).expect("jones pupil"));
+                        }
+                    })
+                    .0
+                };
+                (name.to_string(), Box::new(run) as Box<dyn FnMut() -> f64 + Send>)
+            })
+            .collect();
+        interleave(
+            &format!("jones_pupil_for_polarization size={size} calls={}", 16 * repeats),
+            7,
+            variants,
+        );
+    }
     Ok(())
 }
