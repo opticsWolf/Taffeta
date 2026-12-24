@@ -74,7 +74,9 @@ mod poly;
 pub mod reweight;
 mod visibility;
 
-pub use coherence::{CoherenceDetector, CoherenceMode, gaussian_coherence_length_mm, gaussian_coherence_weight};
+pub use coherence::{
+    CoherenceDetector, CoherenceLedger, CoherenceMode, gaussian_coherence_length_mm, gaussian_coherence_weight,
+};
 pub use reweight::{
     CoatingDesign, PolarizedReweightResult, PolarizedReweightStats, PolarizedReweightTable, PolarizedReweightWorkspace,
     RegionKey, ScalarDesign, ScalarReweightResult, ScalarReweightStats, ScalarReweightTable, SourcePolarization,

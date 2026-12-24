@@ -5,8 +5,8 @@
 //! of its power. This module is the opt-in alternative that answers "what does
 //! a flat sensor read". It keeps only the field component lying *in* the
 //! detector plane and books the axial rest as projected away. Nothing here runs
-//! unless a caller builds a [`SensorMap`]; the eyebox and
-//! [`CoherenceDetector`](crate::CoherenceDetector) are unchanged.
+//! unless a caller builds a [`SensorMap`] or gives a
+//! [`CoherenceDetector`](crate::CoherenceDetector) a sensor.
 //!
 //! # The model, in order
 //!
@@ -39,11 +39,12 @@
 //! incidence that is the eyebox's rotation frame. For arrival along `−z` the
 //! eyebox reads in `(x, −y)`, so its `S₂` and `S₃` have the opposite sign there.
 //!
-//! # Incoherent only
+//! # Interference
 //!
-//! Every hit adds its *power* response, so no two hits interfere, whatever
-//! their wavelength, source point or launch state. Coherent summation stays
-//! with [`CoherenceDetector`](crate::CoherenceDetector).
+//! In a [`SensorMap`] every hit adds its *power* response, so no two hits
+//! interfere, whatever their wavelength, source point or launch state.
+//! [`CoherenceDetector::with_sensor`](crate::CoherenceDetector::with_sensor)
+//! applies the same model to polygon beams before their fields are summed.
 
 use std::sync::Arc;
 
@@ -55,7 +56,7 @@ use taffeta_core::polarization::{ComplexField, JonesMatrix, JonesVector, Stokes,
 use taffeta_core::{Frame, Material, Vec2, Vec3};
 
 use crate::error::{Error, Result};
-use crate::scene::{Rehit, Scene, SurfaceRole};
+use crate::scene::{Rehit, Scene, SceneSurface, SurfaceRole};
 use crate::trace::TraceResult;
 
 /// How far a principal transmittance may exceed one from round-off alone.
@@ -439,6 +440,25 @@ impl SensorResponse {
     }
 }
 
+/// The scene surface `id`, if a sensor can stand there: a plain planar
+/// detector that absorbs everything and has no coating of its own.
+pub(crate) fn plain_detector(scene: &Scene, id: usize) -> Result<&SceneSurface> {
+    scene
+        .surface(id)
+        .filter(|surface| {
+            surface.role == SurfaceRole::Detector
+                && surface.surface.interaction.kind() == InteractionKind::Absorb
+                && Rehit::of(&surface.surface) == Rehit::Never
+                && surface.surface.coating.is_none()
+                && surface.surface.interaction.coating().is_none()
+        })
+        .ok_or_else(|| {
+            Error::InvalidParameter(format!(
+                "projecting sensor surface {id} must be a plain planar detector"
+            ))
+        })
+}
+
 /// Where the power sent to a [`SensorMap`] went.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SensorLedger {
@@ -532,21 +552,7 @@ impl SensorMap {
     /// absorber in the scene, a hit on it has no field (a scalar trace), or
     /// [`ProjectingSensor::expose`] refuses it.
     pub fn accumulate(&mut self, scene: &Scene, result: &TraceResult, wavelength_nm: f64) -> Result<()> {
-        let detector = scene
-            .surface(self.detector)
-            .filter(|surface| {
-                surface.role == SurfaceRole::Detector
-                    && surface.surface.interaction.kind() == InteractionKind::Absorb
-                    && Rehit::of(&surface.surface) == Rehit::Never
-                    && surface.surface.coating.is_none()
-                    && surface.surface.interaction.coating().is_none()
-            })
-            .ok_or_else(|| {
-                Error::InvalidParameter(format!(
-                    "projecting sensor surface {} must be a plain planar detector",
-                    self.detector
-                ))
-            })?;
+        let detector = plain_detector(scene, self.detector)?;
         let frame = &detector.surface.frame;
         let mut exposures = Vec::with_capacity(result.detector_hits.len());
         for hit in result.detector_hits.iter().filter(|hit| hit.surface == self.detector) {

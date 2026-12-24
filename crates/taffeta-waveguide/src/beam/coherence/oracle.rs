@@ -35,9 +35,9 @@ fn label(detector: &CoherenceDetector, scene: &Scene, trace: &PhasedBeamResult, 
         source_point: tags.0,
         polarization_state: tags.1,
     };
-    let mut prepared = Prepared::Field(Vec::new());
+    let mut prepared = detector.nothing_prepared();
     detector.prepare(scene, trace, &mut prepared).unwrap();
-    let Prepared::Field(beams) = prepared else {
+    let PreparedBeams::Field(beams) = prepared.beams else {
         unreachable!("asked for fields")
     };
     beams.into_iter().map(|beam| Labeled { key, beam }).collect()
@@ -392,6 +392,34 @@ fn crossing_beams_agree_with_the_full_recompute() {
             let cell_um = 2e3 * half / f64::from(u32::try_from(bins).unwrap());
             println!("{mode:?}, {cell_um:.2} um cells: {worst:.1e}; the centroid rule was off by {old:.1e}");
             assert!(worst < 1e-12, "{worst:.3e}");
+        }
+    }
+}
+
+/// A digest of the maps in every mode, to compare two builds on one machine.
+#[test]
+#[ignore = "prints a digest; compares nothing"]
+fn print_map_digest() {
+    let (scene, id) = expander();
+    let (crossing, crossing_id, crossing_traces) = crossing_traces();
+    for mode in [CoherenceMode::Incoherent, CoherenceMode::Coherent, PARTIAL] {
+        let mut parallel = empty(id, mode);
+        for (trace, tags) in interleaved(&scene) {
+            parallel.accumulate(&scene, &trace, tags.0, tags.1).unwrap();
+        }
+        let mut crossed = CoherenceDetector::new(crossing_id, 9, 7, (-0.6, 0.6), (-0.5, 0.6), mode).unwrap();
+        for trace in &crossing_traces {
+            crossed.accumulate(&crossing, trace, 0, 0).unwrap();
+        }
+        for (name, detector) in [("parallel", parallel), ("crossing", crossed)] {
+            let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+            let stokes = detector.stokes_map().iter().flat_map(|s| [s.s0, s.s1, s.s2, s.s3]);
+            for value in detector.energy_map().iter().copied().chain(stokes) {
+                for byte in value.to_le_bytes() {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+            println!("digest {mode:?} {name}: {hash:016x}");
         }
     }
 }
