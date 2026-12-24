@@ -1,0 +1,451 @@
+// Tests are allowed to expect: a wrong number is a failed assertion.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+//! Second-order lens ghosts against hand derivations and against real rays.
+//!
+//! The references do not use the crate's matrices. The thin-lens ones are closed
+//! forms; the thick doublet is worked in the textbook Cartesian convention, with
+//! object and image distances signed along a fixed `z`, where the engine unfolds
+//! the path instead.
+//!
+//! The timing is a release test:
+//! `cargo test --release -p taffeta-seq --test ghost -- --ignored --nocapture --test-threads=1`
+
+use std::f64::consts::PI;
+use std::hint::black_box;
+use std::sync::Arc;
+use std::time::Instant;
+
+use taffeta_core::coating::IdealCoating;
+use taffeta_core::material::MaterialLibrary;
+use taffeta_core::{Ray, Vec3, fresnel};
+use taffeta_seq::analysis::{GhostAnalysis, GhostLeg, GhostOptions, GhostPath, GhostScreen, GhostSite, ghost_system};
+use taffeta_seq::builder::{Row, SystemBuilder};
+use taffeta_seq::system::{Conjugate, SequentialSystem};
+use taffeta_seq::trace;
+
+const NM: f64 = 587.5618;
+
+fn build(builder: SystemBuilder, image_mm: f64) -> SequentialSystem {
+    builder
+        .build(&MaterialLibrary::new())
+        .expect("builds")
+        .with_image_plane(image_mm, None)
+        .expect("image")
+}
+
+fn singlet(r1: f64, r2: f64, thickness: f64, n: f64, image_mm: f64) -> SequentialSystem {
+    build(
+        SystemBuilder::new()
+            .row(Row::new(r1, thickness).index(n).semi_diameter(5.0).stop())
+            .row(Row::new(r2, image_mm)),
+        image_mm,
+    )
+}
+
+/// A crown-first cemented doublet of about 100 mm focal length.
+const DOUBLET_R: [f64; 3] = [61.0, -44.0, -130.0];
+const DOUBLET_N: [f64; 4] = [1.0, 1.5168, 1.6727, 1.0];
+const DOUBLET_T: [f64; 2] = [6.0, 2.5];
+const DOUBLET_IMAGE: f64 = 95.0;
+
+fn doublet(thickness: [f64; 2]) -> SequentialSystem {
+    build(
+        SystemBuilder::new()
+            .row(
+                Row::new(DOUBLET_R[0], thickness[0])
+                    .index(DOUBLET_N[1])
+                    .semi_diameter(8.0)
+                    .stop(),
+            )
+            .row(Row::new(DOUBLET_R[1], thickness[1]).index(DOUBLET_N[2]))
+            .row(Row::new(DOUBLET_R[2], DOUBLET_IMAGE)),
+        DOUBLET_IMAGE,
+    )
+}
+
+/// Six surfaces, 15 ghosts.
+fn triplet() -> SequentialSystem {
+    build(
+        SystemBuilder::new()
+            .row(Row::new(30.0189, 4.0).index(1.62041))
+            .row(Row::new(-63.0945, 4.21698))
+            .row(Row::new(-18.2466, 4.0).index(1.62004))
+            .row(Row::new(31.338, 2.17393).semi_diameter(4.0).stop())
+            .row(Row::new(623.507, 4.0).index(1.62041))
+            .row(Row::new(-16.4225, 43.5928)),
+        43.5928,
+    )
+}
+
+fn paths(n: usize) -> impl Iterator<Item = GhostPath> {
+    (0..n).flat_map(|first| (0..first).map(move |second| GhostPath { first, second }))
+}
+
+fn close(got: f64, want: f64, tolerance: f64, what: &str) {
+    assert!(
+        (got - want).abs() <= tolerance * want.abs().max(1.0),
+        "{what}: {got} against {want}"
+    );
+}
+
+/// The focus of the ghost behind the last surface, by conjugates measured along
+/// a fixed `z` axis: `n'/s' = n/s + (n' − n)/R` at a refraction and
+/// `1/s' = 2/R − 1/s` at a reflection, whichever way the light runs.
+fn focus_by_conjugates(path: GhostPath, radii: &[f64], n: &[f64], gaps: &[f64]) -> f64 {
+    let z: Vec<f64> = std::iter::once(0.0)
+        .chain(gaps.iter().scan(0.0, |z, gap| {
+            *z += gap;
+            Some(*z)
+        }))
+        .collect();
+    // Position of the current image on the axis; the object is at infinity.
+    let mut image = f64::NEG_INFINITY;
+    let refract = |image: &mut f64, k: usize, from: f64, to: f64| {
+        let vergence = from / (*image - z[k]) + (to - from) / radii[k];
+        *image = z[k] + to / vergence;
+    };
+    let reflect = |image: &mut f64, k: usize| {
+        *image = z[k] + 1.0 / (2.0 / radii[k] - 1.0 / (*image - z[k]));
+    };
+    for k in 0..path.first {
+        refract(&mut image, k, n[k], n[k + 1]);
+    }
+    reflect(&mut image, path.first);
+    for k in (path.second + 1..path.first).rev() {
+        refract(&mut image, k, n[k + 1], n[k]);
+    }
+    reflect(&mut image, path.second);
+    for k in path.second + 1..radii.len() {
+        refract(&mut image, k, n[k], n[k + 1]);
+    }
+    image - z[radii.len() - 1]
+}
+
+#[test]
+fn a_thin_singlets_ghost_focuses_at_a_seventh_of_its_focal_length() {
+    // Two inner reflections give a thin lens the power (3n − 1)(c₁ − c₂), so the
+    // ghost focuses at f·(n − 1)/(3n − 1): f/7 for n = 1.5.
+    for n in [1.5, 1.7] {
+        let f = 1.0 / ((n - 1.0) * (1.0 / 80.0 + 1.0 / 120.0));
+        let screen = GhostScreen::new(&singlet(80.0, -120.0, 0.0, n, f), NM).expect("screen");
+        assert_eq!((screen.surfaces, screen.ghosts.len()), (2, 1));
+        let ghost = &screen.ghosts[0];
+        let focus = f + ghost.image_defocus_mm.expect("focus");
+        close(focus, f * (n - 1.0) / (3.0 * n - 1.0), 1e-12, "thin ghost");
+        // It lies in front of the image, and so is on the path, in air.
+        assert_eq!(ghost.foci.len(), 1);
+        assert!(!ghost.foci[0].in_element);
+        close(ghost.foci[0].distance_mm, focus, 1e-12, "focus on the path");
+        // Similar triangles from the 5 mm pupil.
+        close(ghost.image_radius_mm, 5.0 * (f / focus - 1.0), 1e-12, "spot");
+    }
+}
+
+#[test]
+fn a_thin_doublets_ghosts_have_the_closed_form_powers() {
+    // In contact, a reflection pair adds 2n(c_a − c_b) for every glass between
+    // the two mirrors to the power of the doublet itself.
+    let [c1, c2, c3] = DOUBLET_R.map(f64::recip);
+    let [_, n1, n2, _] = DOUBLET_N;
+    let power = (n1 - 1.0) * (c1 - c2) + (n2 - 1.0) * (c2 - c3);
+    let crown = 2.0 * n1 * (c1 - c2);
+    let flint = 2.0 * n2 * (c2 - c3);
+    let screen = GhostScreen::new(&doublet([0.0, 0.0]), NM).expect("screen");
+    for (first, second, extra) in [(1, 0, crown), (2, 1, flint), (2, 0, crown + flint)] {
+        let ghost = screen.get(GhostPath { first, second }).expect("ghost");
+        let focus = DOUBLET_IMAGE + ghost.image_defocus_mm.expect("focus");
+        close(focus, 1.0 / (power + extra), 1e-11, "thin doublet ghost");
+    }
+}
+
+#[test]
+fn a_thick_doublets_ghosts_match_the_conjugate_equations() {
+    let screen = GhostScreen::new(&doublet(DOUBLET_T), NM).expect("screen");
+    assert_eq!(screen.ghosts.len(), 3);
+    for path in paths(3) {
+        let ghost = screen.get(path).expect("ghost");
+        let got = DOUBLET_IMAGE + ghost.image_defocus_mm.expect("focus");
+        let want = focus_by_conjugates(path, &DOUBLET_R, &DOUBLET_N, &DOUBLET_T);
+        println!("doublet ghost {path:?}: focus {got:.6} mm behind the last vertex");
+        close(got, want, 1e-11, "thick doublet ghost");
+    }
+}
+
+/// Where a real ray at height `h` crosses the axis, from the image plane.
+fn real_defocus(system: &SequentialSystem, path: GhostPath, h: f64) -> f64 {
+    let ghost = ghost_system(system, path).expect("ghost").resolve().expect("resolves");
+    let ray = Ray::new(Vec3::new(0.0, h, -5.0), Vec3::z(), NM, 1.0).expect("ray");
+    let end = trace::trace_through(&ghost, &ray).expect("reaches the image");
+    let hit = end.record_at_image(&ghost).expect("image");
+    -hit.local.y * hit.incoming.z / hit.incoming.y
+}
+
+#[test]
+fn paraxial_foci_are_the_limit_of_real_rays() {
+    for (name, system, n) in [("doublet", doublet(DOUBLET_T), 3), ("triplet", triplet(), 6)] {
+        let screen = GhostScreen::new(&system, NM).expect("screen");
+        assert_eq!(screen.ghosts.len(), n * (n - 1) / 2);
+        let mut worst = 0.0_f64;
+        for path in paths(n) {
+            let paraxial = screen.get(path).expect("ghost").image_defocus_mm.expect("focus");
+            let error = |h: f64| (real_defocus(&system, path, h) - paraxial).abs();
+            let (coarse, fine) = (error(0.04), error(0.02));
+            worst = worst.max(fine / paraxial.abs());
+            assert!(fine < 1e-3 * paraxial.abs(), "{name} {path:?}: {fine} of {paraxial}");
+            // What is left is third-order aberration: it falls as h².
+            assert!((coarse / fine - 4.0).abs() < 0.1, "{name} {path:?}: {coarse} / {fine}");
+        }
+        println!("{name}: worst relative focus error at h = 0.02 mm is {worst:.2e}");
+    }
+}
+
+#[test]
+fn every_ghost_carries_its_coating_product() {
+    let (r, t) = (0.02_f64, 0.95_f64);
+    let mut system = triplet();
+    for row in system.surfaces.iter_mut().take(6) {
+        row.surface.coating = Some(Arc::new(IdealCoating {
+            reflectance: r,
+            transmittance: t,
+        }));
+    }
+    let options = GhostOptions {
+        top_k: usize::MAX,
+        // Narrow, so that no aperture and no total reflection takes a ray.
+        pupil_radius_mm: Some(0.2),
+        rings: 6,
+        ..GhostOptions::default()
+    };
+    let analysis = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
+    assert_eq!(analysis.traced.len(), 15);
+    for ghost in &analysis.traced {
+        let GhostPath { first, second } = ghost.path;
+        // Refractions: up to the first mirror, back to the second, on to the end.
+        let refractions = first + (first - second - 1) + (5 - second);
+        let want = r * r * t.powi(i32::try_from(refractions).unwrap());
+        let image = ghost.image.expect("light at the image");
+        close(image.power / want, 1.0, 1e-12, "image power");
+        // The second mirror is lit before it takes its own share.
+        let lit = ghost
+            .stations
+            .iter()
+            .find(|s| {
+                matches!(
+                    s.site,
+                    GhostSite::Surface {
+                        leg: GhostLeg::SecondReflection,
+                        ..
+                    }
+                )
+            })
+            .expect("second reflection");
+        let want = r * t.powi(i32::try_from(first + first - second - 1).unwrap());
+        close(lit.light.power / want, 1.0, 1e-12, "power on the second mirror");
+    }
+}
+
+#[test]
+fn bare_glass_reflects_by_fresnel_and_agrees_with_the_sequential_trace() {
+    let system = doublet(DOUBLET_T);
+    let options = GhostOptions {
+        top_k: 3,
+        pupil_radius_mm: Some(1e-3),
+        rings: 2,
+        ..GhostOptions::default()
+    };
+    let analysis = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
+    let normal = |a: f64, b: f64| ((a - b) / (a + b)).powi(2);
+    for ghost in &analysis.traced {
+        let screened = analysis.screen.get(ghost.path).expect("ghost");
+        for (got, k) in [
+            (screened.reflectance.0, ghost.path.first),
+            (screened.reflectance.1, ghost.path.second),
+        ] {
+            let want = normal(DOUBLET_N[k], DOUBLET_N[k + 1]);
+            assert!((got / want - 1.0).abs() < 1e-6, "{got} against {want}");
+        }
+        let path = ghost_system(&system, ghost.path).unwrap().resolve().unwrap();
+        let ray = Ray::new(Vec3::new(0.0, 0.0, -5.0), Vec3::z(), NM, 1.0).unwrap();
+        let axial = trace::trace_through(&path, &ray).unwrap().throughput;
+        close(ghost.image.expect("image").power / axial, 1.0, 1e-7, "throughput");
+    }
+}
+
+#[test]
+fn a_plates_ghost_keeps_the_beams_size_and_its_share_of_the_light() {
+    // Collimated through a plate, nothing focuses, so every light level is known.
+    let system = singlet(0.0, 0.0, 10.0, 1.5, 20.0);
+    let analysis = GhostAnalysis::compute(&system, NM, &GhostOptions::default()).expect("analysis");
+    let ghost = &analysis.screen.ghosts[0];
+    assert!(ghost.foci.is_empty() && ghost.image_defocus_mm.is_none());
+    let r = fresnel::power(1.0, 1.5.into(), 1.0).r();
+    close(ghost.score * PI * 25.0 / (r * r), 1.0, 1e-12, "score");
+    let traced = &analysis.traced[0];
+    let image = traced.image.expect("image");
+    close(
+        image.concentration / (r * r * (1.0 - r).powi(2)),
+        1.0,
+        1e-9,
+        "concentration",
+    );
+    assert!(image.diffraction_peak.is_none());
+    assert!(analysis.findings.is_empty());
+}
+
+#[test]
+fn a_ghost_that_focuses_inside_the_glass_is_a_finding() {
+    // The rear face is a concave mirror of 20 mm radius seen from the glass: the
+    // beam comes to a focus about 9 mm in front of it, inside the 15 mm lens.
+    let system = singlet(50.0, -20.0, 15.0, 1.5, 30.0);
+    let path = GhostPath { first: 1, second: 0 };
+    // Not even in the top K: the internal focus alone selects it.
+    let options = GhostOptions {
+        top_k: 0,
+        pupil_radius_mm: Some(1.0),
+        ..GhostOptions::default()
+    };
+    let analysis = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
+    let screened = analysis.screen.get(path).expect("ghost");
+    // By conjugates: n/s' = (n − 1)/50 behind the front face, then the mirror.
+    let s = 1.5 / (0.5 / 50.0) - 15.0;
+    let want = -1.0 / (2.0 / -20.0 - 1.0 / s);
+    let paraxial = screened.foci[0];
+    close(paraxial.distance_mm, want, 1e-12, "paraxial focus");
+    assert!(paraxial.in_element);
+    assert_eq!((paraxial.after_surface, paraxial.leg), (1, GhostLeg::FirstReflection));
+
+    let finding = analysis
+        .findings
+        .iter()
+        .find(|f| matches!(f.station.site, GhostSite::InElement(_)))
+        .expect("the focus is reported");
+    let GhostSite::InElement(real) = finding.station.site else {
+        unreachable!()
+    };
+    assert!(
+        (real.distance_mm - want).abs() < 0.05,
+        "{} against {want}",
+        real.distance_mm
+    );
+    let light = finding.station.light;
+    println!("focus at {:.4} mm (paraxial {want:.4}): {light:?}", real.distance_mm);
+    // 4 % of the beam, yet far brighter than the beam that came in, and no
+    // brighter than diffraction lets it be.
+    assert!(light.power > 0.035 && light.power < 0.04);
+    assert!(light.concentration > 100.0);
+    assert!(light.peak() <= light.diffraction_peak.expect("near a focus"));
+
+    let off = GhostOptions {
+        trace_internal_foci: false,
+        ..options
+    };
+    let none = GhostAnalysis::compute(&system, NM, &off).expect("analysis");
+    assert!(none.traced.is_empty() && none.findings.is_empty());
+}
+
+#[test]
+fn ranking_follows_the_coating() {
+    let bare = GhostScreen::new(&triplet(), NM).expect("screen");
+    assert!(bare.ghosts.windows(2).all(|w| w[0].score >= w[1].score));
+    let worst = bare.ghosts[0].path;
+    // Coat both of its surfaces and it drops by the square of the improvement.
+    let mut system = triplet();
+    for k in [worst.first, worst.second] {
+        system.surfaces[k].surface.coating = Some(Arc::new(IdealCoating {
+            reflectance: 1e-4,
+            transmittance: 0.9999,
+        }));
+    }
+    let coated = GhostScreen::new(&system, NM).expect("screen");
+    assert_ne!(coated.ghosts[0].path, worst);
+    let ghost = coated.get(worst).expect("ghost");
+    close(ghost.score * ghost.image_area_mm2, 1e-8, 1e-20, "R product");
+}
+
+#[test]
+fn a_finite_object_and_an_early_reflection_use_the_nominal_pupil() {
+    // The stop is the last surface, so ghost (1, 0) reflects before reaching it.
+    let system = build(
+        SystemBuilder::new()
+            .with_conjugate(Conjugate::Finite { distance_mm: 200.0 })
+            .row(Row::new(80.0, 5.0).index(1.5))
+            .row(Row::new(-80.0, 10.0))
+            .row(Row::new(0.0, 150.0).semi_diameter(4.0).stop()),
+        150.0,
+    );
+    let screen = GhostScreen::new(&system, NM).expect("screen");
+    let ghost = screen.get(GhostPath { first: 1, second: 0 }).expect("ghost");
+    assert!(ghost.image_defocus_mm.is_some());
+    let nominal = GhostAnalysis::compute(&system, NM, &GhostOptions::default()).expect("analysis");
+    assert!(nominal.traced.iter().any(|g| g.path == ghost.path));
+}
+
+#[test]
+fn unsupported_systems_and_paths_are_refused() {
+    let lens = singlet(80.0, -80.0, 4.0, 1.5, 70.0);
+    for (first, second) in [(0, 0), (0, 1), (2, 0), (9, 0)] {
+        assert!(ghost_system(&lens, GhostPath { first, second }).is_err());
+    }
+    let mirror = SystemBuilder::new()
+        .row(Row::new(-100.0, 50.0).mirror().semi_diameter(5.0))
+        .build(&MaterialLibrary::new())
+        .unwrap()
+        .with_image_plane(50.0, None)
+        .unwrap();
+    assert!(GhostScreen::new(&mirror, NM).is_err());
+    // No image surface: the last lens face must not pass for one.
+    let mut open = lens.clone();
+    open.surfaces.pop();
+    assert!(GhostScreen::new(&open, NM).is_err());
+    let tilted = build(
+        SystemBuilder::new()
+            .row(Row::new(80.0, 4.0).index(1.5).semi_diameter(5.0))
+            .row(Row::new(-80.0, 70.0).tilt_deg(Vec3::new(1.0, 0.0, 0.0))),
+        70.0,
+    );
+    assert!(GhostScreen::new(&tilted, NM).is_err());
+    let mut decentered = lens.clone();
+    decentered.surfaces[0].local_break = Some(taffeta_core::CoordinateBreak::new(
+        Vec3::new(0.1, 0.0, 0.0),
+        Vec3::zeros(),
+    ));
+    assert!(GhostScreen::new(&decentered, NM).is_err());
+    assert!(GhostScreen::with_pupil_radius(&lens, NM, Some(-1.0)).is_err());
+}
+
+#[test]
+#[ignore = "timing; run in release"]
+fn a_ten_surface_screen_takes_under_a_millisecond() {
+    let mut builder = SystemBuilder::new();
+    for (index, radius) in [60.0, -90.0, 45.0, 200.0, -70.0, 35.0, 120.0, -50.0, 80.0, -110.0]
+        .into_iter()
+        .enumerate()
+    {
+        let row = Row::new(radius, 3.0);
+        let row = if index % 2 == 0 { row.index(1.6) } else { row };
+        builder = builder.row(if index == 4 { row.semi_diameter(5.0).stop() } else { row });
+    }
+    let system = build(builder, 60.0);
+    let options = GhostOptions::default();
+    let run = || {
+        const REPEATS: u32 = 2000;
+        let start = Instant::now();
+        for _ in 0..REPEATS {
+            black_box(GhostScreen::new(black_box(&system), NM).expect("screen"));
+        }
+        start.elapsed().as_secs_f64() * 1e6 / f64::from(REPEATS)
+    };
+    assert_eq!(GhostScreen::new(&system, NM).unwrap().ghosts.len(), 45);
+    run();
+    let mut micros = [run(), run(), run()];
+    micros.sort_by(f64::total_cmp);
+    println!("screen, 45 ghosts: {micros:.1?} us");
+    let start = Instant::now();
+    let analysis = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
+    println!(
+        "full analysis, {} ghosts traced: {:.1} ms",
+        analysis.traced.len(),
+        start.elapsed().as_secs_f64() * 1e3
+    );
+    assert!(micros[1] < 1000.0, "{micros:?} us");
+}

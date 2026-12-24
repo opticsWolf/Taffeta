@@ -24,6 +24,7 @@
 //! complex pupil function, and the frequency scale from the traced marginal
 //! rays.
 
+pub mod ghost;
 pub mod irradiance;
 pub mod mtf;
 pub mod opd;
@@ -34,6 +35,10 @@ pub mod seidel;
 pub mod spot;
 pub mod zernike;
 
+pub use ghost::{
+    GhostAnalysis, GhostFinding, GhostFocus, GhostLeg, GhostLight, GhostOptions, GhostPath, GhostScreen, GhostSite,
+    GhostStation, ScreenedGhost, TracedGhost, ghost_system,
+};
 pub use irradiance::{
     DEFAULT_AUTO_GRID_PADDING, DifferentialSamples, IrradianceAnalysis, IrradianceSamples, IrradianceSurface,
 };
