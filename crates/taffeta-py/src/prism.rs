@@ -46,6 +46,11 @@ impl PrismSection {
     fn wrap(inner: SeqPrismSection) -> Self {
         Self { inner }
     }
+
+    /// The engine's section.
+    pub(crate) fn engine(&self) -> SeqPrismSection {
+        self.inner.clone()
+    }
 }
 
 #[pymethods]
@@ -428,6 +433,11 @@ pub struct RoofPrism {
 }
 
 impl RoofPrism {
+    /// The wrapper around an engine prism.
+    pub(crate) fn wrap(inner: SeqRoofPrism) -> Self {
+        Self { inner }
+    }
+
     /// The scene the roofed prism owns.
     pub(crate) fn scene(&self) -> &Scene {
         self.inner.scene()
@@ -531,7 +541,7 @@ impl RoofPrism {
 }
 
 /// The role a word names, for the roofed prisms.
-fn roofed_role(name: &str) -> PyResult<SeqRoofedFace> {
+pub(crate) fn roofed_role(name: &str) -> PyResult<SeqRoofedFace> {
     SeqRoofedFace::ALL
         .into_iter()
         .find(|role| role.label() == name)

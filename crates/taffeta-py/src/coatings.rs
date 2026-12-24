@@ -16,7 +16,7 @@ use taffeta::coatings::{
 };
 use taffeta::core::CoatingSide as SeqCoatingSide;
 use taffeta::core::Vec3;
-use taffeta::core::fresnel::Index;
+use taffeta::core::fresnel::{Index, Power};
 
 use crate::convert::{ScalarOrArray, array1, broadcast, rows1};
 use crate::error;
@@ -92,6 +92,11 @@ impl Stack {
     /// The engine's stack.
     pub(crate) fn inner(&self) -> &LayerStack {
         &self.inner
+    }
+
+    /// The wrapper around an engine stack.
+    pub(crate) fn wrap(inner: LayerStack) -> Self {
+        Self { inner }
     }
 }
 
@@ -339,6 +344,13 @@ pub struct Registry {
     inner: MaterialRegistry,
 }
 
+impl Registry {
+    /// The engine's registry.
+    pub(crate) fn inner(&self) -> &MaterialRegistry {
+        &self.inner
+    }
+}
+
 #[pymethods]
 impl Registry {
     #[new]
@@ -384,6 +396,18 @@ pub struct Sample {
     /// p transmittance.
     #[pyo3(get)]
     tp: f64,
+}
+
+impl Sample {
+    /// The wrapper around an engine answer.
+    pub(crate) fn wrap(power: Power) -> Self {
+        Self {
+            rs: power.rs,
+            rp: power.rp,
+            ts: power.ts,
+            tp: power.tp,
+        }
+    }
 }
 
 #[pymethods]

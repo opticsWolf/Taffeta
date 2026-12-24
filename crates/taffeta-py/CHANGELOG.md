@@ -42,6 +42,41 @@ owner to take.
   and per-trial NumPy arrays. `MonteCarlo.trial(model, index)` rebuilds one trial.
 - **`examples/tolerance_yield.py`** runs all of it on a toleranced Cooke triplet.
 
+### Detectors
+
+- **`BeamTracer.trace_field_with_phase(scene, launch)`** keeps the complex field and the
+  optical path of every detector footprint in a `PhasedBeamResult`. **`BeamLaunch.with_field`**
+  sets the launch's complex field, so two launches can have a known relative phase.
+- **`CoherenceDetector`** adds the footprints of one coherence group as fields.
+  `CoherenceMode` is incoherent (the default), coherent, or partially coherent with a
+  spectral width. `accumulate` and `accumulate_complete_group` take any iterable of results.
+  They read all of it before the deposit. A key used twice is a `WaveguideError`, and a
+  failed call leaves the detector unchanged.
+- **`ProjectingSensor`** projects the light on the sensor plane. It takes an `Obliquity`, a
+  coated `SensorResponse`, and one `Analyzer` or a mosaic. **`SensorMap`** bins traced rays
+  with it. `SensorLedger` and `CoherenceLedger` account for the power.
+- **`recover_linear_stokes`** and **`recover_stokes`** turn four or six analyzer readings into
+  Stokes parameters, over the last axis of an array.
+- **`examples/coherent_detector.py`** shows fringes, their contrast on a flat sensor, and a
+  polarimetric camera.
+
+### Prism coatings
+
+- **`MetalMirror.silver()`** and **`.aluminum()`** are opaque reflectors for 400 to 700 nm.
+  `WallBehaviour.coated_mirror`, `CoatingDesign.set` and `SensorResponse` accept them too.
+- **`optimize_phase_coating`** searches film thicknesses for a small phase difference between s
+  and p. It releases the GIL and returns a `PhaseCoatingDesign`.
+- **`RoofCoating`** is bare, ideal, a stack or an opaque mirror. **`RoofPrismBuilder`** puts it on
+  the roof of any roofed prism, and a coating on the flat reflector of a roof pentaprism.
+  `amici_roof_with_coating` is the short form.
+- **`trace_prism_pupil`** samples the polarized pupil behind a prism, with a `RidgeMask` for the
+  ridge. `PrismPupil.for_polarization` gives a **`JonesPupil`**, which
+  `DiffractionPsf.from_jones_pupil` and `Mtf.diffraction_jones` read.
+- **`Detector.at(name, origin_mm, ...)`** puts a detector anywhere in the scene. The constructor
+  can only place it on the z axis.
+- **`examples/roof_coating_design.py`** designs a coating for a roof pentaprism and compares the
+  images.
+
 ### Glass catalogues
 
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as
