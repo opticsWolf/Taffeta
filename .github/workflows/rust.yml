@@ -1,0 +1,123 @@
+name: Rust
+
+# Format, lint, docs, tests on three platforms and the minimum-version build.
+# Nothing here publishes or uploads, and no job holds a secret or a token.
+# The wheels are built by `python-wheels.yml`.
+on:
+  # A run is skipped only when every changed file is Markdown.
+  push:
+    branches: [dev, main]
+    paths-ignore: ["**/*.md"]
+  pull_request:
+    branches: [dev, main]
+    paths-ignore: ["**/*.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Smaller and faster debug builds that still name files and lines in a panic.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Toolchain policy: the repository has no `rust-toolchain.toml`, and a moving
+  # `stable` lets new clippy lints or rustfmt changes fail an unchanged commit.
+  # So every job but `msrv` uses this one version; raise it on purpose.
+  RUST_VERSION: "1.100.1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    name: fmt, clippy, docs, Python crate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt --component clippy
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: checks
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+      - run: cargo check -p taffeta-py --locked
+
+  viewer:
+    # The viewer has its own workspace and lock file.
+    name: viewer check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Build scripts that look for system libraries on Linux: `x11` (libx11),
+      # `pipewire-sys` and `libspa-sys` (libpipewire, which brings libspa, and
+      # libclang for bindgen). All come in through gpui and xcap.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libclang-dev libx11-dev libpipewire-0.3-dev
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: viewer
+          workspaces: viewer
+      - run: cargo check --workspace --locked
+        working-directory: viewer
+
+  test:
+    name: test ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    # The debug suite is slow; see `docs/rust-ci-report.md` for the measurement.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # `macos-latest` is arm64, so it also covers the portable SIMD path.
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-${{ matrix.os }}
+      # `taffeta-py` sets `test = false` and has no other test target, so this
+      # builds neither it nor pyo3 and needs no extension-module linking. It
+      # needs no `--exclude`; the `checks` job type-checks it.
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  msrv:
+    name: minimum Rust version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # Read from `Cargo.toml` (`rust-version`), so there is one place to change.
+      - name: Install the declared minimum Rust
+        run: |
+          msrv="$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' Cargo.toml)"
+          test -n "$msrv"
+          rustup toolchain install "$msrv" --profile minimal
+          rustup default "$msrv"
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv
+      - run: cargo check --workspace --all-targets --locked
