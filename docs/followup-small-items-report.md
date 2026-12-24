@@ -275,3 +275,50 @@ says "17.4 to 17.9 ... flagged there", which is wider than the note.
 `results.md` quotes 14.8, 26.1, 13.4, 22.43 and 169.33 ms in several places. Its
 note after the K-rows marks only the tree-size row as pre-fix. Its item 39 marks
 row 31, 5.3 and 5.11. Rows 43 and the "which method" table (5.29) are not marked.
+
+## e. G2 verdict
+
+Proposed sentence for the row in `results.md` section 6:
+
+> G2's 10x target is charged against the deterministic run at the coarsest
+> cutoff whose map is within 1 % RMS of the converged map (`1e-7`, 73.7 ms), so
+> the verdict is **missed by 7x** (the draw is 1.4x faster).
+
+Reason: the draw stops at 1 % RMS. Both sides must pay for the same error, and
+the owner's targets speak of 1 % RMS. The `1e-7` map is 0.698 % from the
+converged one. The `2e-9` row is converged to 0.029 %, so it buys about 24 times
+less error than the draw. Its 2.6x can stay as a note for studies that need a
+converged map. It is not the verdict.
+
+This is the rule the workstream set ("choose the deterministic cutoff that just
+reaches 1 %"). Milestone report sections 16.6 and 17.6 and the plan table
+already use it.
+
+Both times are from the pre-H2 G2 fixture as measured then. They were not
+measured again here.
+
+## Proposed amendments, not applied
+
+1. `results.md` section 6, G2 row: the sentence in item e.
+2. `results.md` and the reports listed in item a: update the moved figures, or
+   date them as measured before the source-seed salt.
+3. `l4-differentials-report.md`: note that a shared seed no longer correlates a
+   `Pseudo` source with roulette.
+4. `milestone-2-report.md`: add 17.6 and 17.7 to the pre-fix note (item d).
+5. A follow-up item: derive hero ray seeds with `Rng::stream_seed` (item a).
+6. A follow-up item: one quiet session to re-bench the facet-array timings.
+
+## Gate
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo test --workspace --no-fail-fast` | 1477 passed, 0 failed, 89 ignored |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` | clean |
+| `cargo check -p taffeta-py` | clean |
+| `pytest crates/taffeta-py/tests` | 140 passed |
+
+The viewer was not checked: no public API changed. `mypy` was not run: no Python
+source or stub changed. The wall-clock columns of the reruns were taken on a
+loaded machine and are not quoted as timings.
