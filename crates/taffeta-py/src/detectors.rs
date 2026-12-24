@@ -288,7 +288,7 @@ pub struct SensorResponse {
 
 #[pymethods]
 impl SensorResponse {
-    /// `coating`, a `Coating` or a `CoatingLut`, on `medium`.
+    /// `coating`, a `Coating`, a `CoatingLut` or a `MetalMirror`, on `medium`.
     ///
     /// The stack is listed from the detector's local `-z` side.
     ///

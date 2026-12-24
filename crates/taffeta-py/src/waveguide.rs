@@ -169,6 +169,13 @@ pub struct Shaped {
     inner: CoreAperture,
 }
 
+impl Shaped {
+    /// The engine's aperture.
+    pub(crate) fn engine(&self) -> CoreAperture {
+        self.inner.clone()
+    }
+}
+
 #[pymethods]
 impl Shaped {
     /// A rectangle `half_width × half_height` about the local origin.
@@ -319,6 +326,24 @@ impl Wall {
         Self {
             inner: SeqWallBehaviour::Mirror,
         }
+    }
+
+    /// An opaque coated reflector: a `MetalMirror`, a `Coating` or a `CoatingLut`.
+    /// What it does not reflect is absorbed.
+    ///
+    /// The stack is listed from the inside unless `side` says otherwise.
+    ///
+    /// # Errors
+    /// [`CoreError`][crate::error::CoreError] for anything that is not a coating.
+    #[staticmethod]
+    #[pyo3(signature = (coating, side = None))]
+    fn coated_mirror(coating: &Bound<'_, PyAny>, side: Option<&CoatingSide>) -> PyResult<Self> {
+        Ok(Self {
+            inner: SeqWallBehaviour::CoatedMirror {
+                coating: crate::reweight::any_coating(coating)?,
+                side: side.map_or(taffeta::core::CoatingSide::Front, CoatingSide::engine),
+            },
+        })
     }
 
     /// `"absorbing"`, `"polished"`, `"coated"`, `"mirror"`, or `"coated_mirror"`.
@@ -483,6 +508,8 @@ impl Walls {
 pub struct Detector {
     /// The name the surface is labelled with.
     name: String,
+    /// Offset of the plane's centre along the plate's `x` and `y`, mm.
+    offset_mm: (f64, f64),
     /// Distance along the plate's `z`, mm.
     z_mm: f64,
     /// Window half-width in mm.
@@ -512,12 +539,44 @@ impl Detector {
     ) -> Self {
         Self {
             name: name.to_string(),
+            offset_mm: (0.0, 0.0),
             z_mm,
             half_width_mm,
             half_height_mm,
             center_x_mm,
             tilt_deg: (tilt_x_deg, tilt_y_deg, tilt_z_deg),
         }
+    }
+
+    /// A detector whose centre is anywhere in the scene, mm.
+    ///
+    /// The tilts turn the plane about that centre, as in the constructor. A
+    /// prism's exit beam needs this: `tilt_deg=(0, -90, 0)` faces a beam along
+    /// `-x`.
+    #[staticmethod]
+    #[pyo3(signature = (name, origin_mm, half_width_mm, half_height_mm, tilt_deg = (0.0, 0.0, 0.0)))]
+    fn at(
+        name: &str,
+        origin_mm: (f64, f64, f64),
+        half_width_mm: f64,
+        half_height_mm: f64,
+        tilt_deg: (f64, f64, f64),
+    ) -> Self {
+        Self {
+            name: name.to_string(),
+            offset_mm: (origin_mm.0, origin_mm.1),
+            z_mm: origin_mm.2,
+            half_width_mm,
+            half_height_mm,
+            center_x_mm: 0.0,
+            tilt_deg,
+        }
+    }
+
+    /// The centre the plane is turned about, `(x_mm, y_mm, z_mm)`.
+    #[getter]
+    fn origin_mm(&self) -> (f64, f64, f64) {
+        (self.offset_mm.0, self.offset_mm.1, self.z_mm)
     }
 
     /// The Euler tilts of the plane, `(x_deg, y_deg, z_deg)`.
@@ -528,6 +587,15 @@ impl Detector {
 
     fn __repr__(&self) -> String {
         let (x, y, z) = self.tilt_deg;
+        if self.offset_mm != (0.0, 0.0) {
+            return format!(
+                "<Detector {:?} at {:?} mm, {}×{} mm, tilted {x} {y} {z}°>",
+                self.name,
+                self.origin_mm(),
+                2.0 * self.half_width_mm,
+                2.0 * self.half_height_mm
+            );
+        }
         if x == 0.0 && y == 0.0 && z == 0.0 {
             return format!(
                 "<Detector {:?} at z={} mm, {}×{} mm>",
@@ -554,7 +622,7 @@ impl Detector {
     /// The scene surface this detector is: a plane that absorbs, in air, marked
     /// as a detector and windowed to the rectangle asked for.
     pub(crate) fn surface(&self) -> PyResult<SceneSurface> {
-        let origin = Vec3::new(0.0, 0.0, self.z_mm);
+        let origin = Vec3::new(self.offset_mm.0, self.offset_mm.1, self.z_mm);
         let (tilt_x, tilt_y, tilt_z) = self.tilt_deg;
         // A plain translation is the old surface bit for bit; the tilt only
         // enters the frame when it is asked for.

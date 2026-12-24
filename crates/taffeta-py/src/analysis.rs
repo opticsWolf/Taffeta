@@ -26,6 +26,7 @@ use taffeta::seq::analysis::{
 
 use crate::convert::{array1, array2_flat, complex2};
 use crate::error;
+use crate::prism_pupil::JonesPupil;
 use crate::sampling::{Sequence, Spectrum};
 use crate::sequential::{Field, Launcher, Pattern, Spot};
 
@@ -306,6 +307,21 @@ impl Diffraction {
         Ok(Self {
             inner: transformed.map_err(error::seq)?,
         })
+    }
+
+    /// Transforms a Jones pupil: the two field components' images added.
+    ///
+    /// `strehl` is then the peak against a pupil of the same open samples with
+    /// unit amplitude, so a loss of power lowers it too.
+    ///
+    /// # Errors
+    /// [`SeqError`][crate::error::SeqError] for a grid that is not a power of two
+    /// or is smaller than the pupil.
+    #[staticmethod]
+    fn from_jones_pupil(py: Python<'_>, pupil: &JonesPupil, grid_size: usize) -> PyResult<Self> {
+        py.detach(|| SeqDiffractionPsf::from_jones_pupil(pupil.inner(), grid_size))
+            .map(|inner| Self { inner })
+            .map_err(error::seq)
     }
 
     /// Strehl ratio: the peak intensity against the diffraction-limited peak of
@@ -1009,6 +1025,15 @@ impl Transfer {
         let inner = pupil.inner().clone();
         Self {
             inner: py.detach(move || SeqMtf::diffraction(&inner)),
+        }
+    }
+
+    /// The diffraction MTF of a Jones pupil. The autocorrelations of the two
+    /// field components are added before the modulus is taken.
+    #[staticmethod]
+    fn diffraction_jones(py: Python<'_>, pupil: &JonesPupil) -> Self {
+        Self {
+            inner: py.detach(|| SeqMtf::diffraction_jones(pupil.inner())),
         }
     }
 

@@ -107,6 +107,7 @@ skipping the plot and carry on):
 | `examples/sampled_mtf.py` | the Cooke triplet's sampled MTF on and off axis with a bar per frequency, its agreement with the binned curve, and a ±0.004 target run |
 | `examples/tolerance_yield.py` | a Cooke triplet with ISO 10110 tolerances: its findings, the sensitivity ranking, RSS against Monte Carlo, the yield with its interval, and the worst build rebuilt alone |
 | `examples/coherent_detector.py` | fringes on a waveguide detector for a laser and an LED, the contrast that crossing p-polarized beams lose on a flat sensor, and a polarimetric camera with its power ledger |
+| `examples/roof_coating_design.py` | a phase coating designed for a roof pentaprism, and its MTF and peak against a bare and an ideal roof, with metal reflectors and a ridge of finite width |
 | `examples/prism_deviation.py` | the three classical prisms against their closed forms: the equilateral's minimum deviation, the right-angle prism's 90° turn by TIR, the Dove's parallel and inverted exit, and the ends' ledger |
 
 ```sh
@@ -138,7 +139,7 @@ from the stub, which is the one drift nobody would notice.
 |---|---|
 | `Cargo.toml` | the `cdylib` crate: `taffeta`, `pyo3` (abi3-py310), `numpy` |
 | `pyproject.toml` | the maturin build: `python-source`, `module-name`, licence files |
-| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies`, `tolerance`, `detectors` |
+| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies`, `tolerance`, `detectors`, `phase_coatings`, `prism_pupil` |
 | `python/taffeta/` | the package: `__init__.py`, `_taffeta.pyi` and `py.typed` |
 | `tests/` | pytest, run against a built wheel |
 | `examples/` | the example scripts, and the document one of them reads |
@@ -292,6 +293,52 @@ print(detector.signal_map().shape, detector.ledger.power.recorded)    # (6, 50),
 - **Iterables are read first.** A generator of results is consumed before the
   deposit. All results of the group are in memory at that point.
 
+### Prism coatings and polarized pupils
+
+A roof prism splits its pupil in two, and the uncoated halves leave with different
+polarizations. A `RoofCoating` corrects that, and a `JonesPupil` shows the image:
+
+```python
+import taffeta
+
+prism = taffeta.amici_roof_with_coating(30.0, 20.0, taffeta.RoofCoating.ideal_phase_corrected())
+screen = taffeta.Detector.at("exit", (-20.0, 13.0, 0.0), 40.0, 40.0, (0.0, -90.0, 0.0))
+detector = prism.add_detector(screen)
+face = dict(prism.roles)
+orders = (("roof_a", "roof_b"), ("roof_b", "roof_a"))
+spec = taffeta.PrismPupilSpec(
+    launch_origin_mm=(13.0, -8.0, 0.0),
+    launch_tilts_deg=(-90.0, 0.0, 0.0),
+    size=64,
+    diameter_mm=8.0,
+    aperture=taffeta.Aperture.rectangular(8.0, 8.0),
+    wavelength_nm=532.0,
+    detector=detector,
+    routes=[[face["entrance"], face[a], face[b], face["exit"]] for a, b in orders],
+    output_axes=((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+    bandwidth=(0.2, 0.2),
+    ridge=taffeta.RidgeMask(prism.ridge, 0.02),
+)
+pupil = taffeta.trace_prism_pupil(prism, spec).for_polarization((1.0, 0.0))
+print(taffeta.Mtf.diffraction_jones(pupil).tangential.values[16])
+print(taffeta.DiffractionPsf.from_jones_pupil(pupil, 128).strehl)
+```
+
+| Item | Names |
+|---|---|
+| Metals | `MetalMirror` (`silver`, `aluminum`, `index`, `sample`), `WallBehaviour.coated_mirror` |
+| Phase design | `optimize_phase_coating`, `PhaseLayer`, `PhaseCoatingDesign` (`stack`, `max_retardance_rad`, `min_reflectance`) |
+| Coated roofs | `RoofCoating` (`bare`, `ideal_phase_corrected`, `stack`, `mirror`), `RoofPrismBuilder` (`pentaprism`, `roof`, `roof_coating`, `reflector_coating`, `build`), `amici_roof_with_coating` |
+| The pupil | `trace_prism_pupil`, `PrismPupilSpec`, `RidgeMask`, `PrismPupil` (`transmits`, `jones`, `opd_mm`, `ridge_amplitude`, `for_polarization`), `Detector.at` |
+| The image | `JonesPupil`, `DiffractionPsf.from_jones_pupil`, `Mtf.diffraction_jones` |
+
+- **Axes.** Pupil arrays have the shape `(size, size)`, rows along the launch
+  plane's y. A Jones matrix adds two axes of 2, and a `JonesPupil` one axis of 2.
+- **A missed floor is not an error.** Compare `PhaseCoatingDesign.min_reflectance`
+  with the floor. The metrics hold on the design grid only.
+- **A `CoatingLut` belongs to its glass.** Between other media it falls back to the
+  exact solve, which is slower and gives the exact result.
+
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is
 their jackknife or standard error, so it says the draw has settled, not that it
@@ -432,6 +479,8 @@ without it.
 Detectors have `test_detectors.py`. It compares with
 `crates/taffeta/examples/python_binding_reference.rs` in the same way, and checks
 the fringe contrast of crossing beams against its closed form.
+`test_prism_coatings.py` does the same for the metals, the phase design, the
+coated prisms and their PSF and MTF.
 
 The tests read the repository's fixtures, so they are run from a
 checkout even when the wheel under test was installed elsewhere.

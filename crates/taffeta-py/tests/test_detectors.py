@@ -489,7 +489,7 @@ def test_a_mosaic_repeats_its_tile() -> None:
         sensor.with_analyzer_mosaic(4, tile)
     with pytest.raises(taffeta.WaveguideError, match="exponent"):
         sensor.with_obliquity(taffeta.Obliquity.cosine_power(-1.0))
-    with pytest.raises(taffeta.CoreError, match="Coating or CoatingLut"):
+    with pytest.raises(taffeta.CoreError, match="CoatingLut or a MetalMirror"):
         not_a_coating: Any = "glass"
         taffeta.SensorResponse(not_a_coating, AIR)
 

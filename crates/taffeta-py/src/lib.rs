@@ -35,7 +35,9 @@ pub mod facets;
 pub mod import;
 pub mod irradiance;
 pub mod materials;
+pub mod phase_coatings;
 pub mod prism;
+pub mod prism_pupil;
 pub mod reweight;
 pub mod sampling;
 pub mod sequential;
@@ -79,6 +81,8 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     studies::register(m)?;
     tolerance::register(m)?;
     detectors::register(m)?;
+    phase_coatings::register(m)?;
+    prism_pupil::register(m)?;
 
     Ok(())
 }

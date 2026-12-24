@@ -721,6 +721,14 @@ class DiffractionPsf:
     def from_pupil(pupil: PupilFunction, grid_size: int) -> DiffractionPsf:
         """Transforms an existing pupil function."""
 
+    @staticmethod
+    def from_jones_pupil(pupil: JonesPupil, grid_size: int) -> DiffractionPsf:
+        """Transforms a Jones pupil: the two field components' images added.
+
+        ``strehl`` is then the peak against a pupil of the same open samples with
+        unit amplitude, so a loss of power lowers it too.
+        """
+
     @property
     def strehl(self) -> float:
         """The Strehl ratio: the peak intensity of the same pupil mask's limit."""
@@ -803,6 +811,14 @@ class Mtf:
     @staticmethod
     def diffraction(pupil: PupilFunction) -> Mtf:
         """The diffraction MTF: the pupil's normalized autocorrelation."""
+
+    @staticmethod
+    def diffraction_jones(pupil: JonesPupil) -> Mtf:
+        """The diffraction MTF of a polarized pupil.
+
+        The autocorrelations of the two field components are added before the
+        modulus is taken.
+        """
 
     @staticmethod
     def diffraction_with(launcher: Launcher, field: Field, pupil_size: int) -> Mtf:
@@ -1365,6 +1381,15 @@ class WallBehaviour:
     def mirror() -> WallBehaviour:
         """An ideal reflector: ``R = 1`` at every angle, wavelength and polarization."""
 
+    @staticmethod
+    def coated_mirror(
+        coating: Coating | CoatingLut | MetalMirror, side: CoatingSide | None = None
+    ) -> WallBehaviour:
+        """An opaque coated reflector. What it does not reflect is absorbed.
+
+        The stack is listed from the inside unless ``side`` says otherwise.
+        """
+
     @property
     def kind(self) -> str:
         """``"absorbing"``, ``"polished"``, ``"coated"``, ``"mirror"``, or ``"coated_mirror"``."""
@@ -1389,6 +1414,25 @@ class Detector:
         tilt_y_deg: float = 0.0,
         tilt_z_deg: float = 0.0,
     ) -> None: ...
+    @staticmethod
+    def at(
+        name: str,
+        origin_mm: tuple[float, float, float],
+        half_width_mm: float,
+        half_height_mm: float,
+        tilt_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> Detector:
+        """A detector whose centre is anywhere in the scene.
+
+        The tilts turn the plane about that centre, as in the constructor.
+        ``tilt_deg=(0, -90, 0)`` faces a beam along ``-x``, such as the exit beam of
+        an Amici prism.
+        """
+
+    @property
+    def origin_mm(self) -> tuple[float, float, float]:
+        """The centre the plane is turned about, ``(x_mm, y_mm, z_mm)``."""
+
     @property
     def tilt_deg(self) -> tuple[float, float, float]:
         """The Euler tilts of the plane, ``(x_deg, y_deg, z_deg)``."""
@@ -5183,7 +5227,7 @@ class Obliquity:
 class SensorResponse:
     """The sensor's own interface: a coating on the medium the light is detected in."""
 
-    def __init__(self, coating: Coating | CoatingLut, medium: Material) -> None:
+    def __init__(self, coating: Coating | CoatingLut | MetalMirror, medium: Material) -> None:
         """``coating`` on ``medium``, listed from the detector's local ``-z`` side."""
 
     @staticmethod
@@ -5572,6 +5616,356 @@ def gaussian_coherence_weight(
 ) -> float:
     """The fringe contrast a Gaussian line leaves at a path difference, from 0 to 1."""
 
+# --------------------------------------------- prism coatings and prism pupils
+
+class MetalMirror:
+    """An opaque, unprotected metal mirror over 400–700 nm.
+
+    Light reflects at the interface between its own medium and the metal. What
+    enters the metal is absorbed. A protective layer or a thin film needs a
+    :class:`LayerStack`.
+
+    In a trace, a wavelength outside the band uses the nearest edge of it.
+    """
+
+    @staticmethod
+    def silver() -> MetalMirror:
+        """Silver, from the Johnson and Christy constants."""
+
+    @staticmethod
+    def aluminum() -> MetalMirror:
+        """Aluminum, from the Rakić constants."""
+
+    def kind(self) -> str:
+        """``"silver"`` or ``"aluminum"``."""
+
+    def index(self, wavelength_nm: float) -> complex | None:
+        """The index ``n + ik``, or ``None`` outside 400–700 nm."""
+
+    def sample(
+        self, cos_theta: float, wavelength_nm: float, n_incident: float = 1.0
+    ) -> CoatingSample:
+        """The power coefficients for light in a medium of index ``n_incident``.
+
+        Both transmittances are 0. Raises :class:`CoatingError` outside 400–700 nm.
+        """
+
+class PhaseLayer:
+    """One film of a phase design: its material and its thickness bounds."""
+
+    def __init__(self, material: str, min_nm: float, max_nm: float) -> None:
+        """Equal bounds fix the thickness."""
+
+    @property
+    def material(self) -> str:
+        """The name in the :class:`MaterialRegistry`."""
+
+    @property
+    def min_nm(self) -> float:
+        """The smallest thickness, nm."""
+
+    @property
+    def max_nm(self) -> float:
+        """The largest thickness, nm."""
+
+class PhaseCoatingDesign:
+    """The best stack a phase design found, with its worst values on the grid."""
+
+    @property
+    def stack(self) -> LayerStack:
+        """The films, in the order they were given. It is a copy."""
+
+    @property
+    def max_retardance_rad(self) -> float:
+        """The largest absolute s–p phase difference on the grid, rad."""
+
+    @property
+    def min_reflectance(self) -> float:
+        """The smallest power reflectance on the grid, over s and p."""
+
+def optimize_phase_coating(
+    layers: abc.Sequence[PhaseLayer],
+    registry: MaterialRegistry,
+    *,
+    wavelengths_nm: abc.Sequence[float] | npt.NDArray[np.float64],
+    incidence_cosines: abc.Sequence[float] | npt.NDArray[np.float64],
+    incident: Material,
+    exit: Material,
+    reflectance_floor: float,
+) -> PhaseCoatingDesign:
+    """Searches film thicknesses for a reflection with little s–p phase difference.
+
+    ``layers`` run from the incident medium to the exit medium. Every cosine is
+    used at every wavelength, and the wavelengths must increase. The search first
+    tries to reach ``reflectance_floor`` in both polarizations, then lowers the
+    retardance. It is deterministic, it holds only on the grid, and it does not
+    prove a global optimum.
+
+    A missed floor is not an error: compare ``min_reflectance`` with it. Layers
+    that all have equal bounds are evaluated without a search, which measures a
+    finished stack on another grid.
+
+    The GIL is released during the search. Raises :class:`CoatingError` for an
+    unknown material, bad bounds or a bad grid.
+    """
+
+class RoofCoating:
+    """What the two roof faces of a prism carry."""
+
+    @staticmethod
+    def bare() -> RoofCoating:
+        """Polished glass with its ordinary Fresnel phases, the default."""
+
+    @staticmethod
+    def ideal_phase_corrected() -> RoofCoating:
+        """A lossless reference that gives s and p the same phase."""
+
+    @staticmethod
+    def stack(
+        coating: Coating | CoatingLut | MetalMirror, side: CoatingSide | None = None
+    ) -> RoofCoating:
+        """A coating on the glass. Light it transmits leaves the prism.
+
+        The stack is listed from the glass unless ``side`` says otherwise.
+        """
+
+    @staticmethod
+    def mirror(
+        coating: Coating | CoatingLut | MetalMirror, side: CoatingSide | None = None
+    ) -> RoofCoating:
+        """An opaque reflector. What it does not reflect is absorbed.
+
+        The stack is listed from the glass unless ``side`` says otherwise.
+        """
+
+    def kind(self) -> str:
+        """``"bare"``, ``"ideal_phase_corrected"``, ``"stack"`` or ``"mirror"``."""
+
+class RoofPrismBuilder:
+    """Builds a :class:`RoofPrism` from a section, with coatings on its reflectors.
+
+    Each method returns a changed copy.
+    """
+
+    def __init__(self, prism_material: Material, ambient: Material, section: PrismSection) -> None:
+        """A solid 20 mm long with polished faces, absorbing ends and no roof yet."""
+
+    @staticmethod
+    def pentaprism(prism_material: Material, ambient: Material, face_mm: float) -> RoofPrismBuilder:
+        """The standard roof pentaprism, with every role named.
+
+        Its first reflector is roofed and its second is an ideal mirror.
+        """
+
+    def roof(self, face: int, ridge_angle_deg: float = 90.0) -> RoofPrismBuilder:
+        """Roofs one side face of the section."""
+
+    def length_mm(self, length_mm: float) -> RoofPrismBuilder:
+        """The extrusion length along z, mm."""
+
+    def face(self, index: int, behaviour: WallBehaviour) -> RoofPrismBuilder:
+        """The behaviour of one side face. The roofed face's is that of both halves."""
+
+    def roof_coating(self, coating: RoofCoating) -> RoofPrismBuilder:
+        """The treatment of both roof halves. Call :meth:`roof` first."""
+
+    def reflector_coating(
+        self, coating: Coating | CoatingLut | MetalMirror, side: CoatingSide | None = None
+    ) -> RoofPrismBuilder:
+        """An opaque coating on the flat reflector of a roof pentaprism.
+
+        The stack is listed from the glass unless ``side`` says otherwise. Raises
+        ``ValueError`` if no face has the role ``"reflecting"``.
+        """
+
+    def ends(self, behaviour: WallBehaviour) -> RoofPrismBuilder:
+        """The behaviour of both ends; absorbing by default."""
+
+    def named(self, name: str) -> RoofPrismBuilder:
+        """The name prefix of the built surfaces."""
+
+    def role(self, index: int, role: str) -> RoofPrismBuilder:
+        """Names the role of one side face, for :meth:`RoofPrism.surface`."""
+
+    def build(self) -> RoofPrism:
+        """Builds the prism. Raises ``ValueError`` without a roof."""
+
+def amici_roof_with_coating(leg_mm: float, length_mm: float, coating: RoofCoating) -> RoofPrism:
+    """:func:`amici_roof` with a treatment on both roof halves.
+
+    The glass is N-BK7 at the d line, without dispersion.
+    :class:`RoofPrismBuilder` takes another one.
+    """
+
+class RidgeMask:
+    """The strip of the pupil that a roof's ridge blocks."""
+
+    def __init__(
+        self,
+        ridge: tuple[tuple[float, float, float], tuple[float, float, float]],
+        width_mm: float,
+    ) -> None:
+        """A strip along two points, as :attr:`RoofPrism.ridge` gives them.
+
+        ``width_mm`` is the full blocked width in the launch plane. Zero blocks
+        nothing.
+        """
+
+    @property
+    def ridge(self) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        """The two points on the ridge, mm."""
+
+    @property
+    def width_mm(self) -> float:
+        """The full blocked width, mm."""
+
+class PrismPupilSpec:
+    """How to sample a collimated pupil through a prism."""
+
+    def __init__(
+        self,
+        *,
+        launch_origin_mm: tuple[float, float, float],
+        launch_tilts_deg: tuple[float, float, float],
+        size: int,
+        diameter_mm: float,
+        aperture: Aperture,
+        wavelength_nm: float,
+        detector: int,
+        routes: abc.Sequence[abc.Sequence[int]],
+        output_axes: tuple[tuple[float, float, float], tuple[float, float, float]],
+        bandwidth: tuple[float, float],
+        ridge: RidgeMask | None = None,
+        field: Field | None = None,
+        n_image: float = 1.0,
+    ) -> None:
+        """A grid of ``size × size`` rays in the launch plane.
+
+        The tilts turn the launch plane about the global x, y and z, as in
+        :class:`Detector`. The rays run along its local ``+z``. Grid columns run
+        along its local x and rows along its local y.
+
+        :param diameter_mm: first to last sample centre.
+        :param aperture: the clear shape, in launch-plane coordinates.
+        :param detector: an absorbing detector normal to the exit beam.
+        :param routes: the allowed paths, each the surface ids in order before the
+            detector. A roof has two, one per order of its halves. Other light,
+            such as a ghost, is left out.
+        :param output_axes: two unit vectors in the detector plane, the axes of the
+            Jones vectors on the exit side.
+        :param bandwidth: the span of direction cosines behind the imaging optics,
+            along the grid's x and y.
+        :param ridge: the strip the ridge blocks, if any.
+        :param field: a label for the results, the axis by default.
+        :param n_image: the index on the image side.
+        """
+
+    def with_wavelength_nm(self, wavelength_nm: float) -> PrismPupilSpec:
+        """The same sampling at another wavelength."""
+
+    def with_ridge(self, ridge: RidgeMask | None) -> PrismPupilSpec:
+        """The same sampling with another ridge strip, or with none."""
+
+    @property
+    def size(self) -> int:
+        """Samples on each side of the grid."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The vacuum wavelength, nm."""
+
+    @property
+    def ridge(self) -> RidgeMask | None:
+        """The ridge strip, if there is one."""
+
+class PrismPupil:
+    """What a prism does to each sample of a collimated pupil.
+
+    Every array starts with the axes ``(row, column)`` of the launch grid: rows
+    along the launch plane's local y, columns along its local x.
+    """
+
+    @property
+    def size(self) -> int:
+        """Samples on each side of the grid."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The vacuum wavelength, nm."""
+
+    def transmits(self) -> npt.NDArray[np.bool_]:
+        """Where light arrives, shape ``(size, size)``."""
+
+    def jones(self) -> npt.NDArray[np.complex128]:
+        """The Jones matrix of each sample, shape ``(size, size, 2, 2)``.
+
+        It takes the launch plane's ``(E_x, E_y)`` to the components along the two
+        output axes. The path phase and the ridge are not in it. It is zero where
+        no light arrives.
+        """
+
+    def opd_mm(self) -> npt.NDArray[np.float64]:
+        """The optical path less that of the first transmitted sample, mm.
+
+        The shape is ``(size, size)``. It is NaN where no light arrives.
+        """
+
+    def ridge_amplitude(self) -> npt.NDArray[np.float64]:
+        """The part of each cell the ridge leaves open, used as an amplitude.
+
+        The shape is ``(size, size)``. It is zero where no light arrives.
+        """
+
+    def for_polarization(self, jones: tuple[complex, complex]) -> JonesPupil:
+        """The pupil field for a launch polarization ``(E_x, E_y)``.
+
+        The components are along the launch plane's own axes. A sample is
+        ``jones() @ E * ridge_amplitude() * exp(-2j*pi*opd_mm()/wavelength)``.
+        Raises :class:`SeqError` if no light is left.
+        """
+
+def trace_prism_pupil(
+    scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, spec: PrismPupilSpec
+) -> PrismPupil:
+    """Traces a collimated pupil through a prism, with both input polarizations.
+
+    The GIL is released during the trace. Raises ``ValueError`` for a bad grid,
+    detector, route, ridge or output axis, for an ambiguous path, and when nothing
+    arrives.
+    """
+
+class JonesPupil:
+    """A polarized pupil: two field components per sample.
+
+    :meth:`DiffractionPsf.from_jones_pupil` and :meth:`Mtf.diffraction_jones` read it.
+    """
+
+    def __init__(
+        self,
+        fields: npt.ArrayLike,
+        wavelength_nm: float,
+        bandwidth: tuple[float, float],
+        *,
+        field: Field | None = None,
+        n_image: float = 1.0,
+    ) -> None:
+        """``fields`` is complex with the shape ``(size, size, 2)``.
+
+        Rows run along pupil y and columns along pupil x. The last axis holds the
+        two components, in one basis for all samples. ``bandwidth`` is the span of
+        direction cosines on the image side, along x and along y. Raises
+        ``ValueError`` for another shape and :class:`SeqError` for a dark pupil or
+        a value that is not usable.
+        """
+
+    @property
+    def size(self) -> int:
+        """Samples on each side of the grid."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The vacuum wavelength, nm."""
+
 # ------------------------------------------------------------------- import
 
 class ImportWarning:
@@ -5955,12 +6349,12 @@ class ScalarDesign:
     def __len__(self) -> int: ...
 
 class CoatingDesign:
-    """Per-region coating design assigning :class:`Coating` or :class:`CoatingLut`."""
+    """Per-region coating design: :class:`Coating`, :class:`CoatingLut` or :class:`MetalMirror`."""
     def __init__(self) -> None: ...
     def set(
         self,
         surface: int,
-        coating: Coating | CoatingLut,
+        coating: Coating | CoatingLut | MetalMirror,
         region: int | None = None,
     ) -> None: ...
     def set_ideal(

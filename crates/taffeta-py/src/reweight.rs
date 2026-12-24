@@ -28,6 +28,7 @@ use crate::coatings::{Coat, Lut};
 use crate::colour::ColourReportConfig;
 use crate::detectors::PhasedBeamResult;
 use crate::error;
+use crate::phase_coatings::MetalMirror;
 use crate::waveguide::{parse_observer, with_scene};
 
 fn parse_merge_policy(name: &str) -> PyResult<MergePolicy> {
@@ -302,7 +303,7 @@ impl BeamResult {
     }
 }
 
-/// The engine's coating behind a `Coating` or a `CoatingLut`.
+/// The engine's coating behind a `Coating`, a `CoatingLut` or a `MetalMirror`.
 ///
 /// # Errors
 /// [`CoreError`][crate::error::CoreError] for any other object.
@@ -311,8 +312,10 @@ pub(crate) fn any_coating(coating: &Bound<'_, PyAny>) -> PyResult<Arc<dyn taffet
         Ok(c.engine())
     } else if let Ok(lut) = coating.extract::<PyRef<'_, Lut>>() {
         Ok(lut.engine())
+    } else if let Ok(metal) = coating.extract::<PyRef<'_, MetalMirror>>() {
+        Ok(Arc::new(metal.inner()))
     } else {
-        Err(error::argument("expected a Coating or CoatingLut"))
+        Err(error::argument("expected a Coating, a CoatingLut or a MetalMirror"))
     }
 }
 
@@ -374,7 +377,7 @@ impl CoatingDesign {
         }
     }
 
-    /// Assigns a `Coating` or `CoatingLut` to `(surface, region)`.
+    /// Assigns a `Coating`, `CoatingLut` or `MetalMirror` to `(surface, region)`.
     #[pyo3(signature = (surface, coating, region=None))]
     fn set(&mut self, surface: usize, coating: &Bound<'_, PyAny>, region: Option<usize>) -> PyResult<()> {
         self.inner.set(surface, region, any_coating(coating)?);

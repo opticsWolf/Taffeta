@@ -257,6 +257,20 @@ from ._taffeta import (
     recover_linear_stokes,
     recover_stokes,
 )
+from ._taffeta import (
+    JonesPupil,
+    MetalMirror,
+    PhaseCoatingDesign,
+    PhaseLayer,
+    PrismPupil,
+    PrismPupilSpec,
+    RidgeMask,
+    RoofCoating,
+    RoofPrismBuilder,
+    amici_roof_with_coating,
+    optimize_phase_coating,
+    trace_prism_pupil,
+)
 
 __all__ = [
     # The module itself.
@@ -505,6 +519,19 @@ __all__ = [
     "recover_stokes",
     "gaussian_coherence_length_mm",
     "gaussian_coherence_weight",
+    # Prism coatings: metals, phase design, coated roofs, and the image they give.
+    "MetalMirror",
+    "PhaseLayer",
+    "PhaseCoatingDesign",
+    "optimize_phase_coating",
+    "RoofCoating",
+    "RoofPrismBuilder",
+    "amici_roof_with_coating",
+    "RidgeMask",
+    "PrismPupilSpec",
+    "PrismPupil",
+    "trace_prism_pupil",
+    "JonesPupil",
     # Import.
     "ImportWarning",
     "ImportReport",

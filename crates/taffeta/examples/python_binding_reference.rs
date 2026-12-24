@@ -1,30 +1,41 @@
-//! Prints detector results as JSON, for the Python tests to compare with.
+//! Prints detector, coating and prism results as JSON, for the Python tests to
+//! compare with.
 //!
 //! ```text
 //! cargo run --release -p taffeta --example python_binding_reference -- detectors
+//! cargo run --release -p taffeta --example python_binding_reference -- coatings
 //! ```
 //!
-//! `crates/taffeta-py/tests/test_detectors.py` runs this, builds the same scenes
-//! and expects every number to be equal. A float is printed as text in its
+//! `test_detectors.py` and `test_prism_coatings.py` in `crates/taffeta-py/tests`
+//! run this, build the same scenes and expect every number to be equal. A float is printed as text in its
 //! shortest exact form, because JSON has no infinity.
 
 use std::error::Error;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
-use taffeta_core::coating::FresnelCoating;
+use taffeta::prism_pupil::{PrismPupilSpec, RidgeMask, trace_prism_pupil};
+use taffeta_coatings::{
+    CoatingLut, LayerSpec, LayerStack, MaterialRegistry, MetalMirror, NavetteCoating, PhaseCoatingSpec, PhaseLayer,
+    optimize_phase_coating,
+};
+use taffeta_core::coating::{Coating, FresnelCoating};
 use taffeta_core::fresnel::Index;
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::Absorbing;
 use taffeta_core::irradiance::{MapGrid, SubBin};
-use taffeta_core::material::{Constant, Material};
+use taffeta_core::material::{Constant, Material, Vacuum};
 use taffeta_core::polarization::{ComplexField, JonesVector, Stokes};
-use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
+use taffeta_core::{Aperture, CoatingSide, Frame, Ray, Surface, Vec2, Vec3};
+use taffeta_materials::presets;
+use taffeta_seq::analysis::{DiffractionPsf, JonesPupil, Mtf};
+use taffeta_seq::field::Field;
+use taffeta_waveguide::prism::{PrismBuilder, PrismSection};
 use taffeta_waveguide::{
     Analyzer, BeamConfig, BeamLaunch, BeamTracer, CoherenceDetector, CoherenceMode, EdgeWalls, Face, GratingSpec,
-    MergePolicy, Obliquity, PhasedBeamResult, Plate, ProjectingSensor, PupilGrid, SceneSurface, SensorLedger,
-    SensorMap, SensorResponse, SlabBuilder, SourceGrid, TraceConfig, Tracer, gaussian_coherence_length_mm,
+    MergePolicy, Obliquity, PhasedBeamResult, Plate, ProjectingSensor, PupilGrid, RoofCoating, RoofPrism,
+    RoofPrismBuilder, RoofedFace, Scene, SceneSurface, SensorLedger, SensorMap, SensorResponse, SlabBuilder,
+    SourceGrid, TraceConfig, Tracer, WallBehaviour, amici_roof_with_coating, gaussian_coherence_length_mm,
     gaussian_coherence_weight, recover_linear_stokes, recover_stokes,
 };
 
@@ -282,10 +293,205 @@ fn detectors() -> Fallible<Value> {
     }))
 }
 
+// ------------------------------------------------------- coatings and prisms
+
+/// The exit detector of a prism whose beam leaves along `-x`.
+fn exit_detector(origin: Vec3) -> Fallible<SceneSurface> {
+    let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+        .with_frame(Frame::from_tilts_deg(origin, 0.0, -90.0, 0.0)?)
+        .with_aperture(Aperture::rectangular(40.0, 40.0));
+    Ok(SceneSurface::new(surface, constant("air", 1.0), constant("air", 1.0)).detector())
+}
+
+fn mtf(curves: &Mtf) -> Value {
+    json!([&curves.tangential, &curves.sagittal].map(|curve| json!({
+        "frequencies": numbers(curve.frequencies_cpmm.iter().copied()),
+        "values": numbers(curve.values.iter().copied()),
+        "cutoff": number(curve.cutoff_cpmm),
+    })))
+}
+
+fn image(pupil: &JonesPupil) -> Fallible<Value> {
+    let psf = DiffractionPsf::from_jones_pupil(pupil, 32)?;
+    Ok(json!({
+        "mtf": mtf(&Mtf::diffraction_jones(pupil)),
+        "strehl": number(psf.strehl),
+        "spacing": numbers([psf.spacing_mm.x, psf.spacing_mm.y]),
+        "psf": numbers(psf.samples.iter().copied()),
+    }))
+}
+
+/// The pupil through a prism at each wavelength, and the image it makes.
+fn prism_images(
+    scene: &mut Scene,
+    routes: &[&[usize]],
+    launch_x_mm: f64,
+    ridge: Option<RidgeMask>,
+    wavelengths_nm: &[f64],
+) -> Fallible<Value> {
+    let detector = scene.push(exit_detector(Vec3::new(-20.0, 13.0, 0.0))?);
+    let mut images = Vec::new();
+    for &wavelength_nm in wavelengths_nm {
+        let spec = PrismPupilSpec {
+            launch_frame: Frame::from_tilts_deg(Vec3::new(launch_x_mm, -8.0, 0.0), -90.0, 0.0, 0.0)?,
+            size: 12,
+            diameter_mm: 6.0,
+            aperture: Aperture::circular(2.9),
+            wavelength_nm,
+            detector,
+            routes,
+            output_axes: [Vec3::y(), Vec3::z()],
+            ridge,
+            field: Field::on_axis(),
+            n_image: 1.0,
+            bandwidth: Vec2::new(0.2, 0.15),
+        };
+        let pupil = trace_prism_pupil(scene, &spec)?;
+        let samples = pupil.samples();
+        let input = JonesVector::new(Index::new(0.6, 0.0), Index::new(0.0, -0.8));
+        images.push(json!({
+            "transmits": samples.iter().map(Option::is_some).collect::<Vec<_>>(),
+            "jones": complex(samples.iter().flatten().flat_map(|s| [s.jones.a, s.jones.b, s.jones.c, s.jones.d])),
+            "opd": numbers(samples.iter().flatten().map(|s| s.opd_mm)),
+            "ridge": numbers(samples.iter().flatten().map(|s| s.ridge_amplitude)),
+            "image": image(&pupil.for_polarization(input)?)?,
+        }));
+    }
+    Ok(images.into())
+}
+
+fn roof_images(mut prism: RoofPrism, launch_x_mm: f64, ridge_mm: f64, wavelengths_nm: &[f64]) -> Fallible<Value> {
+    let id = |role| prism.surface(role).ok_or("the prism lacks a face");
+    let (entrance, exit) = (id(RoofedFace::Entrance)?, id(RoofedFace::Exit)?);
+    let (a, b) = (id(RoofedFace::RoofA)?, id(RoofedFace::RoofB)?);
+    let routes = [[a, b], [b, a]].map(|roof| {
+        let mut route = vec![entrance];
+        route.extend(prism.surface(RoofedFace::Reflecting));
+        route.extend(roof);
+        route.push(exit);
+        route
+    });
+    let ridge = RidgeMask {
+        ridge: prism.ridge(),
+        width_mm: ridge_mm,
+    };
+    let routes = routes.each_ref().map(Vec::as_slice);
+    prism_images(prism.scene_mut(), &routes, launch_x_mm, Some(ridge), wavelengths_nm)
+}
+
+fn coatings() -> Fallible<Value> {
+    let catalogue = presets();
+    let glass = catalogue.get("N-BK7").ok_or("no N-BK7")?;
+    let registry = MaterialRegistry::new()
+        .with(catalogue.get("fused silica").ok_or("no fused silica")?)
+        .with(catalogue.get("diamond").ok_or("no diamond")?);
+
+    let mut metals = Vec::new();
+    for metal in [MetalMirror::Silver, MetalMirror::Aluminum] {
+        for wavelength_nm in [400.0, 532.0, 587.6, 700.0] {
+            let index = metal.index(wavelength_nm).ok_or("outside the metal's band")?;
+            let power = metal.try_response(0.7, wavelength_nm, Index::new(1.52, 0.0), Index::default(), true)?;
+            metals.push(numbers([index.re, index.im, power.rs, power.rp, power.ts, power.tp]));
+        }
+    }
+
+    // A phase design with one fixed film, on a small grid.
+    let layers = [
+        ("fused silica", 8.0, 150.0),
+        ("diamond", 60.0, 60.0),
+        ("fused silica", 8.0, 150.0),
+    ];
+    let layers = layers.map(|(material, min_nm, max_nm)| PhaseLayer {
+        material,
+        min_nm,
+        max_nm,
+    });
+    let design = optimize_phase_coating(
+        &PhaseCoatingSpec {
+            layers: &layers,
+            wavelengths_nm: &[524.0, 532.0, 540.0],
+            incidence_cosines: &[0.649, 0.653, 0.657],
+            incident: &*glass,
+            exit: &Vacuum,
+            reflectance_floor: 0.999,
+        },
+        &registry,
+    )?;
+
+    // The design on both roofs, and every other treatment.
+    let direct: Arc<dyn Coating> = Arc::new(NavetteCoating::new(design.stack.clone(), registry.clone()));
+    let lut: Arc<dyn Coating> = Arc::new(
+        CoatingLut::builder(design.stack.clone(), registry, &*glass, &Vacuum)
+            .angle_intervals(127)
+            .wavelength_range_nm(523.0, 541.0, 3.0)
+            .build()?,
+    );
+    let stack = |coating: &Arc<dyn Coating>, side| RoofCoating::Stack {
+        coating: Arc::clone(coating),
+        side,
+    };
+    let silver = || Arc::new(MetalMirror::Silver);
+    let mut amici = Vec::new();
+    for coating in [
+        RoofCoating::Bare,
+        RoofCoating::IdealPhaseCorrected,
+        stack(&direct, CoatingSide::Front),
+        stack(&direct, CoatingSide::Back),
+        RoofCoating::Mirror {
+            coating: silver(),
+            side: CoatingSide::Front,
+        },
+    ] {
+        let prism = amici_roof_with_coating(30.0, 20.0, coating)?;
+        amici.push(roof_images(prism, 13.0, 0.4, &[532.0])?);
+    }
+    let air: Arc<dyn Material> = Arc::new(Vacuum);
+    let roof_pentaprism = RoofPrismBuilder::pentaprism(Arc::clone(&glass), Arc::clone(&air), 25.0)?
+        .length_mm(18.0)?
+        .roof_coating(stack(&lut, CoatingSide::Front))?
+        .reflector_coating(silver(), CoatingSide::Front)?
+        .build()?;
+
+    // A flat pentaprism with an aluminum and a silver reflector.
+    let metal = |metal| WallBehaviour::CoatedMirror {
+        coating: Arc::new(metal),
+        side: CoatingSide::Front,
+    };
+    let mut flat = PrismBuilder::new(glass, air, PrismSection::pentaprism(25.0)?)
+        .face(1, metal(MetalMirror::Aluminum))?
+        .face(3, metal(MetalMirror::Silver))?
+        .build()?;
+    let ids = flat.faces().to_vec();
+    let route = [ids[0], ids[3], ids[1], ids[4]];
+    let flat = prism_images(&mut flat.scene, &[&route], 11.0, None, &[532.0])?;
+
+    // A pupil given sample by sample.
+    let fields: Vec<_> = (0..36)
+        .map(|i| {
+            let t = f64::from(i);
+            JonesVector::new(Index::new(1.0, 0.02 * t), Index::new(0.3, -0.01 * t))
+        })
+        .collect();
+    let free = JonesPupil::new(6, &fields, Field::angle(1.0, 2.0), 610.0, 1.33, Vec2::new(0.1, 0.12))?;
+
+    Ok(json!({
+        "metals": metals,
+        "design": {
+            "thicknesses": numbers(design.stack.layers().iter().map(|layer| layer.thickness_nm)),
+            "metrics": numbers([design.max_retardance_rad, design.min_reflectance]),
+        },
+        "amici": amici,
+        "roof_pentaprism": roof_images(roof_pentaprism, 11.0, 0.0, &[524.0, 540.0])?,
+        "flat_pentaprism": flat,
+        "free": image(&free)?,
+    }))
+}
+
 fn main() -> Fallible<()> {
     let value = match std::env::args().nth(1).as_deref() {
         Some("detectors") => detectors()?,
-        _ => return Err("give the group to print: detectors".into()),
+        Some("coatings") => coatings()?,
+        _ => return Err("give the group to print: detectors or coatings".into()),
     };
     println!("{value}");
     Ok(())
