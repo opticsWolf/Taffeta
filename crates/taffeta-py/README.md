@@ -113,6 +113,7 @@ skipping the plot and carry on):
 | `examples/hero_footprints.py` | a white beam through a dispersive prism: per-wavelength footprints of a hero trace and the light-level map from them |
 | `examples/beamsplitter_cube.py` | a cemented 50:50 cube built from two prisms and one coated joint, and where its light goes |
 | `examples/format1_documents.py` | a cemented doublet read from its files, edited through a `dict`, checked, built and written back |
+| `examples/export_system.py` | the same doublet as glTF for a viewer, a 2-D section for a drawing or a CAD program, and STL |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
@@ -143,7 +144,7 @@ from the stub, which is the one drift nobody would notice.
 |---|---|
 | `Cargo.toml` | the `cdylib` crate: `taffeta`, `pyo3` (abi3-py310), `numpy` |
 | `pyproject.toml` | the maturin build: `python-source`, `module-name`, licence files |
-| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies`, `tolerance`, `format1`, `detectors`, `phase_coatings`, `prism_pupil` |
+| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies`, `tolerance`, `format1`, `detectors`, `phase_coatings`, `prism_pupil`, `export` |
 | `python/taffeta/` | the package: `__init__.py`, `_taffeta.pyi` and `py.typed` |
 | `tests/` | pytest, run against a built wheel |
 | `examples/` | the example scripts, and the document one of them reads |
@@ -435,6 +436,42 @@ agrees with the original to better than 1e-8 (relative), not bit for bit. Coatin
 not exported, and `Format1Export.findings` says so.
 
 `ToleranceModel.from_document` takes either document.
+
+### Export
+
+`export_file` writes a system for a viewer, a drawing or a CAD program. The file ending
+names the format:
+
+```python
+options = taffeta.ExportOptions(name="Doublet", image_mm=92.0, fields=[0.0, 2.0])
+taffeta.export_file(build, "doublet.glb", options)
+notes = taffeta.export_file(build, "doublet.svg", options)
+stl = taffeta.export_bytes(build, "stl", taffeta.ExportOptions(tolerance_mm=0.002))
+```
+
+| Ending | Content |
+|---|---|
+| `glb`, `gltf` | meshes, glass indices and rays, in metres |
+| `svg`, `dxf` | a section with the rays in it, 1 unit = 1 mm |
+| `stl` | the closed solids, in mm |
+| `png`, `pdf` | the section; only in a wheel built with the feature of that name |
+
+The files are for viewing and for mechanical work. The surfaces of the system stay the
+source of truth: a mesh is within `tolerance_mm` of them. Arcs in SVG and DXF have the
+radius of the prescription.
+
+`export_file` returns a list of what the file leaves out, such as the filled gap of a
+cemented joint in an STL, or rays that leave the section plane. It does not replace a file
+unless `overwrite=True`.
+
+PNG and PDF are off by default, because they make the wheel a third larger. To get them:
+
+```sh
+maturin build --release -m crates/taffeta-py/Cargo.toml --features png,pdf
+```
+
+Such a wheel holds about fifty more crates and a font. `licenses/Export-dependencies.txt`
+has the BSD and Apache texts. Add the MIT notices of the other crates before you publish it.
 
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is

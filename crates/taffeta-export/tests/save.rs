@@ -38,9 +38,7 @@ fn the_ending_names_the_format_and_nothing_is_replaced() -> TestResult {
     for (ending, format) in Format::ALL {
         let path = folder.join(format!("a b.{}", ending.to_uppercase()));
         let saved = save(&path, &model, &options, false);
-        let missing =
-            (format == Format::Png && !cfg!(feature = "png")) || (format == Format::Pdf && !cfg!(feature = "pdf"));
-        if missing {
+        if !format.is_available() {
             assert!(matches!(saved, Err(Error::MissingFeature { .. })));
             assert!(!path.exists());
             continue;

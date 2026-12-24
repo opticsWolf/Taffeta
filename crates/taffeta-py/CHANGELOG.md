@@ -63,6 +63,18 @@ owner to take.
 - **`examples/coherent_detector.py`** shows fringes, their contrast on a flat sensor, and a
   polarimetric camera.
 
+### Export
+
+- **`export_file(source, path, options, overwrite=False)`** writes a `System`, a Format 1 build,
+  a waveguide or a prism as GLB, glTF, SVG, DXF or STL. The file ending names the format. It
+  returns what the file leaves out, and refuses to replace a file.
+- **`export_bytes`** and **`export_text`** give the same content without a file.
+  **`ExportOptions`** sets the mesh tolerance, the section plane, the rays and the labels.
+- **`export_formats()`** lists what the wheel writes. PNG and PDF are the cargo features `png`
+  and `pdf`. They are off by default because both add 1.65 MB to a wheel of 5.2 MB. A wheel
+  without them raises a `TaffetaError` that says so.
+- **`examples/export_system.py`** writes a cemented doublet in every format.
+
 ### Prism coatings
 
 - **`MetalMirror.silver()`** and **`.aluminum()`** are opaque reflectors for 400 to 700 nm.

@@ -1939,6 +1939,13 @@ pub struct RayBatch {
     inner: Vec<taffeta::core::Ray>,
 }
 
+impl RayBatch {
+    /// The engine's rays, for the export.
+    pub(crate) fn rays(&self) -> &[taffeta::core::Ray] {
+        &self.inner
+    }
+}
+
 #[pymethods]
 impl RayBatch {
     /// Builds the rays from `(n, 3)` origins and directions.

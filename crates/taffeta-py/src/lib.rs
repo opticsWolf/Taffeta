@@ -57,6 +57,9 @@ pub mod assembly;
 // F6 group 7: Format 1 documents.
 pub mod format1;
 
+// F9: glTF, 2-D sections and STL.
+pub mod export;
+
 /// The package version, from the crate's own manifest.
 #[pyfunction]
 fn version() -> String {
@@ -107,6 +110,9 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // F6 group 7: Format 1 documents.
     format1::register(m)?;
+
+    // F9: glTF, 2-D sections and STL.
+    export::register(m)?;
 
     Ok(())
 }

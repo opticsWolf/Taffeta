@@ -74,6 +74,14 @@ impl Format {
         Self::from_name(path.extension().and_then(|ending| ending.to_str()).unwrap_or(""))
     }
 
+    /// Whether this build has its writer. Only PNG and PDF may be missing.
+    #[must_use]
+    pub fn is_available(self) -> bool {
+        const PNG: bool = cfg!(feature = "png");
+        const PDF: bool = cfg!(feature = "pdf");
+        (PNG || self != Self::Png) && (PDF || self != Self::Pdf)
+    }
+
     /// Whether it is a 2-D section.
     #[must_use]
     pub fn is_section(self) -> bool {
