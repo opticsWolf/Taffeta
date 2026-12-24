@@ -106,6 +106,7 @@ skipping the plot and carry on):
 | `examples/sampled_eyebox.py` | a continuous Sobol source, one shared ray set binned into three eye windows, and every uniformity metric with its jackknife error bar |
 | `examples/sampled_mtf.py` | the Cooke triplet's sampled MTF on and off axis with a bar per frequency, its agreement with the binned curve, and a ±0.004 target run |
 | `examples/tolerance_yield.py` | a Cooke triplet with ISO 10110 tolerances: its findings, the sensitivity ranking, RSS against Monte Carlo, the yield with its interval, and the worst build rebuilt alone |
+| `examples/coherent_detector.py` | fringes on a waveguide detector for a laser and an LED, the contrast that crossing p-polarized beams lose on a flat sensor, and a polarimetric camera with its power ledger |
 | `examples/prism_deviation.py` | the three classical prisms against their closed forms: the equilateral's minimum deviation, the right-angle prism's 90° turn by TIR, the Dove's parallel and inverted exit, and the ends' ledger |
 
 ```sh
@@ -137,7 +138,7 @@ from the stub, which is the one drift nobody would notice.
 |---|---|
 | `Cargo.toml` | the `cdylib` crate: `taffeta`, `pyo3` (abi3-py310), `numpy` |
 | `pyproject.toml` | the maturin build: `python-source`, `module-name`, licence files |
-| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies`, `tolerance` |
+| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies`, `tolerance`, `detectors` |
 | `python/taffeta/` | the package: `__init__.py`, `_taffeta.pyi` and `py.typed` |
 | `tests/` | pytest, run against a built wheel |
 | `examples/` | the example scripts, and the document one of them reads |
@@ -239,6 +240,57 @@ print(result.yielded, result.values.shape)
   knows about the Sobol points.
 - **`ToleranceModel.system(errors)`** is the build before refocusing.
   `Evaluation.compensate` gives it as the run measured it.
+
+### Detectors and sensors
+
+A `CoherenceDetector` adds beams as fields, and a `ProjectingSensor` describes what
+a flat sensor makes of the light:
+
+```python
+import taffeta
+
+pitch_mm = 380e-6
+plate = (
+    taffeta.SlabBuilder(
+        taffeta.Material.constant("glass", 1.8), taffeta.Material.constant("air", 1.0), 1.0
+    )
+    .size(12.0, 3.0)
+    .region(taffeta.Face.bottom(), taffeta.GratingSpec(
+        taffeta.Aperture.rectangular(0.5, 3.0).decentered(1.0, 0.0), pitch_mm, 0.0, [(1, 1.0)]))
+    .region(taffeta.Face.top(), taffeta.GratingSpec(
+        taffeta.Aperture.rectangular(5.0, 3.0).decentered(7.0, 0.0), pitch_mm, 0.0, [(-1, 0.3)]))
+    .build()
+)
+eye = plate.add_detector(taffeta.Detector("eye", 5.0, 5.0, 3.0, center_x_mm=7.0))
+corners = [(0.7, -0.3), (1.3, -0.3), (1.3, 0.3), (0.7, 0.3)]
+launch = taffeta.BeamLaunch(
+    [(x, y, -5.0) for x, y in corners], (0.0, 0.0, 1.0), 532.0
+).with_field((1.0, 0.0, 0.0))
+tracer = taffeta.BeamTracer(taffeta.BeamConfig(merge="none", polarized=True))
+trace = tracer.trace_field_with_phase(plate, launch)
+
+detector = taffeta.CoherenceDetector(
+    eye, 50, 6, (4.5, 9.5), (-0.3, 0.3), taffeta.CoherenceMode.coherent()
+).with_sensor(taffeta.ProjectingSensor().with_analyzer(taffeta.Analyzer.linear(0.0)))
+detector.accumulate_complete_group(plate, [trace], 0, 0)
+print(detector.signal_map().shape, detector.ledger.power.recorded)    # (6, 50), ...
+```
+
+| Item | Names |
+|---|---|
+| Beams with phase | `BeamTracer.trace_field_with_phase`, `BeamLaunch.with_field`, `PhasedBeamResult` (`fields`, `powers`, `directions`, `optical_paths_mm`, `path_difference_mm`, `polygon`, `holes`) |
+| Fields on a detector | `CoherenceDetector` (`accumulate`, `accumulate_complete_group`, `with_sensor`, `energy_map`, `stokes_map`, `signal_map`, `channel`, `ledger`, `kept_beams`, `kept_bytes`), `CoherenceMode`, `CoherenceLedger`, `gaussian_coherence_length_mm`, `gaussian_coherence_weight` |
+| The sensor | `ProjectingSensor` (`with_obliquity`, `with_response`, `with_analyzer`, `with_analyzer_mosaic`), `Obliquity`, `SensorResponse`, `Analyzer` |
+| Rays on the sensor | `SensorMap` (`accumulate`, `signal_map`, `stokes_map`, `channel`, `ledger`), `SensorLedger` |
+| Polarimetry | `recover_linear_stokes`, `recover_stokes` |
+
+- **Axes.** Maps have the shape `(bins_y, bins_x)`, as the eyebox maps do. A Stokes
+  map has a last axis of 4.
+- **One group, one key.** Everything that interferes must be in one call.
+  `accumulate_complete_group` marks its key as finished, and using that key again is
+  an error.
+- **Iterables are read first.** A generator of results is consumed before the
+  deposit. All results of the group are in memory at that point.
 
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is
@@ -376,6 +428,10 @@ Tolerancing has `test_tolerance.py`. It runs
 expects every number to be equal: tolerances, findings, sensitivities, ranking,
 RSS, percentiles, yields and each trial. It needs `cargo` and skips those tests
 without it.
+
+Detectors have `test_detectors.py`. It compares with
+`crates/taffeta/examples/python_binding_reference.rs` in the same way, and checks
+the fringe contrast of crossing beams against its closed form.
 
 The tests read the repository's fixtures, so they are run from a
 checkout even when the wheel under test was installed elsewhere.

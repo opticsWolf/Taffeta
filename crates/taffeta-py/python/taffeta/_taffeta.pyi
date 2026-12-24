@@ -5083,6 +5083,495 @@ class MonteCarloResult:
 
     def __len__(self) -> int: ...
 
+# --------------------------------------------------- detectors and sensors
+
+class PhasedBeamResult:
+    """A beam trace that also keeps the optical path of each detector footprint.
+
+    It comes from :meth:`BeamTracer.trace_field_with_phase`. Footprints are
+    numbered in the order of the arrays below.
+    """
+
+    @property
+    def result(self) -> BeamResult:
+        """The ordinary beam result, with its energy ledger. It is a copy."""
+
+    @property
+    def wavelength_nm(self) -> float:
+        """The vacuum wavelength of the launch, nm."""
+
+    def surfaces(self) -> npt.NDArray[np.int64]:
+        """The detector surface each footprint lies on, shape ``(n,)``."""
+
+    def powers(self) -> npt.NDArray[np.float64]:
+        """The power of each footprint, shape ``(n,)``."""
+
+    def directions(self) -> npt.NDArray[np.float64]:
+        """The unit direction in which each footprint's light arrives.
+
+        It is in world axes, shape ``(n, 3)``.
+        """
+
+    def fields(self) -> npt.NDArray[np.complex128]:
+        """The complex field of each footprint in world axes, shape ``(n, 3)``.
+
+        It carries the phases of the interfaces. The phase of the optical path is
+        not in it, see :meth:`optical_paths_mm`.
+        """
+
+    def optical_paths_mm(self, position_mm: tuple[float, float]) -> npt.NDArray[np.float64]:
+        """The optical path of each footprint at one position, mm, shape ``(n,)``.
+
+        ``position_mm`` is in the detector's own ``(x, y)``. The path counts from
+        the wavefront through the first launch vertex.
+        """
+
+    def path_difference_mm(
+        self, first: int, second: int, position_mm: tuple[float, float]
+    ) -> float:
+        """The optical path of footprint ``first`` less that of ``second``, mm.
+
+        The subtraction is compensated, so it is more exact than the difference of
+        two values of :meth:`optical_paths_mm`. ``IndexError`` for a footprint that
+        does not exist, ``ValueError`` for footprints on different detectors.
+        """
+
+    def polygon(self, index: int) -> npt.NDArray[np.float64]:
+        """The outline of one footprint in the detector's ``(x, y)``, mm.
+
+        The shape is ``(vertices, 2)``.
+        """
+
+    def holes(self, index: int) -> list[npt.NDArray[np.float64]]:
+        """The holes of one footprint, each as :meth:`polygon` gives the outline."""
+
+    def __len__(self) -> int: ...
+
+class Obliquity:
+    """How much of the light a pixel accepts against the incidence angle.
+
+    The footprint of an oblique beam is larger already, so the maps carry the
+    geometric cosine without this. It is an extra acceptance.
+    """
+
+    @staticmethod
+    def uniform() -> Obliquity:
+        """No angular weighting, the default."""
+
+    @staticmethod
+    def cosine() -> Obliquity:
+        """The cosine of the incidence angle."""
+
+    @staticmethod
+    def cosine_power(exponent: float) -> Obliquity:
+        """The cosine to the power ``exponent``.
+
+        An exponent that is negative or not finite is refused by
+        :meth:`ProjectingSensor.with_obliquity`.
+        """
+
+    def kind(self) -> str:
+        """``"uniform"``, ``"cosine"`` or ``"cosine_power"``."""
+
+    @property
+    def exponent(self) -> float | None:
+        """The exponent of a cosine power."""
+
+    def factor(self, cos_incidence: float) -> float:
+        """The accepted share of the power at an incidence cosine."""
+
+class SensorResponse:
+    """The sensor's own interface: a coating on the medium the light is detected in."""
+
+    def __init__(self, coating: Coating | CoatingLut, medium: Material) -> None:
+        """``coating`` on ``medium``, listed from the detector's local ``-z`` side."""
+
+    @staticmethod
+    def uncoated(medium: Material) -> SensorResponse:
+        """The bare surface of ``medium``, by the Fresnel equations."""
+
+class Analyzer:
+    """A passive polarization filter fixed in the detector's own ``(x, y)``."""
+
+    @staticmethod
+    def linear(angle_rad: float) -> Analyzer:
+        """An ideal linear polarizer.
+
+        It passes the axis at ``angle_rad`` from detector x towards detector y.
+        """
+
+    @staticmethod
+    def circular_right() -> Analyzer:
+        """An ideal analyzer passing right circular light, ``S₃ < 0``."""
+
+    @staticmethod
+    def circular_left() -> Analyzer:
+        """An ideal analyzer passing left circular light, ``S₃ > 0``."""
+
+    @staticmethod
+    def from_jones(
+        matrix: abc.Sequence[abc.Sequence[complex]] | npt.NDArray[np.number],
+    ) -> Analyzer:
+        """Any passive operator on ``(E_x, E_y)``, as a 2×2 matrix.
+
+        :class:`WaveguideError` if an entry is not finite or the operator amplifies
+        some state.
+        """
+
+    @staticmethod
+    def linear_set() -> list[Analyzer]:
+        """The linear analyzers at 0°, 45°, 90° and 135°.
+
+        This is the order :func:`recover_linear_stokes` reads.
+        """
+
+    @staticmethod
+    def full_set() -> list[Analyzer]:
+        """:meth:`linear_set`, then right and left circular.
+
+        This is the order :func:`recover_stokes` reads.
+        """
+
+    def jones(self) -> npt.NDArray[np.complex128]:
+        """The operator on ``(E_x, E_y)``, shape ``(2, 2)``."""
+
+    def power(self, stokes: tuple[float, float, float, float]) -> float:
+        """The power passed from light with these Stokes parameters.
+
+        They are ``(s0, s1, s2, s3)`` in the detector plane.
+        """
+
+class ProjectingSensor:
+    """A flat sensor that reads only the field lying in its own plane.
+
+    A new one is the bare projection. Each ``with_…`` method returns a changed
+    copy.
+    """
+
+    def __init__(self) -> None: ...
+    def with_obliquity(self, obliquity: Obliquity) -> ProjectingSensor:
+        """Sets the angular acceptance."""
+
+    def with_response(self, response: SensorResponse) -> ProjectingSensor:
+        """Sets the sensor's interface."""
+
+    def with_analyzer(self, analyzer: Analyzer) -> ProjectingSensor:
+        """Puts one analyzer in front of every cell."""
+
+    def with_analyzer_mosaic(
+        self, columns: int, analyzers: abc.Sequence[Analyzer]
+    ) -> ProjectingSensor:
+        """Repeats a tile of analyzers over the cells, as a polarimetric camera does.
+
+        The tile is listed row by row, ``columns`` to a row, and starts at cell
+        ``(0, 0)``.
+        """
+
+    def analyzer_at(self, ix: int, iy: int) -> Analyzer | None:
+        """The analyzer in front of cell ``(ix, iy)``, if there is one."""
+
+class SensorLedger:
+    """Where the power sent to a sensor went."""
+
+    @property
+    def incident(self) -> float:
+        """Power of the fields that arrived."""
+
+    @property
+    def response_loss(self) -> float:
+        """Reflected or absorbed by the sensor's interface."""
+
+    @property
+    def projected_away(self) -> float:
+        """Power of the axial field, which a flat sensor does not read."""
+
+    @property
+    def obliquity_loss(self) -> float:
+        """Refused by the obliquity factor."""
+
+    @property
+    def analyzer_loss(self) -> float:
+        """Blocked by the analyzers."""
+
+    @property
+    def outside(self) -> float:
+        """Fell outside the map."""
+
+    @property
+    def recorded(self) -> float:
+        """Read out by the cells."""
+
+    @property
+    def accounted(self) -> float:
+        """The sum of every destination.
+
+        It equals :attr:`incident` to round-off in a :class:`SensorMap`.
+        """
+
+class SensorMap:
+    """A grid of sensor cells that adds up the ray hits of polarized traces.
+
+    Every hit adds its power, so no two hits interfere.
+    """
+
+    def __init__(
+        self,
+        detector: int,
+        grid: MapGrid,
+        sensor: ProjectingSensor | None = None,
+        sub_bin: SubBin | None = None,
+    ) -> None:
+        """An empty map over ``grid`` on the scene surface ``detector``.
+
+        Without a ``sensor`` it is the bare projection. ``sub_bin`` says how a hit
+        is spread over the cells; the default is the nearest one.
+        """
+
+    def accumulate(
+        self,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        batch: PolarizedWaveguideBatch,
+        wavelength_nm: float | None = None,
+    ) -> None:
+        """Adds every hit of a polarized batch on the detector, without the GIL.
+
+        A batch from a source grid knows the wavelength of each ray. For a batch
+        traced from arrays, ``wavelength_nm`` has to be given. ``ValueError`` if it
+        is missing, or given for a batch that has its own. The map is unchanged on
+        an error.
+        """
+
+    @property
+    def grid(self) -> MapGrid:
+        """The cell grid."""
+
+    @property
+    def sensor(self) -> ProjectingSensor:
+        """The sensor model."""
+
+    def signal_map(self) -> npt.NDArray[np.float64]:
+        """What each cell reads behind its analyzer, shape ``(ny, nx)``."""
+
+    def stokes_map(self) -> npt.NDArray[np.float64]:
+        """The Stokes parameters in front of the analyzers, shape ``(ny, nx, 4)``.
+
+        The last axis is ``S₀, S₁, S₂, S₃`` in the detector's own ``(x, y)``. Only
+        the field in the plane is in it, so at oblique incidence it is not the
+        Stokes vector of the arriving wave.
+        """
+
+    def channel(self, analyzer: Analyzer) -> npt.NDArray[np.float64]:
+        """What every cell would read behind ``analyzer`` instead of its own.
+
+        The shape is ``(ny, nx)``.
+        """
+
+    @property
+    def ledger(self) -> SensorLedger:
+        """Where the power went."""
+
+class CoherenceMode:
+    """How a :class:`CoherenceDetector` sums the beams that reach one cell."""
+
+    @staticmethod
+    def incoherent() -> CoherenceMode:
+        """Powers add, the default."""
+
+    @staticmethod
+    def coherent() -> CoherenceMode:
+        """Fields with the same key add, with the phase of their optical paths."""
+
+    @staticmethod
+    def partially_coherent(spectral_width_nm: float) -> CoherenceMode:
+        """As :meth:`coherent`, with the contrast of a Gaussian line.
+
+        ``spectral_width_nm`` is its full width at half maximum.
+        """
+
+    def kind(self) -> str:
+        """``"incoherent"``, ``"coherent"`` or ``"partially_coherent"``."""
+
+    @property
+    def spectral_width_nm(self) -> float | None:
+        """The full width at half maximum of the line, nm, if there is one."""
+
+class CoherenceLedger:
+    """Where the power sent to a :class:`CoherenceDetector` with a sensor went."""
+
+    @property
+    def power(self) -> SensorLedger:
+        """The same destinations as in a :class:`SensorMap`.
+
+        Here their sum equals the incident power plus :attr:`interference`.
+        """
+
+    @property
+    def interference(self) -> float:
+        """Energy that interference added to all cells together.
+
+        It is negative where interference is mostly destructive.
+        """
+
+    @property
+    def accounted(self) -> float:
+        """The sum of every destination less :attr:`interference`.
+
+        It equals ``power.incident`` to round-off.
+        """
+
+class CoherenceDetector:
+    """Detector cells that add up phase-resolved beams, with interference."""
+
+    def __init__(
+        self,
+        detector: int,
+        bins_x: int,
+        bins_y: int,
+        extent_x_mm: tuple[float, float],
+        extent_y_mm: tuple[float, float],
+        mode: CoherenceMode | None = None,
+    ) -> None:
+        """An empty detector on the scene surface ``detector``.
+
+        The default mode is incoherent.
+        """
+
+    def with_sensor(self, sensor: ProjectingSensor) -> CoherenceDetector:
+        """The same detector, read as a flat :class:`ProjectingSensor`.
+
+        Each beam's field passes the sensor before the fields are summed. A new
+        detector is returned. :class:`WaveguideError` after the first deposit.
+        """
+
+    def accumulate(
+        self,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        trace: PhasedBeamResult,
+        source_point: int,
+        polarization_state: int,
+    ) -> None:
+        """Adds one phase-resolved trace, without the GIL.
+
+        The key of a trace is its wavelength, ``source_point`` and
+        ``polarization_state``. Beams interfere only if their keys are equal; other
+        beams add their powers. Keys may be used in any order. The coherent modes
+        keep the beams for later calls with the same key.
+
+        :class:`WaveguideError` if the key belongs to a completed group. The
+        detector is unchanged on an error.
+        """
+
+    def accumulate_complete_group(
+        self,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        traces: abc.Iterable[PhasedBeamResult],
+        source_point: int,
+        polarization_state: int,
+    ) -> None:
+        """Adds one source point and polarization state, and keeps no beams.
+
+        ``traces`` is any iterable, a generator included. It is consumed completely
+        **before** the deposit starts, so all traces of the group are in memory at
+        once. If it raises, the detector is unchanged. The GIL is released for the
+        deposit.
+
+        The map gains what one :meth:`accumulate` call per trace would add.
+        Wavelengths may be mixed. Each key is closed afterwards: using it again is
+        a :class:`WaveguideError`, because the interference with the dropped beams
+        would be missing. An empty group does nothing.
+        """
+
+    @property
+    def mode(self) -> CoherenceMode:
+        """The summation mode."""
+
+    @property
+    def sensor(self) -> ProjectingSensor | None:
+        """The sensor model, if one was set."""
+
+    @property
+    def detector(self) -> int:
+        """The scene surface of the detector."""
+
+    @property
+    def bins(self) -> tuple[int, int]:
+        """The number of cells along x and y."""
+
+    @property
+    def extent_x_mm(self) -> tuple[float, float]:
+        """The extent along the detector's x, mm."""
+
+    @property
+    def extent_y_mm(self) -> tuple[float, float]:
+        """The extent along the detector's y, mm."""
+
+    @property
+    def kept_beams(self) -> int:
+        """The number of beams kept for later calls with their keys."""
+
+    @property
+    def kept_bytes(self) -> int:
+        """The bytes held by the kept beams, their polygons included."""
+
+    def energy_map(self) -> npt.NDArray[np.float64]:
+        """The energy in each cell, shape ``(bins_y, bins_x)``.
+
+        With a sensor it is the exposure in front of the analyzers.
+        """
+
+    def stokes_map(self) -> npt.NDArray[np.float64]:
+        """The Stokes parameters of each cell, shape ``(bins_y, bins_x, 4)``.
+
+        The last axis is ``S₀, S₁, S₂, S₃``. With a sensor they are in front of the
+        analyzers, in the detector's own ``(x, y)``.
+        """
+
+    def signal_map(self) -> npt.NDArray[np.float64]:
+        """What each cell reads behind its own analyzer, shape ``(bins_y, bins_x)``.
+
+        Without a sensor or an analyzer it is :meth:`energy_map`.
+        """
+
+    def channel(self, analyzer: Analyzer) -> npt.NDArray[np.float64]:
+        """What every cell would read behind ``analyzer`` instead of its own.
+
+        The shape is ``(bins_y, bins_x)``. The analyzer is fixed in the axes of
+        :meth:`stokes_map`.
+        """
+
+    @property
+    def total_energy(self) -> float:
+        """The sum of :meth:`energy_map`."""
+
+    @property
+    def ledger(self) -> CoherenceLedger | None:
+        """Where the power went, or ``None`` without a sensor."""
+
+def recover_linear_stokes(readings: npt.ArrayLike) -> npt.NDArray[np.float64]:
+    """``S₀, S₁, S₂`` from the readings behind :meth:`Analyzer.linear_set`.
+
+    ``readings`` has shape ``(..., 4)`` and the result ``(..., 3)``.
+    """
+
+def recover_stokes(readings: npt.ArrayLike) -> npt.NDArray[np.float64]:
+    """``S₀, S₁, S₂, S₃`` from the readings behind :meth:`Analyzer.full_set`.
+
+    ``readings`` has shape ``(..., 6)`` and the result ``(..., 4)``.
+    """
+
+def gaussian_coherence_length_mm(wavelength_nm: float, spectral_width_nm: float) -> float:
+    """The coherence length of a Gaussian line, mm.
+
+    At this path difference the fringe contrast has fallen to ``exp(-1/2)``.
+    ``spectral_width_nm`` is the full width at half maximum. A zero width gives
+    infinity.
+    """
+
+def gaussian_coherence_weight(
+    path_difference_mm: float, wavelength_nm: float, spectral_width_nm: float
+) -> float:
+    """The fringe contrast a Gaussian line leaves at a path difference, from 0 to 1."""
+
 # ------------------------------------------------------------------- import
 
 class ImportWarning:
@@ -5413,6 +5902,14 @@ class BeamLaunch:
     def with_jones(
         self, ex_re: float, ex_im: float, ey_re: float, ey_im: float
     ) -> BeamLaunch: ...
+    def with_field(self, field: tuple[complex, complex, complex]) -> BeamLaunch:
+        """A copy with a launch field ``(E_x, E_y, E_z)`` in world axes.
+
+        The power becomes the squared length of the field. Unlike
+        :meth:`with_jones` this needs no knowledge of the first surface, so it is
+        the way to give several launches a known relative phase.
+        """
+
 
 class BeamResult:
     """Result of a full M1 polygon beam trace."""
@@ -5646,6 +6143,19 @@ class BeamTracer:
         scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
         launch: BeamLaunch,
     ) -> BeamResult: ...
+    def trace_field_with_phase(
+        self,
+        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        launch: BeamLaunch,
+    ) -> PhasedBeamResult:
+        """Traces one polarized plane wave and keeps each footprint's optical path.
+
+        The tracer needs ``BeamConfig(merge="none", polarized=True)``, and the
+        launch a polarization. Paths count from the wavefront through the first
+        launch vertex. Trace each source point, wavelength and independent
+        polarization state on its own.
+        """
+
     def trace_scalar_reweight(
         self,
         scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,

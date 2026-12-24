@@ -42,6 +42,24 @@ owner to take.
   and per-trial NumPy arrays. `MonteCarlo.trial(model, index)` rebuilds one trial.
 - **`examples/tolerance_yield.py`** runs all of it on a toleranced Cooke triplet.
 
+### Detectors
+
+- **`BeamTracer.trace_field_with_phase(scene, launch)`** keeps the complex field and the
+  optical path of every detector footprint in a `PhasedBeamResult`. **`BeamLaunch.with_field`**
+  sets the launch's complex field, so two launches can have a known relative phase.
+- **`CoherenceDetector`** adds the footprints of one coherence group as fields.
+  `CoherenceMode` is incoherent (the default), coherent, or partially coherent with a
+  spectral width. `accumulate` and `accumulate_complete_group` take any iterable of results.
+  They read all of it before the deposit. A key used twice is a `WaveguideError`, and a
+  failed call leaves the detector unchanged.
+- **`ProjectingSensor`** projects the light on the sensor plane. It takes an `Obliquity`, a
+  coated `SensorResponse`, and one `Analyzer` or a mosaic. **`SensorMap`** bins traced rays
+  with it. `SensorLedger` and `CoherenceLedger` account for the power.
+- **`recover_linear_stokes`** and **`recover_stokes`** turn four or six analyzer readings into
+  Stokes parameters, over the last axis of an array.
+- **`examples/coherent_detector.py`** shows fringes, their contrast on a flat sensor, and a
+  polarimetric camera.
+
 ### Glass catalogues
 
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as

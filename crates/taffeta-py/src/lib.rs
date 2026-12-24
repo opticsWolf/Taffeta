@@ -29,6 +29,7 @@ pub mod analysis;
 pub mod coatings;
 pub mod colour;
 pub mod convert;
+pub mod detectors;
 pub mod error;
 pub mod facets;
 pub mod import;
@@ -77,6 +78,7 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     coatings::register(m)?;
     studies::register(m)?;
     tolerance::register(m)?;
+    detectors::register(m)?;
 
     Ok(())
 }

@@ -241,6 +241,22 @@ from ._taffeta import (
     visible_wavelengths_cdf,
     visible_wavelengths_pdf,
 )
+from ._taffeta import (
+    Analyzer,
+    CoherenceDetector,
+    CoherenceLedger,
+    CoherenceMode,
+    Obliquity,
+    PhasedBeamResult,
+    ProjectingSensor,
+    SensorLedger,
+    SensorMap,
+    SensorResponse,
+    gaussian_coherence_length_mm,
+    gaussian_coherence_weight,
+    recover_linear_stokes,
+    recover_stokes,
+)
 
 __all__ = [
     # The module itself.
@@ -474,6 +490,21 @@ __all__ = [
     "Trial",
     "MonteCarlo",
     "MonteCarloResult",
+    # Detectors: interference of beams, and a sensor that reads its own plane.
+    "PhasedBeamResult",
+    "CoherenceMode",
+    "CoherenceDetector",
+    "CoherenceLedger",
+    "ProjectingSensor",
+    "SensorResponse",
+    "Obliquity",
+    "Analyzer",
+    "SensorMap",
+    "SensorLedger",
+    "recover_linear_stokes",
+    "recover_stokes",
+    "gaussian_coherence_length_mm",
+    "gaussian_coherence_weight",
     # Import.
     "ImportWarning",
     "ImportReport",

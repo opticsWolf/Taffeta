@@ -10,7 +10,8 @@ use taffeta::core::Vec3;
 use taffeta::core::coating::IdealCoating;
 use taffeta::core::fresnel::Index;
 use taffeta::core::interaction::BranchKind;
-use taffeta::core::polarization::{JonesVector, Stokes};
+use taffeta::core::nalgebra::Complex;
+use taffeta::core::polarization::{ComplexField, JonesVector, Stokes};
 use taffeta::core::snell::Side;
 use taffeta::waveguide::beam::eyebox as beam_eyebox;
 use taffeta::waveguide::{
@@ -25,6 +26,7 @@ use taffeta::waveguide::{
 
 use crate::coatings::{Coat, Lut};
 use crate::colour::ColourReportConfig;
+use crate::detectors::PhasedBeamResult;
 use crate::error;
 use crate::waveguide::{parse_observer, with_scene};
 
@@ -72,7 +74,7 @@ fn vec_f64_to_array2(py: Python<'_>, ny: usize, nx: usize, vals: &[f64]) -> PyRe
     Ok(arr.into_pyarray(py).unbind())
 }
 
-fn stokes_to_array3(py: Python<'_>, ny: usize, nx: usize, vals: &[Stokes]) -> PyResult<Py<PyArray3<f64>>> {
+pub(crate) fn stokes_to_array3(py: Python<'_>, ny: usize, nx: usize, vals: &[Stokes]) -> PyResult<Py<PyArray3<f64>>> {
     let mut flat = Vec::with_capacity(vals.len() * 4);
     for s in vals {
         flat.push(s.s0);
@@ -193,12 +195,33 @@ impl BeamLaunch {
             inner: self.inner.clone().with_jones(jv),
         }
     }
+
+    /// Returns a copy with a launch field `(E_x, E_y, E_z)` in world axes.
+    ///
+    /// The power becomes the squared length of the field. Unlike `with_jones`
+    /// this needs no knowledge of the first surface, so it is the way to give
+    /// several launches a known relative phase.
+    fn with_field(&self, field: (Complex<f64>, Complex<f64>, Complex<f64>)) -> Self {
+        Self {
+            inner: self
+                .inner
+                .clone()
+                .with_field(ComplexField::new(field.0, field.1, field.2)),
+        }
+    }
 }
 
 /// Result of a full M1 polygon beam trace (`BeamTracer.trace_field`).
 #[pyclass(module = "taffeta", name = "BeamResult")]
 pub struct BeamResult {
     inner: SeqBeamResult,
+}
+
+impl BeamResult {
+    /// The wrapper around an engine result.
+    pub(crate) fn wrap(inner: SeqBeamResult) -> Self {
+        Self { inner }
+    }
 }
 
 #[pymethods]
@@ -279,6 +302,20 @@ impl BeamResult {
     }
 }
 
+/// The engine's coating behind a `Coating` or a `CoatingLut`.
+///
+/// # Errors
+/// [`CoreError`][crate::error::CoreError] for any other object.
+pub(crate) fn any_coating(coating: &Bound<'_, PyAny>) -> PyResult<Arc<dyn taffeta::core::Coating>> {
+    if let Ok(c) = coating.extract::<PyRef<'_, Coat>>() {
+        Ok(c.engine())
+    } else if let Ok(lut) = coating.extract::<PyRef<'_, Lut>>() {
+        Ok(lut.engine())
+    } else {
+        Err(error::argument("expected a Coating or CoatingLut"))
+    }
+}
+
 /// Scalar design-variable assignment mapping `(surface, region, branch_kind)`
 /// to scalar branch efficiencies.
 #[pyclass(module = "taffeta", name = "ScalarDesign")]
@@ -340,14 +377,7 @@ impl CoatingDesign {
     /// Assigns a `Coating` or `CoatingLut` to `(surface, region)`.
     #[pyo3(signature = (surface, coating, region=None))]
     fn set(&mut self, surface: usize, coating: &Bound<'_, PyAny>, region: Option<usize>) -> PyResult<()> {
-        let arc: Arc<dyn taffeta::core::Coating> = if let Ok(c) = coating.extract::<PyRef<'_, Coat>>() {
-            c.engine()
-        } else if let Ok(lut) = coating.extract::<PyRef<'_, Lut>>() {
-            lut.engine()
-        } else {
-            return Err(error::argument("expected a Coating or CoatingLut"));
-        };
-        self.inner.set(surface, region, arc);
+        self.inner.set(surface, region, any_coating(coating)?);
         Ok(())
     }
 
@@ -885,6 +915,31 @@ impl BeamTracer {
         })?
         .map_err(error::waveguide)?;
         Ok(BeamResult { inner: res })
+    }
+
+    /// Traces a single polarized plane wave and keeps the optical path of each
+    /// detector footprint, for a `CoherenceDetector` (releases the GIL).
+    ///
+    /// The tracer needs `BeamConfig(merge="none", polarized=True)`, and the launch
+    /// a polarization. Paths count from the wavefront through the first launch
+    /// vertex. Trace each source point, wavelength and independent polarization
+    /// state on its own.
+    fn trace_field_with_phase(
+        &self,
+        py: Python<'_>,
+        scene: &Bound<'_, PyAny>,
+        launch: &BeamLaunch,
+    ) -> PyResult<PhasedBeamResult> {
+        let cfg = self.config.clone();
+        let l = launch.inner.clone();
+        let res = with_scene(scene, |s| {
+            py.detach(|| {
+                let tracer = SeqBeamTracer::new(s, &cfg)?;
+                tracer.trace_field_with_phase(&l)
+            })
+        })?
+        .map_err(error::waveguide)?;
+        Ok(PhasedBeamResult::wrap(res))
     }
 
     /// Traces `launch` once with signature preservation and builds a merged

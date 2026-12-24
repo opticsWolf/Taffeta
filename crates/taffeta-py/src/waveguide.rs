@@ -3205,6 +3205,18 @@ impl Polarized {
         }
         batch
     }
+
+    /// The engine's traces, in input order.
+    pub(crate) fn traces(&self) -> &[TraceResult] {
+        &self.traces
+    }
+
+    /// The vacuum wavelength of each ray in nm, when the batch came from a source
+    /// grid.
+    pub(crate) fn wavelengths_nm(&self) -> Option<Vec<f64>> {
+        let sources = self.sources.as_ref()?;
+        Some(sources.iter().map(|source| source.ray.wavelength_nm).collect())
+    }
 }
 
 #[pymethods]
