@@ -185,7 +185,8 @@ Design: `plan-2026-12.md` §"ghost analysis for lenses".
   - The full screen of a 10-surface system runs in under 1 ms.
 
 ### A8. `taffeta-export` crate
-Design: `plan-2026-12.md` §"Export".
+Design: `plan-2026-12.md` §"Export". Implemented except STEP, see the
+[A8 report](a8-export-report.md).
 
 - Move tessellation out of `viewer/taffeta-view` into a crate in the main
   workspace. Write GLB/glTF first, then 2-D SVG, PDF and DXF layouts, and STL.

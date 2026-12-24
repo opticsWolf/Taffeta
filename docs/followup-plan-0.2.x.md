@@ -1,8 +1,8 @@
 # Taffeta 0.2.x follow-up plan (drafted 2026-12-24)
 
 Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Waves 1
-and 2 are implemented and merged into `dev`. The two long sweeps and PGO
-comparison of F7, and the points found on the way, remain.
+to 3 are implemented and merged into `dev`. The two long sweeps and PGO
+comparison of F7, the points found on the way, and Wave 4 remain.
 
 | Done | Report |
 |---|---|
@@ -14,6 +14,7 @@ comparison of F7, and the points found on the way, remain.
 | F6 groups 4, 5 and 6 | [Python ghosts, footprints and assemblies](f6-python-ghosts-assemblies-report.md) |
 | F6 group 7 | [Python Format 1 documents](f6-python-format1-report.md) |
 | F8 | [inverse tolerancing](t6-inverse-tolerancing-report.md) |
+| F9 | [export crate](a8-export-report.md) |
 | Hero ray seeds; F7 without long sweeps and PGO | [hero seeds and F7 benches](f7-measurements-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
@@ -268,12 +269,25 @@ Implemented 2026-12-24, see the [report](t6-inverse-tolerancing-report.md).
 
 Design: [plan, export](plan-2026-12.md#export-glb-first-2-d-layout-and-cad-step-later-added-2026-12-13).
 
+Implemented 2026-12-24, see the [report](a8-export-report.md). F10 can start from
+its `Layout` and `svg::to_svg`.
+
 - **X1:** move the tessellation out of the viewer, then write GLB.
 - **X2:** 2-D SVG layout, then PNG, PDF and DXF. F10 needs this step.
 - **X3:** STL. STEP stays later.
 - **Done when** GLB passes the Khronos validator, arc radii in SVG and DXF equal
   the prescription, the tessellation error is bounded and tested, and the viewer's
-  dependencies stay out of the engine build.
+  dependencies stay out of the engine build. All hold. The error bound is checked
+  at samples, not proven between them.
+- **Open:**
+  - PNG and PDF are off in the default wheel, because both add 1.65 MB. The owner
+    decides whether that stays.
+  - A cement layer that a document states as its own medium is drawn as a lens, and
+    is a 5 µm solid in the STL. Proposed: name it "Cement" and leave it out of the STL.
+  - `data/lenses/microscope/stereo-microscope-objective-200-mm-na-0-12-kurata-1998.json`
+    states a stop of 25 mm semi-diameter on a radius of 21.0069 mm. The right value
+    has to come from the source.
+  - No CAD program has opened the DXF or STL files yet.
 
 ## Wave 4: drawing sheet and experiments
 

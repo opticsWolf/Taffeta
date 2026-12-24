@@ -349,8 +349,8 @@ reports for the earlier development phases.
 - **Results and design updates.** `results.md` §5.30–§5.33 and §6 now carry D1,
   O1, T1–T4, ghosts and P3 with their scope and caveats, and the design wording
   for D1, O1 and A7 is updated. The form-A rule stays parabolic for 0.2.x.
-- **Related planned work without a worker handoff here.** A8 export and the
-  dependent T7b drawing sheet, B4's entry-distance-ordered hybrid wide-BVH
+- **Related planned work without a worker handoff here.** [A8 export](a8-export-report.md)
+  landed on 2026-12-24, without STEP. The dependent T7b drawing sheet, B4's entry-distance-ordered hybrid wide-BVH
   experiment, and B5's fused tube raster kernel remain plan items. The
   reflective-array M1b redesign and P4 concave solids remain demand-driven.
 
