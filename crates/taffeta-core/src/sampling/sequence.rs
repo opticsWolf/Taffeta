@@ -23,6 +23,13 @@ pub(crate) const fn stream_seed(seed: u64, index: u64) -> u64 {
     mix(seed ^ mix(index.wrapping_add(0x51ED_270B_9A3E_5F11)))
 }
 
+/// Domain salt of the [`Sequence::Pseudo`] points.
+///
+/// `taffeta_waveguide::Rng::stream_seed` is the same formula as
+/// [`stream_seed`]. Without a salt, point `i` and the roulette stream of ray `i`
+/// draw the same numbers when a caller passes one seed to both.
+const PSEUDO_POINT_DOMAIN: u64 = 0x5053_4555_444F_5054;
+
 /// Minimal self-contained xoshiro256\*\* PRNG seeded via SplitMix64.
 #[derive(Debug, Clone)]
 struct CoreRng {
@@ -63,6 +70,9 @@ impl CoreRng {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Sequence {
     /// Pseudo-random points drawn from a SplitMix64/xoshiro256\*\* stream.
+    ///
+    /// Indexed points have a seed domain of their own, so one seed can serve
+    /// both a source and a roulette trace.
     Pseudo,
     /// Owen-scrambled Sobol low-discrepancy points (up to [`MAX_SOBOL_DIMS`]
     /// dimensions). Stratification guarantees hold for runs of `2^m` points
@@ -95,7 +105,8 @@ impl Sequence {
     pub fn fill_point(self, index: u32, scramble_seed: u64, out: &mut [f64]) {
         match self {
             Self::Pseudo => {
-                let mut rng = CoreRng::new(stream_seed(scramble_seed, u64::from(index)));
+                let seed = scramble_seed ^ PSEUDO_POINT_DOMAIN;
+                let mut rng = CoreRng::new(stream_seed(seed, u64::from(index)));
                 for slot in out.iter_mut() {
                     *slot = rng.next_f64();
                 }
@@ -119,7 +130,10 @@ impl Sequence {
     /// For [`Sequence::Sobol`], the iterator uses Gray-code order ([`SobolIter`]),
     /// preserving the exact `2^m` point sets starting from index `0`. For
     /// [`Sequence::Pseudo`], it draws sequentially from a xoshiro256\*\* stream
-    /// seeded with `scramble_seed`.
+    /// seeded with `scramble_seed`. That stream is not salted: it equals the
+    /// stream of a single-ray trace given `scramble_seed` itself, but no stream
+    /// of a batch trace, which derives one seed per ray. Do not pass one seed to
+    /// both this iterator and a single-ray roulette trace.
     ///
     /// # Panics
     /// Panics for [`Sequence::Sobol`] if `K > MAX_SOBOL_DIMS`.
