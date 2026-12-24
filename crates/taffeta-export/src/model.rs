@@ -12,6 +12,10 @@ use crate::error::{Error, Result};
 use crate::rays::RaySet;
 use crate::scene::{Element, Role, ViewScene};
 
+/// The thickest layer between two glasses, in mm, that counts as cement. Real
+/// layers are 5 to 25 µm thick.
+pub const CEMENT_MAX_MM: f64 = 0.1;
+
 /// One instance of an assembly.
 #[derive(Debug, Clone)]
 pub struct Part {
@@ -31,6 +35,9 @@ pub struct Item {
     /// Whether it is the filled gap between two parts, such as cement, and not a
     /// part itself.
     pub joint: bool,
+    /// Whether it is a layer of cement that the document states as a medium of
+    /// its own: at most [`CEMENT_MAX_MM`] thick, with a lens on either side.
+    pub cement: bool,
 }
 
 /// A system ready to be written in any format.
@@ -63,6 +70,7 @@ impl Model {
     pub fn from_system(name: impl Into<String>, system: &SequentialSystem) -> Result<Self> {
         let resolved = system.resolve()?;
         let mut model = Self::from_scene(name, ViewScene::from_resolved(&resolved)?)?;
+        model.name_cement();
         model.axis = axis(&resolved);
         Ok(model)
     }
@@ -146,6 +154,37 @@ impl Model {
         Self::from_scene(name, ViewScene::from_waveguide(scene, wavelength_nm)?)
     }
 
+    /// Finds the layers of cement, and numbers the lenses without them.
+    fn name_cement(&mut self) {
+        // The rows of the two faces of each lens, and its thickness.
+        let lenses: Vec<Option<(usize, usize, f64)>> = self
+            .items
+            .iter()
+            .map(|item| match (item.element.role, item.element.surfaces.as_slice()) {
+                (Role::Lens, [front, back, ..]) => {
+                    let step = back.surface.frame.origin() - front.surface.frame.origin();
+                    Some((front.source_index, back.source_index, step.norm()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut count = 0;
+        for (item, own) in self.items.iter_mut().zip(&lenses) {
+            let Some((front, back, thickness)) = *own else {
+                continue;
+            };
+            let before = lenses.iter().flatten().any(|&(_, end, _)| end == front);
+            let after = lenses.iter().flatten().any(|&(start, ..)| start == back);
+            item.cement = before && after && thickness <= CEMENT_MAX_MM;
+            item.element.name = if item.cement {
+                "Cement".into()
+            } else {
+                count += 1;
+                format!("Lens {count}")
+            };
+        }
+    }
+
     fn from_scene(name: impl Into<String>, scene: ViewScene) -> Result<Self> {
         if scene.elements.is_empty() {
             return Err(Error::Invalid("the system has no surface to draw".into()));
@@ -154,6 +193,7 @@ impl Model {
             element,
             part: None,
             joint: false,
+            cement: false,
         });
         Ok(Self {
             name: name.into(),
@@ -187,11 +227,11 @@ impl Model {
         Ok(model)
     }
 
-    /// Whether an element is a part that can be made: a closed solid that is not
-    /// the filled gap between two parts.
+    /// Whether an element is a part that can be made: a closed solid that is
+    /// neither the filled gap between two parts nor cement.
     #[must_use]
     pub fn is_part(item: &Item) -> bool {
-        item.element.is_solid() && !item.joint
+        item.element.is_solid() && !item.joint && !item.cement
     }
 }
 

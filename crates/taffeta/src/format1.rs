@@ -154,8 +154,10 @@ fn medium_ref(material: &Arc<dyn Material>, catalogue: &MaterialLibrary) -> Medi
     // A gradient is written beside its medium; the medium itself is the base.
     let material = base_of(material);
     let name = material.name().trim().to_string();
-    let nd = material.n(lines::D);
-    let vd = abbe_of(material.as_ref());
+    let (nd, vd) = match material.stated_nd_vd() {
+        Some((nd, vd)) => (nd, Some(vd)),
+        None => (material.n(lines::D), abbe_of(material.as_ref())),
+    };
     let fallback = RefractiveFallback { nd, vd };
     if let Some((catalogue_id, entry_name)) = catalogue.locate(material) {
         return MediumRef::ScopedRef {
@@ -1065,6 +1067,20 @@ mod tests {
             _ => None,
         };
         crate::document::assembly_system(assembly, &load, catalogue).expect("assembly system")
+    }
+
+    #[test]
+    fn a_model_glass_is_written_with_the_numbers_it_was_made_from() {
+        // The fit gives this Abbe number back as 47.11199999999977.
+        let (nd, vd) = (1.67003, 47.112);
+        let model = taffeta_materials::ModelGlass::new(nd, vd).expect("a glass");
+        let glass = taffeta_materials::NavetteMaterial::new("LaF", model);
+        let written = |glass: Arc<dyn Material>| match medium_ref(&glass, &presets()) {
+            MediumRef::Inline { inline, .. } => (inline.nd, inline.vd),
+            other => panic!("{other:?}"),
+        };
+        assert_ne!(written(Arc::new(glass.clone())), (nd, Some(vd)));
+        assert_eq!(written(Arc::new(glass.with_stated_nd_vd(nd, vd))), (nd, Some(vd)));
     }
 
     #[test]

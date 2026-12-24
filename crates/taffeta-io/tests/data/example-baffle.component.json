@@ -12,8 +12,7 @@
       "aperture": {
         "outer": { "type": "circle", "radius_mm": 18.0 },
         "obscurations": [{ "type": "circle", "radius_mm": 12.5 }]
-      },
-      "to_next_mm": 0.0
+      }
     }
   ],
   "fabrication": { "notes": ["Blackened aluminium, matte anodise."] }

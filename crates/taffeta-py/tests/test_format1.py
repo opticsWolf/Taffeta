@@ -23,7 +23,6 @@ from reference import other_thread_ticks, rust_reference, same
 #: The repository's example documents.
 DATA = REPO / "crates" / "taffeta-io" / "tests" / "data"
 ACHROMAT = DATA / "example-achromat.component.json"
-BAFFLE = DATA / "example-baffle.component.json"
 DOUBLET = DATA / "example-doublet.assembly.json"
 AIRSPACE = DATA / "example-airspace.assembly.json"
 EXAMPLES = sorted(DATA.glob("*.json"))
@@ -35,12 +34,10 @@ LENSES = sorted(
     if path.name != "index.json" and "licenses" not in path.parts
 )
 
-#: Relative and absolute (mm) tolerance of an export round trip. A glass that is
-#: not in a catalogue is written with an `nd` and a `Vd` computed from the model,
-#: which differ from the stated ones in the last bits, and parts are placed by
-#: sums of thicknesses. The largest difference measured over the lens library is
-#: 2.8e-9.
-ROUND_TRIP = 1e-8
+#: Relative and absolute (mm) tolerance of an export round trip. Parts are placed
+#: by sums of thicknesses, which round. A glass keeps its stated numbers. The
+#: whole lens library holds 1e-12 on Windows; the rest is room for other systems.
+ROUND_TRIP = 1e-10
 
 #: `(x, y, direction y)` of the traced rays, the same as in the Rust reference.
 RAYS = [
@@ -130,10 +127,32 @@ def test_an_example_loads_validates_and_survives_its_dict(path: Path) -> None:
     assert again == document
     assert type(document).from_text(document.to_text()) == document
     assert type(document).from_text(document.to_text(indent=None)) == document
-    # The baffle example states a distance after its only surface. That is an
-    # error in the file, which the Rust validator tests also record.
-    expected = ["E002 surfaces[0].to_next_mm"] if path == BAFFLE else []
-    assert errors(document) == expected
+    assert errors(document) == []
+
+
+def test_an_assembly_reports_the_errors_of_its_parts() -> None:
+    document = taffeta.AssemblyDocument.from_file(DOUBLET)
+    names = document.component_names
+    parts = {name: taffeta.ComponentDocument.from_file(DATA / name) for name in names}
+    broken = parts[names[0]].to_dict()
+    broken["surfaces"][-1]["to_next_mm"] = 1.0
+    parts[names[0]] = taffeta.ComponentDocument.from_dict(broken)
+    found = [d for d in document.validate(components=parts) if d.is_error]
+    last = len(broken["surfaces"]) - 1
+    assert [(d.code, d.path) for d in found] == [
+        ("E002", f"instances[0].component.surfaces[{last}].to_next_mm")
+    ]
+
+
+def test_a_model_glass_is_exported_with_its_stated_numbers() -> None:
+    catalogue = taffeta.presets()
+    catalogue.insert(taffeta.Material.model_glass("LaF", 1.67003, 47.112))
+    spec = taffeta.SingletSpec(50.0, "LaF").semi_diameter_mm(8.0).thickness_mm(4.0)
+    system = taffeta.Singlet.design(spec, catalogue).build(catalogue)
+    export = taffeta.export_system(system, "singlet")
+    assert export.component is not None
+    medium = export.component.to_dict()["surfaces"][0]["medium_after"]["inline"]
+    assert (medium["nd"], medium["vd"]) == (1.67003, 47.112)
 
 
 def test_every_lens_loads_validates_and_survives_its_dict() -> None:

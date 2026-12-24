@@ -71,6 +71,9 @@ Measured over all 1974 lenses: 315 are exact. The largest paraxial difference is
 2.8e-9 (`us6529335-ex1-f963fd9b.json`). The largest ray difference is 1.6e-13. A
 single part of preset glass built in Python comes back exactly.
 
+After this report the exporter keeps the stated `nd` and `Vd`, which removes the first
+source below. All 1974 lenses then agree to 1e-12, and the test's tolerance is 1e-10.
+
 The difference has two sources:
 
 - A lens glass that is not a preset is written with an `nd` and a `Vd` computed from the

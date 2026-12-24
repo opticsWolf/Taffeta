@@ -54,6 +54,7 @@ pub struct NavetteMaterial<D> {
     name: String,
     model: D,
     validity_nm: Option<(f64, f64)>,
+    stated_nd_vd: Option<(f64, f64)>,
 }
 
 impl<D: Dispersion> NavetteMaterial<D> {
@@ -64,6 +65,7 @@ impl<D: Dispersion> NavetteMaterial<D> {
             name: name.into(),
             model,
             validity_nm: None,
+            stated_nd_vd: None,
         }
     }
 
@@ -71,6 +73,14 @@ impl<D: Dispersion> NavetteMaterial<D> {
     #[must_use]
     pub fn with_validity(mut self, lo_nm: f64, hi_nm: f64) -> Self {
         self.validity_nm = Some((lo_nm, hi_nm));
+        self
+    }
+
+    /// Keep the `d`-line index and the Abbe number the model was fitted to; see
+    /// [`Material::stated_nd_vd`].
+    #[must_use]
+    pub fn with_stated_nd_vd(mut self, nd: f64, vd: f64) -> Self {
+        self.stated_nd_vd = Some((nd, vd));
         self
     }
 
@@ -105,6 +115,10 @@ impl<D: Dispersion + Send + Sync + fmt::Debug> Material for NavetteMaterial<D> {
 
     fn validity_nm(&self) -> Option<(f64, f64)> {
         self.validity_nm
+    }
+
+    fn stated_nd_vd(&self) -> Option<(f64, f64)> {
+        self.stated_nd_vd
     }
 }
 

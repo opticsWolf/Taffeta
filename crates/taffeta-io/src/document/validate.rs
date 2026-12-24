@@ -983,7 +983,7 @@ fn overhang(
     })
 }
 
-/// Checks an assembly document without resolving its components.
+/// Checks an assembly document without resolving the components it names.
 #[must_use]
 pub fn validate_assembly(doc: &AssemblyDocument) -> Vec<Diagnostic> {
     validate_assembly_with(doc, &|_| None)
@@ -993,6 +993,10 @@ pub fn validate_assembly(doc: &AssemblyDocument) -> Vec<Diagnostic> {
 ///
 /// The resolver maps a [`ComponentRef`] to the component it names. Returning
 /// `None` downgrades surface-address checks to a warning instead of guessing.
+///
+/// The errors of each component are part of the result, under
+/// `instances[i].component`. A component that several instances name is reported
+/// once, at the first. Its warnings are left to [`validate_component`].
 #[must_use]
 pub fn validate_assembly_with(
     doc: &AssemblyDocument,
@@ -1022,6 +1026,7 @@ pub fn validate_assembly_with(
             check_fabrication(&format!("instances[{i}].fabrication"), fabrication, &mut out);
         }
     }
+    check_components(doc, resolve, &mut out);
     // The resolver is the second opinion: it derives the frames and reports what the structural
     // checks cannot see. A code already reported for the same path is not repeated, because a
     // cycle found by both passes is one finding, not two.
@@ -1035,6 +1040,28 @@ pub fn validate_assembly_with(
         }
     }
     out
+}
+
+/// The errors of the components themselves. Embedded ones need no resolver.
+fn check_components(
+    doc: &AssemblyDocument,
+    resolve: &dyn Fn(&ComponentRef) -> Option<ComponentDocument>,
+    out: &mut Vec<Diagnostic>,
+) {
+    for (i, instance) in doc.instances.iter().enumerate() {
+        let reference = &instance.component;
+        let diagnostics = if let ComponentRef::Inline { inline } = reference {
+            validate_component(inline)
+        } else if doc.instances[..i].iter().any(|earlier| earlier.component == *reference) {
+            continue;
+        } else {
+            resolve(reference).as_ref().map(validate_component).unwrap_or_default()
+        };
+        out.extend(diagnostics.into_iter().filter(Diagnostic::is_error).map(|mut error| {
+            error.path = format!("instances[{i}].component.{}", error.path);
+            error
+        }));
+    }
 }
 
 fn check_instance_ids(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
@@ -1643,6 +1670,50 @@ mod tests {
         broken.interfaces[0].between[1] = "L2/9".to_owned();
         let diags = validate_assembly_with(&broken, &resolver);
         assert!(diags.iter().any(|d| d.code == "E024"), "{diags:?}");
+    }
+
+    #[test]
+    fn an_assembly_reports_the_errors_of_its_components_once() {
+        let mut doc = assembly();
+        let mut l1: ComponentDocument =
+            serde_json::from_str(include_str!("../../tests/data/example-l1.component.json")).expect("parses");
+        let last = l1.surfaces.len() - 1;
+        l1.surfaces[last].to_next_mm = Some(1.0);
+        let own = validate_component(&l1);
+        assert!(own.iter().any(|d| d.code == "E002"), "{own:?}");
+
+        let errors = |doc: &AssemblyDocument, broken: &ComponentDocument| -> Vec<String> {
+            let resolver = |r: &ComponentRef| match r {
+                ComponentRef::Path { path } if path.contains("l1") => Some(broken.clone()),
+                _ => None,
+            };
+            let diags = validate_assembly_with(doc, &resolver);
+            let parts = diags.iter().filter(|d| d.path.contains(".component."));
+            assert!(parts.clone().all(Diagnostic::is_error), "{diags:?}");
+            parts.map(|d| format!("{} {}", d.code, d.path)).collect()
+        };
+        let i = doc
+            .instances
+            .iter()
+            .position(|instance| matches!(&instance.component, ComponentRef::Path { path } if path.contains("l1")))
+            .expect("the example uses l1");
+        let expected = format!("E002 instances[{i}].component.surfaces[{last}].to_next_mm");
+        assert_eq!(errors(&doc, &l1), [expected.as_str()]);
+
+        // The same part again is the same error.
+        let mut again = doc.instances[i].clone();
+        again.id = "L1-again".to_owned();
+        doc.instances.push(again);
+        assert_eq!(errors(&doc, &l1), [expected.as_str()]);
+
+        // An embedded part is checked without a resolver.
+        doc.instances.pop();
+        doc.instances[i].component = ComponentRef::Inline { inline: Box::new(l1) };
+        let diags = validate_assembly(&doc);
+        assert!(
+            diags.iter().any(|d| format!("{} {}", d.code, d.path) == expected),
+            "{diags:?}"
+        );
     }
 
     #[test]
@@ -2279,11 +2350,8 @@ mod tests {
             .find(|d| d.code == "W015")
             .expect("a coating on a black face");
         assert_eq!(found.path, "surfaces[0].coating_spec");
-        // The requirement itself is legal, so nothing else about it is reported. The example's
-        // own E002 is its last surface's trailing distance, which is not this change's business.
-        for code in ["E041", "E042", "W014"] {
-            assert!(diags.iter().all(|d| d.code != code), "{code}: {diags:?}");
-        }
+        // The requirement itself is legal, so nothing else is reported.
+        assert_eq!(diags.len(), 1, "{diags:?}");
     }
 
     #[test]

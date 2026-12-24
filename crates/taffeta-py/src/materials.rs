@@ -64,7 +64,7 @@ impl Material {
     fn model_glass(name: &str, nd: f64, vd: f64) -> PyResult<Self> {
         let model = ModelGlass::new(nd, vd).map_err(error::materials)?;
         Ok(Self {
-            handle: Arc::new(NavetteMaterial::new(name, model)),
+            handle: Arc::new(NavetteMaterial::new(name, model).with_stated_nd_vd(nd, vd)),
         })
     }
 

@@ -161,3 +161,50 @@ fn what_is_no_solid_is_refused() -> TestResult {
     assert!(error.abs() < 0.01, "{error}");
     Ok(())
 }
+
+/// The achromat states its cement as a medium of 5 µm between two glasses.
+#[test]
+fn cement_is_named_and_is_no_solid() -> TestResult {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../taffeta-io/tests/data");
+    let text = std::fs::read_to_string(folder.join("example-achromat.component.json"))?;
+    let document: taffeta::io::document::ComponentDocument = serde_json::from_str(&text)?;
+    let catalogue = taffeta::materials::presets();
+    let build = taffeta::component_rows(&document, &catalogue)?;
+    let system = build.builder().build(&build.catalogue(&catalogue))?;
+    let model = Model::from_system("achromat", &system)?;
+    let names: Vec<_> = model.items.iter().map(|item| item.element.name.as_str()).collect();
+    assert_eq!(names[..3], ["Lens 1", "Cement", "Lens 2"]);
+    let stl = Stl::new(&model, None)?;
+    assert_eq!(stl.solids, ["Lens 1", "Lens 2"]);
+    let reason = "a layer of cement between two lenses";
+    assert!(stl.skipped.iter().any(|(name, why)| name == "Cement" && why == reason));
+    assert!(Stl::new(&model, Some("Cement")).is_err());
+    volume(&read(&stl.bytes)?);
+    Ok(())
+}
+
+/// Between two glasses only a thin layer is cement, and a thin lens in air is
+/// a lens.
+#[test]
+fn a_thick_middle_glass_and_a_thin_lens_are_solids() -> TestResult {
+    let catalogue = taffeta::materials::presets();
+    for (middle, solids) in [(0.05, 2), (0.1, 2), (0.2, 3)] {
+        let system = SystemBuilder::new()
+            .row(Row::new(60.0, 5.0).glass("N-BK7").semi_diameter(8.0).stop())
+            .row(Row::new(-50.0, middle).glass("N-SF5").semi_diameter(8.0))
+            .row(Row::new(-50.0, 3.0).glass("N-BK7").semi_diameter(8.0))
+            .row(Row::new(-90.0, 0.0).semi_diameter(8.0))
+            .build(&catalogue)?;
+        let stl = Stl::new(&Model::from_system("triplet", &system)?, None)?;
+        assert_eq!(stl.solids.len(), solids, "{middle} mm");
+    }
+    let system = SystemBuilder::new()
+        .row(Row::new(0.0, 0.05).glass("N-BK7").semi_diameter(8.0).stop())
+        .row(Row::new(0.0, 0.0).semi_diameter(8.0))
+        .build(&catalogue)?;
+    assert_eq!(
+        Stl::new(&Model::from_system("sheet", &system)?, None)?.solids,
+        ["Lens 1"]
+    );
+    Ok(())
+}

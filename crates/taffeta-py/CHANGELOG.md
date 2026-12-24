@@ -25,6 +25,11 @@ owner to take.
 - **`fold_mirror` and `System.with_image_plane`** accept a call without `semi_diameter_mm`, as
   their stubs said.
 
+- **`AssemblyDocument.validate`** includes the errors of the parts, under
+  `instances[i].component`.
+- **A model glass is exported with its stated `nd` and `Vd`**, not with values computed from the
+  fit, which differed in the last digits.
+
 ### Tolerancing
 
 - **`ToleranceModel.from_file(path)`** and **`from_text(text)`** read the ISO 10110

@@ -96,6 +96,15 @@ pub trait Material: Send + Sync + core::fmt::Debug {
         None
     }
 
+    /// The `d`-line index and the Abbe number a model glass was made from.
+    ///
+    /// The index of such a glass is a fit through these two numbers and gives
+    /// them back only to rounding. A document that names the glass again should
+    /// state the numbers themselves. `None` for every other material.
+    fn stated_nd_vd(&self) -> Option<(f64, f64)> {
+        None
+    }
+
     /// Wavelength range in nm where the data or formula is valid, if known.
     fn validity_nm(&self) -> Option<(f64, f64)> {
         None

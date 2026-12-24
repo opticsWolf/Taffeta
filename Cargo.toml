@@ -43,7 +43,8 @@ license      = "MPL-2.0"
 [workspace.dependencies]
 nalgebra  = { version = "0.33", features = ["serde-serialize"] }
 serde     = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `float_roundtrip`: a float read from text is the one that was written.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 rayon     = "1"
 navette   = "0.13.0"

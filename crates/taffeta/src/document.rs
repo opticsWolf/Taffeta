@@ -685,7 +685,9 @@ fn modelled_medium(
     // The numbers distinguish melts with the same declared name.
     let key = format!("{declared} (nd={nd}, vd={abbe})");
     let material: Arc<dyn Material> = Arc::new(
-        NavetteMaterial::new(key.clone(), model).with_validity(MODEL_GLASS_RANGE_NM.0, MODEL_GLASS_RANGE_NM.1),
+        NavetteMaterial::new(key.clone(), model)
+            .with_validity(MODEL_GLASS_RANGE_NM.0, MODEL_GLASS_RANGE_NM.1)
+            .with_stated_nd_vd(nd, abbe),
     );
     media.materials.insert(key.clone(), material);
     findings.push(Finding::new(

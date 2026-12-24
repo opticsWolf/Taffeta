@@ -485,8 +485,7 @@ The files are for viewing and for mechanical work. The surfaces of the system st
 source of truth: a mesh is within `tolerance_mm` of them. Arcs in SVG and DXF have the
 radius of the prescription.
 
-`export_file` returns a list of what the file leaves out, such as the filled gap of a
-cemented joint in an STL, or rays that leave the section plane. It does not replace a file
+`export_file` returns a list of what the file leaves out, such as cement in an STL, or rays that leave the section plane. It does not replace a file
 unless `overwrite=True`.
 
 PNG and PDF are off by default, because they make the wheel a third larger. To get them:

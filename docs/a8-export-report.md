@@ -250,6 +250,9 @@ No engine crate changed, so their tests were not run again.
   paths that reach a detector with more than 1e-4 of the energy are drawn.
 - A public wheel with `png` or `pdf` needs the MIT notices of the other crates too.
 
+Changed after this report: a cement layer of at most 0.1 mm between two lenses is
+named "Cement" and is not a solid in the STL.
+
 ## 7. Questions for the owner
 
 1. Is a wheel without PNG and PDF the right default? The other choice costs 1.65 MB.

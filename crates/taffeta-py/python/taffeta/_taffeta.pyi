@@ -7673,8 +7673,9 @@ class AssemblyDocument:
 
         A bad design is not an exception. A component file that does not exist is
         left to the checks. One that exists and cannot be read raises
-        :class:`FormatError`. The checks of each component on its own are not
-        repeated here; call :meth:`ComponentDocument.validate` for them.
+        :class:`FormatError`. The errors of each component are included, under
+        ``instances[i].component``. For its warnings call
+        :meth:`ComponentDocument.validate`.
         """
 
     def build(

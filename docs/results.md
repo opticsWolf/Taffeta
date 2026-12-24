@@ -3699,7 +3699,7 @@ Things a later revision should pick up:
   ([report](f6-python-ghosts-assemblies-report.md): 1580, 47,020 and 9488).
 - Python reads, edits, checks, builds and writes Format 1 documents and exports systems
   to them ([report](f6-python-format1-report.md)). All 1974 lenses survive the round trip
-  through a `dict` and through text; an exported system agrees to 2.8e-9 after re-reading.
+  through a `dict` and through text; an exported system agrees to 1e-12 after re-reading.
 - Hero ray seeds come from `Rng::stream_seed` since `a381a5ec`. No figure here moved.
 - The missing timings were taken on a quiet machine on 2026-12-24, except the two long
   sweeps and PGO. Hero time grows in step with N on a coated cascade, ray

@@ -228,17 +228,15 @@ Found while measuring:
   bundles save almost no time per wavelength. Profile where it goes before any
   change. Size S.
 
-Found while binding Format 1, all size S:
+Found while binding Format 1, approved by the owner and done on 2026-12-24:
 
-- **Exact floats from text.** They hold because `navette` switches on
-  `float_roundtrip` in `serde_json` for the whole build. Declare it in the workspace,
-  so that it does not depend on another crate.
-- **Exported model glass.** The exporter writes an `nd` and `Vd` computed from the
-  fitted model, which differ from the stated ones in the last digits. Over all 1974
-  lenses an exported and re-read system agrees to 2.8e-9. Keep the stated values.
-- **Assembly checks.** `validate_assembly_with` does not report the errors of the
-  parts it loads. Decide whether it should.
-- **Baffle example.** `example-baffle.component.json` has a validation error, E002.
+- **Exact floats from text.** The workspace declares `float_roundtrip` for
+  `serde_json`. Before, `navette` happened to switch it on.
+- **Exported model glass.** It keeps its stated `nd` and `Vd`. Over all 1974 lenses an
+  exported and re-read system now agrees to 1e-12, from 2.8e-9 before.
+- **Assembly checks.** `validate_assembly_with` includes the errors of the parts,
+  under `instances[i].component`.
+- **Baffle example.** It is valid.
 
 ## Wave 3: larger features
 
@@ -260,7 +258,7 @@ Implemented 2026-12-24, see the [report](t6-inverse-tolerancing-report.md).
 - **Done when** a Cooke budget reaches its target yield in an independent run with
   another seed, a looser target never gives a tighter budget, and an unreachable
   target is reported as such. All three hold.
-- **Open, for the owner:** the default cost weights (all 1) and the default
+- **Provisional until the owner supplies data, and configurable:** the default cost weights (all 1) and the default
   tightest values are choices of the implementation, not shop data. Three
   glass steps are ISO 12123 values from secondary sources. Neither ISO 12123 nor
   ISO 10110-11 has been read.
@@ -280,10 +278,10 @@ its `Layout` and `svg::to_svg`.
   dependencies stay out of the engine build. All hold. The error bound is checked
   at samples, not proven between them.
 - **Open:**
-  - PNG and PDF are off in the default wheel, because both add 1.65 MB. The owner
-    decides whether that stays.
-  - A cement layer that a document states as its own medium is drawn as a lens, and
-    is a 5 µm solid in the STL. Proposed: name it "Cement" and leave it out of the STL.
+  - PNG and PDF stay out of the default wheel, decided by the owner on 2026-12-24. Both
+    add 1.65 MB. A call without them raises an error that says how to build them in.
+  - A cement layer that a document states as its own medium is named "Cement" and left
+    out of the STL. It is a layer of at most 0.1 mm between two lenses.
   - `data/lenses/microscope/stereo-microscope-objective-200-mm-na-0-12-kurata-1998.json`
     states a stop of 25 mm semi-diameter on a radius of 21.0069 mm. The right value
     has to come from the source.

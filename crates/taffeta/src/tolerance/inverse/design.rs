@@ -129,6 +129,10 @@ impl Design {
         for (slot, prefixes) in self.slots() {
             let prefix = prefixes.first().map_or("", String::as_str);
             for mut diagnostic in self.at(slot).map(validate_component).unwrap_or_default() {
+                // The assembly's own checks hold the errors of its parts.
+                if slot != Slot::Whole && diagnostic.is_error() {
+                    continue;
+                }
                 diagnostic.path = format!("{prefix}{}", diagnostic.path);
                 found.push(diagnostic);
             }

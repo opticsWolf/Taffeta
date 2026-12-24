@@ -6,7 +6,8 @@
 //!
 //! A mirror, the stop, the image, a detector, a grating region, a facet and a
 //! prism face are surfaces without a thickness. They belong to no solid and are
-//! left out, as is the cement between two parts. [`Stl::skipped`] names them.
+//! left out, as is cement: the filled gap between two parts, and a thin layer
+//! that a part states between two of its lenses. [`Stl::skipped`] names them.
 //!
 //! STL has no field for the unit. The numbers are millimetres, as the header
 //! says. They are stored as `f32`, which rounds a coordinate by less than 6e-8
@@ -52,6 +53,8 @@ impl Stl {
             if !Model::is_part(item) {
                 let reason = if item.joint {
                     "the filled gap between two parts".to_owned()
+                } else if item.cement {
+                    "a layer of cement between two lenses".to_owned()
                 } else {
                     format!("{}: a surface without a thickness", role_name(item.element.role))
                 };

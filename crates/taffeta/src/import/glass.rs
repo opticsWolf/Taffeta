@@ -135,7 +135,8 @@ pub(super) fn model(
             })?;
             let material: Arc<dyn Material> = Arc::new(
                 NavetteMaterial::new(glass.name.clone(), model)
-                    .with_validity(MODEL_GLASS_RANGE_NM.0, MODEL_GLASS_RANGE_NM.1),
+                    .with_validity(MODEL_GLASS_RANGE_NM.0, MODEL_GLASS_RANGE_NM.1)
+                    .with_stated_nd_vd(nd, vd),
             );
             Ok(ResolvedGlass {
                 material,
