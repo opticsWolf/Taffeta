@@ -13,6 +13,9 @@ owner to take.
 
 ### Fixed
 
+- **Pseudo-random source points change for a given seed.** `Sequence.pseudo()` points now have
+  their own seed domain. Before, one seed for a source and a roulette trace gave ray *i* the same
+  numbers for both. Sobol points and roulette draws are unchanged.
 - **The type stubs carry the coating-side API**: `CoatingSide`, `side` and `with_side` on
   `MirrorSpec`, `FacetSpec` and `FacetRow`, `coat_bottom` and `coat_top` on the three builders,
   and `WallBehaviour.mirror()`. They worked at runtime but failed `mypy --strict`.

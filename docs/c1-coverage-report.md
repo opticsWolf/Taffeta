@@ -300,9 +300,11 @@ notes the absence rather than claiming a cost comparison.
   pattern; `Eyebox::irradiance_map_hero_differentials` is a new helper. No
   Python binding was added; if the Python API should expose per-companion
   footprints, that is a small follow-up in `taffeta-py`.
-- **Old refusal rows/docs are stale:** `docs/hero-wavelengths-report.md` and
-  `docs/l4-differentials-report.md` still describe hero differentials as
-  refused and lack a curved/freeform bench. They were not edited here; the
+- **Old refusal rows/docs are stale:** `docs/hero-wavelengths-report.md`
+  still described hero differentials as refused (marked as replaced on
+  2026-12-24). It and `docs/l4-differentials-report.md` lack a
+  curved/freeform bench. The L4 report does not describe the refusal; an
+  earlier version of this item said it did. They were not edited here; the
   proposed `results.md` amendment in §6 covers the authoritative corrections.
 - **Sequential asphere gate:** estimator-vs-tubes agreement is `1.82 %` RMS
   (`3.04 %` max), looser than the spherical singlet's `0.09 %`; the direct

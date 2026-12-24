@@ -295,8 +295,10 @@ reports for the earlier development phases.
   varied by more than 10 % between runs. The
   4096-seed M3 2-D plate check settled the earlier 2.90 SE concern for the
   tested case; the maximum was 1.61 SE. Retain the lower-seed regression
-  and rerun the higher-seed gate when M3 changes. The older hero and L4
-  reports still describe a refusal that C1 removed.
+  and rerun the higher-seed gate when M3 changes. The older hero report
+  described a refusal that C1 removed; it is now marked as replaced. (The
+  L4 report does not describe that refusal, although this item once said
+  so.)
 - **C2 cleanup.** The Rust-only `PupilSampling` alias was removed and its sole
   caller migrated. Python already exposed `PupilPattern`, so no Python
   deprecation was needed. The viewer colour and coating-side notes were

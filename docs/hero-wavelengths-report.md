@@ -41,7 +41,7 @@ Branch: `opticsWolf/hero` (branched from `main` `7b8e987`)
 | Polarized hero vs scalar + M3 weight windows | `tests/hero.rs::polarized_hero_matches_scalar_and_supports_roulette_and_weight_windows` | `< 1e-12` on ideal splitters; unbiased with M3 | `< 1e-12` unpolarized vs scalar; M3 scalar & polarized within tolerance of deterministic | **PASS** |
 | Drift guard: monochromatic hero vs `Tracer::trace` / `trace_polarized` | `tests/hero.rs::monochromatic_hero_drift_guard_across_four_fixtures` | `< 1e-12` det. ledger & hits; unbiased roulette | Exact `< 1e-12` match on `cascade`, `facet_array`, `expansion_plate`, and `prism` (scalar & polarized, deterministic); `< 3.5σ` unbiased & `< 1e-11` ledger closure under `RussianRoulette` | **PASS** |
 | Determinism at 1 / 4 / 8 threads | `tests/hero.rs::hero_determinism_bit_identical_at_1_4_8_threads` | Bit-identical | Exact `to_bits()` match at 1, 4, and 8 threads (scalar & polarized) | **PASS** |
-| L4 differentials refusal | `tests/hero.rs::hero_refuses_differentials_clearly` | Clear `Err` | Returns `Error::InvalidParameter` (scalar & polarized) | **PASS** |
+| L4 differentials refusal (**replaced by C1**, see [C1 coverage report](c1-coverage-report.md)) | `tests/hero.rs::hero_refuses_differentials_clearly` (removed by C1) | Clear `Err` | Then: `Error::InvalidParameter` (scalar & polarized). Now: hero traces accept differentials | **PASS** at the time; **replaced** |
 | Python bindings, D65 xy, stubs, `mypy --strict` | `pytest crates/taffeta-py/tests`, `mypy --strict`, `render_api_reference.py` | All pass, D65 xy `< 1e-4`, 0 mypy errors | 115 pytest pass, `mypy --strict` clean (17 files), 163/163 API stub definitions match | **PASS** |
 
 ## 3. Fair 6-Way D65 Chromaticity Comparison (64 Seeds)
@@ -112,7 +112,7 @@ The 15-pair single-threaded A/B (`+1.82 %` scalar, `−1.05 %` polarized) confir
 
 - **`taffeta-waveguide` depends on `taffeta-color`:** Added `taffeta-color = { workspace = true }` to `taffeta-waveguide` (and re-exported `taffeta_color as color` from `taffeta`). No cycle exists because `taffeta-color` has no dependency on `taffeta-core`. Exposed `photopic_v`, `illuminant_d65`, and `XyzMap::delta_e2000_against` publicly from `taffeta-color`.
 - **Dedicated `hero.rs` module instead of adding a const generic to `trace.rs`:** Keeps `trace.rs` 0 lines changed; guarded against future drift by `monochromatic_hero_drift_guard_across_four_fixtures`.
-- **L4 ray differentials refused on hero traces:** `Tracer::trace_one_hero` and `trace_one_hero_polarized` return `Error::InvalidParameter` when `with_differentials` is enabled.
+- ~~**L4 ray differentials refused on hero traces:** `Tracer::trace_one_hero` and `trace_one_hero_polarized` return `Error::InvalidParameter` when `with_differentials` is enabled.~~ **Replaced:** C1 removed this refusal. Hero traces now accept `with_differentials`; see the [C1 coverage report](c1-coverage-report.md).
 - **Roulette & M3 weight-window scalar:** Uses `max_k(weights[k])` (infinity norm), matching pbrt-v4 and Mitsuba 3.
 - **Dispersion tolerance:** `DEFAULT_DISPERSION_TOL = 1e-9` on `|n1(λ_k)/n2(λ_k) − n1(λ_0)/n2(λ_0)|` and `||d_k − d_0||`.
 
