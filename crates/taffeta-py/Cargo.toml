@@ -26,7 +26,7 @@ bench = false
 
 [dependencies]
 # The umbrella crate: the builders, the engines and the studies, re-exported.
-taffeta = { path = "../taffeta", version = "0.1.0" }
+taffeta = { path = "../taffeta", version = "0.2.0" }
 # `abi3-py310` is one wheel for every CPython >= 3.10; `extension-module` is what
 # keeps libpython out of the link line, which is why `cargo build`/`cargo test`
 # need no Python toolchain (see `python-wheels.yml` and `README.md`).

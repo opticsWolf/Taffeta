@@ -1514,7 +1514,7 @@ dependencies = [
 
 [[package]]
 name = "taffeta"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rayon",
  "serde_json",
@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "taffeta-coatings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "navette",
  "taffeta-core",
@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "taffeta-color"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "navette",
  "thiserror",
@@ -1548,7 +1548,7 @@ dependencies = [
 
 [[package]]
 name = "taffeta-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiddo",
  "nalgebra",
@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "taffeta-glasscat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "calamine",
  "serde",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "taffeta-io"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "taffeta-materials"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "navette",
  "ndarray 0.16.1",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "taffeta-seq"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pulp",
  "rayon",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "taffeta-waveguide"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "i_overlay",
  "obvhs",
