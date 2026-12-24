@@ -1,0 +1,296 @@
+# Taffeta 0.2.x follow-up plan (drafted 2026-12-24)
+
+Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Wave 1
+and F6 group 1 are in progress.
+
+This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
+the worker reports behind it and the open rows of
+[results §6](results.md#6-open-targets) into work items. It was written against
+`dev` at `d12509e4`. Every open point is either an item below or listed in
+[Not planned](#not-planned) with what would bring it back.
+
+The [rules for every item](implementation-plan-0.2.0.md#rules-for-every-item-unchanged)
+still apply: new behaviour is opt-in, the full gate runs, and each item ends with
+a report and a `results.md` amendment. Versions stay at 0.2.x. The parabolic
+form-power rule stays the default. Nothing is published without the owner's
+explicit go-ahead.
+
+Sizes: **S** is a change in one place, **M** one module with its tests, **L**
+several modules or a new crate.
+
+## Overview
+
+| Item | What | Size | Needs | Wave |
+|---|---|---|---|---|
+| [F1](#f1-coherent-detector-speed) | Coherent detector: stop recomputing the whole map | M | — | 1 |
+| [F2](#f2-exact-interference-of-crossing-beams) | Coherent detector: exact interference of crossing beams | M | F1 | 1 |
+| [F3](#f3-projecting-sensor-on-the-coherent-detector) | Coherent detector: projecting sensor | M | F1 | 1 |
+| [F4](#f4-rust-tests-on-linux-and-macos) | Rust tests on Linux and macOS | S | — | 1 |
+| [F5](#f5-small-corrections-and-missing-checks) | Small corrections and missing checks | S each | — | 1 |
+| [F6](#f6-python-bindings) | Python bindings for the 0.2.0 features | L | F1–F3 for the detector | 2 |
+| [F7](#f7-missing-measurements) | Missing timings | S each | F1 for the detector | 2 |
+| [F8](#f8-inverse-tolerancing-t6) | T6 inverse tolerancing | M | — | 3 |
+| [F9](#f9-taffeta-export-a8) | A8 export crate | L | — | 3 |
+| [F10](#f10-drawing-sheet-t7b) | T7b ISO 10110 drawing sheet | M | F9 step X2 | 4 |
+| [F11](#f11-speed-experiments-b4-and-b5) | B4 and B5 speed experiments | M each | F7 | 4 |
+| [F12](#f12-ghost-analysis-extensions) | Ghost analysis extensions | M | — | 4 |
+| [R](#r-repository-and-release) | Repository and release | S | owner | any time |
+
+## Wave 1: coherent detector, CI and corrections
+
+F1, F2 and F3 all change `crates/taffeta-waveguide/src/beam/coherence.rs`, so one
+person does them, in this order.
+
+### F1. Coherent detector speed
+
+- **Problem.** Each coherent or partially coherent `accumulate` call clears the
+  map and recomputes it from every beam kept so far. The work repeats for each
+  extra source point, wavelength and polarization state.
+- **Change.** Keep the 2×2 coherency matrix per cell. A call adds only the new
+  beams' own power and their interference with beams of the same key. The API
+  stays as it is, and `energy_map()` is always current. Keep `Incoherent` mode on
+  its present code.
+- **Memory.** Different source points, wavelengths and polarization states have
+  different keys, so a finished group is never needed again. The keys come from
+  the caller, though, and several calls may share one, so the detector cannot tell
+  when a group is finished. Dropping beams when the key changes would silently
+  lose interference. Add a call that takes a complete group at once, adds it and
+  keeps no beams. Reusing the key of a completed group is an error.
+- **Done when**
+  - maps agree with the present code to `1e-12` relative, for one and for many
+    calls. The order of additions changes, so bit identity is not promised for
+    the coherent modes;
+  - `Incoherent` stays bit-identical to `cell_map`;
+  - time and memory are measured for 1, 16 and 128 source points, before and
+    after, and memory stays flat over source points with the complete-group call.
+
+### F2. Exact interference of crossing beams
+
+- **Problem.** The phase difference is read once, at the centroid of each
+  overlap. That is exact for parallel beams only. When several fringes fall in
+  one cell, the present result is wrong, not just coarse.
+- **Change.** The path difference is linear across the overlap.
+  - *Coherent:* use the closed-form integral of a linear phase over a polygon,
+    with a series where the phase gradient is close to zero.
+  - *Partially coherent:* the Gaussian weight makes it a one-dimensional integral
+    along the phase gradient, piecewise linear in chord length. Integrate each
+    piece with Gauss–Legendre, with the number of panels set by the phase and the
+    coherence length.
+- **Done when**
+  - two crossing beams match the analytic cell average to `1e-12` relative to the
+    incoherent energy, from far below one fringe per cell to 100 fringes per cell;
+  - the error is swept across the switch between series and closed form, at least
+    from 1e-7 to 1 fringe per cell and densely from 1e-5 to 1e-2, with no loss of
+    accuracy in between. The closed form cancels in that band, not only at zero;
+  - polygons with holes are covered;
+  - parallel beams keep today's result to `1e-12`;
+  - total energy does not depend on the cell size beyond `1e-12`.
+
+### F3. Projecting sensor on the coherent detector
+
+- **Problem.** Fields are rotated into the detector plane, not projected onto it.
+  At steep crossing angles this gives the wrong fringe contrast for p-polarized
+  light.
+- **Change.** An optional `ProjectingSensor` on `CoherenceDetector`.
+  `ProjectingSensor::expose` already returns the projected field. Three points
+  need care:
+  - projection, response and the square root of the obliquity power factor are
+    applied to each beam's field *before* it enters the coherency matrix. The
+    incidence angles are lost once beams are summed;
+  - an analyzer mosaic differs from cell to cell. Keep the coherency matrix in
+    front of the analyzer and apply the analyzer when reading a cell;
+  - projected power is lost power. Carry the same ledger as `SensorMap`.
+- **Done when**
+  - without a sensor every map is unchanged, bit for bit;
+  - at normal incidence the sensor changes nothing, to `1e-13`;
+  - p-polarized fringe contrast against crossing angle matches the closed form,
+    and s-polarized contrast stays independent of angle;
+  - with beams that do not overlap, the result equals the incoherent projection;
+  - the ledger closes to `1e-12`.
+
+### F4. Rust tests on Linux and macOS
+
+- **Problem.** The only workflow builds Python wheels, on manual start or on a
+  `py-v*` tag. The Rust tests have run on Windows only.
+- **Change.** A workflow for pushes and pull requests on `dev` and `main`:
+  - formatting, clippy, strict rustdoc, the `taffeta-py` check and the viewer
+    check once, on Linux;
+  - `cargo test --workspace` on Linux x86-64, macOS arm64 and Windows, as
+    parallel jobs. macOS arm64 also covers the portable SIMD path;
+  - a build with the declared minimum Rust version, 1.88.
+
+  No publishing and no tokens.
+- **Done when** all jobs pass on `dev`. A platform difference is examined first. A
+  tolerance is widened only with a stated reason.
+
+### F5. Small corrections and missing checks
+
+These are independent and suit Sonnet workers. Each result is reviewed before
+it lands.
+
+| | Task | Done when |
+|---|---|---|
+| a | **Shared random seed.** With `Sequence::Pseudo`, the source draws point *i* from `stream_seed(seed, i)`, and roulette derives ray *i*'s stream with the same formula. One seed for both therefore gives both the same numbers. Found by reading the code, not yet reproduced. | `Sequence::Pseudo` has its own salt; a test shows the overlap before and none after; Sobol and roulette are unchanged bit for bit; every other caller of `stream_seed` is checked for a missing salt; documented numbers that move are listed |
+| b | **Absorbing sensor.** Test `ProjectingSensor` with a complex index | matches an independent complex Fresnel calculation to `1e-12`, and the ledger closes |
+| c | **Hero report.** It still says ray differentials are refused on hero traces, in two places | both marked as replaced by C1. The register and the C1 report no longer name the L4 report, which does not say this |
+| d | **Facet-array timings.** The coating-side report says §17.4–§17.9 of the milestone report were measured before the coupler fix | each number is found in `results.md` and either already repeated, marked as old, or added to F7 |
+| e | **G2 verdict.** `results.md` leaves open which deterministic run the roulette comparison uses, giving 7× or 2.6× | one reference is named, with the reason |
+
+## Wave 2: Python and measurements
+
+### F6. Python bindings
+
+None of these can be used from Python today. Order by use:
+
+1. **Tolerancing (T5):** `ToleranceModel`, its findings, options including
+   `PowerRule`, compensators, sensitivity, `MonteCarlo`, yields and intervals.
+   The files are separate from Wave 1, so this can start early.
+2. **Detectors:** `CoherenceDetector`, `CoherenceMode`, the phase trace,
+   `ProjectingSensor`, `Analyzer` and `SensorMap`. Wait for F1–F3.
+3. **Coatings and prisms:** `MetalMirror`, `optimize_phase_coating`, roof and
+   reflector coatings, the prism pupil bridge and `JonesPupil`.
+4. **Ghosts:** `GhostAnalysis`, `GhostScreen` and `GhostOptions`.
+5. **Hero footprints:** `detector_footprints` and
+   `irradiance_map_hero_differentials`.
+6. **Assemblies:** `AssemblyBuilder`.
+
+**Done when**, for each group: arrays come back as NumPy, long runs release the
+GIL, Python results equal Rust results, stubs pass `mypy --strict` and
+`stubtest`, and one example and a changelog entry are included.
+
+All groups touch `lib.rs`, the stubs and the changelog. Work on them one after
+another, or let one person do the merging.
+
+### F7. Missing measurements
+
+On a quiet machine, three runs, median and spread.
+
+| Measurement | Why |
+|---|---|
+| Hero N = 2, 4, 8 on a real waveguide scene | the free-space scene still varies by more than 10 % and is dominated by fixed cost |
+| Differentials on a curved plate, on against off | the present bench reads 0.88–0.90× and does not isolate the cost |
+| Jones pupil bridge and ridge mask | never timed |
+| Ghost screen with coated surfaces | 55 coating queries for ten surfaces, never timed |
+| `ProjectingSensor` against the ordinary eyebox | never timed |
+| O1 when direction or bin changes with every hit | tested for correctness, not timed |
+| PGO wheel: several workloads, all threads, and Linux | the +10.3 % is one workload on one thread on Windows |
+
+## Wave 3: larger features
+
+F8 and F9 are independent and can run in parallel.
+
+### F8. Inverse tolerancing (T6)
+
+Design: [plan, T6](plan-2026-12.md#order-t1-to-t5). From a target and a yield to a
+tolerance budget.
+
+- First pass: share the variance by sensitivity and cost, then round to standard
+  drawing values. Second pass: confirm with Monte Carlo and tighten the largest
+  contributor until the yield holds.
+- Output: a Format 1 tolerance block.
+- **Done when** a Cooke budget reaches its target yield in an independent run with
+  another seed, a looser target never gives a tighter budget, and an unreachable
+  target is reported as such.
+
+### F9. `taffeta-export` (A8)
+
+Design: [plan, export](plan-2026-12.md#export-glb-first-2-d-layout-and-cad-step-later-added-2026-12-13).
+
+- **X1:** move the tessellation out of the viewer, then write GLB.
+- **X2:** 2-D SVG layout, then PNG, PDF and DXF. F10 needs this step.
+- **X3:** STL. STEP stays later.
+- **Done when** GLB passes the Khronos validator, arc radii in SVG and DXF equal
+  the prescription, the tessellation error is bounded and tested, and the viewer's
+  dependencies stay out of the engine build.
+
+## Wave 4: drawing sheet and experiments
+
+### F10. Drawing sheet (T7b)
+
+One ISO 10110 sheet per element, from the same `ToleranceModel` that drives the
+Monte Carlo. **Done when** codes 0/ to 6/ appear with the document's values and
+units, and a doublet example is in `docs/`. The wording of the standard has to be
+checked against a real copy, see [decision 4](#decisions).
+
+### F11. Speed experiments (B4 and B5)
+
+- **B4, wide BVH ordered by entry distance.** Go only if it does not lose on the
+  43-surface cascade and keeps the gain above about 250 surfaces. Otherwise record
+  a no-go.
+- **B5, fused tube-map raster.** Single-threaded cost under 10 % of trace time,
+  from 15.6 %, with maps unchanged to round-off.
+
+### F12. Ghost analysis extensions
+
+- Compare with a published or independent result. Optiland is the first
+  candidate, because the one published table found lacks its prescription.
+- Polarized reflectances, for polarized laser sources at steep angles.
+- Rays outside the entrance pupil that the stop blocks on the direct path.
+- Fourth order, opt-in, only if a design needs it.
+
+## R. Repository and release
+
+| | Task | State |
+|---|---|---|
+| R1 | Bring `main` up to `v0.2.0` | done 2026-12-24, fast-forward |
+| R2 | Remove finished workspaces: `form-power-normal`, `p3-oracle`, `p3-shared-face`, `taffeta-020-handoff` and the four `wave3-*` | approved; all eight were clean, without stashes and fully merged on 2026-12-24 |
+| R3 | Publish to PyPI | not before F4 is green, the wheel workflow passes and F6 groups 1 and 2 are in. Needs the owner's go-ahead at that point |
+
+## Order and file ownership
+
+| Wave | In parallel | Owns |
+|---|---|---|
+| 1 | F1 → F2 → F3 | `beam/coherence.rs`, `sensor.rs` |
+| | F4 | `.github/workflows/` |
+| | F5 a–e | `rng.rs` and `source.rs` (a), sensor tests (b), docs (c–e) |
+| 2 | F6 group 1 can start in Wave 1 | `taffeta-py` |
+| | F7 | benches and tests only; timings run alone |
+| 3 | F8, F9 | `tolerance/`; the new crate and `viewer/` |
+| 4 | F10, F11, F12 | sheet code; `scene`/BVH and irradiance; `analysis/ghost.rs` |
+
+Opus 5.6 workers take the hard items (F1–F3, F6 group 1), Sonnet 5.6 workers the
+simpler ones (F4, F5). The coordinator reviews and merges.
+
+## Decisions
+
+The owner, 2026-12-24:
+
+1. **Wave 1** starts as written. F6 group 1 may start early.
+2. **Shared seed (F5a):** fixed on the source side, with a salt for
+   `Sequence::Pseudo`. Sobol and roulette stay unchanged. The tolerance Monte
+   Carlo also uses `Sequence::Pseudo` past 32 dimensions, so its numbers for a
+   given seed move there too.
+3. **R1 and R2:** approved, after a check of each workspace.
+4. **ISO 10110-5:** not urgent before Wave 4. Until a copy is available, the
+   form-power rules are named by their geometry and neither is called the
+   standard's.
+5. **PyPI:** not before Wave 2, see R3.
+
+## Not planned
+
+These are limits of the present models, not defects. Each needs the reason in the
+right column to become work.
+
+| Area | Left out | Reopen when |
+|---|---|---|
+| Coherence | merged and stochastic traces | a coherent source needs a scene that unmerged beams cannot handle |
+| | tabulated or asymmetric spectra, own coherence functions | a measured laser or LED spectrum is to be used |
+| Sensor | curved sensors, demosaicing, response inversion | a real camera is to be compared |
+| | microlenses, crosstalk, quantum efficiency, noise | same |
+| Pupil | spatially varying magnification in the prism bridge | a prism sits in a converging beam |
+| Coatings | film indices from deposition data, protected metal mirrors, other bands | measured data or a real mirror specification exists |
+| | combined real roof coating and metal reflector | an order for such a prism; cheap to test |
+| Prisms | partial or concave joints, collision checks, automatic placement | a part needs them |
+| | erectors moved to `AssemblyBuilder` | the builder gains air gaps; the oracle passes as they are |
+| | tunnelling through thin air gaps between solids | a cube or prism with a gap near one wavelength |
+| | P4 concave solids, sequential wedge presets | a real part |
+| Tolerancing | mounting errors, cement wedge, bond thickness | the owner wants the assembly layer. This is the most useful next step here |
+| | slope and wavefront callouts, lot variation, ISO 10110-11 defaults, other test areas, seating datum | a drawing uses them; each gives a finding today |
+| | radius and power on toroidal and freeform shapes | a design with such a surface |
+| | power rule for aspheres measured along the normal | after decision 4 |
+| | miss-cull for `SagDelta`, the 2.8e-9 mm stop-tilt difference to Optiland | form errors limit the run time; the difference grows |
+| Ghosts | mirrors, gratings, gradient media, folded systems | a system with them |
+| | damage thresholds | material data is available |
+| Speed | PGO for Linux arm64 and macOS wheels | native training machines are available |
+| | cloud-in-cell Stokes deposit, M1b for reflective arrays | it becomes the bottleneck |
+| Other | small ideas from the Opossum review, laser gain G1–G4 | the owner schedules them |
