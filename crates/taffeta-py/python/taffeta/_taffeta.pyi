@@ -18,8 +18,9 @@ message is the Rust one, unchanged.
 """
 
 import os
+import pathlib
 from collections import abc
-from typing import final
+from typing import Any, final
 
 import numpy as np
 import numpy.typing as npt
@@ -4699,6 +4700,19 @@ class ToleranceModel:
         assembly names but does not contain.
         """
 
+    @staticmethod
+    def from_document(
+        document: ComponentDocument | AssemblyDocument,
+        catalogue: MaterialLibrary | None = None,
+        options: ToleranceOptions | None = None,
+        components: abc.Mapping[str, ComponentDocument] | None = None,
+    ) -> ToleranceModel:
+        """Reads a document object.
+
+        ``components`` maps the names an assembly uses to documents. Another
+        path starts at the folder the assembly was read from.
+        """
+
     def tolerances(self) -> list[Tolerance]:
         """The sampled errors."""
 
@@ -7131,3 +7145,306 @@ class Assembly:
 
     def __len__(self) -> int:
         """The number of surfaces in the scene."""
+
+# F6 group 7: Format 1 documents.
+
+@final
+class Diagnostic:
+    """One finding of a structural check of a document."""
+
+    @property
+    def severity(self) -> str:
+        """``"error"`` or ``"warning"``."""
+
+    @property
+    def code(self) -> str:
+        """Stable code, such as ``E001`` or ``W010``."""
+
+    @property
+    def path(self) -> str:
+        """Dotted path of the offending value."""
+
+    @property
+    def message(self) -> str:
+        """What is wrong."""
+
+    @property
+    def is_error(self) -> bool:
+        """Whether this finding blocks loading."""
+
+    def __eq__(self, other: object, /) -> bool:
+        """Whether two findings say the same."""
+
+@final
+class BuildFinding:
+    """Something a build could not carry exactly."""
+
+    @property
+    def kind(self) -> str:
+        """Which kind of loss, as ``ToleranceModel.build_findings`` names it."""
+
+    @property
+    def path(self) -> str:
+        """Dotted path of the place."""
+
+    @property
+    def detail(self) -> str:
+        """What was done instead."""
+
+    def __eq__(self, other: object, /) -> bool:
+        """Whether two findings say the same."""
+
+@final
+class ComponentBuild:
+    """A component as a traceable system."""
+
+    @property
+    def system(self) -> System:
+        """The component's surfaces, without an image plane, for an object at infinity."""
+
+    @property
+    def findings(self) -> list[BuildFinding]:
+        """What the build could not carry exactly."""
+
+@final
+class AssemblyBuild:
+    """An assembly as a traceable system."""
+
+    @property
+    def system(self) -> System:
+        """Every surface in the order the light meets it."""
+
+    @property
+    def findings(self) -> list[BuildFinding]:
+        """What the build could not carry exactly."""
+
+    @property
+    def faces(self) -> list[tuple[str, int] | None]:
+        """Instance id and surface index of each row; ``None`` for the image."""
+
+    @property
+    def placements(self) -> dict[str, dict[str, list[float]]]:
+        """Each instance's ``decenter_mm`` and ``tilt_deg`` in the root frame."""
+
+@final
+class ComponentDocument:
+    """A ``taffeta.component/1`` document: one manufactured part.
+
+    It is immutable. To edit it, change the ``dict`` of :meth:`to_dict` and read
+    it back with :meth:`from_dict`.
+    """
+
+    @staticmethod
+    def from_file(path: str | os.PathLike[str]) -> ComponentDocument:
+        """Reads a component file.
+
+        Raises :class:`FormatError` for a file that cannot be read or parsed, a
+        misspelt key, or another ``format``.
+        """
+
+    @staticmethod
+    def from_text(text: str) -> ComponentDocument:
+        """Reads the text of a component document."""
+
+    @staticmethod
+    def from_dict(mapping: abc.Mapping[str, Any]) -> ComponentDocument:
+        """Reads a mapping shaped like the JSON document.
+
+        Floats arrive bit for bit. NumPy scalars and arrays are accepted. NaN
+        and infinity are refused.
+        """
+
+    def to_dict(self) -> dict[str, Any]:
+        """The document as a new ``dict``.
+
+        Keys follow the order of the schema, and keys of ``meta`` and ``datums``
+        are sorted. An optional field that is not set is left out. So is an
+        optional field that holds its default, such as ``stop: false`` or an
+        empty list. Some defaults, such as ``conic`` and ``conventions``, are
+        always written.
+        """
+
+    def to_text(self, indent: int | None = 2) -> str:
+        """The document as JSON text without a final line break.
+
+        ``indent=None`` writes one line.
+        """
+
+    def write(
+        self, path: str | os.PathLike[str], *, indent: int | None = 2, overwrite: bool = False
+    ) -> None:
+        """Writes UTF-8 with LF line ends and a final line break.
+
+        Raises ``FileExistsError`` for an existing file unless ``overwrite``.
+        """
+
+    def validate(self) -> list[Diagnostic]:
+        """The structural checks of the engine. A bad design is not an exception."""
+
+    def build(
+        self,
+        catalogue: MaterialLibrary | None = None,
+        coatings: abc.Mapping[str, LayerStack] | None = None,
+    ) -> ComponentBuild:
+        """The component as a traceable system.
+
+        ``catalogue`` defaults to the built-in presets. ``coatings`` maps the
+        coating names the document may refer to onto stacks. The materials of a
+        stack are looked up by name in ``catalogue``.
+        """
+
+    @property
+    def format(self) -> str:
+        """``"taffeta.component/1"``."""
+
+    @property
+    def name(self) -> str:
+        """The part's name."""
+
+    @property
+    def description(self) -> str | None:
+        """Its free-text description."""
+
+    def __eq__(self, other: object, /) -> bool:
+        """Whether two documents hold the same values."""
+
+@final
+class AssemblyDocument:
+    """A ``taffeta.assembly/1`` document: placed parts and their joints.
+
+    It is immutable. To edit it, change the ``dict`` of :meth:`to_dict` and read
+    it back with :meth:`from_dict`.
+
+    ``components`` maps the names the assembly uses to component documents.
+    ``folder`` is where relative component paths start. :meth:`from_file`
+    remembers the folder of the file as the default.
+    """
+
+    @staticmethod
+    def from_file(path: str | os.PathLike[str]) -> AssemblyDocument:
+        """Reads an assembly file and remembers its folder."""
+
+    @staticmethod
+    def from_text(text: str) -> AssemblyDocument:
+        """Reads the text of an assembly document."""
+
+    @staticmethod
+    def from_dict(mapping: abc.Mapping[str, Any]) -> AssemblyDocument:
+        """Reads a mapping shaped like the JSON document.
+
+        See :meth:`ComponentDocument.from_dict`.
+        """
+
+    def to_dict(self) -> dict[str, Any]:
+        """The document as a new ``dict``. See :meth:`ComponentDocument.to_dict`."""
+
+    def to_text(self, indent: int | None = 2) -> str:
+        """The document as JSON text without a final line break."""
+
+    def write(
+        self, path: str | os.PathLike[str], *, indent: int | None = 2, overwrite: bool = False
+    ) -> None:
+        """Writes the assembly only, not its component files."""
+
+    def validate(
+        self,
+        components: abc.Mapping[str, ComponentDocument] | None = None,
+        folder: str | os.PathLike[str] | None = None,
+    ) -> list[Diagnostic]:
+        """The structural checks and the placement resolver of the engine.
+
+        A bad design is not an exception. A component file that does not exist is
+        left to the checks. One that exists and cannot be read raises
+        :class:`FormatError`. The checks of each component on its own are not
+        repeated here; call :meth:`ComponentDocument.validate` for them.
+        """
+
+    def build(
+        self,
+        components: abc.Mapping[str, ComponentDocument] | None = None,
+        folder: str | os.PathLike[str] | None = None,
+        catalogue: MaterialLibrary | None = None,
+        coatings: abc.Mapping[str, LayerStack] | None = None,
+    ) -> AssemblyBuild:
+        """The assembly as a traceable system."""
+
+    @property
+    def format(self) -> str:
+        """``"taffeta.assembly/1"``."""
+
+    @property
+    def name(self) -> str:
+        """The assembly's name."""
+
+    @property
+    def description(self) -> str | None:
+        """Its free-text description."""
+
+    @property
+    def component_names(self) -> list[str]:
+        """The names the instances refer to and do not hold inline, each once."""
+
+    def __eq__(self, other: object, /) -> bool:
+        """Whether two documents hold the same values. The folder does not count."""
+
+@final
+class Format1Export:
+    """The documents one sequential system becomes."""
+
+    @property
+    def component(self) -> ComponentDocument | None:
+        """The single component, when the design needs no assembly."""
+
+    @property
+    def assembly(self) -> AssemblyDocument | None:
+        """The assembly, when the design needs one."""
+
+    @property
+    def components(self) -> dict[str, ComponentDocument]:
+        """The component files of the assembly, by the name it uses for each."""
+
+    @property
+    def findings(self) -> list[str]:
+        """What the export approximated or could not express, such as coatings."""
+
+    def validate(self) -> None:
+        """Runs the checks a loader runs. Raises for an error."""
+
+    def write(
+        self,
+        folder: str | os.PathLike[str],
+        file_name: str,
+        *,
+        overwrite: bool = False,
+        indent: int | None = 2,
+    ) -> list[pathlib.Path]:
+        """Writes the main document and its component files.
+
+        The main document is ``folder/file_name``; the component files go where
+        the assembly's paths point. All targets are checked before the first is
+        written. Returns the paths, the main document first. Raises
+        ``ValueError`` for a name that would leave ``folder``.
+        """
+
+def read_document(path: str | os.PathLike[str]) -> ComponentDocument | AssemblyDocument:
+    """Reads a file as whichever document its ``format`` tag names."""
+
+def parse_document(text: str) -> ComponentDocument | AssemblyDocument:
+    """Reads a text as whichever document its ``format`` tag names."""
+
+def export_system(
+    system: System,
+    name: str,
+    catalogue: MaterialLibrary | None = None,
+    description: str | None = None,
+    meta: abc.Mapping[str, Any] | None = None,
+    reference_wavelength_nm: float | None = None,
+    meta_on_components: bool = False,
+) -> Format1Export:
+    """Writes a built sequential system as Format 1 documents.
+
+    A glass is written by name when the system was built with ``catalogue``, or
+    with the presets when that is left out. Another material is written with its
+    ``nd`` and ``Vd``, which gives a model glass when read back. Coatings are not
+    carried; :attr:`Format1Export.findings` says so.
+    """

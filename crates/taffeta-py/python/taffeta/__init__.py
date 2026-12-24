@@ -302,6 +302,20 @@ from ._taffeta import (
     Assembly,
 )
 
+# F6 group 7: Format 1 documents.
+from ._taffeta import (
+    Diagnostic,
+    BuildFinding,
+    ComponentBuild,
+    AssemblyBuild,
+    ComponentDocument,
+    AssemblyDocument,
+    Format1Export,
+    read_document,
+    parse_document,
+    export_system,
+)
+
 __all__ = [
     # The module itself.
     "__version__",
@@ -591,4 +605,15 @@ __all__ = [
     "AssemblyBuilder",
     "AssembledPart",
     "Assembly",
+    # F6 group 7: Format 1 documents.
+    "Diagnostic",
+    "BuildFinding",
+    "ComponentBuild",
+    "AssemblyBuild",
+    "ComponentDocument",
+    "AssemblyDocument",
+    "Format1Export",
+    "read_document",
+    "parse_document",
+    "export_system",
 ]

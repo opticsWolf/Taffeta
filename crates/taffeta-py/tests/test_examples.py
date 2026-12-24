@@ -43,6 +43,8 @@ CASES = [
     ("hero_footprints.py", "5465 hits from 512 bundles"),
     # F6 group 6: assemblies.
     ("beamsplitter_cube.py", "straight through 0.4595, turned down 0.4595"),
+    # F6 group 7: Format 1 documents.
+    ("format1_documents.py", "focal length 96.126 mm, after the change 98.625 mm"),
 ]
 
 
