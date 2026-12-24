@@ -13,7 +13,7 @@
 //!
 //! The search is behind the [`BroadPhase`] trait, which is what the tracer
 //! talks to. [`LinearScan`] tests every surface and is the reference answer;
-//! [`Bvh`] is a bounding-volume hierarchy built once per scene
+//! [`WideBvh`] is a bounding-volume hierarchy built once per scene
 //! that tests the surfaces whose world box the ray meets and stops walking as
 //! soon as nothing left can beat the hit in hand. Both return the same hit, bit
 //! for bit, including the tie between two surfaces met at the same `t`.
@@ -58,8 +58,9 @@ use std::sync::{Arc, OnceLock};
 use taffeta_core::interaction::InteractionKind;
 use taffeta_core::{Geometry, Material, Ray, Surface, SurfaceHit, fresnel::Index};
 
-use crate::bvh::{Bvh, DEFAULT_MIN_SURFACES};
+use crate::bvh::DEFAULT_MIN_SURFACES;
 use crate::error::Result;
+use crate::wide::WideBvh;
 
 /// Whether a ray that has just left a surface can meet it again.
 ///
@@ -472,7 +473,7 @@ enum Search {
     /// [`DEFAULT_MIN_SURFACES`] surfaces, a
     /// hierarchy built on first use above it. A [`Scene::push`] empties the cell,
     /// so the next query rebuilds over the grown scene.
-    Auto(OnceLock<Bvh>),
+    Auto(OnceLock<WideBvh>),
     /// The linear scan, chosen explicitly (the reference, and the A/B switch).
     Linear,
     /// A search installed by the caller. It indexes the surfaces it was given,
@@ -578,11 +579,11 @@ impl Scene {
     /// Below [`DEFAULT_MIN_SURFACES`] surfaces
     /// the hierarchy leaves the linear scan in place, because a tree costs more
     /// than it saves there; the measured crossover is in
-    /// `docs/milestone-2-report.md` §10.2. A later [`Scene::push`] rebuilds the
+    /// `docs/wide-bvh-report.md`. A later [`Scene::push`] rebuilds the
     /// tree at the next query.
     pub fn build_bvh(&mut self) -> &mut Self {
         let cell = OnceLock::new();
-        let _ = cell.set(Bvh::new(&self.surfaces));
+        let _ = cell.set(WideBvh::new(&self.surfaces));
         self.search = Search::Auto(cell);
         self
     }
@@ -615,7 +616,7 @@ impl Scene {
                 if self.surfaces.len() < DEFAULT_MIN_SURFACES && cell.get().is_none() {
                     &LINEAR_SCAN
                 } else {
-                    cell.get_or_init(|| Bvh::new(&self.surfaces))
+                    cell.get_or_init(|| WideBvh::new(&self.surfaces))
                 }
             }
         }

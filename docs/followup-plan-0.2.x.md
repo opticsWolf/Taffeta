@@ -306,14 +306,14 @@ checked against a real copy, see [decision 4](#decisions).
 
 - **B4, wide BVH ordered by entry distance.** Go only if it does not lose on the
   43-surface cascade and keeps the gain above about 250 surfaces. Otherwise record
-  a no-go. **Go, 2026-12-24:** `WideBvh`, opt-in; 0.94, 1.02 and 1.26× on the cascade in three runs and
+  a no-go. **Go, 2026-12-24:** `WideBvh`; 0.94, 1.02 and 1.26× on the cascade in three runs and
   1.1–1.4× on the slabs with 32 threads, 1.2× and 1.6–1.8× with one.
 - **B5, fused tube-map raster.** Single-threaded cost under 10 % of trace time,
   from 15.6 %, with maps unchanged to round-off. **Met, 2026-12-24:** 9.5 % for the
   plain map, bit-identical; 38 % with the uncertainty estimate, from 45 %.
 
-Both are in the [F11 report](wide-bvh-report.md). Open: whether `WideBvh` becomes the
-default.
+Both are in the [F11 report](wide-bvh-report.md). `WideBvh` is the default search from
+six surfaces up, by the owner's decision after a test on small scenes.
 
 ### F12. Ghost analysis extensions
 

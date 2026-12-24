@@ -55,7 +55,9 @@
 //!
 //! # Choosing the search
 //!
-//! The hierarchy is the default. A [`Scene`](crate::Scene) builds one at its
+//! A hierarchy is the default: the one of [`WideBvh`](crate::WideBvh), which takes its
+//! boxes, its crossover and its treatment of large boxes from this module. [`Bvh`] is
+//! kept as the simpler tree to compare with. A [`Scene`](crate::Scene) builds one at its
 //! first query once it has [`DEFAULT_MIN_SURFACES`] surfaces, and
 //! [`Scene::push`](crate::Scene::push) empties it, so the next query rebuilds
 //! over the grown scene rather than answering for a surface the tree never saw.
@@ -81,7 +83,7 @@
 //!
 //! The hierarchy falls back to the linear scan below [`DEFAULT_MIN_SURFACES`]
 //! surfaces, because a tree costs more than it saves there: the crossover was
-//! re-measured after the leaf box test and is seven surfaces, level to 0.95× below
+//! re-measured for [`Bvh`] after the leaf box test at seven surfaces, level to 0.95× below
 //! it, 1.13× at seven and 9.1× at sixty-three
 //! (`docs/milestone-2-report.md` §10.2). The linear scan is always available, and
 //! always the definition of the right answer.
@@ -121,24 +123,20 @@ const SPAN_RATIO: f64 = 2.0;
 /// One stack slot per level, plus the two children a pop pushes and slack.
 const MAX_STACK: usize = MAX_DEPTH as usize + 4;
 
-/// Surfaces below which the linear scan beats the hierarchy.
+/// Surfaces from which a scene gets a hierarchy instead of the linear scan.
 ///
 /// Every surface is one box test in the tree and one intersection in the scan, and
 /// a walk also costs a node test, so a tree only pays for itself above a size
-/// worth measuring. Re-measured on 2026-12-11 after the leaf box test, interleaved
-/// runs of scan against tree on the same rays (`docs/milestone-2-report.md` §10.2)
-/// — the crate traces in parallel, so that is where the crossover is read: three
-/// surfaces 0.94–0.99× (the expansion fixture is 6 % slower on the tree), four
-/// 0.95–0.97×, five 1.00–1.03×, six 1.02–1.04×, seven 1.13× (the rimmed plate) to
-/// 1.20×, eleven 1.66×, and 9.1× at sixty-three. The knee is at seven, so seven
-/// is the threshold: the smallest scene on which every run has the tree clearly
-/// ahead instead of level with the scan.
+/// worth measuring. Six is the smallest scene on which
+/// [`WideBvh`](crate::WideBvh), the default, was ahead of the scan in every run:
+/// 1.05–1.09× with all threads and 1.7× with one. At three to five surfaces it is
+/// level with all threads, 0.94–1.02×, and ahead with one
+/// (`docs/wide-bvh-report.md`). The threshold follows the parallel numbers, which
+/// is how the crate is traced.
 ///
-/// Under one thread the crossover is lower — three surfaces level, four ahead by
-/// 1.20× — because a single core has the whole cache to itself. It is recorded in
-/// that section; the default follows the parallel numbers, which is how the crate
-/// is traced.
-pub const DEFAULT_MIN_SURFACES: usize = 7;
+/// It was seven for the binary [`Bvh`], which is level with the scan at six
+/// (`docs/milestone-2-report.md` §10.2).
+pub const DEFAULT_MIN_SURFACES: usize = 6;
 
 /// An axis-aligned bounding box in world millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]

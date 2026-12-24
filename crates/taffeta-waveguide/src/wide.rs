@@ -97,7 +97,9 @@ impl<const N: usize> Node<N> {
 
 /// A [`BroadPhase`] with `N` boxes at a node, walked nearest box first.
 ///
-/// Built once from the scene and handed to
+/// With four boxes it is the default search of a [`Scene`](crate::Scene) with
+/// [`DEFAULT_MIN_SURFACES`] surfaces or more. Another width is built from the
+/// scene's surfaces and handed to
 /// [`Scene::with_broad_phase`](crate::Scene::with_broad_phase). It answers with
 /// the surface the reference scan answers with, ties included. The measurements
 /// against [`Bvh`](crate::Bvh) are in `docs/wide-bvh-report.md`.

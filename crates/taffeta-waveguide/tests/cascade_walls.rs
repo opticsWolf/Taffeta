@@ -293,7 +293,11 @@ fn throughput_of_the_cascade_with_the_default_search() -> TestResult {
     assert!(scene.len() >= DEFAULT_MIN_SURFACES);
     let rays = cascade_rays(21, 2000);
     let (rays_per_second, hits) = rate(&scene, &rays, &TraceConfig::deterministic())?;
-    assert_eq!(scene.broad_phase().name(), "bvh", "the default search is the hierarchy");
+    assert_eq!(
+        scene.broad_phase().name(),
+        "wide bvh",
+        "the default search is the hierarchy"
+    );
     println!(
         "cascade default search: {} surf, {} rays, {hits} hits, {rays_per_second:.0} rays/s",
         scene.len(),

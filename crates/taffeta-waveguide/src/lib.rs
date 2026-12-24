@@ -25,7 +25,7 @@
 //!   BVH (`ObvhsBroadPhase`), behind the `obvhs` cargo feature: the measuring
 //!   stick of `docs/obvhs-broadphase-report.md`, not the default.
 //! - [`wide`] — the same seam over a tree with several boxes at a node, walked
-//!   nearest box first ([`WideBvh`]); see `docs/wide-bvh-report.md`.
+//!   nearest box first ([`WideBvh`]), the default; see `docs/wide-bvh-report.md`.
 //! - [`trace`] — the branching tracer: a work stack of weighted rays, exact
 //!   [`TraceMode::Deterministic`] branching or
 //!   [`TraceMode::RussianRoulette`] (with unbiased [`CutoffPolicy::Roulette`]

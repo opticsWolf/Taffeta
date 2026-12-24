@@ -390,6 +390,10 @@ Plan Phase G, item G3: release readiness, still without publishing anything.
 
 ### Changed
 
+- **Waveguide traces with six or more surfaces are faster**, about 1.1 to 1.4 times with all
+  threads and up to 1.8 times with one, by a new search tree. Every result is unchanged.
+- **Ray-tube maps cost less on one thread**: 10 % less, or 13 % with the uncertainty estimate.
+  Irradiance is unchanged; uncertainties move in the last digits.
 - CI: the Linux wheels are built on manylinux2014 (was `manylinux_2_28`), an
   sdist is added, and every wheel is tested on Python 3.10 and 3.13. The sdist
   job builds a wheel from the tarball alone and runs the suite against it. Still

@@ -7,10 +7,11 @@ build for the default x86-64 target. Baseline: `0f2eb95b`.
 
 `WideBvh<N>` (`crates/taffeta-waveguide/src/wide.rs`) tests `N` boxes at a node
 and always follows the nearest one first. It needs no extra crate and no
-architecture-specific code. It stays opt-in; `Bvh` is still the default:
+architecture-specific code. With four boxes it is the default search since
+2026-12-24, by the owner's decision. `Bvh` stays available:
 
 ```rust
-scene.set_broad_phase(Box::new(WideBvh::<4>::new(scene.surfaces())));
+scene.set_broad_phase(Box::new(Bvh::new(scene.surfaces())));
 ```
 
 The condition was: no loss on the 43-surface cascade, and the gain above about
@@ -46,8 +47,32 @@ The answers are the linear scan's, bit for bit: the tree prunes with unrounded
 nodes of three, four and eight on every fixture, with ties and four values of
 `t_min`; `tests/obvhs.rs` does so on generated slabs up to 2 500 facets.
 
-Open: making it the default. That needs the crossover against the linear scan
-measured again for scenes of 3 to 11 surfaces, and it is the owner's decision.
+### Small scenes, and the default
+
+`broad_phase.rs::crossover_between_the_scan_and_the_hierarchy`, three runs each:
+
+| Scene | Surfaces | `WideBvh` / scan, 32 threads | `WideBvh` / `Bvh`, 32 threads | `WideBvh` / scan, 1 thread | `WideBvh` / `Bvh`, 1 thread |
+|---|---|---|---|---|---|
+| Fresnel slab | 2 | 0.91–0.93× | 0.99–1.04× | 0.93× | 0.98–0.99× |
+| Expansion plate | 3 | 0.94–0.99× | 1.05–1.10× | 1.04–1.05× | 1.08–1.09× |
+| Cascade, 1 mirror | 4 | 0.98–1.02× | 1.00–1.03× | 1.31–1.33× | 1.15× |
+| Cascade, 2 mirrors | 5 | 1.01–1.02× | 1.00–1.03× | 1.46–1.48× | 1.13–1.14× |
+| Cascade, 3 mirrors | 6 | 1.05–1.09× | 1.05–1.06× | 1.69–1.70× | 1.30× |
+| Rimmed plate | 7 | 1.27–1.31× | 1.18–1.23× | 1.65–1.70× | 1.23–1.25× |
+| Cascade, 7 mirrors | 10 | 1.41–1.49× | 1.02–1.07× | 2.47–2.49× | 1.10–1.11× |
+| Cascade, 18 mirrors | 21 | 3.13–3.26× | 1.09–1.14× | 4.95–5.02× | 1.18–1.20× |
+| Cascade, 40 mirrors | 43 | 6.65–7.18× | 1.15–1.24× | — | — |
+| Cascade, 60 mirrors | 63 | 10.6–11.1× | 1.25–1.31× | 14.0× | 1.29–1.30× |
+
+These traces are longer than those of `obvhs_bench` and keep the best of 30, so
+they also settle the noisy cascade row above: 1.15–1.24× over `Bvh`.
+
+- Where a tree is used at all, `WideBvh` was never behind `Bvh` by more than 1 %
+  (0.99× once, at 8 surfaces).
+- `DEFAULT_MIN_SURFACES` goes from 7 to 6, the smallest scene on which the tree
+  won every run. Smaller scenes keep the scan.
+- The build takes 13 µs for the cascade and 10–12 ms for 5 000 surfaces. A scene
+  builds its tree once, at its first query.
 
 ## B5. Tube-map raster: target met, narrowly
 

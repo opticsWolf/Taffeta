@@ -979,7 +979,7 @@ fn a_small_scene_keeps_the_linear_scan_and_a_big_one_builds_the_tree() -> TestRe
     assert!(forced.always_tested().is_empty());
     // At the crossover and above it a scene is indexed without being asked.
     let (plate, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
-    assert_eq!(plate.scene.len(), DEFAULT_MIN_SURFACES);
+    assert!(plate.scene.len() >= DEFAULT_MIN_SURFACES);
     let plate_tree = Bvh::new(plate.scene.surfaces());
     assert!(plate_tree.is_built(), "{} surfaces", plate.scene.len());
     assert_eq!(Bvh::new(slab.scene.surfaces()).node_count(), 0);
@@ -1035,7 +1035,7 @@ fn the_hierarchy_is_the_default_above_the_threshold() -> TestResult {
     // and a small one keeps the scan.
     let cascade = cascade_scene(10)?;
     assert!(cascade.len() >= DEFAULT_MIN_SURFACES);
-    assert_eq!(cascade.broad_phase().name(), "bvh");
+    assert_eq!(cascade.broad_phase().name(), "wide bvh");
     // The crossover is six surfaces: the three-surface fixtures keep the scan,
     // which is where they were measured, and a seven-surface one is indexed.
     let (plate, _) = support::expansion_plate(table(vec![(-1, 0.3)]))?;
@@ -1047,7 +1047,7 @@ fn the_hierarchy_is_the_default_above_the_threshold() -> TestResult {
     assert_eq!(plate.scene.broad_phase().name(), "linear scan");
     let (rimmed, _) = support::expansion_plate_with_rim(table(vec![(-1, 0.3)]), EdgeWalls::absorbing())?;
     assert!(rimmed.scene.len() >= DEFAULT_MIN_SURFACES);
-    assert_eq!(rimmed.scene.broad_phase().name(), "bvh");
+    assert_eq!(rimmed.scene.broad_phase().name(), "wide bvh");
     let slab = SlabBuilder::new(n_glass(N_PLATE), air(), THICKNESS)?
         .size(10.0, 5.0)?
         .walls(EdgeWalls::open())
@@ -1065,7 +1065,7 @@ fn a_surface_pushed_after_the_build_is_indexed_by_a_rebuilt_tree() -> TestResult
     let mut scene = cascade_scene(10)?;
     let built = scene.len();
     scene.build_bvh();
-    assert_eq!(scene.broad_phase().name(), "bvh");
+    assert_eq!(scene.broad_phase().name(), "wide bvh");
     let detector = scene.push(SceneSurface::new(
         Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
             .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 60.0))?)
@@ -1074,7 +1074,7 @@ fn a_surface_pushed_after_the_build_is_indexed_by_a_rebuilt_tree() -> TestResult
         air(),
     ));
     assert_eq!(detector, built);
-    assert_eq!(scene.broad_phase().name(), "bvh", "rebuilt, not dropped");
+    assert_eq!(scene.broad_phase().name(), "wide bvh", "rebuilt, not dropped");
     let mut scratch = Vec::new();
     let ray = Ray::new(Vec3::new(0.0, 0.0, -1.0), Vec3::z(), LAMBDA_NM, 1.0)?;
     let (id, _) = scene.nearest(&ray, T_MIN, &mut scratch)?.ok_or("the ray met nothing")?;
@@ -1150,40 +1150,51 @@ fn best_of_five(scene: &Scene, rays: &[Ray], config: &TraceConfig) -> TestResult
     Ok((best, interactions))
 }
 
-/// Linear against the hierarchy on one scene and one batch: prints a row and
-/// returns `(linear, bvh)` in rays per second.
+/// The linear scan against both trees on one scene and one batch: prints a row.
 ///
-/// The two searches are *interleaved* rather than run one after the other, and
-/// each keeps its own best of five, because this machine is shared: a run that
-/// drifts for a moment would otherwise be charged to whichever search happened
-/// to be running.
-fn ab_row(label: &str, scene: &mut Scene, rays: &[Ray]) -> TestResult2<(f64, f64)> {
+/// The searches are *interleaved* rather than run one after the other, and each
+/// keeps its own best, because this machine is shared: a run that drifts for a
+/// moment would otherwise be charged to whichever search happened to be running.
+fn ab_row(label: &str, scene: &mut Scene, rays: &[Ray]) -> TestResult {
+    // One thread gets an eighth of the rays, to take about as long.
+    let rays = if rayon::current_num_threads() == 1 {
+        &rays[..rays.len() / 8]
+    } else {
+        rays
+    };
     let config = TraceConfig::deterministic();
-    let mut linear_best = f64::INFINITY;
-    let mut tree_best = f64::INFINITY;
-    let mut hits = 0_u64;
-    for _ in 0..5 {
-        scene.use_linear_scan();
-        let (linear, scan_hits) = best_of_five(scene, rays, &config)?;
-        force_bvh(scene);
-        let (tree, tree_hits) = best_of_five(scene, rays, &config)?;
-        assert_eq!(scan_hits, tree_hits, "{label}: the two searches did different work");
-        linear_best = linear_best.min(linear);
-        tree_best = tree_best.min(tree);
-        hits = scan_hits;
+    let searches: [Install; 3] = [
+        |scene| {
+            scene.use_linear_scan();
+        },
+        force_bvh,
+        force_wide::<4>,
+    ];
+    let mut best = [f64::INFINITY; 3];
+    let mut hits = None;
+    for round in 0..6 {
+        for turn in 0..searches.len() {
+            let at = (round + turn) % searches.len();
+            searches[at](scene);
+            let (time, seen) = best_of_five(scene, rays, &config)?;
+            assert_eq!(
+                *hits.get_or_insert(seen),
+                seen,
+                "{label}: the searches did different work"
+            );
+            best[at] = best[at].min(time);
+        }
     }
-    let count = rays.len() as f64;
-    let (scan_rate, tree_rate) = (count / linear_best, count / tree_best);
+    let [scan, bvh, wide] = best.map(|time| rays.len() as f64 / time);
     println!(
-        "{label:<26} {:>2} surf {:>6} rays {:>8} hits: scan {:>10.0} rays/s, bvh {:>10.0} rays/s, {:>6.2}x",
+        "{label:<26} {:>2} surf {:>6} rays: scan {scan:>10.0} rays/s, bvh/scan {:>5.2}x, wide/scan {:>5.2}x, wide/bvh {:>5.2}x",
         scene.len(),
         rays.len(),
-        hits,
-        scan_rate,
-        tree_rate,
-        tree_rate / scan_rate
+        bvh / scan,
+        wide / scan,
+        wide / bvh,
     );
-    Ok((scan_rate, tree_rate))
+    Ok(())
 }
 
 #[test]
