@@ -1,8 +1,8 @@
 # Taffeta 0.2.x follow-up plan (drafted 2026-12-24)
 
 Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Waves 1
-and 2 are implemented and merged into `dev`. F6 group 7, the two long sweeps
-and PGO comparison of F7, and the points found while measuring remain.
+and 2 are implemented and merged into `dev`. The two long sweeps and PGO
+comparison of F7, and the points found on the way, remain.
 
 | Done | Report |
 |---|---|
@@ -12,6 +12,7 @@ and PGO comparison of F7, and the points found while measuring remain.
 | F6 group 1 | [Python tolerancing](t5-python-tolerancing-report.md) |
 | F6 groups 2 and 3 | [Python detectors and coatings](f6-python-detectors-coatings-report.md) |
 | F6 groups 4, 5 and 6 | [Python ghosts, footprints and assemblies](f6-python-ghosts-assemblies-report.md) |
+| F6 group 7 | [Python Format 1 documents](f6-python-format1-report.md) |
 | Hero ray seeds; F7 without long sweeps and PGO | [hero seeds and F7 benches](f7-measurements-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
@@ -159,7 +160,7 @@ Found during F5:
 
 ### F6. Python bindings
 
-Groups 1 to 6 are done. The owner asked for group 7 on 2026-12-24. Order by use:
+All groups are done. The owner asked for group 7 on 2026-12-24. Order by use:
 
 1. **Tolerancing (T5), done:** `ToleranceModel`, its findings, options including
    `PowerRule`, compensators, sensitivity, `MonteCarlo`, yields and intervals.
@@ -173,9 +174,8 @@ Groups 1 to 6 are done. The owner asked for group 7 on 2026-12-24. Order by use:
 5. **Hero footprints, done:** `detector_footprints` and
    `irradiance_map_hero_differentials`.
 6. **Assemblies, done:** `AssemblyBuilder`.
-7. **Documents, in progress:** read, edit, check, build and write Format 1 in general,
-   and export a system to it. Until then Python can only load a document as a
-   `ToleranceModel`.
+7. **Documents, done:** read, edit, check, build and write Format 1 in general, and
+   export a system to it.
 
 **Done when**, for each group: arrays come back as NumPy, long runs release the
 GIL, Python results equal Rust results, stubs pass `mypy --strict` and
@@ -225,6 +225,18 @@ Found while measuring:
 - **Hero width, open.** On a coated cascade the time grows in step with N, so wider
   bundles save almost no time per wavelength. Profile where it goes before any
   change. Size S.
+
+Found while binding Format 1, all size S:
+
+- **Exact floats from text.** They hold because `navette` switches on
+  `float_roundtrip` in `serde_json` for the whole build. Declare it in the workspace,
+  so that it does not depend on another crate.
+- **Exported model glass.** The exporter writes an `nd` and `Vd` computed from the
+  fitted model, which differ from the stated ones in the last digits. Over all 1974
+  lenses an exported and re-read system agrees to 2.8e-9. Keep the stated values.
+- **Assembly checks.** `validate_assembly_with` does not report the errors of the
+  parts it loads. Decide whether it should.
+- **Baffle example.** `example-baffle.component.json` has a validation error, E002.
 
 ## Wave 3: larger features
 

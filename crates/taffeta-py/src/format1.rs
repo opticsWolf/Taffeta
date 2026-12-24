@@ -843,19 +843,29 @@ impl Assembly {
         })
     }
 
-    /// Reads the text of an assembly document.
+    /// Reads the text of an assembly document. `folder` is where its relative
+    /// component paths start.
     #[staticmethod]
-    fn from_text(py: Python<'_>, text: &str) -> PyResult<Self> {
+    #[pyo3(signature = (text, folder = None))]
+    fn from_text(py: Python<'_>, text: &str, folder: Option<PathBuf>) -> PyResult<Self> {
         let what = "the document";
-        py.detach(|| Self::of(parse_strictly(text, what)?, None, what))
+        py.detach(|| Self::of(parse_strictly(text, what)?, folder, what))
     }
 
-    /// Reads a mapping shaped like the JSON document.
+    /// Reads a mapping shaped like the JSON document. `folder` is where its
+    /// relative component paths start.
     #[staticmethod]
-    fn from_dict(py: Python<'_>, mapping: &Bound<'_, PyMapping>) -> PyResult<Self> {
+    #[pyo3(signature = (mapping, folder = None))]
+    fn from_dict(py: Python<'_>, mapping: &Bound<'_, PyMapping>, folder: Option<PathBuf>) -> PyResult<Self> {
         let value = mapping_value(mapping.as_any())?;
         let what = "the document";
-        py.detach(|| Self::of(parse_value(value, what)?, None, what))
+        py.detach(|| Self::of(parse_value(value, what)?, folder, what))
+    }
+
+    /// Where relative component paths start, or `None`.
+    #[getter]
+    fn folder(&self) -> Option<PathBuf> {
+        self.folder.clone()
     }
 
     /// The document as a new `dict`.

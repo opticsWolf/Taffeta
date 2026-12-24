@@ -7317,7 +7317,8 @@ class AssemblyDocument:
 
     ``components`` maps the names the assembly uses to component documents.
     ``folder`` is where relative component paths start. :meth:`from_file`
-    remembers the folder of the file as the default.
+    remembers the folder of the file as the default. To keep it while editing,
+    use ``AssemblyDocument.from_dict(data, folder=document.folder)``.
     """
 
     @staticmethod
@@ -7325,15 +7326,21 @@ class AssemblyDocument:
         """Reads an assembly file and remembers its folder."""
 
     @staticmethod
-    def from_text(text: str) -> AssemblyDocument:
+    def from_text(text: str, folder: str | os.PathLike[str] | None = None) -> AssemblyDocument:
         """Reads the text of an assembly document."""
 
     @staticmethod
-    def from_dict(mapping: abc.Mapping[str, Any]) -> AssemblyDocument:
+    def from_dict(
+        mapping: abc.Mapping[str, Any], folder: str | os.PathLike[str] | None = None
+    ) -> AssemblyDocument:
         """Reads a mapping shaped like the JSON document.
 
         See :meth:`ComponentDocument.from_dict`.
         """
+
+    @property
+    def folder(self) -> pathlib.Path | None:
+        """Where relative component paths start."""
 
     def to_dict(self) -> dict[str, Any]:
         """The document as a new ``dict``. See :meth:`ComponentDocument.to_dict`."""

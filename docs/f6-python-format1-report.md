@@ -43,6 +43,10 @@ No accessor was added to an engine crate, and no engine behaviour changed.
   This touches `materials.rs`, `import.rs` and `tolerance.rs`. Each call still returns
   its own library, so an insert does not reach the others.
 
+- Added at the merge: `AssemblyDocument.folder`, and `folder` on its `from_dict` and
+  `from_text`. Without it an edited assembly could not find its parts, and
+  `ToleranceModel.from_document` had no way to be told.
+
 ## The six checks
 
 | # | Check | Result |

@@ -418,6 +418,8 @@ export.write("out", "copy.component.json" if export.component else "copy.assembl
 
 `from_dict` is as strict as the text parser: an unknown or misspelt key is a
 `FormatError` that names it. Floats pass through `to_dict` and `from_dict` bit for bit.
+An assembly finds its parts from the folder it was read from. Keep that folder when
+you edit one: `AssemblyDocument.from_dict(data, folder=document.folder)`.
 NumPy values are accepted; NaN and infinity are refused with their path.
 
 `to_dict` follows the order of the schema, and sorts the keys of `meta` and `datums`.

@@ -9,6 +9,7 @@ import math
 import random
 import struct
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -551,9 +552,15 @@ def test_a_system_built_in_python_comes_back(
 
 
 def test_every_lens_comes_back_from_its_export(tmp_path: Path) -> None:
-    for number, path in enumerate(LENSES):
+    def check(entry: tuple[int, Path]) -> int:
+        number, path = entry
         original = build(path)
         compare(original, round_trip(original, tmp_path / str(number)), path.name)
+        return 1
+
+    # One after another this takes over a minute.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(check, enumerate(LENSES))) == len(LENSES)
 
 
 # -- tolerancing ------------------------------------------------------------
@@ -588,3 +595,21 @@ def test_a_tolerance_model_takes_components_as_documents() -> None:
     }
     model = taffeta.ToleranceModel.from_document(document, components=parts)
     assert str(model) == str(taffeta.ToleranceModel.from_file(DOUBLET))
+
+
+def test_an_edited_assembly_still_finds_its_parts() -> None:
+    document = taffeta.AssemblyDocument.from_file(DATA / "example-doublet.assembly.json")
+    assert document.folder == DATA
+    data = document.to_dict()
+    data["description"] = "edited"
+    assert taffeta.AssemblyDocument.from_dict(data).folder is None
+    edited = taffeta.AssemblyDocument.from_dict(data, folder=document.folder)
+    from_text = taffeta.AssemblyDocument.from_text(edited.to_text(), folder=DATA)
+    assert edited != document
+    assert from_text == edited
+    expected = paraxial(document.build().system)
+    assert paraxial(edited.build().system) == paraxial(from_text.build().system) == expected
+    # The tolerancing takes no folder of its own, so it relies on this one.
+    assert len(taffeta.ToleranceModel.from_document(edited).tolerances()) == len(
+        taffeta.ToleranceModel.from_document(document).tolerances()
+    )
