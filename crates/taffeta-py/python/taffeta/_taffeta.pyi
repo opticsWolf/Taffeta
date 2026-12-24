@@ -4602,6 +4602,9 @@ class ToleranceFinding:
         ``"double_counted"`` (another callout states the same error),
         ``"no_effect"``, ``"approximated"`` or ``"check"``.
 
+        From ``ToleranceBudget.findings`` also ``"not_budgeted"``: no value was
+        chosen for it.
+
         From ``ToleranceModel.build_findings()``: ``"coating_dropped"``,
         ``"glass_ambiguous"``, ``"coating_ambiguous"``,
         ``"grating_order_single"``, ``"aperture_approximated"``,
@@ -5159,6 +5162,314 @@ class MonteCarloResult:
         """One build of the run."""
 
     def __len__(self) -> int: ...
+
+# ------------------------------------------------------ tolerance budgets
+
+class StandardValues:
+    """The values that are usual on a drawing for one kind of tolerance."""
+
+    @property
+    def kind(self) -> str:
+        """The kind, as :attr:`Tolerance.kind` names it."""
+
+    @property
+    def unit(self) -> str:
+        """The unit of every value here: ``"mm"``, ``"fringes"``, ``"arcmin"``,
+        ``"%"``, or empty for an index."""
+
+    @property
+    def values(self) -> list[float]:
+        """The ± limits, loosest first."""
+
+    @property
+    def reference(self) -> float:
+        """The value at which one tolerance costs exactly its cost weight."""
+
+    @property
+    def loosest(self) -> float:
+        """The loosest value a budget uses by default."""
+
+    @property
+    def tightest(self) -> float:
+        """The tightest value a budget uses by default."""
+
+    @property
+    def source(self) -> str:
+        """Where the values come from."""
+
+def standard_values() -> dict[str, StandardValues]:
+    """The values a budget chooses from, by the kind of tolerance."""
+
+class BudgetRule:
+    """How one callout, or every callout of a kind, takes part in a budget.
+
+    Values are ± limits in the unit of :class:`StandardValues`.
+    """
+
+    def __init__(
+        self,
+        loosest: float | None = None,
+        tightest: float | None = None,
+        *,
+        cost: float = 1.0,
+    ) -> None:
+        """Chooses a standard value from ``loosest`` down to ``tightest``.
+
+        ``None`` takes the default of the ladder. ``cost`` is what the tolerance
+        costs at the reference value of its ladder. Half the tolerance costs
+        twice as much. Only ratios between callouts matter.
+        """
+
+    @staticmethod
+    def fixed(value: float) -> BudgetRule:
+        """Writes this value, simulates it, and never changes it."""
+
+    @staticmethod
+    def leave_out() -> BudgetRule:
+        """Does not touch the callout.
+
+        If the document states it, it is simulated as stated. If not, the budget
+        assumes that the error does not exist, and a finding says so.
+        """
+
+    @property
+    def action(self) -> str:
+        """``"vary"``, ``"fixed"`` or ``"leave_out"``."""
+
+    @property
+    def loosest(self) -> float | None:
+        """The loosest value allowed, or ``None`` for the default."""
+
+    @property
+    def tightest(self) -> float | None:
+        """The tightest value allowed, or ``None`` for the default."""
+
+    @property
+    def value(self) -> float | None:
+        """The value of a fixed one."""
+
+    @property
+    def cost(self) -> float:
+        """The cost weight."""
+
+class InverseTolerancing:
+    """The search for the tolerances that meet a requirement and a yield.
+
+    All budgets lie on one path from loose to tight. The sensitivities and the
+    cost weights set its order. A first pass predicts where on the path the yield
+    is reached, and Monte Carlo runs confirm the place. A looser target never
+    makes any tolerance tighter.
+    """
+
+    def __init__(
+        self,
+        run: MonteCarlo,
+        required_yield: float,
+        *,
+        kinds: abc.Mapping[str, BudgetRule] | None = None,
+        callouts: abc.Mapping[str, BudgetRule] | None = None,
+        max_rounds: int = 64,
+        max_trials: int | None = None,
+    ) -> None:
+        """``run`` holds the metrics, their limits, the compensator, the seed and
+        the trials of one round.
+
+        A budget passes when the lower end of the yield's interval reaches
+        ``required_yield``. ``kinds`` has rules by :attr:`Tolerance.kind`, and
+        ``callouts`` by :attr:`BudgetEntry.path`, which goes first.
+        ``max_trials`` counts the trials of all rounds. At least two rounds are
+        needed.
+        """
+
+    @property
+    def run(self) -> MonteCarlo:
+        """The run that confirms a budget."""
+
+    @property
+    def required_yield(self) -> float:
+        """The share of builds that must meet every requirement."""
+
+    @property
+    def max_rounds(self) -> int:
+        """The largest number of Monte Carlo runs."""
+
+    @property
+    def max_trials(self) -> int | None:
+        """The largest number of trials over all rounds, or ``None``."""
+
+    def solve(
+        self,
+        document: ComponentDocument | AssemblyDocument,
+        catalogue: MaterialLibrary | None = None,
+        options: ToleranceOptions | None = None,
+        components: abc.Mapping[str, ComponentDocument] | None = None,
+    ) -> ToleranceBudget:
+        """Finds the budget of a document.
+
+        The arguments are those of :meth:`ToleranceModel.from_document`. A target
+        out of reach is not an error: read :attr:`ToleranceBudget.outcome`. The
+        result does not depend on the number of threads.
+        """
+
+class BudgetEntry:
+    """One simulated tolerance of a budget."""
+
+    @property
+    def kind(self) -> str:
+        """The kind, as :attr:`Tolerance.kind` names it."""
+
+    @property
+    def path(self) -> str:
+        """Dotted path of the callout."""
+
+    @property
+    def shared_with(self) -> list[str]:
+        """Further callouts with the same value: the same part used twice, or
+        another part from the same melt."""
+
+    @property
+    def status(self) -> str:
+        """``"budgeted"``, ``"fixed"`` by the caller, or ``"stated"`` by the
+        document and left alone."""
+
+    @property
+    def value(self) -> float:
+        """The ± limit in ``unit``."""
+
+    @property
+    def unit(self) -> str:
+        """The unit of ``value``."""
+
+    @property
+    def replaced(self) -> float | None:
+        """What the document stated before, in the same unit."""
+
+    @property
+    def allowed(self) -> tuple[float, float] | None:
+        """The loosest and the tightest value it could take."""
+
+    @property
+    def cost(self) -> float | None:
+        """Its cost weight, for a budgeted one."""
+
+    @property
+    def share(self) -> float:
+        """Its share of the change that a build near the 90 % point sees,
+        averaged over the metrics with a requirement. All shares add up to one."""
+
+    @property
+    def sensitivity(self) -> list[float]:
+        """Per metric, the largest change it makes alone at either limit."""
+
+class BudgetRound:
+    """One Monte Carlo run of the search."""
+
+    @property
+    def position(self) -> int:
+        """The place on the path from loose (0) to tight."""
+
+    @property
+    def expected(self) -> float:
+        """The yield the first pass expected there."""
+
+    @property
+    def yielded(self) -> Yield:
+        """The yield of the run."""
+
+    @property
+    def passed(self) -> bool:
+        """Whether it reached the target."""
+
+class ToleranceBudget:
+    """A budget and the evidence for it.
+
+    If the target was not reached, this is the best budget found.
+    """
+
+    @property
+    def outcome(self) -> str:
+        """``"reached"``; out of reach: ``"nominal_misses"`` (the design misses a
+        limit without any error) or ``"tightest_misses"`` (the tightest allowed
+        values miss the yield); without an answer: ``"out_of_rounds"``,
+        ``"out_of_trials"`` or ``"too_few_trials"`` (one round cannot tell)."""
+
+    @property
+    def is_reached(self) -> bool:
+        """Whether the budget reaches the target."""
+
+    @property
+    def is_unreachable(self) -> bool:
+        """Whether the target is out of reach with the allowed values."""
+
+    @property
+    def is_unfinished(self) -> bool:
+        """Whether the search stopped without an answer."""
+
+    @property
+    def reason(self) -> str:
+        """The outcome in words, with its numbers."""
+
+    @property
+    def document(self) -> ComponentDocument | AssemblyDocument:
+        """The document with the budget written in.
+
+        An assembly has no folder. The components it names are in
+        ``components``; the files they came from do not hold the budget.
+        """
+
+    @property
+    def components(self) -> dict[str, ComponentDocument]:
+        """The components that the assembly names, with the budget written in.
+        Empty when every component is inside the document."""
+
+    @property
+    def model(self) -> ToleranceModel:
+        """The model of ``document``, as the confirming run used it."""
+
+    @property
+    def entries(self) -> list[BudgetEntry]:
+        """Every tolerance that was simulated."""
+
+    @property
+    def findings(self) -> list[ToleranceFinding]:
+        """Everything that was not budgeted or not simulated as written."""
+
+    @property
+    def confirmation(self) -> MonteCarloResult:
+        """The run at the values of ``document``. ``InverseTolerancing.run`` on
+        ``model`` gives the same result."""
+
+    @property
+    def yielded(self) -> Yield:
+        """The confirmed yield."""
+
+    @property
+    def required_yield(self) -> float:
+        """The yield that was asked for."""
+
+    @property
+    def seed(self) -> int:
+        """Seed of every run."""
+
+    @property
+    def rounds(self) -> list[BudgetRound]:
+        """Every run of the search, in order."""
+
+    @property
+    def trials(self) -> int:
+        """Trials over all rounds."""
+
+    @property
+    def position(self) -> tuple[int, int]:
+        """The place of this budget on the path, and the path's last place."""
+
+    @property
+    def first_pass(self) -> int:
+        """The place the first pass chose."""
+
+    @property
+    def cost(self) -> float:
+        """The total cost of the budgeted values, by the cost weights."""
 
 # --------------------------------------------------- detectors and sensors
 

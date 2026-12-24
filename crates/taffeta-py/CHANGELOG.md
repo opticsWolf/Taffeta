@@ -44,6 +44,11 @@ owner to take.
   yields with intervals, the standard error between scrambles, the failed builds,
   and per-trial NumPy arrays. `MonteCarlo.trial(model, index)` rebuilds one trial.
 - **`examples/tolerance_yield.py`** runs all of it on a toleranced Cooke triplet.
+- **`InverseTolerancing(run, required_yield).solve(document)`** finds the tolerances for a
+  yield and writes them into the document. `BudgetRule` limits, fixes, weights or leaves out a
+  tolerance. `ToleranceBudget` has the document, the share and sensitivity of each tolerance, the
+  confirming run and the outcome in words. `standard_values()` lists the values it chooses from
+  and their sources. `examples/tolerance_budget.py` shows it.
 
 ### Detectors
 

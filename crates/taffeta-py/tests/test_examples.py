@@ -35,6 +35,8 @@ CASES = [
     ("colour_eyebox.py", "colour eyebox (8x2,"),
     ("reweight_optimize.py", "Full-retrace verification max rel Stokes diff:"),
     ("tolerance_yield.py", "0.02066 waves  tilt"),
+    # T6: the tolerances for a yield.
+    ("tolerance_budget.py", "same builds: True"),
     ("coherent_detector.py", "laser      largest change of a cell by interference 0.7411"),
     ("roof_coating_design.py", "coated roof                      0.7500   0.9168"),
     # F6 group 4: ghost analysis.
