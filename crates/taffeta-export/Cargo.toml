@@ -6,6 +6,12 @@ edition.workspace      = true
 rust-version.workspace = true
 license.workspace      = true
 
+[features]
+default = []
+# Each renders the SVG drawing. Both bring a tree of some 60 crates.
+png     = ["dep:resvg"]
+pdf     = ["dep:svg2pdf"]
+
 [dependencies]
 taffeta           = { path = "../taffeta" }
 taffeta-color     = { workspace = true }
@@ -15,6 +21,9 @@ taffeta-waveguide = { workspace = true }
 earcutr           = "0.5"
 nalgebra          = { workspace = true }
 serde_json        = { workspace = true }
+# 0.45 is the version that svg2pdf 0.13 uses too.
+resvg             = { version = "0.45.1", optional = true, default-features = false, features = ["text"] }
+svg2pdf           = { version = "0.13", optional = true, default-features = false, features = ["text"] }
 thiserror         = { workspace = true }
 
 [dev-dependencies]

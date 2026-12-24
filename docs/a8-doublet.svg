@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="95.910892175mm" height="37.560302766mm" viewBox="-5.703971183 -18.780151383 95.910892175 37.560302766">
+<title>Doublet</title>
+<desc>Section in mm. Circles, ellipses and parabolas are exact; hyperbolas are within 0.000001 mm.</desc>
+<rect x="-5.703971183" y="-18.780151383" width="95.910892175" height="37.560302766" fill="#ffffff"/>
+<g id="elements" fill="none" stroke-linejoin="round">
+<path stroke="#1f4e79" stroke-width="0.146756523" fill="#dcebf7" d="M1.798066628 12 A40.942043338 40.942043338 0 0 1 1.798066628 -12 L5.201933372 -12 A40.942043338 40.942043338 0 0 1 5.201933372 12Z"><title>Lens 1</title></path>
+<path stroke="#1f4e79" stroke-width="0.146756523" fill="#dcebf7" d="M5.201933372 12 A40.942043338 40.942043338 0 0 0 5.201933372 -12 L9.599037199 -12 A179.768261114 179.768261114 0 0 1 9.599037199 12Z"><title>Lens 2</title></path>
+</g>
+<g id="axis" fill="none" stroke-linejoin="round">
+<path stroke="#6b7280" stroke-width="0.088053914" stroke-dasharray="1.320808711 0.44026957 0.220134785 0.44026957" d="M-2.622084191 0 L86.665231198 0"><title>Optical axis</title></path>
+</g>
+<g id="rays" fill="none" stroke-linejoin="round">
+<path stroke="#00a0b8" stroke-width="0.088053914" d="M-1 11.76 L1.725295478 11.76 L5.384568795 11.387207334 L9.655711304 11.120513738 L84.043147008 -0.031087944"><title>Ray, field 0.0 °, 486.1327 nm</title></path>
+<path stroke="#00a0b8" stroke-width="0.088053914" d="M-1 8.82 L0.961316573 8.82 L6.122427335 8.431435371 L9.810201415 8.258541005 L84.043147008 -0.020711239"><title>Ray, field 0.0 °, 486.1327 nm</title></path>
+<path stroke="#00a0b8" stroke-width="0.088053914" d="M-1 5.88 L0.424435898 5.88 L6.619031741 5.572261758 L9.916784061 5.46920875 L84.043147008 -0.0081417"><title>Ray, field 0.0 °, 486.1327 nm</title></path>
+<path stroke="#00a0b8" stroke-width="0.088053914" d="M-1 2.94 L0.105695403 2.94 L6.906045366 2.772104244 L9.979359041 2.724105853 L84.043147008 -0.00165755"><title>Ray, field 0.0 °, 486.1327 nm</title></path>
+<path stroke="#00a0b8" stroke-width="0.088053914" d="M-1 0 L0 0 L7 0 L10 0 L84.043147008 0"><title>Ray, field 0.0 °, 486.1327 nm</title></path>
+<path stroke="#00a0b8" stroke-width="0.088053914" d="M-1 -2.94 L0.105695403 -2.94 L6.906045366 -2.772104244 L9.979359041 -2.724105853 L84.043147008 0.00165755"><title>Ray, field 0.0 °, 486.1327 nm</title></path>
+<path stroke="#00a0b8" stroke-width="0.088053914" d="M-1 -5.88 L0.424435898 -5.88 L6.619031741 -5.572261758 L9.916784061 -5.46920875 L84.043147008 0.0081417"><title>Ray, field 0.0 °, 486.1327 nm</title></path>
+<path stroke="#00a0b8" stroke-width="0.088053914" d="M-1 -8.82 L0.961316573 -8.82 L6.122427335 -8.431435371 L9.810201415 -8.258541005 L84.043147008 0.020711239"><title>Ray, field 0.0 °, 486.1327 nm</title></path>
+<path stroke="#00a0b8" stroke-width="0.088053914" d="M-1 -11.76 L1.725295478 -11.76 L5.384568795 -11.387207334 L9.655711304 -11.120513738 L84.043147008 0.031087944"><title>Ray, field 0.0 °, 486.1327 nm</title></path>
+<path stroke="#ce7500" stroke-width="0.088053914" d="M-1 11.76 L1.725295478 11.76 L5.383789722 11.389897578 L9.655868945 11.117969986 L84.043147008 -0.046058239"><title>Ray, field 0.0 °, 587.5618 nm</title></path>
+<path stroke="#ce7500" stroke-width="0.088053914" d="M-1 8.82 L0.961316573 8.82 L6.121844043 8.434206578 L9.810221094 8.258113091 L84.043147008 -0.025429192"><title>Ray, field 0.0 °, 587.5618 nm</title></path>
+<path stroke="#ce7500" stroke-width="0.088053914" d="M-1 5.88 L0.424435898 5.88 L6.618732455 5.57443986 L9.91677346 5.469557041 L84.043147008 -0.008592831"><title>Ray, field 0.0 °, 587.5618 nm</title></path>
+<path stroke="#ce7500" stroke-width="0.088053914" d="M-1 2.94 L0.105695403 2.94 L6.905965049 2.773287484 L9.979353708 2.724457729 L84.043147008 -0.00114456"><title>Ray, field 0.0 °, 587.5618 nm</title></path>
+<path stroke="#ce7500" stroke-width="0.088053914" d="M-1 0 L0 0 L7 0 L10 0 L84.043147008 0"><title>Ray, field 0.0 °, 587.5618 nm</title></path>
+<path stroke="#ce7500" stroke-width="0.088053914" d="M-1 -2.94 L0.105695403 -2.94 L6.905965049 -2.773287484 L9.979353708 -2.724457729 L84.043147008 0.00114456"><title>Ray, field 0.0 °, 587.5618 nm</title></path>
+<path stroke="#ce7500" stroke-width="0.088053914" d="M-1 -5.88 L0.424435898 -5.88 L6.618732455 -5.57443986 L9.91677346 -5.469557041 L84.043147008 0.008592831"><title>Ray, field 0.0 °, 587.5618 nm</title></path>
+<path stroke="#ce7500" stroke-width="0.088053914" d="M-1 -8.82 L0.961316573 -8.82 L6.121844043 -8.434206578 L9.810221094 -8.258113091 L84.043147008 0.025429192"><title>Ray, field 0.0 °, 587.5618 nm</title></path>
+<path stroke="#ce7500" stroke-width="0.088053914" d="M-1 -11.76 L1.725295478 -11.76 L5.383789722 -11.389897578 L9.655868945 -11.117969986 L84.043147008 0.046058239"><title>Ray, field 0.0 °, 587.5618 nm</title></path>
+<path stroke="#ff0052" stroke-width="0.088053914" d="M-1 11.76 L1.725295478 11.76 L5.38344176 11.391098917 L9.655911613 11.117281382 L84.043147008 -0.043386832"><title>Ray, field 0.0 °, 656.2725 nm</title></path>
+<path stroke="#ff0052" stroke-width="0.088053914" d="M-1 8.82 L0.961316573 8.82 L6.12158347 8.435444251 L9.810217032 8.258201414 L84.043147008 -0.021009215"><title>Ray, field 0.0 °, 656.2725 nm</title></path>
+<path stroke="#ff0052" stroke-width="0.088053914" d="M-1 5.88 L0.424435898 5.88 L6.618598737 5.575412732 L9.916763774 5.469875223 L84.043147008 -0.004653034"><title>Ray, field 0.0 °, 656.2725 nm</title></path>
+<path stroke="#ff0052" stroke-width="0.088053914" d="M-1 2.94 L0.105695403 2.94 L6.905929162 2.773816018 L9.979350192 2.724689632 L84.043147008 0.001096335"><title>Ray, field 0.0 °, 656.2725 nm</title></path>
+<path stroke="#ff0052" stroke-width="0.088053914" d="M-1 0 L0 0 L7 0 L10 0 L84.043147008 0"><title>Ray, field 0.0 °, 656.2725 nm</title></path>
+<path stroke="#ff0052" stroke-width="0.088053914" d="M-1 -2.94 L0.105695403 -2.94 L6.905929162 -2.773816018 L9.979350192 -2.724689632 L84.043147008 -0.001096335"><title>Ray, field 0.0 °, 656.2725 nm</title></path>
+<path stroke="#ff0052" stroke-width="0.088053914" d="M-1 -5.88 L0.424435898 -5.88 L6.618598737 -5.575412732 L9.916763774 -5.469875223 L84.043147008 0.004653034"><title>Ray, field 0.0 °, 656.2725 nm</title></path>
+<path stroke="#ff0052" stroke-width="0.088053914" d="M-1 -8.82 L0.961316573 -8.82 L6.12158347 -8.435444251 L9.810217032 -8.258201414 L84.043147008 0.021009215"><title>Ray, field 0.0 °, 656.2725 nm</title></path>
+<path stroke="#ff0052" stroke-width="0.088053914" d="M-1 -11.76 L1.725295478 -11.76 L5.38344176 -11.391098917 L9.655911613 -11.117281382 L84.043147008 0.043386832"><title>Ray, field 0.0 °, 656.2725 nm</title></path>
+</g>
+<g id="image" fill="none" stroke-linejoin="round">
+<path stroke="#15803d" stroke-width="0.234810438" d="M84.043147008 12 L84.043147008 -12"><title>Image plane</title></path>
+</g>
+<g id="labels" font-family="Roboto, Arial, sans-serif" font-size="2.054591328" fill="#111827" text-anchor="middle" stroke="#ffffff" stroke-width="0.513647832" paint-order="stroke">
+<text x="3.5" y="-13.643673063">Lens 1</text>
+<text x="7.596873738" y="15.081886992">Lens 2</text>
+<text x="84.043147008" y="-13.643673063">Image</text>
+</g>
+</svg>
