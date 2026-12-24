@@ -6811,6 +6811,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "taffeta-export"
+version = "0.2.0"
+dependencies = [
+ "earcutr",
+ "nalgebra",
+ "serde",
+ "serde_json",
+ "taffeta",
+ "taffeta-color",
+ "taffeta-core",
+ "taffeta-seq",
+ "taffeta-waveguide",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "taffeta-io"
 version = "0.2.0"
 dependencies = [
@@ -6849,12 +6865,12 @@ name = "taffeta-view"
 version = "0.1.0"
 dependencies = [
  "dirs 5.0.1",
- "earcutr",
  "serde",
  "serde_json",
  "taffeta",
  "taffeta-color",
  "taffeta-core",
+ "taffeta-export",
  "taffeta-seq",
  "taffeta-waveguide",
  "tempfile",

@@ -1,6 +1,7 @@
 use taffeta_core::{Ray, Result, Vec3};
 
-use crate::mesh::UNBOUNDED_RADIUS_MM;
+use taffeta_export::mesh::UNBOUNDED_RADIUS_MM;
+
 use crate::{Role, ViewScene};
 
 /// A section plane in world space. Positive signed distance is clipped.
@@ -34,11 +35,19 @@ pub struct Pick {
     pub distance: f64,
 }
 
-impl ViewScene {
+/// Section planes and exact picking for a display scene.
+pub trait Picking {
     /// Construct a longitudinal section through the first optical surface's
     /// resolved axis. The preferred normal preserves the meridional fan in
     /// sequential layouts and the expansion axis of a waveguide plate.
-    pub fn section_plane(&self) -> SectionPlane {
+    fn section_plane(&self) -> SectionPlane;
+
+    /// Find a forward, unvignetted hit using the original analytic surfaces.
+    fn pick(&self, ray: &Ray, section: Option<SectionPlane>) -> Result<Option<Pick>>;
+}
+
+impl Picking for ViewScene {
+    fn section_plane(&self) -> SectionPlane {
         let frame = self
             .elements
             .iter()
@@ -59,8 +68,7 @@ impl ViewScene {
         SectionPlane { origin, normal }
     }
 
-    /// Find a forward, unvignetted hit using the original analytic surfaces.
-    pub fn pick(&self, ray: &Ray, section: Option<SectionPlane>) -> Result<Option<Pick>> {
+    fn pick(&self, ray: &Ray, section: Option<SectionPlane>) -> Result<Option<Pick>> {
         const EPS_MM: f64 = 1e-8;
         let mut nearest: Option<(Pick, bool)> = None;
         for (element, object) in self.elements.iter().enumerate() {

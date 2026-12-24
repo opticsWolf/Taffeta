@@ -21,6 +21,10 @@ starts with a header comment naming the source repository, commit and path
 | [obvhs](https://github.com/DGriffin91/obvhs) | MIT OR Apache-2.0 | DGriffin91 and contributors | crates.io 0.4.0 | Dependency, opt-in (CWBVH broad-phase experiment in taffeta-waveguide behind its `obvhs` feature; `docs/obvhs-broadphase-report.md`) |
 | [pbrt-v4](https://github.com/mmp/pbrt-v4) (`.references/pbrt-v4/`) | Apache-2.0 | Matt Pharr, Wenzel Jakob, and Greg Humphreys | `20e41fd83789f12550e2c31b2047898c9e20e46c` | Code source (hero-wavelength visible PDF/inverse CDF and secondary termination rule in taffeta-core) |
 | [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) (`.references/mitsuba3/`) | BSD-3-Clause | Wenzel Jakob and contributors | `c174d23dd15e6761da0c4575788c1b90041301d0` | Code source (`sample_shifted` rotation and inverse-PDF weight convention in taffeta-core) |
+| [Roboto](https://github.com/googlefonts/roboto) | Apache-2.0 | Google Inc. | v2.138 (`Roboto-Regular.ttf`) | Font in the PNG and PDF drawings of taffeta-export, cut down to Latin, Greek and common signs. Licence text beside it: `crates/taffeta-export/assets/Roboto-LICENSE.txt` |
+| [resvg, usvg, tiny-skia](https://github.com/linebender/resvg) | MIT OR Apache-2.0, tiny-skia BSD-3-Clause | the Resvg Authors; tiny-skia: 2011 Google Inc., 2020 Yevhenii Reizner | crates.io 0.45.1 | Dependency, opt-in (PNG writer in taffeta-export behind its `png` feature) |
+| [svg2pdf](https://github.com/typst/svg2pdf) | MIT OR Apache-2.0 | Laurenz Stampfl and Martin Haug | crates.io 0.13.0 | Dependency, opt-in (PDF writer in taffeta-export behind its `pdf` feature) |
+| [earcutr](https://github.com/frewsxcv/earcutr) | ISC | 2016 Mapbox, 2018 Tree Cricket | crates.io 0.5 | Dependency (polygon triangulation in taffeta-export) |
 
 ## Glass catalogue data
 

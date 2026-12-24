@@ -47,6 +47,8 @@ CASES = [
     ("beamsplitter_cube.py", "straight through 0.4595, turned down 0.4595"),
     # F6 group 7: Format 1 documents.
     ("format1_documents.py", "focal length 96.126 mm, after the change 98.625 mm"),
+    # F9: glTF, 2-D sections and STL.
+    ("export_system.py", "Not in the STL: Joint L1-L2 (the filled gap between two parts)."),
 ]
 
 

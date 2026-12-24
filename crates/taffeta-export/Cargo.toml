@@ -1,0 +1,34 @@
+[package]
+name         = "taffeta-export"
+description  = "Writes Taffeta systems as GLB/glTF, 2-D layouts (SVG, PNG, PDF, DXF) and STL"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+
+[features]
+default = []
+# Each renders the SVG drawing. `png` adds 40 crates, and both together 54.
+png     = ["dep:resvg"]
+pdf     = ["dep:svg2pdf"]
+
+[dependencies]
+taffeta           = { path = "../taffeta" }
+taffeta-color     = { workspace = true }
+taffeta-core      = { workspace = true }
+taffeta-seq       = { workspace = true }
+taffeta-waveguide = { workspace = true }
+earcutr           = "0.5"
+nalgebra          = { workspace = true }
+serde             = { workspace = true }
+serde_json        = { workspace = true }
+# 0.45 is the version that svg2pdf 0.13 uses too.
+resvg             = { version = "0.45.1", optional = true, default-features = false, features = ["text"] }
+svg2pdf           = { version = "0.13", optional = true, default-features = false, features = ["text"] }
+thiserror         = { workspace = true }
+
+[dev-dependencies]
+gltf              = { version = "1.4.1", default-features = false, features = ["names", "utils", "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_unlit"] }
+
+[lints]
+workspace = true

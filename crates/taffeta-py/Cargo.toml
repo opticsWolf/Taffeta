@@ -24,9 +24,17 @@ test = false
 doctest = false
 bench = false
 
+[features]
+# Each adds a renderer to the wheel. Both are off by default: a wheel is 5.2 MB
+# without them and 6.9 MB with both. See `docs/a8-export-report.md`.
+png = ["taffeta-export/png"]
+pdf = ["taffeta-export/pdf"]
+
 [dependencies]
 # The umbrella crate: the builders, the engines and the studies, re-exported.
 taffeta = { path = "../taffeta", version = "0.2.0" }
+# The writers of glTF, 2-D sections and STL.
+taffeta-export = { path = "../taffeta-export", version = "0.2.0" }
 # `abi3-py310` is one wheel for every CPython >= 3.10; `extension-module` is what
 # keeps libpython out of the link line, which is why `cargo build`/`cargo test`
 # need no Python toolchain (see `python-wheels.yml` and `README.md`).

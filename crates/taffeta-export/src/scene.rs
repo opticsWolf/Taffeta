@@ -1,3 +1,5 @@
+//! The parts of a system that are drawn, with their analytic surfaces.
+
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -9,6 +11,7 @@ use taffeta_seq::{ResolvedSurface, ResolvedSystem, SequentialSystem, SurfaceRole
 use taffeta_waveguide::{Scene, SceneSurface, SurfaceRole as WaveRole};
 
 use crate::mesh::{Mesh, UNBOUNDED_RADIUS_MM, lens_solid, quad, tessellate};
+use crate::refine::{lens_solid_within, tessellate_within};
 
 /// Display role of an optical element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,11 +119,7 @@ impl ViewSurface {
                 semi_axis_x_mm,
                 semi_axis_y_mm,
             } => {
-                format!(
-                    "Ellipse · {:.3} × {:.3} mm",
-                    semi_axis_x_mm * 2.0,
-                    semi_axis_y_mm * 2.0
-                )
+                format!("Ellipse · {:.3} × {:.3} mm", semi_axis_x_mm * 2.0, semi_axis_y_mm * 2.0)
             }
             ApertureShape::Polygonal { vertices } => {
                 format!("Polygon · {} vertices", vertices.len())
@@ -172,6 +171,44 @@ impl Element {
         }
     }
 
+    /// Whether the mesh closes a solid: a lens or a waveguide plate. Its first
+    /// two surfaces are then the two faces.
+    #[must_use]
+    pub fn is_solid(&self) -> bool {
+        matches!(self.role, Role::Lens | Role::Plate)
+    }
+
+    /// Whether the two faces of a solid cross inside their apertures, so that it
+    /// cannot be made. Every vertex of the mesh is compared with the other face.
+    ///
+    /// Rims of different size may pass each other along the axis without a
+    /// crossing, as on a meniscus whose steep face is the larger one.
+    #[must_use]
+    pub fn faces_cross(&self) -> bool {
+        let (true, [front, back, ..], Some(split)) = (self.is_solid(), self.surfaces.as_slice(), self.mesh.back_start)
+        else {
+            return false;
+        };
+        let through = back.surface.frame.origin() - front.surface.frame.origin();
+        let behind = |vertices: &[crate::mesh::Vertex], other: &Surface, sign: f64| {
+            let along = sign * other.frame.axis().dot(&through).signum();
+            let aperture = crate::mesh::aperture_of(other);
+            let center = taffeta_core::Vec2::new(aperture.decenter_x_mm, aperture.decenter_y_mm);
+            vertices.iter().any(|vertex| {
+                let p = other.frame.to_local_point(vertex.position);
+                // A rim that lies on the other rim counts as inside.
+                let at = center + (p.xy() - center) * (1.0 - 1e-9);
+                aperture.contains(at.x, at.y)
+                    && other
+                        .geometry
+                        .sag(at.x, at.y)
+                        .is_some_and(|sag| (sag - p.z) * along < -1e-6)
+            })
+        };
+        let (first, second) = self.mesh.vertices.split_at(split);
+        behind(first, &back.surface, 1.0) || behind(second, &front.surface, -1.0)
+    }
+
     fn single(surface: ViewSurface, role: Role) -> taffeta_core::Result<Self> {
         let mesh = if matches!(role, Role::Facet | Role::Prism)
             && surface.surface.geometry.paraxial_curvature() == 0.0
@@ -215,22 +252,15 @@ impl ViewScene {
             }
             if row.kind() == InteractionKind::Refract
                 && row.role.is_optical()
-                && !row
-                    .medium_after
-                    .name()
-                    .eq_ignore_ascii_case(system.object().name())
-                && !matches!(
-                    row.medium_after.name().to_ascii_lowercase().as_str(),
-                    "air" | "vacuum"
-                )
+                && !row.medium_after.name().eq_ignore_ascii_case(system.object().name())
+                && !matches!(row.medium_after.name().to_ascii_lowercase().as_str(), "air" | "vacuum")
                 && let Some(next) = rows.get(i + 1)
                 && next.kind() == InteractionKind::Refract
                 && next.role.is_optical()
             {
                 lens_count += 1;
                 let name = format!("Lens {lens_count}");
-                let mesh = lens_solid(&row.surface, &next.surface)
-                    .map_err(|error| named_error(&name, error))?;
+                let mesh = lens_solid(&row.surface, &next.surface).map_err(|error| named_error(&name, error))?;
                 let front = sequential_surface(row);
                 let mut back = sequential_surface(next);
                 back.material = Arc::clone(&front.material);
@@ -263,13 +293,13 @@ impl ViewScene {
         for (i, row) in rows.iter().enumerate() {
             let name = row.name.as_deref().unwrap_or("");
             if let Some(prefix) = name.strip_suffix(".bottom")
-                && let Some((j, top)) =
-                    rows.iter().enumerate().skip(i + 1).find(|(_, candidate)| {
-                        candidate.name.as_deref() == Some(&format!("{prefix}.top"))
-                    })
+                && let Some((j, top)) = rows
+                    .iter()
+                    .enumerate()
+                    .skip(i + 1)
+                    .find(|(_, candidate)| candidate.name.as_deref() == Some(&format!("{prefix}.top")))
             {
-                let mesh = lens_solid(&row.surface, &top.surface)
-                    .map_err(|error| named_error(prefix, error))?;
+                let mesh = lens_solid(&row.surface, &top.surface).map_err(|error| named_error(prefix, error))?;
                 let thickness = (top.surface.frame.origin() - row.surface.frame.origin()).norm();
                 let mut surfaces = vec![
                     waveguide_surface(i, row, wavelength_nm),
@@ -279,11 +309,7 @@ impl ViewScene {
                 used[j] = true;
                 let edge_prefix = format!("{prefix}.edge.");
                 for (id, edge) in rows.iter().enumerate() {
-                    if edge
-                        .name
-                        .as_deref()
-                        .is_some_and(|name| name.starts_with(&edge_prefix))
-                    {
+                    if edge.name.as_deref().is_some_and(|name| name.starts_with(&edge_prefix)) {
                         surfaces.push(waveguide_surface(id, edge, wavelength_nm));
                         used[id] = true;
                     }
@@ -297,9 +323,7 @@ impl ViewScene {
             if !used[i] {
                 elements.push(Element::single(original.clone(), waveguide_role(row))?);
             }
-            for (region, (aperture, interaction)) in
-                row.surface.interaction.regions().iter().enumerate()
-            {
+            for (region, (aperture, interaction)) in row.surface.interaction.regions().iter().enumerate() {
                 let mut patch = original.clone();
                 patch.region = Some(region);
                 patch.surface.aperture = Some(aperture.clone());
@@ -313,6 +337,28 @@ impl ViewScene {
         Ok(Self { elements })
     }
 
+    /// The same scene with meshes no further than `tolerance_mm` from their
+    /// surfaces; see [`crate::refine`].
+    ///
+    /// # Errors
+    /// The errors of [`tessellate_within`], naming the element.
+    pub fn within(&self, tolerance_mm: f64) -> taffeta_core::Result<Self> {
+        let refined = |element: &Element| {
+            let mesh = match (element.is_solid(), element.surfaces.as_slice()) {
+                (true, [front, back, ..]) => lens_solid_within(&front.surface, &back.surface, tolerance_mm),
+                (false, [face, ..]) => tessellate_within(&face.surface, tolerance_mm),
+                _ => Ok(element.mesh.clone()),
+            };
+            Ok(Element {
+                mesh: mesh.map_err(|error| named_error(&element.name, error))?,
+                ..element.clone()
+            })
+        };
+        Ok(Self {
+            elements: self.elements.iter().map(refined).collect::<taffeta_core::Result<_>>()?,
+        })
+    }
+
     /// Center and radius of a sphere enclosing all tessellated elements.
     pub fn bounds(&self) -> Option<(Vec3, f64)> {
         let positions = || {
@@ -321,8 +367,7 @@ impl ViewScene {
                 .flat_map(|e| e.mesh.vertices.iter().map(|v| v.position))
         };
         let first = positions().next()?;
-        let (min, max) =
-            positions().fold((first, first), |(min, max), p| (min.inf(&p), max.sup(&p)));
+        let (min, max) = positions().fold((first, first), |(min, max), p| (min.inf(&p), max.sup(&p)));
         let center = (min + max) * 0.5;
         let radius = positions().map(|p| (p - center).norm()).fold(0.0, f64::max);
         Some((center, radius))
@@ -368,15 +413,8 @@ fn stop_surface(row: &ResolvedSurface) -> ViewSurface {
 fn waveguide_surface(index: usize, row: &SceneSurface, wavelength: f64) -> ViewSurface {
     let n1 = row.front.nk(wavelength);
     let n2 = row.back.nk(wavelength);
-    let name = row
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("Surface {}", index + 1));
-    let coating = row
-        .surface
-        .interaction
-        .coating()
-        .or(row.surface.coating.as_deref());
+    let name = row.name.clone().unwrap_or_else(|| format!("Surface {}", index + 1));
+    let coating = row.surface.interaction.coating().or(row.surface.coating.as_deref());
     let reflectance = coating.and_then(|coating| {
         coating
             .try_response(1.0, wavelength, n1, n2, true)
@@ -388,11 +426,7 @@ fn waveguide_surface(index: usize, row: &SceneSurface, wavelength: f64) -> ViewS
         region: None,
         name,
         surface: row.surface.clone(),
-        material: Arc::clone(if n2.re >= n1.re {
-            &row.back
-        } else {
-            &row.front
-        }),
+        material: Arc::clone(if n2.re >= n1.re { &row.back } else { &row.front }),
         thickness_mm: None,
         grating: grating(&row.surface, wavelength),
         reflectance,
@@ -403,21 +437,14 @@ fn waveguide_role(row: &SceneSurface) -> Role {
     let name = row.name.as_deref().unwrap_or("");
     if row.role == WaveRole::Detector {
         Role::Detector
-    } else if name
-        .rsplit('.')
-        .next()
-        .is_some_and(|part| part.starts_with("facet"))
-    {
+    } else if name.rsplit('.').next().is_some_and(|part| part.starts_with("facet")) {
         Role::Facet
     } else if name.ends_with(".coupler") || name.contains("prism") || name.contains("wedge") {
         Role::Prism
     } else if row.surface.interaction.kind() == InteractionKind::Diffract {
         grating_role(&row.surface, 532.0)
     } else if row.surface.interaction.is_reflective()
-        || name
-            .rsplit('.')
-            .next()
-            .is_some_and(|part| part.starts_with("mirror"))
+        || name.rsplit('.').next().is_some_and(|part| part.starts_with("mirror"))
     {
         Role::Mirror
     } else {

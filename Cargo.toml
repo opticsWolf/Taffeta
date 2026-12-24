@@ -10,6 +10,7 @@ members = [
     "crates/taffeta-color",
     "crates/taffeta",
     "crates/taffeta-glasscat",
+    "crates/taffeta-export",
     # The Python bindings: a cdylib that PyO3 links, built with maturin. It is a
     # member so `cargo build`/`cargo check --workspace` covers it, and out of
     # `default-members` so a plain `cargo build`/`cargo test` never needs Python.
@@ -27,6 +28,7 @@ default-members = [
     "crates/taffeta-color",
     "crates/taffeta",
     "crates/taffeta-glasscat",
+    "crates/taffeta-export",
 ]
 # Vendored upstream sources: read-only material to copy code from, not built.
 # The viewer is a side project with its own workspace (`viewer/Cargo.toml`).

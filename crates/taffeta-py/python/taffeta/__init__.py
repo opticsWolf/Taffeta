@@ -323,6 +323,15 @@ from ._taffeta import (
     export_system,
 )
 
+# F9: glTF, 2-D sections and STL.
+from ._taffeta import (
+    ExportOptions,
+    export_file,
+    export_bytes,
+    export_text,
+    export_formats,
+)
+
 __all__ = [
     # The module itself.
     "__version__",
@@ -631,4 +640,10 @@ __all__ = [
     "read_document",
     "parse_document",
     "export_system",
+    # F9: glTF, 2-D sections and STL.
+    "ExportOptions",
+    "export_file",
+    "export_bytes",
+    "export_text",
+    "export_formats",
 ]

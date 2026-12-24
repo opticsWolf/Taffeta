@@ -7766,3 +7766,96 @@ def export_system(
     ``nd`` and ``Vd``, which gives a model glass when read back. Coatings are not
     carried; :attr:`Format1Export.findings` says so.
     """
+
+# =============================================================================
+# F9: glTF, 2-D sections and STL
+# =============================================================================
+
+@final
+class ExportOptions:
+    """What to show and how exactly. Every format reads what concerns it.
+
+    ``name`` is the title in the file. ``tolerance_mm`` is the largest distance
+    between a mesh and its surface (glTF, STL); ``curve_tolerance_mm`` the same
+    for a curve of a section that has no exact form. ``solid`` names the only
+    solid to write as STL.
+
+    ``plane`` cuts the 2-D formats: ``"yz"`` (the default), ``"xz"``, or
+    ``(origin, right, up)`` in mm and as two perpendicular directions. ``labels``
+    shows names, and ``pixels`` is the longer side of a PNG.
+
+    A sequential system shows a fan of ``rays`` rays for each field and
+    wavelength; 0 leaves them out. ``fields`` are angles in degrees, or object
+    heights in mm for an object at a finite distance. They lie in the YZ plane,
+    or in the XZ plane when ``plane`` is ``"xz"``. ``image_mm`` adds an image
+    plane that far after the last surface, which a system built from a document
+    lacks.
+
+    A waveguide shows ``launch``: each ray's paths to a detector, down to 1e-4 of
+    its energy. Raises ``ValueError`` for a plane that cannot be used.
+    """
+
+    def __init__(
+        self,
+        *,
+        name: str = "System",
+        tolerance_mm: float = 0.01,
+        plane: str
+        | tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]
+        | None = None,
+        curve_tolerance_mm: float = 0.001,
+        labels: bool = True,
+        pixels: int = 1600,
+        solid: str | None = None,
+        image_mm: float | None = None,
+        rays: int = 9,
+        fields: abc.Sequence[float] = ...,
+        wavelengths_nm: abc.Sequence[float] = ...,
+        launch: RayBatch | None = None,
+    ) -> None: ...
+
+_Exportable = (
+    System
+    | ComponentBuild
+    | AssemblyBuild
+    | Plate
+    | Cascade
+    | FacetArray
+    | Prism
+    | Pentaprism
+    | RoofPrism
+    | Assembly
+    | Polyhedron
+)
+
+def export_file(
+    source: _Exportable,
+    path: str | os.PathLike[str],
+    options: ExportOptions | None = None,
+    *,
+    overwrite: bool = False,
+) -> list[str]:
+    """Writes a system in the format that the file ending names.
+
+    The endings are ``.glb``, ``.gltf`` (with a ``.bin`` file beside it),
+    ``.svg``, ``.png``, ``.pdf``, ``.dxf`` and ``.stl``; :func:`export_formats`
+    lists those of this wheel. Returns what the file leaves out, one sentence
+    each: a surface the plane does not cut, rays that leave it, or a surface that
+    is no part of a solid.
+
+    Raises ``FileExistsError`` when the file is there and ``overwrite`` is false,
+    ``ValueError`` for settings that cannot be used, and :class:`TaffetaError`
+    for PNG or PDF in a wheel without them.
+    """
+
+def export_bytes(source: _Exportable, format: str, options: ExportOptions | None = None) -> bytes:
+    """The bytes of a file, in a format such as ``"glb"``.
+
+    Not for ``"gltf"``, which is two files.
+    """
+
+def export_text(source: _Exportable, format: str = "svg", options: ExportOptions | None = None) -> str:
+    """The text of an ``"svg"`` or a ``"dxf"`` file."""
+
+def export_formats() -> list[str]:
+    """The formats that this wheel can write."""

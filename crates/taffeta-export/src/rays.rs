@@ -1,3 +1,5 @@
+//! Traced rays as polylines, grouped by field and wavelength.
+
 use std::collections::BTreeMap;
 
 use taffeta_core::material::lines;
@@ -46,10 +48,7 @@ impl RayPath {
             points.push(point);
             segment_energy.push(energy);
         }
-        Self {
-            points,
-            segment_energy,
-        }
+        Self { points, segment_energy }
     }
 }
 
@@ -119,7 +118,20 @@ impl RaySet {
         wavelengths: &[f64],
         pupil_radius_mm: Option<f64>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let pupils = PupilPattern::fan_points(FanAxis::Tangential, 9);
+        Self::fan_along(system, fields, wavelengths, pupil_radius_mm, FanAxis::Tangential, 9)
+    }
+
+    /// Trace a fan of `count` rays along one pupil axis for every requested
+    /// field and wavelength.
+    pub fn fan_along(
+        system: &ResolvedSystem,
+        fields: &[Field],
+        wavelengths: &[f64],
+        pupil_radius_mm: Option<f64>,
+        axis: FanAxis,
+        count: usize,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let pupils = PupilPattern::fan_points(axis, count);
         let mut groups = Vec::new();
         for (wavelength, &nm) in wavelengths.iter().enumerate() {
             let mut launcher = Launcher::new(system, nm)?.with_mode(AimingMode::Paraxial);
@@ -145,10 +157,9 @@ impl RaySet {
             fields: fields
                 .iter()
                 .map(|field| {
-                    let (point, unit) = field.angles_deg().map_or_else(
-                        || (field.height_mm().unwrap_or_default(), "mm"),
-                        |point| (point, "°"),
-                    );
+                    let (point, unit) = field
+                        .angles_deg()
+                        .map_or_else(|| (field.height_mm().unwrap_or_default(), "mm"), |point| (point, "°"));
                     if point.x == 0.0 {
                         format!("{:.1} {unit}", point.y)
                     } else {
@@ -162,12 +173,49 @@ impl RaySet {
         })
     }
 
+    /// Trace a fan of `count` rays for each field along `axis` and each
+    /// wavelength.
+    ///
+    /// A field is an angle in degrees for an object at infinity, and a height in
+    /// mm for an object at a finite distance.
+    ///
+    /// # Errors
+    /// [`crate::Error::Invalid`] without a field, a wavelength or two rays, and when
+    /// the engine cannot launch the rays, such as into a system without any
+    /// semi-diameter.
+    pub fn through(
+        system: &SequentialSystem,
+        fields: &[f64],
+        wavelengths_nm: &[f64],
+        axis: FanAxis,
+        count: usize,
+    ) -> crate::Result<Self> {
+        if fields.is_empty() || wavelengths_nm.is_empty() || !(2..=1000).contains(&count) {
+            return Err(crate::Error::Invalid(
+                "rays need a field, a wavelength and a count from 2 to 1000".into(),
+            ));
+        }
+        let system = system.resolve()?;
+        let fields: Vec<Field> = fields
+            .iter()
+            .map(|&value| {
+                let (x, y) = match axis {
+                    FanAxis::Tangential => (0.0, value),
+                    FanAxis::Sagittal => (value, 0.0),
+                };
+                if system.conjugate().is_infinite() {
+                    Field::angle(x, y)
+                } else {
+                    Field::height(x, y)
+                }
+            })
+            .collect();
+        Self::fan_along(&system, &fields, wavelengths_nm, None, axis, count)
+            .map_err(|error| crate::Error::Invalid(format!("the rays cannot be traced: {error}")))
+    }
+
     /// Trace a waveguide launch bundle with bounded path recording.
-    pub fn for_waveguide(
-        scene: &Scene,
-        rays: &[Ray],
-        config: &TraceConfig,
-    ) -> taffeta_waveguide::Result<Self> {
+    pub fn for_waveguide(scene: &Scene, rays: &[Ray], config: &TraceConfig) -> taffeta_waveguide::Result<Self> {
         let mut wavelengths_nm: Vec<_> = rays.iter().map(|ray| ray.wavelength_nm).collect();
         wavelengths_nm.sort_by(f64::total_cmp);
         wavelengths_nm.dedup();
@@ -180,9 +228,7 @@ impl RaySet {
             .collect();
         let tracer = Tracer::new(scene, config);
         for (launch, result) in rays.iter().zip(tracer.trace(rays)?) {
-            if let Ok(index) =
-                wavelengths_nm.binary_search_by(|nm| nm.total_cmp(&launch.wavelength_nm))
-            {
+            if let Ok(index) = wavelengths_nm.binary_search_by(|nm| nm.total_cmp(&launch.wavelength_nm)) {
                 let paths = result
                     .paths
                     .iter()
@@ -212,14 +258,12 @@ impl RaySet {
         let mut output = Vec::new();
         let mut wave_segments = BTreeMap::<_, (RaySegment, f64)>::new();
         for group in self.groups.iter().filter(|g| {
-            fields.get(g.field).copied().unwrap_or(false)
-                && wavelengths.get(g.wavelength).copied().unwrap_or(false)
+            fields.get(g.field).copied().unwrap_or(false) && wavelengths.get(g.wavelength).copied().unwrap_or(false)
         }) {
             let rgb = match color {
                 RayColor::Wavelength => wavelength_color(self.wavelengths_nm[group.wavelength]),
                 RayColor::Field => {
-                    const COLORS: [[f32; 3]; 3] =
-                        [[0.08, 0.88, 0.52], [0.98, 0.50, 0.12], [0.57, 0.47, 1.0]];
+                    const COLORS: [[f32; 3]; 3] = [[0.08, 0.88, 0.52], [0.98, 0.50, 0.12], [0.57, 0.47, 1.0]];
                     COLORS[group.field % COLORS.len()]
                 }
             };
@@ -258,6 +302,13 @@ impl RaySet {
         }
         output
     }
+}
+
+/// The colour a ray is written with in a file, gamma-encoded sRGB. Light outside
+/// the visible range is grey, as it has no colour.
+pub(crate) fn shown_color(wavelength_nm: f64) -> [f32; 3] {
+    let rgb = wavelength_color(wavelength_nm);
+    if rgb == [0.0; 3] { [0.45; 3] } else { rgb }
 }
 
 fn energy_color(energy: f64) -> [f32; 3] {

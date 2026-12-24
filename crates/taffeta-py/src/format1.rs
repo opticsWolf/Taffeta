@@ -576,6 +576,13 @@ pub struct ComponentBuild {
     findings: Vec<BuildFinding>,
 }
 
+impl ComponentBuild {
+    /// The engine's system, for the export.
+    pub(crate) fn engine(&self) -> &taffeta::seq::SequentialSystem {
+        self.system.inner()
+    }
+}
+
 #[pymethods]
 impl ComponentBuild {
     /// The component's surfaces, without an image plane, for an object at
@@ -603,6 +610,14 @@ pub struct AssemblyBuild {
     findings: Vec<BuildFinding>,
     faces: Vec<Option<(String, usize)>>,
     placements: Py<PyAny>,
+    engine: taffeta::AssemblyBuild,
+}
+
+impl AssemblyBuild {
+    /// The engine's build, for the export.
+    pub(crate) fn engine(&self) -> &taffeta::AssemblyBuild {
+        &self.engine
+    }
 }
 
 #[pymethods]
@@ -918,14 +933,18 @@ impl Assembly {
             assembly_system_with_coatings(&self.inner, &loader(&components), &library, &stacks).map_err(error::taffeta)
         })?;
         Ok(AssemblyBuild {
-            system: System::wrap(build.system),
+            system: System::wrap(build.system.clone()),
             findings: build.findings.iter().map(BuildFinding::wrap).collect(),
             faces: build
                 .faces
-                .into_iter()
-                .map(|face| face.and_then(|face| Some((face.instance, face.index?))))
+                .iter()
+                .map(|face| {
+                    face.as_ref()
+                        .and_then(|face| Some((face.instance.clone(), face.index?)))
+                })
                 .collect(),
             placements: to_python(py, &build.placements)?,
+            engine: build,
         })
     }
 
