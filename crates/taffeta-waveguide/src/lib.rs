@@ -64,6 +64,8 @@
 //!   reflection at every face ([`PrismBuilder`]).
 //! - [`assembly`] — compound prisms: convex solids joined at declared faces,
 //!   one surface per cemented interface ([`AssemblyBuilder`]).
+//! - [`sensor`] — an opt-in flat sensor that reads the field projected on its
+//!   plane, with its own interface and analyzers ([`SensorMap`]).
 //! - [`source`] — collimated field × pupil × wavelength grids with radiometric
 //!   flux weights.
 //!
@@ -104,6 +106,7 @@ pub mod prism;
 pub mod rng;
 pub mod roof;
 pub mod scene;
+pub mod sensor;
 pub mod solid;
 pub mod source;
 pub mod trace;
@@ -155,6 +158,10 @@ pub use roof::{
     amici_roof_with_coating, roof_pentaprism, roof_pentaprism_in,
 };
 pub use scene::{BroadPhase, LinearScan, Rehit, Scene, SceneSurface, SurfaceRole};
+pub use sensor::{
+    Analyzer, Obliquity, ProjectingSensor, SensorExposure, SensorLedger, SensorMap, SensorResponse,
+    recover_linear_stokes, recover_stokes,
+};
 pub use solid::{HalfSpace, Polyhedron, PolyhedronBuilder};
 pub use source::{
     FieldDomain, FieldGrid, PupilDomain, PupilGrid, PupilTopology, SourceGrid, SourceRay, StochasticSource,
