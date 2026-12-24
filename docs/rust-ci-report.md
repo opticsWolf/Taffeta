@@ -101,6 +101,24 @@ minutes on Linux, 12.7 on Windows and 13.8 on macOS, so their limit is now 45
 minutes instead of 90. The macOS job needed a second start, because GitHub had no
 free machine at first. That shows as a cancelled job, not as a test failure.
 
+## Light optimisation for the tests
+
+On `eb3d6312` the Linux tests took 43 of 45 minutes. The inverse tolerancing tests
+used 24 of them, and that machine was about a third slower than the one before.
+The test job now compiles with `CARGO_PROFILE_DEV_OPT_LEVEL=1`. No test was removed
+or shortened, and debug assertions and overflow checks stay on.
+
+Measured on Windows with 16 cores, the same 1,550 tests passing in both cases:
+
+| | Unoptimised | Level 1 |
+|---|---|---|
+| `inverse_tolerancing.rs` | 176 s | 7 s |
+| `taffeta` unit tests | 111 s | 5 s |
+
+At level 1 the build from scratch takes 110 s and the whole suite then runs in 29 s.
+The unoptimised numbers come from a run beside other builds, so the gain is a rough
+figure. Local `cargo test` is unchanged; set the same variable to get the speed there.
+
 ## Proposed amendments
 
 - `crates/taffeta-py/Cargo.toml:20` says `cargo test --workspace` compiles the

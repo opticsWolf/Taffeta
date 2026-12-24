@@ -84,8 +84,11 @@ jobs:
   test:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # The debug suite is slow; see `docs/rust-ci-report.md` for the measurement.
     timeout-minutes: 45
+    env:
+      # An unoptimised suite took 43 minutes. This keeps debug assertions and
+      # overflow checks; see `docs/rust-ci-report.md` for the measurement.
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     strategy:
       fail-fast: false
       matrix:
