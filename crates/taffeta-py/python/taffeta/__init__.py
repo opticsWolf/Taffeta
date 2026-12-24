@@ -260,6 +260,18 @@ from ._taffeta import (
 # F6 group 5: hero footprints.
 from ._taffeta import HeroFootprints
 
+# F6 group 6: assemblies.
+from ._taffeta import (
+    HalfSpace,
+    PolyhedronBuilder,
+    Polyhedron,
+    FaceRef,
+    Joint,
+    AssemblyBuilder,
+    AssembledPart,
+    Assembly,
+)
+
 __all__ = [
     # The module itself.
     "__version__",
@@ -512,4 +524,13 @@ __all__ = [
     "ghost_system",
     # F6 group 5: hero footprints.
     "HeroFootprints",
+    # F6 group 6: assemblies.
+    "HalfSpace",
+    "PolyhedronBuilder",
+    "Polyhedron",
+    "FaceRef",
+    "Joint",
+    "AssemblyBuilder",
+    "AssembledPart",
+    "Assembly",
 ]

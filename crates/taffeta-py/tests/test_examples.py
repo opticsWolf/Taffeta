@@ -39,6 +39,8 @@ CASES = [
     ("ghost_analysis.py", "15 ghosts of 6 surfaces"),
     # F6 group 5: hero footprints.
     ("hero_footprints.py", "5465 hits from 512 bundles"),
+    # F6 group 6: assemblies.
+    ("beamsplitter_cube.py", "straight through 0.4595, turned down 0.4595"),
 ]
 
 

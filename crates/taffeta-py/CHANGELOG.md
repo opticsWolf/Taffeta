@@ -63,6 +63,17 @@ owner to take.
   reconstructs a light-level map from them.
 - **`examples/hero_footprints.py`** runs both on a dispersive prism.
 
+### Assemblies
+
+- **`AssemblyBuilder`** joins finished solids into one scene: `Prism`, `Pentaprism`,
+  `Polyhedron` and `RoofPrism` parts, with `Joint.cemented`, `Joint.coated` and
+  `Joint.air_gap` between `FaceRef`s. A contact joint becomes exactly one surface.
+  `Tracer` and `Eyebox` take the `Assembly` as they take a `Prism`. A refused part
+  or joint raises `ValueError` with the engine's message.
+- **`PolyhedronBuilder`** and **`HalfSpace`** build a convex solid from face loops or
+  from planes.
+- **`examples/beamsplitter_cube.py`** builds the catalogue's 50:50 cube.
+
 ### Glass catalogues
 
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as

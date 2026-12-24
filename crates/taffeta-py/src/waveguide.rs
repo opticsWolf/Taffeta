@@ -5013,8 +5013,14 @@ pub(crate) fn with_scene<T>(plate: &Bound<'_, PyAny>, body: impl FnOnce(&Scene) 
     if let Ok(roof) = plate.extract::<PyRef<'_, crate::prism::RoofPrism>>() {
         return Ok(body(roof.scene()));
     }
+    if let Ok(assembly) = plate.extract::<PyRef<'_, crate::assembly::Assembly>>() {
+        return Ok(body(assembly.scene()));
+    }
+    if let Ok(solid) = plate.extract::<PyRef<'_, crate::assembly::Polyhedron>>() {
+        return Ok(body(solid.scene()));
+    }
     Err(error::argument(
-        "expected a Plate, a Cascade, a FacetArray, a Prism, a Pentaprism or a RoofPrism          from a waveguide builder",
+        "expected a Plate, a Cascade, a FacetArray, a Prism, a Pentaprism or a RoofPrism          from a waveguide builder, an Assembly or a Polyhedron",
     ))
 }
 

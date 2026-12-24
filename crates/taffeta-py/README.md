@@ -109,6 +109,7 @@ skipping the plot and carry on):
 | `examples/prism_deviation.py` | the three classical prisms against their closed forms: the equilateral's minimum deviation, the right-angle prism's 90° turn by TIR, the Dove's parallel and inverted exit, and the ends' ledger |
 | `examples/ghost_analysis.py` | the second-order ghosts of a Cooke triplet: the ranked screen, the traced ghosts and the findings |
 | `examples/hero_footprints.py` | a white beam through a dispersive prism: per-wavelength footprints of a hero trace and the light-level map from them |
+| `examples/beamsplitter_cube.py` | a cemented 50:50 cube built from two prisms and one coated joint, and where its light goes |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
@@ -273,6 +274,27 @@ estimate = eyebox.irradiance_map_hero_differentials(
 ```
 
 As in the rest of the hero API, there are four companions.
+
+### Assemblies
+
+`AssemblyBuilder` joins solids that are already in place. It moves nothing: a joint
+only checks that its two faces are where it says.
+
+```python
+cube = (
+    taffeta.AssemblyBuilder()
+    .prism("first", first)
+    .prism("second", second)
+    .joint(taffeta.Joint.coated(taffeta.FaceRef(0, 1), taffeta.FaceRef(1, 2), coating))
+    .build()
+)
+screen = cube.add_detector(taffeta.Detector("screen", 45.0, 80.0, 80.0, tilt_y_deg=45.0))
+batch = taffeta.Tracer(taffeta.TraceConfig.deterministic()).trace(cube, origins, directions, 587.6)
+```
+
+A joint decides what its face does, so it replaces what either part was built with
+there. Only full matching faces can be joined, and overlaps away from the declared
+joints are not detected. Add detectors to the `Assembly`, not to a part.
 
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is

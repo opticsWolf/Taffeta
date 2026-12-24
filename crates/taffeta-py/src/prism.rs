@@ -236,6 +236,11 @@ impl Prism {
 }
 
 impl Prism {
+    /// The engine's prism, for an assembly.
+    pub(crate) fn engine(&self) -> &SeqPrism {
+        &self.inner
+    }
+
     /// The scene the prism owns.
     pub(crate) fn scene(&self) -> &Scene {
         &self.inner.scene
@@ -328,6 +333,11 @@ pub struct Pentaprism {
 }
 
 impl Pentaprism {
+    /// The pentaprism's solid, for an assembly.
+    pub(crate) fn engine(&self) -> &SeqPrism {
+        self.inner.prism()
+    }
+
     /// The scene the pentaprism owns.
     pub(crate) fn scene(&self) -> &Scene {
         self.inner.scene()
@@ -428,6 +438,11 @@ pub struct RoofPrism {
 }
 
 impl RoofPrism {
+    /// The roofed solid, for an assembly.
+    pub(crate) fn engine(&self) -> &taffeta::waveguide::solid::Polyhedron {
+        self.inner.solid()
+    }
+
     /// The scene the roofed prism owns.
     pub(crate) fn scene(&self) -> &Scene {
         self.inner.scene()

@@ -19,6 +19,7 @@ message is the Rust one, unchanged.
 
 import os
 from collections import abc
+from typing import final
 
 import numpy as np
 import numpy.typing as npt
@@ -2875,7 +2876,7 @@ class Tracer:
     def __init__(self, config: TraceConfig) -> None: ...
     def trace(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2887,13 +2888,13 @@ class Tracer:
         """
 
     def trace_rays(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: RayBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: RayBatch
     ) -> WaveguideBatch:
         """Traces a batch that is already built: the engine's own call."""
 
     def trace_hero(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: HeroRayBatch,
         hero_config: HeroConfig | None = None,
     ) -> HeroTraceBatch:
@@ -2901,7 +2902,7 @@ class Tracer:
 
     def trace_hero_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: HeroRayBatch,
         jones: tuple[float, float] = (1.0, 0.0),
         hero_config: HeroConfig | None = None,
@@ -2909,13 +2910,13 @@ class Tracer:
         """Traces a batch of hero-wavelength ray bundles (``N = 4``) in polarized mode."""
 
     def trace_source(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, source: SourceGrid
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, source: SourceGrid
     ) -> WaveguideBatch:
         """Traces every ray a source grid launches, keeping its indices."""
 
     def trace_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2926,7 +2927,7 @@ class Tracer:
 
     def trace_polarized_source(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: SourceGrid,
         jones: tuple[float, float] = (1.0, 0.0),
     ) -> PolarizedWaveguideBatch:
@@ -2934,7 +2935,7 @@ class Tracer:
 
     def trace_polarized_unpolarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2943,7 +2944,7 @@ class Tracer:
 
     def trace_to_target(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2967,7 +2968,7 @@ class Tracer:
 
     def trace_to_target_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -3007,7 +3008,7 @@ class Tracer:
 
     def trace_to_target_sampled_cv(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyebox: Eyebox,
         target: TargetError,
@@ -3019,7 +3020,7 @@ class Tracer:
 
     def trace_to_target_sampled(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyebox: Eyebox,
         target: TargetError,
@@ -3028,7 +3029,7 @@ class Tracer:
 
     def trace_to_target_sampled_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyebox: Eyebox,
         target: TargetError,
@@ -3038,7 +3039,7 @@ class Tracer:
 
     def trace_sampled_positions(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyeboxes: abc.Sequence[Eyebox],
         batch_rays: int,
@@ -3048,7 +3049,7 @@ class Tracer:
 
     def trace_sampled_positions_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyeboxes: abc.Sequence[Eyebox],
         batch_rays: int,
@@ -3248,28 +3249,28 @@ class Eyebox:
         """Also accumulates the Stokes parameters of the delivered light."""
 
     def accumulate(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: WaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: WaveguideBatch
     ) -> None:
         """Bins a batch traced from a source grid."""
 
     def accumulate_rays(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: WaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: WaveguideBatch
     ) -> None:
         """Bins a batch traced from explicit rays, as field 0 and wavelength 0."""
 
     def accumulate_polarized(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: PolarizedWaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: PolarizedWaveguideBatch
     ) -> None:
         """Bins a batch traced polarized, so each cell also collects a Stokes vector."""
 
     def accumulate_polarized_rays(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: PolarizedWaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: PolarizedWaveguideBatch
     ) -> None:
         """The same for a polarized batch traced from explicit rays."""
 
     def xyz_map_from_hero(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: HeroTraceBatch,
         observer: str = "1931_2deg",
     ) -> npt.NDArray[np.float64]:
@@ -3277,7 +3278,7 @@ class Eyebox:
 
     def colour_map_from_hero(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: HeroTraceBatch,
         config: ColourReportConfig | None = None,
     ) -> ColourMap:
@@ -3285,7 +3286,7 @@ class Eyebox:
 
     def colour_map_from_hero_batches(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batches: list[HeroTraceBatch],
         config: ColourReportConfig | None = None,
     ) -> ColourMap:
@@ -3355,7 +3356,7 @@ class Eyebox:
     def irradiance_map(
         self,
         estimator: Binning | RayTubes | DifferentialEstimator | AdaptiveKde,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: SourceGrid,
         batch: WaveguideBatch,
         field: int = 0,
@@ -3366,7 +3367,7 @@ class Eyebox:
     def irradiance_maps(
         self,
         estimator: Binning | RayTubes | DifferentialEstimator | AdaptiveKde,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: SourceGrid,
         batch: WaveguideBatch,
     ) -> list[IrradianceMap]:
@@ -3375,7 +3376,7 @@ class Eyebox:
     def irradiance_map_hero_differentials(
         self,
         estimator: DifferentialEstimator,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: HeroTraceBatch,
     ) -> IrradianceMap:
         """Reconstructs an ``IrradianceMap`` from a hero trace with ray
@@ -3388,7 +3389,7 @@ class Eyebox:
     def irradiance_map_differentials(
         self,
         estimator: DifferentialEstimator,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: WaveguideBatch,
     ) -> IrradianceMap:
         """Reconstructs an ``IrradianceMap`` from a differential trace batch."""
@@ -3396,7 +3397,7 @@ class Eyebox:
     def irradiance_map_batches(
         self,
         estimator: DifferentialEstimator,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batches: abc.Sequence[WaveguideBatch],
     ) -> BatchIrradianceEstimate:
         """Reconstructs a stochastic ``BatchIrradianceEstimate`` with 95 % Student-t CIs."""
@@ -3404,7 +3405,7 @@ class Eyebox:
     def irradiance_map_polarized_differentials(
         self,
         estimator: DifferentialEstimator,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: PolarizedWaveguideBatch,
     ) -> IrradianceMap:
         """Reconstructs an ``IrradianceMap`` from a polarized differential batch."""
@@ -3412,7 +3413,7 @@ class Eyebox:
     def irradiance_map_polarized_batches(
         self,
         estimator: DifferentialEstimator,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batches: abc.Sequence[PolarizedWaveguideBatch],
     ) -> BatchIrradianceEstimate:
         """Reconstructs a stochastic ``BatchIrradianceEstimate`` from polarized batches."""
@@ -5661,12 +5662,12 @@ class BeamTracer:
     def __init__(self, config: BeamConfig | None = None) -> None: ...
     def trace_field(
         self,
-        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         launch: BeamLaunch,
     ) -> BeamResult: ...
     def trace_scalar_reweight(
         self,
-        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         launch: BeamLaunch,
         extent_x: tuple[float, float],
         extent_y: tuple[float, float],
@@ -5675,7 +5676,7 @@ class BeamTracer:
     ) -> ScalarReweightTable: ...
     def trace_polarized_reweight(
         self,
-        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         launch: BeamLaunch,
         extent_x: tuple[float, float],
         extent_y: tuple[float, float],
@@ -5684,7 +5685,7 @@ class BeamTracer:
     ) -> PolarizedReweightTable: ...
     def trace_polarized_reweight_spectral(
         self,
-        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         launch: BeamLaunch,
         wavelengths: list[tuple[float, float]],
         extent_x: tuple[float, float],
@@ -6007,3 +6008,222 @@ class HeroFootprints:
         """Whether the differential can be trusted, shape ``(hits, 4)``."""
 
     def __len__(self) -> int: ...
+
+# F6 group 6: assemblies.
+
+class HalfSpace:
+    """One face of a solid given as a plane."""
+
+    def __init__(
+        self,
+        normal: tuple[float, float, float],
+        offset: float,
+        behaviour: WallBehaviour | None = None,
+        name: str | None = None,
+    ) -> None:
+        """The half-space ``normal · x <= offset``, mm, with the face on the plane.
+
+        ``behaviour`` is polished by default. ``name`` labels the face.
+        """
+
+class PolyhedronBuilder:
+    """Builds a ``Polyhedron`` from vertices and face loops, or from half-spaces."""
+
+    def __init__(self, material: Material, ambient: Material) -> None:
+        """A solid of ``material`` in ``ambient``, with no faces yet."""
+
+    @staticmethod
+    def from_half_spaces(
+        material: Material, ambient: Material, spaces: abc.Sequence[HalfSpace]
+    ) -> PolyhedronBuilder:
+        """The solid that the half-spaces enclose, one face each."""
+
+    def vertices(
+        self, vertices: abc.Sequence[tuple[float, float, float]]
+    ) -> PolyhedronBuilder:
+        """A builder with these shared corners, mm."""
+
+    def face(
+        self,
+        loop_indices: abc.Sequence[int],
+        behaviour: WallBehaviour | None = None,
+    ) -> PolyhedronBuilder:
+        """A builder with one more face.
+
+        Corner indices, counter-clockwise seen from outside.
+        """
+
+    def named_face(self, label: str) -> PolyhedronBuilder:
+        """A builder whose last face carries ``label``."""
+
+    def named(self, name: str) -> PolyhedronBuilder:
+        """A builder whose surfaces are named after ``name``."""
+
+    def build(self) -> Polyhedron:
+        """Builds the solid."""
+
+class Polyhedron:
+    """A convex solid of plane faces in a scene."""
+
+    @property
+    def faces(self) -> list[int]:
+        """Surface ids of the faces, in build order."""
+
+    def face(self, index: int) -> int:
+        """The surface id of one face."""
+
+    @property
+    def vertices(self) -> list[tuple[float, float, float]]:
+        """The corners, mm."""
+
+    def face_vertices(self, index: int) -> list[int] | None:
+        """The corner indices of one face, or ``None``."""
+
+    def surface_named(self, label: str) -> int | None:
+        """The surface id of the face with this label, or ``None``."""
+
+    @property
+    def volume_mm3(self) -> float:
+        """The volume in mm³."""
+
+    def add_detector(self, detector: Detector) -> int:
+        """Adds a detector to the scene and returns its surface id."""
+
+    def __len__(self) -> int:
+        """The number of surfaces in the scene."""
+
+@final
+class FaceRef:
+    """One face of one part, by the order the parts were added in."""
+
+    def __init__(self, part: int, index: int) -> None:
+        """Face ``index`` of part ``part``, both counted from 0."""
+
+    @staticmethod
+    def end_minus(part: int) -> FaceRef:
+        """The ``-z`` end of the prism ``part``."""
+
+    @staticmethod
+    def end_plus(part: int) -> FaceRef:
+        """The ``+z`` end of the prism ``part``."""
+
+    @property
+    def part(self) -> int:
+        """The part's index."""
+
+    @property
+    def index(self) -> int | None:
+        """The face index, or ``None`` for an end."""
+
+    @property
+    def end(self) -> str | None:
+        """``"minus"`` or ``"plus"`` for an end, else ``None``."""
+
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+
+class Joint:
+    """Two faces that meet, and how.
+
+    A contact joint replaces what either part was built to do on that face,
+    coatings included.
+    """
+
+    @staticmethod
+    def cemented(first: FaceRef, second: FaceRef) -> Joint:
+        """A bare interface between the two solids."""
+
+    @staticmethod
+    def coated(
+        first: FaceRef,
+        second: FaceRef,
+        coating: Coating,
+        side: CoatingSide | None = None,
+    ) -> Joint:
+        """One interface with a coating, listed from ``side``.
+
+        ``CoatingSide.front()``, the default, is the first part's side.
+        """
+
+    @staticmethod
+    def air_gap(first: FaceRef, second: FaceRef, gap_mm: float) -> Joint:
+        """Two separate faces ``gap_mm`` apart along the first face's normal."""
+
+    def named(self, name: str) -> Joint:
+        """The joint with this surface name. An air gap has no surface of its own."""
+
+class AssemblyBuilder:
+    """Merges caller-positioned convex parts into one scene.
+
+    Parts are used where they were built. Only full matching faces can be
+    joined, and only declared joints are checked: overlaps elsewhere are not
+    detected.
+    """
+
+    def __init__(self) -> None:
+        """An assembly with no parts yet."""
+
+    def prism(self, name: str, prism: Prism | Pentaprism) -> AssemblyBuilder:
+        """A builder with one more part, where it stands."""
+
+    def polyhedron(self, name: str, solid: Polyhedron | RoofPrism) -> AssemblyBuilder:
+        """A builder with one more part, where it stands."""
+
+    def joint(self, joint: Joint) -> AssemblyBuilder:
+        """A builder with one more joint. ``build`` checks it."""
+
+    def build(self) -> Assembly:
+        """Checks every joint and builds the scene.
+
+        Raises ``ValueError`` with the engine's message for a joint or a part
+        the engine refuses.
+        """
+
+@final
+class AssembledPart:
+    """One part of a built ``Assembly``, with its surface ids in the scene."""
+
+    @property
+    def name(self) -> str:
+        """The part's name."""
+
+    @property
+    def faces(self) -> list[int]:
+        """The surface at each indexed face. A shared one is in both parts."""
+
+    @property
+    def owned_faces(self) -> list[int]:
+        """The indexed faces this part owns."""
+
+    @property
+    def ends(self) -> tuple[int, int] | None:
+        """A prism's ``-z`` and ``+z`` ends; ``None`` for a polyhedron."""
+
+class Assembly:
+    """Convex parts merged into one traceable scene.
+
+    ``Tracer`` and ``Eyebox`` take it as they take a ``Prism``.
+    """
+
+    @property
+    def parts(self) -> list[AssembledPart]:
+        """The parts, in the order they were added."""
+
+    @property
+    def joints(self) -> list[tuple[int, int]]:
+        """The surface ids of each joint's two faces.
+
+        They are equal for a contact joint and differ for an air gap.
+        """
+
+    def surface(self, face: FaceRef) -> int | None:
+        """The surface id at a part's face, or ``None``."""
+
+    def surface_name(self, surface: int) -> str | None:
+        """The name of one surface of the scene."""
+
+    def add_detector(self, detector: Detector) -> int:
+        """Adds a detector to the scene and returns its surface id."""
+
+    def __len__(self) -> int:
+        """The number of surfaces in the scene."""
