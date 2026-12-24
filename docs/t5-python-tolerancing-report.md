@@ -115,7 +115,8 @@ in the package behave the same way.
 
 **The 5 % overhead gate was not measured.** Its two tests skip themselves when
 their runs differ by more than 10 %. Other work was running on the machine, and
-they differed by 48 to 90 % in all 20 attempts of the two runs. This change does
+all 20 attempts were rejected. The spread was 48 to 91 % in the 16 whose output
+I kept. This change does
 not touch the waveguide tracer they time. Rerun them on a quiet machine.
 
 Built with maturin in a fresh virtual environment under `target/`, on Windows
