@@ -315,6 +315,40 @@ fn beamsplitter_cube_splits_about_half_and_half() {
         (0.35..0.65).contains(&fraction),
         "beamsplitter reflected fraction {fraction} (R={r}, T={t}), expected near 1/2"
     );
+    // The stack is lossless and the cement is one interface, so the two primary
+    // beams carry everything the entrance and exit faces let through.
+    assert!(traced.closes(1e-12), "ledger open by {}", traced.imbalance());
+    let n = cat.get("N-BK7").unwrap_or_else(|| panic!("N-BK7 missing")).n(587.5618);
+    let face = 1.0 - ((n - 1.0) / (n + 1.0)).powi(2);
+    assert!(
+        (r + t - face * face).abs() < 1e-9,
+        "R + T = {}, expected {}",
+        r + t,
+        face * face
+    );
+}
+
+#[test]
+fn cemented_cubes_share_one_interface() {
+    let cat = catalogue();
+    for (id, name, glass) in [
+        ("optics.beamsplitter-cube.n-bk7-25", "beamsplitter", "N-BK7"),
+        ("optics.pbs-cube.n-sf11-25", "polarizing-beamsplitter", "N-SF11"),
+    ] {
+        let Built::PrismAssembly(assembly) = build(id, &cat).unwrap_or_else(|e| panic!("{e}")) else {
+            panic!("{id} must build a prism assembly");
+        };
+        assert_eq!(assembly.scene.len(), 9, "{id}");
+        let label = format!("{name}.cement");
+        let cement: Vec<usize> = (0..assembly.scene.len())
+            .filter(|&i| assembly.scene.surfaces()[i].name.as_deref() == Some(label.as_str()))
+            .collect();
+        assert_eq!(cement, [1], "{id}");
+        let surface = &assembly.scene.surfaces()[1];
+        assert_eq!((surface.front.name(), surface.back.name()), (glass, glass));
+        let ids: Vec<_> = assembly.parts.iter().map(|p| (p.faces.clone(), p.ends)).collect();
+        assert_eq!(ids, [(vec![0, 1, 2], [3, 4]), (vec![5, 6], [7, 8])], "{id}");
+    }
 }
 
 #[test]

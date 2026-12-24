@@ -125,10 +125,11 @@ Design: P2.
 ### A5. Roof prisms P3: compound prisms
 Design: P3.
 
-The air-spaced Schmidt-Pechan and Abbe-Koenig fixtures pass the ray, energy,
-critical-angle and Jones-pupil checks in the [P3 oracle report](p3-oracle-report.md).
-A general shared-face assembly builder remains open.
-
+- The air-spaced Schmidt-Pechan and Abbe-Koenig fixtures pass the ray, energy,
+  critical-angle and Jones-pupil checks in the [P3 oracle report](p3-oracle-report.md).
+- `taffeta_waveguide::AssemblyBuilder` joins full matching faces at bare or
+  coated contacts and across air gaps. The cemented direct-vision Amici and
+  both beamsplitter cubes use it.
 - Cemented and air-spaced assemblies of convex parts, such as Schmidt–Pechan
   and Abbe–König.
 - **Acceptance:** image orientation, deviation and the closed-path ledger

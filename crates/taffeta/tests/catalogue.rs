@@ -443,6 +443,17 @@ fn amici_compound_leaves_the_mean_ray_undeviated() {
         Some(2),
         "the flint's cement face is the crown's cement surface"
     );
+    // One cement surface, crown in front of it and flint behind.
+    assert_eq!(assembly.scene.len(), 9);
+    let cement: Vec<_> = assembly
+        .scene
+        .surfaces()
+        .iter()
+        .filter(|surface| surface.name.as_deref() == Some("amici.cement"))
+        .collect();
+    assert_eq!(cement.len(), 1);
+    assert_eq!(cement[0].front.name(), "N-BK7");
+    assert_eq!(cement[0].back.name(), "N-SF11");
     // The horizontal mean ray through the entrance face midpoint (base 25 mm,
     // apex (12.5, 21.65)).
     let direction = Vec3::new(1.0, 0.0, 0.0);
@@ -458,6 +469,9 @@ fn amici_compound_leaves_the_mean_ray_undeviated() {
         out.dot(&direction) > 0.999,
         "Amici exit direction {out:?}, expected parallel to the entrance direction {direction:?}"
     );
+    // The exit face is solved to 1e-9 rad on the 2-D Snell chain at the d line.
+    let deviation = out.cross(&direction).norm();
+    assert!(deviation < 2e-9, "Amici d-line deviation {deviation} rad");
 }
 
 #[test]

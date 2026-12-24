@@ -53,8 +53,8 @@ unchanged.
   0.750000000/0.601083490 for Abbe–König.
 
 The acceptance results cover these named assemblies and the joint fixtures.
-Construction of arbitrary shared-face prism assemblies remains a separate
-engineering task.
+The [shared-face builder](../crates/taffeta-waveguide/src/assembly.rs)
+accepts caller-positioned parts joined at full matching faces.
 
 ```powershell
 cargo test -p taffeta --test p3_oracle --test phase6 --test catalogue --test prism_pupil --locked --offline -- --nocapture

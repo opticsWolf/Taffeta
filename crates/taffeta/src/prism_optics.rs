@@ -19,10 +19,11 @@ use taffeta_core::coating::CoatingSide;
 use taffeta_core::material::{Constant, MaterialLibrary, Vacuum};
 use taffeta_core::{Coating, Vec3};
 use taffeta_waveguide::{
-    HalfSpace, Polyhedron, PolyhedronBuilder, Prism, PrismBuilder, PrismSection, Scene, SceneSurface, WallBehaviour,
+    AssemblyBuilder, FaceRef, HalfSpace, Joint, Polyhedron, PolyhedronBuilder, Prism, PrismBuilder, PrismSection,
+    WallBehaviour,
 };
 
-use crate::catalogue::{PrismAssembly, PrismPart, glass, positive_nominal};
+use crate::catalogue::{PrismAssembly, glass, positive_nominal};
 use crate::error::{Error, Result};
 
 /// Builds a polished prism of `section` in N-BK7 against vacuum, extruded
@@ -205,8 +206,7 @@ pub fn polarizing_beamsplitter_cube(catalogue: &MaterialLibrary, size_mm: f64) -
 /// beam entering the first prism's bottom face splits at the cement — part
 /// straight through the second prism's top face, part reflected out the first
 /// prism's side face. The cement is a single scene surface with the glass on
-/// both sides; the second prism's own copy of that face is dropped, as in the
-/// Amici compound.
+/// both sides, owned by the first prism, as in the Amici compound.
 fn cemented_cube(
     catalogue: &MaterialLibrary,
     size: f64,
@@ -221,57 +221,20 @@ fn cemented_cube(
         .named(format!("{name}.first"))
         .build()?;
     let second_section = PrismSection::new(vec![(size, 0.0), (size, size), (0.0, size)])?;
-    let second = PrismBuilder::new(glass.clone(), vacuum, second_section)
+    let second = PrismBuilder::new(glass, vacuum, second_section)
         .length_mm(size)?
         .named(format!("{name}.second"))
         .build()?;
 
-    let mut scene = Scene::new();
-    let hyp_id = first
-        .face(1)
-        .ok_or_else(|| Error::InvalidParameter("the first cube prism has no hypotenuse face".to_string()))?;
-    let hyp_face = &first.scene.surfaces()[hyp_id];
-    let mut cement_surface = hyp_face.surface.clone();
-    cement_surface.interaction =
-        WallBehaviour::coated_from(CoatingSide::Front, coating).interaction(cement_surface.frame.axis());
-    let mut first_faces = Vec::new();
-    for (index, &id) in first.faces().iter().enumerate() {
-        if index == 1 {
-            first_faces.push(
-                scene.push(
-                    SceneSurface::new(cement_surface.clone(), glass.clone(), glass.clone())
-                        .with_role(hyp_face.role)
-                        .named(format!("{name}.cement")),
-                ),
-            );
-        } else {
-            first_faces.push(scene.push(first.scene.surfaces()[id].clone()));
-        }
-    }
-    let first_ends = first.ends().map(|id| scene.push(first.scene.surfaces()[id].clone()));
-    let mut second_faces = Vec::new();
-    for (index, &id) in second.faces().iter().enumerate() {
-        if index == 2 {
-            continue;
-        }
-        second_faces.push(scene.push(second.scene.surfaces()[id].clone()));
-    }
-    let second_ends = second.ends().map(|id| scene.push(second.scene.surfaces()[id].clone()));
-    Ok(PrismAssembly {
-        scene,
-        parts: vec![
-            PrismPart {
-                name: format!("{name}.first"),
-                faces: first_faces,
-                ends: first_ends,
-            },
-            PrismPart {
-                name: format!("{name}.second"),
-                faces: second_faces,
-                ends: second_ends,
-            },
-        ],
-    })
+    AssemblyBuilder::new()
+        .prism(format!("{name}.first"), &first)?
+        .prism(format!("{name}.second"), &second)?
+        .joint(
+            Joint::coated(FaceRef::new(0, 1), FaceRef::new(1, 2), CoatingSide::Front, coating)
+                .named(format!("{name}.cement")),
+        )
+        .build()?
+        .try_into()
 }
 
 #[cfg(test)]
