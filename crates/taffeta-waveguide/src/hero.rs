@@ -656,10 +656,15 @@ fn max_arr<const N: usize>(a: &[f64; N]) -> f64 {
     m
 }
 
-/// Deterministic per-ray seed (matches `trace.rs::seed_for`).
+/// Seed of copy `copy` of a weight-window split, from one draw of the parent's
+/// stream.
+///
+/// The copies of one split differ by a fixed step before mixing. That is safe
+/// here because `draw` is itself random, unlike a caller's base seed. Ray
+/// seeds use [`Rng::stream_seed`].
 #[inline]
-fn hero_seed_for(base: u64, index: usize) -> u64 {
-    let mut z = base.wrapping_add((index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+fn split_copy_seed(draw: u64, copy: usize) -> u64 {
+    let mut z = draw.wrapping_add((copy as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^ (z >> 31)
@@ -1449,7 +1454,7 @@ impl Tracer<'_> {
                                         out.tir_count += 1;
                                     }
                                     for s_idx in 0..copies {
-                                        let sub_rng = Rng::new(hero_seed_for(child_rng.next_u64(), s_idx));
+                                        let sub_rng = Rng::new(split_copy_seed(child_rng.next_u64(), s_idx));
                                         pending.push(HeroPending {
                                             origin: hit.global.point,
                                             direction: child.direction,
@@ -1617,7 +1622,7 @@ impl Tracer<'_> {
         let base_seed = self.config.seed;
         rays.par_iter()
             .enumerate()
-            .map(|(i, ray)| self.trace_one_hero(ray, hero_cfg, hero_seed_for(base_seed, i)))
+            .map(|(i, ray)| self.trace_one_hero(ray, hero_cfg, Rng::stream_seed(base_seed, i as u64)))
             .collect()
     }
 
@@ -2266,7 +2271,7 @@ impl Tracer<'_> {
                                         out.tir_count += 1;
                                     }
                                     for s_idx in 0..copies {
-                                        let sub_rng = Rng::new(hero_seed_for(child_rng.next_u64(), s_idx));
+                                        let sub_rng = Rng::new(split_copy_seed(child_rng.next_u64(), s_idx));
                                         pending.push(HeroPolPending {
                                             origin: hit.global.point,
                                             direction: child.direction,
@@ -2453,7 +2458,7 @@ impl Tracer<'_> {
         let base_seed = self.config.seed;
         rays.par_iter()
             .enumerate()
-            .map(|(i, ray)| self.trace_one_hero_polarized(ray, input, hero_cfg, hero_seed_for(base_seed, i)))
+            .map(|(i, ray)| self.trace_one_hero_polarized(ray, input, hero_cfg, Rng::stream_seed(base_seed, i as u64)))
             .collect()
     }
 
@@ -2472,7 +2477,7 @@ impl Tracer<'_> {
         rays.par_iter()
             .enumerate()
             .map(|(i, ray)| {
-                let s = hero_seed_for(base_seed, i);
+                let s = Rng::stream_seed(base_seed, i as u64);
                 let mut half_ray = *ray;
                 for w in &mut half_ray.weights {
                     *w *= 0.5;
