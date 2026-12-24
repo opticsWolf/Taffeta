@@ -272,6 +272,36 @@ from ._taffeta import (
     trace_prism_pupil,
 )
 
+# F6 group 4: ghost analysis.
+from ._taffeta import (
+    GhostAnalysis,
+    GhostFinding,
+    GhostFocus,
+    GhostLight,
+    GhostOptions,
+    GhostPath,
+    GhostScreen,
+    GhostStation,
+    ScreenedGhost,
+    TracedGhost,
+    ghost_system,
+)
+
+# F6 group 5: hero footprints.
+from ._taffeta import HeroFootprints
+
+# F6 group 6: assemblies.
+from ._taffeta import (
+    HalfSpace,
+    PolyhedronBuilder,
+    Polyhedron,
+    FaceRef,
+    Joint,
+    AssemblyBuilder,
+    AssembledPart,
+    Assembly,
+)
+
 __all__ = [
     # The module itself.
     "__version__",
@@ -538,4 +568,27 @@ __all__ = [
     "ImportedSystem",
     "load_zmx",
     "load_zmx_text",
+    # F6 group 4: ghost analysis.
+    "GhostOptions",
+    "GhostPath",
+    "GhostFocus",
+    "ScreenedGhost",
+    "GhostScreen",
+    "GhostLight",
+    "GhostStation",
+    "TracedGhost",
+    "GhostFinding",
+    "GhostAnalysis",
+    "ghost_system",
+    # F6 group 5: hero footprints.
+    "HeroFootprints",
+    # F6 group 6: assemblies.
+    "HalfSpace",
+    "PolyhedronBuilder",
+    "Polyhedron",
+    "FaceRef",
+    "Joint",
+    "AssemblyBuilder",
+    "AssembledPart",
+    "Assembly",
 ]

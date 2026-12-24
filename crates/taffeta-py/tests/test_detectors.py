@@ -1,7 +1,7 @@
 """Detectors: the phase trace, coherent summation and the projecting sensor.
 
 The numbers are compared with Rust, not with themselves. The Rust side is
-`crates/taffeta/examples/python_binding_reference.rs`, which builds the same
+`crates/taffeta/examples/python_reference_detectors.rs`, which builds the same
 scenes. Every float has to be equal.
 """
 
@@ -38,7 +38,7 @@ def reference() -> dict[str, Any]:
         pytest.skip("cargo is not on PATH, so the Rust reference cannot be computed here")
     command = [cargo, "run", "--release", "--quiet", "-p", "taffeta"]
     completed = subprocess.run(  # noqa: S603 - a fixed command in this repository
-        [*command, "--example", "python_binding_reference", "--", "detectors"],
+        [*command, "--example", "python_reference_detectors", "--", "detectors"],
         cwd=REPO,
         capture_output=True,
         text=True,

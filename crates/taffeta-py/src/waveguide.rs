@@ -5093,8 +5093,14 @@ pub(crate) fn with_scene<T>(plate: &Bound<'_, PyAny>, body: impl FnOnce(&Scene) 
     if let Ok(roof) = plate.extract::<PyRef<'_, crate::prism::RoofPrism>>() {
         return Ok(body(roof.scene()));
     }
+    if let Ok(assembly) = plate.extract::<PyRef<'_, crate::assembly::Assembly>>() {
+        return Ok(body(assembly.scene()));
+    }
+    if let Ok(solid) = plate.extract::<PyRef<'_, crate::assembly::Polyhedron>>() {
+        return Ok(body(solid.scene()));
+    }
     Err(error::argument(
-        "expected a Plate, a Cascade, a FacetArray, a Prism, a Pentaprism or a RoofPrism          from a waveguide builder",
+        "expected a Plate, a Cascade, a FacetArray, a Prism, a Pentaprism or a RoofPrism from a waveguide builder, an Assembly or a Polyhedron",
     ))
 }
 
@@ -5303,6 +5309,31 @@ impl Eye {
         let arr = numpy::ndarray::Array3::from_shape_vec((map.ny, map.nx, 3), flat)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(arr.into_pyarray(py).unbind())
+    }
+
+    /// Reconstructs an [`IrradianceMap`] from a hero trace batch carrying
+    /// per-companion ray-differential footprints (`Tracer.with_differentials`).
+    /// Each companion with a positive weight is splatted with its own footprint.
+    ///
+    /// Releases the GIL.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError].
+    fn irradiance_map_hero_differentials(
+        &self,
+        py: Python<'_>,
+        estimator: &DifferentialEstimator,
+        plate: &Bound<'_, PyAny>,
+        batch: &HeroTraceBatch,
+    ) -> PyResult<IrradianceMap> {
+        let map = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.inner
+                    .irradiance_map_hero_differentials(&estimator.inner, scene, &batch.results)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(IrradianceMap { inner: map })
     }
 
     /// Builds a complete per-cell [`ColourMap`] from a hero-wavelength trace
@@ -5938,6 +5969,12 @@ impl HeroTraceBatch {
     /// Total number of dispersive split events across the batch.
     fn splits(&self) -> u64 {
         self.results.iter().map(|r| u64::from(r.splits)).sum()
+    }
+
+    /// The ray-differential footprints of the hits, in the row order of
+    /// `hit_points`. Empty when the tracer carried no differentials.
+    fn detector_footprints(&self) -> crate::hero_footprints::HeroFootprints {
+        crate::hero_footprints::collect(&self.results)
     }
 
     /// Total number of detector hits across all bundles.

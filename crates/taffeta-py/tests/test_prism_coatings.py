@@ -1,6 +1,6 @@
 """Prism coatings: metals, phase design, coated roofs, and the image they give.
 
-The numbers are compared with `crates/taffeta/examples/python_binding_reference.rs`,
+The numbers are compared with `crates/taffeta/examples/python_reference_detectors.rs`,
 which builds the same prisms. Every float has to be equal.
 """
 
@@ -38,7 +38,7 @@ def reference() -> dict[str, Any]:
         pytest.skip("cargo is not on PATH, so the Rust reference cannot be computed here")
     command = [cargo, "run", "--release", "--quiet", "-p", "taffeta"]
     completed = subprocess.run(  # noqa: S603 - a fixed command in this repository
-        [*command, "--example", "python_binding_reference", "--", "coatings"],
+        [*command, "--example", "python_reference_detectors", "--", "coatings"],
         cwd=REPO,
         capture_output=True,
         text=True,

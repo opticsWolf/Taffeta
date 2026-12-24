@@ -109,6 +109,9 @@ skipping the plot and carry on):
 | `examples/coherent_detector.py` | fringes on a waveguide detector for a laser and an LED, the contrast that crossing p-polarized beams lose on a flat sensor, and a polarimetric camera with its power ledger |
 | `examples/roof_coating_design.py` | a phase coating designed for a roof pentaprism, and its MTF and peak against a bare and an ideal roof, with metal reflectors and a ridge of finite width |
 | `examples/prism_deviation.py` | the three classical prisms against their closed forms: the equilateral's minimum deviation, the right-angle prism's 90° turn by TIR, the Dove's parallel and inverted exit, and the ends' ledger |
+| `examples/ghost_analysis.py` | the second-order ghosts of a Cooke triplet: the ranked screen, the traced ghosts and the findings |
+| `examples/hero_footprints.py` | a white beam through a dispersive prism: per-wavelength footprints of a hero trace and the light-level map from them |
+| `examples/beamsplitter_cube.py` | a cemented 50:50 cube built from two prisms and one coated joint, and where its light goes |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
@@ -339,6 +342,59 @@ print(taffeta.DiffractionPsf.from_jones_pupil(pupil, 128).strehl)
 - **A `CoatingLut` belongs to its glass.** Between other media it falls back to the
   exact solve, which is slower and gives the exact result.
 
+### Ghost analysis
+
+`taffeta::seq::analysis::ghost` finds light reflected twice inside a lens:
+
+```python
+analysis = taffeta.GhostAnalysis.compute(system, 587.5618)
+print(analysis.screen.paths[:5], analysis.screen.scores[:5])
+for finding in analysis.findings:
+    print(finding.path, finding.station.kind, finding.station.light.peak())
+```
+
+The screen is second order and on axis. `GhostOptions.field` moves the traced
+rays only. Irradiance is per mm² for one unit of launched power. Names:
+`GhostAnalysis`, `GhostScreen`, `GhostOptions`, `ScreenedGhost`, `GhostPath`,
+`GhostFocus`, `TracedGhost`, `GhostStation`, `GhostLight`, `GhostFinding`,
+`ghost_system`.
+
+### Hero footprints
+
+A hero trace with ray differentials (`Tracer.with_differentials`) carries one
+footprint per detector hit and companion wavelength:
+
+```python
+batch = tracer.trace_hero(prism, rays, taffeta.HeroConfig.for_colour())
+footprints = batch.detector_footprints()   # du, dv: (hits, 4, 2); folded, valid: (hits, 4)
+estimate = eyebox.irradiance_map_hero_differentials(
+    taffeta.DifferentialEstimator(), prism, batch
+)
+```
+
+As in the rest of the hero API, there are four companions.
+
+### Assemblies
+
+`AssemblyBuilder` joins solids that are already in place. It moves nothing: a joint
+only checks that its two faces are where it says.
+
+```python
+cube = (
+    taffeta.AssemblyBuilder()
+    .prism("first", first)
+    .prism("second", second)
+    .joint(taffeta.Joint.coated(taffeta.FaceRef(0, 1), taffeta.FaceRef(1, 2), coating))
+    .build()
+)
+screen = cube.add_detector(taffeta.Detector("screen", 45.0, 80.0, 80.0, tilt_y_deg=45.0))
+batch = taffeta.Tracer(taffeta.TraceConfig.deterministic()).trace(cube, origins, directions, 587.6)
+```
+
+A joint decides what its face does, so it replaces what either part was built with
+there. Only full matching faces can be joined, and overlaps away from the declared
+joints are not detected. Add detectors to the `Assembly`, not to a part.
+
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is
 their jackknife or standard error, so it says the draw has settled, not that it
@@ -477,7 +533,7 @@ RSS, percentiles, yields and each trial. It needs `cargo` and skips those tests
 without it.
 
 Detectors have `test_detectors.py`. It compares with
-`crates/taffeta/examples/python_binding_reference.rs` in the same way, and checks
+`crates/taffeta/examples/python_reference_detectors.rs` in the same way, and checks
 the fringe contrast of crossing beams against its closed form.
 `test_prism_coatings.py` does the same for the metals, the phase design, the
 coated prisms and their PSF and MTF.

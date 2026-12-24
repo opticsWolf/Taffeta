@@ -80,6 +80,38 @@ owner to take.
 - **`examples/roof_coating_design.py`** designs a coating for a roof pentaprism and compares the
   images.
 
+### Ghost analysis
+
+- **`GhostAnalysis.compute(system, wavelength_nm, options)`** finds the second-order
+  ghosts of a lens: a paraxial screen ranks them, the best and every one that
+  focuses inside an element are traced with real rays, and `findings` lists places
+  to check for damage. **`GhostScreen.compute`** runs the screen alone, and
+  **`ghost_system(system, path)`** gives the unfolded system of one ghost.
+  `GhostOptions` sets the run. The screen is second order and on axis;
+  `GhostOptions.field` moves the traced rays only. Refused systems raise `SeqError`
+  with the engine's message.
+- **`examples/ghost_analysis.py`** runs it on a Cooke triplet.
+
+### Hero footprints
+
+- **`HeroTraceBatch.detector_footprints()`** gives the ray-differential footprint
+  of every detector hit and companion wavelength, as NumPy arrays of shape
+  `(hits, 4, 2)`. Trace with `Tracer.with_differentials`.
+- **`Eyebox.irradiance_map_hero_differentials(estimator, plate, batch)`**
+  reconstructs a light-level map from them.
+- **`examples/hero_footprints.py`** runs both on a dispersive prism.
+
+### Assemblies
+
+- **`AssemblyBuilder`** joins finished solids into one scene: `Prism`, `Pentaprism`,
+  `Polyhedron` and `RoofPrism` parts, with `Joint.cemented`, `Joint.coated` and
+  `Joint.air_gap` between `FaceRef`s. A contact joint becomes exactly one surface.
+  `Tracer` and `Eyebox` take the `Assembly` as they take a `Prism`. A refused part
+  or joint raises `ValueError` with the engine's message.
+- **`PolyhedronBuilder`** and **`HalfSpace`** build a convex solid from face loops or
+  from planes.
+- **`examples/beamsplitter_cube.py`** builds the catalogue's 50:50 cube.
+
 ### Glass catalogues
 
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as

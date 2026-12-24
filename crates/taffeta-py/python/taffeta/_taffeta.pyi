@@ -19,6 +19,7 @@ message is the Rust one, unchanged.
 
 import os
 from collections import abc
+from typing import final
 
 import numpy as np
 import numpy.typing as npt
@@ -2255,6 +2256,11 @@ class HeroRayBatch:
 class HeroTraceBatch:
     """Results of tracing a :class:`HeroRayBatch`."""
 
+    def detector_footprints(self) -> HeroFootprints:
+        """The ray-differential footprints of the hits, in the row order of
+        ``hit_points``. Empty when the tracer carried no differentials
+        (``Tracer.with_differentials``)."""
+
     def total_xyz(self, observer: str = "1931_2deg") -> tuple[float, float, float]:
         """Total CIE ``(X, Y, Z)`` delivered across all detector hits."""
 
@@ -2914,7 +2920,7 @@ class Tracer:
     def __init__(self, config: TraceConfig) -> None: ...
     def trace(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2926,13 +2932,13 @@ class Tracer:
         """
 
     def trace_rays(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: RayBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: RayBatch
     ) -> WaveguideBatch:
         """Traces a batch that is already built: the engine's own call."""
 
     def trace_hero(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: HeroRayBatch,
         hero_config: HeroConfig | None = None,
     ) -> HeroTraceBatch:
@@ -2940,7 +2946,7 @@ class Tracer:
 
     def trace_hero_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: HeroRayBatch,
         jones: tuple[float, float] = (1.0, 0.0),
         hero_config: HeroConfig | None = None,
@@ -2948,13 +2954,13 @@ class Tracer:
         """Traces a batch of hero-wavelength ray bundles (``N = 4``) in polarized mode."""
 
     def trace_source(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, source: SourceGrid
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, source: SourceGrid
     ) -> WaveguideBatch:
         """Traces every ray a source grid launches, keeping its indices."""
 
     def trace_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2965,7 +2971,7 @@ class Tracer:
 
     def trace_polarized_source(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: SourceGrid,
         jones: tuple[float, float] = (1.0, 0.0),
     ) -> PolarizedWaveguideBatch:
@@ -2973,7 +2979,7 @@ class Tracer:
 
     def trace_polarized_unpolarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -2982,7 +2988,7 @@ class Tracer:
 
     def trace_to_target(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -3006,7 +3012,7 @@ class Tracer:
 
     def trace_to_target_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         origins: npt.NDArray[np.float64],
         directions: npt.NDArray[np.float64],
         wavelength_nm: float,
@@ -3046,7 +3052,7 @@ class Tracer:
 
     def trace_to_target_sampled_cv(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyebox: Eyebox,
         target: TargetError,
@@ -3058,7 +3064,7 @@ class Tracer:
 
     def trace_to_target_sampled(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyebox: Eyebox,
         target: TargetError,
@@ -3067,7 +3073,7 @@ class Tracer:
 
     def trace_to_target_sampled_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyebox: Eyebox,
         target: TargetError,
@@ -3077,7 +3083,7 @@ class Tracer:
 
     def trace_sampled_positions(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyeboxes: abc.Sequence[Eyebox],
         batch_rays: int,
@@ -3087,7 +3093,7 @@ class Tracer:
 
     def trace_sampled_positions_polarized(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: StochasticSource,
         eyeboxes: abc.Sequence[Eyebox],
         batch_rays: int,
@@ -3287,28 +3293,28 @@ class Eyebox:
         """Also accumulates the Stokes parameters of the delivered light."""
 
     def accumulate(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: WaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: WaveguideBatch
     ) -> None:
         """Bins a batch traced from a source grid."""
 
     def accumulate_rays(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: WaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: WaveguideBatch
     ) -> None:
         """Bins a batch traced from explicit rays, as field 0 and wavelength 0."""
 
     def accumulate_polarized(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: PolarizedWaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: PolarizedWaveguideBatch
     ) -> None:
         """Bins a batch traced polarized, so each cell also collects a Stokes vector."""
 
     def accumulate_polarized_rays(
-        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism, batch: PolarizedWaveguideBatch
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron, batch: PolarizedWaveguideBatch
     ) -> None:
         """The same for a polarized batch traced from explicit rays."""
 
     def xyz_map_from_hero(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: HeroTraceBatch,
         observer: str = "1931_2deg",
     ) -> npt.NDArray[np.float64]:
@@ -3316,7 +3322,7 @@ class Eyebox:
 
     def colour_map_from_hero(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: HeroTraceBatch,
         config: ColourReportConfig | None = None,
     ) -> ColourMap:
@@ -3324,7 +3330,7 @@ class Eyebox:
 
     def colour_map_from_hero_batches(
         self,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batches: list[HeroTraceBatch],
         config: ColourReportConfig | None = None,
     ) -> ColourMap:
@@ -3394,7 +3400,7 @@ class Eyebox:
     def irradiance_map(
         self,
         estimator: Binning | RayTubes | DifferentialEstimator | AdaptiveKde,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: SourceGrid,
         batch: WaveguideBatch,
         field: int = 0,
@@ -3405,16 +3411,29 @@ class Eyebox:
     def irradiance_maps(
         self,
         estimator: Binning | RayTubes | DifferentialEstimator | AdaptiveKde,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         source: SourceGrid,
         batch: WaveguideBatch,
     ) -> list[IrradianceMap]:
         """Reconstructs one ``IrradianceMap`` per ``(field, wavelength)`` slot."""
 
+    def irradiance_map_hero_differentials(
+        self,
+        estimator: DifferentialEstimator,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
+        batch: HeroTraceBatch,
+    ) -> IrradianceMap:
+        """Reconstructs an ``IrradianceMap`` from a hero trace with ray
+        differentials; each companion keeps its own footprint.
+
+        The interpreter lock is released. Raises :class:`WaveguideError` for a
+        detector the scene does not have, or hits without footprints.
+        """
+
     def irradiance_map_differentials(
         self,
         estimator: DifferentialEstimator,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: WaveguideBatch,
     ) -> IrradianceMap:
         """Reconstructs an ``IrradianceMap`` from a differential trace batch."""
@@ -3422,7 +3441,7 @@ class Eyebox:
     def irradiance_map_batches(
         self,
         estimator: DifferentialEstimator,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batches: abc.Sequence[WaveguideBatch],
     ) -> BatchIrradianceEstimate:
         """Reconstructs a stochastic ``BatchIrradianceEstimate`` with 95 % Student-t CIs."""
@@ -3430,7 +3449,7 @@ class Eyebox:
     def irradiance_map_polarized_differentials(
         self,
         estimator: DifferentialEstimator,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batch: PolarizedWaveguideBatch,
     ) -> IrradianceMap:
         """Reconstructs an ``IrradianceMap`` from a polarized differential batch."""
@@ -3438,7 +3457,7 @@ class Eyebox:
     def irradiance_map_polarized_batches(
         self,
         estimator: DifferentialEstimator,
-        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         batches: abc.Sequence[PolarizedWaveguideBatch],
     ) -> BatchIrradianceEstimate:
         """Reconstructs a stochastic ``BatchIrradianceEstimate`` from polarized batches."""
@@ -6534,7 +6553,7 @@ class BeamTracer:
     def __init__(self, config: BeamConfig | None = None) -> None: ...
     def trace_field(
         self,
-        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         launch: BeamLaunch,
     ) -> BeamResult: ...
     def trace_field_with_phase(
@@ -6552,7 +6571,7 @@ class BeamTracer:
 
     def trace_scalar_reweight(
         self,
-        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         launch: BeamLaunch,
         extent_x: tuple[float, float],
         extent_y: tuple[float, float],
@@ -6561,7 +6580,7 @@ class BeamTracer:
     ) -> ScalarReweightTable: ...
     def trace_polarized_reweight(
         self,
-        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         launch: BeamLaunch,
         extent_x: tuple[float, float],
         extent_y: tuple[float, float],
@@ -6570,7 +6589,7 @@ class BeamTracer:
     ) -> PolarizedReweightTable: ...
     def trace_polarized_reweight_spectral(
         self,
-        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        scene: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
         launch: BeamLaunch,
         wavelengths: list[tuple[float, float]],
         extent_x: tuple[float, float],
@@ -6578,3 +6597,537 @@ class BeamTracer:
         nx: int,
         ny: int,
     ) -> SpectralPolarizedReweightTable: ...
+
+# F6 group 4: ghost analysis.
+
+class GhostOptions:
+    """What the real-ray pass of a ghost analysis traces and flags.
+
+    The paraxial screen is second order and on axis. ``field`` affects only the
+    traced rays, not the screen's ranking.
+    """
+
+    def __init__(
+        self,
+        top_k: int | None = None,
+        trace_internal_foci: bool | None = None,
+        field: Field | None = None,
+        pupil_radius_mm: float | None = None,
+        rings: int | None = None,
+        grid: int | None = None,
+        surface_concentration_limit: float | None = None,
+    ) -> None: ...
+    @property
+    def top_k(self) -> int:
+        """How many of the best-ranked ghosts to trace."""
+
+    @property
+    def trace_internal_foci(self) -> bool:
+        """Whether to trace every ghost that focuses inside an element too."""
+
+    @property
+    def pupil_radius_mm(self) -> float | None:
+        """The entrance pupil radius in mm, ``None`` for the stop's."""
+
+    @property
+    def rings(self) -> int:
+        """Rings of the hexapolar ray pattern."""
+
+    @property
+    def grid(self) -> int:
+        """Cells along each side of an irradiance map."""
+
+    @property
+    def surface_concentration_limit(self) -> float:
+        """The concentration at which a surface is reported."""
+
+class GhostPath:
+    """The two surfaces a second-order ghost reflects at.
+
+    ``first`` is the later surface and ``second`` the earlier one, as indices in
+    the nominal system.
+    """
+
+    def __init__(self, first: int, second: int) -> None: ...
+    @property
+    def first(self) -> int:
+        """The first reflection, at the later surface."""
+
+    @property
+    def second(self) -> int:
+        """The second reflection, at the earlier surface."""
+
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+
+class GhostFocus:
+    """An axis crossing of a ghost between two surfaces."""
+
+    @property
+    def after_surface(self) -> int:
+        """The surface the light left last, in the nominal system."""
+
+    @property
+    def leg(self) -> str:
+        """``"outbound"``, ``"first_reflection"``, ``"return"``,
+        ``"second_reflection"`` or ``"final"``."""
+
+    @property
+    def distance_mm(self) -> float:
+        """Distance from that surface's vertex along the light, mm."""
+
+    @property
+    def in_element(self) -> bool:
+        """Whether the focus lies inside an element."""
+
+class ScreenedGhost:
+    """The first-order description of one ghost: second order, on axis."""
+
+    @property
+    def path(self) -> GhostPath:
+        """Where it reflects."""
+
+    @property
+    def reflectance(self) -> tuple[float, float]:
+        """Power reflectance at the first and at the second reflection."""
+
+    @property
+    def image_radius_mm(self) -> float:
+        """Paraxial beam radius at the image, mm."""
+
+    @property
+    def image_area_mm2(self) -> float:
+        """Spot area at the image, mm², never smaller than the Airy disc's."""
+
+    @property
+    def image_defocus_mm(self) -> float | None:
+        """Distance from the image plane to the focus, mm; ``None`` when
+        collimated."""
+
+    @property
+    def foci(self) -> list[GhostFocus]:
+        """Real foci after the first reflection and before the image."""
+
+    @property
+    def score(self) -> float:
+        """The ranking figure, ``R_i R_j / image_area_mm2``, 1/mm²."""
+
+    def focuses_in_element(self) -> bool:
+        """Whether any paraxial focus lies inside an element."""
+
+class GhostScreen:
+    """The paraxial screen of every second-order ghost, best-ranked first.
+
+    It is second order and on axis.
+    """
+
+    @staticmethod
+    def compute(
+        system: System, wavelength_nm: float, pupil_radius_mm: float | None = None
+    ) -> GhostScreen:
+        """Screens ``system`` at a vacuum wavelength in nm.
+
+        Raises :class:`SeqError` for mirrors, gratings, thin lenses, gradient
+        media, negative gaps, coordinate breaks, astigmatic systems or a
+        missing stop, with the engine's message.
+        """
+
+    @property
+    def wavelength_nm(self) -> float:
+        """Vacuum wavelength, nm."""
+
+    @property
+    def pupil_radius_mm(self) -> float:
+        """Radius of the entrance pupil the beam fills, mm."""
+
+    @property
+    def surfaces(self) -> int:
+        """The number of refracting surfaces in front of the image."""
+
+    @property
+    def ghosts(self) -> list[ScreenedGhost]:
+        """All ghosts, by falling score."""
+
+    def get(self, path: GhostPath) -> ScreenedGhost | None:
+        """The ghost along ``path``, or ``None``."""
+
+    @property
+    def paths(self) -> npt.NDArray[np.int64]:
+        """``(n, 2)`` of ``(first, second)`` surfaces, in rank order."""
+
+    @property
+    def reflectances(self) -> npt.NDArray[np.float64]:
+        """``(n, 2)`` reflectances at the two reflections, in rank order."""
+
+    @property
+    def scores(self) -> npt.NDArray[np.float64]:
+        """The scores, in rank order."""
+
+    @property
+    def image_radii_mm(self) -> npt.NDArray[np.float64]:
+        """The paraxial image radii in mm, in rank order."""
+
+    def __len__(self) -> int: ...
+
+class GhostLight:
+    """Light level of a ghost on one plane or surface.
+
+    Irradiance is per mm² for one unit of launched power: multiply by watts.
+    """
+
+    @property
+    def power(self) -> float:
+        """Power arriving, as a fraction of the launched power."""
+
+    @property
+    def rms_radius_mm(self) -> float:
+        """RMS radius about the centroid, mm."""
+
+    @property
+    def geometric_peak(self) -> float:
+        """Peak of the ray-tube map; infinite when the rays meet in a point."""
+
+    @property
+    def diffraction_peak(self) -> float | None:
+        """The diffraction limit of the peak, ``None`` far from a focus."""
+
+    @property
+    def concentration(self) -> float:
+        """Peak irradiance over the mean irradiance of the launched beam."""
+
+    def peak(self) -> float:
+        """The ray-tube peak, capped by diffraction near a focus."""
+
+class GhostStation:
+    """A real-ray result at one place on a ghost's path."""
+
+    @property
+    def kind(self) -> str:
+        """``"surface"`` or ``"in_element"``."""
+
+    @property
+    def surface(self) -> int | None:
+        """The nominal surface index, ``None`` for a focus inside an element."""
+
+    @property
+    def leg(self) -> str:
+        """The leg on which the ghost is there."""
+
+    @property
+    def focus(self) -> GhostFocus | None:
+        """The focus inside an element, ``None`` for a surface."""
+
+    @property
+    def light(self) -> GhostLight:
+        """The light there."""
+
+class TracedGhost:
+    """One ghost traced with real rays."""
+
+    @property
+    def path(self) -> GhostPath:
+        """Where it reflects."""
+
+    @property
+    def image(self) -> GhostLight | None:
+        """The light on the image; ``None`` when no ray gets there."""
+
+    @property
+    def stations(self) -> list[GhostStation]:
+        """The light on every surface after the first reflection and at every
+        focus inside an element, in path order."""
+
+class GhostFinding:
+    """A place where a ghost may damage the lens."""
+
+    @property
+    def path(self) -> GhostPath:
+        """The ghost."""
+
+    @property
+    def station(self) -> GhostStation:
+        """Where, and how bright it is there."""
+
+class GhostAnalysis:
+    """The screen, the traced ghosts and the damage risks found among them.
+
+    The screen is second order and on axis. ``GhostOptions.field`` affects only
+    the traced rays. A finding is a place to check against the material's damage
+    threshold, not a verdict.
+    """
+
+    @staticmethod
+    def compute(
+        system: System, wavelength_nm: float, options: GhostOptions | None = None
+    ) -> GhostAnalysis:
+        """Screens ``system``, then traces the ghosts ``options`` selects.
+
+        The interpreter lock is released during the run. Raises
+        :class:`SeqError` for a system or options the engine refuses.
+        """
+
+    @property
+    def screen(self) -> GhostScreen:
+        """Every ghost, to first order."""
+
+    @property
+    def traced(self) -> list[TracedGhost]:
+        """The traced ghosts, in the screen's order."""
+
+    @property
+    def findings(self) -> list[GhostFinding]:
+        """Every focus inside an element and every surface at or above the
+        concentration limit, brightest first."""
+
+def ghost_system(system: System, path: GhostPath) -> System:
+    """The unfolded sequential system of one ghost, for any other analysis.
+
+    Launch into it with the *nominal* system's :class:`Launcher`.
+    """
+
+# F6 group 5: hero footprints.
+
+class HeroFootprints:
+    """The ray-differential footprints of the detector hits of a hero trace.
+
+    Row ``i`` belongs to hit ``i`` of :meth:`HeroTraceBatch.hit_points`, and
+    column ``k`` to companion wavelength ``k``. A terminated companion has zero
+    weight in ``hit_weights``, and its footprint should be ignored.
+    """
+
+    @property
+    def du(self) -> npt.NDArray[np.float64]:
+        """The first basis vector on the detector, mm, shape ``(hits, 4, 2)``."""
+
+    @property
+    def dv(self) -> npt.NDArray[np.float64]:
+        """The second basis vector on the detector, mm, shape ``(hits, 4, 2)``."""
+
+    @property
+    def folded(self) -> npt.NDArray[np.bool_]:
+        """Whether the footprint flipped, a caustic fold, shape ``(hits, 4)``."""
+
+    @property
+    def valid(self) -> npt.NDArray[np.bool_]:
+        """Whether the differential can be trusted, shape ``(hits, 4)``."""
+
+    def __len__(self) -> int: ...
+
+# F6 group 6: assemblies.
+
+class HalfSpace:
+    """One face of a solid given as a plane."""
+
+    def __init__(
+        self,
+        normal: tuple[float, float, float],
+        offset: float,
+        behaviour: WallBehaviour | None = None,
+        name: str | None = None,
+    ) -> None:
+        """The half-space ``normal · x <= offset``, mm, with the face on the plane.
+
+        ``behaviour`` is polished by default. ``name`` labels the face.
+        """
+
+class PolyhedronBuilder:
+    """Builds a ``Polyhedron`` from vertices and face loops, or from half-spaces."""
+
+    def __init__(self, material: Material, ambient: Material) -> None:
+        """A solid of ``material`` in ``ambient``, with no faces yet."""
+
+    @staticmethod
+    def from_half_spaces(
+        material: Material, ambient: Material, spaces: abc.Sequence[HalfSpace]
+    ) -> PolyhedronBuilder:
+        """The solid that the half-spaces enclose, one face each."""
+
+    def vertices(
+        self, vertices: abc.Sequence[tuple[float, float, float]]
+    ) -> PolyhedronBuilder:
+        """A builder with these shared corners, mm."""
+
+    def face(
+        self,
+        loop_indices: abc.Sequence[int],
+        behaviour: WallBehaviour | None = None,
+    ) -> PolyhedronBuilder:
+        """A builder with one more face.
+
+        Corner indices, counter-clockwise seen from outside.
+        """
+
+    def named_face(self, label: str) -> PolyhedronBuilder:
+        """A builder whose last face carries ``label``."""
+
+    def named(self, name: str) -> PolyhedronBuilder:
+        """A builder whose surfaces are named after ``name``."""
+
+    def build(self) -> Polyhedron:
+        """Builds the solid."""
+
+class Polyhedron:
+    """A convex solid of plane faces in a scene."""
+
+    @property
+    def faces(self) -> list[int]:
+        """Surface ids of the faces, in build order."""
+
+    def face(self, index: int) -> int:
+        """The surface id of one face."""
+
+    @property
+    def vertices(self) -> list[tuple[float, float, float]]:
+        """The corners, mm."""
+
+    def face_vertices(self, index: int) -> list[int] | None:
+        """The corner indices of one face, or ``None``."""
+
+    def surface_named(self, label: str) -> int | None:
+        """The surface id of the face with this label, or ``None``."""
+
+    @property
+    def volume_mm3(self) -> float:
+        """The volume in mm³."""
+
+    def add_detector(self, detector: Detector) -> int:
+        """Adds a detector to the scene and returns its surface id."""
+
+    def __len__(self) -> int:
+        """The number of surfaces in the scene."""
+
+@final
+class FaceRef:
+    """One face of one part, by the order the parts were added in."""
+
+    def __init__(self, part: int, index: int) -> None:
+        """Face ``index`` of part ``part``, both counted from 0."""
+
+    @staticmethod
+    def end_minus(part: int) -> FaceRef:
+        """The ``-z`` end of the prism ``part``."""
+
+    @staticmethod
+    def end_plus(part: int) -> FaceRef:
+        """The ``+z`` end of the prism ``part``."""
+
+    @property
+    def part(self) -> int:
+        """The part's index."""
+
+    @property
+    def index(self) -> int | None:
+        """The face index, or ``None`` for an end."""
+
+    @property
+    def end(self) -> str | None:
+        """``"minus"`` or ``"plus"`` for an end, else ``None``."""
+
+    def __eq__(self, value: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+
+class Joint:
+    """Two faces that meet, and how.
+
+    A contact joint replaces what either part was built to do on that face,
+    coatings included.
+    """
+
+    @staticmethod
+    def cemented(first: FaceRef, second: FaceRef) -> Joint:
+        """A bare interface between the two solids."""
+
+    @staticmethod
+    def coated(
+        first: FaceRef,
+        second: FaceRef,
+        coating: Coating,
+        side: CoatingSide | None = None,
+    ) -> Joint:
+        """One interface with a coating, listed from ``side``.
+
+        ``CoatingSide.front()``, the default, is the first part's side.
+        """
+
+    @staticmethod
+    def air_gap(first: FaceRef, second: FaceRef, gap_mm: float) -> Joint:
+        """Two separate faces ``gap_mm`` apart along the first face's normal."""
+
+    def named(self, name: str) -> Joint:
+        """The joint with this surface name. An air gap has no surface of its own."""
+
+class AssemblyBuilder:
+    """Merges caller-positioned convex parts into one scene.
+
+    Parts are used where they were built. Only full matching faces can be
+    joined, and only declared joints are checked: overlaps elsewhere are not
+    detected.
+    """
+
+    def __init__(self) -> None:
+        """An assembly with no parts yet."""
+
+    def prism(self, name: str, prism: Prism | Pentaprism) -> AssemblyBuilder:
+        """A builder with one more part, where it stands."""
+
+    def polyhedron(self, name: str, solid: Polyhedron | RoofPrism) -> AssemblyBuilder:
+        """A builder with one more part, where it stands."""
+
+    def joint(self, joint: Joint) -> AssemblyBuilder:
+        """A builder with one more joint. ``build`` checks it."""
+
+    def build(self) -> Assembly:
+        """Checks every joint and builds the scene.
+
+        Raises ``ValueError`` with the engine's message for a joint or a part
+        the engine refuses.
+        """
+
+@final
+class AssembledPart:
+    """One part of a built ``Assembly``, with its surface ids in the scene."""
+
+    @property
+    def name(self) -> str:
+        """The part's name."""
+
+    @property
+    def faces(self) -> list[int]:
+        """The surface at each indexed face. A shared one is in both parts."""
+
+    @property
+    def owned_faces(self) -> list[int]:
+        """The indexed faces this part owns."""
+
+    @property
+    def ends(self) -> tuple[int, int] | None:
+        """A prism's ``-z`` and ``+z`` ends; ``None`` for a polyhedron."""
+
+class Assembly:
+    """Convex parts merged into one traceable scene.
+
+    ``Tracer`` and ``Eyebox`` take it as they take a ``Prism``.
+    """
+
+    @property
+    def parts(self) -> list[AssembledPart]:
+        """The parts, in the order they were added."""
+
+    @property
+    def joints(self) -> list[tuple[int, int]]:
+        """The surface ids of each joint's two faces.
+
+        They are equal for a contact joint and differ for an air gap.
+        """
+
+    def surface(self, face: FaceRef) -> int | None:
+        """The surface id at a part's face, or ``None``."""
+
+    def surface_name(self, surface: int) -> str | None:
+        """The name of one surface of the scene."""
+
+    def add_detector(self, detector: Detector) -> int:
+        """Adds a detector to the scene and returns its surface id."""
+
+    def __len__(self) -> int:
+        """The number of surfaces in the scene."""

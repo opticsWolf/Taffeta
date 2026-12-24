@@ -96,7 +96,7 @@ launch plane's y.
 | `mypy --strict` on both examples | only the missing `matplotlib` |
 | `stubtest` against the base wheel | the same kinds of complaint; 825 against 710 |
 
-- **How equality is shown.** `crates/taffeta/examples/python_binding_reference.rs`
+- **How equality is shown.** `crates/taffeta/examples/python_reference_detectors.rs`
   prints the numbers as JSON, one group per argument. The tests run it with `cargo`
   at test time and compare with `==`. Without `cargo` those tests are skipped.
 - **`stubtest`.** The new complaints come from 19 new classes and their

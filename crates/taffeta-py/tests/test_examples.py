@@ -37,6 +37,12 @@ CASES = [
     ("tolerance_yield.py", "0.02066 waves  tilt"),
     ("coherent_detector.py", "laser      largest change of a cell by interference 0.7411"),
     ("roof_coating_design.py", "coated roof                      0.7500   0.9168"),
+    # F6 group 4: ghost analysis.
+    ("ghost_analysis.py", "15 ghosts of 6 surfaces"),
+    # F6 group 5: hero footprints.
+    ("hero_footprints.py", "5465 hits from 512 bundles"),
+    # F6 group 6: assemblies.
+    ("beamsplitter_cube.py", "straight through 0.4595, turned down 0.4595"),
 ]
 
 

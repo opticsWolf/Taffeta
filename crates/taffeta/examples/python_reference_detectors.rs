@@ -2,8 +2,8 @@
 //! compare with.
 //!
 //! ```text
-//! cargo run --release -p taffeta --example python_binding_reference -- detectors
-//! cargo run --release -p taffeta --example python_binding_reference -- coatings
+//! cargo run --release -p taffeta --example python_reference_detectors -- detectors
+//! cargo run --release -p taffeta --example python_reference_detectors -- coatings
 //! ```
 //!
 //! `test_detectors.py` and `test_prism_coatings.py` in `crates/taffeta-py/tests`
