@@ -1627,7 +1627,7 @@ walls, detector grid and the sub-bin rule.
 
 | Quantity | Value | Tolerance | Test | Commit |
 |---|---|---|---|---|
-| Variance ratio on the H2 array, four metrics (efficiency, map RMS, min/max, CV jackknife) | ≥ 10× on each, for β = 1 and for pilot-optimal β | 10× | `crates/taffeta-waveguide/tests/control_variates.rs::shared_path_cv_reduces_variance_by_at_least_10x_on_h2_facet_array` | `03b6244` |
+| Variance ratio on the H2 array, four metrics (efficiency, map RMS, nine-point, CV jackknife; min/max dropped 2026-12-24, see [Rust CI](rust-ci-report.md)) | ≥ 10× on each, for β = 1 and for pilot-optimal β | 10× | `crates/taffeta-waveguide/tests/control_variates.rs::shared_path_cv_reduces_variance_by_at_least_10x_on_h2_facet_array` | `03b6244` |
 | Target equal to control | zero variance | exact | `…::shared_path_cv_has_zero_variance_when_target_equals_control` | `03b6244` |
 | Brewster's angle, where the polarized weight is zero and the scalar one is not | unbiased (defensive 50/50 mixture) | 3 SE | `…::brewster_angle_control_weight_remains_unbiased` | `03b6244` |
 | 256-seed unbiasedness, reduced H2 | within 0.75σ of a 1e7-ray plain reference | 3 SE on efficiency, 3.5 SE per cell | `…::shared_path_cv_is_unbiased_over_256_seeds_on_reduced_h2`; `m2_bench_unbiasedness_256_seeds_vs_10m_reference` | `03b6244` |

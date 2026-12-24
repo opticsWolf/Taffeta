@@ -1,7 +1,8 @@
 # Rust CI (item F4)
 
 `.github/workflows/rust.yml` is new. `python-wheels.yml` is unchanged. The
-workflow has not run on GitHub yet, so F4's "all jobs pass on `dev`" is open.
+first run, on 2026-12-24, found the points under
+[First run](#first-run-on-linux-and-macos).
 
 ## Jobs
 
@@ -73,6 +74,27 @@ deciding anything. Other numeric tests could not be run off Windows either.
 - lockfiles: `Cargo.lock` and `viewer/Cargo.lock` are tracked;
 - ignored files: no tracked file matches `.gitignore`;
 - path separators: none hard-coded in the Rust sources.
+
+## First run on Linux and macOS
+
+Run 51594407295 on `d927c35b`: 1494 passed, 5 failed on each of Linux and macOS;
+Windows passed. No failure was a wrong physical result, and one defect was found
+in the engine. Moving the coupler's index by one last bit reproduces the first
+three rows on Windows.
+
+| Test | Cause | Change |
+|---|---|---|
+| `beam.rs`, merge policies | At the edge that the entry face shares with the plate faces, rounding left a sliver `3.6e-14 mm` wide with `9e-29` of the power. It crossed the entry face twice and met the merge key of a real beam with another direction. In a release build, a sliver that came first would have given the real beam its direction | such slivers are booked as cut off and never share a direction with a beam; a unit test covers both orders |
+| `control_variates.rs`, variance ratios | One or two of 16 batches reach the darkest cell in the plain run. Leaving one out can empty it, and the error bar of min/max jumps. The Windows pass was luck | the test uses the nine-point ratio, about 257 times on every variant tried. The limit is documented on `UniformityEstimate` |
+| `control_variates.rs`, 256 seeds | 2 of 256 seeds reach the darkest cell, too few for an error bar. With 131,072 seeds all cells agree with the exact map within 2 standard errors | a cell is judged only with at least 20 such seeds; an ignored test with 16,384 seeds judges all cells |
+| `ledger.rs`, `polarized.rs`, bit digests | `sin` and `cos` round differently | the digests hold on Windows, unchanged. Every platform compares weighted sums to `1e-13` relative plus one rounding step per number |
+| `lut_tests.rs`, evanescent exit | transmission `8.4e-19` instead of 0 | limit `1e-15` |
+
+The viewer did not build on Linux. `xattr` 0.2.3, which comes in through gpui,
+needs `libc::ENOATTR`, and `libc` 0.2.190 removed it there. `viewer/Cargo.lock`
+keeps `libc` at 0.2.189, which holds back `getrandom`, `mio`, `socket2` and
+`zruntime` by a few patch versions. A `cargo update` in `viewer/` breaks Linux
+again until gpui drops that dependency.
 
 ## Proposed amendments
 
