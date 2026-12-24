@@ -93,7 +93,7 @@ print(imported.report)      # one line per approximation the import made
 
 ## Examples
 
-Seven runnable scripts, no arguments, printing the numbers and plotting only if
+Runnable scripts, no arguments, printing the numbers and plotting only if
 matplotlib is installed (`pip install matplotlib`; without it they say they are
 skipping the plot and carry on):
 
@@ -105,13 +105,14 @@ skipping the plot and carry on):
 | `examples/facet_waveguide.py` | a reflective facet array: 40 tilted partial mirrors, one graded SiO₂ film each, its ledger, the out-coupled uniformity, the eyebox-aware draw against the exact trace, and the Stokes sums |
 | `examples/sampled_eyebox.py` | a continuous Sobol source, one shared ray set binned into three eye windows, and every uniformity metric with its jackknife error bar |
 | `examples/sampled_mtf.py` | the Cooke triplet's sampled MTF on and off axis with a bar per frequency, its agreement with the binned curve, and a ±0.004 target run |
+| `examples/tolerance_yield.py` | a Cooke triplet with ISO 10110 tolerances: its findings, the sensitivity ranking, RSS against Monte Carlo, the yield with its interval, and the worst build rebuilt alone |
 | `examples/prism_deviation.py` | the three classical prisms against their closed forms: the equilateral's minimum deviation, the right-angle prism's 90° turn by TIR, the Dove's parallel and inverted exit, and the ends' ledger |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
 ```
 
-`tests/test_examples.py` runs all seven as subprocesses, with the plotting
+`tests/test_examples.py` runs every script as a subprocess, with the plotting
 backend pinned, so they cannot rot.
 
 ## API reference
@@ -136,10 +137,10 @@ from the stub, which is the one drift nobody would notice.
 |---|---|
 | `Cargo.toml` | the `cdylib` crate: `taffeta`, `pyo3` (abi3-py310), `numpy` |
 | `pyproject.toml` | the maturin build: `python-source`, `module-name`, licence files |
-| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies` |
+| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies`, `tolerance` |
 | `python/taffeta/` | the package: `__init__.py`, `_taffeta.pyi` and `py.typed` |
 | `tests/` | pytest, run against a built wheel |
-| `examples/` | the seven scripts above |
+| `examples/` | the example scripts, and the document one of them reads |
 | `docs/render_api_reference.py` | the API reference generator |
 | `CHANGELOG.md` | what 0.1.0, 0.2.0 and 0.2.1 carry |
 
@@ -197,6 +198,47 @@ the same shape: a value object per setting, an array per curve.
 | The J3 draw options | `RouletteSampling` (`plain`, `eyebox_aware`, `guided`), `RouletteGuide` (`set_score`, `set_order_score`), `Tracer.with_guide` |
 | The detector's tilt | `Detector(tilt_x_deg, tilt_y_deg, tilt_z_deg)`, `Detector.tilt_deg` |
 | The classical prisms | `PrismSection` (`equilateral`, `right_angle`, `dove`, `vertices`, `faces`, `area_mm2`, `perimeter_mm`), `PrismBuilder` (`length_mm`, `face`, `ends`, `named`, `build`), `Prism` (`faces`, `face`, `ends`, `section`, `half_length_mm`, `add_detector`), and `PathStep.direction` |
+
+### Tolerancing
+
+`taffeta::tolerance` turns the ISO 10110 callouts of a Format 1 document into
+random builds:
+
+```python
+import taffeta
+
+model = taffeta.ToleranceModel.from_file(
+    "crates/taffeta-py/examples/data/cooke_toleranced.assembly.json"
+)
+print(model)    # 27 tolerances, 39 dimensions, 1 finding, 1 build finding, and what they are
+
+axis = taffeta.Metric.rms_wavefront(taffeta.Field.on_axis(), 587.5618)
+evaluation = taffeta.Evaluation([axis], taffeta.BackFocus.best(axis))
+report = taffeta.SensitivityReport.run(model, evaluation)
+print(report.ranking(0)[0], report.rss(0))
+
+run = taffeta.MonteCarlo(evaluation, [taffeta.Requirement.at_most(0.15)], trials=1024, seed=1)
+result = run.run(model)
+print(result.yielded, result.values.shape)
+```
+
+| Item | Names |
+|---|---|
+| The document | `ToleranceModel` (`from_file`, `from_text`, `tolerances`, `findings`, `build_findings`, `nominal`, `scaled`, `system`), `Tolerance`, `ToleranceFinding` |
+| How it is sampled | `ToleranceOptions`, `Distribution`, `IrregularityModel`, `CenteringSampling`, `MeltCorrelation`, `PowerRule` |
+| What is measured | `Evaluation` (`measure`, `compensate`), `Metric`, `MetricRays`, `BackFocus`, `NoCompensation`, `Measured` |
+| One error at a time | `SensitivityReport` (`run`, `entries`, `ranking`, `order`, `rss`), `Sensitivity`, `RssPrediction` |
+| Many builds | `MonteCarlo` (`run`, `trial`), `Requirement`, `MonteCarloResult` (`metrics`, `yielded`, `values`, `errors`, `failures`, `trial`), `MetricSummary`, `Yield`, `Interval`, `Trial` |
+
+- **Read the findings.** A callout without a rule is not sampled, so a yield can
+  look better than the drawing allows. The `repr` counts the findings.
+- **Choose the compensator.** `Evaluation` has no default for it. The paraxial
+  focus does not see irregularity; `BackFocus.best` does.
+- **Two error bars.** `Yield.share` has a Wilson interval, which treats trials as
+  independent. `Yield.standard_error` comes from the spread between scrambles and
+  knows about the Sobol points.
+- **`ToleranceModel.system(errors)`** is the build before refocusing.
+  `Evaluation.compensate` gives it as the run measured it.
 
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is
@@ -329,7 +371,13 @@ polished, a ledger that closes per ray, the sections' rejection rules as
 `ValueError`, and a prism traced through a source grid and an eyebox exactly as a
 plate is.
 
-105 tests today. They read the repository's fixtures, so they are run from a
+Tolerancing has `test_tolerance.py`. It runs
+`crates/taffeta/examples/tolerancing_reference.rs` on the example's document and
+expects every number to be equal: tolerances, findings, sensitivities, ranking,
+RSS, percentiles, yields and each trial. It needs `cargo` and skips those tests
+without it.
+
+The tests read the repository's fixtures, so they are run from a
 checkout even when the wheel under test was installed elsewhere.
 
 ## CI

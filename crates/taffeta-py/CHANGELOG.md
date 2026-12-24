@@ -19,6 +19,26 @@ owner to take.
 - **`fold_mirror` and `System.with_image_plane`** accept a call without `semi_diameter_mm`, as
   their stubs said.
 
+### Tolerancing
+
+- **`ToleranceModel.from_file(path)`** and **`from_text(text)`** read the ISO 10110
+  tolerances of a `taffeta.component/1` or `taffeta.assembly/1` document. They are
+  the first readers of Format 1 documents in Python. Every callout becomes a
+  `Tolerance` or a `ToleranceFinding`. The `repr` of the model and of each Monte
+  Carlo result counts the findings, and `str(model)` lists them.
+- **`ToleranceOptions`** sets the distributions (`Distribution`), the shape of
+  irregularity (`IrregularityModel`), `CenteringSampling`, `MeltCorrelation` and
+  the `PowerRule`. Power is parabolic by default; `PowerRule.surface_normal()` is
+  opt-in.
+- **`Evaluation`** measures a list of `Metric` after `BackFocus.paraxial`,
+  `BackFocus.best` or `NoCompensation`. `MetricRays` sets the rays.
+- **`SensitivityReport.run(model, evaluation)`** applies one error at a time and
+  gives the ranking and the RSS prediction.
+- **`MonteCarlo`** draws all errors at once. `MonteCarloResult` has percentiles and
+  yields with intervals, the standard error between scrambles, the failed builds,
+  and per-trial NumPy arrays. `MonteCarlo.trial(model, index)` rebuilds one trial.
+- **`examples/tolerance_yield.py`** runs all of it on a toleranced Cooke triplet.
+
 ### Glass catalogues
 
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as

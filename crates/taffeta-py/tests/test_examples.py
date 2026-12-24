@@ -34,6 +34,7 @@ CASES = [
     ("irradiance_maps.py", "gaussian KDE (10k hits):"),
     ("colour_eyebox.py", "colour eyebox (8x2,"),
     ("reweight_optimize.py", "Full-retrace verification max rel Stokes diff:"),
+    ("tolerance_yield.py", "0.02066 waves  tilt"),
 ]
 
 
@@ -63,7 +64,7 @@ def test_an_example_runs_and_prints_the_engines_numbers(
     assert "Traceback" not in result.stderr
 
 
-def test_the_examples_are_the_eight_the_changelog_names() -> None:
+def test_the_examples_are_the_ones_listed_here() -> None:
     """The folder holds exactly the scripts the README and the changelog list."""
     scripts = sorted(path.name for path in EXAMPLES.glob("*.py"))
     assert scripts == sorted(name for name, _ in CASES)

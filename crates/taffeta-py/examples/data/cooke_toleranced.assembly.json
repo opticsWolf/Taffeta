@@ -1,0 +1,356 @@
+{
+  "conventions": {
+    "angle_units": "deg",
+    "frame_agreement_tolerance_arcsec": 0.2,
+    "frame_agreement_tolerance_mm": 0.001,
+    "test_wavelength_nm": 546.07
+  },
+  "format": "taffeta.assembly/1",
+  "instances": [
+    {
+      "component": {
+        "inline": {
+          "conventions": {
+            "angle_units": "deg",
+            "frame_agreement_tolerance_arcsec": 0.2,
+            "frame_agreement_tolerance_mm": 0.001,
+            "test_wavelength_nm": 546.07
+          },
+          "datums": {
+            "C": {
+              "kind": "outer_cylinder"
+            }
+          },
+          "format": "taffeta.component/1",
+          "kind": "stack",
+          "medium": {
+            "catalogue": "presets",
+            "fallback": {
+              "nd": 1.620409965080894,
+              "vd": 60.32364915667316
+            },
+            "ref": "N-SK16"
+          },
+          "name": "cooke / part 1",
+          "surfaces": [
+            {
+              "aperture": {
+                "outer": {
+                  "radius_mm": 6.0,
+                  "type": "circle"
+                }
+              },
+              "geometry": {
+                "conic": 0.0,
+                "radius_mm": 30.0189,
+                "type": "conic"
+              },
+              "id": "s0",
+              "interaction": {
+                "type": "refractive"
+              },
+              "medium_after": {
+                "catalogue": "presets",
+                "fallback": {
+                  "nd": 1.620409965080894,
+                  "vd": 60.32364915667316
+                },
+                "ref": "N-SK16",
+                "tolerances": {
+                  "delta_n": 0.0005,
+                  "delta_vd_pct": 0.5
+                }
+              },
+              "to_next_mm": 4.0,
+              "tolerances": {
+                "centering": {
+                  "datum_ref": "C",
+                  "tilt_arcmin": 1.0
+                },
+                "form": {
+                  "irregularity_fringes": 0.5,
+                  "power_fringes": 3.0
+                },
+                "to_next_mm": {
+                  "plus": 0.03
+                },
+                "imperfections": {
+                  "count": 3,
+                  "grade_mm": 0.16
+                }
+              }
+            },
+            {
+              "aperture": {
+                "outer": {
+                  "radius_mm": 6.0,
+                  "type": "circle"
+                }
+              },
+              "geometry": {
+                "conic": 0.0,
+                "radius_mm": -63.094500000000004,
+                "type": "conic"
+              },
+              "id": "s1",
+              "interaction": {
+                "type": "refractive"
+              },
+              "tolerances": {
+                "centering": {
+                  "datum_ref": "C",
+                  "tilt_arcmin": 1.0
+                },
+                "form": {
+                  "irregularity_fringes": 0.5,
+                  "power_fringes": 3.0
+                }
+              }
+            }
+          ]
+        }
+      },
+      "frame": {
+        "decenter_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "tilt_deg": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "id": "C1"
+    },
+    {
+      "component": {
+        "inline": {
+          "conventions": {
+            "angle_units": "deg",
+            "frame_agreement_tolerance_arcsec": 0.2,
+            "frame_agreement_tolerance_mm": 0.001,
+            "test_wavelength_nm": 546.07
+          },
+          "datums": {
+            "C": {
+              "kind": "outer_cylinder"
+            }
+          },
+          "format": "taffeta.component/1",
+          "kind": "stack",
+          "medium": {
+            "catalogue": "presets",
+            "fallback": {
+              "nd": 1.6200401372462678,
+              "vd": 36.366491253059415
+            },
+            "ref": "F2"
+          },
+          "name": "cooke / part 2",
+          "surfaces": [
+            {
+              "aperture": {
+                "outer": {
+                  "radius_mm": 6.0,
+                  "type": "circle"
+                }
+              },
+              "geometry": {
+                "conic": 0.0,
+                "radius_mm": -18.2466,
+                "type": "conic"
+              },
+              "id": "s0",
+              "interaction": {
+                "type": "refractive"
+              },
+              "medium_after": {
+                "catalogue": "presets",
+                "fallback": {
+                  "nd": 1.6200401372462678,
+                  "vd": 36.366491253059415
+                },
+                "ref": "F2",
+                "tolerances": {
+                  "delta_n": 0.0005,
+                  "delta_vd_pct": 0.5
+                }
+              },
+              "to_next_mm": 4.0,
+              "tolerances": {
+                "centering": {
+                  "datum_ref": "C",
+                  "tilt_arcmin": 1.0
+                },
+                "form": {
+                  "irregularity_fringes": 0.5,
+                  "power_fringes": 3.0
+                },
+                "to_next_mm": {
+                  "plus": 0.03
+                }
+              }
+            },
+            {
+              "aperture": {
+                "outer": {
+                  "radius_mm": 4.0,
+                  "type": "circle"
+                }
+              },
+              "geometry": {
+                "conic": 0.0,
+                "radius_mm": 31.338,
+                "type": "conic"
+              },
+              "id": "s1",
+              "interaction": {
+                "type": "refractive"
+              },
+              "stop": true,
+              "tolerances": {
+                "centering": {
+                  "datum_ref": "C",
+                  "tilt_arcmin": 1.0
+                },
+                "form": {
+                  "irregularity_fringes": 0.5,
+                  "power_fringes": 3.0
+                }
+              }
+            }
+          ]
+        }
+      },
+      "frame": {
+        "decenter_mm": [
+          0.0,
+          0.0,
+          8.21698
+        ],
+        "tilt_deg": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "id": "C2"
+    },
+    {
+      "component": {
+        "inline": {
+          "conventions": {
+            "angle_units": "deg",
+            "frame_agreement_tolerance_arcsec": 0.2,
+            "frame_agreement_tolerance_mm": 0.001,
+            "test_wavelength_nm": 546.07
+          },
+          "datums": {
+            "C": {
+              "kind": "outer_cylinder"
+            }
+          },
+          "format": "taffeta.component/1",
+          "kind": "stack",
+          "medium": {
+            "catalogue": "presets",
+            "fallback": {
+              "nd": 1.620409965080894,
+              "vd": 60.32364915667316
+            },
+            "ref": "N-SK16"
+          },
+          "name": "cooke / part 3",
+          "surfaces": [
+            {
+              "aperture": {
+                "outer": {
+                  "radius_mm": 6.0,
+                  "type": "circle"
+                }
+              },
+              "geometry": {
+                "conic": 0.0,
+                "radius_mm": 623.507,
+                "type": "conic"
+              },
+              "id": "s0",
+              "interaction": {
+                "type": "refractive"
+              },
+              "medium_after": {
+                "catalogue": "presets",
+                "fallback": {
+                  "nd": 1.620409965080894,
+                  "vd": 60.32364915667316
+                },
+                "ref": "N-SK16",
+                "tolerances": {
+                  "delta_n": 0.0005,
+                  "delta_vd_pct": 0.5
+                }
+              },
+              "to_next_mm": 4.0,
+              "tolerances": {
+                "centering": {
+                  "datum_ref": "C",
+                  "tilt_arcmin": 1.0
+                },
+                "form": {
+                  "irregularity_fringes": 0.5,
+                  "power_fringes": 3.0
+                },
+                "to_next_mm": {
+                  "plus": 0.03
+                }
+              }
+            },
+            {
+              "aperture": {
+                "outer": {
+                  "radius_mm": 6.0,
+                  "type": "circle"
+                }
+              },
+              "geometry": {
+                "conic": 0.0,
+                "radius_mm": -16.4225,
+                "type": "conic"
+              },
+              "id": "s1",
+              "interaction": {
+                "type": "refractive"
+              },
+              "tolerances": {
+                "centering": {
+                  "datum_ref": "C",
+                  "tilt_arcmin": 1.0
+                },
+                "form": {
+                  "irregularity_fringes": 0.5,
+                  "power_fringes": 3.0
+                }
+              }
+            }
+          ]
+        }
+      },
+      "frame": {
+        "decenter_mm": [
+          0.0,
+          0.0,
+          14.39091
+        ],
+        "tilt_deg": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "id": "C3"
+    }
+  ],
+  "name": "cooke triplet with commercial tolerances"
+}
