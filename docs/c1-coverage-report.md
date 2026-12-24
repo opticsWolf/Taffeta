@@ -315,6 +315,14 @@ notes the absence rather than claiming a cost comparison.
 - **Machine noise:** shared-checkout worker activity makes sub-10 ms timings
   noisy; all new benches print internal median/ranges and are `#[ignore]`d.
   Re-run on a quiet machine for publication-grade verdicts.
+- **Quiet repeat, 2026-12-24 (`e04dbd42`, three runs, no other process busy).**
+  Roof run medians agree within 6 %: Amici `4.706`, `4.833`, `4.754 ms` scalar
+  and `6.885`, `6.989`, `6.820 ms` polarized; pentaprism `4.804`, `5.075`,
+  `5.000 ms` and `6.907`, `7.125`, `6.988 ms`. The hero sweep still does not
+  meet the 10 % rule: N = 2 `5.784`, `6.354`, `6.119 ms`, N = 4 `6.496`,
+  `7.146`, `6.208 ms`, N = 8 `44.563`, `46.866`, `55.058 ms`. The curved plate
+  read `0.88–0.90×` with differentials on, so that bench does not isolate
+  their cost.
 
 ## 6. Proposed `docs/results.md` amendment (coordinator to apply)
 

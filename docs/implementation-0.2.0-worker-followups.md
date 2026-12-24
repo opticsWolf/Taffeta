@@ -272,10 +272,9 @@ reports for the earlier development phases.
   timing still open. One 366-hit fixture was timed. Scalar timings were
   typically 0–5% slower; the report could not separate that from noise or code
   placement.
-- **Timing gate.** Three loaded-machine paired ratios were 0.70, 0.69 and 0.74.
-  The quieter 6.27 → 4.07 µs observation was for a near-identical build. Run
-  the final code on a quiet machine before quoting an absolute time or
-  claiming the 3.92 µs reference has been recovered.
+- **Timing gate, closed 2026-12-24.** Three loaded-machine paired ratios were
+  0.70, 0.69 and 0.74. On a quiet machine the release code took 4.02 µs against
+  6.13 µs, paired 0.656–0.660, within 3 % of the 3.92 µs reference.
 
 [O1 Stokes deposit](o1-stokes-report.md)
 
@@ -292,7 +291,8 @@ reports for the earlier development phases.
 - **C1 benchmark and M3 follow-up.** The hero N = 2/4/8 sweep was on a shallow
   free-space detector, with a load-sensitive N = 8 timing. The new hero,
   curved/aspheric and roof timings were taken during shared-machine activity.
-  Repeat on a quiet machine for publication-quality comparisons. The
+  A quiet repeat on 2026-12-24 settled the roof timings. The hero sweep still
+  varied by more than 10 % between runs. The
   4096-seed M3 2-D plate check settled the earlier 2.90 SE concern for the
   tested case; the maximum was 1.61 SE. Retain the lower-seed regression
   and rerun the higher-seed gate when M3 changes. The older hero and L4
@@ -313,6 +313,15 @@ reports for the earlier development phases.
 
 ## Shared acceptance and documentation follow-ups
 
+- **Release gate, 2026-12-24 (`e04dbd42`, Windows x86-64).** The full workspace
+  run passed 1,469 tests with 0 failures and 88 ignored. Formatting, Clippy,
+  strict rustdoc, `taffeta-py` and the viewer check passed, and a local wheel
+  passed 139 Python tests. The four failures below were outdated expectations:
+  a negative gap is a virtual one, `face_contact` makes a part coaxial, a bare
+  id in `light_path` is the whole part, and a Zemax file with its gap along the
+  folded axis is reported. The tests now check those rules. No engine code
+  changed. Linux and macOS were not run. The next two entries record the state
+  before this gate.
 - **Workspace gate at the merge.** All 64 tests in the six focused integration
   targets passed, along with formatting. The locked full workspace run ended
   with the four known baseline failures below. Worker reports reproduce the
@@ -327,14 +336,9 @@ reports for the earlier development phases.
   `spectro.rs`. Worker-scoped Clippy, Python compilation and viewer checks
   are recorded in the individual reports. They do not constitute a fresh
   all-platform release gate at the merge.
-- **Results and design updates.** `results.md` still has entries that describe
-  D1, O1, T2–T4 and ghosts as open or unimplemented. Carry forward the
-  proposed report amendments with their actual scope and caveats. Update
-  design wording for D1's projected refracted field, O1's point-hit location,
-  A7's extra internal-focus pass, and the final form-A choice. Preserve old
-  snapshots as historical observations. C1 and C2 already have results
-  amendments. This register supplies a shared landing point for the combined
-  status.
+- **Results and design updates.** `results.md` §5.30–§5.33 and §6 now carry D1,
+  O1, T1–T4, ghosts and P3 with their scope and caveats, and the design wording
+  for D1, O1 and A7 is updated. The form-A choice is still open.
 - **Related planned work without a worker handoff here.** A8 export and the
   dependent T7b drawing sheet, B4's entry-distance-ordered hybrid wide-BVH
   experiment, and B5's fused tube raster kernel remain plan items. The

@@ -166,11 +166,28 @@ gained the direction count at the end.
   direction run averages 3.5 hits; runs of direction and bin were not counted.
   A trace whose consecutive hits always change direction or bin gets no saving from the sums; that case was tested for correctness, not timed.
 - `SubBin::CloudInCell` is not faster.
-- One fixture was timed, on a busy machine. A repeat of the three runs on a
-  quiet one is needed before quoting an absolute time in the results.
+- One fixture was timed. The busy-machine runs above are superseded for absolute
+  times by the quiet repeat below.
 - The scalar control reads 0–5 % slower in most runs. Its code is unchanged
   apart from one branch per `accumulate` call; this is not separable from noise
   and code placement here.
+
+## Quiet repeat, 2026-12-24
+
+Same host and protocol, no other process busy, `before` as above and `after`
+built from the 0.2.0 release code at `e04dbd42`. Medians in µs, `[min, max]`.
+
+| Run | Operation | Before | After | Paired | Min/min |
+|---|---|---:|---:|---:|---:|
+| 1 | Stokes deposit, 366 hits | 6.135 [6.031, 6.886] | 4.013 [3.970, 4.083] | **0.656** | 0.658 |
+| 2 | Stokes deposit, 366 hits | 6.091 [5.984, 6.276] | 4.038 [3.960, 4.092] | **0.660** | 0.662 |
+| 3 | Stokes deposit, 366 hits | 6.145 [6.038, 6.321] | 4.023 [3.964, 5.522] | **0.660** | 0.657 |
+| 1 | Scalar deposit, 321 hits (control) | 2.691 [2.670, 2.805] | 2.651 [2.623, 2.748] | 0.981 | 0.982 |
+| 2 | Scalar deposit, 321 hits (control) | 2.696 [2.688, 2.727] | 2.657 [2.634, 2.795] | 0.985 | 0.980 |
+| 3 | Scalar deposit, 321 hits (control) | 2.707 [2.691, 3.926] | 2.653 [2.621, 2.743] | 0.982 | 0.974 |
+| 1 | Polygon deposit, 7 beams (unchanged) | 3.790 [3.775, 3.900] | 3.771 [3.738, 4.003] | 0.993 | 0.990 |
+| 2 | Polygon deposit, 7 beams (unchanged) | 3.798 [3.758, 3.889] | 3.769 [3.741, 3.916] | 0.995 | 0.996 |
+| 3 | Polygon deposit, 7 beams (unchanged) | 3.792 [3.757, 3.887] | 3.776 [3.745, 3.875] | 0.994 | 0.997 |
 
 ## Proposed results amendment (for the coordinator)
 
