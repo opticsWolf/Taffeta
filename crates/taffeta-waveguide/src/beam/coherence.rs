@@ -41,18 +41,24 @@
 //! same energy as the incoherent polygon deposit and leaves interference
 //! energy conserved on average over a fringe.
 //!
-//! # Cell integration approximation
+//! # Cell integration
 //!
 //! Diagonal (power) terms use the exact polygon-rectangle overlap area, as
 //! `cell_map` does. A pair's cross term is integrated over the exact polygon
-//! intersection of the two footprints with the cell; its optical-path
-//! difference is evaluated at the centroid of each connected overlap polygon. When the two
-//! beams have the same phase gradient on the detector (parallel wavevectors,
-//! including every pair of replicated beams from one grating) the optical-path
-//! difference is constant across the overlap, so the phase, the partial
-//! coherence weight and the cross energy are exact. For beams arriving along
-//! different directions the centroid rule is a midpoint quadrature whose error
-//! is second order in the optical-path variation across the cell.
+//! intersection of the two footprints with the cell. The optical-path difference
+//! of two plane waves is linear there, so its phase is integrated exactly too,
+//! whether a cell holds a small part of a fringe or many fringes:
+//!
+//! - in [`CoherenceMode::Coherent`] by a closed form over the polygon's edges,
+//!   or by a power series where that form would cancel;
+//! - in [`CoherenceMode::PartiallyCoherent`] by Gauss-Legendre quadrature along
+//!   the path gradient, converged to round-off. Paths beyond nine coherence
+//!   lengths are left out. Their weight is below `2.6e-18`. The cost grows with
+//!   the number of fringes inside that window.
+//!
+//! The total energy therefore does not depend on the cell size. What remains is
+//! the round-off of the path difference itself: one unit in the last place of a
+//! path difference of 1 mm is `3e-12` rad at 500 nm.
 
 use core::borrow::Borrow;
 use core::ops::Range;
@@ -730,20 +736,16 @@ impl CoherenceDetector {
     /// Integral over `polygon` of the degree of coherence between two beams,
     /// carrier phase included.
     fn mutual_coherence(&self, a: &FieldBeam, b: &FieldBeam, polygon: &Poly2, wavelength_nm: f64) -> Index {
-        let Some((area, centroid)) = polygon_area_centroid(polygon) else {
+        let Some(centroid) = polygon_centroid(polygon) else {
             return Index::new(0.0, 0.0);
         };
-        let lambda_mm = wavelength_nm * 1e-6;
-        let delta_opl = a.phase.difference_mm(&b.phase, centroid);
-        let weight = match self.mode {
-            CoherenceMode::Incoherent => 0.0,
-            CoherenceMode::Coherent => 1.0,
-            CoherenceMode::PartiallyCoherent { spectral_width_nm } => {
-                gaussian_coherence_weight(delta_opl, wavelength_nm, spectral_width_nm)
-            }
+        let spectral_width_nm = match self.mode {
+            CoherenceMode::PartiallyCoherent { spectral_width_nm } => Some(spectral_width_nm),
+            CoherenceMode::Coherent | CoherenceMode::Incoherent => None,
         };
-        let phase = core::f64::consts::TAU * (delta_opl % lambda_mm) / lambda_mm;
-        Index::from_polar(weight * area, phase)
+        a.phase
+            .path_difference(&b.phase)
+            .mutual_coherence(polygon, centroid, wavelength_nm, spectral_width_nm)
     }
 
     /// Delivered energy per detector cell, row-major `[iy * bins_x + ix]`.
@@ -828,9 +830,9 @@ fn push_clips<'a>(out: &mut Vec<(&'a FieldBeam, Vec<Poly2>)>, beam: &'a FieldBea
     }
 }
 
-/// Signed area and area centroid of one polygon (outer
+/// Area centroid of one polygon, or `None` for a sliver without area (outer
 /// rings CCW, holes CW, as [`Poly2`] stores them).
-fn polygon_area_centroid(poly: &Poly2) -> Option<(f64, [f64; 2])> {
+fn polygon_centroid(poly: &Poly2) -> Option<[f64; 2]> {
     let [x, y] = poly.outer[0];
     let mut area = 0.0_f64;
     let mut mx = 0.0_f64;
@@ -853,5 +855,5 @@ fn polygon_area_centroid(poly: &Poly2) -> Option<(f64, [f64; 2])> {
     if area <= MIN_AREA {
         return None;
     }
-    Some((area, [x + mx / area, y + my / area]))
+    Some([x + mx / area, y + my / area])
 }

@@ -55,9 +55,10 @@ fn add_outer_scaled(matrix: &mut [[Index; 2]; 2], a: &[Index; 2], b: &[Index; 2]
 /// The optical path difference read once, at the overlap's centroid.
 fn centroid_rule(mode: CoherenceMode, a: &FieldBeam, b: &FieldBeam, polygon: &Poly2, wavelength_nm: f64) -> Index {
     let lambda_mm = wavelength_nm * 1e-6;
-    let Some((area, centroid)) = polygon_area_centroid(polygon) else {
+    let Some(centroid) = polygon_centroid(polygon) else {
         return Index::new(0.0, 0.0);
     };
+    let area = polygon.area();
     let delta_opl = a.phase.difference_mm(&b.phase, centroid);
     let weight = match mode {
         CoherenceMode::Incoherent => unreachable!("coherent mode handled above"),
@@ -335,6 +336,63 @@ fn a_complete_group_equals_separate_deposits_and_keeps_nothing() {
         };
         println!("{mode:?}: grouped against separate {worst:.3e}");
         assert!(worst <= 1e-12, "{mode:?}: {worst:.3e}");
+    }
+}
+
+/// Three plane waves crossing on a plain detector. Fringes are 1 to 12 µm wide.
+fn crossing_traces() -> (Scene, usize, Vec<PhasedBeamResult>) {
+    let mut scene = Scene::new();
+    let id = scene.push(detector_plane(1.0, (5.0, 5.0), 0.0));
+    let config = config();
+    let traces = [(0.0, 0.0), (0.05, 0.01), (-0.3, 0.4)]
+        .map(|(x, y): (f64, f64)| {
+            let direction = Vec3::new(x, y, (1.0 - x * x - y * y).sqrt());
+            let corners = [(-0.5, -0.4), (0.5, -0.5), (0.3, 0.5), (-0.4, 0.4)];
+            let launch = BeamLaunch::new(
+                // Aimed at the same spot of the detector.
+                corners.map(|(u, v)| Vec3::new(u - x, v - y, 0.0)).into(),
+                direction,
+                LAMBDA_NM,
+                1.0,
+            )
+            .unwrap()
+            .with_jones(JonesVector::linear_45());
+            let tracer = BeamTracer::new(&scene, &config).unwrap();
+            tracer.trace_field_with_phase(&launch).unwrap()
+        })
+        .into();
+    (scene, id, traces)
+}
+
+#[test]
+fn crossing_beams_agree_with_the_full_recompute() {
+    let (scene, id, traces) = crossing_traces();
+    for mode in [
+        CoherenceMode::Coherent,
+        CoherenceMode::PartiallyCoherent { spectral_width_nm: 5.0 },
+    ] {
+        for (bins, half) in [(5, 0.6), (4, 0.01), (6, 0.0005)] {
+            let grid = |mode| CoherenceDetector::new(id, bins, bins, (-half, half), (-half, half), mode).unwrap();
+            let mut detector = grid(mode);
+            let mut incoherent = grid(CoherenceMode::Incoherent);
+            let mut labeled = Vec::new();
+            for (i, trace) in traces.iter().chain(&traces).enumerate() {
+                detector.accumulate(&scene, trace, i % 2, 0).unwrap();
+                incoherent.accumulate(&scene, trace, 0, 0).unwrap();
+                labeled.extend(label(&detector, &scene, trace, (i % 2, 0)));
+            }
+            let exact = recompute(&detector, &labeled, |a, b, polygon, nm| {
+                detector.mutual_coherence(a, b, polygon, nm)
+            });
+            let worst = worst_difference(&detector, &exact, incoherent.energy_map());
+            let centroid = recompute(&detector, &labeled, |a, b, polygon, nm| {
+                centroid_rule(mode, a, b, polygon, nm)
+            });
+            let old = worst_difference(&detector, &centroid, incoherent.energy_map());
+            let cell_um = 2e3 * half / f64::from(u32::try_from(bins).unwrap());
+            println!("{mode:?}, {cell_um:.2} um cells: {worst:.1e}; the centroid rule was off by {old:.1e}");
+            assert!(worst < 1e-12, "{worst:.3e}");
+        }
     }
 }
 

@@ -69,6 +69,7 @@ mod aperture;
 pub mod coherence;
 pub mod eyebox;
 mod merge;
+mod phase_integral;
 mod poly;
 pub mod reweight;
 mod visibility;
@@ -96,6 +97,7 @@ use crate::beam::merge::{
     ArrPiece, Arrangement, DirectionClass, MediumTable, MergeKey, NormalClasses, basis_rotation_2x2, branch_jones_2x2,
     scale_stokes, transform_stokes,
 };
+use crate::beam::phase_integral::LinearPath;
 use crate::beam::poly::{MIN_AREA, Poly2};
 use crate::beam::visibility::{
     ArrangementVisibility, PlanarSurface, SlabFastPath, cross_section_basis, polygon_plane, propagate_beam,
@@ -797,6 +799,17 @@ impl DetectorBeamPhase {
         difference.add((self.gradient[0] - other.gradient[0]) * position[0]);
         difference.add((self.gradient[1] - other.gradient[1]) * position[1]);
         difference.value()
+    }
+
+    /// The same difference as a linear function of the detector position.
+    pub(crate) fn path_difference(&self, other: &Self) -> LinearPath {
+        LinearPath {
+            constant: self.difference_mm(other, [0.0; 2]),
+            gradient: [
+                self.gradient[0] - other.gradient[0],
+                self.gradient[1] - other.gradient[1],
+            ],
+        }
     }
 }
 
