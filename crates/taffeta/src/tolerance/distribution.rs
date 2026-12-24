@@ -81,7 +81,7 @@ fn normal_pdf(x: f64) -> f64 {
 }
 
 /// The standard normal CDF from its everywhere-convergent series.
-fn normal_cdf(x: f64) -> f64 {
+pub(crate) fn normal_cdf(x: f64) -> f64 {
     let mut term = x;
     let mut sum = x;
     let mut n = 1.0;

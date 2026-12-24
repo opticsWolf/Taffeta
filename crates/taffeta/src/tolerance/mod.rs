@@ -10,6 +10,8 @@
 //! 3. [`SensitivityReport`] applies one error at a time and ranks them.
 //! 4. [`MonteCarlo`] draws all of them at once, many times, and reports
 //!    percentiles and the yield with confidence intervals.
+//! 5. [`InverseTolerancing`] goes the other way: from a requirement and a yield
+//!    to the tolerances, written into the document.
 //!
 //! ```no_run
 //! use taffeta::tolerance::{Evaluation, Metric, MonteCarlo, Requirement, ToleranceModel, ToleranceOptions};
@@ -32,6 +34,7 @@
 //! ```
 
 mod distribution;
+mod inverse;
 mod metric;
 mod model;
 mod monte_carlo;
@@ -40,6 +43,10 @@ mod shape;
 mod statistics;
 
 pub use distribution::Distribution;
+pub use inverse::{
+    BudgetAction, BudgetEntry, BudgetOutcome, BudgetRound, BudgetRule, BudgetStatus, Design, InverseTolerancing,
+    STANDARD_VALUES, StandardValues, ToleranceBudget, standard_values,
+};
 pub use metric::{BackFocus, Compensator, Evaluation, Measured, Metric, MetricRays, MtfDirection, NoCompensation};
 pub use model::{
     CenteringSampling, IrregularityModel, MeltCorrelation, PowerRule, Tolerance, ToleranceFinding,

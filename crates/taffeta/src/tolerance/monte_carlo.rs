@@ -1,5 +1,7 @@
 //! Many random builds, and what share of them is good enough.
 
+use std::fmt;
+
 use rayon::prelude::*;
 use taffeta_core::sampling::{MAX_SOBOL_DIMS, Sequence};
 
@@ -28,6 +30,16 @@ impl Requirement {
             Self::AtMost(limit) => value <= limit,
             Self::AtLeast(limit) => value >= limit,
             Self::Between(low, high) => (low..=high).contains(&value),
+        }
+    }
+}
+
+impl fmt::Display for Requirement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AtMost(limit) => write!(f, "at most {limit}"),
+            Self::AtLeast(limit) => write!(f, "at least {limit}"),
+            Self::Between(low, high) => write!(f, "between {low} and {high}"),
         }
     }
 }
@@ -180,6 +192,11 @@ pub struct MonteCarloRun<'a> {
 }
 
 impl MonteCarloRun<'_> {
+    /// The system without errors, compensated like every build.
+    pub(crate) fn nominal(&self) -> &Measured {
+        &self.prepared.nominal
+    }
+
     /// The errors of trial `index`. They depend on the seed, the number of
     /// batches and the index, and on nothing that ran before.
     #[must_use]
