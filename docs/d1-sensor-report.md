@@ -94,6 +94,10 @@ sensor tests and 7 D2 coherence regressions passed after these checks were added
 
 ## 4. Limitations
 
+> **2026-12-24:** points 1 and 2 are replaced by the
+> [coherent detector report](coherent-detector-report.md).
+> Point 8 now has a test, see the [small-items report](followup-small-items-report.md), item b.
+
 1. **Ray hits only.** `SensorMap` takes polarized `TraceResult`s. Polygon beams
    are not supported.
 2. **No coherent sensor.** Fields of overlapping beams are not projected before

@@ -8,6 +8,10 @@ surface's own slope. Both are available as the opt-in `PowerRule::SurfaceNormal`
 The default stays `PowerRule::Parabolic`, as decided for 0.2.x. On the Cooke
 triplet the two rules give the same yield within the sampling error.
 
+> **2026-12-24:** figures here that use pseudo-random points were taken before those
+> points got their own seed domain. The same seeds now give slightly different numbers.
+> Old and new values are in the [small-items report](followup-small-items-report.md), item a.
+
 ## Derivation
 
 Let the vertex curvature change by Δc with the vertex held, r the distance from
@@ -92,7 +96,7 @@ larger by 1.0102, 1.0023, 1.0286, 1.0041, 1.0000 and 1.0358, surface by surface.
 - The change is one of vertex curvature with the conic constant and higher terms
   held. A best-fit sphere through the departure of an asphere is another reading.
 - Optiland uses the axial sag. Comparisons with it must apply the same Δc.
-- The option has no Python binding; tolerancing has none yet (T5).
+- The option has a Python binding since T5, `taffeta.PowerRule`.
 
 ## Recommendation
 

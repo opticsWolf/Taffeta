@@ -110,6 +110,9 @@ Regression checks run on the shared checkout:
 
 ## 3. Approximations and outstanding gaps
 
+> **2026-12-24:** the [coherent detector report](coherent-detector-report.md)
+> replaces points 1 and 6 and the sensor part of point 3.
+
 1. **Cell cross-term quadrature.** Diagonal power overlap is exact polygon–cell
    area. Cross terms use the exact polygon intersection of the two footprints
    with the cell, but evaluate the optical-path difference at each connected

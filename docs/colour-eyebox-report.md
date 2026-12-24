@@ -3,6 +3,10 @@
 Date: 2026-12-14
 Branch: `opticsWolf/colour-cells` (on top of `092b8c5`)
 
+> **2026-12-24:** figures here that use pseudo-random points were taken before those
+> points got their own seed domain. The same seeds now give slightly different numbers.
+> Old and new values are in the [small-items report](followup-small-items-report.md), item a.
+
 ## 1. Architecture Summary
 
 - **CIE metrology & McCamy validity helpers (`crates/taffeta-color`):**

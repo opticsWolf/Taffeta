@@ -13,14 +13,12 @@ reports for the earlier development phases.
 - **Detector coverage.** Coherent and partially coherent deposits currently
   require polarized, unmerged M1 footprints. Merged traces lack a per-beam
   field and the phase trace refuses them. Stochastic tracers remain outside
-  the implementation. D1 landed for polarized point hits. Applying its plane
-  projection, obliquity and analyzer before coherence summation is still open.
+  the implementation. Since 2026-12-24 `CoherenceDetector::with_sensor` applies
+  D1's projection, response and obliquity to each beam before the sum.
 - **Spatial integration.** Diagonal power uses exact polygon–cell overlap.
-  Interference uses exact overlap geometry with one OPL evaluation at the
-  centroid of each connected overlap. This is exact for equal phase gradients,
-  including the replicated pupil-expander fixture. Crossing directions incur
-  second-order quadrature error as phase varies across the cell. An exact
-  polygon-exponential integral remains unimplemented.
+  Interference used one OPL evaluation at the centroid of each overlap, exact
+  for parallel beams only. Closed 2026-12-24: the phase integral over the
+  overlap is exact for crossing beams too.
 - **Spectrum.** Partial coherence uses a symmetric Gaussian in wavenumber and
   a narrowband wavelength-to-wavenumber FWHM conversion. Tabulated and
   asymmetric spectra, caller-supplied coherence functions and their complex
@@ -32,13 +30,13 @@ reports for the earlier development phases.
   The incoherent bit-identity fixture used one detector. The coherence
   accumulator filters by detector ID, while the general cell map can include
   more than one detector.
-- **Scale.** Each accumulation retains beams and recomputes the map. Throughput
-  and memory on large multi-source sweeps remain unmeasured. Incremental or
-  cached accumulation is a possible follow-up if that workload needs it.
+- **Scale.** Closed 2026-12-24: deposits are incremental, and
+  `accumulate_complete_group` keeps no beams. Quiet-machine timings are open.
 - **Status correction.** The phase-only report predates detector overlap
   integration, common-frame Jones/Stokes readout, spectral coherence weighting
   and the laser/LED pupil-expander check. The coherence report supplies those
-  results. The crossing-beam and sensor limitations above still apply.
+  results. The [coherent detector report](coherent-detector-report.md) closes
+  its crossing-beam and sensor limitations.
 
 [D2 phase tracking](d2-beam-phase-report.md) ·
 [D2 detector coherence](d2-coherence-report.md)
@@ -46,8 +44,9 @@ reports for the earlier development phases.
 ## A2 · D1 projecting sensor
 
 - **Inputs.** The opt-in Rust sensor consumes polarized point hits on a plain,
-  planar absorbing detector with one fixed normal. Polygon beams, coherent
-  sums and curved sensors are outside this implementation. The sensor
+  planar absorbing detector with one fixed normal. Polygon beams and coherent
+  sums are covered by `CoherenceDetector::with_sensor`. Curved sensors are
+  outside this implementation. The sensor
   evaluates its own optional interface response. The caller supplies
   wavelength for that response because a hit does not carry wavelength.
 - **Polarimetry.** Mosaic recovery assumes one Stokes vector and uniform
@@ -55,12 +54,13 @@ reports for the earlier development phases.
   unimplemented. At oblique incidence the recovered Stokes vector describes
   the field projected onto the sensor plane.
 - **Sensor physics and verification.** The model uses a normalized complex
-  refracted p axis for absorbing sensor media, which has no focused test.
+  refracted p axis for absorbing sensor media. Since 2026-12-24 a test checks it
+  against independent complex Fresnel equations to 1e-12.
   Microlenses, crosstalk, quantum efficiency and noise are outside the model.
   Python bindings and a throughput benchmark remain open.
-- **Integration.** O1 has landed. The proposed follow-up is to expose the
-  projected Jones field to `CoherenceDetector` within its existing coherence
-  groups and test crossing-angle fringe contrast. The D1 normal-incidence,
+- **Integration.** Closed 2026-12-24: the projected field enters
+  `CoherenceDetector`, and fringe contrast against crossing angle matches the
+  closed form. The D1 normal-incidence,
   oblique closed-form and mosaic acceptance checks passed for the point-hit
   implementation.
 
@@ -175,11 +175,13 @@ reports for the earlier development phases.
 - **Statistical coverage.** Wilson yield and pooled order-statistic intervals
   have nominal independent-trial coverage. Scrambled Sobol trials within one
   scramble are dependent. Yield also reports the standard error across
-  independent scrambles. The 78.0% Cooke yield used best axial wavefront focus
-  and illustrative limits, with nominal interval 76.7–79.2%.
+  independent scrambles. The 77.8% Cooke yield used best axial wavefront focus
+  and illustrative limits, with nominal interval 76.5–79.0%. It read 78.0%
+  before the seed fix of 2026-12-24.
 - **Sobol acceptance and bounds.** The 15-dimensional follow-up met the 2×
   trial-count target for the Cooke 90th-percentile estimate. The 27- and
-  39-dimensional variance ratios were 1.8–3.6 with about 25% relative
+  39-dimensional variance ratios are 1.4–5.1 (1.8–3.6 before the seed fix of
+  2026-12-24) with about 25% relative
   uncertainty. At 39 dimensions the 32 strongest dimensions use Sobol and
   the remainder use pseudo-random draws. The measured improvement is
   workload-dependent.
@@ -189,8 +191,8 @@ reports for the earlier development phases.
   explanation. The one-thread Cooke wavefront trial rose from 133 µs to
   755 µs with six irregular surfaces. The 32-thread run measured about
   10,600 trials/s with paraxial focus and 710 trials/s with best-focus search.
-- **Deferred work.** T5 Python bindings, T6 inverse budgeting and T7b drawing
-  sheets remain open. T7a schema work is already in place for P1/P2. Its P3
+- **Deferred work.** The T5 [Python bindings](t5-python-tolerancing-report.md)
+  landed on 2026-12-24. T6 inverse budgeting and T7b drawing sheets remain open. T7a schema work is already in place for P1/P2. Its P3
   schema work is on demand. The drawing sheet depends on A8's SVG-to-PDF
   path. Python runtime tests were outside the T2–T4 worker run.
 

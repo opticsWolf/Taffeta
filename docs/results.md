@@ -2900,7 +2900,7 @@ means a plate or facet array whose surfaces the beam tracer accepts.
 | Launching a beam through an in-coupling prism | `IncouplingPrism::at_face(..)` + `FacetArray::attach`, with `GuidedBeam::Momentum` or `Angle`; one refractive interface that replaces the wall or fills an open edge and keeps its id | plate front / prism back; a 1.40 design momentum arrives at `1.3999999999999997` over five launch rays; a tilted launch that cannot cross into the plate is refused by name (§5.25, §5.26) |
 | A scalar or spectral re-weight table whose delivered paths meet one event key at more than one incidence angle | incidence-aware scalar table: defaults per cos θ and side, overrides still broadcast per `EventKey`, conflicting delivered queries refused by name, `FACET_SCALAR_DEPTH = 14` | depth 10–14 exact: scalar cell errors `1.73e-18` (None) and `3.64e-17` (Signature), spectral XYZ `2.60e-18`; compact table evaluation `0.47–0.76×` baseline, bytes reduced `17–26 %`, build `1.03–1.21×` and bytes `1.05–1.25×` against `d5b98f6` (§5.27) |
 | Polarization summed at a detector or eyebox | transport each hit to the detector x/y frame before summing: cached 2×2 rotation of the incidence Stokes with the handedness sign; exact `+z` skips it | two y-polarized beams give `(1, −1, 0, 0)`; Malus law to `1e-14`; S0 byte-identical; rotation matches field projection to `1.14e-15` on `6,144` hits; deposit `6.1348 µs` per 366 hits against `8.1448` before (§5.28) |
-| Coherent or partially coherent detection, or a projecting sensor | D2 adds opt-in detector-cell Jones summation and Gaussian partial coherence to polarized, unmerged M1. D1 adds an opt-in projecting sensor for polarized point hits on a plain, planar absorbing detector with one fixed normal; it has no Python binding and is not yet wired into `CoherenceDetector`. | Incoherent deposit is bit-identical, two-path visibility matches the analytic 0.8, and pupil-expander interference modulation is 0.741096 for the laser and below `4e-16` for the LED. D1 normal-incidence parity, oblique closed form and mosaic recovery pass to `1e-13`, and the thin-film sensor matches the Airy formula to `1e-9`. See [D2 coherence report](d2-coherence-report.md) and [D1 sensor report](d1-sensor-report.md). |
+| Coherent or partially coherent detection, or a projecting sensor | D2 adds opt-in detector-cell Jones summation and Gaussian partial coherence to polarized, unmerged M1. D1 adds an opt-in projecting sensor for polarized point hits on a plain, planar absorbing detector with one fixed normal; `CoherenceDetector::with_sensor` applies it before the coherent sum. Neither has a Python binding. | Incoherent deposit is bit-identical, two-path visibility matches the analytic 0.8, and pupil-expander interference modulation is 0.741096 for the laser and below `4e-16` for the LED. D1 normal-incidence parity, oblique closed form and mosaic recovery pass to `1e-13`, and the thin-film sensor matches the Airy formula to `1e-9`. See [D2 coherence report](d2-coherence-report.md) and [D1 sensor report](d1-sensor-report.md). |
 
 ### 5.30 Projecting sensor response (D1)
 
@@ -2917,16 +2917,15 @@ additional pixel acceptance. All numbers below are from the
 [D1 sensor report](d1-sensor-report.md), which records 11 passing sensor tests.
 
 Limits: polarized point hits on a plain, planar absorbing detector with one
-fixed normal; polygon beams, coherent sums and curved sensors are outside this
-implementation. There is no Python binding and no throughput measurement. The
+fixed normal; curved sensors are outside this implementation. Polygon beams and
+coherent sums go through `CoherenceDetector::with_sensor` (§5.34). There is no Python binding and no throughput measurement. The
 sensor evaluates its own optional interface response, with wavelength a caller
 argument. Mosaic recovery assumes one Stokes vector and uniform illumination
 across the tile, with no demosaicing or response inversion; recovered Stokes
 vectors describe the in-plane field. Absorbing sensor media use the normalized
-complex refracted p axis with no focused test, and microlenses, crosstalk,
-quantum efficiency and noise are not modelled. `SensorMap` adds powers only and
-leaves D2 isolation and `CoherenceDetector` untouched; exposing the projected
-Jones field to `CoherenceDetector` remains a follow-up.
+complex refracted p axis, checked against independent complex Fresnel equations
+to `1e-12` (`tests/sensor_absorbing.rs`). Microlenses, crosstalk,
+quantum efficiency and noise are not modelled. `SensorMap` adds powers only.
 
 #### Reference values
 
@@ -2950,9 +2949,9 @@ No throughput measurement was taken (D1 report §4).
 
 | What was tried | Result | Impact | Decision | Source |
 |---|---|---|---|---|
-| Polygon beams, coherent sums and curved sensors | outside this implementation; only polarized point hits on a plain planar absorber | D1 does not project overlapping fields before they interfere; steep crossing angles can change p-polarized fringe contrast | follow-up: expose the projected Jones field to `CoherenceDetector` | [D1 sensor report](d1-sensor-report.md) §4, §5 |
+| Polygon beams, coherent sums and curved sensors | `SensorMap` takes only polarized point hits on a plain planar absorber | polygon beams and coherent sums need the coherent detector | beams and coherent sums done in `CoherenceDetector::with_sensor` (§5.34); curved sensors not planned | [D1 sensor report](d1-sensor-report.md) §4, §5 |
 | Mosaic demosaicing and response inversion | not implemented; recovery assumes one Stokes vector and uniform illumination across the tile | polarimetric recovery is limited to a uniformly lit tile, and recovered Stokes describes the in-plane field | documented limit | [D1 sensor report](d1-sensor-report.md) §4 |
-| Absorbing sensor media | normalized complex refracted p axis; no focused test | model is unverified for that case | documented limit | [D1 sensor report](d1-sensor-report.md) §4 |
+| Absorbing sensor media | normalized complex refracted p axis; tested since 2026-12-24 for `4.15 + 0.044i` and `0.6 + 3i`, 0–80° | worst error `1.1e-15` | verified | [small-items report](followup-small-items-report.md) b |
 | Python bindings and throughput benchmark | not built | D1 is Rust-only and unmeasured | open | [D1 sensor report](d1-sensor-report.md) §4 |
 
 ### 5.31 ISO 10110 tolerancing (T1–T4)
@@ -2974,14 +2973,14 @@ cases and 3 metrics at `1e-11 mm`.
 | T1 zero perturbation and finite-difference slopes | zero perturbation bit-identical; centre-thickness slope `1.298427620977e-3` and front-radius slope `3.409398846577e-2` match directly built systems | bit for bit; derivative at `h = 1e-5 mm` | `zero_perturbation_is_bit_identical_to_nominal`, `a_single_perturbation_matches_a_finite_difference_sensitivity` | [T1 report](t1-perturbation-report.md) §3.1, §3.3 |
 | Cooke single-error changes against Optiland | 12 cases, 3 metrics | 1e-11 mm | `single_errors_change_the_triplet_as_optiland_says` | `209e160e` |
 | Form PV and RMS over D against the callout | within 0.15 % for B and C, 0.8 % for A | 0.5 %, 0.8 % | `form_errors_have_the_height_the_callout_states` | `209e160e` |
-| Monte Carlo spread against RSS at 10 % | 1.2 % at 512 trials | 10 % | `small_tolerances_add_up_as_the_sensitivities_predict` | `209e160e` |
-| Cooke yield, 256 trials | `0.738 [0.681, 0.788]` | interval | `the_cooke_yield_carries_an_interval` | `209e160e` |
+| Monte Carlo spread against RSS at 10 % | 1.6 % at 512 trials | 10 % | `small_tolerances_add_up_as_the_sensitivities_predict` | `209e160e` |
+| Cooke yield, 256 trials | `0.730 [0.673, 0.781]` | interval | `the_cooke_yield_carries_an_interval` | `209e160e` |
 | Form B / Form C PV over D | 273.032 nm for a 273.035 nm callout; 136.511 nm for 136.518 nm | — | report §4 | `209e160e` |
 | Form A PV over D, R = 100 mm, D = 20 mm | 825.29 nm for 819.11 nm (`+0.75 %`) | — | report §4 | `209e160e` |
 | Monte Carlo percentiles against independent Optiland run | nine percentiles agree within their 95 % intervals | 95 % intervals | report §4 | `209e160e` |
-| Cooke yield, 4096 trials, best axial wavefront focus, illustrative limits | `0.780 [0.767, 0.792]`; standard error from scrambles `0.0027` | interval | report §5 | `209e160e` |
+| Cooke yield, 4096 trials, best axial wavefront focus, illustrative limits | `0.778 [0.765, 0.790]`; standard error from scrambles `0.0044` | interval | report §5 | `209e160e` |
 | First-surface centering defect in T1 | spot change for 1′ tilt wrong by up to `3.5e-6 mm` on a `9.5e-5 mm` change; fixed with `ResolvedSystem::object_frame` | — | `an_error_on_the_first_surface_does_not_move_the_object` | `209e160e` |
-| Sobol against pseudo-random trials | meets the twofold trial-count target at 15 dimensions; variance ratios `1.8–3.6` at 27 and 39 dimensions with about 25 % relative uncertainty; past 32 dimensions the 32 strongest use Sobol and the rest pseudo-random | — | report §5 | `209e160e` |
+| Sobol against pseudo-random trials | meets the twofold trial-count target at 15 dimensions; variance ratios `1.4–5.1` at 27 and 39 dimensions with about 25 % relative uncertainty; past 32 dimensions the 32 strongest use Sobol and the rest pseudo-random | — | report §5 | `209e160e` |
 
 #### Benchmarks
 
@@ -2990,6 +2989,14 @@ Two wavefront metrics per trial with the paraxial compensator, one thread:
 six surfaces. On all 32 threads the irregularity run makes about `10,600`
 trials per second with the paraxial compensator and `710` with the best-focus
 search. See the [T2–T4 tolerancing report](t2-t4-tolerancing-report.md) §5.
+
+The statistical figures above were repeated after pseudo-random points got their
+own seed domain (`4974c6a3`); the old ones are in the
+[small-items report](followup-small-items-report.md).
+
+**From Python.** The model, its options and results are bound since `b840d093`.
+11,265 floats equal the Rust ones bit for bit (`tests/test_tolerance.py`). See the
+[T5 report](t5-python-tolerancing-report.md).
 
 #### Rejected or missed
 
@@ -3076,6 +3083,27 @@ migration parity.
 | Air-spaced erector migration | the two air-spaced erectors still use their earlier merge path; their oracle passes are evidence for their prescriptions | not yet moved onto `AssemblyBuilder` | open follow-up | [follow-up register](implementation-0.2.0-worker-followups.md) §P3 |
 | P4 general concave solids | vertices plus face loops, non-convex planar polygons, manifold checks and signed-volume orientation are not built | no concave part has been needed | on demand | [follow-up register](implementation-0.2.0-worker-followups.md) §"Related planned work"; plan §P4 |
 
+### 5.34 Coherent detector: exact crossing beams and projecting sensor
+
+Errors are relative to the incoherent energy of the cell. All numbers are from the
+[coherent detector report](coherent-detector-report.md).
+
+| Quantity | Value | Tolerance | Commit |
+|---|---|---|---|
+| Incremental deposit against a full recompute | `3.1e-14` | `1e-12` | `176028ee` |
+| Beams kept with `accumulate_complete_group` | 0 | — | `176028ee` |
+| Two crossing beams against the analytic cell average, `1e-7` to 100 fringes per cell | `1.4e-13` | `1e-12` | `39e21b15` |
+| Total energy against cell size | `2.1e-14` | `1e-12` | `39e21b15` |
+| p fringe contrast against crossing angle, with the sensor | `9.7e-15` | — | `a86abb48` |
+| Sensor power ledger | `2.2e-16` | `1e-12` | `a86abb48` |
+
+Before `39e21b15` the phase was read once per overlap. For crossing beams with
+about a fringe or more per cell that was wrong by up to 1.4 times the incoherent
+energy. Parallel beams, including the pupil expander, were not affected.
+
+The deposit is about 70–90 times faster at 128 source points. That was measured on
+a loaded machine and is to be repeated.
+
 ## 6. Open targets
 
 Targets from the plan that are not met, with the best measured value so far and
@@ -3105,12 +3133,12 @@ what would move them.
 | `obvhs` above ~250 surfaces as a default broad phase | `602e3b1`, report §9 | feature `obvhs` off and `Bvh` default; 1.2–1.4× faster above ~250 surfaces, half memory, 3.2× slower on the 43-surface cascade; hybrid walk and `x86-64-v3` not measured | **opt-in experiment; not default** | a per-scene-shape selector, a hybrid walk (wide node test, children popped by entry distance), then `target-cpu=x86-64-v3` |
 | Incidence-aware scalar table's build cost and retained bytes | `acb5f6b`, `b12f53d` | against `d5b98f6`: build 1.03–1.21× and bytes 1.05–1.25× after optimization; evaluation is 0.68–0.96× | **open overhead, accepted for exactness** | a cheaper representation of the exact per-incidence history; coarser keys and delayed promotion were rejected for exactness (§5.27) |
 | Detector Stokes deposit cost, O1 | 0.2.0 Wave 3 | Consecutive hits sharing a direction and a bin are summed in the incidence basis and rotated once in `Eyebox::accumulate` (`SubBin::Nearest`). Energy and `S0` are bit-identical; `S1`–`S3` agree with the per-hit path to `4.9e-17` of `S0`. Paired after/before `0.70`, `0.69`, `0.74` over three runs on a loaded machine; `6.27 → 4.07 µs` per 366 hits in one quieter run. | **done** | Quiet repeat of the release code on 2026-12-24: `6.135 → 4.023 µs` per 366 hits, paired `0.656`, `0.660`, `0.660`, within 3 % of `3.916 µs` (§5.28). Gain depends on run length, cloud-in-cell has no speedup, and hits that change direction or bin every time have not been timed. See [O1 Stokes report](o1-stokes-report.md). |
-| D1 projecting sensor response, D2 coherent and partially coherent detection | 0.2.0 Waves 1 and 3 | D2 coherently sums M1 footprints with matching wavelength, source point and polarization tags; fringe visibility, average energy and both Gaussian coherence limits passed. D1 adds an opt-in `ProjectingSensor` for polarized point hits on a plain, planar absorbing detector with one fixed normal; it has no Python binding. | **D1 implemented for polarized point hits; D2 implemented** | D1 does not support polygon beams, coherent sums or curved sensors; it evaluates its own optional interface response, with wavelength a caller argument. Applying D1's projection before coherence summation in `CoherenceDetector` is still open. See [D1 sensor report](d1-sensor-report.md) and [D2 coherence report](d2-coherence-report.md). |
-| Monte Carlo manufacturing tolerances (T1–T5) | 0.2.0 Waves 2 and 3 | T1 landed material, sag, local break/return and sequential perturbation hooks. T2–T4 add the Format 1 tolerance model, random builds, yields and confidence intervals: Cooke single-error changes match Optiland to `1e-13 mm` (`2.8e-9 mm` for stop tilt), nine Monte Carlo percentiles agree within their 95 % intervals, the 10 % Monte Carlo spread agrees with RSS within `0.4 %`, and Sobol meets the twofold trial target at 15 dimensions (`1.8–3.6` variance ratios at 27 and 39 dimensions). | **T1–T4 implemented; T5 Python bindings, T6 inverse budgeting and T7b drawing sheets open** | The `78.0 %` Cooke yield (`76.7–79.2 %` nominal interval) uses illustrative limits and best axial wavefront focus. Form A uses the plan's parabolic height rule `Δc = 8·ΔPV/D²`, which differs from exact axial sag by `0.75 %` at R = 100, D = 20 mm and up to `11 %` on the steep Cooke surface; the parabolic rule is kept for 0.2.x. See [T1 report](t1-perturbation-report.md) and [T2–T4 report](t2-t4-tolerancing-report.md). |
+| D1 projecting sensor response, D2 coherent and partially coherent detection | 0.2.0 Waves 1 and 3 | D2 coherently sums M1 footprints with matching wavelength, source point and polarization tags; fringe visibility, average energy and both Gaussian coherence limits passed. D1 adds an opt-in `ProjectingSensor` for polarized point hits on a plain, planar absorbing detector with one fixed normal. `CoherenceDetector::with_sensor` projects each beam before the sum, and crossing beams are integrated exactly (§5.34). | **D1 and D2 implemented**; Python bindings open | Curved sensors are not supported. D1 evaluates its own optional interface response, with wavelength a caller argument. See [D1 sensor report](d1-sensor-report.md) and [D2 coherence report](d2-coherence-report.md). |
+| Monte Carlo manufacturing tolerances (T1–T5) | 0.2.0 Waves 2 and 3 | T1 landed material, sag, local break/return and sequential perturbation hooks. T2–T4 add the Format 1 tolerance model, random builds, yields and confidence intervals: Cooke single-error changes match Optiland to `1e-13 mm` (`2.8e-9 mm` for stop tilt), nine Monte Carlo percentiles agree within their 95 % intervals, the 10 % Monte Carlo spread agrees with RSS within `0.5 %`, and Sobol meets the twofold trial target at 15 dimensions (`1.4–5.1` variance ratios at 27 and 39 dimensions). T5 binds it in Python, bit-identical to Rust. | **T1–T5 implemented; T6 inverse budgeting and T7b drawing sheets open** | The `77.8 %` Cooke yield (`76.5–79.0 %` nominal interval) uses illustrative limits and best axial wavefront focus. Form A uses the plan's parabolic height rule `Δc = 8·ΔPV/D²`, which differs from exact axial sag by `0.75 %` at R = 100, D = 20 mm and up to `11 %` on the steep Cooke surface; the parabolic rule is kept for 0.2.x. See [T1 report](t1-perturbation-report.md) and [T2–T4 report](t2-t4-tolerancing-report.md). |
 | Ghost analysis, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | Ghost analysis landed for second-order, rotationally symmetric refracting paths with mean s/p reflectance: 45 ghosts on 10 surfaces screened in `22.3 µs` median; doublet hand-derived conjugates agree to `1e-11`, the non-sequential trace to `1e-10 mm` and `1e-12` in power; an internal focus is flagged at `9.302 mm` against paraxial `9.310 mm`. `taffeta-export` (GLB) and T7b remain not started; T7a (the Format 1 gaps) is done, and the multi-line spectral source with hero wavelengths landed as `092b8c5`. | **ghost analysis implemented for second order; export and T7b not started** | Ghosts are second-order and rotationally symmetric only: fourth order and above, polarized reflectance, mirrors, gratings, thin lenses, gradient media, negative gaps, coordinate breaks, astigmatic lenses and Python bindings are outside it. No published doublet number was reproduced and coated-screen timing was unmeasured. See [ghost analysis report](ghost-analysis-report.md). |
 | Laser gain models G1–G4 | deferred stage | designed only | **deferred by the owner** | — |
 | Publish the Python wheel to PyPI | owner's decision | nothing published; no token in the workflow | **owner's call** | — |
-| G2's 10× verdict: which deterministic row to charge against | G2 report asks the plan to record it | 7× against the 1 % cutoff row, 2.6× against the 0.1 %-converged row (`2e-9`, 310 610 hits/ray, 204 ms, 0.029 %) | **ambiguous** | one sentence in the plan; the choice moves the verdict between 7× and 2.6× |
+| G2's 10× verdict: which deterministic row to charge against | G2 report asks the plan to record it | charged against the deterministic run at the coarsest cutoff within 1 % RMS of the converged map (`1e-7`, 73.7 ms), because the draw also stops at 1 % RMS. Against the converged row (`2e-9`, 310 610 hits/ray, 204 ms, 0.029 %) it would be 2.6× | **missed by 7×** (the draw is 1.4× faster) | settled 2026-12-24, [small-items report](followup-small-items-report.md) e |
 | `PupilSampling` alias for `PupilPattern` | K4 review nit | C2 removed the Rust alias and migrated its caller. Python already exposed `PupilPattern`. | **closed in 0.2.0 C2** | [C2 cleanup report](c2-cleanup-report.md) |
 | Runtime AVX2 packet dispatch in the baseline build | 0.2.0 Wave 2 | Four-lane SIMD dispatched once per bundle on CPUs meeting pulp’s V3 feature check. The Cooke bundle ran 4.80× faster than the forced-scalar Rust path. Runtime AVX2 was 1.41× faster than the portable SIMD fallback. | **implemented** | Cross-dispatch agreement within `1e-12`. The installed Windows wheel measured 5.24× between its packet-backed spot and scalar trace APIs on the same rays. See the [B2 SIMD report](b2-simd-report.md). |
 | Display colour through the viewer (the spectral colour dashboard) | plan §"Display colour through navette" | landed as `a272d66`: D65, LED-triplet and laser-triplet sources, the source spectrum, the true-colour eyebox image with exposure, Δu′v′/ΔE00/luminance/CCT heatmaps with JND contours, the u′v′ diagram with a white-centred inset, and the summary with 95 % intervals; hero runs on the background executor and can be cancelled; chroma-only ΔE00 reads `3.89` against `48.7` for the full value | **met**, with the review folded in | the captures' frame cadence is a two-interval sample, and the plan's own section is not marked done — `viewer/taffeta-viewer/colour-report.md` is the record |
@@ -3631,7 +3659,7 @@ and tests.
 Things a later revision should pick up:
 
 - M1c is done (`a754dce`), and T1–T4 tolerancing plus the D1, D2, O1 and A7
-  work have landed; §6 now names T5 Python bindings, T6 inverse budgeting,
+  work have landed, and T5 Python bindings; §6 now names T6 inverse budgeting,
   T7b drawing sheets, export and the remaining items. The
   hero-wavelength source, colour per eyebox cell and the viewer's colour
   dashboard are done (`092b8c5`, `5980505`, `a272d66`), and what they leave is
@@ -3642,7 +3670,6 @@ Things a later revision should pick up:
   KDE rather than by routing it to tubes or differentials.
 - A second curved or freeform bench for L3, which currently rests on one curved
   plate and one point source.
-- The G2 row-charge ambiguity in §6, which wants one sentence in the plan.
 - Any re-measurement of the M1/M1b ratios on an idle machine, which would settle
   the §7 rows 1 and 2, and of M2's 1.47× against a tabulated baseline, which
   would settle row 16.
@@ -3661,7 +3688,11 @@ Things a later revision should pick up:
   `1.03–1.21×` and bytes `1.05–1.25×` against `d5b98f6`; O1 direction-and-bin
   rotation is implemented in `Eyebox::accumulate`, with paired ratios `0.70`,
   `0.69`, `0.74` on a loaded machine and `6.135 → 4.023 µs` on a quiet one.
-  D2 detector summation is available for polarized, unmerged M1. D1 projecting
-  sensor is implemented for polarized point hits on a planar detector and has
-  no Python binding; wiring its projected field into `CoherenceDetector`
-  remains open.
+  D2 detector summation is available for polarized, unmerged M1, with the D1
+  projecting sensor applied before the sum (§5.34). Neither has a Python binding.
+- The pseudo-random rows of §5.18, §5.19 and the sampled-source sections were
+  measured before those points got their own seed domain (`4974c6a3`). The
+  [small-items report](followup-small-items-report.md) lists the
+  repeated values; none changes a verdict. Two long sweeps are still to be run.
+- The facet-array times quoted from milestone report §17.4, §17.5 and §17.9 (14.8,
+  26.1, 13.4, 22.43 and 169.33 ms among them) predate the coupler fix `bd4f01d`.

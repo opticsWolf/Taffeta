@@ -3,6 +3,10 @@
 Date: 2026-12-14
 Branch: `opticsWolf/hero` (branched from `main` `7b8e987`)
 
+> **2026-12-24:** figures here that use pseudo-random points were taken before those
+> points got their own seed domain. The same seeds now give slightly different numbers.
+> Old and new values are in the [small-items report](followup-small-items-report.md), item a.
+
 ## 1. Architecture Summary
 
 - **Multi-line `SpectralSource` (`crates/taffeta-core/src/sampling/spectral.rs`):**

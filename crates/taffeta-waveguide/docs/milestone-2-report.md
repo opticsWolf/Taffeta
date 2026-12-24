@@ -2036,7 +2036,7 @@ they appear.** Putting the in-coupler's two media the right way round
 (`docs/coating-side-report.md` §6) moved the guided beam from the 50.56° this
 section was measured at to its design 53.13°, which changes the tree (§17.2) and
 the reference's ledger (§17.3); both are re-run here, with the old rows kept beside
-them. The wall-clock tables (§17.3's error against time, §17.4, §17.5 and §17.9)
+them. The wall-clock tables (§17.3's error against time, §17.4, §17.5 and §17.9, and what §17.6 and §17.7 derive from them)
 are **as first measured**, at the pre-fix launch, because re-benching is a
 measurement session of its own and this machine is no longer idle; the design
 table of §17.1 and the fixture's film are updated in place, since the film itself

@@ -1,7 +1,15 @@
 # Taffeta 0.2.x follow-up plan (drafted 2026-12-24)
 
 Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Wave 1
-and F6 group 1 are in progress.
+and F6 group 1 are implemented and merged into `dev`; F4 stays open until its
+first run on GitHub passes. Wave 2 is next.
+
+| Done | Report |
+|---|---|
+| F1, F2, F3 | [coherent detector](coherent-detector-report.md) |
+| F4, workflow written | [Rust CI](rust-ci-report.md) |
+| F5 a–e | [small items](followup-small-items-report.md) |
+| F6 group 1 | [Python tolerancing](t5-python-tolerancing-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
 the worker reports behind it and the open rows of
@@ -89,8 +97,9 @@ person does them, in this order.
 ### F3. Projecting sensor on the coherent detector
 
 - **Problem.** Fields are rotated into the detector plane, not projected onto it.
-  At steep crossing angles this gives the wrong fringe contrast for p-polarized
-  light.
+  For p-polarized light this gives the wrong fringe contrast when the two beams
+  arrive at different incidence angles. A symmetric pair keeps full contrast and
+  only loses signal.
 - **Change.** An optional `ProjectingSensor` on `CoherenceDetector`.
   `ProjectingSensor::expose` already returns the projected field. Three points
   need care:
@@ -136,23 +145,33 @@ it lands.
 | d | **Facet-array timings.** The coating-side report says §17.4–§17.9 of the milestone report were measured before the coupler fix | each number is found in `results.md` and either already repeated, marked as old, or added to F7 |
 | e | **G2 verdict.** `results.md` leaves open which deterministic run the roulette comparison uses, giving 7× or 2.6× | one reference is named, with the reason |
 
+Found during F5 and still open:
+
+- **Hero ray seeds.** Ray *i* of base seed `s` has the same stream as ray *i − 1*
+  of base seed `s + 0x9E37_79B9_7F4A_7C15`. No caller in the repository uses such
+  a pair. Deriving the seeds with `Rng::stream_seed(base, i)` removes it and moves
+  the hero roulette numbers. Size S, Wave 2.
+
 ## Wave 2: Python and measurements
 
 ### F6. Python bindings
 
 None of these can be used from Python today. Order by use:
 
-1. **Tolerancing (T5):** `ToleranceModel`, its findings, options including
+1. **Tolerancing (T5), done:** `ToleranceModel`, its findings, options including
    `PowerRule`, compensators, sensitivity, `MonteCarlo`, yields and intervals.
    The files are separate from Wave 1, so this can start early.
-2. **Detectors:** `CoherenceDetector`, `CoherenceMode`, the phase trace,
-   `ProjectingSensor`, `Analyzer` and `SensorMap`. Wait for F1–F3.
+2. **Detectors:** `CoherenceDetector` with `accumulate_complete_group`,
+   `with_sensor`, `signal_map`, `channel` and `CoherenceLedger`; `CoherenceMode`,
+   the phase trace, `ProjectingSensor`, `Analyzer` and `SensorMap`.
 3. **Coatings and prisms:** `MetalMirror`, `optimize_phase_coating`, roof and
    reflector coatings, the prism pupil bridge and `JonesPupil`.
 4. **Ghosts:** `GhostAnalysis`, `GhostScreen` and `GhostOptions`.
 5. **Hero footprints:** `detector_footprints` and
    `irradiance_map_hero_differentials`.
 6. **Assemblies:** `AssemblyBuilder`.
+7. **Documents (optional):** read and write Format 1 in general. Today Python can
+   only load a document as a `ToleranceModel`.
 
 **Done when**, for each group: arrays come back as NumPy, long runs release the
 GIL, Python results equal Rust results, stubs pass `mypy --strict` and
@@ -171,7 +190,11 @@ On a quiet machine, three runs, median and spread.
 | Differentials on a curved plate, on against off | the present bench reads 0.88–0.90× and does not isolate the cost |
 | Jones pupil bridge and ridge mask | never timed |
 | Ghost screen with coated surfaces | 55 coating queries for ten surfaces, never timed |
-| `ProjectingSensor` against the ordinary eyebox | never timed |
+| `ProjectingSensor` against the ordinary eyebox, and on the coherent detector | never timed |
+| Coherent detector, 1, 16 and 128 source points | measured on a busy machine only |
+| Partially coherent detector at many fringes per cell | never timed |
+| Facet arrays: milestone report §17.4, §17.5 and §17.9 | measured before the coupler fix of 2026-12-17 |
+| `k3_b1_table` and `k3_uniformity_calibration_sweep` | their pseudo-random figures moved with the seed fix; each takes over ten minutes |
 | O1 when direction or bin changes with every hit | tested for correctness, not timed |
 | PGO wheel: several workloads, all threads, and Linux | the +10.3 % is one workload on one thread on Windows |
 
@@ -233,7 +256,7 @@ checked against a real copy, see [decision 4](#decisions).
 | | Task | State |
 |---|---|---|
 | R1 | Bring `main` up to `v0.2.0` | done 2026-12-24, fast-forward |
-| R2 | Remove finished workspaces: `form-power-normal`, `p3-oracle`, `p3-shared-face`, `taffeta-020-handoff` and the four `wave3-*` | approved; all eight were clean, without stashes and fully merged on 2026-12-24 |
+| R2 | Remove finished workspaces: `form-power-normal`, `p3-oracle`, `p3-shared-face`, `taffeta-020-handoff` and the four `wave3-*` | done 2026-12-24; all eight were clean, without stashes and fully merged. Their branches are kept |
 | R3 | Publish to PyPI | not before F4 is green, the wheel workflow passes and F6 groups 1 and 2 are in. Needs the owner's go-ahead at that point |
 
 ## Order and file ownership

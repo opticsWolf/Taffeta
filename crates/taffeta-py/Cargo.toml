@@ -17,8 +17,8 @@ publish           = false
 name = "_taffeta"
 crate-type = ["cdylib"]
 # The Rust test suite must run on a machine without a Python interpreter, so this
-# crate carries no Rust test target: `cargo test --workspace` compiles the cdylib
-# (abi3, nothing links the interpreter) but never links a test binary against one.
+# crate carries no Rust test target, and `cargo test --workspace` does not build it.
+# `cargo check -p taffeta-py` type-checks it.
 # The Python tests live in `tests/` and run through pytest on a built wheel.
 test = false
 doctest = false

@@ -3,6 +3,10 @@
 Date: 2026-12-14
 Branch: `opticsWolf/l4-differentials` (rebased on `main` `c021995`)
 
+> **2026-12-24:** figures here that use pseudo-random points were taken before those
+> points got their own seed domain. The same seeds now give slightly different numbers.
+> Old and new values are in the [small-items report](followup-small-items-report.md), item a.
+
 ## 1. Architecture & Representation Choice
 
 - **Differential state (`taffeta_core::differential`):**
@@ -112,6 +116,6 @@ Interleaved 10 timed runs (+2 warmup) in `--release`, `--test-threads=1`, on an 
 
 - **Keeping `Option<Footprint2D>` on `DetectorHit` and `DIFFERENTIALS = true` in `trace.rs`:** Adding a 48-byte `Option<Footprint2D>` to `DetectorHit`, passing 112-byte `Option<RayDifferential>` by value, and instantiating all 8 const-generic arms in `trace.rs` caused a +6–13 % off-path regression on waveguide roulette/plate loops and +6.8 % on `taffeta-seq` scalar due to struct bloat and LLVM CGU inlining changes. Moving `taffeta-seq` differentials into `differential.rs`, moving `taffeta-waveguide`'s `DIFFERENTIALS = true` dispatch into `trace_diff.rs` (separate CGU), removing `pending_diff` from `LoopScratch`, and storing footprints in an 8-byte `Option<Box<Vec<Footprint2D>>>` on `TraceResult` eliminated every regression.
 - **Epanechnikov vs Gaussian default:** Compact Epanechnikov exhibits ~1–3 % lattice ripple on regular grids from its boundary slope discontinuity, whereas Gaussian (`σ = 0.7`, `cutoff = 3.5 σ`) achieves `< 0.015 %` Poisson-summation ripple (`0.088 %` RMS vs `RayTubes`). Gaussian is the default, with Epanechnikov opt-in.
-- **Seed independence between `StochasticSource` and `TraceConfig::roulette`:** Passing the same `u64` seed to both `StochasticSource::sample_batch` (`Sequence::Pseudo`) and `TraceConfig::roulette` correlates the pupil draw with the first roulette draw; callers should hash/salt the roulette seed relative to the source seed.
+- **Seed independence between `StochasticSource` and `TraceConfig::roulette`:** Passing the same `u64` seed to both `StochasticSource::sample_batch` (`Sequence::Pseudo`) and `TraceConfig::roulette` correlates the pupil draw with the first roulette draw; callers should hash/salt the roulette seed relative to the source seed. **No longer needed since 2026-12-24:** `Sequence::Pseudo` points have their own seed domain.
 - **Open risks:**
   - Near sharp beam edges on a coarse grid, the finite Gaussian footprint width introduces `O(σ h)` edge smoothing compared to M1 exact polygon clipping; when evaluating total energy inside a clipped sub-window that cuts through a bright beam, pad the window or use `RayTubes` / M1 if exact step-edge clipping is required.
