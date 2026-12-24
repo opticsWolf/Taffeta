@@ -209,8 +209,10 @@ Found while writing the benches, both open:
   split child carries about 1/N of its bundle's. In the N-BK7 cascade with 8192
   bundles, a cutoff of 1e-6 dropped 0.8 % of the input at N = 4 and 13 % at N = 8,
   where Y came out 38 % low. The ledger shows the loss in `cutoff`. Document it, or
-  offer a cutoff relative to the launch weight as an opt-in. Also check whether the
-  hero report's cascade figures, taken at 1e-6, are affected. Size S.
+  offer a cutoff relative to the launch weight as an opt-in. The hero report's two
+  cascade comparisons, taken at 1e-6, are not affected: their runs of 1024 bundles
+  drop nothing, and their reference map drops 0.04 % of the input with Y unchanged to
+  1e-6. The entry-prism comparison was not checked. Size S.
 - **Facet-array answers.** The seeded columns of milestone report §17.4, §17.5 and
   §17.9 differ from today's: 40 facets now need 95 batches for 1 %, not 16. The
   coupler fix lies between the two and is the likely cause, but this was not
