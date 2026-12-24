@@ -439,6 +439,10 @@ outline to apply to (`W011`).
    preferred unit from ISO 10110-5:2015 on, and a fringe count is admissible only with a stated
    wavelength. One fringe of surface height is half a wavelength, which is what
    `FormTolerances::in_nanometres` converts with against the effective test wavelength.
+   For A, `taffeta::tolerance` reads that height as a parabola's over the test diameter D and
+   changes the curvature by Δc = 8·ΔPV/D². This is Taffeta's convention, not a quotation of
+   ISO 10110-5. On a steep surface it changes the axial sag by more than the stated height:
+   0.75 % at R = 100 mm, D = 20 mm, and 11 % at R = 16.4 mm, D = 12 mm.
 4. **Datums.** Every `centering` block requires `datum_ref`, and the reference must exist in the
    document's `datums` (`E005`, `E023`). A tilt or decenter without an axis is not a tolerance.
 

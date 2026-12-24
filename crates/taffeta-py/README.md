@@ -20,7 +20,7 @@ Download the `.whl` for the platform — from a `Python wheels` workflow run's
 artefacts, or from `target/wheels/` after a local build — and install that file:
 
 ```sh
-python -m pip install taffeta-0.2.0-cp310-abi3-win_amd64.whl
+python -m pip install taffeta-0.2.1-cp310-abi3-win_amd64.whl
 ```
 
 The file name carries the one platform it targets and its ABI: `cp310-abi3`
@@ -35,7 +35,7 @@ in as the one dependency.
 | macOS x86-64 and arm64 | `macosx_*_universal2` | one universal2 build for both |
 | Windows x86-64 | `win_amd64` | MSVC |
 
-`python -c "import taffeta; print(taffeta.__version__)"` prints `0.2.0`.
+`python -c "import taffeta; print(taffeta.__version__)"` prints `0.2.1`.
 
 ## Quick start
 
@@ -141,7 +141,7 @@ from the stub, which is the one drift nobody would notice.
 | `tests/` | pytest, run against a built wheel |
 | `examples/` | the seven scripts above |
 | `docs/render_api_reference.py` | the API reference generator |
-| `CHANGELOG.md` | what 0.1.0 and 0.2.0 carry |
+| `CHANGELOG.md` | what 0.1.0, 0.2.0 and 0.2.1 carry |
 
 `LICENSE` (MPL-2.0), `NOTICE.md` and `licenses/` are byte-identical copies of the
 workspace's own, kept here because maturin refuses a `..` in a licence path and
@@ -231,7 +231,7 @@ repository:
 python -m venv ~/pyenvs/taffeta-py
 ~/pyenvs/taffeta-py/bin/pip install maturin pytest numpy mypy
 ~/pyenvs/taffeta-py/bin/maturin build --release -m crates/taffeta-py/Cargo.toml
-~/pyenvs/taffeta-py/bin/pip install --force-reinstall target/wheels/taffeta-0.2.0-*.whl
+~/pyenvs/taffeta-py/bin/pip install --force-reinstall target/wheels/taffeta-0.2.1-*.whl
 ```
 
 `maturin develop` works the same way from inside this directory.
@@ -240,7 +240,7 @@ An sdist carries the wheel's whole build:
 
 ```sh
 ~/pyenvs/taffeta-py/bin/maturin sdist -m crates/taffeta-py/Cargo.toml --out dist
-~/pyenvs/taffeta-py/bin/pip install dist/taffeta-0.2.0.tar.gz
+~/pyenvs/taffeta-py/bin/pip install dist/taffeta-0.2.1.tar.gz
 ```
 
 It has to, because `crates/taffeta-py` depends on the six engine crates by path;

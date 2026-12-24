@@ -154,6 +154,14 @@ and §"ISO 10110 drawing sheet".
   schema; P3 stays on demand. **T7 depends on A8:** it renders the cross
   section through A8's 2-D SVG layout and the `svg2pdf` path, so A8's SVG
   milestone must land before T7 can finish.
+- **T8 (study): form power along the surface normal.** 0.2.x keeps the
+  parabolic rule Δc = 8·ΔPV/D². Check the candidate
+  Δc = 4·ΔPV·(1+w)/D², w = √(1 − (D/2R)²), which measures the height along
+  the normal as an interferometer does, before any change of default:
+  - derive it, and compare it with exact sphere geometry from flat to steep;
+  - state what it means for conics, aspheres and the RMS callout;
+  - measure how the Cooke tolerance results move;
+  - check the wording of ISO 10110-5 before calling a rule the standard's.
 - **Acceptance:**
   - A zero perturbation gives the nominal system bit for bit.
   - A single perturbation matches a finite-difference sensitivity.

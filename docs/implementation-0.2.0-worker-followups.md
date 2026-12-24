@@ -163,8 +163,8 @@ reports for the earlier development phases.
 - **Form power convention.** The implementation retains the plan's parabolic
   height rule, Δc = 8·ΔPV/D². Exact axial sag, used in Optiland, differs by up
   to 11% on the steep Cooke surface. The two conventions agree on the
-  comparison when the same Δc is applied. The remaining decision is which
-  meaning to specify for the form-A callout on steep surfaces.
+  comparison when the same Δc is applied. Decided 2026-12-24: 0.2.x keeps the
+  parabolic rule. A rule along the surface normal is studied as T8.
 - **Compensation and vignetting.** Paraxial refocus is insensitive to
   irregularity. Best-focus search can evaluate it through the chosen metric.
   Metrics use surviving rays, and lower transmission is reported without
@@ -338,7 +338,7 @@ reports for the earlier development phases.
   all-platform release gate at the merge.
 - **Results and design updates.** `results.md` §5.30–§5.33 and §6 now carry D1,
   O1, T1–T4, ghosts and P3 with their scope and caveats, and the design wording
-  for D1, O1 and A7 is updated. The form-A choice is still open.
+  for D1, O1 and A7 is updated. The form-A rule stays parabolic for 0.2.x.
 - **Related planned work without a worker handoff here.** A8 export and the
   dependent T7b drawing sheet, B4's entry-distance-ordered hybrid wide-BVH
   experiment, and B5's fused tube raster kernel remain plan items. The

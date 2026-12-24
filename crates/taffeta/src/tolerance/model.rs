@@ -1202,6 +1202,8 @@ impl<'a> Reader<'a> {
             );
             return Ok(());
         }
+        // The height is read as a parabola's, h = Δc·D²/8, whatever the base curvature; on a
+        // steep surface the axial sag changes by more (`docs/format-1.md`, fringes).
         // A parabola of height h over the disc has an RMS of h/√12.
         let height = match measure {
             Measure::PeakToValley => 1.0,

@@ -35,7 +35,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dynamic = ["version"]
-# The version is the crate's, `crates/taffeta-py/Cargo.toml` (0.2.0 in this
+# The version is the crate's, `crates/taffeta-py/Cargo.toml` (0.2.1 in this
 # revision): one number in one place, and the wheel's own cadence as plan Phase D
 # asks. `python -c "import taffeta; print(taffeta.__version__)"` reads it back.
 

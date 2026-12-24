@@ -4,7 +4,7 @@ name              = "taffeta-py"
 # but versions independently, because a Python user gets a wheel release while the
 # Rust crates stay on theirs. `pyproject.toml` takes the version from here
 # (`dynamic = ["version"]`), so this line is the wheel's version.
-version           = "0.2.0"
+version           = "0.2.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -9,7 +9,7 @@ workflow holds a token, and every release below is a wheel built from this tree
 and uploaded as a CI artefact. Publishing is a separate, manual step for the
 owner to take.
 
-## Unreleased
+## 0.2.1 — 2026-12-24
 
 ### Fixed
 

@@ -256,7 +256,8 @@ with the paraxial compensator and 710 with the best-focus search.
   The axial sag it gives is larger than the callout: by 0.75 % at R = 100,
   D = 20 mm, and by 11 % on the triplet's last surface (R = 16.4, D = 12 mm).
   Optiland uses the exact axial sag there. An interferometer measures along the
-  normal, where the parabola is closer. I kept the plan's formula.
+  normal, where the parabola is closer. I kept the plan's formula, and the
+  owner confirmed it for 0.2.x on 2026-12-24.
 - **Paraxial refocus** does not see irregularity. Use `BackFocus::Best` when
   form errors matter.
 - **Not sampled:** mounting errors of parts, cement wedge and bond thickness,
