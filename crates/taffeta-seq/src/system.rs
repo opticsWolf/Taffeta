@@ -770,6 +770,11 @@ impl SequentialSystem {
     /// See [`SequentialSystem::frames`].
     pub fn resolve(&self) -> Result<ResolvedSystem> {
         let (frames, legs) = self.place()?;
+        // The first row's place before its local break, built as `place` does.
+        let object_frame = match self.surfaces.first().and_then(|s| s.break_before.as_ref()) {
+            Some(b) => Frame::identity().then(&b.to_frame()?),
+            None => Frame::identity(),
+        };
         let mut surfaces = Vec::with_capacity(self.surfaces.len());
         let mut gradient_before = false;
         for (i, ((s, frame), leg)) in self.surfaces.iter().zip(frames).zip(legs).enumerate() {
@@ -793,6 +798,7 @@ impl SequentialSystem {
         Ok(ResolvedSystem {
             object: Arc::clone(&self.object),
             conjugate: self.conjugate,
+            object_frame,
             surfaces,
             effective_stop: self.effective_stop(),
         })
@@ -926,6 +932,7 @@ pub struct ResolvedSystem {
     object: Arc<dyn Material>,
     conjugate: Conjugate,
     effective_stop: Option<usize>,
+    object_frame: Frame,
     surfaces: Vec<ResolvedSurface>,
 }
 
@@ -958,6 +965,16 @@ impl ResolvedSystem {
     #[must_use]
     pub fn conjugate(&self) -> Conjugate {
         self.conjugate
+    }
+
+    /// The frame fields and launch planes are measured in, with the object on
+    /// its `−z` side.
+    ///
+    /// It is the first surface's frame without its local break: a surface that
+    /// is made slightly tilted or off centre does not take the object with it.
+    #[must_use]
+    pub fn object_frame(&self) -> &Frame {
+        &self.object_frame
     }
 
     /// The declared stop index: the row whose role is [`SurfaceRole::Stop`].

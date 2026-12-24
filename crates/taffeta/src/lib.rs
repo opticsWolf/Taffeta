@@ -13,6 +13,7 @@
 //! | [`catalogue`] | the named component/system catalogue: stable ids over the generators and presets, with built summaries and a JSON manifest |
 //! | [`waveguides`] | a diffractive slab (in-coupler and out-coupler from period, size and position) and a reflective slab (a cascade of partial mirrors) over [`taffeta_waveguide`] |
 //! | [`projector`] | a sequential lens's exit pupil and field angles as a [`SourceGrid`](taffeta_waveguide::SourceGrid) at a waveguide in-coupler |
+//! | [`tolerance`] | the ISO 10110 tolerances of a Format 1 document as random builds: sensitivities, percentiles and yield |
 //!
 //! # Units
 //!
@@ -61,6 +62,7 @@ pub mod projector;
 pub mod roof_systems;
 mod spec;
 pub mod spectro;
+pub mod tolerance;
 pub mod waveguides;
 
 pub use catalogue::{

@@ -14,6 +14,7 @@ taffeta-waveguide = { workspace = true }
 taffeta-materials = { workspace = true }
 taffeta-io        = { workspace = true }
 taffeta-color     = { workspace = true }
+rayon             = { workspace = true }
 thiserror         = { workspace = true }
 serde_json        = { workspace = true }
 

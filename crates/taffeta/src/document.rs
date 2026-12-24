@@ -136,6 +136,10 @@ pub struct AssemblyBuild {
     pub system: SequentialSystem,
     /// The row chain the system was built from, with each joint's gap and medium filled in.
     pub rows: Vec<Row>,
+    /// The part and surface each row comes from, by instance id and surface
+    /// index; `None` for the image. A surface the light meets twice is listed
+    /// twice.
+    pub faces: Vec<Option<SurfaceAddress>>,
     /// How the rows spell the gaps after a mirror.
     pub axis: AxisConvention,
     /// The resolved placement of each instance, in the assembly root frame.
@@ -1024,7 +1028,7 @@ pub fn assembly_system_with_coatings(
             .iter()
             .flat_map(|component| &component.surfaces)
             .any(|surface| surface.frame.is_some());
-    let rows = if placed {
+    let (rows, faces) = if placed {
         let mut parts = Vec::with_capacity(pieces.len() + 1);
         for ((piece, frame), component) in pieces.into_iter().zip(&frames).zip(&components) {
             parts.push(Part::new(piece.id, component, &spec::frame_of(frame)?, piece.rows)?);
@@ -1063,6 +1067,7 @@ pub fn assembly_system_with_coatings(
     Ok(AssemblyBuild {
         system,
         rows,
+        faces,
         axis,
         placements,
         findings,
@@ -1136,6 +1141,17 @@ fn no_image_plane(assembly: &AssemblyDocument, last: &str) -> Finding {
     )
 }
 
+/// Rows and the part surface each one comes from.
+type AddressedRows = (Vec<Row>, Vec<Option<SurfaceAddress>>);
+
+fn face_address(instance: &str, face: usize) -> SurfaceAddress {
+    SurfaceAddress {
+        instance: instance.to_owned(),
+        index: Some(face),
+        id: None,
+    }
+}
+
 /// The rows of an assembly whose surfaces are placed in space.
 fn placed_rows(
     assembly: &AssemblyDocument,
@@ -1145,12 +1161,17 @@ fn placed_rows(
     catalogues: &Catalogues<'_>,
     findings: &mut Vec<Finding>,
     media: &mut Media,
-) -> Result<Vec<Row>> {
+) -> Result<AddressedRows> {
     let mut path = light_path(assembly, &parts, components)?;
     let count = path.len();
+    let mut faces: Vec<Option<SurfaceAddress>> = path
+        .iter()
+        .map(|&(part, face)| Some(face_address(&parts[part].id, face)))
+        .collect();
     // The image is one more place to step to.
     if let Some((frame, row)) = &ends.image {
         path.push((parts.len(), 0));
+        faces.push(None);
         parts.push(Part {
             id: "image".into(),
             rows: vec![row.clone()],
@@ -1190,7 +1211,7 @@ fn placed_rows(
     {
         findings.push(no_image_plane(assembly, &parts[part].id));
     }
-    Ok(rows)
+    Ok((rows, faces))
 }
 
 /// The rows of an assembly whose parts stand on the axis, front to back.
@@ -1201,7 +1222,7 @@ fn stacked_rows(
     catalogues: &Catalogues<'_>,
     findings: &mut Vec<Finding>,
     media: &mut Media,
-) -> Result<Vec<Row>> {
+) -> Result<AddressedRows> {
     pieces.sort_by(|a, b| a.origin_mm.total_cmp(&b.origin_mm));
 
     for pair in pieces.windows(2) {
@@ -1219,6 +1240,7 @@ fn stacked_rows(
     let starts: Vec<f64> = pieces.iter().map(|piece| piece.origin_mm).collect();
     let ids: Vec<String> = pieces.iter().map(|piece| piece.id.clone()).collect();
     let mut rows: Vec<Row> = Vec::new();
+    let mut faces = Vec::new();
     for index in 0..pieces.len() {
         let origin_mm = starts[index];
         let track_mm = pieces[index].track_mm;
@@ -1251,12 +1273,14 @@ fn stacked_rows(
         if let Some(last) = piece.rows.last_mut() {
             (last.thickness_mm, last.medium) = joint;
         }
+        faces.extend((0..piece.rows.len()).map(|face| Some(face_address(&piece.id, face))));
         rows.extend(piece.rows.iter().cloned());
     }
     if let Some((_, image)) = &ends.image {
         rows.push(image.clone());
+        faces.push(None);
     }
-    Ok(rows)
+    Ok((rows, faces))
 }
 
 /// The medium the joint between two parts puts in the gap: the cement when an interface spans
@@ -1356,7 +1380,7 @@ fn interface_coatings<'a>(
     Ok(replacements)
 }
 
-fn component_of(
+pub(crate) fn component_of(
     instance: &taffeta_io::document::InstanceSpec,
     load: &dyn Fn(&ComponentRef) -> Option<ComponentDocument>,
 ) -> Option<ComponentDocument> {
