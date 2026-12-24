@@ -1,8 +1,8 @@
 # Taffeta 0.2.x follow-up plan (drafted 2026-12-24)
 
 Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Waves 1
-and 2 are implemented and merged into `dev`. The timings of F7 and the two points
-found while writing its benches remain.
+and 2 are implemented and merged into `dev`. F6 group 7, the two long sweeps
+and PGO comparison of F7, and the points found while measuring remain.
 
 | Done | Report |
 |---|---|
@@ -12,7 +12,7 @@ found while writing its benches remain.
 | F6 group 1 | [Python tolerancing](t5-python-tolerancing-report.md) |
 | F6 groups 2 and 3 | [Python detectors and coatings](f6-python-detectors-coatings-report.md) |
 | F6 groups 4, 5 and 6 | [Python ghosts, footprints and assemblies](f6-python-ghosts-assemblies-report.md) |
-| Hero ray seeds; F7, benches written | [hero seeds and F7 benches](f7-measurements-report.md) |
+| Hero ray seeds; F7 without long sweeps and PGO | [hero seeds and F7 benches](f7-measurements-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
 the worker reports behind it and the open rows of
@@ -159,7 +159,7 @@ Found during F5:
 
 ### F6. Python bindings
 
-Groups 1 to 6 are done. Group 7 is optional and open. Order by use:
+Groups 1 to 6 are done. The owner asked for group 7 on 2026-12-24. Order by use:
 
 1. **Tolerancing (T5), done:** `ToleranceModel`, its findings, options including
    `PowerRule`, compensators, sensitivity, `MonteCarlo`, yields and intervals.
@@ -173,8 +173,9 @@ Groups 1 to 6 are done. Group 7 is optional and open. Order by use:
 5. **Hero footprints, done:** `detector_footprints` and
    `irradiance_map_hero_differentials`.
 6. **Assemblies, done:** `AssemblyBuilder`.
-7. **Documents (optional):** read and write Format 1 in general. Today Python can
-   only load a document as a `ToleranceModel`.
+7. **Documents, in progress:** read, edit, check, build and write Format 1 in general,
+   and export a system to it. Until then Python can only load a document as a
+   `ToleranceModel`.
 
 **Done when**, for each group: arrays come back as NumPy, long runs release the
 GIL, Python results equal Rust results, stubs pass `mypy --strict` and
@@ -186,8 +187,8 @@ another, or let one person do the merging.
 ### F7. Missing measurements
 
 On a quiet machine, three runs, median and spread. The benches exist and
-`python scripts/f7-bench.py` runs them. The quiet run is what remains, with the two
-long sweeps and the PGO comparison as separate groups. PGO on Linux needs CI.
+`python scripts/f7-bench.py` runs them. The quiet run was made on 2026-12-24.
+The two long sweeps and the PGO comparison remain. PGO on Linux needs CI.
 
 | Measurement | Why |
 |---|---|
@@ -203,7 +204,7 @@ long sweeps and the PGO comparison as separate groups. PGO on Linux needs CI.
 | O1 when direction or bin changes with every hit | tested for correctness, not timed |
 | PGO wheel: several workloads, all threads, and Linux | the +10.3 % is one workload on one thread on Windows |
 
-Found while writing the benches, both open:
+Found while measuring:
 
 - **Energy cutoff on hero traces.** `energy_cutoff` is an absolute weight, and a
   split child carries about 1/N of its bundle's. In the N-BK7 cascade with 8192
@@ -213,10 +214,17 @@ Found while writing the benches, both open:
   cascade comparisons, taken at 1e-6, are not affected: their runs of 1024 bundles
   drop nothing, and their reference map drops 0.04 % of the input with Y unchanged to
   1e-6. The entry-prism comparison was not checked. Size S.
-- **Facet-array answers.** The seeded columns of milestone report §17.4, §17.5 and
+- **Facet-array answers, closed.** The seeded columns of milestone report §17.4, §17.5 and
   §17.9 differ from today's: 40 facets now need 95 batches for 1 %, not 16. The
   coupler fix lies between the two and is the likely cause, but this was not
-  isolated. Judge the crossover again after the quiet run.
+  isolated. The quiet run keeps the verdict: at 40 facets the exact trace is 2.1 times
+  cheaper than the draw at 1 %. The one-batch crossover table is not to be used.
+- **Films at many angles, open.** A sensor with a film costs 28 times the Stokes
+  eyebox on a 30° cone, because each new angle is solved. `SensorResponse` already
+  accepts a `CoatingLut`. Time and check that, and recommend it in the docs. Size S.
+- **Hero width, open.** On a coated cascade the time grows in step with N, so wider
+  bundles save almost no time per wavelength. Profile where it goes before any
+  change. Size S.
 
 ## Wave 3: larger features
 

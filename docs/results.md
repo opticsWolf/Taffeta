@@ -1278,7 +1278,7 @@ pre-fix coupler launch; the regenerated counts, with 30/20/10 facets and the
 | What was tried | Result | Impact | Decision | Source |
 |---|---|---|---|---|
 | Cascade walls cost ≤ 5 % (Phase A) | +7 to +17 % with the corrected test; the shipped test kept the worst of five runs and printed the cost with the wrong sign | the only missed target of Phase B | fixed, then met in C1 (−2.2 % median; full rim +54…60 % → +12.5 %) | plan §"Scorecard"; W11 report |
-| Roulette ≥ 10× faster than deterministic at 1 % (F3, G2, H2) | F3: deterministic 4.6× *faster*; G2: 1.4×; H2: 2.8× extrapolated, then withdrawn to 26.1 ms against 14.8 ms | the target is only reachable on a plate with ≈ 7× more hits per ray than any measured (N ≥ 7.9e5 at 80 mm against 1.15e5) | not chased further without a real design that needs it | plan §"Phase F review", §"Phase G review", §"Phase H review" |
+| Roulette ≥ 10× faster than deterministic at 1 % (F3, G2, H2) | F3: deterministic 4.6× *faster*; G2: 1.4×; H2: 2.8× extrapolated, then withdrawn to 26.1 ms against 14.8 ms; repeated 2026-12-24 at 35.6 ms against 17.1 ms | the target is only reachable on a plate with ≈ 7× more hits per ray than any measured (N ≥ 7.9e5 at 80 mm against 1.15e5) | not chased further without a real design that needs it | plan §"Phase F review", §"Phase G review", §"Phase H review" |
 | Eyebox look-ahead as a general win (C1) | exact on the expansion fixture, which *is* the deterministic trace (335 vs 335 hits) | unproven where it mattered | carried to E2/F3/G2, where it wins only when the tree explodes | plan §"Phase C review" |
 | Guided roulette (J3) | misses all three targets (40 facets 26.1 vs 13.4 ms; 2-D 9 433 vs 9 351 rays; fold 3 539 vs 3 150) | no default change | opt-in; `EyeboxAware` stays the default | plan §"J3 review" |
 | Guided cutoff applied to unweighted power | bias 2.2 / 28.0 / 2.0 % at 1e-4 | would have made every guided row optimistic | `1/p` folded into the transported weight | J3 round 2 report |
@@ -2918,7 +2918,9 @@ additional pixel acceptance. All numbers below are from the
 
 Limits: polarized point hits on a plain, planar absorbing detector with one
 fixed normal; curved sensors are outside this implementation. Polygon beams and
-coherent sums go through `CoherenceDetector::with_sensor` (§5.34). Python has both since 2026-12-24. There is no throughput measurement. The
+coherent sums go through `CoherenceDetector::with_sensor` (§5.34). Python has both since 2026-12-24. For 100 000 hits
+it takes 21.0 ms bare, against 14.5 ms for the Stokes eyebox, and 497 ms with a film on a
+30° cone, where every new angle is solved ([F7](f7-measurements-report.md)). The
 sensor evaluates its own optional interface response, with wavelength a caller
 argument. Mosaic recovery assumes one Stokes vector and uniform illumination
 across the tile, with no demosaicing or response inversion; recovered Stokes
@@ -2952,7 +2954,7 @@ No throughput measurement was taken (D1 report §4).
 | Polygon beams, coherent sums and curved sensors | `SensorMap` takes only polarized point hits on a plain planar absorber | polygon beams and coherent sums need the coherent detector | beams and coherent sums done in `CoherenceDetector::with_sensor` (§5.34); curved sensors not planned | [D1 sensor report](d1-sensor-report.md) §4, §5 |
 | Mosaic demosaicing and response inversion | not implemented; recovery assumes one Stokes vector and uniform illumination across the tile | polarimetric recovery is limited to a uniformly lit tile, and recovered Stokes describes the in-plane field | documented limit | [D1 sensor report](d1-sensor-report.md) §4 |
 | Absorbing sensor media | normalized complex refracted p axis; tested since 2026-12-24 for `4.15 + 0.044i` and `0.6 + 3i`, 0–80° | worst error `1.1e-15` | verified | [small-items report](followup-small-items-report.md) b |
-| Throughput benchmark | written, not yet run on a quiet machine | D1 is unmeasured; its Python bindings landed on 2026-12-24 | open | [F7 benches](f7-measurements-report.md); [Python detectors](f6-python-detectors-coatings-report.md) |
+| Throughput | 1.2–1.5 times the Stokes eyebox when bare; 28 times with a film at mixed angles | about 5 µs a hit for the film | measured 2026-12-24; a `CoatingLut` as the response should help and is not timed | [F7 benches](f7-measurements-report.md); [Python detectors](f6-python-detectors-coatings-report.md) |
 
 ### 5.31 ISO 10110 tolerancing (T1–T4)
 
@@ -3033,7 +3035,8 @@ below are from the [ghost analysis report](ghost-analysis-report.md).
 Bare Fresnel surfaces, resolve and launcher included: 45 ghosts on 10 surfaces
 screen in `22.3 µs` median (medians of three runs: `15.0`, `22.3`, `26.0`),
 against the 1 ms target. A coated lens adds `N + N(N−1)/2` coating queries,
-which is `55` for ten surfaces; that cost was not measured. See the
+which is `55` for ten surfaces. On a quiet machine on 2026-12-24 the screen took
+`9.0 µs` bare, `251 µs` with a film solved each time and `11.1 µs` with its cache. See the
 [ghost analysis report](ghost-analysis-report.md).
 
 #### Rejected or missed
@@ -3101,8 +3104,9 @@ Before `39e21b15` the phase was read once per overlap. For crossing beams with
 about a fringe or more per cell that was wrong by up to 1.4 times the incoherent
 energy. Parallel beams, including the pupil expander, were not affected.
 
-The deposit is about 70–90 times faster at 128 source points. That was measured on
-a loaded machine and is to be repeated.
+On a quiet machine the deposit is 70 times faster at 128 source points, 8.6 times at
+16 and about equal at one. A sensor adds nothing measurable. Partial coherence costs
+17 times the coherent sum at 100 fringes per cell ([F7](f7-measurements-report.md)).
 
 ## 6. Open targets
 
@@ -3135,7 +3139,7 @@ what would move them.
 | Detector Stokes deposit cost, O1 | 0.2.0 Wave 3 | Consecutive hits sharing a direction and a bin are summed in the incidence basis and rotated once in `Eyebox::accumulate` (`SubBin::Nearest`). Energy and `S0` are bit-identical; `S1`–`S3` agree with the per-hit path to `4.9e-17` of `S0`. Paired after/before `0.70`, `0.69`, `0.74` over three runs on a loaded machine; `6.27 → 4.07 µs` per 366 hits in one quieter run. | **done** | Quiet repeat of the release code on 2026-12-24: `6.135 → 4.023 µs` per 366 hits, paired `0.656`, `0.660`, `0.660`, within 3 % of `3.916 µs` (§5.28). Gain depends on run length, cloud-in-cell has no speedup, and hits that change direction or bin every time have not been timed. See [O1 Stokes report](o1-stokes-report.md). |
 | D1 projecting sensor response, D2 coherent and partially coherent detection | 0.2.0 Waves 1 and 3 | D2 coherently sums M1 footprints with matching wavelength, source point and polarization tags; fringe visibility, average energy and both Gaussian coherence limits passed. D1 adds an opt-in `ProjectingSensor` for polarized point hits on a plain, planar absorbing detector with one fixed normal. `CoherenceDetector::with_sensor` projects each beam before the sum, and crossing beams are integrated exactly (§5.34). | **D1 and D2 implemented**, with Python bindings | Curved sensors are not supported. D1 evaluates its own optional interface response, with wavelength a caller argument. See [D1 sensor report](d1-sensor-report.md) and [D2 coherence report](d2-coherence-report.md). |
 | Monte Carlo manufacturing tolerances (T1–T5) | 0.2.0 Waves 2 and 3 | T1 landed material, sag, local break/return and sequential perturbation hooks. T2–T4 add the Format 1 tolerance model, random builds, yields and confidence intervals: Cooke single-error changes match Optiland to `1e-13 mm` (`2.8e-9 mm` for stop tilt), nine Monte Carlo percentiles agree within their 95 % intervals, the 10 % Monte Carlo spread agrees with RSS within `0.5 %`, and Sobol meets the twofold trial target at 15 dimensions (`1.4–5.1` variance ratios at 27 and 39 dimensions). T5 binds it in Python, bit-identical to Rust. | **T1–T5 implemented; T6 inverse budgeting and T7b drawing sheets open** | The `77.8 %` Cooke yield (`76.5–79.0 %` nominal interval) uses illustrative limits and best axial wavefront focus. Form A uses the plan's parabolic height rule `Δc = 8·ΔPV/D²`, which differs from exact axial sag by `0.75 %` at R = 100, D = 20 mm and up to `11 %` on the steep Cooke surface; the parabolic rule is kept for 0.2.x. See [T1 report](t1-perturbation-report.md) and [T2–T4 report](t2-t4-tolerancing-report.md). |
-| Ghost analysis, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | Ghost analysis landed for second-order, rotationally symmetric refracting paths with mean s/p reflectance: 45 ghosts on 10 surfaces screened in `22.3 µs` median; doublet hand-derived conjugates agree to `1e-11`, the non-sequential trace to `1e-10 mm` and `1e-12` in power; an internal focus is flagged at `9.302 mm` against paraxial `9.310 mm`. `taffeta-export` (GLB) and T7b remain not started; T7a (the Format 1 gaps) is done, and the multi-line spectral source with hero wavelengths landed as `092b8c5`. | **ghost analysis implemented for second order; export and T7b not started** | Ghosts are second-order and rotationally symmetric only: fourth order and above, polarized reflectance, mirrors, gratings, thin lenses, gradient media, negative gaps, coordinate breaks and astigmatic lenses are outside it. Python bindings landed on 2026-12-24. No published doublet number was reproduced and coated-screen timing is unmeasured; its bench exists. See [ghost analysis report](ghost-analysis-report.md). |
+| Ghost analysis, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | Ghost analysis landed for second-order, rotationally symmetric refracting paths with mean s/p reflectance: 45 ghosts on 10 surfaces screened in `22.3 µs` median; doublet hand-derived conjugates agree to `1e-11`, the non-sequential trace to `1e-10 mm` and `1e-12` in power; an internal focus is flagged at `9.302 mm` against paraxial `9.310 mm`. `taffeta-export` (GLB) and T7b remain not started; T7a (the Format 1 gaps) is done, and the multi-line spectral source with hero wavelengths landed as `092b8c5`. | **ghost analysis implemented for second order; export and T7b not started** | Ghosts are second-order and rotationally symmetric only: fourth order and above, polarized reflectance, mirrors, gratings, thin lenses, gradient media, negative gaps, coordinate breaks and astigmatic lenses are outside it. Python bindings landed on 2026-12-24. No published doublet number was reproduced and A coated screen takes 251 µs, or 11.1 µs with the film cache. See [ghost analysis report](ghost-analysis-report.md). |
 | Laser gain models G1–G4 | deferred stage | designed only | **deferred by the owner** | — |
 | Publish the Python wheel to PyPI | owner's decision | nothing published; no token in the workflow | **owner's call** | — |
 | G2's 10× verdict: which deterministic row to charge against | G2 report asks the plan to record it | charged against the deterministic run at the coarsest cutoff within 1 % RMS of the converged map (`1e-7`, 73.7 ms), because the draw also stops at 1 % RMS. Against the converged row (`2e-9`, 310 610 hits/ray, 204 ms, 0.029 %) it would be 2.6× | **missed by 7×** (the draw is 1.4× faster) | settled 2026-12-24, [small-items report](followup-small-items-report.md) e |
@@ -3695,8 +3699,11 @@ Things a later revision should pick up:
   16,762 floats equal Rust's), and ghosts, hero footprints and assemblies
   ([report](f6-python-ghosts-assemblies-report.md): 1580, 47,020 and 9488).
 - Hero ray seeds come from `Rng::stream_seed` since `a381a5ec`. No figure here moved.
-- The missing timings have benches but no quiet run yet, and an absolute
-  `energy_cutoff` can bias wide hero bundles: see the
+- The missing timings were taken on a quiet machine on 2026-12-24, except the two long
+  sweeps and PGO. Hero time grows in step with N on a coated cascade, ray
+  differentials cost 1.33× on one thread and 1.19× on 32, and the Stokes deposit costs
+  4.4–6.2× the scalar one when the direction changes with every hit. An absolute
+  `energy_cutoff` can bias wide hero bundles. See the
   [F7 report](f7-measurements-report.md).
 - The pseudo-random rows of §5.18, §5.19 and the sampled-source sections were
   measured before those points got their own seed domain (`4974c6a3`). The
@@ -3704,4 +3711,5 @@ Things a later revision should pick up:
   repeated values; none changes a verdict. Two long sweeps are still to be run.
 - The facet-array times quoted from milestone report §17.4, §17.5 and §17.9 (14.8,
   26.1, 13.4, 22.43 and 169.33 ms among them) predate the coupler fix `bd4f01d`. The
-  seeded batch counts and errors in those tables have changed too.
+  seeded batch counts and errors in those tables have changed too. Both were repeated
+  on 2026-12-24 ([F7 report](f7-measurements-report.md), section 5); the verdict stands.

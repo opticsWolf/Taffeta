@@ -2042,6 +2042,13 @@ measurement session of its own and this machine is no longer idle; the design
 table of §17.1 and the fixture's film are updated in place, since the film itself
 had to be re-graded for the corrected launch.
 
+**Quiet repeat, 2026-12-24.** §17.4, §17.5 and §17.9 were run again at `aefc9f39`;
+the new tables are in `docs/f7-measurements-report.md` §5. At 40 facets the exact
+trace reaches 1 % in 17.1 ms with 23 693 interactions per ray, and the draw's 1 %
+request takes 35.6 ms and 83 batches. The exact trace is 2.1 times cheaper, where
+§17.9 found 1.8. The crossover of §17.5 rests on one-batch errors and is not to be
+used. The tables below stay as first measured.
+
 two are level (1.00) and at 40 the draw leads. §17.6 puts that against §16.6's
 criterion, which is now the sharpest statement in this report: the fixture offers
 **1.9e4** interactions per ray at the 1 % cutoff where the criterion wants

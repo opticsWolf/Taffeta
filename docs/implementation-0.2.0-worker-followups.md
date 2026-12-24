@@ -31,7 +31,8 @@ reports for the earlier development phases.
   accumulator filters by detector ID, while the general cell map can include
   more than one detector.
 - **Scale.** Closed 2026-12-24: deposits are incremental, and
-  `accumulate_complete_group` keeps no beams. Quiet-machine timings are open.
+  `accumulate_complete_group` keeps no beams. A quiet run gave 70 times
+  the old speed at 128 source points.
 - **Status correction.** The phase-only report predates detector overlap
   integration, common-frame Jones/Stokes readout, spectral coherence weighting
   and the laser/LED pupil-expander check. The coherence report supplies those
@@ -58,7 +59,7 @@ reports for the earlier development phases.
   against independent complex Fresnel equations to 1e-12.
   Microlenses, crosstalk, quantum efficiency and noise are outside the model.
   The [Python bindings](f6-python-detectors-coatings-report.md) landed on
-  2026-12-24. A quiet run of the throughput benchmark remains open.
+  2026-12-24, and the [throughput](f7-measurements-report.md) was measured.
 - **Integration.** Closed 2026-12-24: the projected field enters
   `CoherenceDetector`, and fringe contrast against crossing angle matches the
   closed form. The D1 normal-incidence,
@@ -76,8 +77,8 @@ reports for the earlier development phases.
   spatially varying magnification. Ridge width is in the projected pupil
   plane. The mask uses exact unobscured cell area as a cell-averaged amplitude.
 - Amici Stokes, opposite phase between pupil halves, ridge diffraction and
-  MTF checks passed for the stated fixture. Bridge and mask runtime were
-  unmeasured. C1's separate roof ray-trace timings do not time the pupil
+  MTF checks passed for the stated fixture. The bridge takes about 7.2 µs a
+  sample, and the mask nothing measurable ([F7](f7-measurements-report.md)). C1's separate roof ray-trace timings do not time the pupil
   pipeline.
 
 [P1 Jones pupil](p1-jones-pupil-report.md)
@@ -224,7 +225,8 @@ reports for the earlier development phases.
   internal foci as well as the top K by image score by default, since an
   internal focus can rank poorly at the image. The 22.3 µs median for 45
   ghosts includes resolve and launch setup for bare surfaces. Coated-screen
-  timing, including its 55 queries for ten surfaces, was unmeasured.
+  timing, including its 55 queries for ten surfaces, is 251 µs, or 11.1 µs with
+  the film cache ([F7](f7-measurements-report.md)).
 
 [A7 ghost analysis](ghost-analysis-report.md)
 
@@ -273,8 +275,8 @@ reports for the earlier development phases.
   nearest-bin path groups consecutive hits with the same direction and bin.
   Energy and S0 are bit-identical. S1–S3 agreed within 4.9e-17 of S0.
 - **Coverage.** Cloud-in-cell has no speedup. Gains depend on run length.
-  The all-directions-or-bins-changing case was covered for correctness, with
-  timing still open. One 366-hit fixture was timed. Scalar timings were
+  When every hit changes direction, the deposit costs 4.4–6.2 times the scalar
+  one ([F7](f7-measurements-report.md)). One 366-hit fixture was timed. Scalar timings were
   typically 0–5% slower; the report could not separate that from noise or code
   placement.
 - **Timing gate, closed 2026-12-24.** Three loaded-machine paired ratios were
@@ -296,8 +298,8 @@ reports for the earlier development phases.
 - **C1 benchmark and M3 follow-up.** The hero N = 2/4/8 sweep was on a shallow
   free-space detector, with a load-sensitive N = 8 timing. The new hero,
   curved/aspheric and roof timings were taken during shared-machine activity.
-  A quiet repeat on 2026-12-24 settled the roof timings. The hero sweep still
-  varied by more than 10 % between runs. The
+  A quiet repeat on 2026-12-24 settled the roof timings. The hero sweep was
+  repeated on a coated cascade ([F7](f7-measurements-report.md)). The
   4096-seed M3 2-D plate check settled the earlier 2.90 SE concern for the
   tested case; the maximum was 1.61 SE. Retain the lower-seed regression
   and rerun the higher-seed gate when M3 changes. The older hero report
