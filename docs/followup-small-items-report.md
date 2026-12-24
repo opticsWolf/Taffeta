@@ -245,3 +245,33 @@ Both tests pass. The sensor code needs no change.
   differentials after a direction change.
 - The two sentences that said it did are corrected, in `c1-coverage-report.md`
   and `implementation-0.2.0-worker-followups.md`.
+
+## d. Facet-array timings
+
+The sections are sections 17.4 to 17.9 of
+`crates/taffeta-waveguide/docs/milestone-2-report.md`. The coupler media order
+was wrong from `d1f754b` (2026-12-11) to `bd4f01d` (2026-12-17).
+
+No wall-clock number of these sections was measured again on the corrected
+launch, except the throughputs of 17.8, which are not facet-array numbers. J3,
+K1 and M3 timed the 40-facet and 2-D arrays again later, but all before the fix.
+
+"Marked" below means marked in the milestone report. Its note at the top of
+section 17 names 17.3, 17.4, 17.5 and 17.9. `coating-side-report.md` section 10
+says "17.4 to 17.9 ... flagged there", which is wider than the note.
+
+| Where | Numbers | Status | Proposal |
+|---|---|---|---|
+| 17.4 rows | deterministic 14.67 ms; plain draw 0.095 ms a batch, 415.9 ms; eyebox-aware 0.333 ms a batch, 5.2 ms | marked old; timed again later (J3, K1, M3), still pre-fix | keep; re-bench in one quiet session |
+| 17.4 targets | 5.2 against 14.7 ms (0.36, 2.8x); 80x against the plain draw | marked old; the 5.2 ms is already withdrawn by 17.9 | keep as history |
+| 17.5 sweep, 10 to 30 facets | 0.18 / 1.0, 0.30 / 14.9, 7.65 / 7.9 ms; crossover N = 30 | marked old; not measured again | re-bench, or label "pre-fix, not repeated" in `results.md` wherever quoted |
+| 17.5, 40 facets and 2-D | 14.16 / 4.9 ms; 56.20 / 224 ms | marked old; timed again later (K1: 22.43 and 169.33 ms; M3: 14.0 and 1.6 ms), all pre-fix, other settings | re-bench with 17.4 |
+| 17.6 | τ = 1.04 µs; t_batch = 0.333 ms; 92.8 ms; ratios 2.88 and 0.056 | neither: derived from 17.3 to 17.5, not named in the note | add 17.6 to the note |
+| 17.7 | 875 ms against 5.2 ms (168x) | neither | add 17.7 to the note |
+| 17.8 | 3.81 to 3.87 M rays/s; 694 to 749 k rays/s | measured again later (`results.md`, Phase H: 3.73 to 3.84 M and 706 to 750 k) | none |
+| 17.8 | expansion fixture 3.06 M rays/s | neither; not a facet-array number | none |
+| 17.9 table | fixed 5.11; 1e-6 6.19; 1e-7 14.78; 1 % adaptive 26.13; 0.5 % 99.3 ms; 22 to 28 ms; 0.47 against 0.32 ms a batch | marked old; the 26.1 ms is quoted on in J3 and `results.md`; not measured after the fix | re-bench; until then mark the quotes in `results.md` as pre-fix |
+
+`results.md` quotes 14.8, 26.1, 13.4, 22.43 and 169.33 ms in several places. Its
+note after the K-rows marks only the tree-size row as pre-fix. Its item 39 marks
+row 31, 5.3 and 5.11. Rows 43 and the "which method" table (5.29) are not marked.
