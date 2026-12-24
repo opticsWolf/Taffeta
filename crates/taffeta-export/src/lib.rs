@@ -14,6 +14,7 @@ pub mod rays;
 pub mod refine;
 pub mod render;
 pub mod scene;
+pub mod stl;
 pub mod svg;
 
 pub use error::{Error, Result};

@@ -8,6 +8,7 @@
 mod common;
 
 use taffeta_export::layout::{Layout, LayoutOptions, Plane};
+use taffeta_export::stl::Stl;
 use taffeta_export::{dxf, render, svg};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -25,6 +26,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             gltf.json(&format!("{file}.bin")),
         )?;
         std::fs::write(folder.join(file).with_extension("bin"), &gltf.bin)?;
+        std::fs::write(
+            folder.join(file).with_extension("stl"),
+            Stl::new(&model.within(0.01)?, None)?.bytes,
+        )?;
         let mut options = LayoutOptions::default();
         if file == "waveguide" {
             options.plane = Plane::xz();
