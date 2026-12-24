@@ -233,6 +233,60 @@ fn the_floor_tracks_the_coordinates_it_is_used_at() -> TestResult {
 }
 
 #[test]
+fn a_lens_vertex_at_the_origin_is_not_hit_twice() -> TestResult {
+    // A hit near the vertex of a surface at the scene's origin has coordinates
+    // near zero, but it was computed from a point millimetres away and carries
+    // that point's rounding. A floor of eight ulps of the hit alone let the ray
+    // hit the surface it had just left, about 1e-15 mm on, and split again.
+    let media = [air(), n_glass(1.5168), n_glass(1.6727), air()];
+    let mut scene = Scene::new();
+    for (k, (radius, z)) in [(61.0, 0.0), (-44.0, 6.0), (-130.0, 8.5)].into_iter().enumerate() {
+        let surface = Surface::new(
+            Arc::new(Conic::sphere(radius)?),
+            Arc::new(Refractive { branching: true }),
+        )
+        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?)
+        .with_aperture(Aperture::circular(12.0));
+        scene.push(SceneSurface::new(
+            surface,
+            Arc::clone(&media[k]),
+            Arc::clone(&media[k + 1]),
+        ));
+    }
+    let detector = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, 28.5))?)
+        .with_aperture(Aperture::circular(500.0));
+    scene.push(SceneSurface::new(detector, air(), air()).detector());
+    let config = TraceConfig::deterministic().recording(4096).with_max_depth(12);
+    let tracer = Tracer::new(&scene, &config);
+    let mut rng = Rng::new(5);
+    let (mut paths, mut false_hits, mut rays_hit, mut energy) = (0_usize, 0_usize, 0_usize, 0.0);
+    for from_mm in [-5.0, -5e3] {
+        for _ in 0..1000 {
+            // Aimed at the front face within a millimetre of its vertex.
+            let aim = Vec3::new(rng.next_f64() - 0.5, rng.next_f64() - 0.5, 0.0);
+            let k = Vec3::new(0.1 * (rng.next_f64() - 0.5), 0.1 * (rng.next_f64() - 0.5), 1.0).normalize();
+            let ray = Ray::new(aim + k * (from_mm / k.z), k, LAMBDA_NM, 1.0)?;
+            let traced = tracer.trace_one(&ray, 0)?;
+            let mut hit = false;
+            for (path, end) in traced.paths.iter().zip(&traced.detector_hits) {
+                paths += 1;
+                let twice = path.steps.windows(2).any(|pair| pair[0].surface == pair[1].surface);
+                if twice {
+                    false_hits += 1;
+                    energy += end.energy;
+                    hit = true;
+                }
+            }
+            rays_hit += usize::from(hit);
+        }
+    }
+    println!("{false_hits} of {paths} paths, {rays_hit} of 2000 rays, energy {energy:.2e} of 2000");
+    assert_eq!(false_hits, 0, "a ray met the surface it had just left");
+    Ok(())
+}
+
+#[test]
 fn a_curved_surface_is_still_the_searches_to_answer() -> TestResult {
     // The identity rule must not become "never look at what you just touched": a
     // curved surface *can* be met again, and the search keeps it until the caller

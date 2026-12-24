@@ -227,7 +227,7 @@ pub struct TraceConfig {
     /// twice by a straight ray is left out of the search by id
     /// ([`Rehit`](crate::scene::Rehit)) — plus, only for a surface that can be
     /// met again, [`Ray::origin_resolution`]: eight ulps of the hit point's own
-    /// largest coordinate. `tests/self_intersection.rs` has both regressions.
+    /// largest coordinate, and at least 1e-8 mm. `tests/self_intersection.rs` has both regressions.
     ///
     /// Set a positive value to get the old behaviour back exactly: one fixed
     /// floor and every surface considered. That is kept as an override because
@@ -982,6 +982,16 @@ struct Pending {
     sample: Sample,
 }
 
+/// Shortest distance, in mm, to the next surface after a curved one.
+///
+/// A hit near a vertex at the scene's origin has coordinates near zero and the
+/// rounding of the millimetres or metres it was computed over, so
+/// [`Ray::origin_resolution`] alone is too short there and the ray meets the
+/// surface it stands on. The rounding of a sphere's hit grows with the square of
+/// the hop over the radius: 1e-10 mm after 5 m onto a radius of 60 mm. The floor is
+/// a tenth of an atom's size, so it hides no real gap.
+const CURVED_FLOOR_MM: f64 = 1e-8;
+
 /// How far the next surface must be, and which one to leave out.
 ///
 /// The pair the tracer hands the search at every hop, resolved once from the
@@ -995,8 +1005,8 @@ struct Pending {
 ///   what lets a second surface at the same vertex — a cemented interface, a
 ///   facet ending on a face — be met at `t = 0`;
 /// - a surface that *can* be met again stays in the search, held off by
-///   [`Ray::origin_resolution`]: eight ulps of the hit point's own magnitude,
-///   which is a distance the scene can resolve there and no more.
+///   [`Ray::origin_resolution`], eight ulps of the hit point's own magnitude, and
+///   never by less than [`CURVED_FLOOR_MM`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Forward {
     /// Nearest parameter the search may answer with, mm.
@@ -1029,7 +1039,11 @@ impl Forward {
                     skip: Some(id),
                 }
             }
-            _ => Self {
+            Some(_) => Self {
+                t_min: ray.origin_resolution().max(CURVED_FLOOR_MM),
+                skip: None,
+            },
+            None => Self {
                 t_min: ray.origin_resolution(),
                 skip: None,
             },

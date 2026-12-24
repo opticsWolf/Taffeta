@@ -162,6 +162,45 @@ def test_a_polarized_wide_beam_equals_rust(reference: dict[str, Any]) -> None:
     assert reference["polarized"]["traced"] != reference["cooke"]["traced"]
 
 
+def test_the_fourth_order_equals_rust(reference: dict[str, Any]) -> None:
+    def pair(path: taffeta.GhostPath | None) -> list[int] | None:
+        return None if path is None else [path.first, path.second]
+
+    options = taffeta.GhostOptions(fourth_order_top_k=4, surface_concentration_limit=0.0)
+    result = taffeta.GhostAnalysis.compute(triplet(), D_LINE, options)
+    found: dict[str, Any] = {
+        "screen": [
+            {
+                "again": pair(g.again),
+                "path": pair(g.path),
+                "reflectance": list(g.reflectance),
+                "again_reflectance": None if g.again_reflectance is None else list(g.again_reflectance),
+                "foci": [focus(f) for f in g.foci],
+                "score": g.score,
+                "internal_peak": g.internal_peak,
+            }
+            for g in result.screen.fourth_order
+        ],
+        "traced": [
+            [
+                pair(g.path),
+                pair(g.again),
+                None if g.image is None else light(g.image),
+                [station(s) for s in g.stations],
+            ]
+            for g in result.traced
+        ],
+        "findings": [[pair(f.path), pair(f.again), station(f.station)] for f in result.findings],
+    }
+    assert same(found, reference["fourth_order"]) > 1000
+    alone = taffeta.GhostScreen.compute(triplet(), D_LINE, fourth_order=True)
+    assert [g.score for g in alone.fourth_order] == [g["score"] for g in found["screen"]]
+    # Off by default, and the second order is the same with or without it.
+    plain = taffeta.GhostScreen.compute(triplet(), D_LINE)
+    assert plain.fourth_order == [] and screen(plain) == screen(alone)
+    assert taffeta.GhostOptions().fourth_order_top_k == 0
+
+
 def test_a_focus_inside_the_glass_equals_rust(reference: dict[str, Any]) -> None:
     options = taffeta.GhostOptions(top_k=0, pupil_radius_mm=1.0)
     result = taffeta.GhostAnalysis.compute(inner_focus(), D_LINE, options)
@@ -195,6 +234,11 @@ def test_the_ghost_system_unfolds_the_path() -> None:
     unfolded = taffeta.ghost_system(system, taffeta.GhostPath(2, 1))
     # 0 1 2, back 1, forward 2 3 4 5 and the image.
     assert len(unfolded) == 9
+    # 0 1 2, back 1, forward 2 3, back 2 1, forward 2 3 4 5 and the image.
+    twice = taffeta.ghost_system(system, taffeta.GhostPath(2, 1), taffeta.GhostPath(3, 1))
+    assert len(twice) == 13
+    with pytest.raises(taffeta.SeqError, match="third reflection"):
+        taffeta.ghost_system(system, taffeta.GhostPath(4, 2), taffeta.GhostPath(2, 0))
     with pytest.raises(taffeta.SeqError, match="second reflection"):
         taffeta.ghost_system(system, taffeta.GhostPath(1, 1))
     with pytest.raises(taffeta.SeqError):

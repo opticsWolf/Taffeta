@@ -6928,8 +6928,8 @@ class BeamTracer:
 class GhostOptions:
     """What the real-ray pass of a ghost analysis traces and flags.
 
-    The paraxial screen is second order and on axis. ``field``, ``polarization``
-    and ``beam_radius_mm`` affect only the traced rays, not the screen's ranking.
+    The paraxial screen is on axis. ``field``, ``polarization`` and
+    ``beam_radius_mm`` affect only the traced rays, not the screen's ranking.
 
     ``polarization`` is a pair ``(E_x, E_y)`` of any length. ``E_x`` is along the
     lens's x axis made perpendicular to the ray, and ``E_y`` is along y on the
@@ -6941,6 +6941,10 @@ class GhostOptions:
     that light on the direct path, but a ghost can bring it through. Give every
     lens its clear aperture then. Powers stay fractions of the power that enters
     the pupil.
+
+    ``fourth_order_top_k`` adds ghosts that reflect four times, which matter where
+    surfaces reflect strongly. All are screened. That many are traced by score
+    and, with ``trace_internal_foci``, as many again by ``internal_peak``.
     """
 
     def __init__(
@@ -6954,14 +6958,20 @@ class GhostOptions:
         surface_concentration_limit: float | None = None,
         polarization: tuple[complex, complex] | None = None,
         beam_radius_mm: float | None = None,
+        fourth_order_top_k: int | None = None,
     ) -> None: ...
     @property
     def top_k(self) -> int:
-        """How many of the best-ranked ghosts to trace."""
+        """How many of the best-ranked second-order ghosts to trace."""
+
+    @property
+    def fourth_order_top_k(self) -> int:
+        """How many fourth-order ghosts to trace; ``0`` leaves them out."""
 
     @property
     def trace_internal_foci(self) -> bool:
-        """Whether to trace every ghost that focuses inside an element too."""
+        """Whether to trace every second-order ghost that focuses inside an element
+        too."""
 
     @property
     def pupil_radius_mm(self) -> float | None:
@@ -7016,7 +7026,8 @@ class GhostFocus:
     @property
     def leg(self) -> str:
         """``"outbound"``, ``"first_reflection"``, ``"return"``,
-        ``"second_reflection"`` or ``"final"``."""
+        ``"second_reflection"``, ``"between"``, ``"third_reflection"``,
+        ``"second_return"``, ``"fourth_reflection"`` or ``"final"``."""
 
     @property
     def distance_mm(self) -> float:
@@ -7027,15 +7038,28 @@ class GhostFocus:
         """Whether the focus lies inside an element."""
 
 class ScreenedGhost:
-    """The first-order description of one ghost: second order, on axis."""
+    """The first-order description of one ghost, on axis."""
 
     @property
     def path(self) -> GhostPath:
         """Where it reflects."""
 
     @property
+    def again(self) -> GhostPath | None:
+        """Its third and fourth reflection, ``None`` for second order."""
+
+    @property
     def reflectance(self) -> tuple[float, float]:
         """Power reflectance at the first and at the second reflection."""
+
+    @property
+    def again_reflectance(self) -> tuple[float, float] | None:
+        """The same at the third and at the fourth reflection."""
+
+    @property
+    def internal_peak(self) -> float:
+        """Estimated peak of its brightest focus inside an element, 1/mm² for unit
+        launched power, ``0`` without one."""
 
     @property
     def image_radius_mm(self) -> float:
@@ -7056,20 +7080,23 @@ class ScreenedGhost:
 
     @property
     def score(self) -> float:
-        """The ranking figure, ``R_i R_j / image_area_mm2``, 1/mm²."""
+        """The ranking figure, the reflectances' product over ``image_area_mm2``, 1/mm²."""
 
     def focuses_in_element(self) -> bool:
         """Whether any paraxial focus lies inside an element."""
 
 class GhostScreen:
-    """The paraxial screen of every second-order ghost, best-ranked first.
+    """The paraxial screen of every ghost, best-ranked first, on axis.
 
-    It is second order and on axis.
+    Arrays, ``get`` and ``len`` cover the second order.
     """
 
     @staticmethod
     def compute(
-        system: System, wavelength_nm: float, pupil_radius_mm: float | None = None
+        system: System,
+        wavelength_nm: float,
+        pupil_radius_mm: float | None = None,
+        fourth_order: bool = False,
     ) -> GhostScreen:
         """Screens ``system`` at a vacuum wavelength in nm.
 
@@ -7092,7 +7119,11 @@ class GhostScreen:
 
     @property
     def ghosts(self) -> list[ScreenedGhost]:
-        """All ghosts, by falling score."""
+        """All second-order ghosts, by falling score."""
+
+    @property
+    def fourth_order(self) -> list[ScreenedGhost]:
+        """The fourth-order ghosts by falling score; empty unless asked for."""
 
     def get(self, path: GhostPath) -> ScreenedGhost | None:
         """The ghost along ``path``, or ``None``."""
@@ -7175,6 +7206,10 @@ class TracedGhost:
         """Where it reflects."""
 
     @property
+    def again(self) -> GhostPath | None:
+        """Its third and fourth reflection, ``None`` for second order."""
+
+    @property
     def image(self) -> GhostLight | None:
         """The light on the image; ``None`` when no ray gets there."""
 
@@ -7191,14 +7226,17 @@ class GhostFinding:
         """The ghost."""
 
     @property
+    def again(self) -> GhostPath | None:
+        """Its third and fourth reflection, ``None`` for second order."""
+
+    @property
     def station(self) -> GhostStation:
         """Where, and how bright it is there."""
 
 class GhostAnalysis:
     """The screen, the traced ghosts and the damage risks found among them.
 
-    The screen is second order and on axis. ``GhostOptions.field`` affects only
-    the traced rays. A finding is a place to check against the material's damage
+    The screen is on axis. ``GhostOptions.field`` affects only the traced rays. A finding is a place to check against the material's damage
     threshold, not a verdict.
     """
 
@@ -7218,17 +7256,18 @@ class GhostAnalysis:
 
     @property
     def traced(self) -> list[TracedGhost]:
-        """The traced ghosts, in the screen's order."""
+        """The traced ghosts in the screen's order, second order first."""
 
     @property
     def findings(self) -> list[GhostFinding]:
         """Every focus inside an element and every surface at or above the
         concentration limit, brightest first."""
 
-def ghost_system(system: System, path: GhostPath) -> System:
+def ghost_system(system: System, path: GhostPath, again: GhostPath | None = None) -> System:
     """The unfolded sequential system of one ghost, for any other analysis.
 
-    Launch into it with the *nominal* system's :class:`Launcher`.
+    ``again`` is the third and fourth reflection of a fourth-order ghost. Launch
+    into it with the *nominal* system's :class:`Launcher`.
     """
 
 # F6 group 5: hero footprints.

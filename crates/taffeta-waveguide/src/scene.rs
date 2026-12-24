@@ -48,7 +48,9 @@
 //!   search and is held off by [`Ray::origin_resolution`]: eight ulps of the hit
 //!   point's largest coordinate, over the ray's direction. At 100 mm that is
 //!   1.8e-13 mm, at 10 m it is 1.8e-11 mm, and it is a distance the scene's own
-//!   coordinates can resolve at both.
+//!   coordinates can resolve at both. The tracer never uses less than 1e-8 mm
+//!   there, because a hit near the scene's origin still carries the rounding of
+//!   the hop that led to it.
 //!
 //! `docs/milestone-2-report.md` §18 has the measurements, and
 //! `tests/self_intersection.rs` the two regressions the fixed epsilon had.

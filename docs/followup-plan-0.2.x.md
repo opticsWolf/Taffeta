@@ -317,7 +317,7 @@ six surfaces up, by the owner's decision after a test on small scenes.
 
 ### F12. Ghost analysis extensions
 
-Done on 2026-12-25 except the fourth order, which no design needs yet
+Done on 2026-12-25, with the fourth order as an option
 ([report](ghost-analysis-report.md#extensions-2026-12-25-f12)). All 18 ghosts of two
 lenses agree with Optiland to 2.1e-11 mm and 3.1e-13 in polarized power.
 

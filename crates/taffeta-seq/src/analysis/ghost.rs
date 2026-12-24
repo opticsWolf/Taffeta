@@ -1,4 +1,4 @@
-//! Second-order ghosts of a lens: light reflected twice between its surfaces.
+//! Ghosts of a lens: light reflected twice, or four times, between its surfaces.
 //!
 //! A lens of `N` refracting surfaces has `N(N−1)/2` such ghosts. Each reflects
 //! at a surface `i`, runs back to a surface `j < i`, reflects again and goes on
@@ -28,6 +28,18 @@
 //! that irradiance over the mean irradiance of the launched beam in the entrance
 //! pupil, so `1` means as bright as the incoming beam.
 //!
+//! # Fourth order
+//!
+//! Light reflected four times makes two such round trips. It is off by default,
+//! because behind ordinary coatings it is far weaker. It counts where
+//! surfaces reflect strongly, and [`GhostOptions::fourth_order_top_k`] turns it
+//! on. Each of these ghosts has a second [`GhostPath`] in its `again` field.
+//! Until its third reflection the light is that of the second-order ghost along
+//! the first path, so its foci and stations are given from there on only.
+//!
+//! There are many: 1695 for ten surfaces against 45 of second order. The
+//! screen covers them all, but only the best-ranked are traced.
+//!
 //! # Polarization
 //!
 //! By default every surface acts with the mean of its s and p powers, as the
@@ -55,7 +67,7 @@
 //! - Refracting lenses on one straight axis: mirrors, gratings, thin lenses,
 //!   gradient media, negative gaps, coordinate breaks and surface-local breaks
 //!   are refused. The screen also refuses an astigmatic system.
-//! - Ghosts are incoherent, one at a time, and of second order only.
+//! - Ghosts are incoherent, one at a time, and of fourth order at most.
 
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 use std::sync::Arc;
@@ -113,42 +125,86 @@ pub enum GhostLeg {
     Return,
     /// At the second reflection.
     SecondReflection,
-    /// Forward again, after the second reflection.
+    /// Forward, between the second and the third reflection of a fourth-order
+    /// ghost.
+    Between,
+    /// At the third reflection.
+    ThirdReflection,
+    /// Backward, between the third and the fourth reflection.
+    SecondReturn,
+    /// At the fourth reflection.
+    FourthReflection,
+    /// Forward again, after the last reflection.
     Final,
 }
 
 impl GhostLeg {
     /// Whether the light leaves the surface it is at toward the object.
     fn leaves_backward(self) -> bool {
-        matches!(self, Self::FirstReflection | Self::Return)
+        matches!(
+            self,
+            Self::FirstReflection | Self::Return | Self::ThirdReflection | Self::SecondReturn
+        )
     }
 
     /// Whether the light reaches the surface it is at from the image side.
     fn arrives_backward(self) -> bool {
-        matches!(self, Self::Return | Self::SecondReflection)
+        matches!(
+            self,
+            Self::Return | Self::SecondReflection | Self::SecondReturn | Self::FourthReflection
+        )
     }
 
     /// Whether the ghost reflects at this step.
     fn reflects(self) -> bool {
-        matches!(self, Self::FirstReflection | Self::SecondReflection)
+        matches!(
+            self,
+            Self::FirstReflection | Self::SecondReflection | Self::ThirdReflection | Self::FourthReflection
+        )
     }
 }
 
-impl GhostPath {
+/// Every reflection of a ghost: one round trip, or two for a fourth-order one.
+#[derive(Debug, Clone, Copy)]
+struct Route {
+    path: GhostPath,
+    again: Option<GhostPath>,
+}
+
+impl Route {
     /// The surfaces the ghost visits up to `image`, in order.
     fn steps(self, image: usize) -> impl Iterator<Item = (usize, GhostLeg)> {
-        (0..self.first)
+        (0..self.path.first)
             .map(|k| (k, GhostLeg::Outbound))
             .chain(self.steps_from_first(image))
     }
 
     /// [`Self::steps`] without the nominal surfaces before the first reflection.
     fn steps_from_first(self, image: usize) -> impl Iterator<Item = (usize, GhostLeg)> {
-        let Self { first, second } = self;
+        let GhostPath { first, second } = self.path;
+        let (between, last) = match self.again {
+            None => (second + 1, second),
+            Some(again) => (again.first, again.second),
+        };
         std::iter::once((first, GhostLeg::FirstReflection))
             .chain((second + 1..first).rev().map(|k| (k, GhostLeg::Return)))
             .chain(std::iter::once((second, GhostLeg::SecondReflection)))
-            .chain((second + 1..=image).map(|k| (k, GhostLeg::Final)))
+            .chain((second + 1..between).map(|k| (k, GhostLeg::Between)))
+            .chain(self.again.into_iter().flat_map(|GhostPath { first, second }| {
+                std::iter::once((first, GhostLeg::ThirdReflection))
+                    .chain((second + 1..first).rev().map(|k| (k, GhostLeg::SecondReturn)))
+                    .chain(std::iter::once((second, GhostLeg::FourthReflection)))
+            }))
+            .chain((last + 1..=image).map(|k| (k, GhostLeg::Final)))
+    }
+
+    /// The reflection that sets this ghost apart from one of lower order. Until
+    /// then a fourth-order ghost is the same light as the second-order one.
+    fn own(self) -> GhostLeg {
+        match self.again {
+            None => GhostLeg::FirstReflection,
+            Some(_) => GhostLeg::ThirdReflection,
+        }
     }
 }
 
@@ -171,9 +227,13 @@ pub struct GhostFocus {
 pub struct ScreenedGhost {
     /// Where it reflects.
     pub path: GhostPath,
+    /// Where it reflects the third and fourth time; `None` for second order.
+    pub again: Option<GhostPath>,
     /// Power reflectance at the first and at the second reflection, at the
     /// paraxial angle of the ray that halves the beam's area.
     pub reflectance: (f64, f64),
+    /// The same at the third and at the fourth reflection.
+    pub again_reflectance: Option<(f64, f64)>,
     /// Paraxial beam radius at the image, in mm.
     pub image_radius_mm: f64,
     /// Spot area at the image in mm², never smaller than the Airy disc's.
@@ -182,9 +242,15 @@ pub struct ScreenedGhost {
     /// beyond it. `None` when the ghost arrives collimated.
     pub image_defocus_mm: Option<f64>,
     /// Real foci after the first reflection and before the image, in path order.
+    /// For fourth order, after the third reflection.
     pub foci: Vec<GhostFocus>,
-    /// The ranking figure, `R_i·R_j / image_area_mm2`, in 1/mm².
+    /// The ranking figure, the product of the reflectances over
+    /// `image_area_mm2`, in 1/mm².
     pub score: f64,
+    /// Estimate of the brightest of [`Self::foci`] inside an element, in 1/mm² for
+    /// unit launched power: the reflectances up to there times the peak of an
+    /// aberration-free focus. Zero when there is none.
+    pub internal_peak: f64,
 }
 
 impl ScreenedGhost {
@@ -195,7 +261,7 @@ impl ScreenedGhost {
     }
 }
 
-/// The paraxial screen of every second-order ghost, best-ranked first.
+/// The paraxial screen of every ghost, best-ranked first.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GhostScreen {
     /// Vacuum wavelength in nm.
@@ -204,9 +270,11 @@ pub struct GhostScreen {
     pub pupil_radius_mm: f64,
     /// Number `N` of refracting surfaces in front of the image.
     pub surfaces: usize,
-    /// All `N(N−1)/2` ghosts, by falling [`ScreenedGhost::score`]. Ties keep
+    /// All `N(N−1)/2` second-order ghosts, by falling [`ScreenedGhost::score`]. Ties keep
     /// path order.
     pub ghosts: Vec<ScreenedGhost>,
+    /// The fourth-order ghosts in the same order, when they were asked for.
+    pub fourth_order: Vec<ScreenedGhost>,
 }
 
 impl GhostScreen {
@@ -234,32 +302,60 @@ impl GhostScreen {
         let image = check_lens(system)?;
         let resolved = system.resolve()?;
         let launcher = launcher(&resolved, wavelength_nm, pupil_radius_mm)?;
-        Self::from_launcher(&launcher, image)
+        Self::from_launcher(&launcher, image, false)
     }
 
-    fn from_launcher(launcher: &Launcher<'_>, image: usize) -> Result<Self> {
+    /// [`Self::with_pupil_radius`] with every fourth-order ghost as well.
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub fn with_fourth_order(
+        system: &SequentialSystem,
+        wavelength_nm: f64,
+        pupil_radius_mm: Option<f64>,
+    ) -> Result<Self> {
+        let image = check_lens(system)?;
+        let resolved = system.resolve()?;
+        let launcher = launcher(&resolved, wavelength_nm, pupil_radius_mm)?;
+        Self::from_launcher(&launcher, image, true)
+    }
+
+    fn from_launcher(launcher: &Launcher<'_>, image: usize, with_fourth_order: bool) -> Result<Self> {
         let model = Model::new(launcher, image)?;
         let reflecting: Vec<usize> = (0..image).filter(|&k| model.rows[k].refracts).collect();
         let n = reflecting.len();
         let mut ghosts = Vec::with_capacity(n * n.saturating_sub(1) / 2);
+        let mut fourth_order = Vec::new();
         for (order, &first) in reflecting.iter().enumerate() {
             // The beam at the first reflection is the nominal one, so its
             // reflectance is shared by every ghost that starts here.
             let r_first = model.reflectance(first, model.arriving[first], false)?;
-            for &second in &reflecting[..order] {
-                ghosts.push(model.ghost(GhostPath { first, second }, r_first)?);
+            for (turn, &second) in reflecting[..order].iter().enumerate() {
+                let path = GhostPath { first, second };
+                ghosts.push(model.ghost(Route { path, again: None }, r_first)?);
+                if !with_fourth_order {
+                    continue;
+                }
+                for (last, &first) in reflecting.iter().enumerate().skip(turn + 1) {
+                    for &second in &reflecting[..last] {
+                        let again = Some(GhostPath { first, second });
+                        fourth_order.push(model.ghost(Route { path, again }, r_first)?);
+                    }
+                }
             }
         }
         ghosts.sort_by(|a, b| b.score.total_cmp(&a.score));
+        fourth_order.sort_by(|a, b| b.score.total_cmp(&a.score));
         Ok(Self {
             wavelength_nm: launcher.wavelength_nm(),
             pupil_radius_mm: launcher.pupil_radius()?,
             surfaces: n,
             ghosts,
+            fourth_order,
         })
     }
 
-    /// The ghost along `path`, if the system has it.
+    /// The second-order ghost along `path`, if the system has it.
     #[must_use]
     pub fn get(&self, path: GhostPath) -> Option<&ScreenedGhost> {
         self.ghosts.iter().find(|g| g.path == path)
@@ -377,31 +473,45 @@ impl<'a> Model<'a> {
         }
     }
 
-    fn ghost(&self, path: GhostPath, r_first: f64) -> Result<ScreenedGhost> {
-        let mut state = self.arriving[path.first];
-        let mut r_second = 0.0;
+    fn ghost(&self, route: Route, r_first: f64) -> Result<ScreenedGhost> {
+        let mut state = self.arriving[route.path.first];
+        let mut reflectances = [r_first, 1.0, 1.0, 1.0];
+        let mut reflections = 0;
+        // The product of the reflectances so far.
+        let mut kept = 1.0;
+        let mut own = false;
+        let mut internal_peak = 0.0_f64;
         let mut foci = Vec::new();
         let mut last_height = state[0];
         let mut n_image = 1.0;
-        for (k, leg) in path.steps_from_first(self.image) {
+        for (k, leg) in route.steps_from_first(self.image) {
             if k == self.image {
                 break;
             }
-            if leg == GhostLeg::SecondReflection {
-                r_second = self.reflectance(k, state, true)?;
+            if leg.reflects() {
+                if leg != GhostLeg::FirstReflection {
+                    reflectances[reflections] = self.reflectance(k, state, leg.arrives_backward())?;
+                }
+                kept *= reflectances[reflections];
+                reflections += 1;
             }
+            own |= leg == route.own();
             state = self.act(k, leg, state);
             last_height = state[0];
             let (gap, index) = self.gap_after(k, leg);
             n_image = index;
-            if state[1].abs() > AFOCAL_SLOPE {
+            if own && state[1].abs() > AFOCAL_SLOPE {
                 let distance_mm = -state[0] / state[1];
                 if (0.0..=gap).contains(&distance_mm) {
+                    let in_element = index > ELEMENT_INDEX;
+                    if in_element {
+                        internal_peak = internal_peak.max(kept * airy_peak(self.wavelength_nm, index * state[1].abs()));
+                    }
                     foci.push(GhostFocus {
                         after_surface: k,
                         leg,
                         distance_mm,
-                        in_element: index > ELEMENT_INDEX,
+                        in_element,
                     });
                 }
             }
@@ -415,13 +525,16 @@ impl<'a> Model<'a> {
         let radius = y.max(airy).max(f64::MIN_POSITIVE.sqrt());
         let image_area_mm2 = PI * radius * radius;
         Ok(ScreenedGhost {
-            path,
-            reflectance: (r_first, r_second),
+            path: route.path,
+            again: route.again,
+            reflectance: (reflectances[0], reflectances[1]),
+            again_reflectance: route.again.map(|_| (reflectances[2], reflectances[3])),
             image_radius_mm: y,
             image_area_mm2,
             image_defocus_mm: (u.abs() > AFOCAL_SLOPE).then(|| -state[0] / u),
             foci,
-            score: r_first * r_second / image_area_mm2,
+            score: kept / image_area_mm2,
+            internal_peak,
         })
     }
 }
@@ -430,6 +543,12 @@ impl<'a> Model<'a> {
 /// `na`, in mm; infinite for a collimated beam.
 fn airy_radius_mm(wavelength_nm: f64, na: f64) -> f64 {
     0.61 * wavelength_nm * 1e-6 / na
+}
+
+/// Peak irradiance of an aberration-free focus of unit power at the numerical
+/// aperture `na`, in 1/mm².
+fn airy_peak(wavelength_nm: f64, na: f64) -> f64 {
+    PI * (na / (wavelength_nm * 1e-6)).powi(2)
 }
 
 /// The marginal ray at the first vertex, from the ray the launcher aims at the
@@ -519,6 +638,37 @@ fn check_lens(system: &SequentialSystem) -> Result<usize> {
 /// when the system is one the [module](self) does not cover.
 pub fn ghost_system(system: &SequentialSystem, path: GhostPath) -> Result<SequentialSystem> {
     let image = check_lens(system)?;
+    check_path(system, path, image)?;
+    Ok(build_ghost(system, Route { path, again: None }, image))
+}
+
+/// [`ghost_system`] for the fourth-order ghost that reflects along `path` and then
+/// along `again`.
+///
+/// # Errors
+/// As [`ghost_system`] for either path, and [`SeqError::InvalidSurface`] when the
+/// third reflection is not behind the second.
+pub fn fourth_order_ghost_system(
+    system: &SequentialSystem,
+    path: GhostPath,
+    again: GhostPath,
+) -> Result<SequentialSystem> {
+    let image = check_lens(system)?;
+    check_path(system, path, image)?;
+    check_path(system, again, image)?;
+    if again.first <= path.second {
+        return Err(SeqError::surface(
+            again.first,
+            "a ghost's third reflection must be behind its second",
+        ));
+    }
+    let again = Some(again);
+    Ok(build_ghost(system, Route { path, again }, image))
+}
+
+/// Checks that `path` names two refracting surfaces in front of the image, later
+/// one first.
+fn check_path(system: &SequentialSystem, path: GhostPath, image: usize) -> Result<()> {
     for index in [path.first, path.second] {
         if index >= image {
             return Err(SeqError::IndexOutOfRange { index, count: image });
@@ -533,10 +683,10 @@ pub fn ghost_system(system: &SequentialSystem, path: GhostPath) -> Result<Sequen
             "a ghost's second reflection must be in front of its first",
         ));
     }
-    Ok(build_ghost(system, path, image))
+    Ok(())
 }
 
-fn build_ghost(system: &SequentialSystem, path: GhostPath, image: usize) -> SequentialSystem {
+fn build_ghost(system: &SequentialSystem, route: Route, image: usize) -> SequentialSystem {
     let medium_before = |k: usize| -> &Arc<dyn Material> {
         match k.checked_sub(1) {
             None => &system.object,
@@ -546,7 +696,7 @@ fn build_ghost(system: &SequentialSystem, path: GhostPath, image: usize) -> Sequ
     let mut ghost = SequentialSystem::new(Arc::clone(&system.object), system.conjugate)
         .with_axis_convention(AxisConvention::AsWritten);
     let mut stop_seen = false;
-    for (k, leg) in path.steps(image) {
+    for (k, leg) in route.steps(image) {
         let mut row: SeqSurface = system.surfaces[k].clone();
         if row.role == SurfaceRole::Stop && std::mem::replace(&mut stop_seen, true) {
             row.role = SurfaceRole::Normal;
@@ -578,11 +728,19 @@ fn build_ghost(system: &SequentialSystem, path: GhostPath, image: usize) -> Sequ
 /// What the real-ray pass traces and flags.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GhostOptions {
-    /// How many of the best-ranked ghosts to trace.
+    /// How many of the best-ranked second-order ghosts to trace.
     pub top_k: usize,
-    /// Whether to trace, besides those, every ghost with a paraxial focus inside
+    /// Whether to trace, besides those, every second-order ghost with a paraxial focus inside
     /// an element.
     pub trace_internal_foci: bool,
+    /// How many fourth-order ghosts to trace. `0` leaves the fourth order out
+    /// altogether.
+    ///
+    /// They are ranked among themselves by [`ScreenedGhost::score`]. With
+    /// [`Self::trace_internal_foci`], as many again are traced by
+    /// [`ScreenedGhost::internal_peak`], and not all that focus inside an
+    /// element, because there can be thousands.
+    pub fourth_order_top_k: usize,
     /// Field the beam comes from. `None` is the axis. The screen is on-axis
     /// either way.
     pub field: Option<Field>,
@@ -617,6 +775,7 @@ impl Default for GhostOptions {
         Self {
             top_k: 5,
             trace_internal_foci: true,
+            fourth_order_top_k: 0,
             field: None,
             pupil_radius_mm: None,
             beam_radius_mm: None,
@@ -685,10 +844,13 @@ pub struct GhostStation {
 pub struct TracedGhost {
     /// Where it reflects.
     pub path: GhostPath,
+    /// Where it reflects the third and fourth time; `None` for second order.
+    pub again: Option<GhostPath>,
     /// The light on the image; `None` when no ray gets there.
     pub image: Option<GhostLight>,
     /// The light on every refracting surface after the first reflection and at
-    /// every focus inside an element, in path order.
+    /// every focus inside an element, in path order. For fourth order, after the
+    /// third reflection.
     pub stations: Vec<GhostStation>,
 }
 
@@ -697,6 +859,8 @@ pub struct TracedGhost {
 pub struct GhostFinding {
     /// The ghost.
     pub path: GhostPath,
+    /// Its third and fourth reflection; `None` for second order.
+    pub again: Option<GhostPath>,
     /// Where, and how bright it is there.
     pub station: GhostStation,
 }
@@ -706,7 +870,7 @@ pub struct GhostFinding {
 pub struct GhostAnalysis {
     /// Every ghost, to first order.
     pub screen: GhostScreen,
-    /// The traced ones, in the screen's order.
+    /// The traced ones in the screen's order, second order first.
     pub traced: Vec<TracedGhost>,
     /// Every focus inside an element, and every surface at or above
     /// [`GhostOptions::surface_concentration_limit`], brightest first.
@@ -733,13 +897,21 @@ impl GhostAnalysis {
         let image = check_lens(system)?;
         let resolved = system.resolve()?;
         let launcher = launcher(&resolved, wavelength_nm, options.pupil_radius_mm)?;
-        let screen = GhostScreen::from_launcher(&launcher, image)?;
+        let screen = GhostScreen::from_launcher(&launcher, image, options.fourth_order_top_k > 0)?;
         let beam = Beam::new(&resolved, &launcher, options)?;
+        let internal_limit = options
+            .trace_internal_foci
+            .then(|| nth_largest_peak(&screen.fourth_order, options.fourth_order_top_k))
+            .flatten();
+        let fourth_order = screen.fourth_order.iter().enumerate().filter(|(rank, g)| {
+            *rank < options.fourth_order_top_k || internal_limit.is_some_and(|limit| g.internal_peak >= limit)
+        });
         let chosen: Vec<&ScreenedGhost> = screen
             .ghosts
             .iter()
             .enumerate()
             .filter(|(rank, g)| *rank < options.top_k || (options.trace_internal_foci && g.focuses_in_element()))
+            .chain(fourth_order)
             .map(|(_, g)| g)
             .collect();
         let traced = chosen
@@ -748,12 +920,16 @@ impl GhostAnalysis {
             .collect::<Result<Vec<_>>>()?;
         let mut findings: Vec<GhostFinding> = traced
             .iter()
-            .flat_map(|ghost| ghost.stations.iter().map(|&station| (ghost.path, station)))
+            .flat_map(|ghost| ghost.stations.iter().map(move |&station| (ghost, station)))
             .filter(|(_, station)| match station.site {
                 GhostSite::InElement(_) => true,
                 GhostSite::Surface { .. } => station.light.concentration >= options.surface_concentration_limit,
             })
-            .map(|(path, station)| GhostFinding { path, station })
+            .map(|(ghost, station)| GhostFinding {
+                path: ghost.path,
+                again: ghost.again,
+                station,
+            })
             .collect();
         findings.sort_by(|a, b| b.station.light.peak().total_cmp(&a.station.light.peak()));
         Ok(Self {
@@ -762,6 +938,15 @@ impl GhostAnalysis {
             findings,
         })
     }
+}
+
+/// The `count`-th largest positive [`ScreenedGhost::internal_peak`], or the smallest
+/// one when there are fewer.
+fn nth_largest_peak(ghosts: &[ScreenedGhost], count: usize) -> Option<f64> {
+    let mut peaks: Vec<f64> = ghosts.iter().map(|g| g.internal_peak).filter(|&p| p > 0.0).collect();
+    peaks.sort_by(|a, b| b.total_cmp(a));
+    peaks.truncate(count);
+    peaks.last().copied()
 }
 
 /// A ray arriving at a surface of the ghost system.
@@ -848,8 +1033,14 @@ impl Beam {
     }
 
     fn trace_ghost(&self, system: &SequentialSystem, ghost: &ScreenedGhost, image: usize) -> Result<TracedGhost> {
-        let resolved = build_ghost(system, ghost.path, image).resolve()?;
-        let steps: Vec<(usize, GhostLeg)> = ghost.path.steps(image).collect();
+        let route = Route {
+            path: ghost.path,
+            again: ghost.again,
+        };
+        let resolved = build_ghost(system, route, image).resolve()?;
+        let steps: Vec<(usize, GhostLeg)> = route.steps(image).collect();
+        // The reflection from which this ghost's light is its own.
+        let own = steps.iter().position(|&(_, leg)| leg == route.own()).unwrap_or(0);
         let media: Vec<Index> = resolved
             .surfaces()
             .iter()
@@ -868,9 +1059,9 @@ impl Beam {
         let mut image_light = None;
         let mut medium = resolved.object().nk(self.wavelength_nm).re;
         for (at, &(surface, leg)) in steps.iter().enumerate() {
-            // The gap that ends at this surface. The light reflected first at
-            // step `ghost.path.first`, so gaps before that are nominal.
-            if at > ghost.path.first {
+            // The gap that ends at this surface. Before the light is the ghost's
+            // own, it is the nominal beam's or a lower ghost's.
+            if at > own {
                 let (from, from_leg) = steps[at - 1];
                 let upstream = extent(&arrivals[at - 1]).max(extent(&arrivals[at]));
                 if medium > ELEMENT_INDEX {
@@ -916,6 +1107,7 @@ impl Beam {
         }
         Ok(TracedGhost {
             path: ghost.path,
+            again: ghost.again,
             image: image_light,
             stations,
         })
@@ -1168,7 +1360,10 @@ mod tests {
 
     #[test]
     fn a_path_visits_the_surfaces_in_the_order_the_light_meets_them() {
-        let path = GhostPath { first: 3, second: 1 };
+        let path = Route {
+            path: GhostPath { first: 3, second: 1 },
+            again: None,
+        };
         let order: Vec<usize> = path.steps(4).map(|(k, _)| k).collect();
         assert_eq!(order, [0, 1, 2, 3, 2, 1, 2, 3, 4]);
         let legs: Vec<GhostLeg> = path.steps_from_first(4).map(|(_, leg)| leg).collect();
@@ -1187,8 +1382,41 @@ mod tests {
 
     #[test]
     fn neighbouring_surfaces_have_no_return_leg() {
-        let path = GhostPath { first: 1, second: 0 };
-        let order: Vec<usize> = path.steps(2).map(|(k, _)| k).collect();
-        assert_eq!(order, [0, 1, 0, 1, 2]);
+        let mut route = Route {
+            path: GhostPath { first: 1, second: 0 },
+            again: None,
+        };
+        let order = |route: Route| route.steps(2).map(|(k, _)| k).collect::<Vec<_>>();
+        assert_eq!(order(route), [0, 1, 0, 1, 2]);
+        route.again = Some(route.path);
+        assert_eq!(order(route), [0, 1, 0, 1, 0, 1, 2]);
+    }
+
+    #[test]
+    fn a_fourth_order_path_makes_two_round_trips() {
+        let route = Route {
+            path: GhostPath { first: 2, second: 0 },
+            again: Some(GhostPath { first: 3, second: 1 }),
+        };
+        use GhostLeg::*;
+        let steps: Vec<_> = route.steps(4).collect();
+        assert_eq!(
+            steps,
+            [
+                (0, Outbound),
+                (1, Outbound),
+                (2, FirstReflection),
+                (1, Return),
+                (0, SecondReflection),
+                (1, Between),
+                (2, Between),
+                (3, ThirdReflection),
+                (2, SecondReturn),
+                (1, FourthReflection),
+                (2, Final),
+                (3, Final),
+                (4, Final)
+            ]
+        );
     }
 }

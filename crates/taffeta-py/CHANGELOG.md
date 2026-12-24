@@ -13,6 +13,10 @@ owner to take.
 
 ### Fixed
 
+- **Curved surfaces in non-sequential scenes no longer split a ray twice.** A ray that hit a
+  curved surface near a vertex at the scene's origin could hit it again at once. For rays aimed
+  at the middle of a lens there, about a third of the light took such a path. Results of scenes
+  with curved surfaces near the origin change. Waveguides and prisms with flat faces do not.
 - **Pseudo-random source points change for a given seed.** `Sequence.pseudo()` points now have
   their own seed domain. Before, one seed for a source and a roulette trace gave ray *i* the same
   numbers for both. Sobol points and roulette draws are unchanged.
@@ -116,13 +120,17 @@ owner to take.
   focuses inside an element are traced with real rays, and `findings` lists places
   to check for damage. **`GhostScreen.compute`** runs the screen alone, and
   **`ghost_system(system, path)`** gives the unfolded system of one ghost.
-  `GhostOptions` sets the run. The screen is second order and on axis;
+  `GhostOptions` sets the run. The screen is on axis;
   `GhostOptions.field` moves the traced rays only. Refused systems raise `SeqError`
   with the engine's message.
 - **`GhostOptions(polarization=(E_x, E_y))`** carries polarized light through every coating of
   a ghost's path. **`beam_radius_mm`** lights the lens beyond its entrance pupil, for ghosts that
   bring light through the stop which the direct path loses there. Without them the results are
   unchanged.
+- **`GhostOptions(fourth_order_top_k=n)`** adds ghosts that reflect four times, for lenses with
+  strongly reflecting surfaces. `GhostScreen.compute(..., fourth_order=True)` lists them all in
+  `GhostScreen.fourth_order`. Their third and fourth reflections are in `again`, which
+  `ghost_system(system, path, again)` takes as well.
 - **`examples/ghost_analysis.py`** runs it on a Cooke triplet.
 
 ### Hero footprints

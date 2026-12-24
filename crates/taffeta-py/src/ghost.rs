@@ -1,9 +1,9 @@
-//! Second-order ghosts of a lens: light reflected twice between its surfaces.
+//! Ghosts of a lens: light reflected twice, or four times, between its surfaces.
 //!
 //! Every number comes from `taffeta::seq::analysis::ghost`. The binding converts
 //! the settings, releases the interpreter lock and hands the results back.
 //!
-//! The paraxial screen is second order and on axis. `GhostOptions::field`,
+//! The paraxial screen is on axis, and of second order unless the fourth is asked for. `GhostOptions::field`,
 //! `polarization` and `beam_radius_mm` change the traced rays only. Refused systems (mirrors, gratings, thin lenses,
 //! gradient media, negative gaps, coordinate breaks, an astigmatic system) reach
 //! Python as a `SeqError` with the Rust message.
@@ -26,6 +26,10 @@ fn leg_name(leg: engine::GhostLeg) -> &'static str {
         engine::GhostLeg::FirstReflection => "first_reflection",
         engine::GhostLeg::Return => "return",
         engine::GhostLeg::SecondReflection => "second_reflection",
+        engine::GhostLeg::Between => "between",
+        engine::GhostLeg::ThirdReflection => "third_reflection",
+        engine::GhostLeg::SecondReturn => "second_return",
+        engine::GhostLeg::FourthReflection => "fourth_reflection",
         engine::GhostLeg::Final => "final",
     }
 }
@@ -48,7 +52,8 @@ impl Options {
     #[new]
     #[pyo3(signature = (
         top_k = None, trace_internal_foci = None, field = None, pupil_radius_mm = None, rings = None,
-        grid = None, surface_concentration_limit = None, polarization = None, beam_radius_mm = None
+        grid = None, surface_concentration_limit = None, polarization = None, beam_radius_mm = None,
+        fourth_order_top_k = None
     ))]
     // One argument for each setting, as Python's keywords have it.
     #[allow(clippy::too_many_arguments)]
@@ -62,12 +67,14 @@ impl Options {
         surface_concentration_limit: Option<f64>,
         polarization: Option<(Index, Index)>,
         beam_radius_mm: Option<f64>,
+        fourth_order_top_k: Option<usize>,
     ) -> Self {
         let default = engine::GhostOptions::default();
         Self {
             inner: engine::GhostOptions {
                 top_k: top_k.unwrap_or(default.top_k),
                 trace_internal_foci: trace_internal_foci.unwrap_or(default.trace_internal_foci),
+                fourth_order_top_k: fourth_order_top_k.unwrap_or(default.fourth_order_top_k),
                 field: field.map(Field::inner),
                 pupil_radius_mm,
                 beam_radius_mm,
@@ -79,16 +86,23 @@ impl Options {
         }
     }
 
-    /// How many of the best-ranked ghosts to trace.
+    /// How many of the best-ranked second-order ghosts to trace.
     #[getter]
     fn top_k(&self) -> usize {
         self.inner.top_k
     }
 
-    /// Whether to trace every ghost that focuses inside an element too.
+    /// Whether to trace every second-order ghost that focuses inside an element
+    /// too.
     #[getter]
     fn trace_internal_foci(&self) -> bool {
         self.inner.trace_internal_foci
+    }
+
+    /// How many fourth-order ghosts to trace; `0` leaves them out.
+    #[getter]
+    fn fourth_order_top_k(&self) -> usize {
+        self.inner.fourth_order_top_k
     }
 
     /// The entrance pupil radius in mm, `None` for the stop's.
@@ -238,10 +252,29 @@ impl Screened {
         Path { inner: self.inner.path }
     }
 
+    /// Its third and fourth reflection, `None` for second order.
+    #[getter]
+    fn again(&self) -> Option<Path> {
+        self.inner.again.map(|inner| Path { inner })
+    }
+
     /// Power reflectance at the first and at the second reflection.
     #[getter]
     fn reflectance(&self) -> (f64, f64) {
         self.inner.reflectance
+    }
+
+    /// The same at the third and at the fourth reflection.
+    #[getter]
+    fn again_reflectance(&self) -> Option<(f64, f64)> {
+        self.inner.again_reflectance
+    }
+
+    /// Estimated peak of its brightest focus inside an element, 1/mm² for unit
+    /// launched power, `0` without one.
+    #[getter]
+    fn internal_peak(&self) -> f64 {
+        self.inner.internal_peak
     }
 
     /// Paraxial beam radius at the image, mm.
@@ -269,7 +302,8 @@ impl Screened {
         self.inner.foci.iter().map(|&inner| Focus { inner }).collect()
     }
 
-    /// The ranking figure, `R_i·R_j / image_area_mm2`, 1/mm².
+    /// The ranking figure, the product of the reflectances over
+    /// `image_area_mm2`, 1/mm².
     #[getter]
     fn score(&self) -> f64 {
         self.inner.score
@@ -288,7 +322,7 @@ impl Screened {
     }
 }
 
-/// The paraxial screen of every second-order ghost, best-ranked first.
+/// The paraxial screen of every ghost, best-ranked first.
 #[pyclass(module = "taffeta", name = "GhostScreen", frozen)]
 #[derive(Clone)]
 pub struct Screen {
@@ -307,18 +341,28 @@ impl Screen {
 impl Screen {
     /// Screens `system` at a vacuum wavelength in nm.
     ///
-    /// The screen is second order and on axis: the beam is the one that fills the
-    /// entrance pupil, or `pupil_radius_mm`.
+    /// The screen is on axis: the beam is the one that fills the entrance pupil,
+    /// or `pupil_radius_mm`. With `fourth_order`, the ghosts that reflect four
+    /// times are in [`Self::fourth_order`].
     ///
     /// # Errors
     /// `SeqError` for a system the analysis does not cover, or with no stop.
     #[staticmethod]
-    #[pyo3(signature = (system, wavelength_nm, pupil_radius_mm = None))]
-    fn compute(py: Python<'_>, system: &System, wavelength_nm: f64, pupil_radius_mm: Option<f64>) -> PyResult<Self> {
+    #[pyo3(signature = (system, wavelength_nm, pupil_radius_mm = None, fourth_order = false))]
+    fn compute(
+        py: Python<'_>,
+        system: &System,
+        wavelength_nm: f64,
+        pupil_radius_mm: Option<f64>,
+        fourth_order: bool,
+    ) -> PyResult<Self> {
+        let screen = if fourth_order {
+            engine::GhostScreen::with_fourth_order
+        } else {
+            engine::GhostScreen::with_pupil_radius
+        };
         let system = system.inner().clone();
-        let inner = py.detach(move || {
-            engine::GhostScreen::with_pupil_radius(&system, wavelength_nm, pupil_radius_mm).map_err(error::seq)
-        })?;
+        let inner = py.detach(move || screen(&system, wavelength_nm, pupil_radius_mm).map_err(error::seq))?;
         Ok(Self { inner })
     }
 
@@ -340,7 +384,17 @@ impl Screen {
         self.inner.surfaces
     }
 
-    /// All ghosts, by falling score.
+    /// The fourth-order ghosts by falling score; empty unless asked for.
+    #[getter]
+    fn fourth_order(&self) -> Vec<Screened> {
+        self.inner
+            .fourth_order
+            .iter()
+            .map(|g| Screened { inner: g.clone() })
+            .collect()
+    }
+
+    /// All second-order ghosts, by falling score.
     #[getter]
     fn ghosts(&self) -> Vec<Screened> {
         self.inner
@@ -539,6 +593,12 @@ impl Traced {
         Path { inner: self.inner.path }
     }
 
+    /// Its third and fourth reflection, `None` for second order.
+    #[getter]
+    fn again(&self) -> Option<Path> {
+        self.inner.again.map(|inner| Path { inner })
+    }
+
     /// The light on the image, `None` when no ray gets there.
     #[getter]
     fn image(&self) -> Option<Light> {
@@ -578,6 +638,12 @@ impl Found {
         Path { inner: self.inner.path }
     }
 
+    /// Its third and fourth reflection, `None` for second order.
+    #[getter]
+    fn again(&self) -> Option<Path> {
+        self.inner.again.map(|inner| Path { inner })
+    }
+
     /// Where, and how bright it is there.
     #[getter]
     fn station(&self) -> Station {
@@ -608,8 +674,7 @@ pub struct Analysis {
 impl Analysis {
     /// Screens `system`, then traces the ghosts `options` selects.
     ///
-    /// The screen is second order and on axis. `options.field` affects only the
-    /// traced rays. A finding is a place to check against the material's damage
+    /// The screen is on axis. `options.field` affects only the traced rays. A finding is a place to check against the material's damage
     /// threshold, not a verdict.
     ///
     /// # Errors
@@ -633,7 +698,7 @@ impl Analysis {
         }
     }
 
-    /// The traced ghosts, in the screen's order.
+    /// The traced ghosts in the screen's order, second order first.
     #[getter]
     fn traced(&self) -> Vec<Traced> {
         self.inner.traced.iter().map(|g| Traced { inner: g.clone() }).collect()
@@ -661,15 +726,20 @@ impl Analysis {
 ///
 /// Launch into it with the *nominal* system's `Launcher`: when the stop comes
 /// after a reflection, the ghost system's own entrance pupil is a different one.
+/// `again` is the third and fourth reflection of a fourth-order ghost.
 ///
 /// # Errors
 /// `SeqError` when `path` does not name two refracting surfaces in front of the
-/// image, later one first, or the system is one the analysis does not cover.
+/// image, later one first, when `again` does not start behind the end of `path`,
+/// or when the system is one the analysis does not cover.
 #[pyfunction]
-fn ghost_system(system: &System, path: &Path) -> PyResult<System> {
-    Ok(System::wrap(
-        engine::ghost_system(system.inner(), path.inner).map_err(error::seq)?,
-    ))
+#[pyo3(signature = (system, path, again = None))]
+fn ghost_system(system: &System, path: &Path, again: Option<&Path>) -> PyResult<System> {
+    let ghost = match again {
+        None => engine::ghost_system(system.inner(), path.inner),
+        Some(again) => engine::fourth_order_ghost_system(system.inner(), path.inner, again.inner),
+    };
+    Ok(System::wrap(ghost.map_err(error::seq)?))
 }
 
 /// Registers the classes and the function.

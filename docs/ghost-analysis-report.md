@@ -69,6 +69,41 @@ triplet with 15 ghosts takes between 4 and 5 ms from Python, polarized or not, a
 
 Python has both options as `polarization=(E_x, E_y)` and `beam_radius_mm`.
 
+### Fourth order
+
+Light reflected four times makes two round trips. It is off by default, because
+behind ordinary coatings it is far weaker than the second order. It counts where
+surfaces reflect strongly. `GhostOptions::fourth_order_top_k` turns it on, and
+`GhostScreen::with_fourth_order` screens without tracing.
+
+- **All of them are screened, few are traced.** Ten surfaces have 1695 of them. The
+  best `fourth_order_top_k` by light on the image are traced. With
+  `trace_internal_foci`, as many again are traced, the ones with the brightest
+  estimated focus inside an element (`ScreenedGhost::internal_peak`).
+- **Nothing is reported twice.** Until its third reflection the light is that of a
+  second-order ghost, so foci and surfaces are given from there on only.
+- **The second order is unchanged**, and so are all default results.
+- `fourth_order_ghost_system` unfolds one for any other analysis.
+
+The eight fourth-order ghosts of the doublet agree with Optiland to 3.8e-12 mm and
+2.5e-13 in polarized power, and with the non-sequential engine to 1e-10 mm and 1e-12.
+A thin singlet has the closed-form power `(5n − 1)(c₁ − c₂)`. The ten-surface screen
+takes 0.8 ms with the fourth order and 11 µs without.
+
+Sixth order and above is not built.
+
+### A fault found in the non-sequential engine
+
+The fourth-order comparison failed at first, because the *non-sequential* engine was
+wrong. After a curved surface it ignored the next surface only within eight rounding
+steps of the hit's own coordinates. Near a vertex at the scene's origin those are
+almost zero, while the hit carries the rounding of the hop before it. The ray then met
+the surface it stood on again and split once more. For 2000 rays aimed within a
+millimetre of the vertex of the doublet, 1972 had such a branch, and those paths
+carried 30 % of the light. The search after a curved surface now starts at 1e-8 mm at
+least, a tenth of an atom's size, and no such path is left. Scenes of planes, which is
+every waveguide and prism builder, use another rule and were not affected.
+
 ## Use
 
 ```rust
@@ -147,7 +182,7 @@ at least as bright there as the incoming beam (`surface_concentration_limit`).
    Hillenbrand and Sinzinger, DGaO Proceedings 113, P38, 2012) is for a "doublet
    from ZEMAX sample files" and does not print the prescription, so it cannot be
    checked. Optiland has been compared since, see above.
-2. **Fourth order and above** is not built. The design lists it as opt-in.
+2. **Fourth order:** done on 2026-12-25, see above. Sixth and above is not built.
 3. **Refused systems:** mirrors, gratings, thin lenses, gradient media, negative
    gaps, carried or surface-local coordinate breaks, and astigmatic lenses.
    The screen also propagates coating query errors.

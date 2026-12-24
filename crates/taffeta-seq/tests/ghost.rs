@@ -22,7 +22,9 @@ use taffeta_core::fresnel::{Index, Power};
 use taffeta_core::material::{Constant, Material, MaterialLibrary};
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Ray, Vec3, fresnel};
-use taffeta_seq::analysis::{GhostAnalysis, GhostLeg, GhostOptions, GhostPath, GhostScreen, GhostSite, ghost_system};
+use taffeta_seq::analysis::{
+    GhostAnalysis, GhostLeg, GhostOptions, GhostPath, GhostScreen, GhostSite, fourth_order_ghost_system, ghost_system,
+};
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::Field;
 use taffeta_seq::polarized::trace_polarized_field;
@@ -591,6 +593,149 @@ fn a_narrow_beam_and_an_empty_polarization_are_refused() {
     }
 }
 
+/// Every pair of round trips between `n` surfaces.
+fn double_paths(n: usize) -> impl Iterator<Item = (GhostPath, GhostPath)> {
+    paths(n).flat_map(move |path| {
+        paths(n)
+            .filter(move |again| again.first > path.second)
+            .map(move |again| (path, again))
+    })
+}
+
+#[test]
+fn the_fourth_order_is_left_out_unless_it_is_asked_for() {
+    let system = triplet();
+    let off = GhostAnalysis::compute(&system, NM, &GhostOptions::default()).expect("analysis");
+    assert!(off.screen.fourth_order.is_empty());
+    assert!(off.traced.iter().all(|g| g.again.is_none()));
+    let options = GhostOptions {
+        fourth_order_top_k: 3,
+        trace_internal_foci: false,
+        ..GhostOptions::default()
+    };
+    let on = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
+    assert_eq!(on.screen.ghosts, off.screen.ghosts, "the second order is untouched");
+    assert_eq!(on.screen.fourth_order.len(), double_paths(6).count());
+    assert!(on.screen.fourth_order.windows(2).all(|w| w[0].score >= w[1].score));
+    let traced: Vec<_> = on
+        .traced
+        .iter()
+        .filter(|g| g.again.is_some())
+        .map(|g| (g.path, g.again))
+        .collect();
+    let best: Vec<_> = on.screen.fourth_order[..3].iter().map(|g| (g.path, g.again)).collect();
+    assert_eq!(traced, best);
+    // The internal foci add the brightest three, not every ghost with one.
+    let options = GhostOptions {
+        trace_internal_foci: true,
+        ..options
+    };
+    let more = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
+    let inside = more
+        .screen
+        .fourth_order
+        .iter()
+        .filter(|g| g.focuses_in_element())
+        .count();
+    let count = more.traced.iter().filter(|g| g.again.is_some()).count();
+    println!(
+        "{inside} of {} focus inside glass, {count} traced",
+        more.screen.fourth_order.len()
+    );
+    assert!(inside > 6 && (3..=6).contains(&count));
+}
+
+#[test]
+fn a_thin_singlets_fourth_order_ghost_has_the_closed_form_power() {
+    // Each round trip adds 2n(c₁ − c₂) to the power (n − 1)(c₁ − c₂).
+    let n = 1.5;
+    let system = singlet(80.0, -120.0, 0.0, n, 90.0);
+    let screen = GhostScreen::with_fourth_order(&system, NM, None).expect("screen");
+    assert_eq!(screen.fourth_order.len(), 1);
+    let focus = 90.0 + screen.fourth_order[0].image_defocus_mm.expect("focus");
+    close(
+        focus,
+        1.0 / ((5.0 * n - 1.0) * (1.0 / 80.0 + 1.0 / 120.0)),
+        1e-12,
+        "focus",
+    );
+}
+
+#[test]
+fn a_plates_fourth_order_ghost_keeps_its_share_of_the_light() {
+    let system = singlet(0.0, 0.0, 10.0, 1.5, 20.0);
+    let options = GhostOptions {
+        fourth_order_top_k: 1,
+        // Inside the stop, whose rim the light passes five times.
+        pupil_radius_mm: Some(4.0),
+        ..GhostOptions::default()
+    };
+    let analysis = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
+    let ghost = analysis.traced.iter().find(|g| g.again.is_some()).expect("traced");
+    let r = fresnel::power(1.0, 1.5.into(), 1.0).r();
+    let light = ghost.image.expect("image");
+    close(light.power / (r.powi(4) * (1.0 - r).powi(2)), 1.0, 1e-12, "power");
+    // What it lights before the third reflection belongs to the second order.
+    let legs: Vec<GhostLeg> = ghost
+        .stations
+        .iter()
+        .map(|s| match s.site {
+            GhostSite::Surface { leg, .. } => leg,
+            GhostSite::InElement(focus) => focus.leg,
+        })
+        .collect();
+    assert_eq!(legs, [GhostLeg::FourthReflection, GhostLeg::Final]);
+    close(
+        ghost.stations[0].light.power / (r.powi(3) * (1.0 - r)),
+        1.0,
+        1e-12,
+        "before the last mirror",
+    );
+}
+
+#[test]
+fn fourth_order_foci_are_the_limit_of_real_rays() {
+    let system = doublet(DOUBLET_T);
+    let screen = GhostScreen::with_fourth_order(&system, NM, None).expect("screen");
+    assert_eq!((screen.fourth_order.len(), double_paths(3).count()), (8, 8));
+    for ghost in &screen.fourth_order {
+        let paraxial = ghost.image_defocus_mm.expect("focus");
+        let unfolded = fourth_order_ghost_system(&system, ghost.path, ghost.again.expect("fourth order"))
+            .expect("ghost")
+            .resolve()
+            .expect("resolves");
+        let error = |h: f64| {
+            let ray = Ray::new(Vec3::new(0.0, h, -5.0), Vec3::z(), NM, 1.0).expect("ray");
+            let end = trace::trace_through(&unfolded, &ray).expect("reaches the image");
+            let hit = end.record_at_image(&unfolded).expect("image");
+            (-hit.local.y * hit.incoming.z / hit.incoming.y - paraxial).abs()
+        };
+        let (coarse, fine) = (error(0.04), error(0.02));
+        assert!(fine < 1e-3 * paraxial.abs(), "{ghost:?}: {fine}");
+        assert!((coarse / fine - 4.0).abs() < 0.1, "{ghost:?}: {coarse} / {fine}");
+        // The axial ray pays the four reflectances and every transmission.
+        let (r3, r4) = ghost.again_reflectance.expect("fourth order");
+        let product = ghost.reflectance.0 * ghost.reflectance.1 * r3 * r4;
+        close(ghost.score * ghost.image_area_mm2 / product, 1.0, 1e-12, "score");
+    }
+}
+
+#[test]
+fn a_fourth_order_path_must_zigzag() {
+    let system = triplet();
+    let path = |first, second| GhostPath { first, second };
+    assert!(fourth_order_ghost_system(&system, path(4, 2), path(3, 0)).is_ok());
+    for (a, b) in [
+        (path(4, 2), path(2, 0)),
+        (path(4, 2), path(1, 0)),
+        (path(4, 2), path(3, 3)),
+        (path(2, 4), path(5, 0)),
+        (path(4, 2), path(6, 0)),
+    ] {
+        assert!(fourth_order_ghost_system(&system, a, b).is_err(), "{a:?} {b:?}");
+    }
+}
+
 #[test]
 fn unsupported_systems_and_paths_are_refused() {
     let lens = singlet(80.0, -80.0, 4.0, 1.5, 70.0);
@@ -656,6 +801,15 @@ fn a_ten_surface_screen_takes_under_a_millisecond() {
     let mut micros = [run(), run(), run()];
     micros.sort_by(f64::total_cmp);
     println!("screen, 45 ghosts: {micros:.1?} us");
+    let mut fourth = [0.0; 21];
+    for time in &mut fourth {
+        let start = Instant::now();
+        let screen = black_box(GhostScreen::with_fourth_order(black_box(&system), NM, None).expect("screen"));
+        *time = start.elapsed().as_secs_f64() * 1e6;
+        assert_eq!(screen.fourth_order.len(), 1695);
+    }
+    fourth.sort_by(f64::total_cmp);
+    println!("with 1695 ghosts of fourth order: {:.0} us", fourth[10]);
     let start = Instant::now();
     let analysis = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
     println!(

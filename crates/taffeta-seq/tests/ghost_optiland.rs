@@ -9,7 +9,7 @@
 use taffeta_core::material::MaterialLibrary;
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Ray, Vec3};
-use taffeta_seq::analysis::{GhostPath, ghost_system};
+use taffeta_seq::analysis::{GhostPath, fourth_order_ghost_system, ghost_system};
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::polarized::trace_polarized_field;
 use taffeta_seq::system::SequentialSystem;
@@ -48,6 +48,22 @@ const TRIPLET: [Expected; 15] = [
     ((5, 4), [-8.72200113391, -1.098119419421, -0.2048869555994, -0.01398650869874, 0.002135902724758, 0.002312419553785]),
 ];
 
+/// Both round trips, then the numbers of [`Expected`].
+type Fourth = ((usize, usize), (usize, usize), [f64; 6]);
+
+/// The doublet's fourth-order ghosts with both round trips, for the triplet's ray.
+#[rustfmt::skip]
+const DOUBLET_FOURTH: [Fourth; 8] = [
+    ((1, 0), (1, 0), [-9.333939938846, -8.539374806401, -0.09447761780089, -0.07540007690522, 9.566475624069e-09, 8.632305730993e-09]),
+    ((1, 0), (2, 0), [-6.24896885555, -8.093886687857, -0.06388145091671, -0.06625880761239, 2.568028519907e-07, 2.238257881304e-07]),
+    ((1, 0), (2, 1), [-2.221298135894, -19.79041053457, -0.02682160051578, -0.1925948068333, 1.474234891159e-08, 1.263099426532e-08]),
+    ((2, 0), (1, 0), [-10.80732680108, -5.268984245471, -0.112607130056, -0.04536970179748, 2.446744607547e-07, 2.347428399378e-07]),
+    ((2, 0), (2, 0), [-6.53381329939, -5.239673330933, -0.07166340484449, -0.04170502257739, 6.558561372944e-06, 6.097819543947e-06]),
+    ((2, 0), (2, 1), [2.61848965662, -13.96693800411, 0.01824931432168, -0.1366768972501, 3.758912662792e-07, 3.448605504186e-07]),
+    ((2, 1), (2, 0), [1.284218983232, -7.314843747402, -0.001434808714676, -0.07203179492952, 3.660972139679e-07, 3.545992072936e-07]),
+    ((2, 1), (2, 1), [15.34006842968, -5.509468885761, 0.145342113846, -0.05891485153203, 2.063740161243e-08, 2.039450139536e-08]),
+];
+
 fn lens(rows: &[(f64, f64, f64)]) -> SequentialSystem {
     let mut builder = SystemBuilder::new();
     for (k, &(radius, gap, index)) in rows.iter().enumerate() {
@@ -62,8 +78,15 @@ fn lens(rows: &[(f64, f64, f64)]) -> SequentialSystem {
         .expect("image")
 }
 
+fn second_order(system: &SequentialSystem, table: &[Expected]) -> Vec<(SequentialSystem, [f64; 6])> {
+    table
+        .iter()
+        .map(|&((first, second), want)| (ghost_system(system, GhostPath { first, second }).expect("ghost"), want))
+        .collect()
+}
+
 /// Traces the ray through every ghost and compares it with Optiland's.
-fn check(name: &str, system: &SequentialSystem, (x, y, l, m): (f64, f64, f64, f64), table: &[Expected]) {
+fn check(name: &str, (x, y, l, m): (f64, f64, f64, f64), table: &[(SequentialSystem, [f64; 6])]) {
     let k = Vec3::new(l, m, (1.0 - l * l - m * m).sqrt());
     let origin = Vec3::new(x, y, 0.0) - k * (10.0 / k.z);
     let ray = Ray::new(origin, k, NM, 1.0).expect("ray");
@@ -71,18 +94,15 @@ fn check(name: &str, system: &SequentialSystem, (x, y, l, m): (f64, f64, f64, f6
     let along_x = (Vec3::x() - k * k.x).normalize();
     let along_y = k.cross(&along_x);
     let (mut place, mut power) = (0.0_f64, 0.0_f64);
-    for &((first, second), want) in table {
-        let ghost = ghost_system(system, GhostPath { first, second })
-            .expect("ghost")
-            .resolve()
-            .expect("resolves");
+    for (index, (ghost, want)) in table.iter().enumerate() {
+        let ghost = ghost.resolve().expect("resolves");
         for (state, want_power) in [
             (JonesVector::linear_horizontal(), want[4]),
             (JonesVector::linear_vertical(), want[5]),
         ] {
             let field = state.to_field(&along_x, &along_y);
             let traced = trace_polarized_field(&ghost, &ray, &field).expect("trace");
-            assert!(traced.is_complete(&ghost), "{name} ({first}, {second})");
+            assert!(traced.is_complete(&ghost), "{name}, ghost {index}");
             let hit = traced.trace.record_at_image(&ghost).expect("image");
             let got = [hit.point.x, hit.point.y, hit.incoming.x, hit.incoming.y];
             for (got, want) in got.iter().zip(want) {
@@ -99,7 +119,16 @@ fn check(name: &str, system: &SequentialSystem, (x, y, l, m): (f64, f64, f64, f6
 #[test]
 fn a_doublets_ghosts_are_optilands() {
     let system = lens(&[(61.0, 6.0, 1.5168), (-44.0, 2.5, 1.6727), (-130.0, 95.0, 1.0)]);
-    check("doublet", &system, (3.0, 6.0, 0.15, -0.25), &DOUBLET);
+    check("doublet", (3.0, 6.0, 0.15, -0.25), &second_order(&system, &DOUBLET));
+    let fourth: Vec<_> = DOUBLET_FOURTH
+        .iter()
+        .map(|&(one, two, want)| {
+            let path = |(first, second)| GhostPath { first, second };
+            let ghost = fourth_order_ghost_system(&system, path(one), path(two)).expect("ghost");
+            (ghost, want)
+        })
+        .collect();
+    check("doublet, fourth order", (0.6, 1.1, 0.05, -0.08), &fourth);
 }
 
 #[test]
@@ -112,5 +141,5 @@ fn a_triplets_ghosts_are_optilands() {
         (623.507, 4.0, 1.62041),
         (-16.4225, 43.5928, 1.0),
     ]);
-    check("triplet", &system, (0.6, 1.1, 0.05, -0.08), &TRIPLET);
+    check("triplet", (0.6, 1.1, 0.05, -0.08), &second_order(&system, &TRIPLET));
 }

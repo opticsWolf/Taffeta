@@ -26,7 +26,7 @@ use taffeta_core::sampling::{SpectralLine, SpectralSource, Spectrum};
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_materials::presets::presets;
 use taffeta_seq::analysis::ghost::{
-    GhostAnalysis, GhostFocus, GhostLeg, GhostLight, GhostOptions, GhostScreen, GhostSite, GhostStation,
+    GhostAnalysis, GhostFocus, GhostLeg, GhostLight, GhostOptions, GhostPath, GhostScreen, GhostSite, GhostStation,
 };
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::{Field, SequentialSystem};
@@ -55,6 +55,10 @@ fn leg(value: GhostLeg) -> &'static str {
         GhostLeg::FirstReflection => "first_reflection",
         GhostLeg::Return => "return",
         GhostLeg::SecondReflection => "second_reflection",
+        GhostLeg::Between => "between",
+        GhostLeg::ThirdReflection => "third_reflection",
+        GhostLeg::SecondReturn => "second_return",
+        GhostLeg::FourthReflection => "fourth_reflection",
         GhostLeg::Final => "final",
     }
 }
@@ -101,6 +105,31 @@ fn screen(value: &GhostScreen) -> Value {
             "foci": g.foci.iter().map(focus).collect::<Vec<_>>(),
             "score": number(g.score),
         })).collect::<Vec<_>>(),
+    })
+}
+
+/// The fourth-order part of an analysis.
+fn fourth_order(value: &GhostAnalysis) -> Value {
+    let pair = |path: GhostPath| [path.first, path.second];
+    json!({
+        "screen": value.screen.fourth_order.iter().map(|g| json!({
+            "again": g.again.map(pair),
+            "path": pair(g.path),
+            "reflectance": [number(g.reflectance.0), number(g.reflectance.1)],
+            "again_reflectance": g.again_reflectance.map(|(a, b)| [number(a), number(b)]),
+            "foci": g.foci.iter().map(focus).collect::<Vec<_>>(),
+            "score": number(g.score),
+            "internal_peak": number(g.internal_peak),
+        })).collect::<Vec<_>>(),
+        "traced": value.traced.iter().map(|g| json!([
+            pair(g.path),
+            g.again.map(pair),
+            g.image.as_ref().map(light),
+            g.stations.iter().map(station).collect::<Vec<_>>(),
+        ])).collect::<Vec<_>>(),
+        "findings": value.findings.iter().map(|f| {
+            json!([pair(f.path), f.again.map(pair), station(&f.station)])
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -189,6 +218,11 @@ fn ghost() -> Result<Value, Box<dyn Error>> {
         surface_concentration_limit: 0.5,
         ..GhostOptions::default()
     };
+    let fourth = GhostOptions {
+        fourth_order_top_k: 4,
+        surface_concentration_limit: 0.0,
+        ..GhostOptions::default()
+    };
     let polarized = GhostOptions {
         polarization: Some(JonesVector::new(Complex::new(1.0, 0.0), Complex::new(0.5, -2.0))),
         beam_radius_mm: Some(6.5),
@@ -202,6 +236,7 @@ fn ghost() -> Result<Value, Box<dyn Error>> {
     Ok(json!({
         "triplet": analysis(&GhostAnalysis::compute(&triplet()?, NM, &GhostOptions::default())?),
         "cooke": analysis(&GhostAnalysis::compute(&cooke, NM, &changed)?),
+        "fourth_order": fourth_order(&GhostAnalysis::compute(&triplet()?, NM, &fourth)?),
         "polarized": analysis(&GhostAnalysis::compute(&cooke, NM, &polarized)?),
         "inner_focus": analysis(&GhostAnalysis::compute(&inner_focus()?, NM, &narrow)?),
         "screen": screen(&GhostScreen::with_pupil_radius(&triplet()?, NM, Some(3.0))?),

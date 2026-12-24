@@ -13,7 +13,7 @@ use std::sync::Arc;
 use taffeta_core::interaction::{Absorbing, Refractive};
 use taffeta_core::material::{Constant, Material, MaterialLibrary, Vacuum};
 use taffeta_core::{Aperture, Conic, Frame, Ray, Surface, Vec3};
-use taffeta_seq::analysis::{GhostPath, ghost_system};
+use taffeta_seq::analysis::{GhostPath, fourth_order_ghost_system, ghost_system};
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::trace;
 use taffeta_waveguide::{Scene, SceneSurface, TraceConfig, Tracer};
@@ -63,16 +63,27 @@ fn doublet_ghosts_land_where_a_nonsequential_trace_puts_them() {
         .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z)).unwrap());
     let detector = scene.push(SceneSurface::new(detector, Arc::new(Vacuum), Arc::new(Vacuum)).detector());
 
-    let config = TraceConfig::deterministic().recording(256).with_max_depth(12);
+    let config = TraceConfig::deterministic()
+        .recording(4096)
+        .with_max_depth(16)
+        .with_energy_cutoff(1e-14);
     let tracer = Tracer::new(&scene, &config);
     let direction = Vec3::new(0.01, -0.02, 1.0).normalize();
     for (x, y) in [(0.0, 0.5), (2.0, 3.0), (-1.0, 5.0)] {
         let ray = Ray::new(Vec3::new(x, y, -5.0), direction, NM, 1.0).unwrap();
         let free = tracer.trace_one(&ray, 1).unwrap();
-        for (first, second, order) in [
-            (1, 0, vec![0, 1, 0, 1, 2]),
-            (2, 1, vec![0, 1, 2, 1, 2]),
-            (2, 0, vec![0, 1, 2, 1, 0, 1, 2]),
+        for (first, second, again, order) in [
+            (1, 0, None, vec![0, 1, 0, 1, 2]),
+            (2, 1, None, vec![0, 1, 2, 1, 2]),
+            (2, 0, None, vec![0, 1, 2, 1, 0, 1, 2]),
+            (1, 0, Some((1, 0)), vec![0, 1, 0, 1, 0, 1, 2]),
+            (1, 0, Some((2, 1)), vec![0, 1, 0, 1, 2, 1, 2]),
+            (1, 0, Some((2, 0)), vec![0, 1, 0, 1, 2, 1, 0, 1, 2]),
+            (2, 0, Some((1, 0)), vec![0, 1, 2, 1, 0, 1, 0, 1, 2]),
+            (2, 0, Some((2, 1)), vec![0, 1, 2, 1, 0, 1, 2, 1, 2]),
+            (2, 0, Some((2, 0)), vec![0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2]),
+            (2, 1, Some((2, 1)), vec![0, 1, 2, 1, 2, 1, 2]),
+            (2, 1, Some((2, 0)), vec![0, 1, 2, 1, 2, 1, 0, 1, 2]),
         ] {
             let found: Vec<usize> = free
                 .paths
@@ -87,10 +98,12 @@ fn doublet_ghosts_land_where_a_nonsequential_trace_puts_them() {
             assert_eq!(found.len(), 1, "one branch along {order:?}");
             let hit = &free.detector_hits[found[0]];
 
-            let ghost = ghost_system(&system, GhostPath { first, second })
-                .unwrap()
-                .resolve()
-                .unwrap();
+            let path = GhostPath { first, second };
+            let ghost = match again {
+                None => ghost_system(&system, path),
+                Some((first, second)) => fourth_order_ghost_system(&system, path, GhostPath { first, second }),
+            };
+            let ghost = ghost.unwrap().resolve().unwrap();
             let traced = trace::trace_through(&ghost, &ray).unwrap();
             let image = traced.record_at_image(&ghost).unwrap();
             let miss = (image.point - hit.point).norm();

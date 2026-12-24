@@ -14,7 +14,8 @@ One factor is added here. Optiland's intensity is `|E|^2`, and the power that
 crosses a refracting surface is `|E|^2` times `n' cos(t) / (n cos(i))`. The
 factor is taken from the ray directions Optiland recorded.
 
-Each printed row is: first reflection, second reflection, then `x, y, L, M` at
+Each printed row is: first and second reflection, the third and fourth for a
+ghost of fourth order, then `x, y, L, M` at
 the image and the power for light launched along `x` and along `y`.
 Nothing here is imported by Taffeta; the file records how the numbers were made.
 """
@@ -39,15 +40,25 @@ TRIPLET = (
 RAYS = {"doublet": (3.0, 6.0, 0.15, -0.25), "triplet": (0.6, 1.1, 0.05, -0.08)}
 
 
-def ghost(lens, first, second):
+def ghost(lens, *trips):
     """The surfaces of one ghost: index, light in (+1) or out, reflects."""
-    count = len(lens[0])
-    path = [(k, 1, False) for k in range(first)]
-    path.append((first, 1, True))
-    path += [(k, -1, False) for k in range(first - 1, second, -1)]
-    path.append((second, -1, True))
-    path += [(k, 1, False) for k in range(second + 1, count)]
+    path, start = [], 0
+    for first, second in trips:
+        path += [(k, 1, False) for k in range(start, first)]
+        path.append((first, 1, True))
+        path += [(k, -1, False) for k in range(first - 1, second, -1)]
+        path.append((second, -1, True))
+        start = second + 1
+    path += [(k, 1, False) for k in range(start, len(lens[0]))]
     return path
+
+
+def show(lens, ray, *trips):
+    path = ghost(lens, *trips)
+    along_x, along_y = (trace(lens, path, ray, s) for s in STATES)
+    numbers = ", ".join(f"{v:.12e}" for v in (*along_x, along_y[4]))
+    where = ", ".join(str(trip) for trip in trips)
+    print(f"    ({where}, [{numbers}]),")
 
 
 def trace(lens, path, ray, state):
@@ -107,9 +118,14 @@ STATES = [
 if __name__ == "__main__":
     for name, lens in [("doublet", DOUBLET), ("triplet", TRIPLET)]:
         print(name, RAYS[name])
-        for first in range(len(lens[0])):
-            for second in range(first):
-                path = ghost(lens, first, second)
-                along_x, along_y = (trace(lens, path, RAYS[name], s) for s in STATES)
-                numbers = ", ".join(f"{v:.12e}" for v in (*along_x, along_y[4]))
-                print(f"    ({first}, {second}, [{numbers}]),")
+        pairs = [(i, j) for i in range(len(lens[0])) for j in range(i)]
+        for path in pairs:
+            show(lens, RAYS[name], path)
+    # Fourth order: the doublet again, with the triplet's flatter ray, because
+    # some of these ghosts would run past a surface with the steep one.
+    print("doublet, fourth order", RAYS["triplet"])
+    pairs = [(i, j) for i in range(3) for j in range(i)]
+    for path in pairs:
+        for again in pairs:
+            if again[0] > path[1]:
+                show(DOUBLET, RAYS["triplet"], path, again)
