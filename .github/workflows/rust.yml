@@ -62,12 +62,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Build scripts that look for system libraries on Linux: `x11` (libx11),
-      # `pipewire-sys` and `libspa-sys` (libpipewire, which brings libspa, and
-      # libclang for bindgen). All come in through gpui and xcap.
+      # `khronos-egl` (libegl), `pipewire-sys` and `libspa-sys` (libpipewire, which
+      # brings libspa, and libclang for bindgen). They come in through gpui and xcap.
       - name: Install system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libclang-dev libx11-dev libpipewire-0.3-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libclang-dev libegl-dev libx11-dev libpipewire-0.3-dev
       - name: Install Rust
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal

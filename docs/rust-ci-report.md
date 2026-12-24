@@ -17,8 +17,8 @@ workflow has not run on GitHub yet, so F4's "all jobs pass on `dev`" is open.
 - **`taffeta-py`.** It has `test = false` and no other test target. Cargo's unit
   graph for `cargo test --workspace` contains neither it nor pyo3. So there is no
   extension-module linking and no `--exclude`.
-- **Viewer packages.** `libx11-dev`, `libpipewire-0.3-dev`, `libclang-dev` and
-  `pkg-config`. They were found by reading the build scripts of the locked Linux
+- **Viewer packages.** `libx11-dev`, `libegl-dev`, `libpipewire-0.3-dev`,
+  `libclang-dev` and `pkg-config`. The first run failed without `libegl-dev`. They were found by reading the build scripts of the locked Linux
   dependencies.
 - **Markdown.** A run is skipped only if every changed file is `*.md`. If a job
   is ever made a required check, such a pull request will wait for it.
