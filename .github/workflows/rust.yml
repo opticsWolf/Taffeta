@@ -83,7 +83,7 @@ jobs:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     # The debug suite is slow; see `docs/rust-ci-report.md` for the measurement.
-    timeout-minutes: 90
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

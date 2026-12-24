@@ -57,7 +57,8 @@ reports for the earlier development phases.
   refracted p axis for absorbing sensor media. Since 2026-12-24 a test checks it
   against independent complex Fresnel equations to 1e-12.
   Microlenses, crosstalk, quantum efficiency and noise are outside the model.
-  Python bindings and a throughput benchmark remain open.
+  The [Python bindings](f6-python-detectors-coatings-report.md) landed on
+  2026-12-24. A quiet run of the throughput benchmark remains open.
 - **Integration.** Closed 2026-12-24: the projected field enters
   `CoherenceDetector`, and fringe contrast against crossing angle matches the
   closed form. The D1 normal-incidence,
@@ -118,9 +119,9 @@ reports for the earlier development phases.
   tunneling across that gap.
 - **Builder scope.** `AssemblyBuilder` takes caller-positioned convex prisms
   and polyhedra, with declared, full matching faces. Placement, partial-face
-  or concave joints, global collision and undeclared-contact detection, a
-  finite-thickness cement layer as a joint, and Python bindings are outside
-  the builder. A thin film can represent cement optically. The oracle's separate
+  or concave joints, global collision and undeclared-contact detection, and a
+  finite-thickness cement layer as a joint are outside the builder. The
+  [Python bindings](f6-python-ghosts-assemblies-report.md) landed on 2026-12-24. A thin film can represent cement optically. The oracle's separate
   finite equal-index-layer control does not add a builder feature.
 - **Migration.** The cemented Amici and the 50:50 and polarizing cubes use the
   builder. The builder worker reported byte-identical before/after scene dumps
@@ -207,7 +208,9 @@ reports for the earlier development phases.
   prescription. An Optiland ghost comparison was untried.
 - **Model coverage.** The screen ranks second-order, rotationally symmetric
   refracting paths with mean s/p reflectance. Fourth order and above,
-  polarized reflectance, and Python bindings remain open. Mirrors, gratings,
+  and polarized reflectance remain open. The
+  [Python bindings](f6-python-ghosts-assemblies-report.md) landed on 2026-12-24.
+  Mirrors, gratings,
   thin lenses, gradient media, negative gaps, carried or surface-local
   coordinate breaks and astigmatic lenses are refused. Coating-query errors
   propagate.
@@ -283,8 +286,8 @@ reports for the earlier development phases.
 ## C1–C3 · Coverage, hygiene and release
 
 - **C1 differential and hero coverage.** The isolated production change added
-  Rust hero/Split per-companion footprints and an eyebox map. No Python
-  exposure was added. The new L4 coverage used a curved plate and a
+  Rust hero/Split per-companion footprints and an eyebox map. The
+  [Python bindings](f6-python-ghosts-assemblies-report.md) landed on 2026-12-24. The new L4 coverage used a curved plate and a
   sequential even asphere; the planar H2/10⁷ benchmark remains a separate
   reference. The asphere estimator agreed with RayTubes to 1.82% RMS and
   3.04% maximum under its explicit 2.5%/4% gate, while direct finite

@@ -1,15 +1,18 @@
 # Taffeta 0.2.x follow-up plan (drafted 2026-12-24)
 
-Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Wave 1
-and F6 group 1 are implemented and merged into `dev`; F4 stays open until its
-first run on GitHub passes. Wave 2 is next.
+Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Waves 1
+and 2 are implemented and merged into `dev`. The timings of F7 and the two points
+found while writing its benches remain.
 
 | Done | Report |
 |---|---|
 | F1, F2, F3 | [coherent detector](coherent-detector-report.md) |
-| F4, workflow written | [Rust CI](rust-ci-report.md) |
+| F4 | [Rust CI](rust-ci-report.md) |
 | F5 a–e | [small items](followup-small-items-report.md) |
 | F6 group 1 | [Python tolerancing](t5-python-tolerancing-report.md) |
+| F6 groups 2 and 3 | [Python detectors and coatings](f6-python-detectors-coatings-report.md) |
+| F6 groups 4, 5 and 6 | [Python ghosts, footprints and assemblies](f6-python-ghosts-assemblies-report.md) |
+| Hero ray seeds; F7, benches written | [hero seeds and F7 benches](f7-measurements-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
 the worker reports behind it and the open rows of
@@ -129,7 +132,7 @@ person does them, in this order.
   - a build with the declared minimum Rust version, 1.88.
 
   No publishing and no tokens.
-- **Done when** all jobs pass on `dev`. A platform difference is examined first. A
+- **Done when** all jobs pass on `dev`: reached 2026-12-24 on `3840a97f`. A platform difference is examined first. A
   tolerance is widened only with a stated reason.
 
 ### F5. Small corrections and missing checks
@@ -145,31 +148,31 @@ it lands.
 | d | **Facet-array timings.** The coating-side report says §17.4–§17.9 of the milestone report were measured before the coupler fix | each number is found in `results.md` and either already repeated, marked as old, or added to F7 |
 | e | **G2 verdict.** `results.md` leaves open which deterministic run the roulette comparison uses, giving 7× or 2.6× | one reference is named, with the reason |
 
-Found during F5 and still open:
+Found during F5:
 
-- **Hero ray seeds.** Ray *i* of base seed `s` has the same stream as ray *i − 1*
+- **Hero ray seeds, done in Wave 2.** Ray *i* of base seed `s` has the same stream as ray *i − 1*
   of base seed `s + 0x9E37_79B9_7F4A_7C15`. No caller in the repository uses such
-  a pair. Deriving the seeds with `Rng::stream_seed(base, i)` removes it and moves
-  the hero roulette numbers. Size S, Wave 2.
+  a pair. The seeds now come from `Rng::stream_seed(base, i)`. No documented figure
+  moved.
 
 ## Wave 2: Python and measurements
 
 ### F6. Python bindings
 
-None of these can be used from Python today. Order by use:
+Groups 1 to 6 are done. Group 7 is optional and open. Order by use:
 
 1. **Tolerancing (T5), done:** `ToleranceModel`, its findings, options including
    `PowerRule`, compensators, sensitivity, `MonteCarlo`, yields and intervals.
    The files are separate from Wave 1, so this can start early.
-2. **Detectors:** `CoherenceDetector` with `accumulate_complete_group`,
+2. **Detectors, done:** `CoherenceDetector` with `accumulate_complete_group`,
    `with_sensor`, `signal_map`, `channel` and `CoherenceLedger`; `CoherenceMode`,
    the phase trace, `ProjectingSensor`, `Analyzer` and `SensorMap`.
-3. **Coatings and prisms:** `MetalMirror`, `optimize_phase_coating`, roof and
+3. **Coatings and prisms, done:** `MetalMirror`, `optimize_phase_coating`, roof and
    reflector coatings, the prism pupil bridge and `JonesPupil`.
-4. **Ghosts:** `GhostAnalysis`, `GhostScreen` and `GhostOptions`.
-5. **Hero footprints:** `detector_footprints` and
+4. **Ghosts, done:** `GhostAnalysis`, `GhostScreen` and `GhostOptions`.
+5. **Hero footprints, done:** `detector_footprints` and
    `irradiance_map_hero_differentials`.
-6. **Assemblies:** `AssemblyBuilder`.
+6. **Assemblies, done:** `AssemblyBuilder`.
 7. **Documents (optional):** read and write Format 1 in general. Today Python can
    only load a document as a `ToleranceModel`.
 
@@ -182,7 +185,9 @@ another, or let one person do the merging.
 
 ### F7. Missing measurements
 
-On a quiet machine, three runs, median and spread.
+On a quiet machine, three runs, median and spread. The benches exist and
+`python scripts/f7-bench.py` runs them. The quiet run is what remains, with the two
+long sweeps and the PGO comparison as separate groups. PGO on Linux needs CI.
 
 | Measurement | Why |
 |---|---|
@@ -197,6 +202,19 @@ On a quiet machine, three runs, median and spread.
 | `k3_b1_table` and `k3_uniformity_calibration_sweep` | their pseudo-random figures moved with the seed fix; each takes over ten minutes |
 | O1 when direction or bin changes with every hit | tested for correctness, not timed |
 | PGO wheel: several workloads, all threads, and Linux | the +10.3 % is one workload on one thread on Windows |
+
+Found while writing the benches, both open:
+
+- **Energy cutoff on hero traces.** `energy_cutoff` is an absolute weight, and a
+  split child carries about 1/N of its bundle's. In the N-BK7 cascade with 8192
+  bundles, a cutoff of 1e-6 dropped 0.8 % of the input at N = 4 and 13 % at N = 8,
+  where Y came out 38 % low. The ledger shows the loss in `cutoff`. Document it, or
+  offer a cutoff relative to the launch weight as an opt-in. Also check whether the
+  hero report's cascade figures, taken at 1e-6, are affected. Size S.
+- **Facet-array answers.** The seeded columns of milestone report §17.4, §17.5 and
+  §17.9 differ from today's: 40 facets now need 95 batches for 1 %, not 16. The
+  coupler fix lies between the two and is the likely cause, but this was not
+  isolated. Judge the crossover again after the quiet run.
 
 ## Wave 3: larger features
 

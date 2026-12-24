@@ -10,7 +10,7 @@ first run, on 2026-12-24, found the points under
 |---|---|---|---|
 | `checks` | Linux | fmt, clippy, strict rustdoc, `taffeta-py` check | 30 min |
 | `viewer` | Linux | `cargo check --workspace` in `viewer/` | 30 min |
-| `test` | Linux, macOS arm64, Windows | `cargo test --workspace` | 90 min |
+| `test` | Linux, macOS arm64, Windows | `cargo test --workspace` | 45 min |
 | `msrv` | Linux | `cargo check --workspace --all-targets` on `rust-version` | 30 min |
 
 - **Toolchain.** Rust 1.100.1 is pinned, so a new stable release cannot fail an
@@ -95,6 +95,11 @@ needs `libc::ENOATTR`, and `libc` 0.2.190 removed it there. `viewer/Cargo.lock`
 keeps `libc` at 0.2.189, which holds back `getrandom`, `mio`, `socket2` and
 `zruntime` by a few patch versions. A `cargo update` in `viewer/` breaks Linux
 again until gpui drops that dependency.
+
+Run 51599658246 on `3840a97f` passed on every system. Its test jobs took 11.5
+minutes on Linux, 12.7 on Windows and 13.8 on macOS, so their limit is now 45
+minutes instead of 90. The macOS job needed a second start, because GitHub had no
+free machine at first. That shows as a cancelled job, not as a test failure.
 
 ## Proposed amendments
 
