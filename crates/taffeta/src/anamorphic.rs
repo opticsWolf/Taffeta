@@ -372,7 +372,7 @@ fn afocal_cylinder_pair(
 /// untouched.
 ///
 /// # Errors
-/// The errors of [`afocal_cylinder_pair`].
+/// The errors of `afocal_cylinder_pair`.
 pub fn anamorphic_attachment(
     catalogue: &MaterialLibrary,
     magnification: f64,
@@ -387,7 +387,7 @@ pub fn anamorphic_attachment(
 /// magnification 3 in the narrow meridian makes the far field round).
 ///
 /// # Errors
-/// The errors of [`afocal_cylinder_pair`].
+/// The errors of `afocal_cylinder_pair`.
 pub fn cylindrical_telescope(
     catalogue: &MaterialLibrary,
     magnification: f64,

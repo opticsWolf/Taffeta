@@ -300,7 +300,7 @@ fn grating_spectrometer(
 /// A Czerny–Turner spectrometer: slit, concave collimating mirror, plane
 /// reflection grating, concave camera mirror and focal‑plane detector, in
 /// the unfolded sequential spelling described on the module. See
-/// [`grating_spectrometer`] for the layout and errors.
+/// `grating_spectrometer` for the layout and errors.
 #[allow(clippy::too_many_arguments)]
 pub fn czerny_turner(
     catalogue: &MaterialLibrary,
@@ -328,7 +328,7 @@ pub fn czerny_turner(
 /// returns on itself and focuses at the centre of the focal plane while
 /// other wavelengths walk across it. Slit and detector both sit one focal
 /// length from the mirror, on opposite sides of its axis in the unfolded
-/// spelling. See [`grating_spectrometer`] for the shared layout and
+/// spelling. See `grating_spectrometer` for the shared layout and
 /// errors.
 pub fn littrow(
     catalogue: &MaterialLibrary,

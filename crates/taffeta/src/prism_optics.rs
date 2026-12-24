@@ -187,7 +187,7 @@ fn macneille_stack(n_glass: f64) -> Result<(LayerStack, MaterialRegistry)> {
 
 /// A polarizing beamsplitter cube of side `size_mm`: two N‑SF11 prisms (chosen
 /// deliberately — its index is what the MacNeille Brewster condition needs;
-/// see [`macneille_stack`]) cemented at a hypotenuse carrying the MacNeille
+/// see `macneille_stack`) cemented at a hypotenuse carrying the MacNeille
 /// `(TiO2/SiO2)^8` stack: at 587.5618 nm and 45° in the glass, s is reflected
 /// (Rs > 0.99) and p transmitted (Tp > 0.99) through navette.
 ///

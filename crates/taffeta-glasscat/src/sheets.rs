@@ -1,5 +1,5 @@
 //! The vendors' Excel overviews: how the sheets are laid out, and the columns of
-//! Schott and Ohara. [`crate::vendors`] has the columns of the others.
+//! Schott and Ohara. `crate::vendors` has the columns of the others.
 //!
 //! All print one glass per row under one to four header rows. Columns are found
 //! by their header, not by position, so an edition with inserted columns still

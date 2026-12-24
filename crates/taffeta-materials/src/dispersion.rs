@@ -185,7 +185,7 @@ impl SellmeierN {
     ///
     /// Coefficients from the CC0 1.0 refractiveindex.info entry
     /// `specs/schott/optical/F2.yml`
-    /// (https://refractiveindex.info/database/data/specs/schott/optical/F2.yml,
+    /// (<https://refractiveindex.info/database/data/specs/schott/optical/F2.yml>,
     /// formula 2, 0.32–2.5 µm): B1 1.34533359, C1 0.00997743871,
     /// B2 0.209073176, C2 0.0470450767, B3 0.937357162, C3 111.886764.
     /// They match the classic F2 record
