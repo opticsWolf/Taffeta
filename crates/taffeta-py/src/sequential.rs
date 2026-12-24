@@ -538,6 +538,28 @@ impl Pattern {
     }
 }
 
+/// The aiming mode a name stands for.
+///
+/// # Errors
+/// [`CoreError`][crate::error::CoreError] for any other string.
+pub(crate) fn aiming_mode(mode: &str) -> PyResult<AimingMode> {
+    match mode {
+        "paraxial" => Ok(AimingMode::Paraxial),
+        "real" => Ok(AimingMode::RealIterative),
+        other => Err(error::argument(format!(
+            "aiming mode must be \"paraxial\" or \"real\", got {other:?}"
+        ))),
+    }
+}
+
+/// The name [`aiming_mode`] reads.
+pub(crate) fn aiming_name(mode: AimingMode) -> &'static str {
+    match mode {
+        AimingMode::Paraxial => "paraxial",
+        AimingMode::RealIterative => "real",
+    }
+}
+
 /// A launcher: the pupil coordinate to ray mapping for one system and wavelength.
 #[pyclass(module = "taffeta", name = "Launcher")]
 #[derive(Clone)]
@@ -620,16 +642,10 @@ impl Launcher {
     /// # Errors
     /// [`CoreError`][crate::error::CoreError] for any other string.
     fn with_mode(&self, mode: &str) -> PyResult<Self> {
-        let mode = match mode {
-            "paraxial" => AimingMode::Paraxial,
-            "real" => AimingMode::RealIterative,
-            other => {
-                return Err(error::argument(format!(
-                    "aiming mode must be \"paraxial\" or \"real\", got {other:?}"
-                )));
-            }
-        };
-        Ok(Self { mode, ..self.clone() })
+        Ok(Self {
+            mode: aiming_mode(mode)?,
+            ..self.clone()
+        })
     }
 
     /// The wavelength in nm.

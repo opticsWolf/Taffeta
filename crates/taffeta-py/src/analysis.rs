@@ -490,6 +490,18 @@ impl Sampled {
     }
 }
 
+impl Sampled {
+    /// The engine's settings.
+    pub(crate) fn inner(&self) -> SeqSampledMtf {
+        self.inner
+    }
+
+    /// The wrapper around settings the engine handed back.
+    pub(crate) fn wrap(inner: SeqSampledMtf) -> Self {
+        Self { inner }
+    }
+}
+
 /// An absolute standard-error target for both directions at every frequency.
 ///
 /// In modulation units: `0.002` is "every value on the curve is right to plus or
