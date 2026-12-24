@@ -1,5 +1,5 @@
-//! Writing a system for viewing and for mechanical work: glTF, 2-D sections and
-//! STL.
+//! Writing a system for viewing and for mechanical work: glTF, 2-D sections,
+//! STEP and STL.
 //!
 //! The writers are the crate `taffeta-export`. PNG and PDF are the cargo
 //! features `png` and `pdf` of this crate; `export_formats` lists what the
@@ -17,7 +17,7 @@ use taffeta::waveguide::TraceConfig;
 use taffeta_export::layout::{LayoutOptions, Plane};
 use taffeta_export::rays::RaySet;
 use taffeta_export::save::Encoded;
-use taffeta_export::{Error, Format, Model, Options, encode, save};
+use taffeta_export::{Error, Format, Model, Options, encode, save, save_solids};
 
 use crate::error;
 use crate::format1::{AssemblyBuild, ComponentBuild};
@@ -184,7 +184,7 @@ impl Settings {
     }
 
     fn with_fan(&self, model: Model, system: &SequentialSystem, format: Format) -> PyResult<Model> {
-        if self.rays == 0 || format == Format::Stl {
+        if self.rays == 0 || !format.shows_rays() {
             return Ok(model);
         }
         let rays = RaySet::through(system, &self.fields, &self.wavelengths_nm, self.axis, self.rays);
@@ -230,7 +230,7 @@ impl Settings {
                     |ray| ray.wavelength_nm,
                 );
                 let model = Model::from_waveguide(&self.name, scene, nm).map_err(raise)?;
-                if self.launch.is_empty() || format == Format::Stl {
+                if self.launch.is_empty() || !format.shows_rays() {
                     return Ok(model);
                 }
                 let config = TraceConfig::deterministic()
@@ -274,6 +274,25 @@ fn export_file(
     let format = Format::from_path(&path).map_err(raise)?;
     let model = settings.model(py, source, format)?;
     py.detach(|| save(&path, &model, &settings.options, overwrite))
+        .map_err(raise)
+}
+
+/// Writes each solid of a system to an STL file of its own.
+///
+/// Returns the files.
+#[pyfunction]
+#[pyo3(signature = (source, path, options = None, *, overwrite = false))]
+fn export_solids(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    path: PathBuf,
+    options: Option<PyRef<'_, Settings>>,
+    overwrite: bool,
+) -> PyResult<Vec<PathBuf>> {
+    let settings = Settings::or_default(options)?;
+    let model = settings.model(py, source, Format::Stl)?;
+    py.detach(|| save_solids(&path, &model, &settings.options, overwrite))
+        .map(|(files, _)| files)
         .map_err(raise)
 }
 
@@ -327,6 +346,7 @@ fn export_formats() -> Vec<&'static str> {
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Settings>()?;
     m.add_function(wrap_pyfunction!(export_file, m)?)?;
+    m.add_function(wrap_pyfunction!(export_solids, m)?)?;
     m.add_function(wrap_pyfunction!(export_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(export_text, m)?)?;
     m.add_function(wrap_pyfunction!(export_formats, m)?)?;

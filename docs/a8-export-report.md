@@ -2,7 +2,8 @@
 
 The new crate `crates/taffeta-export` writes a system for viewing and for
 mechanical work. The analytic surfaces stay the source of truth. No tracer reads
-a file that this crate writes. STEP is not part of it.
+a file that this crate writes. STEP came later, see its
+[report](step-export-report.md).
 
 | Step | Commit | Content |
 |---|---|---|
@@ -251,7 +252,8 @@ No engine crate changed, so their tests were not run again.
 - A public wheel with `png` or `pdf` needs the MIT notices of the other crates too.
 
 Changed after this report: a cement layer of at most 0.1 mm between two lenses is
-named "Cement" and is not a solid in the STL.
+named "Cement" and is not a solid in the STL. The owner opened the DXF, STL and glTF
+samples in a CAD program. What came of it is in the [STEP report](step-export-report.md).
 
 ## 7. Questions for the owner
 

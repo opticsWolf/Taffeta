@@ -7,14 +7,14 @@ use std::process::ExitCode;
 use taffeta_export::document::Document;
 use taffeta_export::layout::Plane;
 use taffeta_export::rays::RaySet;
-use taffeta_export::{Error, Format, Options, Result, save};
+use taffeta_export::{Error, Format, Options, Result, save, save_solids};
 use taffeta_seq::analysis::FanAxis;
 
 const USAGE: &str = "\
 Usage: taffeta-export [OPTIONS] INPUT OUTPUT
 
 Reads a taffeta.component/1 or taffeta.assembly/1 document and writes it as
-.glb, .gltf (with a .bin beside it), .svg, .png, .pdf, .dxf or .stl.
+.glb, .gltf (with a .bin beside it), .svg, .png, .pdf, .dxf, .step or .stl.
 
 Options:
   --overwrite            replace OUTPUT when it exists
@@ -27,7 +27,9 @@ Options:
                          for an object at a finite distance (default 0)
   --wavelengths A,B,..   in nm (default 587.5618)
   --pixels N             longer side of a PNG (default 1600)
-  --solid NAME           write only this solid as STL
+  --solid NAME           write only this part as STEP or STL
+  --separate             write each solid as an STL of its own, named after
+                         OUTPUT and the solid, such as doublet-lens-1.stl
   --no-labels            no names in the 2-D formats
   -h, --help             show this text
 ";
@@ -36,6 +38,7 @@ struct Args {
     files: Vec<PathBuf>,
     options: Options,
     overwrite: bool,
+    separate: bool,
     axis: FanAxis,
     image_mm: Option<f64>,
     rays: usize,
@@ -48,6 +51,7 @@ fn parse(mut words: impl Iterator<Item = std::ffi::OsString>) -> core::result::R
         files: Vec::new(),
         options: Options::default(),
         overwrite: false,
+        separate: false,
         axis: FanAxis::Tangential,
         image_mm: None,
         rays: 9,
@@ -81,6 +85,7 @@ fn parse(mut words: impl Iterator<Item = std::ffi::OsString>) -> core::result::R
             "--" => only_files = true,
             "-h" | "--help" => return Ok(None),
             "--overwrite" => args.overwrite = true,
+            "--separate" => args.separate = true,
             "--no-labels" => args.options.layout.labels = false,
             "--tolerance-mm" => args.options.tolerance_mm = number(&value()?)?,
             "--curve-tolerance-mm" => args.options.layout.curve_tolerance_mm = number(&value()?)?,
@@ -113,12 +118,15 @@ fn run(args: &Args) -> Result<Vec<String>> {
     };
     // A wrong ending should not cost a trace.
     let format = Format::from_path(output)?;
+    if args.separate && format != Format::Stl {
+        return Err(Error::Invalid("--separate needs an OUTPUT that ends in .stl".into()));
+    }
     let mut document = Document::read(input, &taffeta::materials::presets())?;
     if let Some(distance) = args.image_mm {
         document = document.with_image_plane(distance)?;
     }
     let mut model = document.model()?;
-    if args.rays > 0 && format != Format::Stl {
+    if args.rays > 0 && format.shows_rays() {
         let rays = RaySet::through(document.system(), &args.fields, &args.wavelengths, args.axis, args.rays).map_err(
             |error| match error {
                 Error::Invalid(why) => Error::Invalid(format!("{why}; --rays 0 leaves them out")),
@@ -128,7 +136,13 @@ fn run(args: &Args) -> Result<Vec<String>> {
         model = model.with_rays(rays);
     }
     let mut notes = document.findings;
-    notes.extend(save(output, &model, &args.options, args.overwrite)?);
+    if args.separate {
+        let (files, left_out) = save_solids(output, &model, &args.options, args.overwrite)?;
+        notes.extend(files.iter().map(|file| format!("wrote {}", file.display())));
+        notes.extend(left_out);
+    } else {
+        notes.extend(save(output, &model, &args.options, args.overwrite)?);
+    }
     Ok(notes)
 }
 

@@ -14,7 +14,7 @@ Linux, the points found on the way, and Wave 4 remain. F10 is on hold.
 | F6 groups 4, 5 and 6 | [Python ghosts, footprints and assemblies](f6-python-ghosts-assemblies-report.md) |
 | F6 group 7 | [Python Format 1 documents](f6-python-format1-report.md) |
 | F8 | [inverse tolerancing](t6-inverse-tolerancing-report.md) |
-| F9 | [export crate](a8-export-report.md) |
+| F9 | [export crate](a8-export-report.md), [STEP and separate STL files](step-export-report.md) |
 | Hero ray seeds; F7 without the long sweeps and PGO on Linux | [hero seeds and F7 benches](f7-measurements-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),

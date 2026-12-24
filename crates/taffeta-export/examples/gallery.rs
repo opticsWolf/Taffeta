@@ -8,6 +8,7 @@
 mod common;
 
 use taffeta_export::layout::{Layout, LayoutOptions, Plane};
+use taffeta_export::step::Step;
 use taffeta_export::stl::Stl;
 use taffeta_export::{dxf, render, svg};
 
@@ -30,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             folder.join(file).with_extension("stl"),
             Stl::new(&model.within(0.01)?, None)?.bytes,
         )?;
+        std::fs::write(folder.join(file).with_extension("step"), Step::new(&model, None)?.text)?;
         let mut options = LayoutOptions::default();
         if file == "waveguide" {
             options.plane = Plane::xz();

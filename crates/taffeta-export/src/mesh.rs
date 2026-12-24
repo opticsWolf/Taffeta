@@ -120,7 +120,7 @@ pub(crate) fn join(mut solid: Mesh, rear: Mesh) -> Result<Mesh> {
         if let Some((index, _)) = nearest {
             b.rotate_left(index);
         }
-        join_rims(&mut solid.triangles, a, &b);
+        join_rims(&mut solid, a, &b);
     }
     Ok(solid)
 }
@@ -163,19 +163,57 @@ fn boundaries(mesh: &Mesh) -> Vec<Vec<u32>> {
     rims
 }
 
-fn join_rims(triangles: &mut Vec<[u32; 3]>, a: &[u32], b: &[u32]) {
+/// Closes the strip between two rims that start next to each other and run the
+/// same way. It joins points at like angles about the axis of the rims, so it
+/// does not twist where one rim has its points closer together.
+fn join_rims(mesh: &mut Mesh, a: &[u32], b: &[u32]) {
+    let ([center, axis], [other, _]) = (middle(mesh, a), middle(mesh, b));
+    let start = angle(at(mesh, a, 0) - center, at(mesh, b, 0) - other, axis);
+    let turns = [turned(mesh, a, 0.0), turned(mesh, b, start)];
     let (mut i, mut j) = (0, 0);
     while i < a.len() || j < b.len() {
         let front = a[i % a.len()];
         let back = b[j % b.len()];
-        if (i + 1) * b.len() <= (j + 1) * a.len() {
+        if j == b.len() || (i < a.len() && turns[0][i + 1] - turns[1][j] <= turns[1][j + 1] - turns[0][i]) {
             i += 1;
-            triangles.push([front, back, a[i % a.len()]]);
+            mesh.triangles.push([front, back, a[i % a.len()]]);
         } else {
             j += 1;
-            triangles.push([front, back, b[j % b.len()]]);
+            mesh.triangles.push([front, back, b[j % b.len()]]);
         }
     }
+}
+
+fn at(mesh: &Mesh, rim: &[u32], i: usize) -> Vec3 {
+    mesh.vertices[rim[i % rim.len()] as usize].position
+}
+
+/// The mean point of a rim, and the axis it runs about counter-clockwise.
+fn middle(mesh: &Mesh, rim: &[u32]) -> [Vec3; 2] {
+    let center = (0..rim.len()).map(|i| at(mesh, rim, i)).sum::<Vec3>() / rim.len() as f64;
+    let area: Vec3 = (0..rim.len())
+        .map(|i| (at(mesh, rim, i) - center).cross(&(at(mesh, rim, i + 1) - center)))
+        .sum();
+    [center, area.try_normalize(0.0).unwrap_or_else(Vec3::z)]
+}
+
+/// The angle from `u` to `v` about an axis.
+fn angle(u: Vec3, v: Vec3, axis: Vec3) -> f64 {
+    let along = u.dot(&axis) * v.dot(&axis);
+    u.cross(&v).dot(&axis).atan2(u.dot(&v) - along)
+}
+
+/// The angle of each point of a rim about its middle, counted on from `start`
+/// at the first point to a full turn more at its return.
+fn turned(mesh: &Mesh, rim: &[u32], start: f64) -> Vec<f64> {
+    let [center, axis] = middle(mesh, rim);
+    let mut total = start;
+    let mut turns = vec![start];
+    for i in 0..rim.len() {
+        total += angle(at(mesh, rim, i) - center, at(mesh, rim, i + 1) - center, axis);
+        turns.push(total);
+    }
+    turns
 }
 
 fn resolution(surface: &Surface) -> usize {

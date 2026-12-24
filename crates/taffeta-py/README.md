@@ -478,7 +478,8 @@ stl = taffeta.export_bytes(build, "stl", taffeta.ExportOptions(tolerance_mm=0.00
 |---|---|
 | `glb`, `gltf` | meshes, glass indices and rays, in metres |
 | `svg`, `dxf` | a section with the rays in it, 1 unit = 1 mm |
-| `stl` | the closed solids, in mm |
+| `step` | for a CAD program, in mm: lenses and plates as named solids, mirrors as surfaces |
+| `stl` | the closed solids as triangles, in mm |
 | `png`, `pdf` | the section; only in a wheel built with the feature of that name |
 
 The files are for viewing and for mechanical work. The surfaces of the system stay the
@@ -487,6 +488,15 @@ radius of the prescription.
 
 `export_file` returns a list of what the file leaves out, such as cement in an STL, or rays that leave the section plane. It does not replace a file
 unless `overwrite=True`.
+
+STEP writes planes, spheres and round edges exactly. An asphere is a swept profile, and a
+freeform such as a Zernike surface a smooth spline; both are within 1e-6 mm of the surface
+at every checked point. A face that cannot be written that way is left out and named in the
+notes.
+
+STL has no names, so a CAD program reads the two lenses of a doublet as one object.
+`export_solids(build, "doublet.stl")` writes `doublet-l1.stl` and `doublet-l2.stl`
+instead, and returns their paths.
 
 PNG and PDF are off by default, because they make the wheel a third larger. To get them:
 

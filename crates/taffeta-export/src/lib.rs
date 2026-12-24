@@ -16,9 +16,11 @@ pub mod refine;
 pub mod render;
 pub mod save;
 pub mod scene;
+pub(crate) mod spline;
+pub mod step;
 pub mod stl;
 pub mod svg;
 
 pub use error::{Error, Result};
 pub use model::Model;
-pub use save::{Format, Options, encode, save};
+pub use save::{Format, Options, encode, save, save_solids};

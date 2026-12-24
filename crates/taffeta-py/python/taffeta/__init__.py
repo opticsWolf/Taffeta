@@ -330,6 +330,7 @@ from ._taffeta import (
     export_bytes,
     export_text,
     export_formats,
+    export_solids,
 )
 
 __all__ = [
@@ -646,4 +647,5 @@ __all__ = [
     "export_bytes",
     "export_text",
     "export_formats",
+    "export_solids",
 ]

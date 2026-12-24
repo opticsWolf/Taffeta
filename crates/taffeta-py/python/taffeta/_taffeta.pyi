@@ -7779,7 +7779,7 @@ class ExportOptions:
     ``name`` is the title in the file. ``tolerance_mm`` is the largest distance
     between a mesh and its surface (glTF, STL); ``curve_tolerance_mm`` the same
     for a curve of a section that has no exact form. ``solid`` names the only
-    solid to write as STL.
+    part to write as STEP or STL.
 
     ``plane`` cuts the 2-D formats: ``"yz"`` (the default), ``"xz"``, or
     ``(origin, right, up)`` in mm and as two perpendicular directions. ``labels``
@@ -7839,14 +7839,32 @@ def export_file(
     """Writes a system in the format that the file ending names.
 
     The endings are ``.glb``, ``.gltf`` (with a ``.bin`` file beside it),
-    ``.svg``, ``.png``, ``.pdf``, ``.dxf`` and ``.stl``; :func:`export_formats`
-    lists those of this wheel. Returns what the file leaves out, one sentence
+    ``.svg``, ``.png``, ``.pdf``, ``.dxf``, ``.step`` (or ``.stp``) and ``.stl``;
+    :func:`export_formats` lists those of this wheel. Returns what the file leaves out, one sentence
     each: a surface the plane does not cut, rays that leave it, or a surface that
     is no part of a solid.
 
     Raises ``FileExistsError`` when the file is there and ``overwrite`` is false,
     ``ValueError`` for settings that cannot be used, and :class:`TaffetaError`
     for PNG or PDF in a wheel without them.
+    """
+
+def export_solids(
+    source: _Exportable,
+    path: str | os.PathLike[str],
+    options: ExportOptions | None = None,
+    *,
+    overwrite: bool = False,
+) -> list[pathlib.Path]:
+    """Writes each solid of a system to an STL file of its own.
+
+    STL has no names, so a CAD program reads the two lenses of a doublet in one
+    file as one object. ``doublet.stl`` as the path gives ``doublet-lens-1.stl``
+    and ``doublet-lens-2.stl``. Returns these files. Mirrors, the stop, the image
+    plane and cement are no solids and get no file.
+
+    Raises as :func:`export_file`, and writes nothing if one of the files exists
+    and ``overwrite`` is false.
     """
 
 def export_bytes(source: _Exportable, format: str, options: ExportOptions | None = None) -> bytes:

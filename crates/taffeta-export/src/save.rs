@@ -10,6 +10,7 @@ use crate::error::{Error, Result};
 use crate::layout::{Layout, LayoutOptions};
 use crate::model::Model;
 use crate::render::{DEFAULT_PIXELS, to_pdf, to_png};
+use crate::step::Step;
 use crate::stl::Stl;
 use crate::{dxf, gltf, svg};
 
@@ -32,27 +33,33 @@ pub enum Format {
     Pdf,
     /// The 2-D section for a CAD program.
     Dxf,
-    /// The solids for mechanical work.
+    /// The solids and mirrors for a CAD program, with exact or smooth faces.
+    Step,
+    /// The solids for mechanical work, as triangles.
     Stl,
 }
 
 impl Format {
     /// Every format, with its file ending.
-    pub const ALL: [(&'static str, Self); 7] = [
+    pub const ALL: [(&'static str, Self); 8] = [
         ("glb", Self::Glb),
         ("gltf", Self::Gltf),
         ("svg", Self::Svg),
         ("png", Self::Png),
         ("pdf", Self::Pdf),
         ("dxf", Self::Dxf),
+        ("step", Self::Step),
         ("stl", Self::Stl),
     ];
 
-    /// The format of a name such as `glb`, in any case.
+    /// The format of a name such as `glb`, in any case. `stp` is `step`.
     ///
     /// # Errors
     /// [`Error::Invalid`] for a name that is not in [`Format::ALL`].
     pub fn from_name(name: &str) -> Result<Self> {
+        if name.eq_ignore_ascii_case("stp") {
+            return Ok(Self::Step);
+        }
         Self::ALL
             .iter()
             .find(|(ending, _)| ending.eq_ignore_ascii_case(name))
@@ -82,6 +89,12 @@ impl Format {
         (PNG || self != Self::Png) && (PDF || self != Self::Pdf)
     }
 
+    /// Whether it shows rays. STEP and STL hold parts only.
+    #[must_use]
+    pub fn shows_rays(self) -> bool {
+        !matches!(self, Self::Step | Self::Stl)
+    }
+
     /// Whether it is a 2-D section.
     #[must_use]
     pub fn is_section(self) -> bool {
@@ -98,7 +111,7 @@ pub struct Options {
     pub layout: LayoutOptions,
     /// The longer side of a PNG in pixels.
     pub pixels: u32,
-    /// The only solid to write as STL, by its name.
+    /// The only part to write as STEP or STL, by its name.
     pub solid: Option<String>,
 }
 
@@ -151,15 +164,19 @@ pub fn encode(model: &Model, format: Format, options: &Options, buffer_name: &st
             ..plain(bytes)
         });
     }
+    if format == Format::Step {
+        // Its faces do not come from a mesh.
+        let step = Step::new(model, options.solid.as_deref())?;
+        return Ok(Encoded {
+            notes: left_out("STEP", &step.skipped),
+            ..plain(step.text.into_bytes())
+        });
+    }
     let model = model.within(options.tolerance_mm)?;
     if format == Format::Stl {
         let stl = Stl::new(&model, options.solid.as_deref())?;
-        let notes = stl
-            .skipped
-            .iter()
-            .map(|(name, reason)| format!("Not in the STL: {name} ({reason})."));
         return Ok(Encoded {
-            notes: notes.collect(),
+            notes: left_out("STL", &stl.skipped),
             ..plain(stl.bytes)
         });
     }
@@ -205,6 +222,93 @@ pub fn save(path: &Path, model: &Model, options: &Options, overwrite: bool) -> R
     }
     write(path, &encoded.bytes, overwrite)?;
     Ok(encoded.notes)
+}
+
+/// Writes each solid of a model to an STL file of its own.
+///
+/// STL has no names and no bodies, so a CAD program reads two cemented lenses in
+/// one file as one object. From `doublet.stl` this makes `doublet-lens-1.stl`
+/// and `doublet-lens-2.stl`: the name of the solid in lower case, with a number
+/// behind it when two solids would share a file. [`Options::solid`] limits it to
+/// the solids of that name.
+///
+/// Returns the files, and what they leave out, in words. Nothing is written
+/// unless every solid could be encoded.
+///
+/// # Errors
+/// [`Error::Invalid`] when the path does not end in `.stl` or there is no solid,
+/// and the errors of [`save`].
+pub fn save_solids(
+    path: &Path,
+    model: &Model,
+    options: &Options,
+    overwrite: bool,
+) -> Result<(Vec<PathBuf>, Vec<String>)> {
+    if Format::from_path(path)? != Format::Stl {
+        return Err(Error::Invalid(format!(
+            "{}: only STL is written as one file for each solid",
+            path.display()
+        )));
+    }
+    let model = model.within(options.tolerance_mm)?;
+    let all = Stl::new(&model, options.solid.as_deref())?;
+    let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    for item in model.items.iter().filter(|item| Model::is_part(item)) {
+        let name = &item.element.name;
+        if options.solid.as_ref().is_some_and(|only| only != name) {
+            continue;
+        }
+        let single = Model {
+            items: vec![item.clone()],
+            ..model.clone()
+        };
+        let mut target = beside(path, &file_part(name));
+        let mut number = 2;
+        while files.iter().any(|(taken, _)| *taken == target) {
+            target = beside(path, &format!("{}-{number}", file_part(name)));
+            number += 1;
+        }
+        files.push((target, Stl::new(&single, None)?.bytes));
+    }
+    if !overwrite && let Some((there, _)) = files.iter().find(|(file, _)| file.symlink_metadata().is_ok()) {
+        return Err(Error::Exists(there.clone()));
+    }
+    for (file, bytes) in &files {
+        write(file, bytes, overwrite)?;
+    }
+    Ok((
+        files.into_iter().map(|(file, _)| file).collect(),
+        left_out("STL", &all.skipped),
+    ))
+}
+
+/// `folder/a.stl` and `lens-1` as `folder/a-lens-1.stl`.
+fn beside(path: &Path, part: &str) -> PathBuf {
+    let mut name = path.file_stem().unwrap_or_default().to_owned();
+    name.push(format!("-{part}."));
+    name.push(path.extension().unwrap_or_default());
+    path.with_file_name(name)
+}
+
+/// The name of a solid as a part of a file name.
+fn file_part(name: &str) -> String {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        "solid".into()
+    } else {
+        words.join("-")
+    }
+}
+
+fn left_out(format: &str, skipped: &[(String, String)]) -> Vec<String> {
+    skipped
+        .iter()
+        .map(|(name, reason)| format!("Not in the {format}: {name} ({reason})."))
+        .collect()
 }
 
 fn write(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> {

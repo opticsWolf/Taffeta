@@ -18,7 +18,7 @@ diffractive and reflective systems, prismatic components, and any combination of
 | `taffeta-waveguide` | Branching (non-sequential) tracer for planar and guided-wave systems: grating regions, guided order 0, graded out-couplers, partial-mirror cascades, Russian roulette, eyebox efficiency and uniformity. |
 | `taffeta-io` | File formats: Zemax `.zmx` reader and writer into a format-neutral model. |
 | `taffeta-glasscat` | Command-line converter from Zemax AGF catalogues and the Excel workbooks of Schott, Ohara, HOYA, CDGM, NHG, Hikari and Sumita to one JSON file per glass, see [docs/glass-format.md](docs/glass-format.md). |
-| `taffeta-export` | Writers for viewing and mechanical work: glTF, 2-D sections as SVG, DXF, PNG and PDF, and STL, with a command-line program. No other Rust crate of the engine depends on it. |
+| `taffeta-export` | Writers for viewing and mechanical work: glTF, 2-D sections as SVG, DXF, PNG and PDF, STEP and STL, with a command-line program. No other Rust crate of the engine depends on it. |
 | `taffeta` | Top-level crate: system builders for lens, planar, diffractive and combined systems (in progress). |
 
 ## Lens catalogue

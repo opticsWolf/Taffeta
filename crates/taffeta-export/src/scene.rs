@@ -270,7 +270,9 @@ impl ViewScene {
             }
             if row.role == SeqRole::Stop {
                 elements.push(Element::single(stop_surface(row), Role::Stop)?);
-            } else if !used[i] {
+            }
+            // A mirror may be the stop as well, as the primary of a telescope is.
+            if (row.role != SeqRole::Stop || row.is_reflective()) && !used[i] {
                 let role = if row.role == SeqRole::Image {
                     Role::Image
                 } else if row.is_reflective() {

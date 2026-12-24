@@ -80,6 +80,13 @@ owner to take.
   returns what the file leaves out, and refuses to replace a file.
 - **`export_bytes`** and **`export_text`** give the same content without a file.
   **`ExportOptions`** sets the mesh tolerance, the section plane, the rays and the labels.
+- **STEP.** `export_file(system, "doublet.step")` writes exact or smooth faces for a CAD
+  program: each lens and plate as a named solid, and each mirror as a surface. Aspheres and
+  freeforms are included.
+- **`export_solids(source, path, options, overwrite=False)`** writes each lens or plate to
+  an STL file of its own, so that a CAD program keeps them apart.
+- **Fixed in all 3-D formats:** a mirror that is also the stop was missing, and the edge
+  between a round and a rectangular rim was twisted.
 - **`export_formats()`** lists what the wheel writes. PNG and PDF are the cargo features `png`
   and `pdf`. They are off by default because both add 1.65 MB to a wheel of 5.2 MB. A wheel
   without them raises a `TaffetaError` that says so.

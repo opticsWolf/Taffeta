@@ -370,6 +370,28 @@ fn solids_close_for_every_rim_and_direction() -> TestResult {
     Ok(())
 }
 
+/// The wall between a round and a rectangular rim does not twist, whichever
+/// comes first. It once lost a third of the volume.
+#[test]
+fn unlike_rims_enclose_the_same_volume_from_both_ends() -> TestResult {
+    let volume = |a: Aperture, b: Aperture| -> Result<f64, Box<dyn std::error::Error>> {
+        let front = surface(Conic::plane(), a, Frame::identity());
+        let back = surface(Conic::plane(), b, Frame::translation(Vec3::z() * 4.0)?);
+        let coarse = taffeta_export::mesh::lens_solid(&front, &back)?.signed_volume_mm3();
+        let fine = lens_solid_within(&front, &back, 0.002)?.signed_volume_mm3();
+        assert!((coarse / fine - 1.0).abs() < 0.03, "{coarse} and {fine}");
+        Ok(fine)
+    };
+    let (disc, plate) = (Aperture::circular(4.0), Aperture::rectangular(5.0, 3.0));
+    let there = volume(disc.clone(), plate.clone())?;
+    let back = volume(plate, disc)?;
+    println!("{there:.3} and {back:.3} mm3");
+    assert!((there / back - 1.0).abs() < 0.01);
+    // More than the smaller face over the whole height, where both overlap.
+    assert!(there > 4.0 * 45.0 && there < 4.0 * 60.0);
+    Ok(())
+}
+
 #[test]
 fn unusable_tolerances_are_refused() -> TestResult {
     let sphere = surface(

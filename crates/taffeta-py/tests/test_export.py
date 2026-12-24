@@ -27,6 +27,7 @@ STARTS = {
     "png": b"\x89PNG",
     "pdf": b"%PDF",
     "dxf": b"999",
+    "step": b"ISO-10303-21;",
     "stl": b"Taffeta binary STL",
 }
 
@@ -122,6 +123,28 @@ def test_stl_is_closed_and_of_the_right_volume() -> None:
     assert abs(volume / exact - 1.0) < 1e-3
 
 
+def test_each_solid_gets_a_file_of_its_own(tmp_path: Path) -> None:
+    files = taffeta.export_solids(cooke(), tmp_path / "cooke.stl")
+    assert files == [tmp_path / f"cooke-lens-{number}.stl" for number in (1, 2, 3)]
+    whole = taffeta.export_bytes(cooke(), "stl")
+    assert b"".join(file.read_bytes()[84:] for file in files) == whole[84:]
+    with pytest.raises(FileExistsError, match="overwrite=True"):
+        taffeta.export_solids(cooke(), tmp_path / "cooke.stl")
+    assert taffeta.export_solids(cooke(), tmp_path / "cooke.stl", overwrite=True) == files
+    with pytest.raises(ValueError, match="STL"):
+        taffeta.export_solids(cooke(), tmp_path / "cooke.glb")
+
+
+def test_step_holds_exact_faces_and_named_parts() -> None:
+    text = taffeta.export_bytes(cooke(), "step", taffeta.ExportOptions(name="Cooke")).decode("ascii")
+    assert text.count("=MANIFOLD_SOLID_BREP(") == 3
+    assert text.count("=PRODUCT(") == 4
+    assert "B_SPLINE" not in text
+    radii = {float(r) for r in re.findall(r"SPHERICAL_SURFACE\('',#\d+,([\d.]+)\)", text)}
+    assert len(radii) >= 4
+    assert taffeta.export_bytes(plate()[0], "stp").count(b"=PLANE(") == 6
+
+
 def test_a_waveguide_and_its_rays() -> None:
     built, rays = plate()
     options = taffeta.ExportOptions(plane="xz", launch=rays)
@@ -139,7 +162,7 @@ def test_files_are_not_replaced_unless_asked(tmp_path: Path) -> None:
         notes = taffeta.export_file(system, path)
         assert path.read_bytes().startswith(STARTS[name])
         assert all(isinstance(note, str) for note in notes)
-        assert bool(notes) == (name == "stl")
+        assert bool(notes) == (name in ("step", "stl"))
         with pytest.raises(FileExistsError, match="overwrite=True"):
             taffeta.export_file(system, path)
         taffeta.export_file(system, path, overwrite=True)
@@ -178,7 +201,7 @@ def test_unusable_settings_are_value_errors() -> None:
     with pytest.raises(ValueError, match="perpendicular"):
         taffeta.ExportOptions(plane=((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 1.0)))
     with pytest.raises(ValueError, match="unknown format"):
-        taffeta.export_bytes(system, "step")
+        taffeta.export_bytes(system, "iges")
     with pytest.raises(ValueError, match="two files"):
         taffeta.export_bytes(system, "gltf")
     with pytest.raises(ValueError, match="text"):
@@ -195,12 +218,12 @@ def test_unusable_settings_are_value_errors() -> None:
 def test_the_same_bytes_from_every_thread() -> None:
     system = cooke()
     options = taffeta.ExportOptions(fields=[0.0, 5.0], wavelengths_nm=[486.1, D_LINE])
-    first = [taffeta.export_bytes(system, name, options) for name in ("glb", "svg", "dxf", "stl")]
+    first = [taffeta.export_bytes(system, name, options) for name in ("glb", "svg", "dxf", "step", "stl")]
     barrier = threading.Barrier(4)
 
     def write(_: int) -> list[bytes]:
         barrier.wait()
-        return [taffeta.export_bytes(system, name, options) for name in ("glb", "svg", "dxf", "stl")]
+        return [taffeta.export_bytes(system, name, options) for name in ("glb", "svg", "dxf", "step", "stl")]
 
     with ThreadPoolExecutor(4) as pool:
         for again in pool.map(write, range(4)):

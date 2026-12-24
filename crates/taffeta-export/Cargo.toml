@@ -1,6 +1,6 @@
 [package]
 name         = "taffeta-export"
-description  = "Writes Taffeta systems as GLB/glTF, 2-D layouts (SVG, PNG, PDF, DXF) and STL"
+description  = "Writes Taffeta systems as GLB/glTF, 2-D layouts (SVG, PNG, PDF, DXF), STEP and STL"
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
