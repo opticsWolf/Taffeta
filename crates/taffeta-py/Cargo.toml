@@ -36,6 +36,7 @@ pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module", "num-co
 numpy = "0.30"
 # Format 1 documents, the input of the tolerancing, are JSON.
 serde_json = { workspace = true }
+serde      = { workspace = true }
 
 # The workspace lints, spelled out rather than inherited: `cargo` refuses to
 # override an inherited `unsafe_code = "forbid"`, and pyo3's derive macros expand

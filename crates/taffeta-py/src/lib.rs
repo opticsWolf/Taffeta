@@ -54,6 +54,9 @@ pub mod hero_footprints;
 // F6 group 6: assemblies.
 pub mod assembly;
 
+// F6 group 7: Format 1 documents.
+pub mod format1;
+
 /// The package version, from the crate's own manifest.
 #[pyfunction]
 fn version() -> String {
@@ -101,6 +104,9 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // F6 group 6: assemblies.
     assembly::register(m)?;
+
+    // F6 group 7: Format 1 documents.
+    format1::register(m)?;
 
     Ok(())
 }

@@ -11,7 +11,7 @@ use taffeta::import::{
 };
 
 use crate::error;
-use crate::materials::Library;
+use crate::materials::{Library, shared_presets};
 use crate::sequential::System;
 use crate::studies::Fields;
 
@@ -195,7 +195,7 @@ fn unpack(imported: ImportedSystem) -> Imported {
 #[pyfunction]
 #[pyo3(signature = (path, catalogue = None))]
 fn load_zmx(path: &str, catalogue: Option<&Library>) -> PyResult<Imported> {
-    let library = catalogue.map_or_else(taffeta::materials::presets::presets, Library::inner_clone);
+    let library = catalogue.map_or_else(shared_presets, Library::inner_clone);
     let imported = from_zmx_file(path, &library).map_err(error::taffeta)?;
     Ok(unpack(imported))
 }
@@ -207,7 +207,7 @@ fn load_zmx(path: &str, catalogue: Option<&Library>) -> PyResult<Imported> {
 #[pyfunction]
 #[pyo3(signature = (text, catalogue = None))]
 fn load_zmx_text(text: &str, catalogue: Option<&Library>) -> PyResult<Imported> {
-    let library = catalogue.map_or_else(taffeta::materials::presets::presets, Library::inner_clone);
+    let library = catalogue.map_or_else(shared_presets, Library::inner_clone);
     let imported = from_zmx(text, &library).map_err(error::taffeta)?;
     Ok(unpack(imported))
 }

@@ -17,7 +17,7 @@ use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use taffeta::coatings::CoatingCatalogue;
 use taffeta::core::material::MaterialLibrary;
-use taffeta::io::document::{AssemblyDocument, ComponentDocument, ComponentRef};
+use taffeta::io::document::ComponentDocument;
 use taffeta::tolerance as engine;
 use taffeta::{Finding, FindingKind};
 
@@ -25,7 +25,8 @@ use crate::analysis::Sampled;
 use crate::coatings::Stack;
 use crate::convert::{array1, array1_bool, array2};
 use crate::error;
-use crate::materials::Library;
+use crate::format1::{self, Document, from_texts, load_components, parse_document, read_component, read_text};
+use crate::materials::{Library, shared_presets};
 use crate::sampling::Sequence;
 use crate::sequential::{Field, Pattern, System, aiming_mode, aiming_name};
 
@@ -449,6 +450,21 @@ impl ToleranceFinding {
     }
 }
 
+/// The Python name of a kind of build finding.
+pub(crate) fn build_finding_kind(kind: FindingKind) -> &'static str {
+    match kind {
+        FindingKind::CoatingDropped => "coating_dropped",
+        FindingKind::GlassAmbiguous => "glass_ambiguous",
+        FindingKind::CoatingAmbiguous => "coating_ambiguous",
+        FindingKind::GratingOrderSingle => "grating_order_single",
+        FindingKind::ApertureApproximated => "aperture_approximated",
+        FindingKind::DispersionModelled => "dispersion_modelled",
+        FindingKind::MediumConflict => "medium_conflict",
+        FindingKind::CementMissing => "cement_missing",
+        FindingKind::NoImagePlane => "no_image_plane",
+    }
+}
+
 impl ToleranceFinding {
     fn of_callout(finding: &engine::ToleranceFinding) -> Self {
         let kind = match finding.kind {
@@ -467,17 +483,7 @@ impl ToleranceFinding {
     }
 
     fn of_build(finding: &Finding) -> Self {
-        let kind = match finding.kind {
-            FindingKind::CoatingDropped => "coating_dropped",
-            FindingKind::GlassAmbiguous => "glass_ambiguous",
-            FindingKind::CoatingAmbiguous => "coating_ambiguous",
-            FindingKind::GratingOrderSingle => "grating_order_single",
-            FindingKind::ApertureApproximated => "aperture_approximated",
-            FindingKind::DispersionModelled => "dispersion_modelled",
-            FindingKind::MediumConflict => "medium_conflict",
-            FindingKind::CementMissing => "cement_missing",
-            FindingKind::NoImagePlane => "no_image_plane",
-        };
+        let kind = build_finding_kind(finding.kind);
         Self {
             kind: kind.to_string(),
             path: finding.path.clone(),
@@ -589,79 +595,13 @@ fn count_of(count: usize, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
-/// A Format 1 document of either kind.
-enum Document {
-    Component(Box<ComponentDocument>),
-    Assembly(Box<AssemblyDocument>),
-}
-
-/// Why the first unusable component inside an assembly is refused. The error of
-/// the whole document only says that some component does not fit.
-fn inline_error(assembly: &serde_json::Value, what: &str) -> Option<PyErr> {
-    let instances = assembly.get("instances")?.as_array()?;
-    instances.iter().enumerate().find_map(|(index, instance)| {
-        let inline = instance.get("component")?.get("inline")?;
-        let error = serde_json::from_value::<ComponentDocument>(inline.clone()).err()?;
-        Some(error::format(format!(
-            "{what}: instances[{index}].component.inline: {error}"
-        )))
-    })
-}
-
-/// Parses the text of a document. `what` names it in the message.
-fn parse_document(text: &str, what: &str) -> PyResult<Document> {
-    let refuse = |error: serde_json::Error| error::format(format!("{what}: {error}"));
-    // The tag decides the type; the typed parse then reports lines and columns.
-    let value: serde_json::Value = serde_json::from_str(text).map_err(refuse)?;
-    match value.get("format").and_then(serde_json::Value::as_str) {
-        Some("taffeta.component/1") => Ok(Document::Component(Box::new(
-            serde_json::from_str(text).map_err(refuse)?,
-        ))),
-        Some("taffeta.assembly/1") => match serde_json::from_str(text) {
-            Ok(assembly) => Ok(Document::Assembly(Box::new(assembly))),
-            Err(whole) => Err(inline_error(&value, what).unwrap_or_else(|| refuse(whole))),
-        },
-        other => Err(error::format(format!(
-            "{what}: `format` must be \"taffeta.component/1\" or \"taffeta.assembly/1\", found {}",
-            other.map_or_else(|| "none".to_string(), |other| format!("{other:?}"))
-        ))),
-    }
-}
-
-fn read_text(path: &Path) -> PyResult<String> {
-    std::fs::read_to_string(path).map_err(|error| error::format(format!("{}: {error}", path.display())))
-}
-
-/// The components an assembly names, by the name it uses. `folder` is where its
-/// relative paths start; without one only `given` is searched. A name that
-/// nothing supplies is left out, and the engine then refuses the assembly.
-fn load_components(
-    assembly: &AssemblyDocument,
-    given: &HashMap<String, String>,
-    folder: Option<&Path>,
-) -> PyResult<HashMap<String, ComponentDocument>> {
-    let mut components = HashMap::new();
-    for instance in &assembly.instances {
-        let (name, is_path) = match &instance.component {
-            ComponentRef::Path { path } => (path, true),
-            ComponentRef::Ref { r#ref } => (r#ref, false),
-            ComponentRef::Inline { .. } => continue,
-        };
-        if components.contains_key(name) {
-            continue;
-        }
-        let (text, what) = match (given.get(name), folder) {
-            (Some(text), _) => (text.clone(), format!("component `{name}`")),
-            (None, Some(folder)) if is_path => {
-                let file = folder.join(name);
-                (read_text(&file)?, file.display().to_string())
-            }
-            _ => continue,
-        };
-        let component = serde_json::from_str(&text).map_err(|error| error::format(format!("{what}: {error}")))?;
-        components.insert(name.clone(), component);
-    }
-    Ok(components)
+/// Either document class, as an argument.
+#[derive(FromPyObject)]
+enum DocumentArgument<'py> {
+    /// One part.
+    Component(PyRef<'py, format1::Component>),
+    /// Placed parts.
+    Assembly(PyRef<'py, format1::Assembly>),
 }
 
 /// The tolerances of one document, ready to perturb the system it describes.
@@ -680,13 +620,9 @@ impl Model {
         catalogue: Option<&Library>,
         options: Option<&Options>,
     ) -> PyResult<Self> {
-        let library: MaterialLibrary =
-            catalogue.map_or_else(taffeta::materials::presets::presets, Library::inner_clone);
+        let library: MaterialLibrary = catalogue.map_or_else(shared_presets, Library::inner_clone);
         let options = options.map(|options| options.inner.clone()).unwrap_or_default();
-        let load = |reference: &ComponentRef| match reference {
-            ComponentRef::Path { path: name } | ComponentRef::Ref { r#ref: name } => components.get(name).cloned(),
-            ComponentRef::Inline { inline } => Some((**inline).clone()),
-        };
+        let load = format1::loader(components);
         let inner = py
             .detach(|| match document {
                 Document::Component(component) => engine::ToleranceModel::from_component(component, &library, &options),
@@ -730,7 +666,12 @@ impl Model {
         let folder = path.parent().unwrap_or_else(|| Path::new(""));
         let components = match &document {
             Document::Component(_) => HashMap::new(),
-            Document::Assembly(assembly) => load_components(assembly, &components.unwrap_or_default(), Some(folder))?,
+            Document::Assembly(assembly) => load_components(
+                assembly,
+                &from_texts(&components.unwrap_or_default()),
+                Some(folder),
+                &read_component,
+            )?,
         };
         Self::build(py, &document, &components, catalogue, options)
     }
@@ -754,7 +695,42 @@ impl Model {
         let document = parse_document(text, "the document")?;
         let components = match &document {
             Document::Component(_) => HashMap::new(),
-            Document::Assembly(assembly) => load_components(assembly, &components.unwrap_or_default(), None)?,
+            Document::Assembly(assembly) => load_components(
+                assembly,
+                &from_texts(&components.unwrap_or_default()),
+                None,
+                &read_component,
+            )?,
+        };
+        Self::build(py, &document, &components, catalogue, options)
+    }
+
+    /// Reads a `ComponentDocument` or an `AssemblyDocument`.
+    ///
+    /// `components` maps the names an assembly uses to `ComponentDocument`
+    /// objects. A path that is not among them starts at the folder the assembly
+    /// was read from.
+    ///
+    /// # Errors
+    /// See [`Model::from_file`].
+    #[staticmethod]
+    #[pyo3(signature = (document, catalogue = None, options = None, components = None))]
+    fn from_document(
+        py: Python<'_>,
+        document: DocumentArgument<'_>,
+        catalogue: Option<&Library>,
+        options: Option<&Options>,
+        components: Option<HashMap<String, PyRef<'_, format1::Component>>>,
+    ) -> PyResult<Self> {
+        let given = format1::given_components(components);
+        let (document, components) = match document {
+            DocumentArgument::Component(component) => {
+                (Document::Component(Box::new(component.inner.clone())), HashMap::new())
+            }
+            DocumentArgument::Assembly(assembly) => (
+                Document::Assembly(Box::new(assembly.inner.clone())),
+                assembly.components(&given, None, true)?,
+            ),
         };
         Self::build(py, &document, &components, catalogue, options)
     }

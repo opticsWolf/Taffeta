@@ -5,7 +5,7 @@
 //! constant index, a model glass or a catalogue entry gets into one. Nothing
 //! here solves or traces.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pyo3::prelude::*;
 use taffeta::core::fresnel::Index;
@@ -97,6 +97,14 @@ impl Material {
     }
 }
 
+/// A copy of the built-in presets that shares its materials with every other
+/// copy. `export_system` names a glass by finding its material in the catalogue,
+/// so a system built with one copy is written with glass names by another.
+pub(crate) fn shared_presets() -> CoreLibrary {
+    static PRESETS: OnceLock<CoreLibrary> = OnceLock::new();
+    PRESETS.get_or_init(taffeta::materials::presets::presets).clone()
+}
+
 /// Named materials a build resolves glass names through.
 #[pyclass(module = "taffeta", name = "MaterialLibrary")]
 #[derive(Clone, Default)]
@@ -117,7 +125,7 @@ impl Library {
     #[staticmethod]
     fn presets() -> Self {
         Self {
-            inner: taffeta::materials::presets::presets(),
+            inner: shared_presets(),
         }
     }
 
