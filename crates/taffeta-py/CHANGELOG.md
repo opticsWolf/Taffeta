@@ -112,6 +112,23 @@ owner to take.
   from planes.
 - **`examples/beamsplitter_cube.py`** builds the catalogue's 50:50 cube.
 
+### Format 1 documents
+
+- **`ComponentDocument`** and **`AssemblyDocument`** read, check, edit, build and write
+  `taffeta.component/1` and `taffeta.assembly/1` documents. `read_document` and
+  `parse_document` choose the class from the `format` tag. Editing goes through
+  `to_dict` and `from_dict`, which keep every float. A misspelt key is a `FormatError`,
+  also inside a geometry, interaction, shape or datum.
+- **`validate()`** returns `Diagnostic` records. **`build()`** returns a `ComponentBuild`
+  or `AssemblyBuild` with the system, the `BuildFinding`s and, for an assembly, the
+  faces and placements.
+- **`export_system`** writes a sequential system as a `Format1Export`, and its `write`
+  puts the component files where the assembly's paths point.
+- **`ToleranceModel.from_document`** takes a document object.
+- **`MaterialLibrary.presets()`** and `taffeta.presets()` now share their material
+  objects, so an export can name a preset glass of a system built from another call.
+- **`examples/format1_documents.py`** edits a doublet and writes it back.
+
 ### Glass catalogues
 
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as

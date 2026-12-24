@@ -16,8 +16,8 @@ import pytest
 from conftest import REPO
 
 
-def rust_reference(case: str) -> dict[str, Any]:
-    """What `python_reference_ghosts.rs` prints for one case."""
+def rust_reference(case: str, example: str = "python_reference_ghosts") -> dict[str, Any]:
+    """What a reference example, `python_reference_ghosts.rs` by default, prints."""
     cargo = shutil.which("cargo")
     if cargo is None:
         pytest.skip("cargo is not on PATH, so the Rust reference cannot be computed here")
@@ -30,7 +30,7 @@ def rust_reference(case: str) -> dict[str, Any]:
             "-p",
             "taffeta",
             "--example",
-            "python_reference_ghosts",
+            example,
             "--",
             case,
         ],

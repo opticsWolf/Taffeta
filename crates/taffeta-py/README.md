@@ -112,6 +112,7 @@ skipping the plot and carry on):
 | `examples/ghost_analysis.py` | the second-order ghosts of a Cooke triplet: the ranked screen, the traced ghosts and the findings |
 | `examples/hero_footprints.py` | a white beam through a dispersive prism: per-wavelength footprints of a hero trace and the light-level map from them |
 | `examples/beamsplitter_cube.py` | a cemented 50:50 cube built from two prisms and one coated joint, and where its light goes |
+| `examples/format1_documents.py` | a cemented doublet read from its files, edited through a `dict`, checked, built and written back |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
@@ -142,7 +143,7 @@ from the stub, which is the one drift nobody would notice.
 |---|---|
 | `Cargo.toml` | the `cdylib` crate: `taffeta`, `pyo3` (abi3-py310), `numpy` |
 | `pyproject.toml` | the maturin build: `python-source`, `module-name`, licence files |
-| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies`, `tolerance`, `detectors`, `phase_coatings`, `prism_pupil` |
+| `src/` | the binding: `materials`, `sequential`, `analysis`, `import`, `waveguide`, `facets`, `prism`, `coatings`, `studies`, `tolerance`, `format1`, `detectors`, `phase_coatings`, `prism_pupil` |
 | `python/taffeta/` | the package: `__init__.py`, `_taffeta.pyi` and `py.typed` |
 | `tests/` | pytest, run against a built wheel |
 | `examples/` | the example scripts, and the document one of them reads |
@@ -394,6 +395,44 @@ batch = taffeta.Tracer(taffeta.TraceConfig.deterministic()).trace(cube, origins,
 A joint decides what its face does, so it replaces what either part was built with
 there. Only full matching faces can be joined, and overlaps away from the declared
 joints are not detected. Add detectors to the `Assembly`, not to a part.
+
+### Format 1 documents
+
+`ComponentDocument` and `AssemblyDocument` hold a `taffeta.component/1` part or a
+`taffeta.assembly/1` assembly. Both are immutable. To edit one, change its `dict` and
+read it back:
+
+```python
+part = taffeta.ComponentDocument.from_file("lens.component.json")
+data = part.to_dict()
+data["surfaces"][0]["geometry"]["radius_mm"] = 63.0
+edited = taffeta.ComponentDocument.from_dict(data)
+for diagnostic in edited.validate():
+    print(diagnostic.severity, diagnostic.code, diagnostic.path, diagnostic.message)
+system = edited.build().system
+edited.write("edited.component.json")
+
+export = taffeta.export_system(system, "copy")
+export.write("out", "copy.component.json" if export.component else "copy.assembly.json")
+```
+
+`from_dict` is as strict as the text parser: an unknown or misspelt key is a
+`FormatError` that names it. Floats pass through `to_dict` and `from_dict` bit for bit.
+NumPy values are accepted; NaN and infinity are refused with their path.
+
+`to_dict` follows the order of the schema, and sorts the keys of `meta` and `datums`.
+An optional field that is not set is left out, and so is one that holds its default,
+such as `stop: false` or an empty list. Some defaults, such as `conic` and
+`conventions`, are always written. So `to_dict` of a file need not equal the file's
+JSON, while the document it gives is equal.
+
+`write` does not replace a file unless `overwrite=True`, and writes UTF-8 with LF line
+ends. `export_system` writes a glass by name only if `catalogue` holds that material;
+otherwise it writes `nd` and `Vd`, which give a model glass. A rebuilt export then
+agrees with the original to better than 1e-8 (relative), not bit for bit. Coatings are
+not exported, and `Format1Export.findings` says so.
+
+`ToleranceModel.from_document` takes either document.
 
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is
