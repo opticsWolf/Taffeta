@@ -761,8 +761,9 @@ fn mangin_mirror_focuses_and_its_return_leg_is_exported() {
     let (export, back) = reloaded(&system);
     let assembly = export.assembly.expect("a light path needs an assembly");
     assert_eq!(export.components.len(), 1, "one piece of glass");
-    assert_eq!(assembly.light_path.len(), 3, "front, mirror, front again");
-    assert_eq!(assembly.light_path[0], assembly.light_path[2]);
+    // A bare id is the whole part, first surface to last: front and mirror.
+    assert_eq!(assembly.light_path, ["C1", "C1/0"], "front, mirror, front again");
+    assert_eq!(back.surfaces.len(), system.surfaces.len(), "every pass is read back");
     let efl_back = paraxial_of(&back).efl().expect("EFL");
     assert!((efl_back - efl).abs() < 1e-9 * efl.abs(), "{efl_back} vs {efl}");
 }

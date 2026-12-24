@@ -1693,7 +1693,18 @@ mod tests {
         let built = assembly_system(&doc, &load_example, &catalogue).expect("the assembly builds");
         let resolved = built.system.resolve().expect("the system resolves");
         let x: Vec<f64> = resolved.surfaces().iter().map(|surface| surface.vertex().x).collect();
-        assert!((x[0] - 1.5).abs() < 1e-12 && (x[1] - 1.5).abs() < 1e-12, "{x:?}");
+        // `face_contact` makes L2 coaxial with L1, so it moves along.
+        assert_eq!(x.len(), 4);
+        assert!(x.iter().all(|x| (x - 1.5).abs() < 1e-12), "{x:?}");
+
+        // Placed by frames alone, the second part stays where its own frame says.
+        let mut doc = two_inline_components(("GLASS-A", 1.5, None), ("GLASS-B", 1.6, None));
+        doc.instances[0].frame.as_mut().expect("a frame").decenter_mm[0] = 1.5;
+        let built = assembly_system(&doc, &load_example, &catalogue).expect("the assembly builds");
+        let resolved = built.system.resolve().expect("the system resolves");
+        let x: Vec<f64> = resolved.surfaces().iter().map(|surface| surface.vertex().x).collect();
+        assert_eq!(x.len(), 4);
+        assert!(x[..2].iter().all(|x| (x - 1.5).abs() < 1e-12), "{x:?}");
         assert!(x[2..].iter().all(|x| x.abs() < 1e-12), "{x:?}");
     }
 

@@ -376,11 +376,13 @@ fn a_fold_mirror_and_its_break_fold_the_axis() {
         .unwrap_or_else(|error| panic!("the fold fixture imports: {error}"));
     // The `COORDBRK` surface becomes the mirror's break, not a row.
     assert_eq!(imported.system.len(), 2, "the mirror and the image plane");
-    assert!(
-        imported.report.is_empty(),
-        "nothing was approximated: {}",
-        imported.report
-    );
+    // Zemax leaves the axes alone at a mirror, and this file writes its gap
+    // along the folded axis instead. That reading is the one thing reported.
+    assert_eq!(imported.report.len(), 1, "{}", imported.report);
+    let warning = &imported.report.warnings[0];
+    assert_eq!(warning.kind, ImportWarningKind::CoordinateBreak);
+    assert_eq!(warning.surface, None, "it is about the whole file");
+    assert!(warning.detail.contains("along the reflected light"), "{warning:?}");
 
     let resolved = imported.system.resolve().expect("resolves");
     let mirror = &resolved.surfaces()[0];

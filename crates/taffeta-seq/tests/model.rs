@@ -128,23 +128,27 @@ fn validation_rejects_a_malformed_prescription() {
         "{error:?}"
     );
 
-    // A negative thickness before the last surface.
-    let mut system = SequentialSystem::vacuum();
-    system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::plane()), Arc::new(interaction::PassThrough)),
-        Arc::new(Vacuum),
-        -1.0,
-    ));
-    system.push(SeqSurface::new(
-        Surface::new(Arc::new(Conic::plane()), Arc::new(interaction::PassThrough)),
-        Arc::new(Vacuum),
-        0.0,
-    ));
-    let error = system.validate().err();
-    assert!(
-        matches!(error, Some(SeqError::InvalidSurface { index: 0, .. })),
-        "{error:?}"
-    );
+    // A thickness before the last surface that is no number. A negative one
+    // is legal: it is a virtual gap.
+    let two_planes = |thickness_mm: f64| {
+        let mut system = SequentialSystem::vacuum();
+        for thickness_mm in [thickness_mm, 0.0] {
+            system.push(SeqSurface::new(
+                Surface::new(Arc::new(Conic::plane()), Arc::new(interaction::PassThrough)),
+                Arc::new(Vacuum),
+                thickness_mm,
+            ));
+        }
+        system
+    };
+    for thickness_mm in [f64::NAN, f64::INFINITY] {
+        let error = two_planes(thickness_mm).validate().err();
+        assert!(
+            matches!(error, Some(SeqError::InvalidSurface { index: 0, .. })),
+            "{thickness_mm}: {error:?}"
+        );
+    }
+    assert_eq!(two_planes(-1.0).validate(), Ok(()));
 
     // Two stops: a role is a single position in the stack.
     let mut system = SequentialSystem::vacuum();
