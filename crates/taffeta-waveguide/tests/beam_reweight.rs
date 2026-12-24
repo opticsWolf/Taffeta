@@ -2191,10 +2191,65 @@ fn perf_sample<T, E>(mut run: impl FnMut() -> Result<T, E>, repeats: u32) -> Res
     Ok(start.elapsed().as_secs_f64() * 1e6 / f64::from(repeats))
 }
 
-fn incidence_perf_trace(fixture: &FacetScene) -> TestResult {
-    use taffeta_core::Ray;
-    use taffeta_waveguide::{Eyebox, TraceConfig, Tracer};
+/// Deposit rows only, so a sample takes seconds rather than the whole harness.
+#[test]
+#[ignore = "release A/B benchmark; run one sample per process"]
+fn stokes_deposit_perf() -> TestResult {
+    let coatings = make_sio2_coatings(
+        &coating_registry(),
+        &(0..40).map(|k| 20.0 + 30.0 * f64::from(k) / 39.0).collect::<Vec<_>>(),
+    );
+    let forty = build_facet_scene(coatings, 32.0, -20.0)?;
+    polygon_deposit_perf(&forty)?;
+    point_deposit_perf(&forty)
+}
 
+/// Bit-exact incident directions, in first-seen order.
+fn distinct_directions(directions: impl Iterator<Item = Vec3>) -> usize {
+    let mut seen: Vec<[u64; 3]> = Vec::new();
+    for d in directions {
+        let key = [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
+        if !seen.contains(&key) {
+            seen.push(key);
+        }
+    }
+    seen.len()
+}
+
+fn polygon_deposit_perf(fixture: &FacetScene) -> TestResult {
+    use taffeta_waveguide::{CoherenceDetector, CoherenceMode};
+
+    let launch = facet_launch(fixture)?.with_jones(JonesVector::linear_horizontal());
+    let cfg = BeamConfig::default()
+        .with_eyebox(fixture.eye)
+        .with_merge(MergePolicy::None)
+        .with_max_depth(14)
+        .with_energy_cutoff(0.0)
+        .with_polarized(true);
+    let trace = BeamTracer::new(&fixture.scene, &cfg)?.trace_field_with_phase(&launch)?;
+    let mut detector = CoherenceDetector::new(
+        fixture.eye,
+        40,
+        4,
+        fixture.extent_x,
+        fixture.extent_y,
+        CoherenceMode::Incoherent,
+    )?;
+    let deposit = perf_sample(|| detector.accumulate(&fixture.scene, &trace, 0, 0), 2048)?;
+    let beams = &trace.result().detector_beams;
+    let energy = perf_sample(
+        || Ok::<_, taffeta_waveguide::Error>(cell_map(beams, fixture.extent_x, fixture.extent_y, 40, 4)),
+        2048,
+    )?;
+    println!(
+        "PERF facet40.polygon {deposit:.4} energy_only {energy:.4} beams {} directions {}",
+        beams.len(),
+        distinct_directions(trace.detector_beams().map(|(_, phase)| phase.incident_direction()))
+    );
+    Ok(())
+}
+
+fn incidence_perf_trace(fixture: &FacetScene) -> TestResult {
     let launch = facet_launch(fixture)?.with_jones(JonesVector::linear_horizontal());
     let cfg = BeamConfig::default()
         .with_eyebox(fixture.eye)
@@ -2207,6 +2262,13 @@ fn incidence_perf_trace(fixture: &FacetScene) -> TestResult {
         let time = perf_sample(|| tracer.trace_field(&launch), 64)?;
         println!("PERF facet40.beam.{polarized} {time:.4}");
     }
+    polygon_deposit_perf(fixture)?;
+    point_deposit_perf(fixture)
+}
+
+fn point_deposit_perf(fixture: &FacetScene) -> TestResult {
+    use taffeta_core::Ray;
+    use taffeta_waveguide::{Eyebox, TraceConfig, Tracer};
 
     let point_cfg = TraceConfig::deterministic().with_max_depth(60).with_energy_cutoff(1e-6);
     let tracer = Tracer::new(&fixture.scene, &point_cfg);
@@ -2232,8 +2294,9 @@ fn incidence_perf_trace(fixture: &FacetScene) -> TestResult {
             perf_sample(scalar_trace, 64)?
         };
         println!(
-            "PERF facet40.point.{stokes} {trace:.4} {deposit:.4} {}",
-            result.detector_hits.len()
+            "PERF facet40.point.{stokes} {trace:.4} {deposit:.4} {} directions {}",
+            result.detector_hits.len(),
+            distinct_directions(result.detector_hits.iter().map(|hit| hit.direction))
         );
     }
     Ok(())
