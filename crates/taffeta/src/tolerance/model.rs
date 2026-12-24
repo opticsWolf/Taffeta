@@ -97,6 +97,21 @@ pub enum IrregularityModel {
     LowOrderZernike,
 }
 
+/// What the height of a power callout, form code A, means on a curved surface.
+///
+/// The rules agree on a flat surface and part as it gets steeper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PowerRule {
+    /// The height of a parabola over the test diameter, Δc = 8·ΔPV/D².
+    #[default]
+    Parabolic,
+    /// The departure along the surface normal, the way a spherical-wave
+    /// interferometer or a test plate at normal incidence sees it. On a sphere
+    /// Δc = 4·ΔPV·(1+w)/D² with w = √(1 − (D/2R)²); other shapes with a single
+    /// curvature are integrated numerically.
+    SurfaceNormal,
+}
+
 /// How a centering error is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum CenteringSampling {
@@ -134,6 +149,8 @@ pub struct ToleranceOptions {
     pub centering: CenteringSampling,
     /// The shape of irregularity.
     pub irregularity: IrregularityModel,
+    /// What the height of a power callout means on a curved surface.
+    pub power: PowerRule,
     /// Which elements share a melt.
     pub melt: MeltCorrelation,
     /// Named coating stacks the document may refer to.
@@ -1205,11 +1222,29 @@ impl<'a> Reader<'a> {
         // The height is read as a parabola's, h = Δc·D²/8, whatever the base curvature; on a
         // steep surface the axial sag changes by more (`docs/format-1.md`, fringes).
         // A parabola of height h over the disc has an RMS of h/√12.
-        let height = match measure {
-            Measure::PeakToValley => 1.0,
-            Measure::Rms => 12.0_f64.sqrt(),
+        let per_nm = match self.options.power {
+            PowerRule::Parabolic => {
+                let height = match measure {
+                    Measure::PeakToValley => 1.0,
+                    Measure::Rms => 12.0_f64.sqrt(),
+                };
+                8.0 * height * 1e-6 / (diameter * diameter)
+            }
+            PowerRule::SurfaceNormal => {
+                let Some((height, rms)) = shape::normal_departure(&geometry, diameter)? else {
+                    self.find(
+                        ToleranceFindingKind::NotMapped,
+                        path,
+                        "the surface does not reach the rim of the test diameter",
+                    );
+                    return Ok(());
+                };
+                1e-6 / match measure {
+                    Measure::PeakToValley => height,
+                    Measure::Rms => rms,
+                }
+            }
         };
-        let per_nm = 8.0 * height * 1e-6 / (diameter * diameter);
         self.push(
             ToleranceKind::Power,
             path,

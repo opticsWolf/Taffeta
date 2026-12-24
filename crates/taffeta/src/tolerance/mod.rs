@@ -42,8 +42,8 @@ mod statistics;
 pub use distribution::Distribution;
 pub use metric::{BackFocus, Compensator, Evaluation, Measured, Metric, MetricRays, MtfDirection, NoCompensation};
 pub use model::{
-    CenteringSampling, IrregularityModel, MeltCorrelation, Tolerance, ToleranceFinding, ToleranceFindingKind,
-    ToleranceKind, ToleranceModel, ToleranceOptions,
+    CenteringSampling, IrregularityModel, MeltCorrelation, PowerRule, Tolerance, ToleranceFinding,
+    ToleranceFindingKind, ToleranceKind, ToleranceModel, ToleranceOptions,
 };
 pub use monte_carlo::{MetricSummary, MonteCarlo, MonteCarloResult, MonteCarloRun, Requirement, Trial, Yield};
 pub use sensitivity::{RssPrediction, Sensitivity, SensitivityReport};
