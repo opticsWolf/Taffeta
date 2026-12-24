@@ -20,9 +20,12 @@ use taffeta_coatings::{LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_core::coating::{Coating, IdealCoating};
 use taffeta_core::fresnel::{Index, Power};
 use taffeta_core::material::{Constant, Material, MaterialLibrary};
+use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Ray, Vec3, fresnel};
 use taffeta_seq::analysis::{GhostAnalysis, GhostLeg, GhostOptions, GhostPath, GhostScreen, GhostSite, ghost_system};
 use taffeta_seq::builder::{Row, SystemBuilder};
+use taffeta_seq::field::Field;
+use taffeta_seq::polarized::trace_polarized_field;
 use taffeta_seq::system::{Conjugate, SequentialSystem};
 use taffeta_seq::trace;
 
@@ -385,6 +388,207 @@ fn a_finite_object_and_an_early_reflection_use_the_nominal_pupil() {
     assert!(ghost.image_defocus_mm.is_some());
     let nominal = GhostAnalysis::compute(&system, NM, &GhostOptions::default()).expect("analysis");
     assert!(nominal.traced.iter().any(|g| g.path == ghost.path));
+}
+
+/// The ghost along `path` for one polarization of a beam from `degrees` in `y`.
+fn image_power(
+    system: &SequentialSystem,
+    path: GhostPath,
+    degrees: f64,
+    pupil_radius_mm: f64,
+    polarization: Option<JonesVector>,
+) -> f64 {
+    let options = GhostOptions {
+        top_k: usize::MAX,
+        field: Some(Field::angle_y(degrees)),
+        pupil_radius_mm: Some(pupil_radius_mm),
+        rings: 4,
+        polarization,
+        ..GhostOptions::default()
+    };
+    let analysis = GhostAnalysis::compute(system, NM, &options).expect("analysis");
+    let traced = analysis.traced.iter().find(|g| g.path == path).expect("traced");
+    traced.image.map_or(0.0, |light| light.power)
+}
+
+#[test]
+fn a_plates_ghost_at_brewsters_angle_is_all_s() {
+    // Every ray meets both faces at Brewster's angle, so p is never reflected and
+    // the ghost of the s light is known in closed form.
+    let n = 1.5_f64;
+    // Thin, so that the ghost stays on the stop, which is the first face.
+    let system = singlet(0.0, 0.0, 1.0, n, 20.0);
+    let path = GhostPath { first: 1, second: 0 };
+    let angle = n.atan();
+    let rs = fresnel::power(1.0, n.into(), angle.cos()).rs;
+    let power = |state| image_power(&system, path, angle.to_degrees(), 1.0, state);
+
+    // The field is in y, so x is s and y is p.
+    let s = power(Some(JonesVector::linear_horizontal()));
+    let p = power(Some(JonesVector::linear_vertical()));
+    close(s / (rs * (1.0 - rs)).powi(2), 1.0, 1e-12, "s");
+    assert!(p < 1e-25, "p: {p}");
+    // Any state splits by the power it has in each, whatever its length.
+    let long = JonesVector::new(3.0.into(), Index::new(0.0, 4.0));
+    close(power(Some(long)) / s, 9.0 / 25.0, 1e-12, "elliptical");
+    // The mean at every surface is not the mean of the two states.
+    let mean = rs / 2.0;
+    close(
+        power(None) / (mean * (1.0 - mean)).powi(2),
+        1.0,
+        1e-12,
+        "mean of s and p",
+    );
+    assert!(power(None) < 0.8 * (s + p) / 2.0);
+}
+
+#[test]
+fn a_polarized_ghost_carries_the_field_of_the_polarized_trace() {
+    let system = doublet(DOUBLET_T);
+    let degrees = 14.0_f64;
+    let k = Vec3::new(0.0, degrees.to_radians().sin(), degrees.to_radians().cos());
+    let ray = Ray::new(k * -10.0, k, NM, 1.0).unwrap();
+    for path in paths(3) {
+        let ghost = ghost_system(&system, path).unwrap().resolve().unwrap();
+        for state in [
+            JonesVector::linear_horizontal(),
+            JonesVector::linear_vertical(),
+            JonesVector::circular_left(),
+        ] {
+            // A thin beam through the stop's centre is its chief ray.
+            let got = image_power(&system, path, degrees, 1e-4, Some(state));
+            let field = state.to_field(&Vec3::x(), &k.cross(&Vec3::x()));
+            let want = trace_polarized_field(&ghost, &ray, &field).unwrap().power();
+            close(got / want, 1.0, 1e-7, "polarized power");
+        }
+    }
+}
+
+#[test]
+fn on_the_axis_every_polarization_makes_the_same_ghost() {
+    let system = doublet(DOUBLET_T);
+    for path in paths(3) {
+        let power = |state| image_power(&system, path, 0.0, 4.0, state);
+        let x = power(Some(JonesVector::linear_horizontal()));
+        close(power(Some(JonesVector::linear_vertical())) / x, 1.0, 1e-12, "x and y");
+        close(power(Some(JonesVector::circular_right())) / x, 1.0, 1e-12, "circular");
+    }
+}
+
+/// A lens with the stop `gap` behind it.
+fn rear_stop(gap: f64) -> SequentialSystem {
+    build(
+        SystemBuilder::new()
+            .row(Row::new(80.0, 5.0).index(1.5).semi_diameter(12.0))
+            .row(Row::new(-80.0, gap).semi_diameter(12.0))
+            .row(Row::new(0.0, 60.0).semi_diameter(1.0).stop()),
+        60.0,
+    )
+}
+
+#[test]
+fn a_ghost_brings_light_from_outside_the_pupil_through_the_stop() {
+    let path = GhostPath { first: 1, second: 0 };
+    let beam = 3.0;
+    let mut clipped = 0;
+    for gap in [10.0, 14.0, 16.0] {
+        let system = rear_stop(gap);
+        let options = GhostOptions {
+            rings: 40,
+            ..GhostOptions::default()
+        };
+        let wide = GhostOptions {
+            beam_radius_mm: Some(beam),
+            ..options
+        };
+        let nominal = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
+        let analysis = GhostAnalysis::compute(&system, NM, &wide).expect("analysis");
+        assert_eq!(analysis.screen, nominal.screen, "the screen keeps the pupil");
+        let pupil = analysis.screen.pupil_radius_mm;
+
+        // The highest ray of the ghost that the stop lets through.
+        let ghost = ghost_system(&system, path).unwrap().resolve().unwrap();
+        let trace_at = |h: f64| {
+            let ray = Ray::new(Vec3::new(0.0, h, -5.0), Vec3::z(), NM, 1.0).unwrap();
+            trace::trace(&ghost, &ray).unwrap()
+        };
+        let (mut inside, mut outside) = (0.0, beam);
+        if trace_at(beam).is_complete(&ghost) {
+            inside = beam;
+        } else {
+            clipped += 1;
+            for _ in 0..50 {
+                let middle = 0.5 * (inside + outside);
+                if trace_at(middle).is_complete(&ghost) {
+                    inside = middle;
+                } else {
+                    outside = middle;
+                }
+            }
+        }
+        assert!(inside > 1.1 * pupil, "gap {gap}: {inside} mm of a {pupil} mm pupil");
+        let want = (inside / pupil).powi(2) * trace_at(0.0).throughput;
+        let got = analysis.traced[0].image.expect("image").power;
+        println!("gap {gap}: light from {inside:.3} mm, pupil {pupil:.3} mm, {got:.4e} against {want:.4e}");
+        // The edge of the light is known to about half a ring of 40 in the pupil.
+        close(got / want, 1.0, 1.5 * pupil / 40.0 / inside, "power");
+        assert!(got > 1.3 * nominal.traced[0].image.expect("image").power);
+
+        // Before the ghost comes back to the stop, all of the beam is on its way.
+        let lit = &analysis.traced[0].stations[0].light;
+        let before = &nominal.traced[0].stations[0].light;
+        close(
+            lit.power / before.power,
+            (beam / pupil).powi(2),
+            0.01,
+            "power on the first station",
+        );
+    }
+    assert!(clipped > 0 && clipped < 3, "both cases are covered: {clipped}");
+}
+
+#[test]
+fn a_stop_in_front_keeps_the_extra_light_out() {
+    let system = doublet(DOUBLET_T);
+    let options = GhostOptions {
+        rings: 32,
+        ..GhostOptions::default()
+    };
+    let nominal = GhostAnalysis::compute(&system, NM, &options).expect("analysis");
+    // The pupil's own radius asks for nothing new.
+    let same = GhostOptions {
+        beam_radius_mm: Some(nominal.screen.pupil_radius_mm),
+        ..options
+    };
+    assert_eq!(GhostAnalysis::compute(&system, NM, &same).expect("analysis"), nominal);
+    let wide = GhostOptions {
+        beam_radius_mm: Some(1.77 * nominal.screen.pupil_radius_mm),
+        ..options
+    };
+    let analysis = GhostAnalysis::compute(&system, NM, &wide).expect("analysis");
+    for (a, b) in analysis.traced.iter().zip(&nominal.traced) {
+        assert_eq!(a.path, b.path);
+        let ratio = a.image.expect("image").power / b.image.expect("image").power;
+        assert!((ratio - 1.0).abs() < 0.035, "{:?}: {ratio}", a.path);
+    }
+}
+
+#[test]
+fn a_narrow_beam_and_an_empty_polarization_are_refused() {
+    let system = doublet(DOUBLET_T);
+    let refused = |options: GhostOptions| GhostAnalysis::compute(&system, NM, &options).is_err();
+    for radius in [1.0, f64::NAN, f64::INFINITY] {
+        assert!(refused(GhostOptions {
+            beam_radius_mm: Some(radius),
+            ..GhostOptions::default()
+        }));
+    }
+    for value in [0.0, f64::NAN] {
+        assert!(refused(GhostOptions {
+            polarization: Some(JonesVector::new(value.into(), Index::new(0.0, 0.0))),
+            ..GhostOptions::default()
+        }));
+    }
 }
 
 #[test]

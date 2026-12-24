@@ -3,14 +3,16 @@
 //! Every number comes from `taffeta::seq::analysis::ghost`. The binding converts
 //! the settings, releases the interpreter lock and hands the results back.
 //!
-//! The paraxial screen is second order and on axis. `GhostOptions::field` moves
-//! the traced rays only. Refused systems (mirrors, gratings, thin lenses,
+//! The paraxial screen is second order and on axis. `GhostOptions::field`,
+//! `polarization` and `beam_radius_mm` change the traced rays only. Refused systems (mirrors, gratings, thin lenses,
 //! gradient media, negative gaps, coordinate breaks, an astigmatic system) reach
 //! Python as a `SeqError` with the Rust message.
 
 use numpy::ndarray::Array2;
 use numpy::{IntoPyArray, PyArray1, PyArray2};
 use pyo3::prelude::*;
+use taffeta::core::fresnel::Index;
+use taffeta::core::polarization::JonesVector;
 use taffeta::seq::analysis::ghost as engine;
 
 use crate::convert::{array1, array2};
@@ -41,12 +43,15 @@ impl Options {
     /// The settings of `taffeta_seq::analysis::GhostOptions`.
     ///
     /// The paraxial screen is second order and on axis. `field` affects only the
-    /// traced rays, not the screen's ranking.
+    /// traced rays, not the screen's ranking, and so do `polarization`, a pair
+    /// `(E_x, E_y)`, and `beam_radius_mm`.
     #[new]
     #[pyo3(signature = (
         top_k = None, trace_internal_foci = None, field = None, pupil_radius_mm = None, rings = None,
-        grid = None, surface_concentration_limit = None
+        grid = None, surface_concentration_limit = None, polarization = None, beam_radius_mm = None
     ))]
+    // One argument for each setting, as Python's keywords have it.
+    #[allow(clippy::too_many_arguments)]
     fn new(
         top_k: Option<usize>,
         trace_internal_foci: Option<bool>,
@@ -55,6 +60,8 @@ impl Options {
         rings: Option<usize>,
         grid: Option<usize>,
         surface_concentration_limit: Option<f64>,
+        polarization: Option<(Index, Index)>,
+        beam_radius_mm: Option<f64>,
     ) -> Self {
         let default = engine::GhostOptions::default();
         Self {
@@ -63,6 +70,8 @@ impl Options {
                 trace_internal_foci: trace_internal_foci.unwrap_or(default.trace_internal_foci),
                 field: field.map(Field::inner),
                 pupil_radius_mm,
+                beam_radius_mm,
+                polarization: polarization.map(|(x, y)| JonesVector::new(x, y)),
                 rings: rings.unwrap_or(default.rings),
                 grid: grid.unwrap_or(default.grid),
                 surface_concentration_limit: surface_concentration_limit.unwrap_or(default.surface_concentration_limit),
@@ -88,7 +97,20 @@ impl Options {
         self.inner.pupil_radius_mm
     }
 
-    /// Rings of the hexapolar ray pattern.
+    /// The radius of the light entering the lens in mm, `None` for the pupil's.
+    #[getter]
+    fn beam_radius_mm(&self) -> Option<f64> {
+        self.inner.beam_radius_mm
+    }
+
+    /// The polarization `(E_x, E_y)`, `None` for the mean of s and p at every
+    /// surface.
+    #[getter]
+    fn polarization(&self) -> Option<(Index, Index)> {
+        self.inner.polarization.map(|state| (state.ex, state.ey))
+    }
+
+    /// Rings of the hexapolar ray pattern in the entrance pupil.
     #[getter]
     fn rings(&self) -> usize {
         self.inner.rings
@@ -396,7 +418,8 @@ pub struct Light {
 
 #[pymethods]
 impl Light {
-    /// Power arriving, as a fraction of the launched power.
+    /// Power arriving, as a fraction of the power launched into the entrance
+    /// pupil.
     #[getter]
     fn power(&self) -> f64 {
         self.inner.power

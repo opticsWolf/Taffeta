@@ -6928,8 +6928,19 @@ class BeamTracer:
 class GhostOptions:
     """What the real-ray pass of a ghost analysis traces and flags.
 
-    The paraxial screen is second order and on axis. ``field`` affects only the
-    traced rays, not the screen's ranking.
+    The paraxial screen is second order and on axis. ``field``, ``polarization``
+    and ``beam_radius_mm`` affect only the traced rays, not the screen's ranking.
+
+    ``polarization`` is a pair ``(E_x, E_y)`` of any length. ``E_x`` is along the
+    lens's x axis made perpendicular to the ray, and ``E_y`` is along y on the
+    axis. Without it every surface acts with the mean of its s and p powers. For
+    unpolarized light at steep angles, average the powers of two runs with
+    orthogonal states.
+
+    ``beam_radius_mm`` lights the lens beyond the entrance pupil. The stop blocks
+    that light on the direct path, but a ghost can bring it through. Give every
+    lens its clear aperture then. Powers stay fractions of the power that enters
+    the pupil.
     """
 
     def __init__(
@@ -6941,6 +6952,8 @@ class GhostOptions:
         rings: int | None = None,
         grid: int | None = None,
         surface_concentration_limit: float | None = None,
+        polarization: tuple[complex, complex] | None = None,
+        beam_radius_mm: float | None = None,
     ) -> None: ...
     @property
     def top_k(self) -> int:
@@ -6955,8 +6968,16 @@ class GhostOptions:
         """The entrance pupil radius in mm, ``None`` for the stop's."""
 
     @property
+    def beam_radius_mm(self) -> float | None:
+        """The radius of the light entering the lens in mm, ``None`` for the pupil's."""
+
+    @property
+    def polarization(self) -> tuple[complex, complex] | None:
+        """The polarization ``(E_x, E_y)``, ``None`` for the mean of s and p."""
+
+    @property
     def rings(self) -> int:
-        """Rings of the hexapolar ray pattern."""
+        """Rings of the hexapolar ray pattern in the entrance pupil."""
 
     @property
     def grid(self) -> int:

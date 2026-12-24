@@ -356,8 +356,8 @@ Every row is measured; the deltas are the ones the sources quote.
 | K1 unbiased cutoff (`e525c41`) | 0.1 % request, measured error | 0.505 % / 0.470 % → 0.0752 % / 0.0776 % | any target below 0.5 % |
 | K1 | 1 % ray count | 0 % / −6.8 % (40 facets), −5.3 % / −2.8 % (2-D) | no cost for the fix |
 | K2 Sobol in core (`e525c41`) | source and MTF sampling | 15 unit tests on stratification | K3, K4 |
-| K3 (`4343b3c`) | rays to 1 %, deterministic 5-D source | 20,992 → 1,024 (20.5×) on 40 facets; 2.4× on 2-D | the owner's high-N MTF/uniformity work |
-| K3 | uniformity calibration | jackknife within 0.830–1.224 at B ≥ 8 | `MIN_UNIFORMITY_BATCHES = 8` |
+| K3 (`4343b3c`) | rays to 1 %, deterministic 5-D source | 20,992 → 1,024 (20.5×) on 40 facets; 2.4× on 2-D. Repeated 2026-12-25: 18,944 → 1,024 (18.5×); 1.83× on 2-D | the owner's high-N MTF/uniformity work |
+| K3 | uniformity calibration | jackknife within 0.830–1.224 at B ≥ 8; 0.857–1.159 when repeated 2026-12-25 | `MIN_UNIFORMITY_BATCHES = 8` |
 | K4 (`4343b3c`) | geometric MTF at 1 % | 1 024 Sobol rays against 32 768–131 072 pseudo (32×–128×) | sampled MTF figures |
 | J3 (`cb03ec9`) | honest stop rule | 1.40× / 1.50× inflation of the stopping estimate | conservative rule: ≥ 87.5 % of runs ≤ 1.1 %, ~2.4× rays |
 | J2 (`ce11a85`) | roulette draws | 1.09× / 1.20× / 0.96× — no gain | no-go; effort redirected to K |
@@ -552,7 +552,7 @@ separated them, and why the winner won.
 | Eyebox-aware look-ahead (C1/E2, `4b848a5`) | draw only branches whose contribution is undetermined | 0.028× the plain draw's time at equal error (deep plate); 1/78 on the 2-D expander; on the returning-fold plate 1.4× *faster* than the deterministic trace | **default** (`RouletteSampling::EyeboxAware`) |
 | Guided (J3, `cb03ec9`) | learn per-(surface, branch, incidence) survival from a pilot pass, re-weight by the probability used | 40 facets 26.1 ms against deterministic 13.4 ms; 2-D 9 433 rays against the look-ahead's 9 351 (11 % faster in wall time); fold 3 539 against 3 150 | **missed all three targets**; opt-in only |
 | RQMC on the draws (J2, `ce11a85`) | Owen-scrambled Sobol for the first 8 roulette decisions | 1.09× / 1.20× / 0.96× fewer rays against a ≥ 1.5× bar; variance slope still near MC | **no-go**; code kept on `experiment/j2-rqmc` |
-| Sobol on sources and MTF (K2/K3/K4) | scramble the *continuous* dimensions instead | 20.5× fewer rays (source, deterministic), 128× (MTF on axis) | **adopted**: `Sequence::Sobol` defaults for the new source, `PupilPattern::Sobol` for MTF/spots |
+| Sobol on sources and MTF (K2/K3/K4) | scramble the *continuous* dimensions instead | 18.5× fewer rays (source, deterministic; 20.5× before 2026-12-25), 128× (MTF on axis) | **adopted**: `Sequence::Sobol` defaults for the new source, `PupilPattern::Sobol` for MTF/spots |
 | Weight windows (M3, `1e3dcee`) | keep the expected contribution inside a window: roulette below it, splitting above it, from an adjoint importance | 400–464 rays to 1 % on the 40-facet array against J3's 1 589; see §4.12 | **adopted as a second tier**, opt-in through `Tracer::with_weight_window` |
 
 Why the winner won: the waveguide tree is bounded by the *geometry*, not by the
@@ -1234,7 +1234,7 @@ Optiland's surface 4; 0.5876 µm primary; fields 0°, 14°, 20°.
 | Facet array ledger, scalar and polarized (`af2044c` default) | closes, including `roulette_adjustment` | 1e-10 | `…/facet_array.rs::the_ledger_closes_scalar_and_polarized` | `e525c41` |
 | Sampled source, unbiasedness (fast tests) | 0.36 SE Sobol / 0.88 SE Pseudo; ledger ≤ 1e-10; 1-vs-4-thread bit-identical | — | `…/sampled_source.rs` | `4343b3c` |
 | Multi-position evaluation against separate runs | bit-identical | exact | `…/sampled_source.rs` | `4343b3c` |
-| Uniformity error bars, calibration (32 seeds, 262 144-ray reference) | min/max 0.830–1.224, CV 0.746–1.043 at B ≥ 8 | declared/measured within 0.8–1.25 | K3 review report | `4343b3c` |
+| Uniformity error bars, calibration (32 seeds, 262 144-ray reference) | min/max 0.857–1.159, CV 0.827–1.183 at B ≥ 8 (2026-12-25; K3 review: 0.830–1.224 and 0.746–1.043) | declared/measured within 0.8–1.25 | K3 review report, [F7 report](f7-measurements-report.md) | `4343b3c` |
 | Equilateral prism at minimum deviation, n = 1.5, A = 60°, side 40 mm | 37.180756°; the internal ray at A/2 = 30° from the base normal; the exit at the face midpoint (10, 17.320508) mm; deviation from the incoming direction | 1e-9 rad | `…/prism.rs::an_equilateral_prism_deviates_at_the_minimum_deviation_angle`; `taffeta-py/tests/test_prism.py` of the same name | `e152c32` |
 | Right-angle prism, 30 mm legs, n = 1.5 | the 45° hypotenuse reflects by total internal reflection (critical angle 41.810315°), the turn is π/2, the exit is at (0, 15) mm along −x | 1e-9 | `…/prism.rs::a_right_angle_prism_turns_the_beam_ninety_degrees_by_tir`; pytest of the same name | `e152c32` |
 | Dove prism, 60 × 10 mm, n = 1.5 | parallel exit (1, 0, 0) at y = 8.964325 mm for y₀ = 5 mm and 5.964325 mm for y₀ = 8 mm — inverted; the dip inside is 16.874494° | 1e-9 | `…/prism.rs::a_dove_prism_returns_a_beam_parallel_and_inverted`; pytest of the same name | `e152c32` |
@@ -1263,8 +1263,8 @@ Optiland's surface 4; 0.5876 µm primary; fields 0°, 14°, 20°.
 | 1 % target on 40 facets, Phase H configuration | 1 425 rays, 22.43 ms, measured 0.728 % (K1 default) | 1 575 rays, 1.127 % before K1 | 0.90× rays, 0.65× error | 5 seeds, default batches | K1 review report |
 | 1 % target on 2-D facets | 9 360 rays, 169.33 ms, measured 0.694 % | 9 252 rays, 0.630 % before K1 | — | same | same |
 | Conservative stop rule at 1 % | ≥ 87.5 % of seeds ≤ 1.1 %, medians 0.43–0.79 %, at ≈ 2.4× rays | — | — | 24 seeds | J3 round 2 report |
-| Sampled source B1, 40 facets, deterministic | Pseudo 20 992 rays against Sobol 1 024 | — | 20.5× | 3×3 eyebox, 5-D source, 16 seeds | K3 report |
-| Sampled source B1, 2-D facets, batch 64 | 768 against 320 rays | — | 2.4× | — | same |
+| Sampled source B1, 40 facets, deterministic | Pseudo 18 944 rays against Sobol 1 024 (2026-12-25; first run 20 992) | — | 18.5× | 3×3 eyebox, 5-D source, 16 seeds | [F7 report](f7-measurements-report.md) |
+| Sampled source B1, 2-D facets, batch 64 | 704 against 384 rays (first run 768 against 320) | — | 1.83× | — | [small items](followup-small-items-report.md) |
 | Guided roulette, 40 facets at 1 % | 26.1 ms / 1 564 rays | deterministic 13.4 ms; eyebox-aware 22.4–24.9 ms | — | Phase H configuration, 5 seeds | J3 report; K1 review |
 | Guided roulette, 2-D at 1 % | 21 961 rays, 355.5 ms | eyebox-aware 21 789 rays, 405.3 ms | 11 % faster in wall time | round 2 | J3 round 2 report |
 | RQMC on the draws (J2), 40 facets / 2-D / fold | 1 350 vs 1 475; 7 803 vs 9 351; 3 275 vs 3 150 rays | — | 1.09× / 1.20× / 0.96× | 24 seeds, Phase H configuration | J2 report; plan §"J2 review" |
@@ -3043,11 +3043,11 @@ which is `55` for ten surfaces. On a quiet machine on 2026-12-24 the screen took
 
 | What was tried | Result | Impact | Decision | Source |
 |---|---|---|---|---|
-| Published doublet reference | the one paper found lacks the prescription, so it could not be checked; Optiland was untried | reference rests on hand-derived conjugates and the non-sequential engine | accepted; no published doublet number | [ghost analysis report](ghost-analysis-report.md) §"Incomplete or not covered" |
+| Published doublet reference | the one paper found lacks the prescription, so it could not be checked; Optiland agrees on all 18 ghosts of a doublet and a triplet, to 2.1e-11 mm and 3.1e-13 in polarized power | reference rests on hand-derived conjugates, the non-sequential engine and Optiland | accepted; no published doublet number | [ghost analysis report](ghost-analysis-report.md) §"Incomplete or not covered" |
 | Fourth order and above | not built | only second-order ghosts are covered | design lists higher orders as opt-in | [ghost analysis report](ghost-analysis-report.md) |
-| Polarized reflectance | reflectances are the mean of s and p only | matters for a polarized laser at steep incidence | unpolarized only | [ghost analysis report](ghost-analysis-report.md) |
+| Polarized reflectance | `GhostOptions::polarization` carries the field through every coating; the default is the mean of s and p at every surface | matters for a polarized laser at steep incidence | done 2026-12-25; the on-axis screen keeps the mean | [ghost analysis report](ghost-analysis-report.md) |
 | Refused systems | mirrors, gratings, thin lenses, gradient media, negative gaps, carried or surface-local coordinate breaks, and astigmatic lenses are refused; coating-query errors propagate | scope of the model is rotationally symmetric refracting lenses | documented limit | [ghost analysis report](ghost-analysis-report.md) |
-| Field, pupil and intensity limits | the paraxial screen is on-axis and `GhostOptions::field` moves real rays only; default launch fills the nominal entrance pupil and can miss ghosts blocked on the direct path (`pupil_radius_mm` widens it); the ray-tube peak is grid dependent and capped by a diffraction estimate; the damage finding is a concentration flag with no material threshold | findings are places to check, not damage verdicts | documented limit | [ghost analysis report](ghost-analysis-report.md); [follow-up register](implementation-0.2.0-worker-followups.md) §A7 |
+| Field, pupil and intensity limits | the paraxial screen is on-axis and `GhostOptions::field` moves real rays only; the default launch fills the nominal entrance pupil, and `beam_radius_mm` adds the light around it that the stop blocks on the direct path; the ray-tube peak is grid dependent and capped by a diffraction estimate; the damage finding is a concentration flag with no material threshold | findings are places to check, not damage verdicts | documented limit | [ghost analysis report](ghost-analysis-report.md); [follow-up register](implementation-0.2.0-worker-followups.md) §A7 |
 | Python binding | `GhostAnalysis`, `GhostScreen`, `GhostOptions` and `ghost_system` | 1580 floats equal Rust's | done 2026-12-24 | [Python ghosts](f6-python-ghosts-assemblies-report.md) |
 
 ### 5.33 Compound prisms and shared-face assemblies (P3)
@@ -3139,7 +3139,7 @@ what would move them.
 | Detector Stokes deposit cost, O1 | 0.2.0 Wave 3 | Consecutive hits sharing a direction and a bin are summed in the incidence basis and rotated once in `Eyebox::accumulate` (`SubBin::Nearest`). Energy and `S0` are bit-identical; `S1`–`S3` agree with the per-hit path to `4.9e-17` of `S0`. Paired after/before `0.70`, `0.69`, `0.74` over three runs on a loaded machine; `6.27 → 4.07 µs` per 366 hits in one quieter run. | **done** | Quiet repeat of the release code on 2026-12-24: `6.135 → 4.023 µs` per 366 hits, paired `0.656`, `0.660`, `0.660`, within 3 % of `3.916 µs` (§5.28). Gain depends on run length, cloud-in-cell has no speedup, and hits that change direction or bin every time have not been timed. See [O1 Stokes report](o1-stokes-report.md). |
 | D1 projecting sensor response, D2 coherent and partially coherent detection | 0.2.0 Waves 1 and 3 | D2 coherently sums M1 footprints with matching wavelength, source point and polarization tags; fringe visibility, average energy and both Gaussian coherence limits passed. D1 adds an opt-in `ProjectingSensor` for polarized point hits on a plain, planar absorbing detector with one fixed normal. `CoherenceDetector::with_sensor` projects each beam before the sum, and crossing beams are integrated exactly (§5.34). | **D1 and D2 implemented**, with Python bindings | Curved sensors are not supported. D1 evaluates its own optional interface response, with wavelength a caller argument. See [D1 sensor report](d1-sensor-report.md) and [D2 coherence report](d2-coherence-report.md). |
 | Manufacturing tolerances (T1–T6) | 0.2.0 Waves 2 and 3, 0.2.x F8 | T1 landed material, sag, local break/return and sequential perturbation hooks. T2–T4 add the Format 1 tolerance model, random builds, yields and confidence intervals: Cooke single-error changes match Optiland to `1e-13 mm` (`2.8e-9 mm` for stop tilt), nine Monte Carlo percentiles agree within their 95 % intervals, the 10 % Monte Carlo spread agrees with RSS within `0.5 %`, and Sobol meets the twofold trial target at 15 dimensions (`1.4–5.1` variance ratios at 27 and 39 dimensions). T5 binds it in Python, bit-identical to Rust. T6 finds a budget from limits and a yield: a Cooke budget for 90 % has `0.9199` (`0.9017–0.9350`), and `0.9102–0.9375` with 16 other seeds, in `3.96 s` on 32 threads. | **T1–T6 implemented; T7b drawing sheets open** | The `77.8 %` Cooke yield (`76.5–79.0 %` nominal interval) uses illustrative limits and best axial wavefront focus. Form A uses the plan's parabolic height rule `Δc = 8·ΔPV/D²`, which differs from exact axial sag by `0.75 %` at R = 100, D = 20 mm and up to `11 %` on the steep Cooke surface; the parabolic rule is kept for 0.2.x. See [T1 report](t1-perturbation-report.md) [T2–T4 report](t2-t4-tolerancing-report.md) and [T6 report](t6-inverse-tolerancing-report.md). |
-| Ghost analysis, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | Ghost analysis landed for second-order, rotationally symmetric refracting paths with mean s/p reflectance: 45 ghosts on 10 surfaces screened in `22.3 µs` median; doublet hand-derived conjugates agree to `1e-11`, the non-sequential trace to `1e-10 mm` and `1e-12` in power; an internal focus is flagged at `9.302 mm` against paraxial `9.310 mm`. `taffeta-export` writes GLB, glTF, SVG, DXF, PNG, PDF and STL: the Khronos validator reports no error and no warning, arc radii equal the prescription to `3.0e-10 mm` (rounding allows `5e-10`), meshes stay within `4.15e-3 mm` at a tolerance of `0.01 mm`, and 1,960 of 1,974 library lenses export. T7b is not started; T7a (the Format 1 gaps) is done, and the multi-line spectral source with hero wavelengths landed as `092b8c5`. | **ghost analysis implemented for second order; export implemented without STEP; T7b not started** | Ghosts are second-order and rotationally symmetric only: fourth order and above, polarized reflectance, mirrors, gratings, thin lenses, gradient media, negative gaps, coordinate breaks and astigmatic lenses are outside it. Python bindings landed on 2026-12-24. No published doublet number was reproduced and A coated screen takes 251 µs, or 11.1 µs with the film cache. See [ghost analysis report](ghost-analysis-report.md) and [export report](a8-export-report.md). |
+| Ghost analysis, `taffeta-export` (GLB), ISO 10110 drawing sheet (T7b) | 2026-12-13 plan notes | Ghost analysis landed for second-order, rotationally symmetric refracting paths with mean s/p reflectance: 45 ghosts on 10 surfaces screened in `22.3 µs` median; doublet hand-derived conjugates agree to `1e-11`, the non-sequential trace to `1e-10 mm` and `1e-12` in power; an internal focus is flagged at `9.302 mm` against paraxial `9.310 mm`. `taffeta-export` writes GLB, glTF, SVG, DXF, PNG, PDF and STL: the Khronos validator reports no error and no warning, arc radii equal the prescription to `3.0e-10 mm` (rounding allows `5e-10`), meshes stay within `4.15e-3 mm` at a tolerance of `0.01 mm`, and 1,960 of 1,974 library lenses export. T7b is not started; T7a (the Format 1 gaps) is done, and the multi-line spectral source with hero wavelengths landed as `092b8c5`. | **ghost analysis implemented for second order; export implemented without STEP; T7b not started** | Ghosts are second-order and rotationally symmetric only: fourth order and above, mirrors, gratings, thin lenses, gradient media, negative gaps, coordinate breaks and astigmatic lenses are outside it. Python bindings landed on 2026-12-24. Polarized light, light outside the pupil and the Optiland comparison followed on 2026-12-25. No published doublet number was reproduced. A coated screen takes 251 µs, or 11.1 µs with the film cache. See [ghost analysis report](ghost-analysis-report.md) and [export report](a8-export-report.md). |
 | Laser gain models G1–G4 | deferred stage | designed only | **deferred by the owner** | — |
 | Publish the Python wheel to PyPI | owner's decision | nothing published; no token in the workflow | **owner's call** | — |
 | G2's 10× verdict: which deterministic row to charge against | G2 report asks the plan to record it | charged against the deterministic run at the coarsest cutoff within 1 % RMS of the converged map (`1e-7`, 73.7 ms), because the draw also stops at 1 % RMS. Against the converged row (`2e-9`, 310 610 hits/ray, 204 ms, 0.029 %) it would be 2.6× | **missed by 7×** (the draw is 1.4× faster) | settled 2026-12-24, [small-items report](followup-small-items-report.md) e |
@@ -3227,7 +3227,8 @@ Two sources that disagree are both shown, with an explanation where one exists.
    the K3 review showed the excess was the finite 32 768/16 384-ray reference
    (SE 0.14 % / 0.12 %) plus B = 4 scatter, and re-measured against a 262 144-ray
    leave-one-seed-out reference as 0.830–1.224. The round-1 figures are
-   superseded; §5.3 quotes the second.
+   superseded; §5.3 quotes the second. The sweep was repeated on 2026-12-25 with
+   separate `Pseudo` seeds: 0.857–1.159.
 10. **Test counts differ by source.** 894 (I2–I5), 908 (J1a), 910 (J3), 972
     (K1/K2), 976 (K4), 990 (K3), 998 (K5), 1033 (baseline at M1), 1046 (M1),
     1047 (L1), 1059 (L2), 1077 (M1b), 1078 (M1b follow-up), 1079 (my run at
@@ -3701,8 +3702,8 @@ Things a later revision should pick up:
   to them ([report](f6-python-format1-report.md)). All 1974 lenses survive the round trip
   through a `dict` and through text; an exported system agrees to 1e-12 after re-reading.
 - Hero ray seeds come from `Rng::stream_seed` since `a381a5ec`. No figure here moved.
-- The missing timings were taken on a quiet machine on 2026-12-24, except the two long
-  sweeps. A PGO wheel is about 10 % faster on the slab on one thread, and between
+- The missing timings were taken on a quiet machine on 2026-12-24, and the two long
+  sweeps finished on 2026-12-25. A PGO wheel is about 10 % faster on the slab on one thread, and between
   3 % slower and 2 % faster on all threads, so it stays opt-in. Hero time grows in step with N on a coated cascade, ray
   differentials cost 1.33× on one thread and 1.19× on 32, and the Stokes deposit costs
   4.4–6.2× the scalar one when the direction changes with every hit. An absolute
@@ -3711,7 +3712,11 @@ Things a later revision should pick up:
 - The pseudo-random rows of §5.18, §5.19 and the sampled-source sections were
   measured before those points got their own seed domain (`4974c6a3`). The
   [small-items report](followup-small-items-report.md) lists the
-  repeated values; none changes a verdict. Two long sweeps are still to be run.
+  repeated values; none changes a verdict. The two long sweeps have been repeated too:
+  Sobol needs 18.5× fewer rays on 40 facets, where the first run said 20.5×.
+- The ghost analysis takes polarized light and light from outside the entrance pupil,
+  and all 18 ghosts of two lenses agree with Optiland to 2.1e-11 mm and 3.1e-13 in
+  power ([report](ghost-analysis-report.md#extensions-2026-12-25-f12)).
 - The wide-BVH and tube-raster experiments are done ([F11 report](wide-bvh-report.md)).
   `WideBvh`, four boxes at a node and walked by entry distance, replaces the open
   "hybrid walk" item of §5.23. It is bit-identical to the linear scan and 1.15–1.24× faster

@@ -13,7 +13,7 @@ path was changed.
 | Criterion | Result | Status |
 |---|---|---|
 | Paraxial foci agree with real rays near the axis | all 3 doublet and 15 triplet ghosts; error at 0.02 mm ray height ≤ `5.3e-8` (doublet) and `1.0e-4` (triplet) of the defocus, falling as h² | met |
-| Known doublet ghost matches a reference | thin closed form to `1e-11`, thick hand-derived conjugates to `1e-11`, non-sequential trace to `1e-10` mm and `1e-12` in power | met by derivation, **not against a published number** (see below) |
+| Known doublet ghost matches a reference | thin closed form to `1e-11`, thick hand-derived conjugates to `1e-11`, non-sequential trace to `1e-10` mm and `1e-12` in power | met by derivation, and since 2026-12-25 against Optiland, **not against a published number** (see below) |
 | 10-surface screen under 1 ms | 45 ghosts in 22.3 µs (medians of three runs: 15.0, 22.3, 26.0) | met |
 | Real-ray energy equals the coating product | all 15 triplet ghosts to `1e-12` | met |
 | Focus inside an element is flagged | found at 9.302 mm, paraxial 9.310 mm | met |
@@ -21,6 +21,53 @@ path was changed.
 The timing is for bare Fresnel surfaces, resolve and launcher included. A coated
 lens adds `N + N(N−1)/2` coating queries, which is 55 for ten surfaces. That cost
 was not measured.
+
+## Extensions, 2026-12-25 (F12)
+
+**Every ghost agrees with Optiland.** Optiland 0.7.1 has no ghost analysis, so
+[`optiland_ghost_oracle.py`](../crates/taffeta-seq/docs/optiland_ghost_oracle.py)
+unfolds each path by hand and traces one skew ray through it with Optiland's own
+geometry, polarization and Fresnel coatings. `tests/ghost_optiland.rs` holds the
+printed numbers.
+
+| Lens | Ghosts | Worst position or direction | Worst polarized power, relative |
+|---|---|---|---|
+| Doublet, ray at 17° | 3 | 2.1e-11 (mm, or direction cosine) | 3.1e-13 |
+| Triplet, ray at 5° | 15 | 4.5e-12 | 2.9e-13 |
+
+This is an independent calculation, not a published one. The one published table
+found still lacks its prescription.
+
+**Polarized light: `GhostOptions::polarization`.** The field goes through every
+coating of the path, and each station reports the power of that field. It matters
+at steep angles. For the doublet ray above, ghost (1, 0) carries 1.99e-4 for light
+polarized along `x` and 3.07e-5 along `y`, a factor of 6.5. On a plate at
+Brewster's angle the ghost is all s, and the test compares it with the closed form
+to 1e-12. The default is still the mean of s and p at every surface. For
+unpolarized light at steep angles, average two runs with orthogonal states: at
+Brewster's angle the mean at every surface comes out more than 20 % low.
+
+The screen ignores the polarization. Its beam is centred on the axis, where every
+state is half s and half p.
+
+**Light outside the entrance pupil: `GhostOptions::beam_radius_mm`.** The stop
+blocks this light on the direct path, but a ghost that reflects in front of the
+stop can bring it through. A lens with its stop 10 mm behind it, lit over 3 mm
+where the pupil is 1.17 mm, sends 6.6 times as much light into the ghost as the
+pupil alone does. Three points to know:
+
+- Powers are fractions of the power that enters the *pupil*, so they compare with
+  the default run.
+- Every lens needs its clear aperture. A surface without one passes light at any
+  height.
+- The edge of the light that the stop lets through is known to about half a ring
+  of the pattern: 2.9 % of the power in the worst test, at 40 rings.
+
+Defaults are bit-identical to the previous version on four analyses. A Cooke
+triplet with 15 ghosts takes between 4 and 5 ms from Python, polarized or not, and
+6.5 ms with a beam 1.6 times as wide as the pupil.
+
+Python has both options as `polarization=(E_x, E_y)` and `beam_radius_mm`.
 
 ## Use
 
@@ -99,18 +146,15 @@ at least as bright there as the incoming beam (`surface_concentration_limit`).
 1. **No published doublet number.** The one table found (Abd El-Maksoud,
    Hillenbrand and Sinzinger, DGaO Proceedings 113, P38, 2012) is for a "doublet
    from ZEMAX sample files" and does not print the prescription, so it cannot be
-   checked. Optiland is not installed here and was not tried.
+   checked. Optiland has been compared since, see above.
 2. **Fourth order and above** is not built. The design lists it as opt-in.
 3. **Refused systems:** mirrors, gratings, thin lenses, gradient media, negative
    gaps, carried or surface-local coordinate breaks, and astigmatic lenses.
    The screen also propagates coating query errors.
-4. **Unpolarized only.** Reflectances are the mean of s and p. For a polarized
-   laser this matters where the ghost meets a surface at a steep angle.
-5. **The beam fills the nominal entrance pupil.** Light entering outside it, which
-   the stop blocks on the direct path, can still form a ghost and is not launched.
-   `pupil_radius_mm` can widen the beam.
+4. **Unpolarized only:** done on 2026-12-25, see above.
+5. **Light outside the entrance pupil:** done on 2026-12-25, see above.
 6. **The screen is on-axis.** `GhostOptions::field` moves the real rays only.
-7. No Python binding.
+7. **No Python binding:** done on 2026-12-24.
 
 ## Proposed amendments to shared documents
 

@@ -28,14 +28,33 @@
 //! that irradiance over the mean irradiance of the launched beam in the entrance
 //! pupil, so `1` means as bright as the incoming beam.
 //!
+//! # Polarization
+//!
+//! By default every surface acts with the mean of its s and p powers, as the
+//! scalar trace does. That is right near normal incidence. At a steep angle a
+//! polarized laser can put far more or far less light into a ghost, and
+//! [`GhostOptions::polarization`] carries its field through every coating of the
+//! path instead. For unpolarized light at steep angles, average the powers of two
+//! orthogonal states: the mean at each surface alone misses that the light left
+//! by the first reflection is already partly polarized.
+//!
+//! The screen keeps the mean in either case. Its beam is centred on the axis,
+//! where the planes of incidence point every way and any state is half s and
+//! half p.
+//!
+//! # Light outside the entrance pupil
+//!
+//! The beam fills the nominal entrance pupil. A lens is often lit more widely.
+//! The stop blocks the rest on the direct path, but a ghost that reflects in
+//! front of the stop can bend it back through. [`GhostOptions::beam_radius_mm`]
+//! launches it. Give every lens its clear aperture then, because a surface
+//! without one lets light through at any height.
+//!
 //! # Limits
 //!
 //! - Refracting lenses on one straight axis: mirrors, gratings, thin lenses,
 //!   gradient media, negative gaps, coordinate breaks and surface-local breaks
 //!   are refused. The screen also refuses an astigmatic system.
-//! - The beam is the one that fills the nominal entrance pupil. Light entering
-//!   outside it, which the stop would block on the direct path, is not launched.
-//! - Reflectances are the unpolarized mean of s and p.
 //! - Ghosts are incoherent, one at a time, and of second order only.
 
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
@@ -44,10 +63,12 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use taffeta_core::coating::FresnelCoating;
 use taffeta_core::fresnel::{self, Index};
-use taffeta_core::interaction::{BranchKind, InteractionKind, Reflective};
+use taffeta_core::interaction::{Branch, BranchKind, Context, InteractionKind, Reflective};
 use taffeta_core::irradiance::{RaySample, RayTubes, TubeMesh};
 use taffeta_core::material::Material;
 use taffeta_core::nalgebra::Vector2;
+use taffeta_core::polarization::{ComplexField, JonesVector, branch_amplitudes};
+use taffeta_core::surface::{Surface, SurfaceHit};
 use taffeta_core::types::{Ray, Vec2, Vec3};
 
 use super::irradiance::{DEFAULT_AUTO_GRID_PADDING, IrradianceSamples};
@@ -56,6 +77,7 @@ use crate::abcd;
 use crate::aiming::Launcher;
 use crate::error::{Result, SeqError};
 use crate::field::{Field, Pupil};
+use crate::polarized::{Polarization, check_indices};
 use crate::system::{AxisConvention, ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole};
 
 /// Real index above which a gap counts as the inside of an element.
@@ -566,7 +588,23 @@ pub struct GhostOptions {
     pub field: Option<Field>,
     /// Entrance pupil radius in mm; `None` takes it from the stop.
     pub pupil_radius_mm: Option<f64>,
-    /// Rings of the hexapolar ray pattern.
+    /// Radius of the light that enters the lens, in mm in the plane of the
+    /// entrance pupil. `None` fills the pupil and no more.
+    ///
+    /// The extra light is as bright as the light in the pupil. Powers stay
+    /// fractions of the power that enters the *pupil*, so they compare with those
+    /// of the default, and a ghost that gathers light from outside can exceed its
+    /// reflectances' product.
+    pub beam_radius_mm: Option<f64>,
+    /// Polarization of the light, or `None` for the mean of s and p at every
+    /// surface.
+    ///
+    /// The first component is along the lens's `x` axis made perpendicular to
+    /// the ray, and the second completes the right-handed set, so it is along
+    /// `y` on the axis. The length of the vector does not matter.
+    pub polarization: Option<JonesVector>,
+    /// Rings of the hexapolar ray pattern in the entrance pupil. A wider beam
+    /// gets more, at the same spacing.
     pub rings: usize,
     /// Cells along each side of an irradiance map.
     pub grid: usize,
@@ -581,6 +619,8 @@ impl Default for GhostOptions {
             trace_internal_foci: true,
             field: None,
             pupil_radius_mm: None,
+            beam_radius_mm: None,
+            polarization: None,
             rings: 16,
             grid: 64,
             surface_concentration_limit: 1.0,
@@ -591,7 +631,8 @@ impl Default for GhostOptions {
 /// Light level of a ghost on one plane or surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GhostLight {
-    /// Power arriving, as a fraction of the launched power.
+    /// Power arriving, as a fraction of the power launched into the entrance
+    /// pupil.
     pub power: f64,
     /// Root-mean-square radius of the light about its centroid, in mm.
     pub rms_radius_mm: f64,
@@ -680,7 +721,9 @@ impl GhostAnalysis {
     ///
     /// # Errors
     /// As [`GhostScreen::new`], plus [`SeqError::Analysis`] for options that ask
-    /// for no rays or no cells, and any launch, trace or estimator error.
+    /// for no rays or no cells, a beam narrower than the entrance pupil or a
+    /// polarization without a direction, and any launch, trace or estimator
+    /// error.
     pub fn compute(system: &SequentialSystem, wavelength_nm: f64, options: &GhostOptions) -> Result<Self> {
         if options.rings == 0 || options.grid == 0 || options.surface_concentration_limit.is_nan() {
             return Err(SeqError::Analysis(
@@ -691,7 +734,7 @@ impl GhostAnalysis {
         let resolved = system.resolve()?;
         let launcher = launcher(&resolved, wavelength_nm, options.pupil_radius_mm)?;
         let screen = GhostScreen::from_launcher(&launcher, image)?;
-        let beam = Beam::new(&launcher, options)?;
+        let beam = Beam::new(&resolved, &launcher, options)?;
         let chosen: Vec<&ScreenedGhost> = screen
             .ghosts
             .iter()
@@ -740,29 +783,43 @@ struct Beam {
     wavelength_nm: f64,
     pattern: PupilPattern,
     pupil_radius_mm: f64,
+    beam_radius_mm: f64,
     grid: usize,
     sources: Vec<Vec2>,
     mesh: TubeMesh,
     rays: Vec<Ray>,
-    /// Launched power per ray; the sum is 1.
+    /// The unit field on each ray in global coordinates, for a polarized beam.
+    fields: Option<Vec<ComplexField>>,
+    /// Launched power per ray; the sum is 1 for a beam that fills the pupil.
     powers: Vec<f64>,
-    /// Area of the source cells over the pupil's. The outermost cells reach half a
+    /// Area of the source cells over the beam's. The outermost cells reach half a
     /// ring past the rim, so the light level needs this factor and the power, which
-    /// sums to 1 as it is, does not.
+    /// has the right sum as it is, does not.
     cell_excess: f64,
 }
 
 impl Beam {
-    fn new(launcher: &Launcher<'_>, options: &GhostOptions) -> Result<Self> {
-        let field = options.field.unwrap_or(match launcher.system().conjugate() {
+    fn new(resolved: &ResolvedSystem, nominal: &Launcher<'_>, options: &GhostOptions) -> Result<Self> {
+        let field = options.field.unwrap_or(match resolved.conjugate() {
             crate::system::Conjugate::Infinite => Field::on_axis(),
             crate::system::Conjugate::Finite { .. } => Field::height(0.0, 0.0),
         });
-        let pattern = PupilPattern::hexapolar(options.rings);
-        let pupil_radius_mm = launcher.pupil_radius()?;
+        let pupil_radius_mm = nominal.pupil_radius()?;
+        let beam_radius_mm = options.beam_radius_mm.unwrap_or(pupil_radius_mm);
+        if !(beam_radius_mm.is_finite() && beam_radius_mm >= pupil_radius_mm) {
+            return Err(SeqError::Analysis(format!(
+                "the beam radius must be finite and at least the entrance pupil's {pupil_radius_mm} mm, \
+                 got {beam_radius_mm} mm"
+            )));
+        }
+        let widening = beam_radius_mm / pupil_radius_mm;
+        // The same spacing as in the pupil alone.
+        let rings = (options.rings as f64 * widening).ceil() as usize;
+        let launcher = launcher(resolved, nominal.wavelength_nm(), Some(beam_radius_mm))?;
+        let pattern = PupilPattern::hexapolar(rings);
         let pupils = pattern.points();
-        let sources: Vec<Vec2> = pupils.iter().map(|p| p.to_vec2() * pupil_radius_mm).collect();
-        let mesh = TubeMesh::hexapolar(options.rings);
+        let sources: Vec<Vec2> = pupils.iter().map(|p| p.to_vec2() * beam_radius_mm).collect();
+        let mesh = TubeMesh::hexapolar(rings);
         let areas = mesh.source_areas(&sources);
         let total: f64 = areas.iter().sum();
         let launches = launcher.for_field(field)?;
@@ -770,17 +827,23 @@ impl Beam {
             .iter()
             .map(|&pupil| launches.launch(pupil))
             .collect::<Result<Vec<_>>>()?;
+        let fields = options
+            .polarization
+            .map(|state| launch_fields(resolved, &rays, &state))
+            .transpose()?;
         Ok(Self {
             field,
             wavelength_nm: launcher.wavelength_nm(),
             pattern,
             pupil_radius_mm,
+            beam_radius_mm,
             grid: options.grid,
             sources,
             mesh,
             rays,
-            powers: areas.iter().map(|area| area / total).collect(),
-            cell_excess: total / (PI * pupil_radius_mm * pupil_radius_mm),
+            fields,
+            powers: areas.iter().map(|area| area / total * widening * widening).collect(),
+            cell_excess: total / (PI * beam_radius_mm * beam_radius_mm),
         })
     }
 
@@ -795,7 +858,8 @@ impl Beam {
         // arrivals[step][ray]
         let mut arrivals = vec![vec![None; self.rays.len()]; steps.len()];
         for (index, (ray, &power)) in self.rays.iter().zip(&self.powers).enumerate() {
-            follow(&resolved, &media, ray, power, |step, arrival| {
+            let field = self.fields.as_ref().map(|fields| fields[index]);
+            follow(&resolved, &media, ray, power, field, |step, arrival| {
                 arrivals[step][index] = Some(arrival);
             })?;
         }
@@ -868,7 +932,7 @@ impl Beam {
             field: self.field,
             wavelength_nm: self.wavelength_nm,
             surface,
-            pupil_radius_mm: self.pupil_radius_mm,
+            pupil_radius_mm: self.beam_radius_mm,
             pattern: self.pattern,
             samples: self
                 .sources
@@ -931,20 +995,25 @@ impl Beam {
 /// falls *on* an inner surface has not paid for the later ones yet, among them
 /// the second reflection, so it needs the running power. A ray totally reflected
 /// where the ghost should refract has left the path and stops there.
+///
+/// With a unit `field`, in global coordinates, the running power is the field's.
 fn follow(
     system: &ResolvedSystem,
     media: &[Index],
     ray: &Ray,
     power: f64,
+    field: Option<ComplexField>,
     mut arrive: impl FnMut(usize, Arrival),
 ) -> Result<()> {
     let mut current = *ray;
     let launched = ray.energy;
     let mut n = system.object().nk(ray.wavelength_nm);
     let mut out = Vec::with_capacity(1);
+    let mut branches = Vec::new();
+    let mut light = field.map(|field| Polarization::new(Some(field), None));
     for (step, (row, &n_after)) in system.surfaces().iter().zip(media).enumerate() {
         out.clear();
-        let hit = match row.surface.trace(&current, 0.0, n, n_after, &mut out)? {
+        let hit = match row.surface.intersect(&current, 0.0)? {
             Some(hit) if hit.global.t >= -TOUCHING_MM => hit,
             _ if row.role == SurfaceRole::Dummy => continue,
             _ => break,
@@ -955,20 +1024,90 @@ fn follow(
                 local: Vec2::new(hit.local.point.x, hit.local.point.y),
                 point: hit.global.point,
                 direction: current.direction,
-                power: power * current.energy / launched,
+                power: match &light {
+                    Some(light) => power * light.carried_power.unwrap_or(1.0),
+                    None => power * current.energy / launched,
+                },
                 vignetted: hit.vignetted,
             },
         );
-        let Some(next) = out.first() else { break };
-        if hit.vignetted || next.kind == BranchKind::TotalInternalReflection {
+        let next = match &mut light {
+            Some(light) => interact_polarized(&row.surface, &hit, &current, (n, n_after), &mut branches, light)?,
+            None => {
+                row.surface.interact(&hit, n, n_after, &mut out)?;
+                out.first().map(|next| (next.ray, next.kind))
+            }
+        };
+        let Some((next, kind)) = next else { break };
+        if hit.vignetted || kind == BranchKind::TotalInternalReflection {
             break;
         }
-        if next.kind.crosses() {
+        if kind.crosses() {
             n = n_after;
         }
-        current = next.ray;
+        current = next;
     }
     Ok(())
+}
+
+/// [`Surface::interact`] for a ray that carries a field: the primary branch, with
+/// `light` taken through it.
+fn interact_polarized(
+    surface: &Surface,
+    hit: &SurfaceHit,
+    ray: &Ray,
+    (n, n_after): (Index, Index),
+    branches: &mut Vec<Branch>,
+    light: &mut Polarization,
+) -> Result<Option<(Ray, BranchKind)>> {
+    check_indices(n, n_after)?;
+    let coating = surface.interaction.coating().or(surface.coating.as_deref());
+    let ctx = Context::new(
+        hit.local_ray.direction,
+        &hit.local,
+        n,
+        n_after,
+        ray.wavelength_nm,
+        coating,
+    )
+    .with_amplitudes();
+    branches.clear();
+    surface.interaction.interact(&ctx, branches);
+    let Some(branch) = branches.first() else {
+        return Ok(None);
+    };
+    let direction = surface.frame.to_global_direction(branch.direction);
+    let amplitudes = branch_amplitudes(&ctx, branch, surface.interaction.kind());
+    light.apply::<false>(&ray.direction, &hit.global.normal, &direction, Some(amplitudes));
+    let next = Ray::new(
+        hit.global.point,
+        direction,
+        ray.wavelength_nm,
+        ray.energy * branch.weight,
+    )?;
+    Ok(Some((next, branch.kind)))
+}
+
+/// `state` on every ray, as a unit field in global coordinates. See
+/// [`GhostOptions::polarization`] for its axes.
+fn launch_fields(system: &ResolvedSystem, rays: &[Ray], state: &JonesVector) -> Result<Vec<ComplexField>> {
+    let length = state.intensity().sqrt();
+    if !(length.is_finite() && length > 0.0) {
+        return Err(SeqError::Analysis(
+            "the polarization must be finite and not zero".into(),
+        ));
+    }
+    let state = JonesVector::new(state.ex / length, state.ey / length);
+    let x = system.surfaces()[0].frame().to_global_direction(Vec3::x());
+    rays.iter()
+        .map(|ray| {
+            let k = ray.direction;
+            let along = (x - k * x.dot(&k))
+                .try_normalize(1e-6)
+                .ok_or_else(|| SeqError::Analysis("a ray along x has no polarization axis x".into()))?;
+            Ok(state.to_field(&along, &k.cross(&along)))
+        })
+        .collect()
 }
 
 /// Largest distance of an arrival from the surface's vertex, in mm.

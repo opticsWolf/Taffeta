@@ -1,8 +1,8 @@
 # Taffeta 0.2.x follow-up plan (drafted 2026-12-24)
 
 Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Waves 1
-to 3 are implemented and merged into `dev`. The two long sweeps of F7, PGO on
-Linux, the points found on the way, and Wave 4 remain. F10 is on hold.
+to 3, and F11 and F12 of Wave 4, are implemented and merged into `dev`. PGO on
+Linux and the points found on the way remain. F10 is on hold.
 
 | Done | Report |
 |---|---|
@@ -15,7 +15,7 @@ Linux, the points found on the way, and Wave 4 remain. F10 is on hold.
 | F6 group 7 | [Python Format 1 documents](f6-python-format1-report.md) |
 | F8 | [inverse tolerancing](t6-inverse-tolerancing-report.md) |
 | F9 | [export crate](a8-export-report.md), [STEP and separate STL files](step-export-report.md) |
-| Hero ray seeds; F7 without the long sweeps and PGO on Linux | [hero seeds and F7 benches](f7-measurements-report.md) |
+| Hero ray seeds; F7 without PGO on Linux | [hero seeds and F7 benches](f7-measurements-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
 the worker reports behind it and the open rows of
@@ -192,7 +192,7 @@ On a quiet machine, three runs, median and spread. The benches exist and
 `python scripts/f7-bench.py` runs them. The quiet run was made on 2026-12-24.
 The PGO comparison on Windows followed on the same day: about +10 % on the slab on
 one thread, and little or nothing on all threads. PGO stays opt-in. The two long
-sweeps and PGO on Linux remain. PGO on Linux needs CI.
+sweeps finished on 2026-12-25. PGO on Linux remains and needs CI.
 
 | Measurement | Why |
 |---|---|
@@ -316,6 +316,10 @@ Both are in the [F11 report](wide-bvh-report.md). `WideBvh` is the default searc
 six surfaces up, by the owner's decision after a test on small scenes.
 
 ### F12. Ghost analysis extensions
+
+Done on 2026-12-25 except the fourth order, which no design needs yet
+([report](ghost-analysis-report.md#extensions-2026-12-25-f12)). All 18 ghosts of two
+lenses agree with Optiland to 2.1e-11 mm and 3.1e-13 in polarized power.
 
 - Compare with a published or independent result. Optiland is the first
   candidate, because the one published table found lacks its prescription.

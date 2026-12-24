@@ -140,6 +140,28 @@ def test_every_option_and_a_dispersive_lens_equal_rust(reference: dict[str, Any]
     assert same(analysis(result), reference["cooke"]) > 500
 
 
+def test_a_polarized_wide_beam_equals_rust(reference: dict[str, Any]) -> None:
+    system = taffeta.cooke_triplet_50mm(taffeta.presets()).with_image_plane(42.0)
+    state = (1.0 + 0.0j, 0.5 - 2.0j)
+    options = taffeta.GhostOptions(
+        top_k=15,
+        trace_internal_foci=False,
+        field=taffeta.Field.angle_y(3.0),
+        pupil_radius_mm=4.0,
+        rings=8,
+        grid=32,
+        surface_concentration_limit=0.5,
+        polarization=state,
+        beam_radius_mm=6.5,
+    )
+    assert options.polarization == state and options.beam_radius_mm == 6.5
+    result = taffeta.GhostAnalysis.compute(system, D_LINE, options)
+    assert same(analysis(result), reference["polarized"]) > 500
+    # Neither option reaches the screen, and both reach the rays.
+    assert screen(result.screen) == screen(taffeta.GhostScreen.compute(system, D_LINE, pupil_radius_mm=4.0))
+    assert reference["polarized"]["traced"] != reference["cooke"]["traced"]
+
+
 def test_a_focus_inside_the_glass_equals_rust(reference: dict[str, Any]) -> None:
     options = taffeta.GhostOptions(top_k=0, pupil_radius_mm=1.0)
     result = taffeta.GhostAnalysis.compute(inner_focus(), D_LINE, options)
@@ -231,12 +253,17 @@ def test_other_refused_systems_raise(row: taffeta.Row) -> None:
 def test_options_that_ask_for_nothing_are_refused() -> None:
     with pytest.raises(taffeta.SeqError, match="at least one ring"):
         taffeta.GhostAnalysis.compute(triplet(), D_LINE, taffeta.GhostOptions(rings=0))
+    with pytest.raises(taffeta.SeqError, match="polarization"):
+        taffeta.GhostAnalysis.compute(triplet(), D_LINE, taffeta.GhostOptions(polarization=(0.0, 0.0)))
+    with pytest.raises(taffeta.SeqError, match="beam radius"):
+        taffeta.GhostAnalysis.compute(triplet(), D_LINE, taffeta.GhostOptions(beam_radius_mm=0.1))
 
 
 def test_option_defaults() -> None:
     options = taffeta.GhostOptions()
     assert (options.top_k, options.rings, options.grid) == (5, 16, 64)
     assert options.trace_internal_foci and options.pupil_radius_mm is None
+    assert options.polarization is None and options.beam_radius_mm is None
     assert math.isclose(options.surface_concentration_limit, 1.0)
 
 

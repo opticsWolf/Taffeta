@@ -20,6 +20,7 @@ use taffeta_core::interaction::Absorbing;
 use taffeta_core::irradiance::{DifferentialEstimator, IrradianceMap};
 use taffeta_core::material::Constant;
 use taffeta_core::material::MaterialLibrary;
+use taffeta_core::nalgebra::Complex;
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::sampling::{SpectralLine, SpectralSource, Spectrum};
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
@@ -186,6 +187,12 @@ fn ghost() -> Result<Value, Box<dyn Error>> {
         rings: 8,
         grid: 32,
         surface_concentration_limit: 0.5,
+        ..GhostOptions::default()
+    };
+    let polarized = GhostOptions {
+        polarization: Some(JonesVector::new(Complex::new(1.0, 0.0), Complex::new(0.5, -2.0))),
+        beam_radius_mm: Some(6.5),
+        ..changed
     };
     let narrow = GhostOptions {
         top_k: 0,
@@ -195,6 +202,7 @@ fn ghost() -> Result<Value, Box<dyn Error>> {
     Ok(json!({
         "triplet": analysis(&GhostAnalysis::compute(&triplet()?, NM, &GhostOptions::default())?),
         "cooke": analysis(&GhostAnalysis::compute(&cooke, NM, &changed)?),
+        "polarized": analysis(&GhostAnalysis::compute(&cooke, NM, &polarized)?),
         "inner_focus": analysis(&GhostAnalysis::compute(&inner_focus()?, NM, &narrow)?),
         "screen": screen(&GhostScreen::with_pupil_radius(&triplet()?, NM, Some(3.0))?),
         "refusals": refusals()?,

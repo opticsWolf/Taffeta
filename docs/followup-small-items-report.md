@@ -204,7 +204,8 @@ Not rerun, because they take more than ten minutes: `k3_b1_table` (40 facets,
 `results.md`: 20 992 `Pseudo` against 1 024 `Sobol` rays, 20.5x; also quoted in
 `plan-2026-12.md`) and `k3_uniformity_calibration_sweep` (calibration ranges in
 `results.md`). These benches print tables and assert no statistical limit. Their
-documented figures may move.
+documented figures may move. Both ran on 2026-12-25: 18,944 against 1,024 rays,
+18.5x, and a calibration within 0.857–1.159 ([F7 report](f7-measurements-report.md)).
 
 The roof-prism bench rays also use `Pseudo` points. Those benches report
 wall-clock times, which were not rerun.

@@ -110,8 +110,8 @@ Rough run time for three runs, from the busy machine, without building:
 | `sensor` | 1 min | `long` | over 1 h |
 | `coherence` | 0.5 min | all default groups | about 10 min |
 
-The `long` estimate comes from the plan ("over ten minutes" each). I did not run
-those two sweeps.
+`long` holds two sweeps: 24 min for `k3_b1_table` and 80 min for
+`k3_uniformity_calibration_sweep`.
 
 ### PGO on Linux
 
@@ -246,7 +246,35 @@ facet tree gains about 2 %, and the sequential trace loses about 3 %. The PGO wh
 5 % larger (5.67 MB against 5.40 MB), and training and building it took 579 s. On this
 machine PGO is not worth making the default. It stays opt-in. Linux was not measured.
 
-**Not run:** `k3_b1_table` and `k3_uniformity_calibration_sweep`.
+### The two long sweeps
+
+**`k3_b1_table`, three runs of 24 min.** The seeded columns are the same in every
+run. "Rays" is the median over 16 seeds of what a 1 % request took.
+
+| Scene | Sequence | Rays (range) | Time, ms, three runs | Measured error (range) | Seeds that stopped |
+|---|---|---|---|---|---|
+| 40 facets | `Pseudo` | 18,944 (14,080–21,760) | 38,041 / 37,412 / 39,277 | 0.96 % (0.51–1.61) | 16 of 16 |
+| 40 facets | `Sobol` | 1,024 (1,024–1,536) | 2,012 / 2,012 / 2,035 | 0.76 % (0.51–1.34) | 16 of 16 |
+| 2-D | `Pseudo` | 1,024 (1,024–1,280) | 4,231 / 4,305 / 4,274 | 0.70 % (0.20–1.17) | 16 of 16 |
+| 2-D | `Sobol` | 1,024 (1,024–1,024) | 4,190 / 4,356 / 4,222 | 0.42 % (0.22–0.61) | 16 of 16 |
+
+- On 40 facets Sobol needs **18.5 times fewer rays**. The old figure was 20.5, from
+  20,992 `Pseudo` rays. The `Pseudo` points have had their own seed domain since then.
+- On the 2-D scene both sequences stop at the smallest run, four batches of 256, so this
+  table shows no difference in rays. At a batch of 64 it is 1.83 times
+  ([small items](followup-small-items-report.md)).
+
+**`k3_uniformity_calibration_sweep`, 80 min.** Measured over estimated error, 32 seeds,
+against 262,144 Sobol rays. 1 is perfect, and above 1 the error bar is too small.
+
+| Batches | Jackknife, min/max | Jackknife, CV | Per-batch spread, min/max |
+|---|---|---|---|
+| 4 | 0.835–1.262 | 0.926–1.367 | 0.836–1.264 |
+| 8 and more | 0.857–1.159 | 0.827–1.183 | 0.914–1.196 |
+
+From eight batches on, every figure lies within 0.8–1.25, so `MIN_UNIFORMITY_BATCHES = 8`
+stands. At four batches Sobol on the 2-D scene falls outside. The range of the K3 review
+was 0.830–1.224 for min/max and 0.746–1.043 for CV.
 
 ## 5. Facet arrays: which command gives which figure
 
@@ -320,7 +348,6 @@ reaches 1 % RMS, and "extrapolated" is the draw's one-batch error scaled up.
 
 ## 7. Not done
 
-- The two long sweeps were not run.
 - Nothing was run on Linux.
 - The §17.7 row has no bench.
 

@@ -473,7 +473,7 @@ impl PolarizedState {
 /// Checks the two indices the way [`taffeta_core::Surface`] does before it
 /// intersects anything, so a material with no value at this wavelength is an
 /// error here too.
-fn check_indices(n1: Index, n2: Index) -> Result<()> {
+pub(crate) fn check_indices(n1: Index, n2: Index) -> Result<()> {
     for (name, index) in [("n1", n1), ("n2", n2)] {
         if !(index.re.is_finite() && index.im.is_finite()) {
             return Err(SeqError::Core(taffeta_core::Error::InvalidParameter(format!(

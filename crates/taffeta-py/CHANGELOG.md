@@ -119,6 +119,10 @@ owner to take.
   `GhostOptions` sets the run. The screen is second order and on axis;
   `GhostOptions.field` moves the traced rays only. Refused systems raise `SeqError`
   with the engine's message.
+- **`GhostOptions(polarization=(E_x, E_y))`** carries polarized light through every coating of
+  a ghost's path. **`beam_radius_mm`** lights the lens beyond its entrance pupil, for ghosts that
+  bring light through the stop which the direct path loses there. Without them the results are
+  unchanged.
 - **`examples/ghost_analysis.py`** runs it on a Cooke triplet.
 
 ### Hero footprints
