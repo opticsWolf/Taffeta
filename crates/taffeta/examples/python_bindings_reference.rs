@@ -10,15 +10,29 @@
 //! exact form, because JSON has no infinity.
 
 use std::error::Error;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
+use taffeta_color::{Observer, illuminant_d65};
+use taffeta_core::geometry::Conic;
+use taffeta_core::interaction::Absorbing;
+use taffeta_core::irradiance::{DifferentialEstimator, IrradianceMap};
+use taffeta_core::material::Constant;
 use taffeta_core::material::MaterialLibrary;
+use taffeta_core::polarization::JonesVector;
+use taffeta_core::sampling::{SpectralLine, SpectralSource, Spectrum};
+use taffeta_core::{Aperture, Frame, Surface, Vec3};
 use taffeta_materials::presets::presets;
 use taffeta_seq::analysis::ghost::{
     GhostAnalysis, GhostFocus, GhostLeg, GhostLight, GhostOptions, GhostScreen, GhostSite, GhostStation,
 };
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::{Field, SequentialSystem};
+use taffeta_waveguide::hero::{HeroConfig, HeroDensity, HeroImportance, HeroTraceResult};
+use taffeta_waveguide::prism::{PrismBuilder, PrismSection};
+use taffeta_waveguide::scene::{Scene, SceneSurface};
+use taffeta_waveguide::source::{StochasticSource, WavelengthDomain};
+use taffeta_waveguide::{Eyebox, TraceConfig, Tracer};
 
 /// The helium d line, nm.
 const NM: f64 = 587.5618;
@@ -184,11 +198,101 @@ fn ghost() -> Result<Value, Box<dyn Error>> {
     }))
 }
 
+/// The equilateral N-SF11 prism with one tilted detector.
+fn hero_scene() -> Result<(Scene, usize), Box<dyn Error>> {
+    let glass = presets().get("N-SF11").ok_or("no N-SF11")?;
+    let air: Arc<dyn taffeta_core::Material> = Arc::new(Constant::real("air", 1.0));
+    let mut prism = PrismBuilder::new(glass, Arc::clone(&air), PrismSection::equilateral(20.0)?)
+        .length_mm(20.0)?
+        .build()?;
+    let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+        .with_frame(Frame::from_tilts_deg(Vec3::new(0.0, 0.0, -25.0), 0.0, -45.0, 0.0)?)
+        .with_aperture(Aperture::rectangular(50.0, 50.0).decentered(0.0, 0.0));
+    let detector = prism.scene.push(
+        SceneSurface::new(surface, Arc::clone(&air), air)
+            .detector()
+            .named("prism_det"),
+    );
+    Ok((prism.scene, detector))
+}
+
+/// The footprints of a batch in hit order.
+fn footprints(results: &[HeroTraceResult<4>]) -> Value {
+    let (mut du, mut dv, mut folded, mut valid) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for result in results {
+        for hit in result.detector_footprints() {
+            for slot in hit {
+                du.extend([number(slot.du.x), number(slot.du.y)]);
+                dv.extend([number(slot.dv.x), number(slot.dv.y)]);
+                folded.push(slot.folded);
+                valid.push(slot.valid);
+            }
+        }
+    }
+    let weights: Vec<Value> = results
+        .iter()
+        .flat_map(|r| r.detector_hits.iter().flat_map(|h| h.weights.map(number)))
+        .collect();
+    json!({ "du": du, "dv": dv, "folded": folded, "valid": valid, "weights": weights })
+}
+
+fn map(value: &IrradianceMap) -> Value {
+    let report = value.energy_report;
+    json!({
+        "values": value.values.iter().copied().map(number).collect::<Vec<_>>(),
+        "energy": number(value.energy()),
+        "peak": number(value.peak()),
+        "hit_energy": number(report.hit_energy),
+        "outside_energy": number(report.outside_energy),
+        "invalid_rays": report.invalid_rays,
+    })
+}
+
+fn hero() -> Result<Value, Box<dyn Error>> {
+    let (scene, detector) = hero_scene()?;
+    let (wavelengths, powers) = illuminant_d65();
+    let d65: Vec<(f64, f64)> = wavelengths.iter().copied().zip(powers.iter().copied()).collect();
+    let line = SpectralLine::tabulated(Spectrum::new(&d65)?, 1.0)?;
+    let domain = WavelengthDomain::Spectral(SpectralSource::single(line)?);
+    let importance = HeroImportance::new(
+        &domain,
+        &HeroDensity::Color {
+            observer: Observer::Cie1931_2deg,
+        },
+    )?;
+    let source = StochasticSource::with_axes(
+        Vec3::new(-18.0, 5.0, 0.0),
+        Vec3::new(0.95, 0.312_249_9, 0.0),
+        Vec3::z(),
+        550.0,
+    )?
+    .with_wavelength(domain)?;
+    let rays = source.sample_hero_batch::<4>(64, 7, &importance)?;
+    let eyebox = Eyebox::new(detector, 16, 16, (-50.0, 50.0), (-50.0, 50.0), 1, 1)?;
+    let jones = JonesVector::linear_horizontal();
+    let deterministic = TraceConfig::deterministic();
+    let roulette = TraceConfig::roulette(11);
+
+    let case = |results: Vec<HeroTraceResult<4>>| -> Result<Value, Box<dyn Error>> {
+        let estimate = eyebox.irradiance_map_hero_differentials(&DifferentialEstimator::new(), &scene, &results)?;
+        Ok(json!({ "footprints": footprints(&results), "map": map(&estimate) }))
+    };
+    let tracer = Tracer::new(&scene, &deterministic).with_differential_cell_area(0.02);
+    let lucky = Tracer::new(&scene, &roulette).with_differential_cell_area(0.02);
+    Ok(json!({
+        "split": case(tracer.trace_hero(&rays, &HeroConfig::for_colour())?)?,
+        "terminate": case(tracer.trace_hero(&rays, &HeroConfig::for_flux())?)?,
+        "polarized": case(tracer.trace_hero_polarized(&rays, &jones, &HeroConfig::for_colour())?)?,
+        "roulette": case(lucky.trace_hero(&rays, &HeroConfig::for_colour())?)?,
+    }))
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let which = std::env::args().nth(1).unwrap_or_default();
     let value = match which.as_str() {
         "ghost" => ghost()?,
-        other => return Err(format!("unknown case {other:?}: use ghost").into()),
+        "hero" => hero()?,
+        other => return Err(format!("unknown case {other:?}: use ghost or hero").into()),
     };
     println!("{value}");
     Ok(())

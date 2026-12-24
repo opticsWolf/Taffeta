@@ -108,6 +108,7 @@ skipping the plot and carry on):
 | `examples/tolerance_yield.py` | a Cooke triplet with ISO 10110 tolerances: its findings, the sensitivity ranking, RSS against Monte Carlo, the yield with its interval, and the worst build rebuilt alone |
 | `examples/prism_deviation.py` | the three classical prisms against their closed forms: the equilateral's minimum deviation, the right-angle prism's 90° turn by TIR, the Dove's parallel and inverted exit, and the ends' ledger |
 | `examples/ghost_analysis.py` | the second-order ghosts of a Cooke triplet: the ranked screen, the traced ghosts and the findings |
+| `examples/hero_footprints.py` | a white beam through a dispersive prism: per-wavelength footprints of a hero trace and the light-level map from them |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
@@ -257,6 +258,21 @@ rays only. Irradiance is per mm² for one unit of launched power. Names:
 `GhostAnalysis`, `GhostScreen`, `GhostOptions`, `ScreenedGhost`, `GhostPath`,
 `GhostFocus`, `TracedGhost`, `GhostStation`, `GhostLight`, `GhostFinding`,
 `ghost_system`.
+
+### Hero footprints
+
+A hero trace with ray differentials (`Tracer.with_differentials`) carries one
+footprint per detector hit and companion wavelength:
+
+```python
+batch = tracer.trace_hero(prism, rays, taffeta.HeroConfig.for_colour())
+footprints = batch.detector_footprints()   # du, dv: (hits, 4, 2); folded, valid: (hits, 4)
+estimate = eyebox.irradiance_map_hero_differentials(
+    taffeta.DifferentialEstimator(), prism, batch
+)
+```
+
+As in the rest of the hero API, there are four companions.
 
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is

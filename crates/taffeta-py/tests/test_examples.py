@@ -37,6 +37,8 @@ CASES = [
     ("tolerance_yield.py", "0.02066 waves  tilt"),
     # F6 group 4: ghost analysis.
     ("ghost_analysis.py", "15 ghosts of 6 surfaces"),
+    # F6 group 5: hero footprints.
+    ("hero_footprints.py", "5465 hits from 512 bundles"),
 ]
 
 

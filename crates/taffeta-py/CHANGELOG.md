@@ -54,6 +54,15 @@ owner to take.
   with the engine's message.
 - **`examples/ghost_analysis.py`** runs it on a Cooke triplet.
 
+### Hero footprints
+
+- **`HeroTraceBatch.detector_footprints()`** gives the ray-differential footprint
+  of every detector hit and companion wavelength, as NumPy arrays of shape
+  `(hits, 4, 2)`. Trace with `Tracer.with_differentials`.
+- **`Eyebox.irradiance_map_hero_differentials(estimator, plate, batch)`**
+  reconstructs a light-level map from them.
+- **`examples/hero_footprints.py`** runs both on a dispersive prism.
+
 ### Glass catalogues
 
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as

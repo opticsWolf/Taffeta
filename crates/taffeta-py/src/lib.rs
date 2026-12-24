@@ -45,6 +45,9 @@ pub mod waveguide;
 // F6 group 4: ghost analysis.
 pub mod ghost;
 
+// F6 group 5: hero footprints.
+pub mod hero_footprints;
+
 /// The package version, from the crate's own manifest.
 #[pyfunction]
 fn version() -> String {
@@ -83,6 +86,9 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // F6 group 4: ghost analysis.
     ghost::register(m)?;
+
+    // F6 group 5: hero footprints.
+    hero_footprints::register(m)?;
 
     Ok(())
 }

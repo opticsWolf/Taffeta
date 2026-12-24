@@ -257,6 +257,9 @@ from ._taffeta import (
     ghost_system,
 )
 
+# F6 group 5: hero footprints.
+from ._taffeta import HeroFootprints
+
 __all__ = [
     # The module itself.
     "__version__",
@@ -507,4 +510,6 @@ __all__ = [
     "GhostFinding",
     "GhostAnalysis",
     "ghost_system",
+    # F6 group 5: hero footprints.
+    "HeroFootprints",
 ]

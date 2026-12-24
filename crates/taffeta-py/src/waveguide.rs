@@ -5225,6 +5225,31 @@ impl Eye {
         Ok(arr.into_pyarray(py).unbind())
     }
 
+    /// Reconstructs an [`IrradianceMap`] from a hero trace batch carrying
+    /// per-companion ray-differential footprints (`Tracer.with_differentials`).
+    /// Each companion with a positive weight is splatted with its own footprint.
+    ///
+    /// Releases the GIL.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError].
+    fn irradiance_map_hero_differentials(
+        &self,
+        py: Python<'_>,
+        estimator: &DifferentialEstimator,
+        plate: &Bound<'_, PyAny>,
+        batch: &HeroTraceBatch,
+    ) -> PyResult<IrradianceMap> {
+        let map = with_scene(plate, |scene| {
+            py.detach(|| {
+                self.inner
+                    .irradiance_map_hero_differentials(&estimator.inner, scene, &batch.results)
+                    .map_err(error::waveguide)
+            })
+        })??;
+        Ok(IrradianceMap { inner: map })
+    }
+
     /// Builds a complete per-cell [`ColourMap`] from a hero-wavelength trace
     /// batch (scalar or polarized) in one call.
     ///
@@ -5858,6 +5883,12 @@ impl HeroTraceBatch {
     /// Total number of dispersive split events across the batch.
     fn splits(&self) -> u64 {
         self.results.iter().map(|r| u64::from(r.splits)).sum()
+    }
+
+    /// The ray-differential footprints of the hits, in the row order of
+    /// `hit_points`. Empty when the tracer carried no differentials.
+    fn detector_footprints(&self) -> crate::hero_footprints::HeroFootprints {
+        crate::hero_footprints::collect(&self.results)
     }
 
     /// Total number of detector hits across all bundles.

@@ -2211,6 +2211,11 @@ class HeroRayBatch:
 class HeroTraceBatch:
     """Results of tracing a :class:`HeroRayBatch`."""
 
+    def detector_footprints(self) -> HeroFootprints:
+        """The ray-differential footprints of the hits, in the row order of
+        ``hit_points``. Empty when the tracer carried no differentials
+        (``Tracer.with_differentials``)."""
+
     def total_xyz(self, observer: str = "1931_2deg") -> tuple[float, float, float]:
         """Total CIE ``(X, Y, Z)`` delivered across all detector hits."""
 
@@ -3366,6 +3371,19 @@ class Eyebox:
         batch: WaveguideBatch,
     ) -> list[IrradianceMap]:
         """Reconstructs one ``IrradianceMap`` per ``(field, wavelength)`` slot."""
+
+    def irradiance_map_hero_differentials(
+        self,
+        estimator: DifferentialEstimator,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+        batch: HeroTraceBatch,
+    ) -> IrradianceMap:
+        """Reconstructs an ``IrradianceMap`` from a hero trace with ray
+        differentials; each companion keeps its own footprint.
+
+        The interpreter lock is released. Raises :class:`WaveguideError` for a
+        detector the scene does not have, or hits without footprints.
+        """
 
     def irradiance_map_differentials(
         self,
@@ -5961,3 +5979,31 @@ def ghost_system(system: System, path: GhostPath) -> System:
 
     Launch into it with the *nominal* system's :class:`Launcher`.
     """
+
+# F6 group 5: hero footprints.
+
+class HeroFootprints:
+    """The ray-differential footprints of the detector hits of a hero trace.
+
+    Row ``i`` belongs to hit ``i`` of :meth:`HeroTraceBatch.hit_points`, and
+    column ``k`` to companion wavelength ``k``. A terminated companion has zero
+    weight in ``hit_weights``, and its footprint should be ignored.
+    """
+
+    @property
+    def du(self) -> npt.NDArray[np.float64]:
+        """The first basis vector on the detector, mm, shape ``(hits, 4, 2)``."""
+
+    @property
+    def dv(self) -> npt.NDArray[np.float64]:
+        """The second basis vector on the detector, mm, shape ``(hits, 4, 2)``."""
+
+    @property
+    def folded(self) -> npt.NDArray[np.bool_]:
+        """Whether the footprint flipped, a caustic fold, shape ``(hits, 4)``."""
+
+    @property
+    def valid(self) -> npt.NDArray[np.bool_]:
+        """Whether the differential can be trusted, shape ``(hits, 4)``."""
+
+    def __len__(self) -> int: ...
