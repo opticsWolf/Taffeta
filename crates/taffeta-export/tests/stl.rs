@@ -108,7 +108,7 @@ fn solids_are_closed_and_surfaces_are_named() -> TestResult {
         println!("{name}: {:?}, without {:?}", stl.solids, stl.skipped);
         for solid in &stl.solids {
             let one = Stl::new(&model, Some(solid))?;
-            assert_eq!(&one.solids, &[solid.clone()]);
+            assert_eq!(one.solids, std::slice::from_ref(solid));
             assert!(volume(&read(&one.bytes)?) > 0.0, "{name} {solid}");
         }
     }

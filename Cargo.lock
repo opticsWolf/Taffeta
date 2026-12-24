@@ -1983,6 +1983,7 @@ dependencies = [
  "gltf",
  "nalgebra",
  "resvg",
+ "serde",
  "serde_json",
  "svg2pdf",
  "taffeta",

@@ -173,6 +173,47 @@ impl RaySet {
         })
     }
 
+    /// Trace a fan of `count` rays for each field along `axis` and each
+    /// wavelength.
+    ///
+    /// A field is an angle in degrees for an object at infinity, and a height in
+    /// mm for an object at a finite distance.
+    ///
+    /// # Errors
+    /// [`crate::Error::Invalid`] without a field, a wavelength or two rays, and when
+    /// the engine cannot launch the rays, such as into a system without any
+    /// semi-diameter.
+    pub fn through(
+        system: &SequentialSystem,
+        fields: &[f64],
+        wavelengths_nm: &[f64],
+        axis: FanAxis,
+        count: usize,
+    ) -> crate::Result<Self> {
+        if fields.is_empty() || wavelengths_nm.is_empty() || !(2..=1000).contains(&count) {
+            return Err(crate::Error::Invalid(
+                "rays need a field, a wavelength and a count from 2 to 1000".into(),
+            ));
+        }
+        let system = system.resolve()?;
+        let fields: Vec<Field> = fields
+            .iter()
+            .map(|&value| {
+                let (x, y) = match axis {
+                    FanAxis::Tangential => (0.0, value),
+                    FanAxis::Sagittal => (value, 0.0),
+                };
+                if system.conjugate().is_infinite() {
+                    Field::angle(x, y)
+                } else {
+                    Field::height(x, y)
+                }
+            })
+            .collect();
+        Self::fan_along(&system, &fields, wavelengths_nm, None, axis, count)
+            .map_err(|error| crate::Error::Invalid(format!("the rays cannot be traced: {error}")))
+    }
+
     /// Trace a waveguide launch bundle with bounded path recording.
     pub fn for_waveguide(scene: &Scene, rays: &[Ray], config: &TraceConfig) -> taffeta_waveguide::Result<Self> {
         let mut wavelengths_nm: Vec<_> = rays.iter().map(|ray| ray.wavelength_nm).collect();
