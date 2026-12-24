@@ -61,7 +61,14 @@ fn the_squared_scale_predicts_an_rms_figure_best() {
         assert_eq!(scale_of(&metric), Scale::Squared);
         let figure = |scale: Scale| -> Figure {
             let requirement = [Some(Requirement::AtMost(1.0))];
-            figures_on(&report, &[metric.clone()], &requirement, model.tolerances(), |_| scale).remove(0)
+            figures_on(
+                &report,
+                std::slice::from_ref(&metric),
+                &requirement,
+                model.tolerances(),
+                |_| scale,
+            )
+            .remove(0)
         };
         let path = Path::new(&rungs, &[figure(Scale::Squared)], count);
         for eighths in (0..=8).step_by(step) {
