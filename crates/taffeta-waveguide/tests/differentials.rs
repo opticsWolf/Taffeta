@@ -14,6 +14,7 @@ mod support;
 use std::sync::Arc;
 use std::time::Instant;
 
+use support::bench::{Variant, interleave, time_ms};
 use support::{LAMBDA_NM, air, n_glass};
 
 use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
@@ -935,5 +936,66 @@ fn bench_curved_plate_differentials_cost() -> TestResult {
         grid.ny,
         tm / om
     );
+    Ok(())
+}
+
+/// Curved plate, differentials on against off, with the cost isolated.
+///
+/// The bench above runs `off` first in every round, straight after the
+/// single-threaded estimator of the round before, on a parallel batch of a few
+/// milliseconds. Its ratio depends on that order. Here the two variants swap
+/// places every round, nothing else runs between them, the batch is sixteen
+/// times larger, and one thread is measured as well as all of them.
+#[test]
+#[ignore = "F7 bench: run alone, in release"]
+fn f7_curved_plate_differentials_on_against_off() -> TestResult {
+    let (scene, det) = curved_plate_scene(-40.0, 12.0)?;
+    let half = 1.5;
+    let source = SourceGrid::new(Vec3::new(0.0, 0.0, -2.0), Vec3::z(), vec![LAMBDA_NM])?
+        .with_pupil(PupilGrid::square(half, half, 256, 256)?)?;
+    let rays: Vec<Ray> = source.rays()?.into_iter().map(|r| r.ray).collect();
+    let cell_area = 4.0 * half * half / rays.len() as f64;
+    let cfg = TraceConfig::deterministic();
+    let off = Tracer::new(&scene, &cfg);
+    let on = Tracer::new(&scene, &cfg).with_differential_cell_area(cell_area);
+
+    // Differentials ride along: the hits are the same bit for bit.
+    let (plain, carried) = (off.trace(&rays)?, on.trace(&rays)?);
+    let mut hits = 0;
+    for (a, b) in plain.iter().zip(&carried) {
+        assert_eq!(a.detector_hits, b.detector_hits);
+        assert!(a.detector_footprints.is_none());
+        let footprints = b.detector_footprints.as_ref().map_or(0, |f| f.len());
+        assert_eq!(footprints, b.detector_hits.len());
+        hits += footprints;
+    }
+    assert!(hits >= rays.len() / 2, "{hits} hits");
+    drop(plain);
+
+    for threads in [1, 0] {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
+        let count = pool.current_num_threads();
+        pool.install(|| {
+            let (off, on, rays) = (&off, &on, &rays);
+            let variants: Vec<Variant<'_>> = vec![
+                ("off".into(), Box::new(move || time_ms(|| off.trace(rays).unwrap()).0)),
+                ("on".into(), Box::new(move || time_ms(|| on.trace(rays).unwrap()).0)),
+            ];
+            interleave(
+                &format!("differentials_curved rays={} threads={count}", rays.len()),
+                15,
+                variants,
+            );
+        });
+    }
+    // The estimator splat, on its own so it does not disturb the pairs above.
+    let eye = Eyebox::new(det, 32, 32, (-4.0, 4.0), (-4.0, 4.0), 1, 1)?;
+    let est = DifferentialEstimator::new();
+    let (eye, est, carried, scene) = (&eye, &est, &carried, &scene);
+    let variants: Vec<Variant<'_>> = vec![(
+        "estimator".into(),
+        Box::new(move || time_ms(|| eye.irradiance_map_differentials(est, scene, carried).unwrap()).0),
+    )];
+    interleave(&format!("differentials_curved_splat rays={}", rays.len()), 7, variants);
     Ok(())
 }

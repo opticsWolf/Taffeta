@@ -13,15 +13,22 @@
 use std::f64::consts::PI;
 use std::hint::black_box;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use taffeta_core::coating::IdealCoating;
-use taffeta_core::material::MaterialLibrary;
+use taffeta_coatings::{LayerStack, MaterialRegistry, NavetteCoating};
+use taffeta_core::coating::{Coating, IdealCoating};
+use taffeta_core::fresnel::{Index, Power};
+use taffeta_core::material::{Constant, Material, MaterialLibrary};
 use taffeta_core::{Ray, Vec3, fresnel};
 use taffeta_seq::analysis::{GhostAnalysis, GhostLeg, GhostOptions, GhostPath, GhostScreen, GhostSite, ghost_system};
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::system::{Conjugate, SequentialSystem};
 use taffeta_seq::trace;
+
+#[path = "../../taffeta-waveguide/tests/support/bench.rs"]
+mod bench;
+use bench::{Variant, interleave, time_ms};
 
 const NM: f64 = 587.5618;
 
@@ -413,9 +420,8 @@ fn unsupported_systems_and_paths_are_refused() {
     assert!(GhostScreen::with_pupil_radius(&lens, NM, Some(-1.0)).is_err());
 }
 
-#[test]
-#[ignore = "timing; run in release"]
-fn a_ten_surface_screen_takes_under_a_millisecond() {
+/// Five elements and a stop: ten surfaces and 45 ghosts.
+fn ten_surface_lens() -> SequentialSystem {
     let mut builder = SystemBuilder::new();
     for (index, radius) in [60.0, -90.0, 45.0, 200.0, -70.0, 35.0, 120.0, -50.0, 80.0, -110.0]
         .into_iter()
@@ -425,7 +431,13 @@ fn a_ten_surface_screen_takes_under_a_millisecond() {
         let row = if index % 2 == 0 { row.index(1.6) } else { row };
         builder = builder.row(if index == 4 { row.semi_diameter(5.0).stop() } else { row });
     }
-    let system = build(builder, 60.0);
+    build(builder, 60.0)
+}
+
+#[test]
+#[ignore = "timing; run in release"]
+fn a_ten_surface_screen_takes_under_a_millisecond() {
+    let system = ten_surface_lens();
     let options = GhostOptions::default();
     let run = || {
         const REPEATS: u32 = 2000;
@@ -448,4 +460,109 @@ fn a_ten_surface_screen_takes_under_a_millisecond() {
         start.elapsed().as_secs_f64() * 1e3
     );
     assert!(micros[1] < 1000.0, "{micros:?} us");
+}
+
+/// A coating that counts what the screen asks it.
+#[derive(Debug, Default)]
+struct Counting(AtomicUsize);
+
+impl Coating for Counting {
+    fn response(&self, _cos_i: f64, _wavelength_nm: f64, _n1: Index, _n2: Index, _front: bool) -> Power {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Power {
+            rs: 0.01,
+            rp: 0.01,
+            ts: 0.99,
+            tp: 0.99,
+        }
+    }
+}
+
+/// F7: the ghost screen with every surface coated. The screen is serial, so
+/// there is one thread count.
+#[test]
+#[ignore = "F7 bench: run alone, in release"]
+fn f7_ghost_screen_with_coated_surfaces() {
+    let bare = ten_surface_lens();
+    let coated = |coating: Arc<dyn Coating>| {
+        let mut system = bare.clone();
+        for row in &mut system.surfaces[..10] {
+            row.surface.coating = Some(Arc::clone(&coating));
+        }
+        system
+    };
+    let counting = Arc::new(Counting::default());
+    let counted = coated(Arc::clone(&counting) as Arc<dyn Coating>);
+    assert_eq!(GhostScreen::new(&counted, NM).expect("screen").ghosts.len(), 45);
+    let queries = counting.0.load(Ordering::Relaxed);
+    println!("check: ghost coating queries per screen={queries}");
+    assert_eq!(queries, 55);
+
+    let mgf2: Arc<dyn Material> = Arc::new(Constant::real("MgF2", 1.38));
+    let stack = LayerStack::quarter_wave_ar(550.0, mgf2.as_ref());
+    let registry = MaterialRegistry::new().with(Arc::clone(&mgf2));
+    let systems = [
+        ("uncoated", bare.clone()),
+        (
+            "ideal",
+            coated(Arc::new(IdealCoating {
+                reflectance: 0.005,
+                transmittance: 0.995,
+            })),
+        ),
+        (
+            "navette_solved",
+            coated(Arc::new(
+                NavetteCoating::new(stack.clone(), registry.clone()).with_cache_capacity(0),
+            )),
+        ),
+        ("navette_cached", coated(Arc::new(NavetteCoating::new(stack, registry)))),
+    ];
+    let screens: Vec<GhostScreen> = systems
+        .iter()
+        .map(|(_, system)| GhostScreen::new(system, NM).expect("screen"))
+        .collect();
+    // A coating changes the two reflectances of a ghost and nothing else, and
+    // each of these films reflects less than the bare glass.
+    for ((name, _), screen) in systems.iter().zip(&screens).skip(1) {
+        let mut worst = 0.0_f64;
+        for ghost in &screen.ghosts {
+            let plain = screens[0].get(ghost.path).expect("same paths");
+            assert_eq!(ghost.image_area_mm2, plain.image_area_mm2);
+            worst = worst.max(ghost.score / plain.score);
+        }
+        println!("check: ghost {name} largest score ratio to uncoated={worst:.3}");
+        assert!(worst < 0.1, "{name}: {worst}");
+    }
+    for (a, b) in screens[2].ghosts.iter().zip(&screens[3].ghosts) {
+        assert_eq!((a.path, a.score), (b.path, b.score), "the cache changes no result");
+    }
+
+    const REPEATS: usize = 500;
+    let variants: Vec<Variant<'_>> = systems
+        .iter()
+        .map(|(name, system)| {
+            let run = move || {
+                time_ms(|| {
+                    for _ in 0..REPEATS {
+                        black_box(GhostScreen::new(black_box(system), NM).expect("screen"));
+                    }
+                })
+                .0
+            };
+            (name.to_string(), Box::new(run) as Box<dyn FnMut() -> f64 + Send>)
+        })
+        .collect();
+    interleave(&format!("ghost_screen screens={REPEATS}"), 7, variants);
+
+    let options = GhostOptions::default();
+    let variants: Vec<Variant<'_>> = systems
+        .iter()
+        .map(|(name, system)| {
+            let options = &options;
+            let run = move || time_ms(|| GhostAnalysis::compute(system, NM, options).expect("analysis")).0;
+            (name.to_string(), Box::new(run) as Box<dyn FnMut() -> f64 + Send>)
+        })
+        .collect();
+    interleave("ghost_analysis", 5, variants);
 }

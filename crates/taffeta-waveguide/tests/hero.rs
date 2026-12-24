@@ -5,6 +5,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+mod support;
+use support::bench::{Variant, interleave, time_ms};
+
 use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_color::{Observer, XyzMap, cmf, illuminant_d65, lines_to_xyz, xy};
 use taffeta_core::coating::{Coating, IdealCoating};
@@ -1855,4 +1858,112 @@ fn bench_variance_dispersive_cascade_delta_e00() {
         launch_dir,
         true,
     );
+}
+
+// ---------------------------------------------------------------------------
+// F7: hero widths on a real waveguide scene.
+// ---------------------------------------------------------------------------
+
+type HeroRun<'a> = Box<dyn Fn() -> Vec<f64> + Send + Sync + 'a>;
+
+/// The batch of `N`-wavelength bundles of the F7 hero bench, ready to trace.
+/// The result of a run is the total XYZ per bundle, the interactions per
+/// bundle and the energy dropped by the cutoff per bundle.
+fn f7_hero_run<'a, const N: usize>(
+    tracer: &'a Tracer<'a>,
+    src: &StochasticSource,
+    imp: &HeroImportance,
+    bundles: usize,
+) -> (HeroRun<'a>, Box<dyn Fn() -> f64 + Send + Sync + 'a>) {
+    let batch = src.sample_hero_batch::<N>(bundles, 4242, imp).unwrap();
+    let again = batch.clone();
+    let hero = HeroConfig::for_colour();
+    let answer = Box::new(move || {
+        let res = tracer.trace_hero(&again, &hero).unwrap();
+        let mut sum = [0.0; 5];
+        for r in &res {
+            let c = r.total_xyz(Observer::Cie1931_2deg);
+            for k in 0..3 {
+                sum[k] += c[k] / res.len() as f64;
+            }
+            sum[3] += f64::from(r.interactions) / res.len() as f64;
+            sum[4] += r.cutoff.iter().sum::<f64>() / res.len() as f64;
+        }
+        sum.to_vec()
+    });
+    let time = Box::new(move || time_ms(|| tracer.trace_hero(&batch, &hero).unwrap()).0);
+    (answer, time)
+}
+
+#[test]
+#[ignore = "F7 bench: run alone, in release"]
+fn f7_hero_n_on_a_waveguide() {
+    let domain = d65_domain();
+    let imp = HeroImportance::new(
+        &domain,
+        &HeroDensity::Color {
+            observer: Observer::Cie1931_2deg,
+        },
+    )
+    .unwrap();
+    let src = StochasticSource::with_axes(Vec3::new(-12.0, 0.0, 1.0), Vec3::x(), Vec3::y(), 550.0)
+        .unwrap()
+        .with_pupil(PupilDomain::Rectangle {
+            half_x_mm: 0.4,
+            half_y_mm: 0.4,
+        })
+        .unwrap()
+        .with_field(FieldDomain::Cone {
+            half_angle_rad: 2.0_f64.to_radians(),
+        })
+        .unwrap()
+        .with_wavelength(domain)
+        .unwrap()
+        .with_sequence(Sequence::Sobol);
+    // The cutoff is an absolute weight. A split child carries about 1/N of its
+    // bundle's launch weight, so a cutoff that suits N = 2 drops light at
+    // N = 8 (13 % of the input at 1e-6 here). This one drops none.
+    let cfg = TraceConfig {
+        energy_cutoff: 1e-9,
+        max_depth: 16,
+        ..TraceConfig::default()
+    };
+    let bundles = 8192;
+    for (glass, dispersive) in [("flat_index", false), ("n_bk7", true)] {
+        let (scene, _det) = coated_cascade_scene(dispersive);
+        let tracer = Tracer::new(&scene, &cfg);
+        let widths = [
+            (2, f7_hero_run::<2>(&tracer, &src, &imp, bundles)),
+            (4, f7_hero_run::<4>(&tracer, &src, &imp, bundles)),
+            (8, f7_hero_run::<8>(&tracer, &src, &imp, bundles)),
+        ];
+        // Each width is an estimate of the same colour from the same rays.
+        let answers: Vec<Vec<f64>> = widths.iter().map(|(_, (answer, _))| answer()).collect();
+        for ((n, _), got) in widths.iter().zip(&answers) {
+            println!(
+                "check: {glass} N={n} XYZ per bundle=({:.6e}, {:.6e}, {:.6e}) interactions per bundle={:.1}",
+                got[0], got[1], got[2], got[3]
+            );
+            assert_eq!(got[4], 0.0, "{glass} N={n} dropped by the cutoff");
+            for k in 0..3 {
+                let want = answers[1][k];
+                assert!(
+                    (got[k] - want).abs() <= 1e-3 * answers[1][1],
+                    "{glass} N={n} channel {k}: {} vs {want}",
+                    got[k]
+                );
+            }
+        }
+        for threads in [1, 0] {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            let count = pool.current_num_threads();
+            pool.install(|| {
+                let variants: Vec<Variant<'_>> = widths
+                    .iter()
+                    .map(|(n, (_, time))| (format!("N{n}"), Box::new(time) as Box<dyn FnMut() -> f64 + Send>))
+                    .collect();
+                interleave(&format!("hero_{glass} bundles={bundles} threads={count}"), 7, variants);
+            });
+        }
+    }
 }
