@@ -615,3 +615,24 @@ fn a_single_perturbation_matches_a_finite_difference_sensitivity() -> TestResult
     );
     Ok(())
 }
+
+#[test]
+fn an_error_on_the_first_surface_does_not_move_the_object() -> TestResult {
+    use taffeta_seq::aiming::{AimingMode, Launcher};
+    use taffeta_seq::{Field, Pupil};
+
+    let nominal = singlet(&common::catalogue(), 50.0, 4.0).with_stop(0)?;
+    let tilted = nominal.try_perturbed(&[SurfacePerturbation::new(0)
+        .with_local_break(CoordinateBreak::new(Vec3::new(0.1, 0.0, 0.0), Vec3::new(0.0, 0.5, 0.0)))])?;
+    let (nominal, tilted) = (nominal.resolve()?, tilted.resolve()?);
+    assert!(nominal.surfaces()[0].frame().axis() != tilted.surfaces()[0].frame().axis());
+    let ray = |system: &taffeta_seq::ResolvedSystem| -> taffeta_seq::Result<Ray> {
+        Launcher::new(system, common::D_LINE)?
+            .with_mode(AimingMode::Paraxial)
+            .launch(Field::angle(1.0, 3.0), Pupil::new(0.4, -0.6))
+    };
+    let (before, after) = (ray(&nominal)?, ray(&tilted)?);
+    assert_eq!(vec_bits(before.origin), vec_bits(after.origin));
+    assert_eq!(vec_bits(before.direction), vec_bits(after.direction));
+    Ok(())
+}

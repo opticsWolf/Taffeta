@@ -74,6 +74,54 @@ pub(crate) fn detector_axes(frame: &Frame, direction: Vec3) -> (Vec3, Vec3) {
     (frame.to_global_direction(x), frame.to_global_direction(y))
 }
 
+/// A hit direction as its exact bit patterns.
+fn direction_bits(direction: &Vec3) -> [u64; 3] {
+    [direction.x.to_bits(), direction.y.to_bits(), direction.z.to_bits()]
+}
+
+/// The map from incidence-basis to detector-frame Stokes for one direction.
+///
+/// It is linear and leaves `s0` alone, so it can be applied to a sum of
+/// Stokes vectors that share the direction.
+#[derive(Clone, Copy, Default)]
+struct StokesRotation {
+    /// `cos(2ψ)` between the transported incident `ŝ` and detector x.
+    cos_2psi: f64,
+    /// `sin(2ψ)` between the transported incident `ŝ` and detector x.
+    sin_2psi: f64,
+    /// Orientation of the transported incident `(ŝ, p̂)` against detector
+    /// `(x, y)`: `+1` if right-handed, `-1` if handedness is flipped.
+    handedness: f64,
+}
+
+impl StokesRotation {
+    #[inline]
+    fn apply(&self, incident: &Stokes) -> Stokes {
+        let Self {
+            cos_2psi,
+            sin_2psi,
+            handedness,
+        } = *self;
+        if cos_2psi == 1.0 && sin_2psi == 0.0 {
+            if handedness > 0.0 {
+                return *incident;
+            }
+            return Stokes {
+                s0: incident.s0,
+                s1: incident.s1,
+                s2: -incident.s2,
+                s3: -incident.s3,
+            };
+        }
+        Stokes {
+            s0: incident.s0,
+            s1: cos_2psi * incident.s1 - handedness * sin_2psi * incident.s2,
+            s2: sin_2psi * incident.s1 + handedness * cos_2psi * incident.s2,
+            s3: handedness * incident.s3,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct StokesCacheEntry {
     direction: [u64; 3],
@@ -84,13 +132,7 @@ struct StokesCacheEntry {
     /// Detector y in the ray's transverse plane.
     #[allow(dead_code)]
     y: Vec3,
-    /// `cos(2ψ)` between the transported incident `ŝ` and detector x.
-    cos_2psi: f64,
-    /// `sin(2ψ)` between the transported incident `ŝ` and detector x.
-    sin_2psi: f64,
-    /// Orientation of the transported incident `(ŝ, p̂)` against detector
-    /// `(x, y)`: `+1` if right-handed, `-1` if handedness is flipped.
-    handedness: f64,
+    rotation: StokesRotation,
     occupied: bool,
 }
 
@@ -100,61 +142,54 @@ struct DetectorAxesCache {
 }
 
 impl DetectorAxesCache {
-    fn stokes(&mut self, frame: &Frame, hit: &DetectorHit) -> Option<Stokes> {
-        let incident = hit.stokes?;
-        let direction = [
-            hit.direction.x.to_bits(),
-            hit.direction.y.to_bits(),
-            hit.direction.z.to_bits(),
-        ];
-        let hash = direction[0].wrapping_mul(0x9e37_79b9_7f4a_7c15)
-            ^ direction[1].wrapping_mul(0xbf58_476d_1ce4_e5b9)
-            ^ direction[2].wrapping_mul(0x94d0_49bb_1331_11eb);
+    /// The rotation for a unit `direction` whose bit patterns are `bits`.
+    fn rotation(&mut self, frame: &Frame, direction: Vec3, bits: [u64; 3]) -> StokesRotation {
+        let hash = bits[0].wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ bits[1].wrapping_mul(0xbf58_476d_1ce4_e5b9)
+            ^ bits[2].wrapping_mul(0x94d0_49bb_1331_11eb);
         let slot_idx = ((hash >> 56) as usize) & 15;
         let slot = &mut self.slots[slot_idx];
-        let (cos_2psi, sin_2psi, handedness) = if slot.occupied && slot.direction == direction {
-            (slot.cos_2psi, slot.sin_2psi, slot.handedness)
-        } else {
-            let (x, y) = detector_axes(frame, hit.direction);
+        if !(slot.occupied && slot.direction == bits) {
+            let (x, y) = detector_axes(frame, direction);
             // The tracer evaluates `DetectorHit::stokes` in the incidence pair
             // `sp_basis_of_unit(direction, normal)` of the flat detector.
-            let (s_hat, p_hat) = sp_basis_of_unit(&hit.direction, &frame.axis());
+            let (s_hat, p_hat) = sp_basis_of_unit(&direction, &frame.axis());
             let sx = s_hat.dot(&x);
             let sy = s_hat.dot(&y);
             let px = p_hat.dot(&x);
             let py = p_hat.dot(&y);
-            let cos_2psi = sx * sx - sy * sy;
-            let sin_2psi = 2.0 * sx * sy;
-            let handedness = if sx * py - sy * px < 0.0 { -1.0 } else { 1.0 };
             *slot = StokesCacheEntry {
-                direction,
+                direction: bits,
                 x,
                 y,
-                cos_2psi,
-                sin_2psi,
-                handedness,
+                rotation: StokesRotation {
+                    cos_2psi: sx * sx - sy * sy,
+                    sin_2psi: 2.0 * sx * sy,
+                    handedness: if sx * py - sy * px < 0.0 { -1.0 } else { 1.0 },
+                },
                 occupied: true,
             };
-            (cos_2psi, sin_2psi, handedness)
-        };
-        if cos_2psi == 1.0 && sin_2psi == 0.0 {
-            if handedness > 0.0 {
-                return Some(incident);
-            }
-            return Some(Stokes {
-                s0: incident.s0,
-                s1: incident.s1,
-                s2: -incident.s2,
-                s3: -incident.s3,
-            });
         }
-        Some(Stokes {
-            s0: incident.s0,
-            s1: cos_2psi * incident.s1 - handedness * sin_2psi * incident.s2,
-            s2: sin_2psi * incident.s1 + handedness * cos_2psi * incident.s2,
-            s3: handedness * incident.s3,
-        })
+        slot.rotation
     }
+
+    /// The detector-frame Stokes vector of one hit.
+    fn stokes(&mut self, frame: &Frame, hit: &DetectorHit) -> Option<Stokes> {
+        let incident = hit.stokes?;
+        let rotation = self.rotation(frame, hit.direction, direction_bits(&hit.direction));
+        Some(rotation.apply(&incident))
+    }
+}
+
+/// Rotates an incidence-basis sum into the detector frame and adds it to its
+/// cell, whose `s0` the sum already carries.
+#[inline]
+fn close_stokes_sum(cell: &mut Stokes, rotation: &StokesRotation, sum: &Stokes) {
+    let rotated = rotation.apply(sum);
+    cell.s0 = rotated.s0;
+    cell.s1 += rotated.s1;
+    cell.s2 += rotated.s2;
+    cell.s3 += rotated.s3;
 }
 
 /// Pre-rotation detector Stokes path, kept only as the oracle for the
@@ -1084,8 +1119,12 @@ impl Eyebox {
             return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
         };
         let frame = &detector.surface.frame;
-        let mut detector_axes = DetectorAxesCache::default();
         self.launched[slot] += result.input;
+        if self.stokes.is_some() && self.sub_bin == SubBin::Nearest {
+            self.deposit_stokes_runs(slot, frame, &result.detector_hits);
+            return Ok(());
+        }
+        let mut detector_axes = DetectorAxesCache::default();
         for hit in &result.detector_hits {
             if hit.surface != self.detector {
                 continue;
@@ -1100,6 +1139,81 @@ impl Eyebox {
             self.deposit(slot, &local, hit.energy, stokes);
         }
         Ok(())
+    }
+
+    /// The polarized [`SubBin::Nearest`] deposit: sums Stokes vectors per
+    /// (beam, bin) in the incidence basis and rotates each sum once.
+    ///
+    /// The hits of one beam share their direction, bit for bit, and arrive one
+    /// after another, so a sum needs no per-beam map: it is closed when the
+    /// direction or the bin changes. A beam that returns to a bin later opens a
+    /// second sum, which costs one more rotation and is otherwise harmless.
+    ///
+    /// Energy and `S₀` do not depend on the basis. They continue from the map's
+    /// own value hit by hit, in hit order, so they are bit-identical to adding
+    /// each hit to the map.
+    // Out of line, so that the scalar deposit loop compiles as it does alone.
+    #[inline(never)]
+    fn deposit_stokes_runs(&mut self, slot: usize, frame: &Frame, hits: &[DetectorHit]) {
+        let grid = self.map_grid();
+        let cells = self.offset(slot)..self.offset(slot + 1);
+        let Some(map) = &mut self.stokes else {
+            return;
+        };
+        let map = &mut map[cells.clone()];
+        let bins = &mut self.bins[cells];
+        let mut axes = DetectorAxesCache::default();
+        let mut delivered = self.delivered[slot];
+
+        let mut direction = [0_u64; 3];
+        let mut rotation = StokesRotation::default();
+        // The open cell: its running energy and `s0`, taken over from the map,
+        // and the incidence-basis sums of `s1..s3`, started at zero.
+        let mut open = usize::MAX;
+        let mut energy = 0.0;
+        let mut sum = Stokes::default();
+        for hit in hits {
+            if hit.surface != self.detector {
+                continue;
+            }
+            delivered += hit.energy;
+            let local = frame.to_local_point(hit.point);
+            let mut cell = usize::MAX;
+            deposit_with(&grid, SubBin::Nearest, Vec2::new(local.x, local.y), |index, _| {
+                cell = index
+            });
+            if cell == usize::MAX {
+                self.outside += hit.energy;
+                continue;
+            }
+            let bits = direction_bits(&hit.direction);
+            if cell != open || bits != direction {
+                if open != usize::MAX {
+                    bins[open] = energy;
+                    close_stokes_sum(&mut map[open], &rotation, &sum);
+                }
+                if bits != direction {
+                    rotation = axes.rotation(frame, hit.direction, bits);
+                    direction = bits;
+                }
+                open = cell;
+                energy = bins[cell];
+                sum = Stokes {
+                    s0: map[cell].s0,
+                    ..Stokes::default()
+                };
+            }
+            energy += hit.energy;
+            // A scalar hit contributes only to the energy.
+            if let Some(incident) = &hit.stokes {
+                sum.add(incident);
+            }
+        }
+        if open != usize::MAX {
+            bins[open] = energy;
+            close_stokes_sum(&mut map[open], &rotation, &sum);
+        }
+        self.delivered[slot] = delivered;
     }
 
     /// The detector grid descriptor shared with `taffeta_core::irradiance`.
@@ -1722,6 +1836,29 @@ mod tests {
         Tracer::new(scene, &TraceConfig::deterministic()).trace_one(&ray, 1)
     }
 
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        fn unit(&mut self) -> f64 {
+            #[allow(clippy::cast_precision_loss)]
+            let value = (self.next() >> 11) as f64;
+            value / 9_007_199_254_740_992.0
+        }
+
+        fn signed(&mut self) -> f64 {
+            2.0 * self.unit() - 1.0
+        }
+    }
+
     /// A 4 × 4 eyebox over ±5 mm, i.e. 2.5 mm cells with centres at ±1.25 and
     /// ±3.75 and corners on the multiples of 2.5.
     fn four_by_four(detector: usize, mode: SubBin) -> Result<Eyebox> {
@@ -1950,33 +2087,159 @@ mod tests {
         Ok(())
     }
 
+    /// The deposit as it was before the (beam, bin) sums: rotate every hit,
+    /// then add its weighted parts.
+    fn per_hit_stokes_map(eyebox: &Eyebox, frame: &Frame, traces: &[TraceResult]) -> Vec<Stokes> {
+        let mut map = vec![Stokes::default(); eyebox.bins_x * eyebox.bins_y];
+        for trace in traces {
+            let mut cache = DetectorAxesCache::default();
+            for hit in &trace.detector_hits {
+                let Some(rotated) = cache.stokes(frame, hit) else {
+                    continue;
+                };
+                let local = frame.to_local_point(hit.point);
+                deposit_with(
+                    &eyebox.map_grid(),
+                    eyebox.sub_bin,
+                    Vec2::new(local.x, local.y),
+                    |cell, weight| {
+                        map[cell].add(&Stokes {
+                            s0: rotated.s0 * weight,
+                            s1: rotated.s1 * weight,
+                            s2: rotated.s2 * weight,
+                            s3: rotated.s3 * weight,
+                        });
+                    },
+                );
+            }
+        }
+        map
+    }
+
+    /// Random beams, each a direction shared by many hits. They overlap in a
+    /// 4 × 3 map, arrive at up to 89° and from both sides, and come in three
+    /// orders: beam after beam, interleaved (every sum is one hit long), and
+    /// shuffled with unpolarized-record and off-extent hits in between.
+    #[test]
+    fn summing_per_beam_and_bin_matches_the_per_hit_deposit() -> Result<()> {
+        use taffeta_core::fresnel::Index;
+
+        const BEAMS: usize = 24;
+        const HITS: usize = 40;
+
+        let frames = [
+            Frame::identity(),
+            Frame::from_tilts_deg(Vec3::new(1.0, -2.0, 3.0), 23.0, -37.0, 11.0)?,
+            Frame::from_tilts_deg(Vec3::new(-4.0, 5.0, -1.0), -112.0, 61.0, 173.0)?,
+        ];
+        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+        let mut worst = 0.0_f64;
+        for frame in frames {
+            let mut scene = Scene::new();
+            let detector = scene.push(
+                SceneSurface::new(
+                    Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing)).with_frame(frame),
+                    air(),
+                    air(),
+                )
+                .detector(),
+            );
+            let mut hits = Vec::new();
+            for beam in 0..BEAMS {
+                let local = match beam {
+                    0 => Vec3::z(),
+                    1 => -Vec3::z(),
+                    _ => {
+                        let theta = (89.0 * rng.unit()).to_radians();
+                        let phi = std::f64::consts::TAU * rng.unit();
+                        let side = if beam % 2 == 0 { 1.0 } else { -1.0 };
+                        Vec3::new(theta.sin() * phi.cos(), theta.sin() * phi.sin(), side * theta.cos())
+                    }
+                };
+                let direction = frame.to_global_direction(local);
+                for index in 0..HITS {
+                    let mut unit = || rng.signed();
+                    let mut stokes = Stokes::from_sp(Index::new(unit(), unit()), Index::new(unit(), unit()));
+                    // Partially polarized, as well as pure, states.
+                    if index % 3 == 0 {
+                        stokes.s0 *= 1.5;
+                    }
+                    let point = frame.to_global_point(Vec3::new(5.5 * unit(), 5.5 * unit(), 0.0));
+                    hits.push(DetectorHit {
+                        surface: detector,
+                        point,
+                        direction,
+                        energy: stokes.s0,
+                        tir_count: 0,
+                        depth: 0,
+                        field: None,
+                        stokes: (index % 13 != 12).then_some(stokes),
+                        path_key: 0,
+                    });
+                }
+            }
+            let interleaved: Vec<_> = (0..HITS)
+                .flat_map(|hit| (0..BEAMS).map(move |beam| beam * HITS + hit))
+                .map(|index| hits[index].clone())
+                .collect();
+            let mut shuffled = hits.clone();
+            for last in (1..shuffled.len()).rev() {
+                #[allow(clippy::cast_possible_truncation)]
+                let other = (rng.next() % (last as u64 + 1)) as usize;
+                shuffled.swap(last, other);
+            }
+
+            for order in [hits, interleaved, shuffled] {
+                // Two traces, so that a sum left open by the first would show.
+                let (first, second) = order.split_at(order.len() / 2 + 7);
+                let traces = [first, second].map(|part| TraceResult {
+                    detector_hits: part.to_vec(),
+                    ..TraceResult::default()
+                });
+                for mode in [SubBin::Nearest, SubBin::CloudInCell] {
+                    let mut eyebox = Eyebox::new(detector, 4, 3, (-5.0, 5.0), (-5.0, 5.0), 1, 1)?
+                        .with_sub_bin(mode)
+                        .with_stokes();
+                    let mut scalar = Eyebox::new(detector, 4, 3, (-5.0, 5.0), (-5.0, 5.0), 1, 1)?.with_sub_bin(mode);
+                    for trace in &traces {
+                        eyebox.accumulate(&scene, trace, 0, 0)?;
+                        scalar.accumulate(&scene, trace, 0, 0)?;
+                    }
+                    assert!(eyebox.outside() > 0.0, "some hits must miss the extent");
+                    for (got, want) in eyebox.bins().iter().zip(scalar.bins()) {
+                        assert_eq!(got.to_bits(), want.to_bits(), "energy changed");
+                    }
+                    let oracle = per_hit_stokes_map(&eyebox, &frame, &traces);
+                    let Some(map) = eyebox.stokes_map(0, 0)? else {
+                        panic!("Stokes map missing");
+                    };
+                    for (cell, (got, want)) in map.iter().zip(&oracle).enumerate() {
+                        assert!(want.s0 > 0.0, "cell {cell} is empty");
+                        assert_eq!(got.s0.to_bits(), want.s0.to_bits(), "S0 changed in cell {cell}");
+                        for (name, got, want_part) in [
+                            ("S1", got.s1, want.s1),
+                            ("S2", got.s2, want.s2),
+                            ("S3", got.s3, want.s3),
+                        ] {
+                            let relative = (got - want_part).abs() / want.s0;
+                            worst = worst.max(relative);
+                            assert!(
+                                relative <= 1e-14,
+                                "{mode:?} {name} cell {cell}: {got:e} against {want_part:e} ({relative:e} of S0)"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        println!("per-beam against per-hit Stokes: worst S0-scaled difference {worst:e}");
+        Ok(())
+    }
+
     #[test]
     fn rotating_incidence_stokes_matches_field_projection_for_random_states() -> Result<()> {
         use taffeta_core::fresnel::Index;
         use taffeta_core::polarization::as_complex;
-
-        struct Rng(u64);
-
-        impl Rng {
-            fn next(&mut self) -> u64 {
-                let mut x = self.0;
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                self.0 = x;
-                x
-            }
-
-            fn unit(&mut self) -> f64 {
-                #[allow(clippy::cast_precision_loss)]
-                let value = (self.next() >> 11) as f64;
-                value / 9_007_199_254_740_992.0
-            }
-
-            fn signed(&mut self) -> f64 {
-                2.0 * self.unit() - 1.0
-            }
-        }
 
         let frames = [
             Frame::identity(),

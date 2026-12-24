@@ -346,19 +346,10 @@ impl<'a> Launcher<'a> {
         self.paraxial.stop_radius()
     }
 
-    /// The frame of the first surface, in which the object space is `−z`.
-    fn object_frame(&self) -> taffeta_core::frame::Frame {
-        self.system
-            .surfaces()
-            .first()
-            .map(|s| *s.frame())
-            .unwrap_or_else(taffeta_core::frame::Frame::identity)
-    }
-
     /// The plane from which infinite-conjugate rays are launched, in the first
     /// surface's frame, and the transverse offset per unit pupil coordinate.
     fn launch_geometry(&self) -> Result<LaunchGeometry> {
-        let frame = self.object_frame();
+        let frame = *self.system.object_frame();
         let radius = self.pupil_radius()?;
         // Entrance pupil position in front of the first vertex, which the
         // stop's index fixes even when the stop has no clear aperture. A

@@ -1,0 +1,1055 @@
+//! Second-order ghosts of a lens: light reflected twice between its surfaces.
+//!
+//! A lens of `N` refracting surfaces has `N(N−1)/2` such ghosts. Each reflects
+//! at a surface `i`, runs back to a surface `j < i`, reflects again and goes on
+//! to the image. Nothing here runs unless it is asked for, and the nominal trace
+//! is untouched.
+//!
+//! # Two passes
+//!
+//! 1. [`GhostScreen`] follows the paraxial marginal ray along every path with
+//!    the [`crate::abcd`] matrices. It gives each ghost's focus and its spot at
+//!    the image, and ranks them by `R_i·R_j / spot area`, with `R` from the
+//!    surface's own coating or, bare, from Fresnel.
+//! 2. [`GhostAnalysis`] traces real rays along the best-ranked paths and
+//!    estimates the light level on the image, on every surface the ghost
+//!    crosses, and at any focus inside an element, with the
+//!    [`RayTubes`] estimator.
+//!
+//! The image ranking is a flare ranking. A ghost can focus inside a lens and
+//! still be spread thin at the image, so the second pass also traces every
+//! ghost whose paraxial focus lies inside an element
+//! ([`GhostOptions::trace_internal_foci`]).
+//!
+//! # Units
+//!
+//! Irradiance is per mm² for **one unit of launched power** filling the entrance
+//! pupil: multiply by watts for W/mm² or by joules for J/mm². *Concentration* is
+//! that irradiance over the mean irradiance of the launched beam in the entrance
+//! pupil, so `1` means as bright as the incoming beam.
+//!
+//! # Limits
+//!
+//! - Refracting lenses on one straight axis: mirrors, gratings, thin lenses,
+//!   gradient media, negative gaps, coordinate breaks and surface-local breaks
+//!   are refused. The screen also refuses an astigmatic system.
+//! - The beam is the one that fills the nominal entrance pupil. Light entering
+//!   outside it, which the stop would block on the direct path, is not launched.
+//! - Reflectances are the unpolarized mean of s and p.
+//! - Ghosts are incoherent, one at a time, and of second order only.
+
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
+use std::sync::Arc;
+
+use rayon::prelude::*;
+use taffeta_core::coating::FresnelCoating;
+use taffeta_core::fresnel::{self, Index};
+use taffeta_core::interaction::{BranchKind, InteractionKind, Reflective};
+use taffeta_core::irradiance::{RaySample, RayTubes, TubeMesh};
+use taffeta_core::material::Material;
+use taffeta_core::nalgebra::Vector2;
+use taffeta_core::types::{Ray, Vec2, Vec3};
+
+use super::irradiance::{DEFAULT_AUTO_GRID_PADDING, IrradianceSamples};
+use super::sampling::PupilPattern;
+use crate::abcd;
+use crate::aiming::Launcher;
+use crate::error::{Result, SeqError};
+use crate::field::{Field, Pupil};
+use crate::system::{AxisConvention, ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole};
+
+/// Real index above which a gap counts as the inside of an element.
+///
+/// It separates gases from glasses and liquids.
+pub const ELEMENT_INDEX: f64 = 1.1;
+
+/// Slope below which a paraxial ray is taken as parallel to the axis.
+const AFOCAL_SLOPE: f64 = 1e-14;
+
+/// Rounding, in mm, by which a hit may lie behind its ray: two surfaces with no
+/// gap between them can swap order in the last digit.
+const TOUCHING_MM: f64 = 1e-9;
+
+/// The two surfaces a second-order ghost reflects at, as indices in the nominal
+/// system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GhostPath {
+    /// The first reflection, at the later surface.
+    pub first: usize,
+    /// The second reflection, at the earlier surface.
+    pub second: usize,
+}
+
+/// Which part of its path a ghost is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GhostLeg {
+    /// Forward, before the first reflection: still the nominal beam.
+    Outbound,
+    /// At the first reflection.
+    FirstReflection,
+    /// Backward, between the reflections.
+    Return,
+    /// At the second reflection.
+    SecondReflection,
+    /// Forward again, after the second reflection.
+    Final,
+}
+
+impl GhostLeg {
+    /// Whether the light leaves the surface it is at toward the object.
+    fn leaves_backward(self) -> bool {
+        matches!(self, Self::FirstReflection | Self::Return)
+    }
+
+    /// Whether the light reaches the surface it is at from the image side.
+    fn arrives_backward(self) -> bool {
+        matches!(self, Self::Return | Self::SecondReflection)
+    }
+
+    /// Whether the ghost reflects at this step.
+    fn reflects(self) -> bool {
+        matches!(self, Self::FirstReflection | Self::SecondReflection)
+    }
+}
+
+impl GhostPath {
+    /// The surfaces the ghost visits up to `image`, in order.
+    fn steps(self, image: usize) -> impl Iterator<Item = (usize, GhostLeg)> {
+        (0..self.first)
+            .map(|k| (k, GhostLeg::Outbound))
+            .chain(self.steps_from_first(image))
+    }
+
+    /// [`Self::steps`] without the nominal surfaces before the first reflection.
+    fn steps_from_first(self, image: usize) -> impl Iterator<Item = (usize, GhostLeg)> {
+        let Self { first, second } = self;
+        std::iter::once((first, GhostLeg::FirstReflection))
+            .chain((second + 1..first).rev().map(|k| (k, GhostLeg::Return)))
+            .chain(std::iter::once((second, GhostLeg::SecondReflection)))
+            .chain((second + 1..=image).map(|k| (k, GhostLeg::Final)))
+    }
+}
+
+/// An axis crossing of a ghost between two surfaces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GhostFocus {
+    /// The surface the light left last, in the nominal system.
+    pub after_surface: usize,
+    /// The leg at that surface.
+    pub leg: GhostLeg,
+    /// Distance from that surface's vertex along the light, in mm.
+    pub distance_mm: f64,
+    /// Whether the focus lies inside an element, i.e. in a medium denser than
+    /// [`ELEMENT_INDEX`].
+    pub in_element: bool,
+}
+
+/// First-order description of one ghost.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenedGhost {
+    /// Where it reflects.
+    pub path: GhostPath,
+    /// Power reflectance at the first and at the second reflection, at the
+    /// paraxial angle of the ray that halves the beam's area.
+    pub reflectance: (f64, f64),
+    /// Paraxial beam radius at the image, in mm.
+    pub image_radius_mm: f64,
+    /// Spot area at the image in mm², never smaller than the Airy disc's.
+    pub image_area_mm2: f64,
+    /// Distance from the image plane to the ghost's focus in mm, positive
+    /// beyond it. `None` when the ghost arrives collimated.
+    pub image_defocus_mm: Option<f64>,
+    /// Real foci after the first reflection and before the image, in path order.
+    pub foci: Vec<GhostFocus>,
+    /// The ranking figure, `R_i·R_j / image_area_mm2`, in 1/mm².
+    pub score: f64,
+}
+
+impl ScreenedGhost {
+    /// Whether any paraxial focus lies inside an element.
+    #[must_use]
+    pub fn focuses_in_element(&self) -> bool {
+        self.foci.iter().any(|f| f.in_element)
+    }
+}
+
+/// The paraxial screen of every second-order ghost, best-ranked first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GhostScreen {
+    /// Vacuum wavelength in nm.
+    pub wavelength_nm: f64,
+    /// Radius of the entrance pupil the beam fills, in mm.
+    pub pupil_radius_mm: f64,
+    /// Number `N` of refracting surfaces in front of the image.
+    pub surfaces: usize,
+    /// All `N(N−1)/2` ghosts, by falling [`ScreenedGhost::score`]. Ties keep
+    /// path order.
+    pub ghosts: Vec<ScreenedGhost>,
+}
+
+impl GhostScreen {
+    /// Screens `system` at a vacuum wavelength in nm, for the on-axis beam that
+    /// fills the entrance pupil.
+    ///
+    /// # Errors
+    /// [`SeqError::InvalidSurface`] or [`SeqError::Analysis`] for a system the
+    /// [module](self) does not cover, [`SeqError::NoStop`] when nothing defines
+    /// the pupil, and any resolve error.
+    pub fn new(system: &SequentialSystem, wavelength_nm: f64) -> Result<Self> {
+        Self::with_pupil_radius(system, wavelength_nm, None)
+    }
+
+    /// [`Self::new`] with the entrance pupil radius given, in mm, instead of
+    /// taken from the stop.
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub fn with_pupil_radius(
+        system: &SequentialSystem,
+        wavelength_nm: f64,
+        pupil_radius_mm: Option<f64>,
+    ) -> Result<Self> {
+        let image = check_lens(system)?;
+        let resolved = system.resolve()?;
+        let launcher = launcher(&resolved, wavelength_nm, pupil_radius_mm)?;
+        Self::from_launcher(&launcher, image)
+    }
+
+    fn from_launcher(launcher: &Launcher<'_>, image: usize) -> Result<Self> {
+        let model = Model::new(launcher, image)?;
+        let reflecting: Vec<usize> = (0..image).filter(|&k| model.rows[k].refracts).collect();
+        let n = reflecting.len();
+        let mut ghosts = Vec::with_capacity(n * n.saturating_sub(1) / 2);
+        for (order, &first) in reflecting.iter().enumerate() {
+            // The beam at the first reflection is the nominal one, so its
+            // reflectance is shared by every ghost that starts here.
+            let r_first = model.reflectance(first, model.arriving[first], false)?;
+            for &second in &reflecting[..order] {
+                ghosts.push(model.ghost(GhostPath { first, second }, r_first)?);
+            }
+        }
+        ghosts.sort_by(|a, b| b.score.total_cmp(&a.score));
+        Ok(Self {
+            wavelength_nm: launcher.wavelength_nm(),
+            pupil_radius_mm: launcher.pupil_radius()?,
+            surfaces: n,
+            ghosts,
+        })
+    }
+
+    /// The ghost along `path`, if the system has it.
+    #[must_use]
+    pub fn get(&self, path: GhostPath) -> Option<&ScreenedGhost> {
+        self.ghosts.iter().find(|g| g.path == path)
+    }
+}
+
+/// One nominal surface as the screen needs it.
+struct ScreenRow {
+    /// Whether it refracts; a stop or dummy only passes the light on.
+    refracts: bool,
+    curvature: f64,
+    /// Gap to the next vertex, in mm.
+    gap: f64,
+    /// Index in front and behind.
+    before: Index,
+    after: Index,
+}
+
+/// The nominal lens, with the marginal ray at every surface.
+struct Model<'a> {
+    system: &'a ResolvedSystem,
+    wavelength_nm: f64,
+    image: usize,
+    rows: Vec<ScreenRow>,
+    /// Marginal `(y, u)` arriving at each surface on the direct path.
+    arriving: Vec<Vector2<f64>>,
+}
+
+impl<'a> Model<'a> {
+    fn new(launcher: &'a Launcher<'_>, image: usize) -> Result<Self> {
+        let paraxial = launcher.paraxial();
+        if paraxial.is_astigmatic() {
+            return Err(SeqError::Analysis(
+                "the ghost screen needs a system with one power in x and y".into(),
+            ));
+        }
+        let system = launcher.system();
+        let wavelength_nm = launcher.wavelength_nm();
+        let mut before = system.object().nk(wavelength_nm);
+        let mut rows = Vec::with_capacity(image + 1);
+        for (surface, first_order) in system.surfaces().iter().zip(paraxial.surfaces()).take(image + 1) {
+            let after = surface.medium_after.nk(wavelength_nm);
+            rows.push(ScreenRow {
+                refracts: surface.kind() == InteractionKind::Refract,
+                curvature: first_order.curvature_mm,
+                gap: first_order.thickness_mm,
+                before,
+                after,
+            });
+            before = after;
+        }
+        let mut model = Self {
+            system,
+            wavelength_nm,
+            image,
+            rows,
+            arriving: Vec::with_capacity(image + 1),
+        };
+        let mut state = launch_state(launcher)?;
+        for k in 0..=image {
+            model.arriving.push(state);
+            state = abcd::free_space(model.rows[k].gap) * model.act(k, GhostLeg::Outbound, state);
+        }
+        Ok(model)
+    }
+
+    /// The state leaving surface `k`. A surface met from behind has the opposite
+    /// curvature.
+    fn act(&self, k: usize, leg: GhostLeg, state: Vector2<f64>) -> Vector2<f64> {
+        let row = &self.rows[k];
+        if !row.refracts {
+            return state;
+        }
+        let (n1, n2, c) = if leg.arrives_backward() {
+            (row.after.re, row.before.re, -row.curvature)
+        } else {
+            (row.before.re, row.after.re, row.curvature)
+        };
+        if leg.reflects() {
+            abcd::mirror(c) * state
+        } else {
+            abcd::refracting_surface(n1, n2, c) * state
+        }
+    }
+
+    /// The gap the light enters on leaving surface `k`: its length and index.
+    fn gap_after(&self, k: usize, leg: GhostLeg) -> (f64, f64) {
+        if leg.leaves_backward() {
+            // The gap in front of `k` belongs to the row before it. The second
+            // reflection is in front of `k`, so there always is one.
+            (self.rows[k - 1].gap, self.rows[k].before.re)
+        } else {
+            (self.rows[k].gap, self.rows[k].after.re)
+        }
+    }
+
+    /// Unpolarized reflectance of surface `k` for the ray at `1/√2` of the
+    /// marginal ray `state`, which has half the beam inside it.
+    fn reflectance(&self, k: usize, state: Vector2<f64>, from_behind: bool) -> Result<f64> {
+        let row = &self.rows[k];
+        let (n1, n2, c) = if from_behind {
+            (row.after, row.before, -row.curvature)
+        } else {
+            (row.before, row.after, row.curvature)
+        };
+        let angle = (state[1] + c * state[0]).abs() * FRAC_1_SQRT_2;
+        let cos_i = angle.min(FRAC_PI_2).cos();
+        let surface = &self.system.surfaces()[k].surface;
+        match surface.interaction.coating().or(surface.coating.as_deref()) {
+            Some(coating) => coating
+                .try_response(cos_i, self.wavelength_nm, n1, n2, !from_behind)
+                .map(|power| power.r())
+                .map_err(|error| SeqError::surface(k, format!("ghost coating response failed: {error}"))),
+            None => Ok(fresnel::power(n1.re, n2, cos_i).r()),
+        }
+    }
+
+    fn ghost(&self, path: GhostPath, r_first: f64) -> Result<ScreenedGhost> {
+        let mut state = self.arriving[path.first];
+        let mut r_second = 0.0;
+        let mut foci = Vec::new();
+        let mut last_height = state[0];
+        let mut n_image = 1.0;
+        for (k, leg) in path.steps_from_first(self.image) {
+            if k == self.image {
+                break;
+            }
+            if leg == GhostLeg::SecondReflection {
+                r_second = self.reflectance(k, state, true)?;
+            }
+            state = self.act(k, leg, state);
+            last_height = state[0];
+            let (gap, index) = self.gap_after(k, leg);
+            n_image = index;
+            if state[1].abs() > AFOCAL_SLOPE {
+                let distance_mm = -state[0] / state[1];
+                if (0.0..=gap).contains(&distance_mm) {
+                    foci.push(GhostFocus {
+                        after_surface: k,
+                        leg,
+                        distance_mm,
+                        in_element: index > ELEMENT_INDEX,
+                    });
+                }
+            }
+            state = abcd::free_space(gap) * state;
+        }
+        let (y, u) = (state[0].abs(), state[1]);
+        // At a focus the spot is the Airy disc, not a point. A beam that hardly
+        // converges has no focus nearby, and its spot is never larger than the
+        // beam on the last surface for that reason alone.
+        let airy = airy_radius_mm(self.wavelength_nm, n_image * u.abs()).min(last_height.abs());
+        let radius = y.max(airy).max(f64::MIN_POSITIVE.sqrt());
+        let image_area_mm2 = PI * radius * radius;
+        Ok(ScreenedGhost {
+            path,
+            reflectance: (r_first, r_second),
+            image_radius_mm: y,
+            image_area_mm2,
+            image_defocus_mm: (u.abs() > AFOCAL_SLOPE).then(|| -state[0] / u),
+            foci,
+            score: r_first * r_second / image_area_mm2,
+        })
+    }
+}
+
+/// Radius of the first dark ring of the Airy pattern at the numerical aperture
+/// `na`, in mm; infinite for a collimated beam.
+fn airy_radius_mm(wavelength_nm: f64, na: f64) -> f64 {
+    0.61 * wavelength_nm * 1e-6 / na
+}
+
+/// The marginal ray at the first vertex, from the ray the launcher aims at the
+/// pupil's rim, so both passes start from the same beam.
+fn launch_state(launcher: &Launcher<'_>) -> Result<Vector2<f64>> {
+    let field = match launcher.system().conjugate() {
+        crate::system::Conjugate::Infinite => Field::on_axis(),
+        crate::system::Conjugate::Finite { .. } => Field::height(0.0, 0.0),
+    };
+    let ray = launcher.launch(field, Pupil { px: 0.0, py: 1.0 })?;
+    let frame = launcher.system().surfaces()[0].frame();
+    let point = frame.to_local_point(ray.origin);
+    let direction = frame.to_local_direction(ray.direction);
+    let slope = direction.y / direction.z;
+    Ok(Vector2::new(point.y - point.z * slope, slope))
+}
+
+fn launcher(resolved: &ResolvedSystem, wavelength_nm: f64, pupil_radius_mm: Option<f64>) -> Result<Launcher<'_>> {
+    let launcher = Launcher::new(resolved, wavelength_nm)?;
+    match pupil_radius_mm {
+        None => Ok(launcher),
+        Some(radius) if radius.is_finite() && radius > 0.0 => Ok(launcher.with_pupil_radius(radius)),
+        Some(radius) => Err(SeqError::Analysis(format!(
+            "the pupil radius must be positive and finite, got {radius} mm"
+        ))),
+    }
+}
+
+/// Checks that a ghost path through `system` can be built, and returns the index
+/// of its image surface.
+fn check_lens(system: &SequentialSystem) -> Result<usize> {
+    let last = system.surfaces.len().checked_sub(1).ok_or(SeqError::NoSurfaces)?;
+    let image = system.image_index().unwrap_or(last);
+    if system.image_index().is_none() && system.surfaces[last].surface.interaction.kind() == InteractionKind::Refract {
+        return Err(SeqError::surface(
+            last,
+            "a ghost analysis needs an image surface after the last lens surface",
+        ));
+    }
+    if system.object.gradient().is_some() {
+        return Err(SeqError::surface(0, "ghosts in a gradient medium are not supported"));
+    }
+    for (index, row) in system.surfaces.iter().enumerate().take(image + 1) {
+        let kind = row.surface.interaction.kind();
+        let passes = matches!(kind, InteractionKind::Refract | InteractionKind::PassThrough);
+        if index != image && !passes {
+            return Err(SeqError::surface(
+                index,
+                format!("ghosts are followed through refracting surfaces only, not {kind:?}"),
+            ));
+        }
+        if row.break_before.is_some() || row.local_break.is_some() {
+            return Err(SeqError::surface(
+                index,
+                "ghosts across a coordinate break are not supported",
+            ));
+        }
+        if index != image && row.thickness_mm < 0.0 {
+            return Err(SeqError::surface(
+                index,
+                "ghosts across a negative gap are not supported",
+            ));
+        }
+        if index != image && row.medium_after.gradient().is_some() {
+            return Err(SeqError::surface(
+                index,
+                "ghosts in a gradient medium are not supported",
+            ));
+        }
+    }
+    Ok(image)
+}
+
+/// The sequential system a ghost sees: the nominal surfaces in the order the
+/// light meets them, with the two reflecting ones turned into mirrors.
+///
+/// It ends at the image. The surfaces keep their positions, apertures and
+/// coatings; a bare reflecting surface gets its Fresnel reflectance. The stop
+/// role stays on the first visit to the stop only. Because the stop may come
+/// after a reflection, launch with the *nominal* system's
+/// [`Launcher`]; a launcher built on the ghost system would
+/// aim at another pupil.
+///
+/// # Errors
+/// [`SeqError::IndexOutOfRange`] or [`SeqError::InvalidSurface`] when `path` does
+/// not name two refracting surfaces in front of the image, later one first, or
+/// when the system is one the [module](self) does not cover.
+pub fn ghost_system(system: &SequentialSystem, path: GhostPath) -> Result<SequentialSystem> {
+    let image = check_lens(system)?;
+    for index in [path.first, path.second] {
+        if index >= image {
+            return Err(SeqError::IndexOutOfRange { index, count: image });
+        }
+        if system.surfaces[index].surface.interaction.kind() != InteractionKind::Refract {
+            return Err(SeqError::surface(index, "a ghost reflects at refracting surfaces only"));
+        }
+    }
+    if path.second >= path.first {
+        return Err(SeqError::surface(
+            path.second,
+            "a ghost's second reflection must be in front of its first",
+        ));
+    }
+    Ok(build_ghost(system, path, image))
+}
+
+fn build_ghost(system: &SequentialSystem, path: GhostPath, image: usize) -> SequentialSystem {
+    let medium_before = |k: usize| -> &Arc<dyn Material> {
+        match k.checked_sub(1) {
+            None => &system.object,
+            Some(previous) => &system.surfaces[previous].medium_after,
+        }
+    };
+    let mut ghost = SequentialSystem::new(Arc::clone(&system.object), system.conjugate)
+        .with_axis_convention(AxisConvention::AsWritten);
+    let mut stop_seen = false;
+    for (k, leg) in path.steps(image) {
+        let mut row: SeqSurface = system.surfaces[k].clone();
+        if row.role == SurfaceRole::Stop && std::mem::replace(&mut stop_seen, true) {
+            row.role = SurfaceRole::Normal;
+        }
+        if leg.reflects() {
+            // The mirror's own coating door is asked with the medium behind it,
+            // which is what `medium_after` stays (or becomes) here; the light
+            // itself never enters it.
+            let coating = row
+                .surface
+                .interaction
+                .coating_arc()
+                .or_else(|| row.surface.coating.clone())
+                .unwrap_or_else(|| Arc::new(FresnelCoating));
+            row.surface.coating = Some(coating);
+            row.surface.interaction = Arc::new(Reflective::default());
+        }
+        if leg.arrives_backward() {
+            row.medium_after = Arc::clone(medium_before(k));
+        }
+        if leg.leaves_backward() {
+            row.thickness_mm = -system.surfaces[k - 1].thickness_mm;
+        }
+        ghost.push(row);
+    }
+    ghost
+}
+
+/// What the real-ray pass traces and flags.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GhostOptions {
+    /// How many of the best-ranked ghosts to trace.
+    pub top_k: usize,
+    /// Whether to trace, besides those, every ghost with a paraxial focus inside
+    /// an element.
+    pub trace_internal_foci: bool,
+    /// Field the beam comes from. `None` is the axis. The screen is on-axis
+    /// either way.
+    pub field: Option<Field>,
+    /// Entrance pupil radius in mm; `None` takes it from the stop.
+    pub pupil_radius_mm: Option<f64>,
+    /// Rings of the hexapolar ray pattern.
+    pub rings: usize,
+    /// Cells along each side of an irradiance map.
+    pub grid: usize,
+    /// Concentration at which a surface is reported as a damage risk.
+    pub surface_concentration_limit: f64,
+}
+
+impl Default for GhostOptions {
+    fn default() -> Self {
+        Self {
+            top_k: 5,
+            trace_internal_foci: true,
+            field: None,
+            pupil_radius_mm: None,
+            rings: 16,
+            grid: 64,
+            surface_concentration_limit: 1.0,
+        }
+    }
+}
+
+/// Light level of a ghost on one plane or surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GhostLight {
+    /// Power arriving, as a fraction of the launched power.
+    pub power: f64,
+    /// Root-mean-square radius of the light about its centroid, in mm.
+    pub rms_radius_mm: f64,
+    /// Peak irradiance of the ray-tube map, per mm² and unit launched power.
+    /// Infinite when the rays meet in a point.
+    pub geometric_peak: f64,
+    /// Peak irradiance of the aberration-free focus with the beam's power and
+    /// cone angle, which no real focus exceeds. `None` where the beam is too far
+    /// from a focus for that limit to apply.
+    pub diffraction_peak: Option<f64>,
+    /// Peak irradiance over the mean irradiance of the launched beam.
+    pub concentration: f64,
+}
+
+impl GhostLight {
+    /// Peak irradiance per mm² and unit launched power: the ray-tube peak,
+    /// capped by diffraction near a focus.
+    #[must_use]
+    pub fn peak(&self) -> f64 {
+        self.diffraction_peak
+            .map_or(self.geometric_peak, |limit| self.geometric_peak.min(limit))
+    }
+}
+
+/// Where along its path a ghost was looked at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GhostSite {
+    /// On a surface.
+    Surface {
+        /// Index in the nominal system.
+        surface: usize,
+        /// Leg on which the ghost arrives there.
+        leg: GhostLeg,
+    },
+    /// At a focus inside an element.
+    InElement(GhostFocus),
+}
+
+/// A real-ray result at one place on a ghost's path.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GhostStation {
+    /// The place.
+    pub site: GhostSite,
+    /// The light there.
+    pub light: GhostLight,
+}
+
+/// One ghost traced with real rays.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TracedGhost {
+    /// Where it reflects.
+    pub path: GhostPath,
+    /// The light on the image; `None` when no ray gets there.
+    pub image: Option<GhostLight>,
+    /// The light on every refracting surface after the first reflection and at
+    /// every focus inside an element, in path order.
+    pub stations: Vec<GhostStation>,
+}
+
+/// A place where a ghost may damage the lens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GhostFinding {
+    /// The ghost.
+    pub path: GhostPath,
+    /// Where, and how bright it is there.
+    pub station: GhostStation,
+}
+
+/// The screen, the traced ghosts and the damage risks found among them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GhostAnalysis {
+    /// Every ghost, to first order.
+    pub screen: GhostScreen,
+    /// The traced ones, in the screen's order.
+    pub traced: Vec<TracedGhost>,
+    /// Every focus inside an element, and every surface at or above
+    /// [`GhostOptions::surface_concentration_limit`], brightest first.
+    ///
+    /// A finding is a place to check against the material's damage threshold,
+    /// not a verdict: compare [`GhostLight::peak`] times the laser's power.
+    pub findings: Vec<GhostFinding>,
+}
+
+impl GhostAnalysis {
+    /// Screens `system`, then traces the ghosts `options` selects.
+    ///
+    /// # Errors
+    /// As [`GhostScreen::new`], plus [`SeqError::Analysis`] for options that ask
+    /// for no rays or no cells, and any launch, trace or estimator error.
+    pub fn compute(system: &SequentialSystem, wavelength_nm: f64, options: &GhostOptions) -> Result<Self> {
+        if options.rings == 0 || options.grid == 0 || options.surface_concentration_limit.is_nan() {
+            return Err(SeqError::Analysis(
+                "a ghost analysis needs at least one ring, one cell and a concentration limit".into(),
+            ));
+        }
+        let image = check_lens(system)?;
+        let resolved = system.resolve()?;
+        let launcher = launcher(&resolved, wavelength_nm, options.pupil_radius_mm)?;
+        let screen = GhostScreen::from_launcher(&launcher, image)?;
+        let beam = Beam::new(&launcher, options)?;
+        let chosen: Vec<&ScreenedGhost> = screen
+            .ghosts
+            .iter()
+            .enumerate()
+            .filter(|(rank, g)| *rank < options.top_k || (options.trace_internal_foci && g.focuses_in_element()))
+            .map(|(_, g)| g)
+            .collect();
+        let traced = chosen
+            .par_iter()
+            .map(|ghost| beam.trace_ghost(system, ghost, image))
+            .collect::<Result<Vec<_>>>()?;
+        let mut findings: Vec<GhostFinding> = traced
+            .iter()
+            .flat_map(|ghost| ghost.stations.iter().map(|&station| (ghost.path, station)))
+            .filter(|(_, station)| match station.site {
+                GhostSite::InElement(_) => true,
+                GhostSite::Surface { .. } => station.light.concentration >= options.surface_concentration_limit,
+            })
+            .map(|(path, station)| GhostFinding { path, station })
+            .collect();
+        findings.sort_by(|a, b| b.station.light.peak().total_cmp(&a.station.light.peak()));
+        Ok(Self {
+            screen,
+            traced,
+            findings,
+        })
+    }
+}
+
+/// A ray arriving at a surface of the ghost system.
+#[derive(Debug, Clone, Copy)]
+struct Arrival {
+    /// Hit in the surface's own frame.
+    local: Vec2,
+    /// Hit in global mm.
+    point: Vec3,
+    direction: Vec3,
+    /// Power carried, before the surface acts.
+    power: f64,
+    vignetted: bool,
+}
+
+/// The launched beam, shared by every ghost.
+struct Beam {
+    field: Field,
+    wavelength_nm: f64,
+    pattern: PupilPattern,
+    pupil_radius_mm: f64,
+    grid: usize,
+    sources: Vec<Vec2>,
+    mesh: TubeMesh,
+    rays: Vec<Ray>,
+    /// Launched power per ray; the sum is 1.
+    powers: Vec<f64>,
+    /// Area of the source cells over the pupil's. The outermost cells reach half a
+    /// ring past the rim, so the light level needs this factor and the power, which
+    /// sums to 1 as it is, does not.
+    cell_excess: f64,
+}
+
+impl Beam {
+    fn new(launcher: &Launcher<'_>, options: &GhostOptions) -> Result<Self> {
+        let field = options.field.unwrap_or(match launcher.system().conjugate() {
+            crate::system::Conjugate::Infinite => Field::on_axis(),
+            crate::system::Conjugate::Finite { .. } => Field::height(0.0, 0.0),
+        });
+        let pattern = PupilPattern::hexapolar(options.rings);
+        let pupil_radius_mm = launcher.pupil_radius()?;
+        let pupils = pattern.points();
+        let sources: Vec<Vec2> = pupils.iter().map(|p| p.to_vec2() * pupil_radius_mm).collect();
+        let mesh = TubeMesh::hexapolar(options.rings);
+        let areas = mesh.source_areas(&sources);
+        let total: f64 = areas.iter().sum();
+        let launches = launcher.for_field(field)?;
+        let rays = pupils
+            .iter()
+            .map(|&pupil| launches.launch(pupil))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            field,
+            wavelength_nm: launcher.wavelength_nm(),
+            pattern,
+            pupil_radius_mm,
+            grid: options.grid,
+            sources,
+            mesh,
+            rays,
+            powers: areas.iter().map(|area| area / total).collect(),
+            cell_excess: total / (PI * pupil_radius_mm * pupil_radius_mm),
+        })
+    }
+
+    fn trace_ghost(&self, system: &SequentialSystem, ghost: &ScreenedGhost, image: usize) -> Result<TracedGhost> {
+        let resolved = build_ghost(system, ghost.path, image).resolve()?;
+        let steps: Vec<(usize, GhostLeg)> = ghost.path.steps(image).collect();
+        let media: Vec<Index> = resolved
+            .surfaces()
+            .iter()
+            .map(|s| s.medium_after.nk(self.wavelength_nm))
+            .collect();
+        // arrivals[step][ray]
+        let mut arrivals = vec![vec![None; self.rays.len()]; steps.len()];
+        for (index, (ray, &power)) in self.rays.iter().zip(&self.powers).enumerate() {
+            follow(&resolved, &media, ray, power, |step, arrival| {
+                arrivals[step][index] = Some(arrival);
+            })?;
+        }
+
+        let mut stations = Vec::new();
+        let mut image_light = None;
+        let mut medium = resolved.object().nk(self.wavelength_nm).re;
+        for (at, &(surface, leg)) in steps.iter().enumerate() {
+            // The gap that ends at this surface. The light reflected first at
+            // step `ghost.path.first`, so gaps before that are nominal.
+            if at > ghost.path.first {
+                let (from, from_leg) = steps[at - 1];
+                let upstream = extent(&arrivals[at - 1]).max(extent(&arrivals[at]));
+                if medium > ELEMENT_INDEX {
+                    let ends = (
+                        resolved.surfaces()[at - 1].vertex().z,
+                        resolved.surfaces()[at].vertex().z,
+                    );
+                    let paraxial = ghost
+                        .foci
+                        .iter()
+                        .find(|f| f.after_surface == from && f.leg == from_leg)
+                        .map(|f| f.distance_mm);
+                    if let Some(distance_mm) = focus_in_gap(&arrivals[at], ends, paraxial) {
+                        let z = ends.0 + distance_mm * (ends.1 - ends.0).signum();
+                        let hits = arrivals[at].iter().map(|a| a.map(|a| slide(a, z))).collect::<Vec<_>>();
+                        if let Some(light) = self.light(at, &hits, medium, upstream)? {
+                            stations.push(GhostStation {
+                                site: GhostSite::InElement(GhostFocus {
+                                    after_surface: from,
+                                    leg: from_leg,
+                                    distance_mm,
+                                    in_element: true,
+                                }),
+                                light,
+                            });
+                        }
+                    }
+                }
+                let hits: Vec<_> = arrivals[at].iter().map(|a| a.filter(|a| !a.vignetted)).collect();
+                let refracts = system.surfaces[surface].surface.interaction.kind() == InteractionKind::Refract;
+                if surface == image {
+                    image_light = self.light(at, &hits, medium, upstream)?;
+                } else if refracts && let Some(light) = self.light(at, &hits, medium, upstream)? {
+                    stations.push(GhostStation {
+                        site: GhostSite::Surface { surface, leg },
+                        light,
+                    });
+                }
+            }
+            if !leg.reflects() {
+                medium = media[at].re;
+            }
+        }
+        Ok(TracedGhost {
+            path: ghost.path,
+            image: image_light,
+            stations,
+        })
+    }
+
+    /// The light level of `hits` on their surface, in a medium of index `n`.
+    /// `upstream` is the beam's size away from any focus, in mm.
+    fn light(&self, surface: usize, hits: &[Option<Arrival>], n: f64, upstream: f64) -> Result<Option<GhostLight>> {
+        let power: f64 = hits.iter().flatten().map(|a| a.power).sum();
+        if power <= 0.0 {
+            return Ok(None);
+        }
+        let samples = IrradianceSamples {
+            field: self.field,
+            wavelength_nm: self.wavelength_nm,
+            surface,
+            pupil_radius_mm: self.pupil_radius_mm,
+            pattern: self.pattern,
+            samples: self
+                .sources
+                .iter()
+                .zip(hits)
+                .map(|(&source, hit)| RaySample {
+                    source,
+                    hit: hit.map(|a| a.local),
+                    energy: hit.map_or(0.0, |a| a.power * self.cell_excess),
+                    sheet: 0,
+                })
+                .collect(),
+            mesh: Some(self.mesh.clone()),
+        };
+        let grid = samples.auto_grid(self.grid, self.grid, DEFAULT_AUTO_GRID_PADDING)?;
+        let map = samples.estimate(&grid, &RayTubes::default())?;
+        // Rays that meet in a point leave no tube with an area to divide by.
+        let collapsed = map.energy_report.unmeshed_energy > 0.5 * map.energy_report.hit_energy;
+        let geometric_peak = if collapsed { f64::INFINITY } else { map.peak() };
+
+        let mean = |value: &dyn Fn(&Arrival) -> Vec3| -> Vec3 {
+            hits.iter()
+                .flatten()
+                .fold(Vec3::zeros(), |sum, a| sum + value(a) * a.power)
+                / power
+        };
+        let centre = mean(&|a| Vec3::new(a.local.x, a.local.y, 0.0));
+        let spread = mean(&|a| {
+            let off = Vec2::new(a.local.x - centre.x, a.local.y - centre.y);
+            Vec3::new(off.norm_squared(), 0.0, 0.0)
+        });
+        let axis = mean(&|a| a.direction).normalize();
+        let sin = hits
+            .iter()
+            .flatten()
+            .map(|a| a.direction.cross(&axis).norm())
+            .fold(0.0, f64::max);
+        // The cone's own focus is only within reach when its Airy disc is
+        // smaller than the beam that makes it.
+        let na = n * sin;
+        let lambda_mm = self.wavelength_nm * 1e-6;
+        let diffraction_peak =
+            (airy_radius_mm(self.wavelength_nm, na) < upstream).then(|| power * PI * (na / lambda_mm).powi(2));
+        let mut light = GhostLight {
+            power,
+            rms_radius_mm: spread.x.sqrt(),
+            geometric_peak,
+            diffraction_peak,
+            concentration: 0.0,
+        };
+        light.concentration = light.peak() * PI * self.pupil_radius_mm * self.pupil_radius_mm;
+        Ok(Some(light))
+    }
+}
+
+/// Follows one ray through a ghost system, reporting each arrival with the power
+/// it brings.
+///
+/// [`crate::trace`] keeps only the throughput of the whole path. The light that
+/// falls *on* an inner surface has not paid for the later ones yet, among them
+/// the second reflection, so it needs the running power. A ray totally reflected
+/// where the ghost should refract has left the path and stops there.
+fn follow(
+    system: &ResolvedSystem,
+    media: &[Index],
+    ray: &Ray,
+    power: f64,
+    mut arrive: impl FnMut(usize, Arrival),
+) -> Result<()> {
+    let mut current = *ray;
+    let launched = ray.energy;
+    let mut n = system.object().nk(ray.wavelength_nm);
+    let mut out = Vec::with_capacity(1);
+    for (step, (row, &n_after)) in system.surfaces().iter().zip(media).enumerate() {
+        out.clear();
+        let hit = match row.surface.trace(&current, 0.0, n, n_after, &mut out)? {
+            Some(hit) if hit.global.t >= -TOUCHING_MM => hit,
+            _ if row.role == SurfaceRole::Dummy => continue,
+            _ => break,
+        };
+        arrive(
+            step,
+            Arrival {
+                local: Vec2::new(hit.local.point.x, hit.local.point.y),
+                point: hit.global.point,
+                direction: current.direction,
+                power: power * current.energy / launched,
+                vignetted: hit.vignetted,
+            },
+        );
+        let Some(next) = out.first() else { break };
+        if hit.vignetted || next.kind == BranchKind::TotalInternalReflection {
+            break;
+        }
+        if next.kind.crosses() {
+            n = n_after;
+        }
+        current = next.ray;
+    }
+    Ok(())
+}
+
+/// Largest distance of an arrival from the surface's vertex, in mm.
+fn extent(arrivals: &[Option<Arrival>]) -> f64 {
+    arrivals.iter().flatten().map(|a| a.local.norm()).fold(0.0, f64::max)
+}
+
+/// The arrival moved along its ray to the plane at global `z`.
+fn slide(arrival: Arrival, z: f64) -> Arrival {
+    let point = arrival.point + arrival.direction * ((z - arrival.point.z) / arrival.direction.z);
+    Arrival {
+        local: Vec2::new(point.x, point.y),
+        point,
+        ..arrival
+    }
+}
+
+/// Where in the gap between two vertices the rays are tightest, as a distance
+/// from the first along the light.
+///
+/// The plane of least mean-square radius wins when it lies in the gap. If
+/// aberrations push it out while the paraxial focus is inside, the paraxial one
+/// stands: the inner rays do meet there.
+fn focus_in_gap(arrivals: &[Option<Arrival>], ends: (f64, f64), paraxial: Option<f64>) -> Option<f64> {
+    let length = (ends.1 - ends.0).abs();
+    let sense = (ends.1 - ends.0).signum();
+    let mut weight = 0.0;
+    let (mut mean_p, mut mean_m) = (Vec2::zeros(), Vec2::zeros());
+    let line = |a: &Arrival| {
+        let at = slide(*a, ends.0).local;
+        let slope = Vec2::new(a.direction.x, a.direction.y) / a.direction.z;
+        (at, slope)
+    };
+    for a in arrivals.iter().flatten() {
+        let (p, m) = line(a);
+        weight += a.power;
+        mean_p += p * a.power;
+        mean_m += m * a.power;
+    }
+    if weight <= 0.0 {
+        return None;
+    }
+    mean_p /= weight;
+    mean_m /= weight;
+    let (mut cov, mut var) = (0.0, 0.0);
+    for a in arrivals.iter().flatten() {
+        let (p, m) = line(a);
+        cov += a.power * (p - mean_p).dot(&(m - mean_m));
+        var += a.power * (m - mean_m).norm_squared();
+    }
+    let best = (var > AFOCAL_SLOPE * AFOCAL_SLOPE * weight).then(|| -cov / var * sense);
+    best.filter(|d| (0.0..=length).contains(d)).or(paraxial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_visits_the_surfaces_in_the_order_the_light_meets_them() {
+        let path = GhostPath { first: 3, second: 1 };
+        let order: Vec<usize> = path.steps(4).map(|(k, _)| k).collect();
+        assert_eq!(order, [0, 1, 2, 3, 2, 1, 2, 3, 4]);
+        let legs: Vec<GhostLeg> = path.steps_from_first(4).map(|(_, leg)| leg).collect();
+        assert_eq!(
+            legs,
+            [
+                GhostLeg::FirstReflection,
+                GhostLeg::Return,
+                GhostLeg::SecondReflection,
+                GhostLeg::Final,
+                GhostLeg::Final,
+                GhostLeg::Final
+            ]
+        );
+    }
+
+    #[test]
+    fn neighbouring_surfaces_have_no_return_leg() {
+        let path = GhostPath { first: 1, second: 0 };
+        let order: Vec<usize> = path.steps(2).map(|(k, _)| k).collect();
+        assert_eq!(order, [0, 1, 0, 1, 2]);
+    }
+}
