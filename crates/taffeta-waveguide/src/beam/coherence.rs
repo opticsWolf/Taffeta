@@ -21,6 +21,16 @@
 //! wavelength is part of the isolation key. Only beams with all three keys
 //! equal can contribute a cross term; every other pair adds only its powers.
 //!
+//! # What is stored
+//!
+//! In the coherent modes each cell holds one 2×2 coherency matrix. A deposit
+//! adds the new beams' own powers and their interference with each other and
+//! with the beams kept under the same key, so earlier work is never repeated.
+//! [`CoherenceDetector::accumulate`] has to keep its beams, because a later call
+//! may use the same key. [`CoherenceDetector::accumulate_complete_group`] takes
+//! everything belonging to one source point and polarization state at once and
+//! keeps nothing but the keys, so its memory does not grow with the beams.
+//!
 //! # Detector frame and normalization
 //!
 //! Each beam's world-frame field is rotated into the detector's local `(x, y)`
@@ -31,18 +41,49 @@
 //! same energy as the incoherent polygon deposit and leaves interference
 //! energy conserved on average over a fringe.
 //!
-//! # Cell integration approximation
+//! # Projecting sensor
+//!
+//! By default a beam's field is *rotated* into the detector plane and keeps all
+//! of its power. That answers "what arrives", but it gives crossing p-polarized
+//! beams too much fringe contrast. [`CoherenceDetector::with_sensor`] makes the
+//! detector a flat [`ProjectingSensor`] instead: each beam's field passes the
+//! sensor's response, the projection on the detector plane and the square root
+//! of the obliquity factor *before* the fields are summed.
+//!
+//! - [`energy_map`](CoherenceDetector::energy_map) and
+//!   [`stokes_map`](CoherenceDetector::stokes_map) are the exposure in front of
+//!   the analyzers. [`signal_map`](CoherenceDetector::signal_map) applies each
+//!   cell's analyzer, and [`channel`](CoherenceDetector::channel) any other one.
+//! - The sensor's axes are the detector's own `(x, y)` from either side. For
+//!   normal arrival along local `+z` the rotated frame above agrees. For arrival
+//!   along `−z` it is `(x, −y)`, so `S₂` and `S₃` change sign with a sensor.
+//!   Without a sensor, beams arriving from opposite sides are therefore summed
+//!   in different axes, and only a sensor gives their interference correctly.
+//! - [`ledger`](CoherenceDetector::ledger) books every loss, and the energy that
+//!   interference moved into or out of the map. See [`CoherenceLedger`].
+//!
+//! # Cell integration
 //!
 //! Diagonal (power) terms use the exact polygon-rectangle overlap area, as
 //! `cell_map` does. A pair's cross term is integrated over the exact polygon
-//! intersection of the two footprints with the cell; its optical-path
-//! difference is evaluated at the centroid of each connected overlap polygon. When the two
-//! beams have the same phase gradient on the detector (parallel wavevectors,
-//! including every pair of replicated beams from one grating) the optical-path
-//! difference is constant across the overlap, so the phase, the partial
-//! coherence weight and the cross energy are exact. For beams arriving along
-//! different directions the centroid rule is a midpoint quadrature whose error
-//! is second order in the optical-path variation across the cell.
+//! intersection of the two footprints with the cell. The optical-path difference
+//! of two plane waves is linear there, so its phase is integrated exactly too,
+//! whether a cell holds a small part of a fringe or many fringes:
+//!
+//! - in [`CoherenceMode::Coherent`] by a closed form over the polygon's edges,
+//!   or by a power series where that form would cancel;
+//! - in [`CoherenceMode::PartiallyCoherent`] by Gauss-Legendre quadrature along
+//!   the path gradient, converged to round-off. Paths beyond nine coherence
+//!   lengths are left out. Their weight is below `2.6e-18`. The cost grows with
+//!   the number of fringes inside that window.
+//!
+//! The total energy therefore does not depend on the cell size. What remains is
+//! the round-off of the path difference itself: one unit in the last place of a
+//! path difference of 1 mm is `3e-12` rad at 500 nm.
+
+use core::borrow::Borrow;
+use core::ops::Range;
+use std::collections::{BTreeMap, HashMap};
 
 use taffeta_core::fresnel::Index;
 use taffeta_core::polarization::{Stokes, dot_real};
@@ -53,6 +94,10 @@ use crate::beam::poly::{MIN_AREA, Poly2, intersect_shapes};
 use crate::error::{Error, Result, positive};
 use crate::eyebox::detector_axes;
 use crate::scene::Scene;
+use crate::sensor::{Analyzer, ProjectingSensor, SensorLedger, plain_detector};
+
+#[cfg(test)]
+mod oracle;
 
 /// FWHM-to-standard-deviation factor for a Gaussian, `1 / (2 sqrt(2 ln 2))`.
 const FWHM_TO_SIGMA: f64 = 0.424_660_900_144_009_53;
@@ -151,22 +196,125 @@ pub fn gaussian_coherence_length_mm(wavelength_nm: f64, spectral_width_nm: f64) 
 
 /// Isolation key of one independently phased source point, wavelength and
 /// launch polarization state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct TraceKey {
     wavelength_bits: u64,
     source_point: usize,
     polarization_state: usize,
 }
 
-/// One detector footprint retained for coherent summation.
+/// What the detector remembers about one key.
 #[derive(Debug, Clone)]
-struct LabeledBeam {
-    key: TraceKey,
-    wavelength_nm: f64,
+enum Group {
+    /// Fed by [`CoherenceDetector::accumulate`]: later calls may add to it, so
+    /// its beams are kept. Incoherent deposits keep none.
+    Open(Vec<FieldBeam>),
+    /// Fed by [`CoherenceDetector::accumulate_complete_group`]: closed.
+    Completed,
+}
+
+/// One detector footprint prepared for coherent summation.
+#[derive(Debug, Clone)]
+struct FieldBeam {
     polygon: Poly2,
     /// Complex field density in the detector frame, `E / sqrt(A)`.
     density: [Index; 2],
     phase: DetectorBeamPhase,
+}
+
+/// One detector footprint prepared for incoherent summation.
+#[derive(Debug, Clone)]
+struct PowerBeam {
+    polygon: Poly2,
+    area: f64,
+    /// Power per area.
+    density: f64,
+    /// Stokes vector of the whole beam in the detector frame.
+    stokes: Option<Stokes>,
+}
+
+/// The footprints of one or more traces, ready to deposit without failing.
+#[derive(Debug)]
+struct Prepared {
+    beams: PreparedBeams,
+    /// Power booked before the cells are reached; used with a sensor only.
+    booked: SensorLedger,
+}
+
+#[derive(Debug)]
+enum PreparedBeams {
+    Power(Vec<PowerBeam>),
+    Field(Vec<FieldBeam>),
+}
+
+/// Where the power sent to a [`CoherenceDetector`] with a sensor went.
+///
+/// Response, projection, obliquity and the part outside the map are booked per
+/// beam, before beams are summed. Interference then moves energy between cells,
+/// and into or out of the map, so the exposed energy of the cells is not the sum
+/// of the beams' powers. [`Self::interference`] is that difference, taken in
+/// front of the analyzers. The analyzer loss and the recorded signal are read
+/// from the summed cells, interference included.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CoherenceLedger {
+    /// The same destinations as in a [`SensorMap`](crate::SensorMap).
+    pub power: SensorLedger,
+    /// Energy that interference added to all cells together. Negative where it
+    /// is mostly destructive, and zero in [`CoherenceMode::Incoherent`]. It
+    /// tends to zero when the map holds many whole fringes.
+    pub interference: f64,
+}
+
+impl CoherenceLedger {
+    /// The sum of every destination less the interference energy; equal to the
+    /// incident power to round-off.
+    #[must_use]
+    pub fn accounted(&self) -> f64 {
+        self.power.accounted() - self.interference
+    }
+}
+
+/// The Hermitian 2×2 coherency matrix `Σ E E†` of one cell.
+#[derive(Debug, Clone, Copy, Default)]
+struct Coherency {
+    xx: f64,
+    yy: f64,
+    xy: Index,
+}
+
+impl Coherency {
+    /// Adds `e ⊗ e† · area`.
+    fn add_power(&mut self, e: &[Index; 2], area: f64) {
+        self.xx += e[0].norm_sqr() * area;
+        self.yy += e[1].norm_sqr() * area;
+        self.xy += e[0] * e[1].conj() * area;
+    }
+
+    /// Adds `a ⊗ b† · factor` and its Hermitian conjugate. Returns the energy
+    /// this adds.
+    fn add_cross(&mut self, a: &[Index; 2], b: &[Index; 2], factor: Index) -> f64 {
+        let xx = 2.0 * (a[0] * b[0].conj() * factor).re;
+        let yy = 2.0 * (a[1] * b[1].conj() * factor).re;
+        self.xx += xx;
+        self.yy += yy;
+        self.xy += a[0] * b[1].conj() * factor + b[0] * a[1].conj() * factor.conj();
+        xx + yy
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.xx += other.xx;
+        self.yy += other.yy;
+        self.xy += other.xy;
+    }
+
+    fn stokes(&self) -> Stokes {
+        Stokes {
+            s0: self.xx + self.yy,
+            s1: self.xx - self.yy,
+            s2: 2.0 * self.xy.re,
+            s3: -2.0 * self.xy.im,
+        }
+    }
 }
 
 /// Detector-cell accumulator with opt-in coherent or partially coherent Jones
@@ -186,7 +334,15 @@ pub struct CoherenceDetector {
     mode: CoherenceMode,
     energy: Vec<f64>,
     stokes: Vec<Stokes>,
-    beams: Vec<LabeledBeam>,
+    /// Cell coherency matrices; empty in incoherent mode.
+    coherency: Vec<Coherency>,
+    groups: HashMap<TraceKey, Group>,
+    sensor: Option<ProjectingSensor>,
+    /// Per-beam bookings of the sensor. The entries read from the cells,
+    /// `recorded` and `analyzer_loss`, stay zero here.
+    booked: SensorLedger,
+    /// Energy added by all cross terms.
+    interference: f64,
 }
 
 impl CoherenceDetector {
@@ -233,8 +389,42 @@ impl CoherenceDetector {
             mode,
             energy: vec![0.0; cells],
             stokes: vec![Stokes::default(); cells],
-            beams: Vec::new(),
+            coherency: if mode == CoherenceMode::Incoherent {
+                Vec::new()
+            } else {
+                vec![Coherency::default(); cells]
+            },
+            groups: HashMap::new(),
+            sensor: None,
+            booked: SensorLedger::default(),
+            interference: 0.0,
         })
+    }
+
+    /// Reads the detector as a flat [`ProjectingSensor`].
+    ///
+    /// Each beam's field passes the sensor's response, the projection on the
+    /// detector plane and the obliquity factor before it is summed with others.
+    /// This works in every [`CoherenceMode`]. See the
+    /// [module documentation](self) for the axes and for what each map holds.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] after the first deposit: the angles of beams
+    /// already summed are lost.
+    pub fn with_sensor(mut self, sensor: ProjectingSensor) -> Result<Self> {
+        if !self.groups.is_empty() {
+            return Err(Error::InvalidParameter(
+                "a coherence detector's sensor must be set before the first deposit".into(),
+            ));
+        }
+        self.sensor = Some(sensor);
+        Ok(self)
+    }
+
+    /// The sensor model, if one was set.
+    #[must_use]
+    pub fn sensor(&self) -> Option<&ProjectingSensor> {
+        self.sensor.as_ref()
     }
 
     /// The summation mode.
@@ -281,13 +471,21 @@ impl CoherenceDetector {
     /// When multiple launches share a key, supply their Jones fields with the
     /// relative phase at their launch reference vertices.
     ///
+    /// Calls may use their keys in any order; every pair of beams with equal
+    /// keys interferes. In the coherent modes the beams are kept for that. Use
+    /// [`Self::accumulate_complete_group`] when no later call needs them.
+    ///
     /// For [`CoherenceMode::Incoherent`] each energy cell is updated with the
     /// exact arithmetic of [`beam::eyebox::cell_map`](crate::beam::eyebox::cell_map).
     ///
+    /// The detector is unchanged on an error.
+    ///
     /// # Errors
     /// [`Error::InvalidParameter`] if the detector surface id is not in the
-    /// scene, or if a coherent/partially coherent deposit receives a beam
-    /// without a complex field.
+    /// scene, if a coherent/partially coherent deposit receives a beam
+    /// without a complex field, or if the key belongs to a completed group.
+    /// With a sensor, also if the surface is not a plain planar detector, a beam
+    /// has no field, or [`ProjectingSensor::expose`] refuses it.
     pub fn accumulate(
         &mut self,
         scene: &Scene,
@@ -295,22 +493,140 @@ impl CoherenceDetector {
         source_point: usize,
         polarization_state: usize,
     ) -> Result<()> {
-        let Some(detector_surface) = scene.surface(self.detector) else {
-            return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
-        };
-        let frame = &detector_surface.surface.frame;
-        let wavelength_nm = trace.wavelength_nm();
         let key = TraceKey {
-            wavelength_bits: wavelength_nm.to_bits(),
+            wavelength_bits: trace.wavelength_nm().to_bits(),
             source_point,
             polarization_state,
         };
-
-        if self.mode == CoherenceMode::Incoherent {
-            self.deposit_incoherent(trace, frame);
-            return Ok(());
+        if matches!(self.groups.get(&key), Some(Group::Completed)) {
+            return Err(completed_key_error(&key));
         }
+        let mut prepared = self.nothing_prepared();
+        self.prepare(scene, trace, &mut prepared)?;
 
+        let mut kept = match self.groups.remove(&key) {
+            Some(Group::Open(beams)) => beams,
+            _ => Vec::new(),
+        };
+        self.deposit(&kept, &prepared, trace.wavelength_nm());
+        if let PreparedBeams::Field(new) = prepared.beams {
+            kept.extend(new);
+        }
+        self.groups.insert(key, Group::Open(kept));
+        Ok(())
+    }
+
+    /// Deposits everything that belongs to one source point and one
+    /// polarization state, and keeps none of its beams.
+    ///
+    /// The map gains exactly what one [`Self::accumulate`] call per trace would
+    /// add. Traces of different wavelengths may be mixed; they do not interfere.
+    /// `traces` may yield references, or owned results traced on the fly, which
+    /// are then dropped one by one. An empty group does nothing.
+    ///
+    /// Each `(wavelength, source_point, polarization_state)` key in the group is
+    /// closed by this call. A closed key cannot be used again, because the
+    /// interference with its dropped beams would be missing.
+    ///
+    /// The detector is unchanged on an error.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if a key was already used, by either deposit
+    /// method and in any mode, and for the reasons [`Self::accumulate`] gives.
+    pub fn accumulate_complete_group<I>(
+        &mut self,
+        scene: &Scene,
+        traces: I,
+        source_point: usize,
+        polarization_state: usize,
+    ) -> Result<()>
+    where
+        I: IntoIterator,
+        I::Item: Borrow<PhasedBeamResult>,
+    {
+        // Ordered, so the additions do not depend on a hash seed.
+        let mut by_wavelength: BTreeMap<u64, Prepared> = BTreeMap::new();
+        for trace in traces {
+            let trace = trace.borrow();
+            let key = TraceKey {
+                wavelength_bits: trace.wavelength_nm().to_bits(),
+                source_point,
+                polarization_state,
+            };
+            match self.groups.get(&key) {
+                Some(Group::Completed) => return Err(completed_key_error(&key)),
+                Some(Group::Open(_)) => {
+                    return Err(Error::InvalidParameter(format!(
+                        "{key} was already deposited by accumulate, so it cannot be completed as a group"
+                    )));
+                }
+                None => {}
+            }
+            let prepared = by_wavelength
+                .entry(key.wavelength_bits)
+                .or_insert_with(|| self.nothing_prepared());
+            self.prepare(scene, trace, prepared)?;
+        }
+        for (wavelength_bits, prepared) in by_wavelength {
+            self.deposit(&[], &prepared, f64::from_bits(wavelength_bits));
+            self.groups.insert(
+                TraceKey {
+                    wavelength_bits,
+                    source_point,
+                    polarization_state,
+                },
+                Group::Completed,
+            );
+        }
+        Ok(())
+    }
+
+    /// Number of beams kept for interference with later calls.
+    #[must_use]
+    pub fn kept_beams(&self) -> usize {
+        self.open_groups().map(Vec::len).sum()
+    }
+
+    /// Bytes held by the kept beams, their polygons included.
+    ///
+    /// The cell maps and the remembered keys are not counted.
+    #[must_use]
+    pub fn kept_bytes(&self) -> usize {
+        self.open_groups()
+            .map(|beams| {
+                beams.capacity() * size_of::<FieldBeam>() + beams.iter().map(|beam| beam.polygon_bytes()).sum::<usize>()
+            })
+            .sum()
+    }
+
+    fn open_groups(&self) -> impl Iterator<Item = &Vec<FieldBeam>> {
+        self.groups.values().filter_map(|group| match group {
+            Group::Open(beams) => Some(beams),
+            Group::Completed => None,
+        })
+    }
+
+    fn nothing_prepared(&self) -> Prepared {
+        Prepared {
+            beams: if self.mode == CoherenceMode::Incoherent {
+                PreparedBeams::Power(Vec::new())
+            } else {
+                PreparedBeams::Field(Vec::new())
+            },
+            booked: SensorLedger::default(),
+        }
+    }
+
+    /// Appends the trace's footprints on this detector to `out`. Everything
+    /// that can fail happens here, before the maps are touched.
+    fn prepare(&self, scene: &Scene, trace: &PhasedBeamResult, out: &mut Prepared) -> Result<()> {
+        let Some(detector_surface) = scene.surface(self.detector) else {
+            return Err(Error::InvalidParameter(format!("no surface with id {}", self.detector)));
+        };
+        if self.sensor.is_some() {
+            plain_detector(scene, self.detector)?;
+        }
+        let frame = &detector_surface.surface.frame;
         for (beam, phase) in trace.detector_beams() {
             if beam.surface != self.detector || beam.power <= 0.0 {
                 continue;
@@ -322,54 +638,106 @@ impl CoherenceDetector {
             if area <= MIN_AREA {
                 continue;
             }
-            let Some(field) = beam.field.as_ref() else {
-                return Err(Error::InvalidParameter(
-                    "coherent summation requires a polarized trace with detector fields".into(),
-                ));
+            // The whole beam's field in the detector axes and its power: rotated
+            // into the detector frame, or as the sensor is exposed to it.
+            let (plane, power) = if let Some(sensor) = &self.sensor {
+                let Some(field) = beam.field.as_ref() else {
+                    return Err(Error::InvalidParameter(
+                        "a projecting sensor needs polarized beams; use a polarized trace".into(),
+                    ));
+                };
+                let direction = phase.incident_direction();
+                let front = direction.dot(&frame.axis()) > 0.0;
+                let (n1, _) = detector_surface.media(front, trace.wavelength_nm());
+                let exposure = sensor.expose(frame, field, direction, n1, trace.wavelength_nm())?;
+                if exposure.incident <= 0.0 {
+                    continue;
+                }
+                let share = beam.power / exposure.incident;
+                let scale = share.sqrt();
+                let exposed = exposure.field.intensity() * share;
+                let [x0, x1] = [self.extent_x_mm.0, self.extent_x_mm.1];
+                let [y0, y1] = [self.extent_y_mm.0, self.extent_y_mm.1];
+                let missed = (area - polygon.rect_overlap_area(x0, x1, y0, y1)).max(0.0) / area;
+                let booked = &mut out.booked;
+                booked.incident += beam.power;
+                booked.response_loss += exposure.response_loss * share;
+                booked.projected_away += exposure.projected_away * share;
+                booked.obliquity_loss += exposure.obliquity_loss * share;
+                booked.outside += exposed * missed;
+                (Some([exposure.field.ex * scale, exposure.field.ey * scale]), exposed)
+            } else {
+                let plane = beam.field.as_ref().and_then(|field| {
+                    let field_power: f64 = field.iter().map(|z| z.norm_sqr()).sum();
+                    (field_power > 0.0).then(|| {
+                        let (x_hat, y_hat) = detector_axes(frame, phase.incident_direction());
+                        let scale = (beam.power / field_power).sqrt();
+                        [dot_real(field, &x_hat) * scale, dot_real(field, &y_hat) * scale]
+                    })
+                });
+                (plane, beam.power)
             };
-            let field_power: f64 = field.iter().map(|z| z.norm_sqr()).sum();
-            if field_power <= 0.0 {
-                continue;
+            match &mut out.beams {
+                PreparedBeams::Power(beams) => beams.push(PowerBeam {
+                    polygon,
+                    area,
+                    density: power / area,
+                    stokes: plane.map(|[x, y]| Stokes::from_sp(x, y)),
+                }),
+                PreparedBeams::Field(beams) => {
+                    if beam.field.is_none() {
+                        return Err(Error::InvalidParameter(
+                            "coherent summation requires a polarized trace with detector fields".into(),
+                        ));
+                    }
+                    let Some([x, y]) = plane else {
+                        continue;
+                    };
+                    let per_area = 1.0 / area.sqrt();
+                    beams.push(FieldBeam {
+                        polygon,
+                        density: [x * per_area, y * per_area],
+                        phase: *phase,
+                    });
+                }
             }
-            let (x_hat, y_hat) = detector_axes(frame, phase.incident_direction());
-            let scale = (beam.power / field_power).sqrt() / area.sqrt();
-            let density = [dot_real(field, &x_hat) * scale, dot_real(field, &y_hat) * scale];
-            self.beams.push(LabeledBeam {
-                key,
-                wavelength_nm,
-                polygon,
-                density,
-                phase: *phase,
-            });
         }
-        self.recompute_coherent();
         Ok(())
+    }
+
+    fn deposit(&mut self, kept: &[FieldBeam], prepared: &Prepared, wavelength_nm: f64) {
+        let (total, new) = (&mut self.booked, &prepared.booked);
+        total.incident += new.incident;
+        total.response_loss += new.response_loss;
+        total.projected_away += new.projected_away;
+        total.obliquity_loss += new.obliquity_loss;
+        total.outside += new.outside;
+        match &prepared.beams {
+            PreparedBeams::Power(beams) => self.deposit_powers(beams),
+            PreparedBeams::Field(beams) => self.deposit_fields(kept, beams, wavelength_nm),
+        }
+    }
+
+    /// Cell pitch in mm.
+    fn pitch(&self) -> (f64, f64) {
+        #[allow(clippy::cast_precision_loss)]
+        let dx = (self.extent_x_mm.1 - self.extent_x_mm.0) / self.bins_x as f64;
+        #[allow(clippy::cast_precision_loss)]
+        let dy = (self.extent_y_mm.1 - self.extent_y_mm.0) / self.bins_y as f64;
+        (dx, dy)
     }
 
     /// Incoherent deposit: bit-identical energy arithmetic to `cell_map`, plus
     /// the diagonal common-frame Stokes map.
-    fn deposit_incoherent(&mut self, trace: &PhasedBeamResult, frame: &taffeta_core::Frame) {
+    fn deposit_powers(&mut self, beams: &[PowerBeam]) {
         let nx = self.bins_x;
         let ny = self.bins_y;
-        #[allow(clippy::cast_precision_loss)]
-        let dx = (self.extent_x_mm.1 - self.extent_x_mm.0) / nx as f64;
-        #[allow(clippy::cast_precision_loss)]
-        let dy = (self.extent_y_mm.1 - self.extent_y_mm.0) / ny as f64;
+        let (dx, dy) = self.pitch();
         let inv_dx = 1.0 / dx;
         let inv_dy = 1.0 / dy;
 
-        for (beam, phase) in trace.detector_beams() {
-            if beam.surface != self.detector || beam.power <= 0.0 {
-                continue;
-            }
-            let Some(poly) = Poly2::with_holes(beam.polygon.clone(), beam.holes.clone()) else {
-                continue;
-            };
-            let area = poly.area();
-            if area <= MIN_AREA {
-                continue;
-            }
-            let [bx0, bx1, by0, by1] = poly.bbox();
+        for beam in beams {
+            let [bx0, bx1, by0, by1] = beam.polygon.bbox();
             if bx1 <= self.extent_x_mm.0
                 || bx0 >= self.extent_x_mm.1
                 || by1 <= self.extent_y_mm.0
@@ -386,22 +754,6 @@ impl CoherenceDetector {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let iy_end = (((by1 - self.extent_y_mm.0) * inv_dy).ceil().max(0.0) as usize).min(ny);
 
-            let density = beam.power / area;
-            let be_stokes = if let Some(field) = beam.field.as_ref() {
-                let field_power: f64 = field.iter().map(|z| z.norm_sqr()).sum();
-                if field_power > 0.0 {
-                    let (x_hat, y_hat) = detector_axes(frame, phase.incident_direction());
-                    let scale = (beam.power / field_power).sqrt();
-                    Some(Stokes::from_sp(
-                        dot_real(field, &x_hat) * scale,
-                        dot_real(field, &y_hat) * scale,
-                    ))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
             for iy in iy_start..iy_end {
                 #[allow(clippy::cast_precision_loss)]
                 let cy0 = self.extent_y_mm.0 + iy as f64 * dy;
@@ -411,12 +763,12 @@ impl CoherenceDetector {
                     #[allow(clippy::cast_precision_loss)]
                     let cx0 = self.extent_x_mm.0 + ix as f64 * dx;
                     let cx1 = cx0 + dx;
-                    let overlap = poly.rect_overlap_area(cx0, cx1, cy0, cy1);
+                    let overlap = beam.polygon.rect_overlap_area(cx0, cx1, cy0, cy1);
                     if overlap > 0.0 {
                         let idx = row + ix;
-                        self.energy[idx] += density * overlap;
-                        if let Some(stokes) = be_stokes {
-                            let weight = overlap / area;
+                        self.energy[idx] += beam.density * overlap;
+                        if let Some(stokes) = beam.stokes {
+                            let weight = overlap / beam.area;
                             self.stokes[idx].s0 += stokes.s0 * weight;
                             self.stokes[idx].s1 += stokes.s1 * weight;
                             self.stokes[idx].s2 += stokes.s2 * weight;
@@ -428,87 +780,111 @@ impl CoherenceDetector {
         }
     }
 
-    /// Recomputes the cell coherency maps from all retained coherent beams.
-    fn recompute_coherent(&mut self) {
-        self.energy.fill(0.0);
-        self.stokes.fill(Stokes::default());
-        let nx = self.bins_x;
-        let ny = self.bins_y;
-        #[allow(clippy::cast_precision_loss)]
-        let dx = (self.extent_x_mm.1 - self.extent_x_mm.0) / nx as f64;
-        #[allow(clippy::cast_precision_loss)]
-        let dy = (self.extent_y_mm.1 - self.extent_y_mm.0) / ny as f64;
+    /// Adds the powers of the `new` beams and their interference with each
+    /// other and with the `kept` beams of the same key.
+    fn deposit_fields(&mut self, kept: &[FieldBeam], new: &[FieldBeam], wavelength_nm: f64) {
+        let (dx, dy) = self.pitch();
+        let placed = |beams: &[FieldBeam]| -> Vec<(usize, Range<usize>, Range<usize>)> {
+            let ranges = beams.iter().enumerate().map(|(index, beam)| {
+                let [x0, x1, y0, y1] = beam.polygon.bbox();
+                (
+                    index,
+                    cell_range(x0, x1, self.extent_x_mm.0, dx, self.bins_x),
+                    cell_range(y0, y1, self.extent_y_mm.0, dy, self.bins_y),
+                )
+            });
+            ranges.filter(|(_, xs, ys)| !xs.is_empty() && !ys.is_empty()).collect()
+        };
+        let new_ranges = placed(new);
+        let kept_ranges = placed(kept);
+        let (Some(first_row), Some(last_row)) = (
+            new_ranges.iter().map(|(_, _, ys)| ys.start).min(),
+            new_ranges.iter().map(|(_, _, ys)| ys.end).max(),
+        ) else {
+            return;
+        };
 
-        for iy in 0..ny {
+        let mut new_in_row: Vec<(usize, &Range<usize>)> = Vec::new();
+        let mut kept_in_row: Vec<(usize, &Range<usize>)> = Vec::new();
+        for iy in first_row..last_row {
+            new_in_row.clear();
+            new_in_row.extend(in_row(&new_ranges, iy));
+            let (Some(first), Some(last)) = (
+                new_in_row.iter().map(|(_, xs)| xs.start).min(),
+                new_in_row.iter().map(|(_, xs)| xs.end).max(),
+            ) else {
+                continue;
+            };
+            kept_in_row.clear();
+            kept_in_row.extend(in_row(&kept_ranges, iy));
             #[allow(clippy::cast_precision_loss)]
             let y0 = self.extent_y_mm.0 + iy as f64 * dy;
             let y1 = y0 + dy;
-            for ix in 0..nx {
+
+            for ix in first..last {
                 #[allow(clippy::cast_precision_loss)]
                 let x0 = self.extent_x_mm.0 + ix as f64 * dx;
                 let x1 = x0 + dx;
-                let Some(cell_poly) = Poly2::rect(x0, x1, y0, y1) else {
+                let Some(cell) = Poly2::rect(x0, x1, y0, y1) else {
                     continue;
                 };
-                let mut coherency = [[Index::new(0.0, 0.0); 2]; 2];
-                let mut active: Vec<(usize, Vec<Poly2>)> = Vec::new();
-
-                for (idx, beam) in self.beams.iter().enumerate() {
-                    let [bx0, bx1, by0, by1] = beam.polygon.bbox();
-                    if bx1 <= x0 || bx0 >= x1 || by1 <= y0 || by0 >= y1 {
-                        continue;
-                    }
+                let mut added = Coherency::default();
+                let mut touched = false;
+                let mut new_clips: Vec<(&FieldBeam, Vec<Poly2>)> = Vec::new();
+                for (index, _) in new_in_row.iter().filter(|(_, xs)| xs.contains(&ix)) {
+                    let beam = &new[*index];
                     let overlap = beam.polygon.rect_overlap_area(x0, x1, y0, y1);
                     if overlap <= 0.0 {
                         continue;
                     }
-                    add_outer_scaled(&mut coherency, &beam.density, &beam.density, Index::new(overlap, 0.0));
-                    let clips = intersect_shapes(std::slice::from_ref(&beam.polygon), std::slice::from_ref(&cell_poly));
-                    if !clips.is_empty() {
-                        active.push((idx, clips));
+                    touched = true;
+                    added.add_power(&beam.density, overlap);
+                    push_clips(&mut new_clips, beam, &cell);
+                }
+                if !touched {
+                    continue;
+                }
+                let mut kept_clips: Vec<(&FieldBeam, Vec<Poly2>)> = Vec::new();
+                if !new_clips.is_empty() {
+                    for (index, _) in kept_in_row.iter().filter(|(_, xs)| xs.contains(&ix)) {
+                        let beam = &kept[*index];
+                        if beam.polygon.rect_overlap_area(x0, x1, y0, y1) > 0.0 {
+                            push_clips(&mut kept_clips, beam, &cell);
+                        }
                     }
                 }
-
-                for a in 0..active.len() {
-                    for c in (a + 1)..active.len() {
-                        let (ai, a_clips) = &active[a];
-                        let (ci, c_clips) = &active[c];
-                        let beam_a = &self.beams[*ai];
-                        let beam_c = &self.beams[*ci];
-                        if beam_a.key != beam_c.key {
-                            continue;
-                        }
-                        let lambda_mm = beam_a.wavelength_nm * 1e-6;
+                for (position, (later, later_clips)) in new_clips.iter().enumerate() {
+                    for (earlier, earlier_clips) in kept_clips.iter().chain(&new_clips[..position]) {
                         let mut factor = Index::new(0.0, 0.0);
-                        for polygon in intersect_shapes(a_clips, c_clips) {
-                            let Some((area, centroid)) = polygon_area_centroid(&polygon) else {
-                                continue;
-                            };
-                            let delta_opl = beam_a.phase.difference_mm(&beam_c.phase, centroid);
-                            let weight = match self.mode {
-                                CoherenceMode::Incoherent => unreachable!("coherent mode handled above"),
-                                CoherenceMode::Coherent => 1.0,
-                                CoherenceMode::PartiallyCoherent { spectral_width_nm } => {
-                                    gaussian_coherence_weight(delta_opl, beam_a.wavelength_nm, spectral_width_nm)
-                                }
-                            };
-                            let phase = core::f64::consts::TAU * (delta_opl % lambda_mm) / lambda_mm;
-                            factor += Index::from_polar(weight * area, phase);
+                        for polygon in intersect_shapes(earlier_clips, later_clips) {
+                            factor += self.mutual_coherence(earlier, later, &polygon, wavelength_nm);
                         }
-                        add_outer_scaled(&mut coherency, &beam_a.density, &beam_c.density, factor);
-                        add_outer_scaled(&mut coherency, &beam_c.density, &beam_a.density, factor.conj());
+                        self.interference += added.add_cross(&earlier.density, &later.density, factor);
                     }
                 }
 
-                let s0 = coherency[0][0].re + coherency[1][1].re;
-                let s1 = coherency[0][0].re - coherency[1][1].re;
-                let s2 = 2.0 * coherency[0][1].re;
-                let s3 = -2.0 * coherency[0][1].im;
-                let idx = iy * nx + ix;
-                self.energy[idx] = s0;
-                self.stokes[idx] = Stokes { s0, s1, s2, s3 };
+                let idx = iy * self.bins_x + ix;
+                self.coherency[idx].add(&added);
+                let stokes = self.coherency[idx].stokes();
+                self.energy[idx] = stokes.s0;
+                self.stokes[idx] = stokes;
             }
         }
+    }
+
+    /// Integral over `polygon` of the degree of coherence between two beams,
+    /// carrier phase included.
+    fn mutual_coherence(&self, a: &FieldBeam, b: &FieldBeam, polygon: &Poly2, wavelength_nm: f64) -> Index {
+        let Some(centroid) = polygon_centroid(polygon) else {
+            return Index::new(0.0, 0.0);
+        };
+        let spectral_width_nm = match self.mode {
+            CoherenceMode::PartiallyCoherent { spectral_width_nm } => Some(spectral_width_nm),
+            CoherenceMode::Coherent | CoherenceMode::Incoherent => None,
+        };
+        a.phase
+            .path_difference(&b.phase)
+            .mutual_coherence(polygon, centroid, wavelength_nm, spectral_width_nm)
     }
 
     /// Delivered energy per detector cell, row-major `[iy * bins_x + ix]`.
@@ -516,6 +892,9 @@ impl CoherenceDetector {
     /// In [`CoherenceMode::Incoherent`] this is bit-identical to
     /// [`beam::eyebox::cell_map`](crate::beam::eyebox::cell_map) on the same
     /// detector beams and grid.
+    ///
+    /// With a sensor this is the exposure *in front of* the analyzers;
+    /// [`Self::signal_map`] is what the cells read.
     #[must_use]
     pub fn energy_map(&self) -> &[f64] {
         &self.energy
@@ -528,30 +907,120 @@ impl CoherenceDetector {
     /// the cell's summed 2×2 coherency matrix, so `S₀` equals
     /// [`Self::energy_map`]. Incoherent mode sums the per-beam Stokes vectors
     /// with the same overlap weights as the energy.
+    ///
+    /// With a sensor they are in the detector's own `(x, y)`, in front of the
+    /// analyzers, and describe the in-plane field only.
     #[must_use]
     pub fn stokes_map(&self) -> &[Stokes] {
         &self.stokes
     }
 
-    /// Total delivered energy over all cells.
+    /// Total delivered energy over all cells: the sum of [`Self::energy_map`].
     #[must_use]
     pub fn total_energy(&self) -> f64 {
         self.energy.iter().sum()
     }
-}
 
-/// Adds `a ⊗ b† * factor` to a 2×2 coherency matrix.
-fn add_outer_scaled(matrix: &mut [[Index; 2]; 2], a: &[Index; 2], b: &[Index; 2], factor: Index) {
-    for i in 0..2 {
-        for j in 0..2 {
-            matrix[i][j] += a[i] * b[j].conj() * factor;
+    /// What each cell reads behind the sensor's analyzer, row-major
+    /// `[iy * bins_x + ix]`: `Tr(J C J†)` for the cell's coherency matrix `C` and
+    /// its analyzer `J`.
+    ///
+    /// Without a sensor, or without an analyzer, this is [`Self::energy_map`].
+    #[must_use]
+    pub fn signal_map(&self) -> Vec<f64> {
+        (0..self.energy.len()).map(|cell| self.signal(cell)).collect()
+    }
+
+    fn signal(&self, cell: usize) -> f64 {
+        self.sensor
+            .as_ref()
+            .and_then(|sensor| sensor.analyzer_at(cell % self.bins_x, cell / self.bins_x))
+            .map_or(self.energy[cell], |analyzer| analyzer.power(&self.stokes[cell]))
+    }
+
+    /// What every cell would read behind `analyzer` instead of its own, as
+    /// [`SensorMap::channel`](crate::SensorMap::channel).
+    ///
+    /// The analyzer is fixed in the axes of [`Self::stokes_map`]. Those are the
+    /// detector's own only with a sensor.
+    #[must_use]
+    pub fn channel(&self, analyzer: &Analyzer) -> Vec<f64> {
+        self.stokes.iter().map(|stokes| analyzer.power(stokes)).collect()
+    }
+
+    /// Where the power went, or `None` without a sensor.
+    #[must_use]
+    pub fn ledger(&self) -> Option<CoherenceLedger> {
+        self.sensor.as_ref()?;
+        let mut power = self.booked;
+        for (cell, &exposed) in self.energy.iter().enumerate() {
+            let read = self.signal(cell);
+            power.recorded += read;
+            power.analyzer_loss += exposed - read;
         }
+        Some(CoherenceLedger {
+            power,
+            interference: self.interference,
+        })
     }
 }
 
-/// Signed area and area centroid of one polygon (outer
+impl core::fmt::Display for TraceKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "wavelength {} nm, source point {}, polarization state {}",
+            f64::from_bits(self.wavelength_bits),
+            self.source_point,
+            self.polarization_state
+        )
+    }
+}
+
+impl FieldBeam {
+    /// Heap bytes of the footprint polygon.
+    fn polygon_bytes(&self) -> usize {
+        let holes = &self.polygon.holes;
+        let vertices = self.polygon.outer.capacity() + holes.iter().map(Vec::capacity).sum::<usize>();
+        vertices * size_of::<[f64; 2]>() + holes.capacity() * size_of::<Vec<[f64; 2]>>()
+    }
+}
+
+fn completed_key_error(key: &TraceKey) -> Error {
+    Error::InvalidParameter(format!(
+        "{key} belongs to a completed group, so nothing can be added to it"
+    ))
+}
+
+/// The cells `[from, to]` may reach along one axis. One cell is added on both
+/// sides against round-off; the caller tests the exact overlap.
+fn cell_range(from: f64, to: f64, origin: f64, pitch: f64, bins: usize) -> Range<usize> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let start = (((from - origin) / pitch).floor() - 1.0).max(0.0) as usize;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let end = (((to - origin) / pitch).ceil() + 1.0).max(0.0) as usize;
+    start.min(bins)..end.min(bins)
+}
+
+/// The placed beams that reach row `iy`, with their columns.
+fn in_row(placed: &[(usize, Range<usize>, Range<usize>)], iy: usize) -> impl Iterator<Item = (usize, &Range<usize>)> {
+    placed
+        .iter()
+        .filter(move |(_, _, ys)| ys.contains(&iy))
+        .map(|(index, xs, _)| (*index, xs))
+}
+
+/// Clips `beam` to `cell` and remembers the pieces, if there are any.
+fn push_clips<'a>(out: &mut Vec<(&'a FieldBeam, Vec<Poly2>)>, beam: &'a FieldBeam, cell: &Poly2) {
+    let clips = intersect_shapes(core::slice::from_ref(&beam.polygon), core::slice::from_ref(cell));
+    if !clips.is_empty() {
+        out.push((beam, clips));
+    }
+}
+
+/// Area centroid of one polygon, or `None` for a sliver without area (outer
 /// rings CCW, holes CW, as [`Poly2`] stores them).
-fn polygon_area_centroid(poly: &Poly2) -> Option<(f64, [f64; 2])> {
+fn polygon_centroid(poly: &Poly2) -> Option<[f64; 2]> {
     let [x, y] = poly.outer[0];
     let mut area = 0.0_f64;
     let mut mx = 0.0_f64;
@@ -574,5 +1043,5 @@ fn polygon_area_centroid(poly: &Poly2) -> Option<(f64, [f64; 2])> {
     if area <= MIN_AREA {
         return None;
     }
-    Some((area, [x + mx / area, y + my / area]))
+    Some([x + mx / area, y + my / area])
 }

@@ -116,8 +116,8 @@ pub mod weight_window;
 pub use assembly::{AssembledPart, Assembly, AssemblyBuilder, FaceRef, Joint, PartFace};
 pub use beam::{
     Beam, BeamConfig, BeamLaunch, BeamPolarization, BeamResult, BeamTracer, CoatingDesign, CoherenceDetector,
-    CoherenceMode, DetectorBeam, DetectorBeamPhase, EventKey, LaunchPolarization, MergePolicy, PathSignature,
-    PhasedBeamResult, PolarizedReweightResult, PolarizedReweightStats, PolarizedReweightTable,
+    CoherenceLedger, CoherenceMode, DetectorBeam, DetectorBeamPhase, EventKey, LaunchPolarization, MergePolicy,
+    PathSignature, PhasedBeamResult, PolarizedReweightResult, PolarizedReweightStats, PolarizedReweightTable,
     PolarizedReweightWorkspace, RegionKey, ScalarDesign, ScalarReweightResult, ScalarReweightStats,
     ScalarReweightTable, SourcePolarization, SpectralPolarizedReweightTable, SpectralReweightResult,
     gaussian_coherence_length_mm, gaussian_coherence_weight,

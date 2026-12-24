@@ -25,7 +25,7 @@ use taffeta_core::{Aperture, Frame, Surface, Vec3};
 use taffeta_waveguide::beam::eyebox::cell_map;
 use taffeta_waveguide::{
     BeamConfig, BeamLaunch, BeamTracer, CoherenceDetector, CoherenceMode, EdgeWalls, Face, GratingSpec, MergePolicy,
-    Plate, PupilGrid, Scene, SceneSurface, SlabBuilder, SourceGrid, gaussian_coherence_length_mm,
+    PhasedBeamResult, Plate, PupilGrid, Scene, SceneSurface, SlabBuilder, SourceGrid, gaussian_coherence_length_mm,
     gaussian_coherence_weight,
 };
 
@@ -682,5 +682,75 @@ fn pupil_expander_compares_laser_and_led_fringe_contrast() -> TestResult {
         detector_beams.len(),
         some_overlap
     );
+    Ok(())
+}
+
+/// Energy and Stokes maps as bits, with the number of kept beams.
+fn snapshot(acc: &CoherenceDetector) -> (Vec<u64>, Vec<[u64; 4]>, usize) {
+    (
+        acc.energy_map().iter().map(|e| e.to_bits()).collect(),
+        acc.stokes_map()
+            .iter()
+            .map(|s| [s.s0, s.s1, s.s2, s.s3].map(f64::to_bits))
+            .collect(),
+        acc.kept_beams(),
+    )
+}
+
+#[test]
+fn a_later_call_with_an_earlier_key_still_interferes() -> TestResult {
+    // A, B, A: half a wave apart, so the two A beams cancel and B stays.
+    let (scene, detector) = flat_detector_scene()?;
+    let config = m1_config().with_polarized(true);
+    let tracer = BeamTracer::new(&scene, &config)?;
+    let h = JonesVector::linear_horizontal();
+    let first = tracer.trace_field_with_phase(&square_launch(0.0, LAMBDA_NM, 0.5, h)?)?;
+    let second = tracer.trace_field_with_phase(&square_launch(1000.5 * LAMBDA_NM * 1e-6, LAMBDA_NM, 0.5, h)?)?;
+    let mut acc = CoherenceDetector::new(detector, 3, 2, (-1.0, 1.0), (-1.0, 1.0), CoherenceMode::Coherent)?;
+    acc.accumulate(&scene, &first, 0, 0)?;
+    acc.accumulate(&scene, &first, 1, 0)?;
+    assert!((acc.total_energy() - 1.0).abs() < 1e-12);
+    acc.accumulate(&scene, &second, 0, 0)?;
+    assert!((acc.total_energy() - 0.5).abs() < 1e-9, "{}", acc.total_energy());
+    assert_eq!(acc.kept_beams(), 3);
+    assert!(acc.kept_bytes() > 0);
+    Ok(())
+}
+
+#[test]
+fn completed_keys_are_refused_and_errors_leave_the_detector_unchanged() -> TestResult {
+    let (scene, detector) = flat_detector_scene()?;
+    let config = m1_config().with_polarized(true);
+    let tracer = BeamTracer::new(&scene, &config)?;
+    let h = JonesVector::linear_horizontal();
+    let green = tracer.trace_field_with_phase(&square_launch(0.0, 532.0, 0.5, h)?)?;
+    let red = tracer.trace_field_with_phase(&square_launch(0.0, 633.0, 0.5, h)?)?;
+    let blue = tracer.trace_field_with_phase(&square_launch(0.0, 450.0, 0.5, h)?)?;
+    let partial = CoherenceMode::partially_coherent(1.0)?;
+    for mode in [CoherenceMode::Coherent, partial, CoherenceMode::Incoherent] {
+        let mut acc = CoherenceDetector::new(detector, 3, 2, (-1.0, 1.0), (-1.0, 1.0), mode)?;
+        // Owned traces work as well as borrowed ones, and wavelengths may mix.
+        acc.accumulate_complete_group(&scene, vec![green.clone(), red.clone()], 0, 0)?;
+        acc.accumulate(&scene, &green, 1, 0)?;
+        let before = snapshot(&acc);
+
+        // A completed key cannot be used again, by either call.
+        assert!(acc.accumulate(&scene, &green, 0, 0).is_err());
+        assert!(acc.accumulate_complete_group(&scene, [&green], 0, 0).is_err());
+        // An open key cannot be completed.
+        assert!(acc.accumulate_complete_group(&scene, [&green], 1, 0).is_err());
+        // The second trace fails: the first must not have been added either.
+        assert!(acc.accumulate_complete_group(&scene, [&blue, &red], 0, 0).is_err());
+        // A scene without this detector.
+        assert!(acc.accumulate(&Scene::new(), &blue, 0, 0).is_err());
+        assert!(acc.accumulate_complete_group(&Scene::new(), [&blue], 0, 0).is_err());
+        assert_eq!(snapshot(&acc), before, "{mode:?}");
+
+        // None of the failed calls has used up a key.
+        acc.accumulate_complete_group(&scene, [&blue], 0, 0)?;
+        acc.accumulate_complete_group(&scene, core::iter::empty::<&PhasedBeamResult>(), 7, 7)?;
+        acc.accumulate(&scene, &green, 7, 7)?;
+        assert!((acc.total_energy() - 2.5).abs() < 1e-12, "{}", acc.total_energy());
+    }
     Ok(())
 }
