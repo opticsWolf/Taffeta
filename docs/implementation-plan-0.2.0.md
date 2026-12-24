@@ -125,6 +125,10 @@ Design: P2.
 ### A5. Roof prisms P3: compound prisms
 Design: P3.
 
+The air-spaced Schmidt-Pechan and Abbe-Koenig fixtures pass the ray, energy,
+critical-angle and Jones-pupil checks in the [P3 oracle report](p3-oracle-report.md).
+A general shared-face assembly builder remains open.
+
 - Cemented and air-spaced assemblies of convex parts, such as Schmidt–Pechan
   and Abbe–König.
 - **Acceptance:** image orientation, deviation and the closed-path ledger

@@ -211,7 +211,7 @@ pub fn abbe_koenig(catalogue: &MaterialLibrary, size_mm: f64) -> Result<(PrismAs
 
     // Glass path of the central ray, by exact segment intersections in the
     // section plane: pentaprism (two reflections) then roof prism (in‑plane:
-    // one reflection off the hypotenuse line).
+    // one reflection at the ridge).
     let (s22, c22) = (22.5_f64.to_radians().sin(), 22.5_f64.to_radians().cos());
     let v1 = (l1, 0.0);
     let v2 = (l1 * (1.0 + s22), l1 * c22);
@@ -228,10 +228,12 @@ pub fn abbe_koenig(catalogue: &MaterialLibrary, size_mm: f64) -> Result<(PrismAs
     })?;
     let path1 = len(sub(hit_b, entry1)) + len(sub(hit_a, hit_b)) + len(sub((0.0, hit_a.1), hit_a));
     let entry2 = (-gap, l1 / 2.0);
-    let hit_hyp = line_isect(entry2, (-1.0, 0.0), g[2], unit(sub(g[0], g[2]))).ok_or_else(|| {
-        Error::InvalidParameter("the Abbe-König mean ray misses the roof prism hypotenuse".to_string())
-    })?;
-    let path2 = len(sub(hit_hyp, entry2)) + (g[1].1 - hit_hyp.1);
+    // The central 2-D path reflects at the raised ridge. The original
+    // hypotenuse has the same direction but is inside the roofed solid.
+    let ridge = second.ridge()[0];
+    let hit_roof = line_isect(entry2, (-1.0, 0.0), (ridge.x, ridge.y), unit(sub(g[0], g[2])))
+        .ok_or_else(|| Error::InvalidParameter("the Abbe-König mean ray misses the roof prism ridge".to_string()))?;
+    let path2 = len(sub(hit_roof, entry2)) + (g[1].1 - hit_roof.1);
     Ok((
         merge_prism_and_roof("abbe-koenig.first", first, "abbe-koenig.second", second)?,
         path1 + path2,
