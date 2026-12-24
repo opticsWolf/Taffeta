@@ -62,9 +62,9 @@ def main() -> None:
                 f"[{interval.low:.4f}, {interval.high:.4f}]"
             )
 
-    share = result.yielded.share
+    passing = result.yielded.share
     print(
-        f"yield: {share.value:.3f} [{share.low:.3f}, {share.high:.3f}], standard error between "
+        f"yield: {passing.value:.3f} [{passing.low:.3f}, {passing.high:.3f}], standard error between "
         f"scrambles {result.yielded.standard_error:.4f}, {result.failed} builds failed"
     )
 

@@ -117,9 +117,11 @@ def main() -> None:
     system = cooke()
     launch = launcher(system)
     sampling = taffeta.SampledMtf(POINTS, SCRAMBLES)
+    efl_mm = system.paraxial(PRIMARY_NM).efl_mm
+    assert efl_mm is not None, "the triplet has a focal length"
     print(
-        f"system: Cooke triplet, EFL {system.paraxial(PRIMARY_NM).efl_mm:.6f} mm, "
-        f"f/{system.paraxial(PRIMARY_NM).efl_mm / (2.0 * PUPIL_RADIUS_MM):.1f}, "
+        f"system: Cooke triplet, EFL {efl_mm:.6f} mm, "
+        f"f/{efl_mm / (2.0 * PUPIL_RADIUS_MM):.1f}, "
         f"{PRIMARY_NM} nm"
     )
     print(
