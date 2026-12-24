@@ -38,10 +38,15 @@ mod scene;
 use std::time::Instant;
 
 use taffeta_core::Ray;
-use taffeta_waveguide::{BroadPhase, Bvh, LinearScan, ObvhsBroadPhase, Scene, TraceConfig, TraceResult, Tracer};
+use taffeta_waveguide::{
+    BroadPhase, Bvh, LinearScan, ObvhsBroadPhase, Scene, TraceConfig, TraceResult, Tracer, WideBvh,
+};
+
+/// How many searches are compared.
+const COUNT: usize = 6;
 
 /// The searches compared, in the order the tables present them.
-const SEARCHES: [&str; 4] = ["linear", "bvh", "obvhs", "obvhs-wide"];
+const SEARCHES: [&str; COUNT] = ["linear", "bvh", "obvhs", "obvhs-wide", "wide4", "wide8"];
 
 /// Index of the reference scan in [`SEARCHES`].
 const LINEAR: usize = 0;
@@ -54,6 +59,12 @@ const OBVHS: usize = 2;
 
 /// Index of the wide tree with the crate's span split in [`SEARCHES`].
 const OBVHS_WIDE: usize = 3;
+
+/// Index of the four-wide tree walked by entry distance.
+const WIDE4: usize = 4;
+
+/// Index of the eight-wide tree walked by entry distance.
+const WIDE8: usize = 5;
 
 /// The facet counts the experiment scales over.
 const FACETS: [usize; 8] = [50, 100, 250, 500, 1000, 2500, 5000, 10000];
@@ -90,14 +101,16 @@ struct Row {
     obvhs_build: f64,
     /// Median build time of the wide tree with the span split, in seconds.
     split_build: f64,
+    /// Median build time of the four-wide tree walked by entry distance, in seconds.
+    wide_build: f64,
     /// Median full-trace rate of each search, in rays per second.
-    rates: [f64; 4],
+    rates: [f64; COUNT],
     /// Mean interactions per ray, from the trace.
     interactions: f64,
     /// Mean candidates per query, for each search.
-    candidates: [f64; 4],
+    candidates: [f64; COUNT],
     /// What one candidate query costs, in nanoseconds, for each search.
-    query: [f64; 4],
+    query: [f64; COUNT],
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -127,6 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rows.push(cascade_row()?);
     }
     report(&rows);
+    wide_report(&rows);
     Ok(())
 }
 
@@ -147,9 +161,9 @@ fn memory_table() -> Result<(), Box<dyn std::error::Error>> {
 "
     );
     println!(
-        "| scene | surfaces | bvh nodes | bvh bytes | bvh B/surface | obvhs nodes | obvhs bytes | obvhs B/surface | obvhs / bvh |"
+        "| scene | surfaces | bvh nodes | bvh bytes | bvh B/surface | obvhs nodes | obvhs bytes | obvhs B/surface | obvhs / bvh | wide4 B/surface | wide8 B/surface |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|");
     for facets in FACETS {
         let slab = scene::Slab::new(facets, SEED)?;
         let surfaces = slab.scene.len();
@@ -162,13 +176,15 @@ fn memory_table() -> Result<(), Box<dyn std::error::Error>> {
             + ours.wide_tested().len() * 32
             + ours.always_tested().len() * 8;
         println!(
-            "| slab {facets} | {surfaces} | {} | {bvh_bytes} | {:.0} | {} | {} | {:.0} | {:.2}× |",
+            "| slab {facets} | {surfaces} | {} | {bvh_bytes} | {:.0} | {} | {} | {:.0} | {:.2}× | {:.0} | {:.0} |",
             ours.node_count(),
             ratio_f64(bvh_bytes, surfaces),
             plain.node_count(),
             plain.bytes(),
             ratio_f64(plain.bytes(), surfaces),
             ratio_f64(plain.bytes(), bvh_bytes),
+            ratio_f64(WideBvh::<4>::new(slab.scene.surfaces()).bytes(), surfaces),
+            ratio_f64(WideBvh::<8>::new(slab.scene.surfaces()).bytes(), surfaces),
         );
     }
     Ok(())
@@ -223,13 +239,13 @@ fn measure(label: String, mut indexed: Scene, rays: &[Ray]) -> Result<Row, Box<d
     // `RUNS`, measured before anything else touches the scene (a build is a cold,
     // one-shot cost).
     let boxes = median((0..RUNS).map(|_| seconds(|| box_pass(&indexed))).collect());
-    let builds: Vec<f64> = ["bvh", "obvhs", "obvhs-wide"]
+    let builds: Vec<f64> = ["bvh", "obvhs", "obvhs-wide", "wide4"]
         .into_iter()
         .map(|search| median((0..RUNS).map(|_| seconds(|| search_of(&indexed, search))).collect()))
         .collect();
 
     // The traces, interleaved and rotated.
-    let mut times: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let mut times: [Vec<f64>; COUNT] = Default::default();
     let mut ledger: Option<Vec<[u64; 6]>> = None;
     let mut interactions = f64::NAN;
     for run in 0..RUNS {
@@ -263,7 +279,8 @@ fn measure(label: String, mut indexed: Scene, rays: &[Ray]) -> Result<Row, Box<d
         bvh_build: builds[0],
         obvhs_build: builds[1],
         split_build: builds[2],
-        rates: [rate(LINEAR), rate(BVH), rate(OBVHS), rate(OBVHS_WIDE)],
+        wide_build: builds[3],
+        rates: std::array::from_fn(rate),
         interactions,
         candidates,
         query,
@@ -286,6 +303,8 @@ fn search_of(indexed: &Scene, search: &str) -> Box<dyn BroadPhase> {
     match search {
         "bvh" => Box::new(Bvh::with_min_surfaces(indexed.surfaces(), 0)),
         "obvhs" => Box::new(ObvhsBroadPhase::with_min_surfaces(indexed.surfaces(), 0)),
+        "wide4" => Box::new(WideBvh::<4>::with_min_surfaces(indexed.surfaces(), 0)),
+        "wide8" => Box::new(WideBvh::<8>::with_min_surfaces(indexed.surfaces(), 0)),
         _ => Box::new(ObvhsBroadPhase::with_span_split(indexed.surfaces(), 0)),
     }
 }
@@ -317,9 +336,9 @@ fn time_trace(
 
 /// What one candidate query costs, and how many surfaces it hands over, for each
 /// search: the tree and nothing else, with no intersection in the measurement.
-fn query_costs(indexed: &Scene, rays: &[Ray]) -> ([f64; 4], [f64; 4]) {
-    let mut nanoseconds = [f64::NAN; 4];
-    let mut offered = [f64::NAN; 4];
+fn query_costs(indexed: &Scene, rays: &[Ray]) -> ([f64; COUNT], [f64; COUNT]) {
+    let mut nanoseconds = [f64::NAN; COUNT];
+    let mut offered = [f64::NAN; COUNT];
     for (slot, search) in SEARCHES.into_iter().enumerate() {
         let broad: Box<dyn BroadPhase> = if search == "linear" {
             Box::new(LinearScan)
@@ -518,6 +537,34 @@ fn report(rows: &[Row]) {
 measured. `obvhs` indexes every box, `obvhs-wide` keeps the boxes that span the scene out of the
 tree, as `Bvh` does.)"
     );
+}
+
+/// Prints the trees walked by entry distance against `Bvh` and the best `obvhs`.
+fn wide_report(rows: &[Row]) {
+    println!("\n## Wide nodes walked by entry distance\n");
+    println!(
+        "| scene | surfaces | bvh rays/s | wide4 rays/s | wide8 rays/s | wide4 / bvh | wide8 / bvh | obvhs / bvh | bvh query | wide4 query | wide8 query | bvh tree build | wide4 tree build |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    for row in rows {
+        let (rate, query) = (row.rates, row.query);
+        println!(
+            "| {} | {} | {:.0} | {:.0} | {:.0} | {} | {} | {} | {:.0} ns | {:.0} ns | {:.0} ns | {:.0} µs | {:.0} µs |",
+            row.label,
+            row.surfaces,
+            rate[BVH],
+            rate[WIDE4],
+            rate[WIDE8],
+            format_ratio(ratio(rate[WIDE4], rate[BVH])),
+            format_ratio(ratio(rate[WIDE8], rate[BVH])),
+            format_ratio(ratio(rate[OBVHS], rate[BVH])),
+            query[BVH],
+            query[WIDE4],
+            query[WIDE8],
+            (row.bvh_build - row.boxes).max(0.0) * 1e6,
+            (row.wide_build - row.boxes).max(0.0) * 1e6,
+        );
+    }
 }
 
 /// `a / b`, or NaN when either was not measured.

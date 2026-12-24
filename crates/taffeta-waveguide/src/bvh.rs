@@ -694,7 +694,7 @@ fn build(items: &mut [(usize, Aabb)], order: &mut Vec<usize>, nodes: &mut Vec<No
 
 /// Whether the ray can be tested at all. A non-finite component would make
 /// every box test lie, so such a ray goes to the reference scan instead.
-fn testable(ray: &Ray) -> bool {
+pub(crate) fn testable(ray: &Ray) -> bool {
     ray.origin
         .iter()
         .chain(ray.direction.iter())

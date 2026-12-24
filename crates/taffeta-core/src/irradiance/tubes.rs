@@ -912,6 +912,7 @@ fn rasterize_sheet_chunk(
     let mut d_src = vec![0.0_f64; n];
     let mut d_det = vec![0.0_f64; n];
     let mut corner_f = vec![0.0_f64; n];
+    let mut cells = vec![CellRange::default(); n];
     let mut active_verts: Vec<u32> = Vec::new();
     let mut live_tubes: Vec<LiveTube> = Vec::new();
     let mut half_edges: Vec<(u32, u32, u32)> = Vec::new();
@@ -1026,6 +1027,7 @@ fn rasterize_sheet_chunk(
                 out.unmeshed_rays += 1;
                 out.unmeshed_energy += hit_energy_v[vi];
             }
+            cells[vi] = CellRange::new(&rg, det_points[vi]);
         }
 
         if live_tubes.is_empty() {
@@ -1041,32 +1043,22 @@ fn rasterize_sheet_chunk(
         };
 
         let mut tallies = ChunkTallies::default();
+        let corners = Corners {
+            points: &det_points,
+            irradiance: &corner_f,
+            cells: &cells,
+            hessians: hessians.as_deref(),
+        };
         for tube in &live_tubes {
-            let [a, b, c] = tube.tri;
-            let ai = a as usize;
-            let bi = b as usize;
-            let ci = c as usize;
             let is_fold = tube.rel_positive != majority_pos;
-            let tri_h = if !is_fold
-                && let Some(hs) = hessians.as_deref()
-                && let (Some(ha), Some(hb), Some(hc)) = (hs[ai], hs[bi], hs[ci])
-            {
-                Some([ha, hb, hc])
-            } else {
-                None
-            };
-            let (in_e, out_e) = integrate_and_rasterize_triangle(
+            let (in_e, out_e) = add_tube(
                 grid,
                 &rg,
                 &mut out.values,
                 out.uncertainty.as_deref_mut(),
-                det_points[ai],
-                corner_f[ai],
-                det_points[bi],
-                corner_f[bi],
-                det_points[ci],
-                corner_f[ci],
-                tri_h,
+                &corners,
+                tube.tri,
+                is_fold,
             );
             tallies.tube_energy += in_e;
             tallies.outside_energy += out_e;
@@ -1358,42 +1350,55 @@ fn fit_quadratic_hessian(v: usize, neighbours: &[u32], det_points: &[Vec2], corn
     }
     let inv_scale = 1.0 / scale;
 
-    // Build dimensionless 6×6 symmetric weighted normal equations N θ = b for
-    // basis φ(u, v) = [1, u, v, u², u v, v²] with weight w(r) = 1 / (1 + r²).
-    let mut n_mat = [[0.0_f64; 6]; 6];
+    // Dimensionless weighted normal equations N θ = b for the basis
+    // φ(u, v) = [1, u, v, u², u v, v²] with weight w(r) = 1 / (1 + r²). Every
+    // entry of N is a moment Σ w uᵖ vᵠ with p + q ≤ 4, and only fifteen differ.
+    let mut m = [0.0_f64; 15];
     let mut rhs = [0.0_f64; 6];
-
-    // Centre vertex (u = 0, v = 0, w = 1): φ = [1, 0, 0, 0, 0, 0].
-    n_mat[0][0] = 1.0;
-    rhs[0] = f0;
-
     for &k in neighbours {
         let ki = k as usize;
         let d = det_points[ki] - p0;
         let u = d.x * inv_scale;
         let vv = d.y * inv_scale;
-        let r2 = u * u + vv * vv;
-        let w = 1.0 / (1.0 + r2);
-        let phi = [1.0, u, vv, u * u, u * vv, vv * vv];
+        let (uu, uv, v2) = (u * u, u * vv, vv * vv);
+        let w = 1.0 / (1.0 + (uu + v2));
+        let (wuu, wuv, wv2) = (w * uu, w * uv, w * v2);
+        let terms = [
+            w,
+            w * u,
+            w * vv,
+            wuu,
+            wuv,
+            wv2,
+            wuu * u,
+            wuu * vv,
+            wv2 * u,
+            wv2 * vv,
+            wuu * uu,
+            wuu * uv,
+            wuv * uv,
+            wv2 * uv,
+            wv2 * v2,
+        ];
+        for (sum, term) in m.iter_mut().zip(terms) {
+            *sum += term;
+        }
         let fk = corner_f[ki];
-        for i in 0..6 {
-            let w_pi = w * phi[i];
-            rhs[i] += w_pi * fk;
-            for j in 0..=i {
-                n_mat[i][j] += w_pi * phi[j];
-            }
+        for (sum, term) in rhs.iter_mut().zip(terms) {
+            *sum += term * fk;
         }
     }
-    for i in 0..6 {
-        for j in (i + 1)..6 {
-            n_mat[i][j] = n_mat[j][i];
-        }
-    }
-
-    // Complete-pivoting LDLᵀ factorization on the 6×6 symmetric positive
-    // semi-definite normal matrix: detects rank deficiency via diagonal pivots
-    // without calling an eigensolver.
-    let theta = solve_spd_pivoted_6x6(n_mat, rhs)?;
+    // The centre vertex: u = v = 0, w = 1.
+    m[0] += 1.0;
+    rhs[0] += f0;
+    let theta = solve_spd_pivoted_6x6([
+        [m[0], m[1], m[2], m[3], m[4], m[5], rhs[0], 0.0],
+        [m[1], m[3], m[4], m[6], m[7], m[8], rhs[1], 0.0],
+        [m[2], m[4], m[5], m[7], m[8], m[9], rhs[2], 0.0],
+        [m[3], m[6], m[7], m[10], m[11], m[12], rhs[3], 0.0],
+        [m[4], m[7], m[8], m[11], m[12], m[13], rhs[4], 0.0],
+        [m[5], m[8], m[9], m[12], m[13], m[14], rhs[5], 0.0],
+    ])?;
 
     let inv_s2 = inv_scale * inv_scale;
     let xx = 2.0 * theta[3] * inv_s2;
@@ -1405,85 +1410,54 @@ fn fit_quadratic_hessian(v: usize, neighbours: &[u32], det_points: &[Vec2], corn
     Some(Hessian2 { xx, xy, yy })
 }
 
-/// Solves a 6×6 symmetric positive semi-definite system `A x = b` via
-/// diagonal-pivoted `LDLᵀ` factorization.
+/// Solves a 6×6 symmetric positive semi-definite system by elimination on the
+/// largest remaining diagonal entry, the pivots of a diagonal-pivoted `LDLᵀ`.
+///
+/// `rows` holds the matrix with the right-hand side in column 6; the eighth
+/// column only makes a row an even number of registers. Rows keep their places
+/// and the order of the pivots is written down instead.
 ///
 /// Returns `None` if any pivot drops below `HESSIAN_RANK_TOL` times the
 /// leading pivot (rank-deficient / ill-conditioned normal equations).
-fn solve_spd_pivoted_6x6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
-    let mut perm = [0_usize, 1, 2, 3, 4, 5];
-    let mut diag = [0.0_f64; 6];
-    let mut first_piv = 0.0_f64;
+fn solve_spd_pivoted_6x6(mut rows: [[f64; 8]; 6]) -> Option<[f64; 6]> {
+    let mut order = [0_usize, 1, 2, 3, 4, 5];
+    let mut inverse = [0.0_f64; 6];
+    let mut floor = 0.0_f64;
 
     for k in 0..6 {
-        // Choose the largest remaining diagonal pivot.
-        let mut p = k;
-        let mut max_d = a[k][k];
-        for (i, row) in a.iter().enumerate().skip(k + 1) {
-            if row[i] > max_d {
-                max_d = row[i];
-                p = i;
+        let mut best = k;
+        for i in (k + 1)..6 {
+            if rows[order[i]][order[i]] > rows[order[best]][order[best]] {
+                best = i;
             }
         }
-        if p != k {
-            a.swap(k, p);
-            for row in &mut a {
-                row.swap(k, p);
-            }
-            b.swap(k, p);
-            perm.swap(k, p);
-        }
-
-        let piv = a[k][k];
-        if !piv.is_finite() || piv <= 0.0 {
+        order.swap(k, best);
+        let p = order[k];
+        let pivot_row = rows[p];
+        let pivot = pivot_row[p];
+        if !pivot.is_finite() || pivot <= floor {
             return None;
         }
         if k == 0 {
-            first_piv = piv;
-        } else if piv <= HESSIAN_RANK_TOL * first_piv {
-            return None;
+            floor = HESSIAN_RANK_TOL * pivot;
         }
-        diag[k] = piv;
-
-        let mut col_k = [0.0_f64; 6];
-        for i in (k + 1)..6 {
-            col_k[i] = a[i][k];
-            a[i][k] = col_k[i] / piv;
-        }
-        for i in (k + 1)..6 {
-            let li = a[i][k];
-            for j in (k + 1)..=i {
-                let v = a[i][j] - li * col_k[j];
-                a[i][j] = v;
-                a[j][i] = v;
+        inverse[k] = 1.0 / pivot;
+        for &r in &order[k + 1..] {
+            let factor = rows[r][p] * inverse[k];
+            for (value, above) in rows[r].iter_mut().zip(pivot_row) {
+                *value -= factor * above;
             }
         }
     }
 
-    // Forward substitution: L y = P b.
-    for i in 0..6 {
-        let mut sum = b[i];
-        for j in 0..i {
-            sum -= a[i][j] * b[j];
-        }
-        b[i] = sum;
-    }
-    // Diagonal scaling: D z = y.
-    for i in 0..6 {
-        b[i] /= diag[i];
-    }
-    // Backward substitution: Lᵀ (P x) = z.
-    for i in (0..6).rev() {
-        let mut sum = b[i];
-        for j in (i + 1)..6 {
-            sum -= a[j][i] * b[j];
-        }
-        b[i] = sum;
-    }
-
     let mut x = [0.0_f64; 6];
-    for i in 0..6 {
-        x[perm[i]] = b[i];
+    for k in (0..6).rev() {
+        let row = &rows[order[k]];
+        let mut sum = row[6];
+        for &j in &order[k + 1..] {
+            sum -= row[j] * x[j];
+        }
+        x[order[k]] = sum * inverse[k];
     }
     Some(x)
 }
@@ -1552,6 +1526,19 @@ fn integrate_and_rasterize_live_tubes(
         // grid buffer, then reduced in fixed chunk order `0..FIXED_RASTER_CHUNKS`.
         let chunk_len = n_tubes.div_ceil(FIXED_RASTER_CHUNKS);
         let grid_len = grid.len();
+        // With several threads this one serial pass would cost more than it saves.
+        // It only skips work, so the map is the same with it and without.
+        let cells: Vec<CellRange> = if rayon::current_num_threads() == 1 {
+            det_points.iter().map(|&p| CellRange::new(&rg, p)).collect()
+        } else {
+            Vec::new()
+        };
+        let corners = Corners {
+            points: det_points,
+            irradiance: corner_f,
+            cells: &cells,
+            hessians,
+        };
         let results: Vec<(Vec<f64>, Option<Vec<f64>>, ChunkTallies)> = live_tubes
             .par_chunks(chunk_len)
             .map(|chunk| {
@@ -1559,33 +1546,15 @@ fn integrate_and_rasterize_live_tubes(
                 let mut local_unc = if with_unc { Some(vec![0.0_f64; grid_len]) } else { None };
                 let mut tallies = ChunkTallies::default();
                 for t in chunk {
-                    let [a, b, c] = t.tri;
-                    let p0 = det_points[a as usize];
-                    let p1 = det_points[b as usize];
-                    let p2 = det_points[c as usize];
-                    let f0 = corner_f[a as usize];
-                    let f1 = corner_f[b as usize];
-                    let f2 = corner_f[c as usize];
-
                     let is_fold = t.rel_positive != majority_pos;
-                    let corner_hs = if is_fold {
-                        None
-                    } else {
-                        hessians.and_then(|hs| Some([hs[a as usize]?, hs[b as usize]?, hs[c as usize]?]))
-                    };
-
-                    let (in_e, out_e) = integrate_and_rasterize_triangle(
+                    let (in_e, out_e) = add_tube(
                         grid,
                         &rg,
                         &mut local_vals,
                         local_unc.as_deref_mut(),
-                        p0,
-                        f0,
-                        p1,
-                        f1,
-                        p2,
-                        f2,
-                        corner_hs,
+                        &corners,
+                        t.tri,
+                        is_fold,
                     );
                     tallies.tube_energy += in_e;
                     tallies.outside_energy += out_e;
@@ -1772,149 +1741,292 @@ fn integrate_and_rasterize_live_tubes(
     tallies
 }
 
-/// Fused exact grid integration and full-grid rasterization for one triangle,
-/// computing `area2` and the bounding box once.
-#[allow(clippy::too_many_arguments)]
-fn integrate_and_rasterize_triangle(
-    grid: &MapGrid,
-    rg: &RasterGrid,
-    values: &mut [f64],
-    unc_band: Option<&mut [f64]>,
-    v0: Vec2,
-    f0: f64,
-    mut v1: Vec2,
-    mut f1: f64,
-    mut v2: Vec2,
-    mut f2: f64,
-    mut corner_hessians: Option<[Hessian2; 3]>,
-) -> (f64, f64) {
-    let mut area2 = (v1.x - v0.x) * (v2.y - v0.y) - (v1.y - v0.y) * (v2.x - v0.x);
-    let abs_area2 = area2.abs();
-    if abs_area2 <= 2.0 * DEGENERATE_AREA_ABS_EPS {
-        return (0.0, 0.0);
+/// Which cell centres lie around a detector point.
+///
+/// A dense mesh has two tubes to a vertex and most of them hold no cell centre.
+/// Which cells a tube's box can reach follows from its corners, so it is worked
+/// out here once for each corner, and a tube that reaches none costs a few
+/// comparisons of integers.
+#[derive(Debug, Clone, Copy, Default)]
+struct CellRange {
+    /// First cell centre at or after the point, by axis.
+    first: [i32; 2],
+    /// Last cell centre at or before the point, by axis.
+    last: [i32; 2],
+}
+
+impl CellRange {
+    #[inline]
+    fn new(rg: &RasterGrid, p: Vec2) -> Self {
+        let (first_x, last_x) = Self::centres((p.x - rg.x0) * rg.inv_dx - 0.5, rg.max_ix);
+        let (first_y, last_y) = Self::centres((p.y - rg.y0) * rg.inv_dy - 0.5, rg.max_iy);
+        Self {
+            first: [first_x, first_y],
+            last: [last_x, last_y],
+        }
     }
-    if area2 < 0.0 {
-        std::mem::swap(&mut v1, &mut v2);
-        std::mem::swap(&mut f1, &mut f2);
-        if let Some(ref mut hs) = corner_hessians {
+
+    /// `at` rounded up and down, with everything off the grid drawn in to the
+    /// first index outside it.
+    #[inline]
+    #[allow(clippy::cast_possible_truncation)]
+    fn centres(at: f64, max_index: f64) -> (i32, i32) {
+        let at = at.clamp(-1.0, max_index + 1.0);
+        let near = at as i32;
+        let back = f64::from(near);
+        (near + i32::from(back < at), near - i32::from(back > at))
+    }
+
+    /// Whether the box around the three points holds no cell centre.
+    #[inline]
+    fn miss(corners: [&Self; 3]) -> bool {
+        let [a, b, c] = corners;
+        (0..2).any(|axis| {
+            a.first[axis].min(b.first[axis]).min(c.first[axis]) > a.last[axis].max(b.last[axis]).max(c.last[axis])
+        })
+    }
+}
+
+/// The smallest and largest of three finite numbers.
+#[inline]
+fn range3(a: f64, b: f64, c: f64) -> (f64, f64) {
+    let (low, high) = if b < a { (b, a) } else { (a, b) };
+    (if c < low { c } else { low }, if c > high { c } else { high })
+}
+
+/// The cells `first..=last` whose centres lie between `low` and `high`, both in
+/// cells from the grid's edge, or `None` when there is none.
+///
+/// Written with truncating casts: without SSE4.1, which the default x86-64 build
+/// does not assume, `ceil` and `floor` are library calls, and most tubes of a
+/// dense mesh hold no cell centre and get no further than this.
+#[inline]
+fn centres_between(low: f64, high: f64, max_index: f64) -> Option<(usize, usize)> {
+    let (low, high) = (low - 0.5, high - 0.5);
+    if high < 0.0 || low > max_index {
+        return None;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let first = if low <= 0.0 {
+        0
+    } else {
+        let below = low as usize;
+        below + usize::from((below as f64) < low)
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let last = if high < max_index { high } else { max_index } as usize;
+    (first <= last).then_some((first, last))
+}
+
+/// One edge `a -> b` of a counter-clockwise triangle, ready to be evaluated at
+/// many points.
+///
+/// The endpoints are put in a canonical order first, so the edge `b -> a` of the
+/// neighbouring triangle gives exactly the negated value at every point.
+#[derive(Clone, Copy)]
+struct EdgeFn {
+    /// The endpoint that comes first in the canonical order.
+    origin: Vec2,
+    /// From there to the other endpoint.
+    along: Vec2,
+    /// `-1` when the canonical order reverses the edge.
+    sign: f64,
+    /// Whether a point exactly on the edge belongs to this triangle.
+    top_left: bool,
+}
+
+impl EdgeFn {
+    #[inline]
+    fn new(a: Vec2, b: Vec2) -> Self {
+        let swap = b.x < a.x || (b.x == a.x && b.y < a.y);
+        // Chosen number by number: which way an edge runs is a coin toss, and a
+        // branch on it would be mispredicted half the time.
+        let pick = |yes: f64, no: f64| if swap { yes } else { no };
+        let sign = pick(-1.0, 1.0);
+        Self {
+            origin: Vec2::new(pick(b.x, a.x), pick(b.y, a.y)),
+            along: Vec2::new(sign * (b.x - a.x), sign * (b.y - a.y)),
+            sign,
+            top_left: is_top_left(a, b),
+        }
+    }
+
+    /// The part of the edge function that is the same along the row at `y`.
+    #[inline]
+    fn row(&self, y: f64) -> f64 {
+        self.along.x * (y - self.origin.y)
+    }
+
+    /// The edge function at `x` on the row with [`EdgeFn::row`] value `row`.
+    #[inline]
+    fn at(&self, row: f64, x: f64) -> f64 {
+        self.sign * (row - self.along.y * (x - self.origin.x))
+    }
+
+    /// Whether a point with this edge value is on the triangle's side.
+    #[inline]
+    fn holds(&self, value: f64) -> bool {
+        (value > 0.0) | ((value == 0.0) & self.top_left)
+    }
+}
+
+/// A triangle turned counter-clockwise.
+struct Oriented {
+    v: [Vec2; 3],
+    f: [f64; 3],
+    /// Whether the second and third corner changed places.
+    swapped: bool,
+    /// Twice the area, positive.
+    area2: f64,
+}
+
+impl Oriented {
+    /// `None` for a triangle without area.
+    #[inline]
+    fn new(v: [Vec2; 3], f: [f64; 3]) -> Option<Self> {
+        let area2 = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[1].y - v[0].y) * (v[2].x - v[0].x);
+        if area2.abs() <= 2.0 * DEGENERATE_AREA_ABS_EPS {
+            return None;
+        }
+        let swapped = area2 < 0.0;
+        Some(Self {
+            v: if swapped { [v[0], v[2], v[1]] } else { v },
+            f: if swapped { [f[0], f[2], f[1]] } else { f },
+            swapped,
+            area2: area2.abs(),
+        })
+    }
+
+    /// The triangle's energy on the grid and off it.
+    #[inline]
+    fn integrate(&self, grid: &MapGrid) -> (f64, f64) {
+        let ([v0, v1, v2], [f0, f1, f2]) = (self.v, self.f);
+        let total = 0.5 * self.area2 * (f0 + f1 + f2) / 3.0;
+        let on_grid = |p: Vec2| p.x >= grid.x_mm.0 && p.x <= grid.x_mm.1 && p.y >= grid.y_mm.0 && p.y <= grid.y_mm.1;
+        if on_grid(v0) && on_grid(v1) && on_grid(v2) {
+            return (total, 0.0);
+        }
+        integrate_triangle_on_grid(grid, v0, f0, v1, f1, v2, f2)
+    }
+
+    /// Adds the triangle to the rows `y0..y1` of the map, which are all that
+    /// `values` and `uncertainty` hold, at the cell centres it covers by the
+    /// top-left fill rule.
+    #[inline]
+    fn draw(
+        &self,
+        rg: &RasterGrid,
+        y0: usize,
+        y1: usize,
+        values: &mut [f64],
+        uncertainty: Option<&mut [f64]>,
+        mut hessians: Option<[Hessian2; 3]>,
+    ) {
+        let [v0, v1, v2] = self.v;
+        let (min_x, max_x) = range3(v0.x, v1.x, v2.x);
+        let (min_y, max_y) = range3(v0.y, v1.y, v2.y);
+        let Some((ix_start, ix_end)) =
+            centres_between((min_x - rg.x0) * rg.inv_dx, (max_x - rg.x0) * rg.inv_dx, rg.max_ix)
+        else {
+            return;
+        };
+        let Some((iy_start, iy_end)) =
+            centres_between((min_y - rg.y0) * rg.inv_dy, (max_y - rg.y0) * rg.inv_dy, rg.max_iy)
+        else {
+            return;
+        };
+        let (iy_start, iy_end) = (iy_start.max(y0), iy_end.min(y1 - 1));
+        if iy_start > iy_end {
+            return;
+        }
+
+        let [f0, f1, f2] = self.f;
+        if let (Some(hs), true) = (&mut hessians, self.swapped) {
             hs.swap(1, 2);
         }
-        area2 = -area2;
-    }
-
-    let min_x = v0.x.min(v1.x).min(v2.x);
-    let max_x = v0.x.max(v1.x).max(v2.x);
-    let min_y = v0.y.min(v1.y).min(v2.y);
-    let max_y = v0.y.max(v1.y).max(v2.y);
-
-    let total = 0.5 * area2 * (f0 + f1 + f2) / 3.0;
-    let (in_e, out_e) = if min_x >= grid.x_mm.0 && max_x <= grid.x_mm.1 && min_y >= grid.y_mm.0 && max_y <= grid.y_mm.1
-    {
-        (total, 0.0)
-    } else if max_x <= grid.x_mm.0 || min_x >= grid.x_mm.1 || max_y <= grid.y_mm.0 || min_y >= grid.y_mm.1 {
-        return (0.0, total);
-    } else {
-        integrate_triangle_clipped(grid, v0, f0, v1, f1, v2, f2, total)
-    };
-
-    let ix_lo_f = ((min_x - rg.x0) * rg.inv_dx - 0.5).ceil();
-    let ix_hi_f = ((max_x - rg.x0) * rg.inv_dx - 0.5).floor();
-    let iy_lo_f = ((min_y - rg.y0) * rg.inv_dy - 0.5).ceil();
-    let iy_hi_f = ((max_y - rg.y0) * rg.inv_dy - 0.5).floor();
-
-    if ix_hi_f < 0.0 || iy_hi_f < 0.0 || ix_lo_f > rg.max_ix || iy_lo_f > rg.max_iy {
-        return (in_e, out_e);
-    }
-
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let ix_start = ix_lo_f.max(0.0) as usize;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let ix_end = ix_hi_f.min(rg.max_ix) as usize;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let iy_start = iy_lo_f.max(0.0) as usize;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let iy_end = iy_hi_f.min(rg.max_iy) as usize;
-
-    if ix_start > ix_end || iy_start > iy_end {
-        return (in_e, out_e);
-    }
-
-    let tl0 = is_top_left(v1, v2);
-    let tl1 = is_top_left(v2, v0);
-    let tl2 = is_top_left(v0, v1);
-    let inv_area2 = 1.0 / area2;
-    let nx = rg.nx;
-    let x0 = rg.x0;
-    let y_origin = rg.y0;
-    let dx = rg.dx;
-    let dy = rg.dy;
-
-    if let (Some(u_buf), Some([h0, h1, h2])) = (unc_band, corner_hessians) {
-        let e01 = v1 - v0;
-        let e12 = v2 - v1;
-        let e20 = v0 - v2;
-        let q01 = [h0.quad_form(e01), h1.quad_form(e01), h2.quad_form(e01)];
-        let q12 = [h0.quad_form(e12), h1.quad_form(e12), h2.quad_form(e12)];
-        let q20 = [h0.quad_form(e20), h1.quad_form(e20), h2.quad_form(e20)];
+        let edges = [EdgeFn::new(v1, v2), EdgeFn::new(v2, v0), EdgeFn::new(v0, v1)];
+        // The quadratic forms of the three edge vectors in the three corner
+        // Hessians, wanted only with an uncertainty map to draw into.
+        let mut curvature = match (uncertainty, hessians) {
+            (Some(map), Some(hs)) => Some((map, [v1 - v0, v2 - v1, v0 - v2].map(|e| hs.map(|h| h.quad_form(e))))),
+            _ => None,
+        };
 
         for iy in iy_start..=iy_end {
             #[allow(clippy::cast_precision_loss)]
-            let py = y_origin + (iy as f64 + 0.5) * dy;
-            let row = iy * nx;
+            let py = rg.y0 + (iy as f64 + 0.5) * rg.dy;
+            let rows = [edges[0].row(py), edges[1].row(py), edges[2].row(py)];
+            let row = (iy - y0) * rg.nx;
             for ix in ix_start..=ix_end {
                 #[allow(clippy::cast_precision_loss)]
-                let p = Vec2::new(x0 + (ix as f64 + 0.5) * dx, py);
-                let e0 = canonical_edge(v1, v2, p);
-                if e0 < 0.0 || (e0 == 0.0 && !tl0) {
+                let px = rg.x0 + (ix as f64 + 0.5) * rg.dx;
+                let e0 = edges[0].at(rows[0], px);
+                let e1 = edges[1].at(rows[1], px);
+                let e2 = edges[2].at(rows[2], px);
+                if !(edges[0].holds(e0) & edges[1].holds(e1) & edges[2].holds(e2)) {
                     continue;
                 }
-                let e1 = canonical_edge(v2, v0, p);
-                if e1 < 0.0 || (e1 == 0.0 && !tl1) {
-                    continue;
-                }
-                let e2 = canonical_edge(v0, v1, p);
-                if e2 < 0.0 || (e2 == 0.0 && !tl2) {
-                    continue;
-                }
-                let w0 = e0 * inv_area2;
-                let w1 = e1 * inv_area2;
-                let w2 = e2 * inv_area2;
-                let idx = row + ix;
-                values[idx] += w0 * f0 + w1 * f1 + w2 * f2;
-                let s01 = w0 * q01[0] + w1 * q01[1] + w2 * q01[2];
-                let s12 = w0 * q12[0] + w1 * q12[1] + w2 * q12[2];
-                let s20 = w0 * q20[0] + w1 * q20[1] + w2 * q20[2];
-                u_buf[idx] += 0.5 * (w0 * w1 * s01 + w1 * w2 * s12 + w2 * w0 * s20);
-            }
-        }
-    } else {
-        for iy in iy_start..=iy_end {
-            #[allow(clippy::cast_precision_loss)]
-            let py = y_origin + (iy as f64 + 0.5) * dy;
-            let row = iy * nx;
-            for ix in ix_start..=ix_end {
-                #[allow(clippy::cast_precision_loss)]
-                let p = Vec2::new(x0 + (ix as f64 + 0.5) * dx, py);
-                let e0 = canonical_edge(v1, v2, p);
-                if e0 < 0.0 || (e0 == 0.0 && !tl0) {
-                    continue;
-                }
-                let e1 = canonical_edge(v2, v0, p);
-                if e1 < 0.0 || (e1 == 0.0 && !tl1) {
-                    continue;
-                }
-                let e2 = canonical_edge(v0, v1, p);
-                if e2 < 0.0 || (e2 == 0.0 && !tl2) {
-                    continue;
-                }
+                // Most boxes hold a centre that the triangle itself does not, so
+                // the division waits until one is covered.
+                let inv_area2 = 1.0 / self.area2;
                 let w0 = e0 * inv_area2;
                 let w1 = e1 * inv_area2;
                 let w2 = e2 * inv_area2;
                 values[row + ix] += w0 * f0 + w1 * f1 + w2 * f2;
+                if let Some((map, [q01, q12, q20])) = &mut curvature {
+                    let s01 = w0 * q01[0] + w1 * q01[1] + w2 * q01[2];
+                    let s12 = w0 * q12[0] + w1 * q12[1] + w2 * q12[2];
+                    let s20 = w0 * q20[0] + w1 * q20[1] + w2 * q20[2];
+                    map[row + ix] += 0.5 * (w0 * w1 * s01 + w1 * w2 * s12 + w2 * w0 * s20);
+                }
             }
         }
     }
-    (in_e, out_e)
+}
+
+/// What the tubes of one sheet are drawn from, by vertex.
+struct Corners<'a> {
+    points: &'a [Vec2],
+    irradiance: &'a [f64],
+    /// Empty when the tubes are to find their cells themselves.
+    cells: &'a [CellRange],
+    hessians: Option<&'a [Option<Hessian2>]>,
+}
+
+/// Draws one tube on the whole grid and returns its energy on and off the grid.
+#[inline]
+fn add_tube(
+    grid: &MapGrid,
+    rg: &RasterGrid,
+    values: &mut [f64],
+    uncertainty: Option<&mut [f64]>,
+    corners: &Corners<'_>,
+    tri: [u32; 3],
+    is_fold: bool,
+) -> (f64, f64) {
+    let at = tri.map(|v| v as usize);
+    let Some(tri) = Oriented::new(at.map(|v| corners.points[v]), at.map(|v| corners.irradiance[v])) else {
+        return (0.0, 0.0);
+    };
+    let shares = tri.integrate(grid);
+    if corners.cells.is_empty() || !CellRange::miss(at.map(|v| &corners.cells[v])) {
+        let hessians = match corners.hessians {
+            Some(hs) if !is_fold => at_all(hs, at),
+            _ => None,
+        };
+        tri.draw(rg, 0, grid.ny, values, uncertainty, hessians);
+    }
+    shares
+}
+
+/// The fits at the three corners `at`, when every one of them has a fit.
+#[inline]
+fn at_all(hessians: &[Option<Hessian2>], at: [usize; 3]) -> Option<[Hessian2; 3]> {
+    Some([hessians[at[0]]?, hessians[at[1]]?, hessians[at[2]]?])
 }
 
 /// Rasterizes a linear triangle additively onto `values` (and optional
@@ -1960,127 +2072,14 @@ fn rasterize_triangle_in_band(
     unc_band: Option<&mut [f64]>,
     v0: Vec2,
     f0: f64,
-    mut v1: Vec2,
-    mut f1: f64,
-    mut v2: Vec2,
-    mut f2: f64,
-    mut corner_hessians: Option<[Hessian2; 3]>,
+    v1: Vec2,
+    f1: f64,
+    v2: Vec2,
+    f2: f64,
+    corner_hessians: Option<[Hessian2; 3]>,
 ) {
-    let mut area2 = (v1.x - v0.x) * (v2.y - v0.y) - (v1.y - v0.y) * (v2.x - v0.x);
-    if area2.abs() <= 2.0 * DEGENERATE_AREA_ABS_EPS {
-        return;
-    }
-    // Orient CCW so all three interior edge functions are non-negative.
-    if area2 < 0.0 {
-        std::mem::swap(&mut v1, &mut v2);
-        std::mem::swap(&mut f1, &mut f2);
-        if let Some(ref mut hs) = corner_hessians {
-            hs.swap(1, 2);
-        }
-        area2 = -area2;
-    }
-
-    let min_x = v0.x.min(v1.x).min(v2.x);
-    let max_x = v0.x.max(v1.x).max(v2.x);
-    let min_y = v0.y.min(v1.y).min(v2.y);
-    let max_y = v0.y.max(v1.y).max(v2.y);
-
-    let ix_lo_f = ((min_x - rg.x0) * rg.inv_dx - 0.5).ceil();
-    let ix_hi_f = ((max_x - rg.x0) * rg.inv_dx - 0.5).floor();
-    let iy_lo_f = ((min_y - rg.y0) * rg.inv_dy - 0.5).ceil();
-    let iy_hi_f = ((max_y - rg.y0) * rg.inv_dy - 0.5).floor();
-
-    if ix_hi_f < 0.0 || iy_hi_f < 0.0 || ix_lo_f > rg.max_ix || iy_lo_f > rg.max_iy {
-        return;
-    }
-
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let ix_start = ix_lo_f.max(0.0) as usize;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let ix_end = ix_hi_f.min(rg.max_ix) as usize;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let iy_start = (iy_lo_f.max(0.0) as usize).max(y0);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let iy_end = (iy_hi_f.min(rg.max_iy) as usize).min(y1 - 1);
-
-    if ix_start > ix_end || iy_start > iy_end {
-        return;
-    }
-
-    let tl0 = is_top_left(v1, v2);
-    let tl1 = is_top_left(v2, v0);
-    let tl2 = is_top_left(v0, v1);
-    let inv_area2 = 1.0 / area2;
-    let nx = rg.nx;
-    let x0 = rg.x0;
-    let y_origin = rg.y0;
-    let dx = rg.dx;
-    let dy = rg.dy;
-
-    if let (Some(u_buf), Some([h0, h1, h2])) = (unc_band, corner_hessians) {
-        let e01 = v1 - v0;
-        let e12 = v2 - v1;
-        let e20 = v0 - v2;
-        let q01 = [h0.quad_form(e01), h1.quad_form(e01), h2.quad_form(e01)];
-        let q12 = [h0.quad_form(e12), h1.quad_form(e12), h2.quad_form(e12)];
-        let q20 = [h0.quad_form(e20), h1.quad_form(e20), h2.quad_form(e20)];
-
-        for iy in iy_start..=iy_end {
-            #[allow(clippy::cast_precision_loss)]
-            let py = y_origin + (iy as f64 + 0.5) * dy;
-            let local_row = (iy - y0) * nx;
-            for ix in ix_start..=ix_end {
-                #[allow(clippy::cast_precision_loss)]
-                let p = Vec2::new(x0 + (ix as f64 + 0.5) * dx, py);
-                let e0 = canonical_edge(v1, v2, p);
-                if e0 < 0.0 || (e0 == 0.0 && !tl0) {
-                    continue;
-                }
-                let e1 = canonical_edge(v2, v0, p);
-                if e1 < 0.0 || (e1 == 0.0 && !tl1) {
-                    continue;
-                }
-                let e2 = canonical_edge(v0, v1, p);
-                if e2 < 0.0 || (e2 == 0.0 && !tl2) {
-                    continue;
-                }
-                let w0 = e0 * inv_area2;
-                let w1 = e1 * inv_area2;
-                let w2 = e2 * inv_area2;
-                let idx = local_row + ix;
-                val_band[idx] += w0 * f0 + w1 * f1 + w2 * f2;
-                let s01 = w0 * q01[0] + w1 * q01[1] + w2 * q01[2];
-                let s12 = w0 * q12[0] + w1 * q12[1] + w2 * q12[2];
-                let s20 = w0 * q20[0] + w1 * q20[1] + w2 * q20[2];
-                u_buf[idx] += 0.5 * (w0 * w1 * s01 + w1 * w2 * s12 + w2 * w0 * s20);
-            }
-        }
-    } else {
-        for iy in iy_start..=iy_end {
-            #[allow(clippy::cast_precision_loss)]
-            let py = y_origin + (iy as f64 + 0.5) * dy;
-            let local_row = (iy - y0) * nx;
-            for ix in ix_start..=ix_end {
-                #[allow(clippy::cast_precision_loss)]
-                let p = Vec2::new(x0 + (ix as f64 + 0.5) * dx, py);
-                let e0 = canonical_edge(v1, v2, p);
-                if e0 < 0.0 || (e0 == 0.0 && !tl0) {
-                    continue;
-                }
-                let e1 = canonical_edge(v2, v0, p);
-                if e1 < 0.0 || (e1 == 0.0 && !tl1) {
-                    continue;
-                }
-                let e2 = canonical_edge(v0, v1, p);
-                if e2 < 0.0 || (e2 == 0.0 && !tl2) {
-                    continue;
-                }
-                let w0 = e0 * inv_area2;
-                let w1 = e1 * inv_area2;
-                let w2 = e2 * inv_area2;
-                val_band[local_row + ix] += w0 * f0 + w1 * f1 + w2 * f2;
-            }
-        }
+    if let Some(tri) = Oriented::new([v0, v1, v2], [f0, f1, f2]) {
+        tri.draw(rg, y0, y1, val_band, unc_band, corner_hessians);
     }
 }
 
@@ -2204,17 +2203,6 @@ fn clip_half_plane(input: &[ClipVert], output: &mut [ClipVert; 8], signed_dist: 
         prev_d = curr_d;
     }
     out_len
-}
-
-/// Evaluates the signed edge function `(b - a) × (p - a)` using a canonical
-/// endpoint ordering so that `canonical_edge(b, a, p) == -canonical_edge(a, b, p)`
-/// bit-for-bit in IEEE-754 arithmetic.
-#[inline]
-fn canonical_edge(a: Vec2, b: Vec2, p: Vec2) -> f64 {
-    let swap = b.x < a.x || (b.x == a.x && b.y < a.y);
-    let (lo, hi) = if swap { (b, a) } else { (a, b) };
-    let val = (hi.x - lo.x) * (p.y - lo.y) - (hi.y - lo.y) * (p.x - lo.x);
-    if swap { -val } else { val }
 }
 
 /// Top-left edge tie-breaker for a CCW triangle edge `a -> b` (with `+y` up):

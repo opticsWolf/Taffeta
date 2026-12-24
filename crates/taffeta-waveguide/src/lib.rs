@@ -24,6 +24,8 @@
 //! - `cwbvh` — the same seam over the `obvhs` crate's eight-wide compressed
 //!   BVH (`ObvhsBroadPhase`), behind the `obvhs` cargo feature: the measuring
 //!   stick of `docs/obvhs-broadphase-report.md`, not the default.
+//! - [`wide`] — the same seam over a tree with several boxes at a node, walked
+//!   nearest box first ([`WideBvh`]); see `docs/wide-bvh-report.md`.
 //! - [`trace`] — the branching tracer: a work stack of weighted rays, exact
 //!   [`TraceMode::Deterministic`] branching or
 //!   [`TraceMode::RussianRoulette`] (with unbiased [`CutoffPolicy::Roulette`]
@@ -112,6 +114,7 @@ pub mod source;
 pub mod trace;
 mod trace_diff;
 pub mod weight_window;
+pub mod wide;
 
 pub use assembly::{AssembledPart, Assembly, AssemblyBuilder, FaceRef, Joint, PartFace};
 pub use beam::{
@@ -181,3 +184,4 @@ pub use weight_window::{
     DEFAULT_MIN_SURVIVAL, DEFAULT_TARGET_FRACTION, DEFAULT_WINDOW_SIZE, GuideAdjointImportance, ImportanceQuery,
     SplitStats, WeightWindowConfig,
 };
+pub use wide::WideBvh;

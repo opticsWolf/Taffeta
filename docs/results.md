@@ -3712,6 +3712,11 @@ Things a later revision should pick up:
   measured before those points got their own seed domain (`4974c6a3`). The
   [small-items report](followup-small-items-report.md) lists the
   repeated values; none changes a verdict. Two long sweeps are still to be run.
+- The wide-BVH and tube-raster experiments are done ([F11 report](wide-bvh-report.md)).
+  `WideBvh`, four boxes at a node and walked by entry distance, replaces the open
+  "hybrid walk" item of §5.23. It is opt-in, bit-identical to the linear scan and does not lose
+  on the cascade. The single-threaded tube map costs 9.5 % of the trace, from 10.6 %, so
+  the 15.6 % and 47.0 % rows of L2 are out of date (now 9.5 % and 38 %).
 - The facet-array times quoted from milestone report §17.4, §17.5 and §17.9 (14.8,
   26.1, 13.4, 22.43 and 169.33 ms among them) predate the coupler fix `bd4f01d`. The
   seeded batch counts and errors in those tables have changed too. Both were repeated

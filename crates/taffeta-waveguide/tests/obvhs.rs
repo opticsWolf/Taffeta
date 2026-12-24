@@ -18,7 +18,9 @@
 mod scene;
 
 use taffeta_core::{Ray, Vec3};
-use taffeta_waveguide::{BroadPhase, Bvh, LinearScan, ObvhsBroadPhase, Rng, Scene, TraceConfig, TraceResult, Tracer};
+use taffeta_waveguide::{
+    BroadPhase, Bvh, LinearScan, ObvhsBroadPhase, Rng, Scene, TraceConfig, TraceResult, Tracer, WideBvh,
+};
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -83,6 +85,16 @@ fn install(scene: &mut Scene, search: &str) {
             scene.set_broad_phase(Box::new(tree));
             "bvh"
         }
+        "wide4" => {
+            let tree = WideBvh::<4>::with_min_surfaces(scene.surfaces(), 0);
+            scene.set_broad_phase(Box::new(tree));
+            "wide bvh"
+        }
+        "wide8" => {
+            let tree = WideBvh::<8>::with_min_surfaces(scene.surfaces(), 0);
+            scene.set_broad_phase(Box::new(tree));
+            "wide bvh"
+        }
         "obvhs-wide" => {
             let tree = ObvhsBroadPhase::with_span_split(scene.surfaces(), 0);
             scene.set_broad_phase(Box::new(tree));
@@ -132,7 +144,7 @@ fn agree_on_every_ray(facets: usize, rays: usize) -> TestResult {
             "{facets} facets at t_min {t_min}: only {hits} of {} probes hit",
             probes.len()
         );
-        for search in ["bvh", "obvhs", "obvhs-wide"] {
+        for search in ["bvh", "obvhs", "obvhs-wide", "wide4", "wide8"] {
             install(&mut indexed, search);
             for (index, ray) in probes.iter().enumerate() {
                 let found = indexed.nearest(ray, t_min, &mut scratch)?;

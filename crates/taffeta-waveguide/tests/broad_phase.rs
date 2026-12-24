@@ -28,7 +28,7 @@ use taffeta_core::{Aperture, Coating, Frame, Geometry, Ray, Surface, Vec3};
 use taffeta_waveguide::ObvhsBroadPhase;
 use taffeta_waveguide::{
     Aabb, BoundKind, Bvh, CascadeBuilder, DEFAULT_MIN_SURFACES, EdgeWalls, Error, MirrorSpec, Plate, PupilGrid, Rng,
-    Scene, SceneSurface, SlabBuilder, SurfaceRole, TraceConfig, TraceResult, Tracer, surface_bounds,
+    Scene, SceneSurface, SlabBuilder, SurfaceRole, TraceConfig, TraceResult, Tracer, WideBvh, surface_bounds,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -290,6 +290,25 @@ fn force_bvh(scene: &mut Scene) {
     );
 }
 
+/// Installs the wide tree walked by entry distance, whatever the scene's size.
+fn force_wide<const N: usize>(scene: &mut Scene) {
+    scene.set_broad_phase(Box::new(WideBvh::<N>::with_min_surfaces(scene.surfaces(), 0)));
+    assert_eq!(scene.broad_phase().name(), "wide bvh", "the wide tree under test");
+}
+
+/// Puts one search on a scene.
+type Install = fn(&mut Scene);
+
+/// The trees every build of the crate has, and how each is installed. Three
+/// children at a node is not a sensible choice; it is here because it leaves
+/// nodes partly filled in other places than four and eight do.
+const TREES: [(&str, Install); 4] = [
+    ("bvh", force_bvh),
+    ("wide 3", force_wide::<3>),
+    ("wide 4", force_wide::<4>),
+    ("wide 8", force_wide::<8>),
+];
+
 /// Installs the `obvhs` wide tree over the scene whatever its size, so the
 /// comparison is against that search and not against the scan either way.
 #[cfg(feature = "obvhs")]
@@ -327,37 +346,44 @@ fn the_hierarchy_answers_exactly_what_the_linear_scan_answers() -> TestResult {
                 .iter()
                 .map(|ray| scene.nearest(ray, t_min, &mut scratch))
                 .collect::<core::result::Result<Vec<_>, _>>()?;
-            force_bvh(&mut scene);
-            let mut hits = 0;
-            for (index, ray) in rays.iter().enumerate() {
-                let found = scene.nearest(ray, t_min, &mut scratch)?;
-                let expected = &scanned[index];
-                match (expected, &found) {
-                    (None, None) => {}
-                    (Some((want_id, want_hit)), Some((got_id, got_hit))) => {
-                        assert_eq!(
-                            *want_id, *got_id,
-                            "{label} at t_min {t_min}: ray {index} met a different surface"
-                        );
-                        assert_eq!(
-                            want_hit.global.t.to_bits(),
-                            got_hit.global.t.to_bits(),
-                            "{label} at t_min {t_min}: ray {index} met surface {want_id} at a different t"
-                        );
-                        assert_eq!(want_hit, got_hit, "{label} at t_min {t_min}: ray {index} hit differs");
-                        hits += 1;
-                    }
-                    (want, got) => {
-                        panic!("{label} at t_min {t_min}: ray {index} disagreed: scan {want:?}, hierarchy {got:?}")
+            for (tree, install) in TREES {
+                install(&mut scene);
+                let mut hits = 0;
+                for (index, ray) in rays.iter().enumerate() {
+                    let found = scene.nearest(ray, t_min, &mut scratch)?;
+                    let expected = &scanned[index];
+                    match (expected, &found) {
+                        (None, None) => {}
+                        (Some((want_id, want_hit)), Some((got_id, got_hit))) => {
+                            assert_eq!(
+                                *want_id, *got_id,
+                                "{label}, {tree} at t_min {t_min}: ray {index} met a different surface"
+                            );
+                            assert_eq!(
+                                want_hit.global.t.to_bits(),
+                                got_hit.global.t.to_bits(),
+                                "{label}, {tree} at t_min {t_min}: ray {index} met surface {want_id} at a different t"
+                            );
+                            assert_eq!(
+                                want_hit, got_hit,
+                                "{label}, {tree} at t_min {t_min}: ray {index} hit differs"
+                            );
+                            hits += 1;
+                        }
+                        (want, got) => {
+                            panic!(
+                                "{label}, {tree} at t_min {t_min}: ray {index} disagreed: scan {want:?}, hierarchy {got:?}"
+                            )
+                        }
                     }
                 }
+                // The fixture must actually exercise the search, not just escape.
+                assert!(
+                    hits > rays.len() / 2,
+                    "{label}, {tree} at t_min {t_min}: only {hits} of {} rays hit",
+                    rays.len()
+                );
             }
-            // The fixture must actually exercise the search, not just escape.
-            assert!(
-                hits > rays.len() / 2,
-                "{label} at t_min {t_min}: only {hits} of {} rays hit",
-                rays.len()
-            );
         }
     }
     Ok(())
@@ -370,29 +396,31 @@ fn the_ledger_of_a_trace_is_bitwise_the_same_either_way() -> TestResult {
         let rays: Vec<Ray> = rays.into_iter().take(400).collect();
         scene.use_linear_scan();
         let scanned = Tracer::new(&scene, &config).trace(&rays)?;
-        force_bvh(&mut scene);
-        let traced = Tracer::new(&scene, &config).trace(&rays)?;
-        assert_eq!(scanned.len(), traced.len());
-        for (index, (linear, tree)) in scanned.iter().zip(&traced).enumerate() {
-            assert_eq!(
-                ledger(linear),
-                ledger(tree),
-                "{label}: ray {index} booked a different ledger\n{linear:?}\n{tree:?}"
-            );
-            assert_eq!(
-                linear.detector_hits, tree.detector_hits,
-                "{label}: ray {index} detector hits"
-            );
-            assert_eq!(
-                linear.interactions, tree.interactions,
-                "{label}: ray {index} interactions"
-            );
-            assert_eq!(linear.tir_count, tree.tir_count, "{label}: ray {index} TIRs");
-            assert_eq!(linear.max_depth, tree.max_depth, "{label}: ray {index} depth");
+        for (name, install) in TREES {
+            install(&mut scene);
+            let traced = Tracer::new(&scene, &config).trace(&rays)?;
+            assert_eq!(scanned.len(), traced.len());
+            for (index, (linear, tree)) in scanned.iter().zip(&traced).enumerate() {
+                assert_eq!(
+                    ledger(linear),
+                    ledger(tree),
+                    "{label}, {name}: ray {index} booked a different ledger\n{linear:?}\n{tree:?}"
+                );
+                assert_eq!(
+                    linear.detector_hits, tree.detector_hits,
+                    "{label}, {name}: ray {index} detector hits"
+                );
+                assert_eq!(
+                    linear.interactions, tree.interactions,
+                    "{label}, {name}: ray {index} interactions"
+                );
+                assert_eq!(linear.tir_count, tree.tir_count, "{label}, {name}: ray {index} TIRs");
+                assert_eq!(linear.max_depth, tree.max_depth, "{label}, {name}: ray {index} depth");
+            }
+            // And something did reach a detector: an empty ledger agrees with itself.
+            let delivered: f64 = traced.iter().map(|result| result.delivered).sum();
+            assert!(delivered > 0.0, "{label}, {name}: nothing reached a detector");
         }
-        // And something did reach a detector: an empty ledger agrees with itself.
-        let delivered: f64 = traced.iter().map(|result| result.delivered).sum();
-        assert!(delivered > 0.0, "{label}: nothing reached a detector");
     }
     Ok(())
 }
@@ -912,8 +940,10 @@ fn a_tie_goes_to_the_lower_surface_id_whichever_search_finds_it() -> TestResult 
     let mut scratch = Vec::new();
     scene.use_linear_scan();
     assert_eq!(scene.nearest_id(&ray, T_MIN, &mut scratch)?, Some(0));
-    force_bvh(&mut scene);
-    assert_eq!(scene.nearest_id(&ray, T_MIN, &mut scratch)?, Some(0));
+    for (tree, install) in TREES {
+        install(&mut scene);
+        assert_eq!(scene.nearest_id(&ray, T_MIN, &mut scratch)?, Some(0), "{tree}");
+    }
 
     // Two of them, at a different z, and a nearer one in front: the front one
     // wins and not the tie.
@@ -923,8 +953,10 @@ fn a_tie_goes_to_the_lower_surface_id_whichever_search_finds_it() -> TestResult 
     scene.push(coincident(1.0)?);
     scene.use_linear_scan();
     assert_eq!(scene.nearest_id(&ray, T_MIN, &mut scratch)?, Some(2));
-    force_bvh(&mut scene);
-    assert_eq!(scene.nearest_id(&ray, T_MIN, &mut scratch)?, Some(2));
+    for (tree, install) in TREES {
+        install(&mut scene);
+        assert_eq!(scene.nearest_id(&ray, T_MIN, &mut scratch)?, Some(2), "{tree}");
+    }
     Ok(())
 }
 
