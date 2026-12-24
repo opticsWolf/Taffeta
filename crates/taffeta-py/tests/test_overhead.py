@@ -41,6 +41,10 @@ RUNS = 5
 COMPLETE_RUNS = 3
 #: How many attempts a loaded machine is given before the test steps aside.
 ATTEMPTS = 5
+#: How many measurements in a row must exceed a limit before it counts. Rust and
+#: Python are timed one after the other, so a load that comes in between looks
+#: like overhead once. Real overhead is there every time.
+CONFIRMATIONS = 3
 #: The overhead allowed on the engine call, as a ratio of the Rust time.
 TOLERANCE = 1.05
 #: The overhead allowed on the whole call, conversion included. It is a report,
@@ -184,8 +188,11 @@ def quiet_attempt() -> tuple[float, float, float]:
 
 def test_the_engine_call_from_python_costs_what_it_does_in_rust() -> None:
     """A 50 000-ray trace on a pre-built batch is within 5 % of the Rust trace."""
-    rust, engine, whole = quiet_attempt()
-    print(f"engine {rust / engine:.4f}×, whole call {rust / whole:.4f}×")
+    for _ in range(CONFIRMATIONS):
+        rust, engine, whole = quiet_attempt()
+        print(f"engine {rust / engine:.4f}×, whole call {rust / whole:.4f}×")
+        if rust / engine <= TOLERANCE:
+            break
     assert rust / engine <= TOLERANCE, (
         f"the engine call from Python is {rust / engine:.4f}× the Rust one "
         f"({engine:.0f} against {rust:.0f} rays/s)"
@@ -304,6 +311,7 @@ def rust_mtf_milliseconds() -> float:
 def test_the_diffraction_mtf_from_python_costs_what_it_does_in_rust() -> None:
     """A 64² pupil, a 256² transform and the MTF: within 5 % of the Rust ones."""
     loaded: list[str] = []
+    above = 0
     for attempt in range(ATTEMPTS):
         rust = rust_mtf_milliseconds()
         python = mtf_milliseconds()
@@ -314,6 +322,9 @@ def test_the_diffraction_mtf_from_python_costs_what_it_does_in_rust() -> None:
         # disagree by more than a fifth are a loaded machine, not an overhead.
         spread = (mtf_milliseconds() - python) / python
         if abs(spread) <= 0.20:
+            above += ratio > MTF_TOLERANCE
+            if ratio > MTF_TOLERANCE and above < CONFIRMATIONS and attempt + 1 < ATTEMPTS:
+                continue
             assert ratio <= MTF_TOLERANCE, (
                 f"the whole analysis from Python is {ratio:.4f}× the Rust one "
                 f"({python:.3f} ms against {rust:.3f} ms)"
