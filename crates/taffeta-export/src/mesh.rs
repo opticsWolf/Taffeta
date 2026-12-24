@@ -1,3 +1,7 @@
+//! Triangle meshes of analytic surfaces at the fixed resolution of a display.
+//!
+//! The meshes with a stated error are in [`crate::refine`].
+
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -22,6 +26,56 @@ pub struct Mesh {
     pub triangles: Vec<[u32; 3]>,
     /// First wall triangle, if the mesh closes a pair of surfaces.
     pub wall_start: Option<usize>,
+    /// First vertex of the second cap, if the mesh closes a pair of surfaces.
+    pub back_start: Option<usize>,
+}
+
+impl Mesh {
+    /// Whether every edge is shared by two triangles that run along it in
+    /// opposite directions: closed, without a gap, and wound one way.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        let mut edges = BTreeMap::<(u32, u32), (u32, i32)>::new();
+        for &[a, b, c] in &self.triangles {
+            for (u, v) in [(a, b), (b, c), (c, a)] {
+                let (count, turn) = edges.entry((u.min(v), u.max(v))).or_default();
+                *count += 1;
+                *turn += if u < v { 1 } else { -1 };
+            }
+        }
+        !edges.is_empty() && edges.values().all(|&state| state == (2, 0))
+    }
+
+    /// The enclosed volume in mm³, positive when the triangles of a closed mesh
+    /// are wound outwards.
+    #[must_use]
+    pub fn signed_volume_mm3(&self) -> f64 {
+        let Some(origin) = self.vertices.first().map(|vertex| vertex.position) else {
+            return 0.0;
+        };
+        let point = |i: u32| self.vertices[i as usize].position - origin;
+        let six = |&[a, b, c]: &[u32; 3]| point(a).dot(&point(b).cross(&point(c)));
+        self.triangles.iter().map(six).sum::<f64>() / 6.0
+    }
+
+    /// The smallest distance in mm between the two rims of a solid along
+    /// `direction`, a unit vector. Negative when the two faces cross.
+    #[must_use]
+    pub fn rim_thickness_mm(&self, direction: Vec3) -> Option<f64> {
+        let back = self.back_start?;
+        let mut least: Option<f64> = None;
+        for triangle in &self.triangles[self.wall_start?..] {
+            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                let (a, b) = (triangle[i] as usize, triangle[j] as usize);
+                if (a < back) != (b < back) {
+                    let gap = self.vertices[a.max(b)].position - self.vertices[a.min(b)].position;
+                    let gap = gap.dot(&direction);
+                    least = Some(least.map_or(gap, |old| old.min(gap)));
+                }
+            }
+        }
+        least
+    }
 }
 
 /// Visible radius in mm for a surface with no prescribed aperture.
@@ -43,19 +97,27 @@ pub fn lens_solid(front: &Surface, back: &Surface) -> Result<Mesh> {
     let segments = resolution(front).max(resolution(back));
     let mut solid = sample(front, segments)?;
     let mut rear = sample(back, segments)?;
+    face_outwards(front, back, &mut solid.triangles, &mut rear.triangles);
+    join(solid, rear)
+}
+
+/// Winds two caps, both counter-clockwise about their own `+z`, outwards.
+pub(crate) fn face_outwards(front: &Surface, back: &Surface, first: &mut [[u32; 3]], second: &mut [[u32; 3]]) {
     let axis = back.frame.origin() - front.frame.origin();
     if axis.dot(&front.frame.axis()) >= 0.0 {
-        reverse(&mut solid.triangles);
+        reverse(first);
     }
     if axis.dot(&back.frame.axis()) < 0.0 {
-        reverse(&mut rear.triangles);
+        reverse(second);
     }
+}
+
+/// Closes two outward caps with a wall between their rims.
+pub(crate) fn join(mut solid: Mesh, rear: Mesh) -> Result<Mesh> {
     let front_rims = boundaries(&solid);
     let back_rims = boundaries(&rear);
     if front_rims.len() != back_rims.len() || front_rims.is_empty() {
-        return Err(Error::InvalidSurface(
-            "lens caps have incompatible rims".into(),
-        ));
+        return Err(Error::InvalidSurface("lens caps have incompatible rims".into()));
     }
     let offset = solid.vertices.len() as u32;
     solid.vertices.extend(rear.vertices);
@@ -63,6 +125,7 @@ pub fn lens_solid(front: &Surface, back: &Surface) -> Result<Mesh> {
         .triangles
         .extend(rear.triangles.into_iter().map(|t| t.map(|i| i + offset)));
     solid.wall_start = Some(solid.triangles.len());
+    solid.back_start = Some(offset as usize);
     for (a, mut b) in front_rims.iter().zip(back_rims) {
         b.reverse();
         for index in &mut b {
@@ -70,8 +133,7 @@ pub fn lens_solid(front: &Surface, back: &Surface) -> Result<Mesh> {
         }
         let start = solid.vertices[a[0] as usize].position;
         let nearest = b.iter().enumerate().min_by(|(_, i), (_, j)| {
-            let distance =
-                |index: u32| (solid.vertices[index as usize].position - start).norm_squared();
+            let distance = |index: u32| (solid.vertices[index as usize].position - start).norm_squared();
             distance(**i).total_cmp(&distance(**j))
         });
         if let Some((index, _)) = nearest {
@@ -113,9 +175,7 @@ fn boundaries(mesh: &Mesh) -> Vec<Vec<u32>> {
     let perimeter = |rim: &[u32]| {
         rim.iter()
             .zip(rim.iter().cycle().skip(1))
-            .map(|(&a, &b)| {
-                (mesh.vertices[a as usize].position - mesh.vertices[b as usize].position).norm()
-            })
+            .map(|(&a, &b)| (mesh.vertices[a as usize].position - mesh.vertices[b as usize].position).norm())
             .sum::<f64>()
     };
     rims.sort_by(|a, b| perimeter(b).total_cmp(&perimeter(a)));
@@ -140,9 +200,7 @@ fn join_rims(triangles: &mut Vec<[u32; 3]>, a: &[u32], b: &[u32]) {
 fn resolution(surface: &Surface) -> usize {
     let aperture = surface.aperture.as_ref();
     let radius = aperture.map_or(UNBOUNDED_RADIUS_MM, Aperture::max_radial_extent);
-    let center = aperture.map_or(Vec2::zeros(), |a| {
-        Vec2::new(a.decenter_x_mm, a.decenter_y_mm)
-    });
+    let center = aperture.map_or(Vec2::zeros(), |a| Vec2::new(a.decenter_x_mm, a.decenter_y_mm));
     let mut curvature = surface.geometry.paraxial_curvature().abs();
     let base = surface.geometry.sag_gradient(center.x, center.y);
     if let Some((dx, dy)) = base {
@@ -158,63 +216,82 @@ fn resolution(surface: &Surface) -> usize {
     (radius / spacing).ceil().clamp(1.0, 32.0) as usize
 }
 
+/// A triangulated aperture in the plane, about the aperture's own centre.
 #[derive(Default)]
-struct Layout {
-    points: Vec<Vec2>,
-    triangles: Vec<[u32; 3]>,
+pub(crate) struct Layout {
+    pub(crate) points: Vec<Vec2>,
+    pub(crate) triangles: Vec<[u32; 3]>,
 }
 
 fn sample(surface: &Surface, segments: usize) -> Result<Mesh> {
-    let fallback = Aperture::circular(UNBOUNDED_RADIUS_MM);
-    let aperture = surface.aperture.as_ref().unwrap_or(&fallback);
-    let center = Vec2::new(aperture.decenter_x_mm, aperture.decenter_y_mm);
-    let sectors = (segments * 8).clamp(24, 128);
-    let layout = if aperture.is_obscuration {
-        obscuration(&aperture.shape, sectors)?
+    let aperture = aperture_of(surface);
+    let subdivisions = if aperture.is_obscuration {
+        2
     } else {
-        match &aperture.shape {
-            ApertureShape::Circular { radius_mm } => {
-                polar(Vec2::repeat(*radius_mm), 0.0, segments, sectors)
-            }
-            ApertureShape::Elliptical {
-                semi_axis_x_mm,
-                semi_axis_y_mm,
-            } => polar(
-                Vec2::new(*semi_axis_x_mm, *semi_axis_y_mm),
-                0.0,
-                segments,
-                sectors,
-            ),
-            ApertureShape::Annular {
-                inner_radius_mm,
-                outer_radius_mm,
-            } => polar(
-                Vec2::repeat(*outer_radius_mm),
-                inner_radius_mm / outer_radius_mm,
-                segments,
-                sectors,
-            ),
-            ApertureShape::Rectangular {
-                half_width_mm,
-                half_height_mm,
-            } => rectangle(Vec2::new(*half_width_mm, *half_height_mm), segments),
-            ApertureShape::Polygonal { vertices } => {
-                let points = vertices.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
-                polygon(points, &[], segments.ilog2().min(3))?
-            }
-        }
+        segments.ilog2().min(3)
     };
+    let layout = lay_out(&aperture, segments, (segments * 8).clamp(24, 128), subdivisions)?;
+    lift(surface, &aperture, layout)
+}
+
+/// The aperture to draw: the surface's own, or a finite one where it has none.
+pub(crate) fn aperture_of(surface: &Surface) -> Aperture {
+    surface
+        .aperture
+        .clone()
+        .unwrap_or_else(|| Aperture::circular(UNBOUNDED_RADIUS_MM))
+}
+
+/// Triangulates an aperture: `segments` rings or steps, `sectors` around a
+/// round one, and `subdivisions` halvings of a polygon or an obscuration.
+pub(crate) fn lay_out(aperture: &Aperture, segments: usize, sectors: usize, subdivisions: u32) -> Result<Layout> {
+    if aperture.is_obscuration {
+        return obscuration(&aperture.shape, sectors, subdivisions);
+    }
+    Ok(match &aperture.shape {
+        ApertureShape::Circular { radius_mm } => polar(Vec2::repeat(*radius_mm), 0.0, segments, sectors),
+        ApertureShape::Elliptical {
+            semi_axis_x_mm,
+            semi_axis_y_mm,
+        } => polar(Vec2::new(*semi_axis_x_mm, *semi_axis_y_mm), 0.0, segments, sectors),
+        ApertureShape::Annular {
+            inner_radius_mm,
+            outer_radius_mm,
+        } => polar(
+            Vec2::repeat(*outer_radius_mm),
+            inner_radius_mm / outer_radius_mm,
+            segments,
+            sectors,
+        ),
+        ApertureShape::Rectangular {
+            half_width_mm,
+            half_height_mm,
+        } => rectangle(Vec2::new(*half_width_mm, *half_height_mm), segments),
+        ApertureShape::Polygonal { vertices } => {
+            let points = vertices.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
+            polygon(points, &[], subdivisions)?
+        }
+    })
+}
+
+/// The point of the surface over `(x, y)`, in its own frame.
+pub(crate) fn on_surface(surface: &Surface, point: Vec2) -> Result<Vec3> {
+    let z = surface
+        .geometry
+        .sag(point.x, point.y)
+        .filter(|z| z.is_finite())
+        .ok_or(Error::GeometryOutsideAperture)?;
+    Ok(point.push(z))
+}
+
+/// Puts a triangulated aperture on its surface, in world coordinates.
+pub(crate) fn lift(surface: &Surface, aperture: &Aperture, layout: Layout) -> Result<Mesh> {
+    let center = Vec2::new(aperture.decenter_x_mm, aperture.decenter_y_mm);
     let vertices = layout
         .points
         .into_iter()
         .map(|point| {
-            let point = point + center;
-            let z = surface
-                .geometry
-                .sag(point.x, point.y)
-                .filter(|z| z.is_finite())
-                .ok_or(Error::GeometryOutsideAperture)?;
-            let local = point.push(z);
+            let local = on_surface(surface, point + center)?;
             let normal = surface
                 .geometry
                 .normal(&local)
@@ -230,6 +307,7 @@ fn sample(surface: &Surface, segments: usize) -> Result<Mesh> {
         vertices,
         triangles: layout.triangles,
         wall_start: None,
+        back_start: None,
     })
 }
 
@@ -292,11 +370,9 @@ fn polar(axes: Vec2, inner: f64, rings: usize, sectors: usize) -> Layout {
     layout
 }
 
-fn obscuration(shape: &ApertureShape, sectors: usize) -> Result<Layout> {
+fn obscuration(shape: &ApertureShape, sectors: usize, subdivisions: u32) -> Result<Layout> {
     let (rim, inner_disk): (Vec<Vec2>, Option<f64>) = match shape {
-        ApertureShape::Circular { radius_mm } => {
-            (circle(Vec2::repeat(*radius_mm), sectors).collect(), None)
-        }
+        ApertureShape::Circular { radius_mm } => (circle(Vec2::repeat(*radius_mm), sectors).collect(), None),
         ApertureShape::Elliptical {
             semi_axis_x_mm,
             semi_axis_y_mm,
@@ -323,15 +399,12 @@ fn obscuration(shape: &ApertureShape, sectors: usize) -> Result<Layout> {
             ],
             None,
         ),
-        ApertureShape::Polygonal { vertices } => (
-            vertices.iter().map(|&(x, y)| Vec2::new(x, y)).collect(),
-            None,
-        ),
+        ApertureShape::Polygonal { vertices } => (vertices.iter().map(|&(x, y)| Vec2::new(x, y)).collect(), None),
     };
     let radius = (rim.iter().map(Vec2::norm).fold(0.0, f64::max) * 1.2).max(UNBOUNDED_RADIUS_MM);
     let mut points: Vec<_> = circle(Vec2::repeat(radius), sectors).collect();
     points.extend(rim);
-    let mut layout = polygon(points, &[sectors], 2)?;
+    let mut layout = polygon(points, &[sectors], subdivisions)?;
     if let Some(radius) = inner_disk {
         let disk = polar(Vec2::repeat(radius), 0.0, 4, sectors);
         let offset = layout.points.len() as u32;

@@ -26,7 +26,7 @@ use taffeta_view::colour::Source;
 use taffeta_view::editing::{History, Model};
 use taffeta_view::preferences::{ConfigDocument, Preferences};
 use taffeta_view::presets::Preset;
-use taffeta_view::{Pick, RaySet, ViewScene};
+use taffeta_view::{Pick, Picking, RaySet, ViewScene};
 use viewport::{Offscreen, RenderOptions, Viewport};
 use viewport_grid::{Bench, ViewCell};
 

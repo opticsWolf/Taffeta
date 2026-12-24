@@ -1,7 +1,7 @@
 //! Verify that viewport picking follows analytic geometry and section planes.
 
 use taffeta_core::{Ray, Vec3};
-use taffeta_view::{Role, presets};
+use taffeta_view::{Picking, Role, presets};
 
 #[test]
 fn cooke_pick_returns_the_analytic_point_and_normal() -> Result<(), Box<dyn std::error::Error>> {

@@ -97,7 +97,7 @@ fn label_lines() -> impl Iterator<Item = &'static str> {
         include_str!("inspector_ui.rs"),
         include_str!("../../taffeta-view/src/config.rs"),
         include_str!("../../taffeta-view/src/editing.rs"),
-        include_str!("../../taffeta-view/src/scene.rs"),
+        include_str!("../../../crates/taffeta-export/src/scene.rs"),
         include_str!("../../taffeta-view/src/sources.rs"),
     ]
     .into_iter()

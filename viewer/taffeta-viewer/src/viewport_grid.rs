@@ -3,7 +3,7 @@ use gpui::*;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable};
-use taffeta_view::{Camera, CameraView, Pick, Ray, Vec2, Vec3};
+use taffeta_view::{Camera, CameraView, Pick, Picking, Ray, Vec2, Vec3};
 
 use crate::{Viewer, style, viewport::RenderOptions};
 

@@ -19,6 +19,7 @@ license      = "MPL-2.0"
 taffeta           = { path = "../crates/taffeta" }
 taffeta-color     = { path = "../crates/taffeta-color" }
 taffeta-core      = { path = "../crates/taffeta-core" }
+taffeta-export    = { path = "../crates/taffeta-export" }
 taffeta-seq       = { path = "../crates/taffeta-seq" }
 taffeta-waveguide = { path = "../crates/taffeta-waveguide" }
 
