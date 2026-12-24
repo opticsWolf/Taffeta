@@ -229,7 +229,24 @@ change of bin.
 
 **Facet arrays.** See section 5.
 
-**Not run:** `k3_b1_table`, `k3_uniformity_calibration_sweep` and the PGO comparison.
+**PGO wheel.** Commit `9ee92e98`, Windows, 32 threads, three runs of seven rounds.
+The figures are the speed of the PGO wheel over the ordinary one, one per run. Above 1
+means that PGO is faster. Both wheels gave identical digests in every case.
+
+| Workload | One thread | All threads |
+|---|---|---|
+| Slab | 1.083 / 1.107 / 1.096 | 0.998 / 1.043 / 0.981 |
+| Hero cascade | 1.033 / 1.016 / 1.018 | 0.981 / 0.998 / 0.990 |
+| Facet tree | 1.049 / 1.054 / 1.049 | 1.048 / 1.016 / 1.015 |
+| Facet, polarized | 1.016 / 0.995 / 1.017 | 0.997 / 1.005 / 0.971 |
+| Sequential | 1.000 / 0.984 / 0.975 | 0.988 / 0.969 / 0.966 |
+
+The earlier +10.3 % on the slab repeats, but only on one thread. With all threads the
+facet tree gains about 2 %, and the sequential trace loses about 3 %. The PGO wheel is
+5 % larger (5.67 MB against 5.40 MB), and training and building it took 579 s. On this
+machine PGO is not worth making the default. It stays opt-in. Linux was not measured.
+
+**Not run:** `k3_b1_table` and `k3_uniformity_calibration_sweep`.
 
 ## 5. Facet arrays: which command gives which figure
 

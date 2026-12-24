@@ -1,8 +1,8 @@
 # Taffeta 0.2.x follow-up plan (drafted 2026-12-24)
 
 Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Waves 1
-to 3 are implemented and merged into `dev`. The two long sweeps and PGO
-comparison of F7, the points found on the way, and Wave 4 remain.
+to 3 are implemented and merged into `dev`. The two long sweeps of F7, PGO on
+Linux, the points found on the way, and Wave 4 remain. F10 is on hold.
 
 | Done | Report |
 |---|---|
@@ -15,7 +15,7 @@ comparison of F7, the points found on the way, and Wave 4 remain.
 | F6 group 7 | [Python Format 1 documents](f6-python-format1-report.md) |
 | F8 | [inverse tolerancing](t6-inverse-tolerancing-report.md) |
 | F9 | [export crate](a8-export-report.md) |
-| Hero ray seeds; F7 without long sweeps and PGO | [hero seeds and F7 benches](f7-measurements-report.md) |
+| Hero ray seeds; F7 without the long sweeps and PGO on Linux | [hero seeds and F7 benches](f7-measurements-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
 the worker reports behind it and the open rows of
@@ -190,7 +190,9 @@ another, or let one person do the merging.
 
 On a quiet machine, three runs, median and spread. The benches exist and
 `python scripts/f7-bench.py` runs them. The quiet run was made on 2026-12-24.
-The two long sweeps and the PGO comparison remain. PGO on Linux needs CI.
+The PGO comparison on Windows followed on the same day: about +10 % on the slab on
+one thread, and little or nothing on all threads. PGO stays opt-in. The two long
+sweeps and PGO on Linux remain. PGO on Linux needs CI.
 
 | Measurement | Why |
 |---|---|
@@ -290,6 +292,10 @@ its `Layout` and `svg::to_svg`.
 ## Wave 4: drawing sheet and experiments
 
 ### F10. Drawing sheet (T7b)
+
+**On hold** until the owner supplies the text of ISO 10110 and ISO 12123. The
+[scope of the first version](f10-drawing-sheet-scope.md) replaces the doublet example
+below with a spherical and an aspheric singlet.
 
 One ISO 10110 sheet per element, from the same `ToleranceModel` that drives the
 Monte Carlo. **Done when** codes 0/ to 6/ appear with the document's values and

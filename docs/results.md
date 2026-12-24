@@ -3702,7 +3702,8 @@ Things a later revision should pick up:
   through a `dict` and through text; an exported system agrees to 1e-12 after re-reading.
 - Hero ray seeds come from `Rng::stream_seed` since `a381a5ec`. No figure here moved.
 - The missing timings were taken on a quiet machine on 2026-12-24, except the two long
-  sweeps and PGO. Hero time grows in step with N on a coated cascade, ray
+  sweeps. A PGO wheel is about 10 % faster on the slab on one thread, and between
+  3 % slower and 2 % faster on all threads, so it stays opt-in. Hero time grows in step with N on a coated cascade, ray
   differentials cost 1.33× on one thread and 1.19× on 32, and the Stokes deposit costs
   4.4–6.2× the scalar one when the direction changes with every hit. An absolute
   `energy_cutoff` can bias wide hero bundles. See the
