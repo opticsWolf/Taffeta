@@ -162,6 +162,10 @@ and §"ISO 10110 drawing sheet".
   - state what it means for conics, aspheres and the RMS callout;
   - measure how the Cooke tolerance results move;
   - check the wording of ISO 10110-5 before calling a rule the standard's.
+
+  Checked in the [T8 report](form-power-normal-report.md): right for spheres, not
+  for conics and aspheres, which use their own slope. Available as the opt-in
+  `PowerRule::SurfaceNormal`; the default is unchanged. The ISO wording is open.
 - **Acceptance:**
   - A zero perturbation gives the nominal system bit for bit.
   - A single perturbation matches a finite-difference sensitivity.

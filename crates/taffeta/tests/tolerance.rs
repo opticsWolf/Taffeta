@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use taffeta::tolerance::{
     BackFocus, CenteringSampling, Compensator, Distribution, Evaluation, IrregularityModel, MeltCorrelation, Metric,
-    MetricRays, MonteCarlo, MtfDirection, NoCompensation, Requirement, SensitivityReport, Tolerance,
+    MetricRays, MonteCarlo, MtfDirection, NoCompensation, PowerRule, Requirement, SensitivityReport, Tolerance,
     ToleranceFindingKind, ToleranceKind, ToleranceModel, ToleranceOptions,
 };
 use taffeta::{ExportOptions, export_system};
@@ -61,6 +61,10 @@ fn model(component: &ComponentDocument) -> ToleranceModel {
 /// The Cooke triplet preset, stopped down to a 4 mm stop radius, as Format 1
 /// documents with commercial tolerances.
 fn cooke(form: bool) -> ToleranceModel {
+    cooke_with(form, &ToleranceOptions::default())
+}
+
+fn cooke_with(form: bool, options: &ToleranceOptions) -> ToleranceModel {
     let catalogue = presets();
     let mut system = taffeta_seq::presets::cooke_triplet_50mm(&catalogue).unwrap();
     system.surfaces[3].surface.aperture = Some(Aperture::circular(4.0));
@@ -92,7 +96,7 @@ fn cooke(form: bool) -> ToleranceModel {
         _ => None,
     };
     let assembly = export.assembly.expect("a triplet is an assembly");
-    ToleranceModel::from_assembly(&assembly, &load, &catalogue, &ToleranceOptions::default()).unwrap()
+    ToleranceModel::from_assembly(&assembly, &load, &catalogue, options).unwrap()
 }
 
 fn only(model: &ToleranceModel, kind: ToleranceKind) -> (usize, &Tolerance) {
@@ -875,4 +879,208 @@ fn settings_that_cannot_run_are_refused() {
     }
     let crossing = singlet(json!({ "radius_mm": { "plus": 1.0, "minus": -120.0 } }), json!({}));
     assert!(ToleranceModel::from_component(&crossing, &presets(), &ToleranceOptions::default()).is_err());
+}
+
+/// A singlet whose front has the given curvature radius, conic constant and
+/// semi-diameter, with a power callout, read by the given rule.
+fn powered(radius_mm: f64, conic: f64, semi_mm: f64, form: Value, power: PowerRule) -> ToleranceModel {
+    let mut document = serde_json::to_value(singlet(json!({ "form": form }), json!({}))).unwrap();
+    document["surfaces"][0]["geometry"]["radius_mm"] = json!(radius_mm);
+    document["surfaces"][0]["geometry"]["conic"] = json!(conic);
+    document["surfaces"][0]["aperture"]["outer"]["radius_mm"] = json!(semi_mm);
+    let options = ToleranceOptions {
+        power,
+        ..Default::default()
+    };
+    model_with(&serde_json::from_value(document).unwrap(), &options)
+}
+
+/// The curvature change the front surface gets at the limit of its power callout.
+fn curvature_change(model: &ToleranceModel) -> f64 {
+    let (index, tolerance) = only(model, ToleranceKind::Power);
+    let build = model.system(&alone(model, index, &[tolerance.plus])).unwrap();
+    let curvature = |system: &SequentialSystem| system.surfaces[0].surface.geometry.paraxial_curvature();
+    curvature(&build) - curvature(model.nominal())
+}
+
+#[test]
+fn normal_power_has_the_stated_height_on_an_exact_sphere() {
+    let pv_nm = 819.0;
+    println!("  R mm   D mm    w      parabola/normal  axial/normal  exact PV nm (normal, parabola)");
+    for (radius, semi) in [(1e6, 10.0), (100.0, 10.0), (16.4, 6.0), (10.0, 8.0), (10.0, 9.5)] {
+        let form = json!({ "power_nm": pv_nm });
+        let normal = curvature_change(&powered(radius, 0.0, semi, form.clone(), PowerRule::SurfaceNormal));
+        let parabola = curvature_change(&powered(radius, 0.0, semi, form, PowerRule::Parabolic));
+        let sine: f64 = semi / radius;
+        let w = (1.0 - sine * sine).sqrt();
+        let diameter = 2.0 * semi;
+        // The candidate rule of the plan's T8.
+        let candidate = 4.0 * pv_nm * 1e-6 * (1.0 + w) / (diameter * diameter);
+        assert!(
+            (normal / candidate - 1.0).abs() < 1e-7,
+            "{radius}: {normal} vs {candidate}"
+        );
+        // Independent of any derivative: the distance from a rim point of the old
+        // sphere, along its normal, to the new sphere touching it at the vertex.
+        let exact_nm = |change: f64| {
+            let shift = 1.0 / (1.0 / radius + change) - radius;
+            // −e·cos θ + √(R'² − e² sin² θ) − R, rearranged to keep its digits.
+            let (new, side) = (radius + shift, shift * sine);
+            let root = (new * new - side * side).sqrt() * radius.signum();
+            (shift * (1.0 - w) - side * side / (root + new)).abs() * 1e6
+        };
+        println!(
+            "{radius:>8} {diameter:>5} {w:.4}   {:.4}           {:.4}        {:.4}, {:.4}",
+            parabola / normal,
+            1.0 / w,
+            exact_nm(normal),
+            exact_nm(parabola),
+        );
+        if radius.abs() < 1e5 {
+            assert!(
+                (exact_nm(normal) / pv_nm - 1.0).abs() < 1e-3,
+                "{radius}: {}",
+                exact_nm(normal)
+            );
+        }
+        assert!((parabola / normal - 2.0 / (1.0 + w)).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn normal_power_on_a_conic_follows_its_own_slope() {
+    let (radius, semi): (f64, f64) = (20.0, 8.0);
+    for conic in [-2.0, -1.0, -0.5, 0.0, 0.5] {
+        let form = json!({ "power_nm": 500.0 });
+        let change = curvature_change(&powered(radius, conic, semi, form, PowerRule::SurfaceNormal));
+        // ∂z/∂c·cos θ for a conic, by hand.
+        let s2 = (semi / radius).powi(2);
+        let v = (1.0 - (1.0 + conic) * s2).sqrt();
+        let expected = 500e-6 * (1.0 + v) * (v * v + s2).sqrt() / (semi * semi);
+        let sphere = 500e-6 * (1.0 + (1.0 - s2).sqrt()) / (semi * semi);
+        println!(
+            "k {conic:>4}: own/sphere rule {:.4}, own/parabola {:.4}",
+            expected / sphere,
+            expected * semi * semi / 1e-3
+        );
+        assert!(
+            (change / expected - 1.0).abs() < 1e-7,
+            "{conic}: {change} vs {expected}"
+        );
+    }
+}
+
+#[test]
+fn normal_power_shares_out_the_stated_rms() {
+    for (radius, semi) in [(1e6, 10.0), (16.4, 6.0), (10.0, 9.0)] {
+        let change = curvature_change(&powered(
+            radius,
+            0.0,
+            semi,
+            json!({ "rms_t_nm": 50.0, "rms_i_nm": 30.0 }),
+            PowerRule::SurfaceNormal,
+        ));
+        // Midpoints in ρ², on another grid than the model's.
+        let (steps, mut sum, mut square) = (4000, 0.0, 0.0);
+        for step in 0..steps {
+            let r2 = semi * semi * (f64::from(step) + 0.5) / f64::from(steps);
+            let height = change * 1e6 * r2 / (1.0 + (1.0 - r2 / (radius * radius)).sqrt());
+            (sum, square) = (sum + height, square + height * height);
+        }
+        let n = f64::from(steps);
+        let rms = (square / n - (sum / n).powi(2)).sqrt();
+        println!("R {radius}: RMS {rms:.5} nm");
+        // √(50² − 30²): the rest of the total is power.
+        assert!((rms / 40.0 - 1.0).abs() < 1e-3, "{radius}: {rms}");
+    }
+}
+
+/// How the Cooke results move between the two rules.
+#[test]
+fn the_power_rule_moves_the_cooke_results_a_little() {
+    // Without irregularity there are fewer than 33 dimensions, so both models
+    // take the same draws and every trial is a pair.
+    let of = |power| {
+        cooke_with(
+            false,
+            &ToleranceOptions {
+                power,
+                ..Default::default()
+            },
+        )
+    };
+    let (parabolic, normal) = (of(PowerRule::Parabolic), of(PowerRule::SurfaceNormal));
+    assert!(parabolic.dimensions() <= 32, "{}", parabolic.dimensions());
+    let mut widest: f64 = 0.0;
+    for (index, tolerance) in parabolic.tolerances().iter().enumerate() {
+        if tolerance.kind != ToleranceKind::Power {
+            continue;
+        }
+        let row = tolerance.surfaces[0];
+        let nominal = &parabolic.nominal().surfaces[row].surface;
+        let curvature = nominal.geometry.paraxial_curvature();
+        let change = |model: &ToleranceModel| {
+            let build = model.system(&alone(model, index, &[tolerance.plus])).unwrap();
+            build.surfaces[row].surface.geometry.paraxial_curvature() - curvature
+        };
+        let ratio = change(&parabolic) / change(&normal);
+        let semi = nominal.aperture.as_ref().map(Aperture::max_radial_extent).unwrap();
+        let w = (1.0 - (semi * curvature).powi(2)).sqrt();
+        println!(
+            "row {row}: R {:.3}, D {:.3}, ratio {ratio:.4}",
+            1.0 / curvature,
+            2.0 * semi
+        );
+        assert!((ratio - 2.0 / (1.0 + w)).abs() < 1e-6, "row {row}: {ratio}");
+        widest = widest.max(ratio);
+    }
+    assert!(widest > 1.03 && widest < 1.04, "{widest}");
+    let [a, b] = [&parabolic, &normal].map(|model| cooke_run(256).run(model).unwrap());
+    for (metric, (a, b)) in a.metrics.iter().zip(&b.metrics).enumerate() {
+        println!(
+            "metric {metric}: sd {:.6} parabolic, {:.6} normal; ratio {:.4}",
+            a.std_dev,
+            b.std_dev,
+            b.std_dev / a.std_dev
+        );
+        // Smaller curvature errors: a slightly smaller spread, never a larger one.
+        assert!(b.std_dev < a.std_dev && b.std_dev > 0.95 * a.std_dev);
+    }
+}
+
+/// The headline Cooke yield under both rules: 39 dimensions, best axial focus.
+#[test]
+#[ignore = "about a minute in release"]
+fn bench_power_rule_cooke_yield() {
+    let wavefront = |field| Metric::RmsWavefront {
+        field,
+        wavelength_nm: lines::D,
+    };
+    let evaluation = Evaluation::new(
+        vec![wavefront(Field::on_axis()), wavefront(Field::angle_y(5.0))],
+        lines::D,
+    )
+    .with_compensator(BackFocus::best(wavefront(Field::on_axis())));
+    for seed in [1, 2] {
+        for power in [PowerRule::Parabolic, PowerRule::SurfaceNormal] {
+            let options = ToleranceOptions {
+                power,
+                ..Default::default()
+            };
+            let run = MonteCarlo {
+                trials: 8192,
+                seed,
+                ..MonteCarlo::new(
+                    evaluation.clone(),
+                    vec![Some(Requirement::AtMost(0.15)), Some(Requirement::AtMost(0.26))],
+                )
+            };
+            let result = run.run(&cooke_with(true, &options)).unwrap();
+            let sd: Vec<f64> = result.metrics.iter().map(|metric| metric.std_dev).collect();
+            println!(
+                "POWER_RULE_BENCH seed {seed} {power:?}: yield {:.4} se {:.4}, sd {sd:.5?}",
+                result.yielded.share.value, result.yielded.standard_error
+            );
+        }
+    }
 }

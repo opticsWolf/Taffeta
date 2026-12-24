@@ -73,6 +73,53 @@ pub(crate) fn change_curvature(
     Ok(with_curvature(shape, change(curvature))?.map(Shape::into_geometry))
 }
 
+/// Peak-to-valley and RMS about the mean, in mm² (height per curvature), of the
+/// departure that a small change of vertex curvature makes, measured along the
+/// surface normal over a centred disc of `diameter` mm. `None` where the shape
+/// has no single curvature or does not reach the rim.
+///
+/// The departure at a point is ∂z/∂c·cos θ, with θ the slope angle there. On a
+/// sphere it is r²/(1+w), w = √(1 − c²r²).
+pub(crate) fn normal_departure(geometry: &Arc<dyn Geometry>, diameter: f64) -> Result<Option<(f64, f64)>> {
+    let semi = diameter / 2.0;
+    // Small against 1/semi, so that the difference quotient is a derivative.
+    let step = 1e-5 / semi;
+    let (Some(less), Some(more)) = (
+        change_curvature(geometry, |c| c - step)?,
+        change_curvature(geometry, |c| c + step)?,
+    ) else {
+        return Ok(None);
+    };
+    let (mut low, mut high) = (0.0_f64, 0.0_f64);
+    let (mut sum, mut square, mut weights) = (0.0, 0.0, 0.0);
+    for ring in 0..=RADIAL {
+        // Simpson's rule in ρ², exact for the parabola of the flat limit.
+        let weight = match ring {
+            0 | RADIAL => 1.0,
+            odd if odd % 2 == 1 => 4.0,
+            _ => 2.0,
+        };
+        let r = semi * (ring as f64 / RADIAL as f64).sqrt();
+        for spoke in 0..ANGULAR {
+            let (sine, cosine) = (std::f64::consts::TAU * spoke as f64 / ANGULAR as f64).sin_cos();
+            let (x, y) = (r * cosine, r * sine);
+            let (Some(a), Some(b), Some((slope_x, slope_y))) =
+                (less.sag(x, y), more.sag(x, y), geometry.sag_gradient(x, y))
+            else {
+                return Ok(None);
+            };
+            let height = (b - a) / (2.0 * step) / (1.0 + slope_x * slope_x + slope_y * slope_y).sqrt();
+            low = low.min(height);
+            high = high.max(height);
+            sum += weight * height;
+            square += weight * height * height;
+            weights += weight;
+        }
+    }
+    let mean = sum / weights;
+    Ok(Some((high - low, (square / weights - mean * mean).max(0.0).sqrt())))
+}
+
 /// Whether the shape is a plain sphere or plane, for which a lateral offset and
 /// a tilt are the same error.
 pub(crate) fn is_spherical(geometry: &dyn Geometry) -> bool {
