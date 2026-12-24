@@ -39,6 +39,7 @@ pub mod reweight;
 pub mod sampling;
 pub mod sequential;
 pub mod studies;
+pub mod tolerance;
 pub mod waveguide;
 
 /// The package version, from the crate's own manifest.
@@ -75,6 +76,7 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     reweight::register(m)?;
     coatings::register(m)?;
     studies::register(m)?;
+    tolerance::register(m)?;
 
     Ok(())
 }

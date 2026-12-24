@@ -17,6 +17,7 @@ crate's own error and the base of one subclass per engine
 message is the Rust one, unchanged.
 """
 
+import os
 from collections import abc
 
 import numpy as np
@@ -4362,6 +4363,725 @@ def projector_source(
     placement: ProjectorPlacement,
 ) -> ProjectorSource:
     """A projector's exit pupil and field angles as a source at a waveguide."""
+
+# -------------------------------------------------------------- tolerancing
+
+class Distribution:
+    """The distribution of one tolerance between its limits."""
+
+    @staticmethod
+    def truncated_normal(sigmas: float = 2.0) -> Distribution:
+        """A normal distribution cut off at the limits, the default.
+
+        The limits lie ``sigmas`` standard deviations from the centre. A value
+        that is not above 0 and at most 8 is refused when a model is built.
+        """
+
+    @staticmethod
+    def uniform() -> Distribution:
+        """Every value between the limits is equally likely."""
+
+    @staticmethod
+    def parabolic() -> Distribution:
+        """A density proportional to ``1 - x²``, zero at the limits."""
+
+    def kind(self) -> str:
+        """``"truncated_normal"``, ``"uniform"`` or ``"parabolic"``."""
+
+    @property
+    def sigmas(self) -> float | None:
+        """Standard deviations from the centre to a limit, for a truncated normal."""
+
+    def quantile(self, u: float) -> float:
+        """The value in ``[-1, 1]`` below which the fraction ``u`` of draws lies."""
+
+    @property
+    def std_dev(self) -> float:
+        """The standard deviation, as a fraction of the limit."""
+
+class IrregularityModel:
+    """The surface shape that irregularity, form code B, is given."""
+
+    @staticmethod
+    def astigmatism() -> IrregularityModel:
+        """Astigmatism at a random orientation, the default."""
+
+    @staticmethod
+    def half_astigmatism_half_spherical() -> IrregularityModel:
+        """Astigmatism and primary spherical in equal parts."""
+
+    @staticmethod
+    def low_order_zernike() -> IrregularityModel:
+        """Noll terms 5 to 11 at random, with equal expected RMS."""
+
+    def kind(self) -> str:
+        """The name of the constructor."""
+
+class PowerRule:
+    """What the height of a power callout, form code A, means on a curved surface.
+
+    The rules agree on a flat surface and part as it gets steeper.
+    """
+
+    @staticmethod
+    def parabolic() -> PowerRule:
+        """The height of a parabola over the test diameter, the default.
+
+        The curvature change is ``8·ΔPV/D²``.
+        """
+
+    @staticmethod
+    def surface_normal() -> PowerRule:
+        """The departure along the surface normal.
+
+        On a sphere the curvature change is ``4·ΔPV·(1+w)/D²`` with
+        ``w = √(1 − (D/2R)²)``. Other shapes are integrated numerically.
+        """
+
+    def kind(self) -> str:
+        """``"parabolic"`` or ``"surface_normal"``."""
+
+class CenteringSampling:
+    """How a centering error is drawn."""
+
+    @staticmethod
+    def uniform_disc() -> CenteringSampling:
+        """Evenly over the disc whose radius is the limit, the default."""
+
+    @staticmethod
+    def per_axis(distribution: Distribution) -> CenteringSampling:
+        """Independently along x and y, each up to the limit.
+
+        The total can then reach √2 times the callout.
+        """
+
+    def kind(self) -> str:
+        """``"uniform_disc"`` or ``"per_axis"``."""
+
+class MeltCorrelation:
+    """Which elements share one draw of index and Abbe number."""
+
+    @staticmethod
+    def per_element() -> MeltCorrelation:
+        """Every element has its own glass, the default."""
+
+    @staticmethod
+    def per_glass() -> MeltCorrelation:
+        """Elements of one glass name with the same callout come from one melt."""
+
+    def kind(self) -> str:
+        """``"per_element"`` or ``"per_glass"``."""
+
+class ToleranceOptions:
+    """How a document's tolerances are turned into random draws."""
+
+    def __init__(
+        self,
+        *,
+        radius: Distribution | None = None,
+        thickness: Distribution | None = None,
+        form: Distribution | None = None,
+        material: Distribution | None = None,
+        centering: CenteringSampling | None = None,
+        irregularity: IrregularityModel | None = None,
+        power: PowerRule | None = None,
+        melt: MeltCorrelation | None = None,
+        coatings: abc.Mapping[str, LayerStack] | None = None,
+    ) -> None:
+        """Every argument left out keeps the engine's default.
+
+        ``coatings`` maps the coating names a document may refer to onto stacks.
+        A reference that is restricted to one catalogue does not find them.
+        """
+
+    @property
+    def radius(self) -> Distribution:
+        """Distribution of radius tolerances."""
+
+    @property
+    def thickness(self) -> Distribution:
+        """Distribution of thickness tolerances."""
+
+    @property
+    def form(self) -> Distribution:
+        """Distribution of form amplitudes."""
+
+    @property
+    def material(self) -> Distribution:
+        """Distribution of index and Abbe-number tolerances."""
+
+    @property
+    def centering(self) -> CenteringSampling:
+        """How centering errors are drawn."""
+
+    @property
+    def irregularity(self) -> IrregularityModel:
+        """The shape of irregularity."""
+
+    @property
+    def power(self) -> PowerRule:
+        """What the height of a power callout means on a curved surface."""
+
+    @property
+    def melt(self) -> MeltCorrelation:
+        """Which elements share a melt."""
+
+class ToleranceFinding:
+    """One callout that is not sampled, or not traced, exactly as written."""
+
+    @property
+    def kind(self) -> str:
+        """What happened to it.
+
+        From ``ToleranceModel.findings()``: ``"not_mapped"`` (it would change the
+        rays, but has no rule), ``"report_only"`` (it moves no ray),
+        ``"double_counted"`` (another callout states the same error),
+        ``"no_effect"``, ``"approximated"`` or ``"check"``.
+
+        From ``ToleranceModel.build_findings()``: ``"coating_dropped"``,
+        ``"glass_ambiguous"``, ``"coating_ambiguous"``,
+        ``"grating_order_single"``, ``"aperture_approximated"``,
+        ``"dispersion_modelled"``, ``"medium_conflict"``, ``"cement_missing"`` or
+        ``"no_image_plane"``.
+        """
+
+    @property
+    def path(self) -> str:
+        """Dotted path of the place in the document."""
+
+    @property
+    def detail(self) -> str:
+        """What was done and why."""
+
+class Tolerance:
+    """One sampled manufacturing error."""
+
+    @property
+    def kind(self) -> str:
+        """``"radius"``, ``"power"``, ``"irregularity"``,
+        ``"rotational_irregularity"``, ``"tilt"``, ``"decenter"``,
+        ``"thickness"``, ``"index"`` or ``"abbe_number"``."""
+
+    @property
+    def path(self) -> str:
+        """Dotted path of the callout it comes from."""
+
+    @property
+    def surfaces(self) -> list[int]:
+        """Rows of the system it acts on. A surface the light meets twice has two."""
+
+    @property
+    def minus(self) -> float:
+        """Lower limit, in ``unit``."""
+
+    @property
+    def plus(self) -> float:
+        """Upper limit, in ``unit``."""
+
+    @property
+    def unit(self) -> str:
+        """Unit of the limits."""
+
+    @property
+    def centre(self) -> float:
+        """The middle of the band."""
+
+    @property
+    def half_width(self) -> float:
+        """Half the width of the band."""
+
+    @property
+    def components(self) -> int:
+        """How many numbers describe one draw: one for a length, two for a tilt."""
+
+    @property
+    def dimensions(self) -> int:
+        """How many sampling dimensions one draw takes."""
+
+    @property
+    def std_devs(self) -> npt.NDArray[np.float64]:
+        """Standard deviation of each component, in ``unit``."""
+
+class ToleranceModel:
+    """The tolerances of one Format 1 document, ready to perturb its system.
+
+    A callout that is not sampled exactly as written becomes a finding. The
+    ``repr`` counts the findings and ``str`` lists them.
+    """
+
+    @staticmethod
+    def from_file(
+        path: str | os.PathLike[str],
+        catalogue: MaterialLibrary | None = None,
+        options: ToleranceOptions | None = None,
+        components: abc.Mapping[str, str] | None = None,
+    ) -> ToleranceModel:
+        """Reads a ``taffeta.component/1`` or ``taffeta.assembly/1`` file.
+
+        ``catalogue`` defaults to the built-in presets. An assembly's component
+        paths start at its own folder. ``components`` maps the names an assembly
+        uses to the text of component documents, and is searched first.
+        """
+
+    @staticmethod
+    def from_text(
+        text: str,
+        catalogue: MaterialLibrary | None = None,
+        options: ToleranceOptions | None = None,
+        components: abc.Mapping[str, str] | None = None,
+    ) -> ToleranceModel:
+        """Reads the text of a component or an assembly document.
+
+        No file is opened: ``components`` supplies every component that the
+        assembly names but does not contain.
+        """
+
+    def tolerances(self) -> list[Tolerance]:
+        """The sampled errors."""
+
+    def findings(self) -> list[ToleranceFinding]:
+        """Every stated callout that is not sampled exactly as written."""
+
+    def build_findings(self) -> list[ToleranceFinding]:
+        """What building the nominal system could not carry exactly."""
+
+    @property
+    def nominal(self) -> System:
+        """The system without any error, with its image plane."""
+
+    @property
+    def reference_wavelength_nm(self) -> float:
+        """The document's design wavelength, or the d line."""
+
+    @property
+    def components(self) -> int:
+        """Length of the list of errors that describes one build."""
+
+    @property
+    def dimensions(self) -> int:
+        """Sampling dimensions of one build."""
+
+    def scaled(self, factor: float) -> ToleranceModel:
+        """The same model with every limit multiplied by ``factor``."""
+
+    def system(self, errors: abc.Sequence[float] | npt.NDArray[np.float64]) -> System:
+        """The system built with a list of errors, before any refocusing.
+
+        ``errors`` has ``components`` entries, tolerance after tolerance, in the
+        unit of each. ``Trial.errors`` is such a list.
+        """
+
+class Metric:
+    """A figure measured on every build."""
+
+    @staticmethod
+    def rms_spot(field: Field, wavelengths_nm: abc.Sequence[float]) -> Metric:
+        """RMS spot radius about the centroid, in mm, all wavelengths together."""
+
+    @staticmethod
+    def rms_wavefront(field: Field, wavelength_nm: float) -> Metric:
+        """RMS wavefront error about its mean, in waves."""
+
+    @staticmethod
+    def mtf(
+        field: Field, wavelength_nm: float, frequency_cpmm: float, direction: str = "lowest"
+    ) -> Metric:
+        """Geometric MTF at one spatial frequency.
+
+        ``direction`` is ``"tangential"``, ``"sagittal"`` or ``"lowest"``, the
+        lower of the two.
+        """
+
+    @staticmethod
+    def focal_length(wavelength_nm: float) -> Metric:
+        """Effective focal length in mm."""
+
+    @staticmethod
+    def back_focus(wavelength_nm: float) -> Metric:
+        """Distance from the last optical surface to the paraxial focus, in mm."""
+
+    @staticmethod
+    def boresight(field: Field, wavelength_nm: float) -> Metric:
+        """Distance in mm the chief ray's image point moves from the nominal one."""
+
+    def kind(self) -> str:
+        """The name of the constructor."""
+
+    @property
+    def larger_is_better(self) -> bool:
+        """Whether a larger value is a better one."""
+
+class BackFocus:
+    """Moves the image plane along the axis before a build is measured."""
+
+    @staticmethod
+    def paraxial(wavelength_nm: float) -> BackFocus:
+        """Follows the paraxial focus, keeping the nominal offset from it.
+
+        The paraxial focus does not see irregularity.
+        """
+
+    @staticmethod
+    def best(metric: Metric, range_mm: float = 0.1) -> BackFocus:
+        """Searches for the image position with the best value of a metric.
+
+        ``metric`` is a spot, a wavefront or an MTF. The search starts within
+        ``range_mm`` of the paraxial focus and widens by itself.
+        """
+
+    def kind(self) -> str:
+        """``"paraxial"`` or ``"best"``."""
+
+class NoCompensation:
+    """Leaves the image plane where the errors put it."""
+
+    def __init__(self) -> None:
+        """There is nothing to set."""
+
+class MetricRays:
+    """The rays every build is measured with, the same for all builds."""
+
+    def __init__(
+        self,
+        pupil: PupilPattern | None = None,
+        aiming: str = "paraxial",
+        mtf: SampledMtf | None = None,
+    ) -> None:
+        """Defaults: 128 Sobol pupil points and an MTF from 2 scrambles of 256.
+
+        ``aiming`` is ``"paraxial"`` or ``"real"``. A hexapolar pattern puts a
+        ring on the stop's rim, where a small error decides whether it is
+        blocked, and a metric then jumps from build to build.
+        """
+
+    @property
+    def aiming(self) -> str:
+        """``"paraxial"`` or ``"real"``."""
+
+    @property
+    def mtf(self) -> SampledMtf:
+        """Sampling of the MTF."""
+
+    @property
+    def pupil_points(self) -> int:
+        """How many pupil points a spot or a wavefront is measured with."""
+
+class Measured:
+    """One measured build."""
+
+    @property
+    def values(self) -> npt.NDArray[np.float64]:
+        """One value per metric."""
+
+    @property
+    def adjustment_mm(self) -> float:
+        """The compensator's adjustment in mm."""
+
+    @property
+    def transmitted(self) -> float:
+        """The smallest share of launched rays that reached the image."""
+
+class Evaluation:
+    """What to measure on every build, and what to adjust first."""
+
+    def __init__(
+        self,
+        metrics: abc.Sequence[Metric],
+        compensator: BackFocus | NoCompensation,
+        rays: MetricRays | None = None,
+    ) -> None:
+        """The compensator has no default, because it changes every result."""
+
+    def metrics(self) -> list[Metric]:
+        """The figures to measure."""
+
+    def measure(self, system: System) -> Measured:
+        """Measures one system as its own nominal. A boresight is then zero."""
+
+    def compensate(self, nominal: System, build: System) -> tuple[System, float]:
+        """The build as it is measured, and the size of the adjustment in mm."""
+
+class Sensitivity:
+    """The effect of one component of one tolerance."""
+
+    @property
+    def tolerance(self) -> int:
+        """Index into ``ToleranceModel.tolerances()``."""
+
+    @property
+    def component(self) -> int:
+        """Which component of it, for a tilt or an oriented form error."""
+
+    @property
+    def at_minus(self) -> Measured | None:
+        """The build with only this error, at its lower limit.
+
+        ``None`` if it could not be measured.
+        """
+
+    @property
+    def at_plus(self) -> Measured | None:
+        """The same at its upper limit."""
+
+class RssPrediction:
+    """What the sensitivities predict for a random build."""
+
+    @property
+    def mean(self) -> float:
+        """Expected value."""
+
+    @property
+    def std_dev(self) -> float:
+        """Standard deviation: the root sum of squares of each error's own."""
+
+    @property
+    def change_at_limits(self) -> float:
+        """Root sum of squares of the largest change each error makes at a limit."""
+
+class SensitivityReport:
+    """The one-at-a-time pass over a model."""
+
+    @staticmethod
+    def run(model: ToleranceModel, evaluation: Evaluation) -> SensitivityReport:
+        """Measures every error of the model alone, at both of its limits."""
+
+    @property
+    def nominal(self) -> Measured:
+        """The nominal build."""
+
+    def entries(self) -> list[Sensitivity]:
+        """One entry per component, in the order of the model's error list."""
+
+    def ranking(self, metric: int) -> list[tuple[int, float]]:
+        """The tolerances by the largest change they make to one metric.
+
+        Largest first, as ``(index, change)``. An error that cannot be measured
+        at a limit has an infinite change.
+        """
+
+    def order(self) -> list[int]:
+        """The tolerances by their share in all metrics together, largest first."""
+
+    def rss(self, metric: int) -> RssPrediction:
+        """Adds the sensitivities up into a prediction for one metric."""
+
+    def __len__(self) -> int: ...
+
+class Requirement:
+    """What a metric must do for a build to pass."""
+
+    @staticmethod
+    def at_most(limit: float) -> Requirement:
+        """At most this value."""
+
+    @staticmethod
+    def at_least(limit: float) -> Requirement:
+        """At least this value."""
+
+    @staticmethod
+    def between(low: float, high: float) -> Requirement:
+        """Between two values, both allowed."""
+
+    def is_met(self, value: float) -> bool:
+        """Whether a value meets it."""
+
+class Interval:
+    """A value and the interval it lies in at the run's confidence."""
+
+    @property
+    def value(self) -> float:
+        """The estimate."""
+
+    @property
+    def low(self) -> float:
+        """Lower end. Minus infinity when the sample is too small to give one."""
+
+    @property
+    def high(self) -> float:
+        """Upper end. Infinity when the sample is too small to give one."""
+
+class Yield:
+    """A share of passing builds, with two measures of its error."""
+
+    @property
+    def share(self) -> Interval:
+        """The share with its Wilson interval, which treats trials as independent."""
+
+    @property
+    def standard_error(self) -> float:
+        """Standard error from the spread between scrambles.
+
+        It knows about the sequence. It is zero if all scrambles agree.
+        """
+
+class MetricSummary:
+    """The distribution of one metric over the builds."""
+
+    @property
+    def nominal(self) -> float:
+        """Its value without errors."""
+
+    @property
+    def mean(self) -> float:
+        """Mean over the builds that could be measured."""
+
+    @property
+    def std_dev(self) -> float:
+        """Standard deviation over the same builds."""
+
+    @property
+    def percentiles(self) -> list[tuple[float, Interval]]:
+        """Each requested share and the value below which that share of builds lies.
+
+        A build that could not be measured counts as the worst value. The
+        intervals assume independent trials, which Sobol points are not.
+        """
+
+    @property
+    def yielded(self) -> Yield | None:
+        """The share of all builds that meet this metric's requirement."""
+
+class Trial:
+    """One random build."""
+
+    @property
+    def index(self) -> int:
+        """Its number in the run."""
+
+    @property
+    def errors(self) -> npt.NDArray[np.float64]:
+        """Its errors, as ``ToleranceModel.system`` takes them."""
+
+    @property
+    def measured(self) -> Measured | None:
+        """What was measured, or ``None`` for a build that could not be."""
+
+    @property
+    def failure(self) -> str | None:
+        """Why nothing could be measured, or ``None``."""
+
+class MonteCarlo:
+    """A Monte Carlo run over the tolerances of a model.
+
+    A trial depends only on the seed, the number of batches and its index, so it
+    can be rebuilt alone.
+    """
+
+    def __init__(
+        self,
+        evaluation: Evaluation,
+        requirements: abc.Sequence[Requirement | None] | None = None,
+        *,
+        trials: int = 1024,
+        batches: int = 8,
+        sequence: Sequence | None = None,
+        seed: int = 0,
+        percentiles: abc.Sequence[float] | None = None,
+        confidence: float = 0.95,
+    ) -> None:
+        """``requirements`` has one entry per metric, ``None`` to only report it.
+
+        ``trials`` is a multiple of ``batches``, the number of independent
+        scrambles, which is at least two. A power of two of trials per batch
+        samples best. ``sequence`` defaults to Sobol, and ``percentiles`` to
+        0.5, 0.9 and 0.98.
+        """
+
+    @property
+    def trials(self) -> int:
+        """Number of builds."""
+
+    @property
+    def batches(self) -> int:
+        """Independent scrambles. Trial ``i`` belongs to batch ``i % batches``."""
+
+    @property
+    def sequence(self) -> Sequence:
+        """The point-sequence family."""
+
+    @property
+    def seed(self) -> int:
+        """Seed of the whole run."""
+
+    @property
+    def percentiles(self) -> list[float]:
+        """Shares, from 0 to 1, at which percentiles are reported."""
+
+    @property
+    def confidence(self) -> float:
+        """Confidence of the intervals."""
+
+    def run(self, model: ToleranceModel) -> MonteCarloResult:
+        """Runs every trial and sums them up, with the interpreter lock released.
+
+        The result does not depend on the number of threads. A trial that cannot
+        be measured is a build that fails, not an error.
+        """
+
+    def trial(self, model: ToleranceModel, index: int) -> Trial:
+        """Builds and measures one trial alone, exactly as the run does.
+
+        Past 32 dimensions this repeats the sensitivity pass of the run.
+        """
+
+class MonteCarloResult:
+    """The result of a Monte Carlo run. ``len()`` is the number of builds."""
+
+    @property
+    def nominal(self) -> Measured:
+        """The system without errors, compensated like every build."""
+
+    @property
+    def metrics(self) -> list[MetricSummary]:
+        """One summary per metric."""
+
+    @property
+    def yielded(self) -> Yield:
+        """The share of builds that meet every requirement."""
+
+    @property
+    def failed(self) -> int:
+        """Builds that could not be measured. They fail in every yield."""
+
+    @property
+    def sobol_dimensions(self) -> int:
+        """Dimensions sampled with Sobol points."""
+
+    @property
+    def pseudo_dimensions(self) -> int:
+        """Dimensions sampled pseudo-randomly."""
+
+    @property
+    def finding_count(self) -> int:
+        """How many findings the model had, build findings included."""
+
+    @property
+    def values(self) -> npt.NDArray[np.float64]:
+        """The measured values, ``(trials, metrics)``. NaN for a failed build."""
+
+    @property
+    def errors(self) -> npt.NDArray[np.float64]:
+        """The errors of every build, ``(trials, components)``."""
+
+    @property
+    def adjustments_mm(self) -> npt.NDArray[np.float64]:
+        """The compensator's adjustment of every build. NaN for a failed build."""
+
+    @property
+    def transmitted(self) -> npt.NDArray[np.float64]:
+        """The smallest share of rays through, per build. NaN for a failed build."""
+
+    @property
+    def measurable(self) -> npt.NDArray[np.bool_]:
+        """Whether each build could be measured."""
+
+    def failures(self) -> list[tuple[int, str]]:
+        """The builds that could not be measured, and why."""
+
+    def trial(self, index: int) -> Trial:
+        """One build of the run."""
+
+    def __len__(self) -> int: ...
 
 # ------------------------------------------------------------------- import
 

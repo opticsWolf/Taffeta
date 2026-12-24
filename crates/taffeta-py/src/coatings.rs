@@ -88,6 +88,13 @@ pub struct Stack {
     inner: LayerStack,
 }
 
+impl Stack {
+    /// The engine's stack.
+    pub(crate) fn inner(&self) -> &LayerStack {
+        &self.inner
+    }
+}
+
 #[pymethods]
 impl Stack {
     #[new]

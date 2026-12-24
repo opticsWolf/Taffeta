@@ -1600,6 +1600,7 @@ version = "0.2.1"
 dependencies = [
  "numpy",
  "pyo3",
+ "serde_json",
  "taffeta",
 ]
 
