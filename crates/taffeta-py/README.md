@@ -106,6 +106,7 @@ skipping the plot and carry on):
 | `examples/sampled_eyebox.py` | a continuous Sobol source, one shared ray set binned into three eye windows, and every uniformity metric with its jackknife error bar |
 | `examples/sampled_mtf.py` | the Cooke triplet's sampled MTF on and off axis with a bar per frequency, its agreement with the binned curve, and a ±0.004 target run |
 | `examples/tolerance_yield.py` | a Cooke triplet with ISO 10110 tolerances: its findings, the sensitivity ranking, RSS against Monte Carlo, the yield with its interval, and the worst build rebuilt alone |
+| `examples/tolerance_budget.py` | the reverse question: the tolerances the same triplet needs for a 90 % yield, their shares, and the new document run forward |
 | `examples/coherent_detector.py` | fringes on a waveguide detector for a laser and an LED, the contrast that crossing p-polarized beams lose on a flat sensor, and a polarimetric camera with its power ledger |
 | `examples/roof_coating_design.py` | a phase coating designed for a roof pentaprism, and its MTF and peak against a bare and an ideal roof, with metal reflectors and a ridge of finite width |
 | `examples/prism_deviation.py` | the three classical prisms against their closed forms: the equilateral's minimum deviation, the right-angle prism's 90° turn by TIR, the Dove's parallel and inverted exit, and the ends' ledger |
@@ -235,6 +236,7 @@ print(result.yielded, result.values.shape)
 | What is measured | `Evaluation` (`measure`, `compensate`), `Metric`, `MetricRays`, `BackFocus`, `NoCompensation`, `Measured` |
 | One error at a time | `SensitivityReport` (`run`, `entries`, `ranking`, `order`, `rss`), `Sensitivity`, `RssPrediction` |
 | Many builds | `MonteCarlo` (`run`, `trial`), `Requirement`, `MonteCarloResult` (`metrics`, `yielded`, `values`, `errors`, `failures`, `trial`), `MetricSummary`, `Yield`, `Interval`, `Trial` |
+| The tolerances for a yield | `InverseTolerancing` (`solve`), `BudgetRule` (`fixed`, `leave_out`), `ToleranceBudget` (`outcome`, `reason`, `document`, `components`, `model`, `entries`, `findings`, `confirmation`, `rounds`), `BudgetEntry`, `BudgetRound`, `standard_values`, `StandardValues` |
 
 - **Read the findings.** A callout without a rule is not sampled, so a yield can
   look better than the drawing allows. The `repr` counts the findings.
@@ -245,6 +247,29 @@ print(result.yielded, result.values.shape)
   knows about the Sobol points.
 - **`ToleranceModel.system(errors)`** is the build before refocusing.
   `Evaluation.compensate` gives it as the run measured it.
+
+`InverseTolerancing` goes the other way. It takes a run with its limits and a
+required yield, and writes standard tolerance values into the document:
+
+```python
+document = taffeta.AssemblyDocument.from_file(
+    "crates/taffeta-py/examples/data/cooke_toleranced.assembly.json"
+)
+search = taffeta.InverseTolerancing(
+    run, 0.9, kinds={"tilt": taffeta.BudgetRule(cost=2.0), "index": taffeta.BudgetRule.fixed(0.0005)}
+)
+budget = search.solve(document)
+print(budget.outcome, budget.reason)
+budget.document.write("budget.assembly.json")
+```
+
+- **Read the outcome.** A target out of reach is a result, not an exception. The
+  document then holds the best budget found, and `reason` says what is missing.
+- **The lower end counts.** A budget passes when the lower end of the yield's
+  interval reaches the required yield. More trials allow looser tolerances.
+- **Mounts and air gaps are not simulated**, so the yield assumes they are exact.
+- **Named components.** An assembly that names its parts returns them in
+  `budget.components`. Save them too: the old files do not hold the budget.
 
 ### Detectors and sensors
 
@@ -571,7 +596,8 @@ Tolerancing has `test_tolerance.py`. It runs
 `crates/taffeta/examples/tolerancing_reference.rs` on the example's document and
 expects every number to be equal: tolerances, findings, sensitivities, ranking,
 RSS, percentiles, yields and each trial. It needs `cargo` and skips those tests
-without it.
+without it. `test_tolerance_budget.py` compares a budget with
+`crates/taffeta/examples/inverse_tolerancing.rs` in the same way.
 
 Detectors have `test_detectors.py`. It compares with
 `crates/taffeta/examples/python_reference_detectors.rs` in the same way, and checks

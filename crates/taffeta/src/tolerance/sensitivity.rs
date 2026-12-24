@@ -37,6 +37,33 @@ pub struct RssPrediction {
     pub change_at_limits: f64,
 }
 
+/// The scale a metric is added up on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scale {
+    /// The metric itself.
+    Plain,
+    /// Its square. An RMS figure is the length of an error vector, and small
+    /// errors add as vectors, so its square is a quadratic form in them.
+    Squared,
+}
+
+impl Scale {
+    /// A value on this scale. It rises with the value, also below zero.
+    pub(crate) fn of(self, value: f64) -> f64 {
+        match self {
+            Self::Plain => value,
+            Self::Squared => value * value.abs(),
+        }
+    }
+}
+
+/// What one tolerance does to the distribution of a metric.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Effect {
+    pub(crate) shift: f64,
+    pub(crate) variance: f64,
+}
+
 /// The one-at-a-time pass over a model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SensitivityReport {
@@ -57,10 +84,35 @@ impl Sensitivity {
         })
     }
 
+    /// The expected shift and the variance that this error alone gives the metric,
+    /// from the parabola through both limits and nominal. Unbounded when a limit
+    /// could not be measured.
+    fn effect(&self, metric: usize, nominal: f64, scale: Scale) -> Effect {
+        let value = |measured: &Option<Measured>| Some(scale.of(measured.as_ref()?.values[metric]));
+        let (Some(at_minus), Some(at_plus)) = (value(&self.at_minus), value(&self.at_plus)) else {
+            return Effect {
+                shift: f64::INFINITY,
+                variance: f64::INFINITY,
+            };
+        };
+        let nominal = scale.of(nominal);
+        let (slope, bend) = self.fit(at_minus - nominal, at_plus - nominal);
+        let (centre, spread) = (self.centre, self.std_dev);
+        Effect {
+            shift: slope * centre + bend * (centre * centre + spread * spread),
+            variance: ((slope + 2.0 * bend * centre) * spread).powi(2),
+        }
+    }
+
     /// Slope and half the second derivative of the metric at nominal, from the
     /// parabola through both limits and nominal.
     fn parabola(&self, metric: usize, nominal: f64) -> (f64, f64) {
         let [at_minus, at_plus] = self.changes(metric, nominal);
+        self.fit(at_minus, at_plus)
+    }
+
+    /// Slope and half the second derivative from the changes at both limits.
+    fn fit(&self, at_minus: f64, at_plus: f64) -> (f64, f64) {
         let (a, b) = (self.minus, self.plus);
         if a == 0.0 || b == 0.0 {
             // A band that starts at nominal has two points, so a line.
@@ -165,6 +217,17 @@ impl SensitivityReport {
         let mut order: Vec<usize> = (0..count).collect();
         order.sort_by(|&a, &b| shares[b].total_cmp(&shares[a]));
         order
+    }
+
+    /// The effect of each of `tolerances` errors on one metric.
+    pub(crate) fn effects(&self, tolerances: usize, metric: usize, scale: Scale) -> Vec<Effect> {
+        let mut effects = vec![Effect::default(); tolerances];
+        for entry in &self.entries {
+            let own = entry.effect(metric, self.nominal.values[metric], scale);
+            effects[entry.tolerance].shift += own.shift;
+            effects[entry.tolerance].variance += own.variance;
+        }
+        effects
     }
 
     /// Adds the sensitivities up into a prediction for one metric.

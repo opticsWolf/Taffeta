@@ -72,6 +72,9 @@ pub enum ToleranceFindingKind {
     Approximated,
     /// It is a check on other callouts, and the detail gives its result.
     Check,
+    /// An inverse run gave it no share of the budget, for the reason in the
+    /// detail. A model never reports this.
+    NotBudgeted,
 }
 
 /// One callout that is not sampled exactly as written.

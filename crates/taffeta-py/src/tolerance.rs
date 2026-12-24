@@ -9,6 +9,8 @@
 //! are easy to overlook, so their number is in the `repr` of the model and of
 //! every Monte Carlo result.
 
+mod budget;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -474,6 +476,7 @@ impl ToleranceFinding {
             engine::ToleranceFindingKind::NoEffect => "no_effect",
             engine::ToleranceFindingKind::Approximated => "approximated",
             engine::ToleranceFindingKind::Check => "check",
+            engine::ToleranceFindingKind::NotBudgeted => "not_budgeted",
         };
         Self {
             kind: kind.to_string(),
@@ -492,6 +495,21 @@ impl ToleranceFinding {
     }
 }
 
+/// The Python name of a kind of tolerance.
+fn kind_name(kind: engine::ToleranceKind) -> &'static str {
+    match kind {
+        engine::ToleranceKind::Radius => "radius",
+        engine::ToleranceKind::Power => "power",
+        engine::ToleranceKind::Irregularity => "irregularity",
+        engine::ToleranceKind::RotationalIrregularity => "rotational_irregularity",
+        engine::ToleranceKind::Tilt => "tilt",
+        engine::ToleranceKind::Decenter => "decenter",
+        engine::ToleranceKind::Thickness => "thickness",
+        engine::ToleranceKind::Index => "index",
+        engine::ToleranceKind::AbbeNumber => "abbe_number",
+    }
+}
+
 /// One sampled manufacturing error.
 #[pyclass(module = "taffeta", name = "Tolerance", frozen)]
 #[derive(Clone)]
@@ -505,17 +523,7 @@ impl Tolerance {
     /// Which error it is.
     #[getter]
     fn kind(&self) -> &'static str {
-        match self.inner.kind {
-            engine::ToleranceKind::Radius => "radius",
-            engine::ToleranceKind::Power => "power",
-            engine::ToleranceKind::Irregularity => "irregularity",
-            engine::ToleranceKind::RotationalIrregularity => "rotational_irregularity",
-            engine::ToleranceKind::Tilt => "tilt",
-            engine::ToleranceKind::Decenter => "decenter",
-            engine::ToleranceKind::Thickness => "thickness",
-            engine::ToleranceKind::Index => "index",
-            engine::ToleranceKind::AbbeNumber => "abbe_number",
-        }
+        kind_name(self.inner.kind)
     }
 
     /// Dotted path of the callout it comes from.
@@ -1837,5 +1845,5 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Trial>()?;
     m.add_class::<MonteCarlo>()?;
     m.add_class::<Outcome>()?;
-    Ok(())
+    budget::register(m)
 }
