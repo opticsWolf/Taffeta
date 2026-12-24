@@ -30,10 +30,14 @@ fn wavefront(field: Field) -> Metric {
 /// The first pass against the Monte Carlo at places along the path, for four
 /// models. Each predicts the 90th percentile of the metric. The error is given
 /// as a share of the true change from nominal, which is what a budget divides.
+///
+/// A debug build is slow, so it tries three places with 256 trials. A release
+/// build tries five with 512; the report quotes those numbers.
 #[test]
 fn the_squared_scale_predicts_an_rms_figure_best() {
     let catalogue = presets();
     let options = ToleranceOptions::default();
+    let (trials, step) = if cfg!(debug_assertions) { (256, 4) } else { (512, 2) };
     let axis = wavefront(Field::on_axis());
     let edge = wavefront(Field::angle_y(5.0));
     let spot = Metric::RmsSpot {
@@ -46,7 +50,7 @@ fn the_squared_scale_predicts_an_rms_figure_best() {
         let evaluation =
             Evaluation::new(vec![metric.clone()], lines::D).with_compensator(BackFocus::best(axis.clone()));
         let run = MonteCarlo {
-            trials: 512,
+            trials,
             ..MonteCarlo::new(evaluation.clone(), vec![Some(Requirement::AtMost(1.0))])
         };
         let search = InverseTolerancing::new(run.clone(), 0.9);
@@ -60,7 +64,7 @@ fn the_squared_scale_predicts_an_rms_figure_best() {
             figures_on(&report, &[metric.clone()], &requirement, model.tolerances(), |_| scale).remove(0)
         };
         let path = Path::new(&rungs, &[figure(Scale::Squared)], count);
-        for eighths in [0, 2, 4, 6, 8] {
+        for eighths in (0..=8).step_by(step) {
             let position = path.end() * eighths / 8;
             let budget = setup.design(&path.levels(rungs.len(), position));
             let result = run.run(&budget.model(&catalogue, &options).unwrap()).unwrap();
