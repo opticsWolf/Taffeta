@@ -5,6 +5,9 @@ This plan follows `docs/plan-2026-12.md` (the history and full designs) and
 designs. Each item points to its section in `plan-2026-12.md` and states what
 has to be true when it lands.
 
+See the [0.2.0 worker follow-ups](implementation-0.2.0-worker-followups.md)
+for implementation limits, deferred work, deviations and remaining acceptance checks.
+
 The engine is mature. More than 1 230 tests pass, and it has exact polygon
 beams (M1/M1b), M1c re-weighting, light-level maps L1–L5, hero wavelengths,
 roof prisms and a Python wheel. 0.2.0 is about three things:
