@@ -39,7 +39,8 @@ use taffeta_seq::SequentialSystem;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_waveguide::{
-    Prism, PrismBuilder, PrismSection, RoofPrism, Scene, SceneSurface, amici_roof, roof_pentaprism,
+    Assembly, AssemblyBuilder, FaceRef, Joint, Prism, PrismBuilder, PrismSection, RoofPrism, Scene, amici_roof,
+    roof_pentaprism,
 };
 
 use crate::roof_systems::schmidt_pechan;
@@ -2552,6 +2553,36 @@ impl PrismAssembly {
     }
 }
 
+impl TryFrom<Assembly> for PrismAssembly {
+    type Error = Error;
+
+    /// The catalogue's form of an assembly of extruded prisms: a shared
+    /// interface is listed only by the part that owns it.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] if a part is a polyhedron, which has no ends.
+    fn try_from(assembly: Assembly) -> Result<Self> {
+        let parts = assembly
+            .parts()
+            .iter()
+            .map(|part| {
+                let ends = part.ends().ok_or_else(|| {
+                    Error::InvalidParameter(format!("assembly part `{}` is not an extruded prism", part.name()))
+                })?;
+                Ok(PrismPart {
+                    name: part.name().to_string(),
+                    faces: part.owned_faces().collect(),
+                    ends,
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            scene: assembly.scene,
+            parts,
+        })
+    }
+}
+
 /// Merges finished prisms into one scene, recording each part's face ids in it.
 fn merge_prisms(named: Vec<(String, Prism)>) -> PrismAssembly {
     let mut scene = Scene::new();
@@ -2906,55 +2937,20 @@ pub fn amici_compound_prism(catalogue: &MaterialLibrary, base_mm: f64) -> Result
     let flint_shared = shared_edge(flint_points);
     let crown_section = PrismSection::new(crown_points.to_vec())?;
     let flint_section = PrismSection::new(flint_points.to_vec())?;
-    let crown = PrismBuilder::new(crown_glass.clone(), Arc::new(Vacuum), crown_section)
+    let crown = PrismBuilder::new(crown_glass, Arc::new(Vacuum), crown_section)
         .named("amici.crown")
         .build()?;
-    let flint = PrismBuilder::new(flint_glass.clone(), Arc::new(Vacuum), flint_section)
+    let flint = PrismBuilder::new(flint_glass, Arc::new(Vacuum), flint_section)
         .named("amici.flint")
         .build()?;
 
-    // Merge with a single cement surface: the crown's shared face with flint
-    // behind it, and the flint's copy of that face dropped.
-    let mut scene = Scene::new();
-    let mut crown_faces = Vec::new();
-    for (index, &id) in crown.faces().iter().enumerate() {
-        let face = &crown.scene.surfaces()[id];
-        if index == crown_shared {
-            crown_faces.push(
-                scene.push(
-                    SceneSurface::new(face.surface.clone(), crown_glass.clone(), flint_glass.clone())
-                        .with_role(face.role)
-                        .named("amici.cement"),
-                ),
-            );
-        } else {
-            crown_faces.push(scene.push(face.clone()));
-        }
-    }
-    let crown_ends = crown.ends().map(|id| scene.push(crown.scene.surfaces()[id].clone()));
-    let mut flint_faces = Vec::new();
-    for (index, &id) in flint.faces().iter().enumerate() {
-        if index == flint_shared {
-            continue;
-        }
-        flint_faces.push(scene.push(flint.scene.surfaces()[id].clone()));
-    }
-    let flint_ends = flint.ends().map(|id| scene.push(flint.scene.surfaces()[id].clone()));
-    Ok(PrismAssembly {
-        scene,
-        parts: vec![
-            PrismPart {
-                name: "amici.crown".to_string(),
-                faces: crown_faces,
-                ends: crown_ends,
-            },
-            PrismPart {
-                name: "amici.flint".to_string(),
-                faces: flint_faces,
-                ends: flint_ends,
-            },
-        ],
-    })
+    // One cement surface: crown in front, flint behind, owned by the crown.
+    AssemblyBuilder::new()
+        .prism("amici.crown", &crown)?
+        .prism("amici.flint", &flint)?
+        .joint(Joint::cemented(FaceRef::new(0, crown_shared), FaceRef::new(1, flint_shared)).named("amici.cement"))
+        .build()?
+        .try_into()
 }
 
 /// The N‑BK7 prism glass of the prism entries, from the caller's catalogue.

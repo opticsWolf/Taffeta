@@ -125,6 +125,10 @@ Design: P2.
 ### A5. Roof prisms P3: compound prisms
 Design: P3.
 
+- **Shared-face builder:** implemented as `taffeta_waveguide::AssemblyBuilder`
+  (cemented, coated and air-gapped joints), and used by the cemented Amici and
+  the beamsplitter cubes. The compound erector oracle checks were validated
+  separately in the `p3-oracle` worktree.
 - Cemented and air-spaced assemblies of convex parts, such as Schmidt–Pechan
   and Abbe–König.
 - **Acceptance:** image orientation, deviation and the closed-path ledger

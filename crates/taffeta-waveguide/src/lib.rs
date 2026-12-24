@@ -62,6 +62,8 @@
 //!   [`PrismSection`] (equilateral, right-angle, Dove, or any counter-clockwise
 //!   polygon) extruded along z, with real Snell refraction and total internal
 //!   reflection at every face ([`PrismBuilder`]).
+//! - [`assembly`] — compound prisms: convex solids joined at declared faces,
+//!   one surface per cemented interface ([`AssemblyBuilder`]).
 //! - [`source`] — collimated field × pupil × wavelength grids with radiometric
 //!   flux weights.
 //!
@@ -83,6 +85,7 @@
 
 #![warn(missing_docs)]
 
+pub mod assembly;
 pub mod beam;
 pub mod bvh;
 pub mod colour;
@@ -107,6 +110,7 @@ pub mod trace;
 mod trace_diff;
 pub mod weight_window;
 
+pub use assembly::{AssembledPart, Assembly, AssemblyBuilder, FaceRef, Joint, PartFace};
 pub use beam::{
     Beam, BeamConfig, BeamLaunch, BeamPolarization, BeamResult, BeamTracer, CoatingDesign, CoherenceDetector,
     CoherenceMode, DetectorBeam, DetectorBeamPhase, EventKey, LaunchPolarization, MergePolicy, PathSignature,
