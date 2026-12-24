@@ -1,11 +1,11 @@
 # Lens catalogue
 
-1,969 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
+1,974 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
 159 are catalogue achromats of Edmund Optics.
 
 | Folder | Lenses | |
 |---|---:|---|
-| `camera` | 1,646 | photographic, cine and phone lenses, primes and zoom positions |
+| `camera` | 1,651 | photographic, cine and phone lenses, primes and zoom positions |
 | `achromat` | 159 | catalogue lenses of Edmund Optics, by stock number |
 | `eyepiece` | 58 | |
 | `microscope` | 35 | objectives |
@@ -71,7 +71,8 @@ Every glass in the catalogue is certain in one of two ways:
   dispersion is a model, so treat secondary colour with care.
 
 Where a source named a glass but gave no data for it, the glass was taken from the catalogue by its exact
-name; `glass_note` lists these. If several makers use the name, Schott's glass was taken and the note says so.
+name; `glass_note` lists these. If several makers use the name, the
+maker with most of the design's glasses was taken; the note says so, and names all makers where that was a tie.
 
 Designs with a glass that stayed uncertain are not in the catalogue. Neither are designs known to lack their
 aspheres, and designs whose origin does not allow redistribution.
