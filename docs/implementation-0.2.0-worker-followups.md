@@ -316,7 +316,7 @@ reports for the earlier development phases.
 - **Release gate, 2026-12-24 (`e04dbd42`, Windows x86-64).** The full workspace
   run passed 1,469 tests with 0 failures and 88 ignored. Formatting, Clippy,
   strict rustdoc, `taffeta-py` and the viewer check passed, and a local wheel
-  passed 139 Python tests. The four failures below were outdated expectations:
+  passed 140 Python tests and `mypy --strict`. The four failures below were outdated expectations:
   a negative gap is a virtual one, `face_contact` makes a part coaxial, a bare
   id in `light_path` is the whole part, and a Zemax file with its gap along the
   folded axis is reported. The tests now check those rules. No engine code

@@ -309,3 +309,10 @@ def test_a_field_group_and_the_preset_helpers(presets: taffeta.MaterialLibrary) 
 
     double_gauss = taffeta.double_gauss_100mm(presets).resolve()
     assert double_gauss.paraxial(D_LINE).efl_mm is not None
+
+
+def test_the_semi_diameter_may_be_left_out() -> None:
+    system = taffeta.cooke_triplet_50mm(taffeta.presets())
+    short, full = system.with_image_plane(40.0), system.with_image_plane(40.0, None)
+    assert len(short) == len(full) == len(system) + 1
+    assert isinstance(taffeta.fold_mirror(45.0), taffeta.Row)

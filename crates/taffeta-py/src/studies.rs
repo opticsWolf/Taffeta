@@ -245,6 +245,7 @@ impl AchromatLens {
 /// [`TaffetaError`][crate::error::TaffetaError] for an angle or a size the
 /// builder refuses.
 #[pyfunction]
+#[pyo3(signature = (fold_deg, semi_diameter_mm = None))]
 fn fold_mirror(fold_deg: f64, semi_diameter_mm: Option<f64>) -> PyResult<Row> {
     Ok(Row::wrap(
         taffeta::lenses::fold_mirror(fold_deg, semi_diameter_mm).map_err(error::taffeta)?,

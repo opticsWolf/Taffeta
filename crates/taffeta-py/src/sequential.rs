@@ -238,6 +238,7 @@ impl System {
     ///
     /// # Errors
     /// [`SeqError`][crate::error::SeqError] when the distance is not usable.
+    #[pyo3(signature = (distance_mm, semi_diameter_mm = None))]
     fn with_image_plane(&self, distance_mm: f64, semi_diameter_mm: Option<f64>) -> PyResult<Self> {
         let mut copy = self.inner.clone();
         copy = copy

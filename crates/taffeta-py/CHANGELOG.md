@@ -11,6 +11,14 @@ owner to take.
 
 ## Unreleased
 
+### Fixed
+
+- **The type stubs carry the coating-side API**: `CoatingSide`, `side` and `with_side` on
+  `MirrorSpec`, `FacetSpec` and `FacetRow`, `coat_bottom` and `coat_top` on the three builders,
+  and `WallBehaviour.mirror()`. They worked at runtime but failed `mypy --strict`.
+- **`fold_mirror` and `System.with_image_plane`** accept a call without `semi_diameter_mm`, as
+  their stubs said.
+
 ### Glass catalogues
 
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as

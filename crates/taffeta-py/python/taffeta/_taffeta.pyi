@@ -1311,6 +1311,28 @@ class EdgeWalls:
     def is_open(self) -> bool:
         """Whether the slab outline is open, i.e. has no edge surfaces at all."""
 
+class CoatingSide:
+    """Which side of a surface a stack is listed from.
+
+    A surface's **front** is its local ``-z`` side, the side a ray travelling
+    along local ``+z`` arrives from; the stack is listed first layer first.
+    """
+
+    @staticmethod
+    def front() -> CoatingSide:
+        """The surface's own front: the stack is already listed from it."""
+
+    @staticmethod
+    def back() -> CoatingSide:
+        """The surface's own back: the stack is listed from the far side."""
+
+    @staticmethod
+    def facing(direction: tuple[float, float, float]) -> CoatingSide:
+        """The side a ray travelling along ``direction`` arrives from."""
+
+    def flipped(self) -> CoatingSide:
+        """The same side seen from the other face of the surface."""
+
 class WallBehaviour:
     """What an edge face of a slab does with the light that reaches it."""
 
@@ -1337,6 +1359,10 @@ class WallBehaviour:
 
     def with_side(self, side: CoatingSide) -> WallBehaviour:
         """The same behaviour with its stack listed from ``side``."""
+
+    @staticmethod
+    def mirror() -> WallBehaviour:
+        """An ideal reflector: ``R = 1`` at every angle, wavelength and polarization."""
 
     @property
     def kind(self) -> str:
@@ -1419,7 +1445,15 @@ class MirrorSpec:
         half_width_mm: float,
         half_height_mm: float,
         tilt_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        side: CoatingSide | None = None,
     ) -> None: ...
+    @property
+    def side(self) -> CoatingSide:
+        """The side the mirror's stack is listed from."""
+
+    def with_side(self, side: CoatingSide) -> MirrorSpec:
+        """The same mirror with its stack listed from ``side``; the geometry does not move."""
+
     def tilted(self, x_deg: float, y_deg: float, z_deg: float) -> MirrorSpec:
         """A tilt of the mirror's frame, in degrees."""
 
@@ -1445,6 +1479,12 @@ class SlabBuilder:
     def coat_faces(self, coating: Coating) -> SlabBuilder:
         """Solves a stack on both large faces instead of Fresnel."""
 
+    def coat_bottom(self, coating: Coating) -> SlabBuilder:
+        """Coats the bottom face only, with a stack listed from the ambient side."""
+
+    def coat_top(self, coating: Coating) -> SlabBuilder:
+        """Coats the top face only, with a stack listed from the ambient side."""
+
     def named(self, name: str) -> SlabBuilder:
         """The name prefix of the built surfaces."""
 
@@ -1461,6 +1501,12 @@ class CascadeBuilder:
 
     def walls(self, walls: EdgeWalls) -> CascadeBuilder: ...
     def coat_faces(self, coating: Coating) -> CascadeBuilder: ...
+    def coat_bottom(self, coating: Coating) -> CascadeBuilder:
+        """Coats the bottom face only, with a stack listed from the ambient side."""
+
+    def coat_top(self, coating: Coating) -> CascadeBuilder:
+        """Coats the top face only, with a stack listed from the ambient side."""
+
     def named(self, name: str) -> CascadeBuilder: ...
     def build(self) -> Cascade: ...
 
@@ -1709,7 +1755,15 @@ class FacetSpec:
         normal: tuple[float, float, float],
         in_plane: tuple[float, float, float],
         coating: Coating,
+        side: CoatingSide | None = None,
     ) -> None: ...
+    @property
+    def side(self) -> CoatingSide:
+        """The side the coating's stack is listed from."""
+
+    def with_side(self, side: CoatingSide) -> FacetSpec:
+        """The same facet with its coating listed from ``side``; the geometry does not move."""
+
     @property
     def center(self) -> tuple[float, float, float]:
         """The centre in the plate's frame, mm."""
@@ -1741,8 +1795,16 @@ class FacetRow:
         normal: tuple[float, float, float],
         half_length_mm: float,
         coatings: abc.Sequence[Coating],
+        side: CoatingSide | None = None,
     ) -> None:
         """One facet per coating, in row order; the count is the list's length."""
+
+    @property
+    def side(self) -> CoatingSide:
+        """The side every stack in the row is listed from."""
+
+    def with_side(self, side: CoatingSide) -> FacetRow:
+        """The same row with every stack listed from ``side``; the geometry does not move."""
 
     @property
     def first_center(self) -> tuple[float, float, float]:
@@ -1840,6 +1902,12 @@ class FacetArrayBuilder:
         """Appends a row of parallel facets, each spanning the plate's thickness."""
 
     def coat_faces(self, coating: Coating) -> FacetArrayBuilder: ...
+    def coat_bottom(self, coating: Coating) -> FacetArrayBuilder:
+        """Coats the bottom face only, with a stack listed from the ambient side."""
+
+    def coat_top(self, coating: Coating) -> FacetArrayBuilder:
+        """Coats the top face only, with a stack listed from the ambient side."""
+
     def walls(self, walls: EdgeWalls) -> FacetArrayBuilder: ...
     def build(self) -> FacetArray:
         """Builds the array: no in-coupler, which is a part ``FacetArray.attach`` adds."""
