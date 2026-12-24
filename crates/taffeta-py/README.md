@@ -107,6 +107,7 @@ skipping the plot and carry on):
 | `examples/sampled_mtf.py` | the Cooke triplet's sampled MTF on and off axis with a bar per frequency, its agreement with the binned curve, and a ±0.004 target run |
 | `examples/tolerance_yield.py` | a Cooke triplet with ISO 10110 tolerances: its findings, the sensitivity ranking, RSS against Monte Carlo, the yield with its interval, and the worst build rebuilt alone |
 | `examples/prism_deviation.py` | the three classical prisms against their closed forms: the equilateral's minimum deviation, the right-angle prism's 90° turn by TIR, the Dove's parallel and inverted exit, and the ends' ledger |
+| `examples/ghost_analysis.py` | the second-order ghosts of a Cooke triplet: the ranked screen, the traced ghosts and the findings |
 
 ```sh
 python crates/taffeta-py/examples/cooke_analysis.py
@@ -239,6 +240,23 @@ print(result.yielded, result.values.shape)
   knows about the Sobol points.
 - **`ToleranceModel.system(errors)`** is the build before refocusing.
   `Evaluation.compensate` gives it as the run measured it.
+
+### Ghost analysis
+
+`taffeta::seq::analysis::ghost` finds light reflected twice inside a lens:
+
+```python
+analysis = taffeta.GhostAnalysis.compute(system, 587.5618)
+print(analysis.screen.paths[:5], analysis.screen.scores[:5])
+for finding in analysis.findings:
+    print(finding.path, finding.station.kind, finding.station.light.peak())
+```
+
+The screen is second order and on axis. `GhostOptions.field` moves the traced
+rays only. Irradiance is per mm² for one unit of launched power. Names:
+`GhostAnalysis`, `GhostScreen`, `GhostOptions`, `ScreenedGhost`, `GhostPath`,
+`GhostFocus`, `TracedGhost`, `GhostStation`, `GhostLight`, `GhostFinding`,
+`ghost_system`.
 
 A `SampledTrace` and a `SampledMtfResult` report an *estimate with its error*,
 not a bound: the number is the mean over independent scrambles and the bar is

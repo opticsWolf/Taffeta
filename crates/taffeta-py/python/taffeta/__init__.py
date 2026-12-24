@@ -242,6 +242,21 @@ from ._taffeta import (
     visible_wavelengths_pdf,
 )
 
+# F6 group 4: ghost analysis.
+from ._taffeta import (
+    GhostAnalysis,
+    GhostFinding,
+    GhostFocus,
+    GhostLight,
+    GhostOptions,
+    GhostPath,
+    GhostScreen,
+    GhostStation,
+    ScreenedGhost,
+    TracedGhost,
+    ghost_system,
+)
+
 __all__ = [
     # The module itself.
     "__version__",
@@ -480,4 +495,16 @@ __all__ = [
     "ImportedSystem",
     "load_zmx",
     "load_zmx_text",
+    # F6 group 4: ghost analysis.
+    "GhostOptions",
+    "GhostPath",
+    "GhostFocus",
+    "ScreenedGhost",
+    "GhostScreen",
+    "GhostLight",
+    "GhostStation",
+    "TracedGhost",
+    "GhostFinding",
+    "GhostAnalysis",
+    "ghost_system",
 ]

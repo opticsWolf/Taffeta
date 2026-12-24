@@ -42,6 +42,18 @@ owner to take.
   and per-trial NumPy arrays. `MonteCarlo.trial(model, index)` rebuilds one trial.
 - **`examples/tolerance_yield.py`** runs all of it on a toleranced Cooke triplet.
 
+### Ghost analysis
+
+- **`GhostAnalysis.compute(system, wavelength_nm, options)`** finds the second-order
+  ghosts of a lens: a paraxial screen ranks them, the best and every one that
+  focuses inside an element are traced with real rays, and `findings` lists places
+  to check for damage. **`GhostScreen.compute`** runs the screen alone, and
+  **`ghost_system(system, path)`** gives the unfolded system of one ghost.
+  `GhostOptions` sets the run. The screen is second order and on axis;
+  `GhostOptions.field` moves the traced rays only. Refused systems raise `SeqError`
+  with the engine's message.
+- **`examples/ghost_analysis.py`** runs it on a Cooke triplet.
+
 ### Glass catalogues
 
 - **`MaterialLibrary.from_glass_dir(path)`** loads Taffeta's glass files, such as

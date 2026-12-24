@@ -35,6 +35,8 @@ CASES = [
     ("colour_eyebox.py", "colour eyebox (8x2,"),
     ("reweight_optimize.py", "Full-retrace verification max rel Stokes diff:"),
     ("tolerance_yield.py", "0.02066 waves  tilt"),
+    # F6 group 4: ghost analysis.
+    ("ghost_analysis.py", "15 ghosts of 6 surfaces"),
 ]
 
 

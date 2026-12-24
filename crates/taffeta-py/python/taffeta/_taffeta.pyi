@@ -5674,3 +5674,290 @@ class BeamTracer:
         nx: int,
         ny: int,
     ) -> SpectralPolarizedReweightTable: ...
+
+# F6 group 4: ghost analysis.
+
+class GhostOptions:
+    """What the real-ray pass of a ghost analysis traces and flags.
+
+    The paraxial screen is second order and on axis. ``field`` affects only the
+    traced rays, not the screen's ranking.
+    """
+
+    def __init__(
+        self,
+        top_k: int | None = None,
+        trace_internal_foci: bool | None = None,
+        field: Field | None = None,
+        pupil_radius_mm: float | None = None,
+        rings: int | None = None,
+        grid: int | None = None,
+        surface_concentration_limit: float | None = None,
+    ) -> None: ...
+    @property
+    def top_k(self) -> int:
+        """How many of the best-ranked ghosts to trace."""
+
+    @property
+    def trace_internal_foci(self) -> bool:
+        """Whether to trace every ghost that focuses inside an element too."""
+
+    @property
+    def pupil_radius_mm(self) -> float | None:
+        """The entrance pupil radius in mm, ``None`` for the stop's."""
+
+    @property
+    def rings(self) -> int:
+        """Rings of the hexapolar ray pattern."""
+
+    @property
+    def grid(self) -> int:
+        """Cells along each side of an irradiance map."""
+
+    @property
+    def surface_concentration_limit(self) -> float:
+        """The concentration at which a surface is reported."""
+
+class GhostPath:
+    """The two surfaces a second-order ghost reflects at.
+
+    ``first`` is the later surface and ``second`` the earlier one, as indices in
+    the nominal system.
+    """
+
+    def __init__(self, first: int, second: int) -> None: ...
+    @property
+    def first(self) -> int:
+        """The first reflection, at the later surface."""
+
+    @property
+    def second(self) -> int:
+        """The second reflection, at the earlier surface."""
+
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+
+class GhostFocus:
+    """An axis crossing of a ghost between two surfaces."""
+
+    @property
+    def after_surface(self) -> int:
+        """The surface the light left last, in the nominal system."""
+
+    @property
+    def leg(self) -> str:
+        """``"outbound"``, ``"first_reflection"``, ``"return"``,
+        ``"second_reflection"`` or ``"final"``."""
+
+    @property
+    def distance_mm(self) -> float:
+        """Distance from that surface's vertex along the light, mm."""
+
+    @property
+    def in_element(self) -> bool:
+        """Whether the focus lies inside an element."""
+
+class ScreenedGhost:
+    """The first-order description of one ghost: second order, on axis."""
+
+    @property
+    def path(self) -> GhostPath:
+        """Where it reflects."""
+
+    @property
+    def reflectance(self) -> tuple[float, float]:
+        """Power reflectance at the first and at the second reflection."""
+
+    @property
+    def image_radius_mm(self) -> float:
+        """Paraxial beam radius at the image, mm."""
+
+    @property
+    def image_area_mm2(self) -> float:
+        """Spot area at the image, mm², never smaller than the Airy disc's."""
+
+    @property
+    def image_defocus_mm(self) -> float | None:
+        """Distance from the image plane to the focus, mm; ``None`` when
+        collimated."""
+
+    @property
+    def foci(self) -> list[GhostFocus]:
+        """Real foci after the first reflection and before the image."""
+
+    @property
+    def score(self) -> float:
+        """The ranking figure, ``R_i R_j / image_area_mm2``, 1/mm²."""
+
+    def focuses_in_element(self) -> bool:
+        """Whether any paraxial focus lies inside an element."""
+
+class GhostScreen:
+    """The paraxial screen of every second-order ghost, best-ranked first.
+
+    It is second order and on axis.
+    """
+
+    @staticmethod
+    def compute(
+        system: System, wavelength_nm: float, pupil_radius_mm: float | None = None
+    ) -> GhostScreen:
+        """Screens ``system`` at a vacuum wavelength in nm.
+
+        Raises :class:`SeqError` for mirrors, gratings, thin lenses, gradient
+        media, negative gaps, coordinate breaks, astigmatic systems or a
+        missing stop, with the engine's message.
+        """
+
+    @property
+    def wavelength_nm(self) -> float:
+        """Vacuum wavelength, nm."""
+
+    @property
+    def pupil_radius_mm(self) -> float:
+        """Radius of the entrance pupil the beam fills, mm."""
+
+    @property
+    def surfaces(self) -> int:
+        """The number of refracting surfaces in front of the image."""
+
+    @property
+    def ghosts(self) -> list[ScreenedGhost]:
+        """All ghosts, by falling score."""
+
+    def get(self, path: GhostPath) -> ScreenedGhost | None:
+        """The ghost along ``path``, or ``None``."""
+
+    @property
+    def paths(self) -> npt.NDArray[np.int64]:
+        """``(n, 2)`` of ``(first, second)`` surfaces, in rank order."""
+
+    @property
+    def reflectances(self) -> npt.NDArray[np.float64]:
+        """``(n, 2)`` reflectances at the two reflections, in rank order."""
+
+    @property
+    def scores(self) -> npt.NDArray[np.float64]:
+        """The scores, in rank order."""
+
+    @property
+    def image_radii_mm(self) -> npt.NDArray[np.float64]:
+        """The paraxial image radii in mm, in rank order."""
+
+    def __len__(self) -> int: ...
+
+class GhostLight:
+    """Light level of a ghost on one plane or surface.
+
+    Irradiance is per mm² for one unit of launched power: multiply by watts.
+    """
+
+    @property
+    def power(self) -> float:
+        """Power arriving, as a fraction of the launched power."""
+
+    @property
+    def rms_radius_mm(self) -> float:
+        """RMS radius about the centroid, mm."""
+
+    @property
+    def geometric_peak(self) -> float:
+        """Peak of the ray-tube map; infinite when the rays meet in a point."""
+
+    @property
+    def diffraction_peak(self) -> float | None:
+        """The diffraction limit of the peak, ``None`` far from a focus."""
+
+    @property
+    def concentration(self) -> float:
+        """Peak irradiance over the mean irradiance of the launched beam."""
+
+    def peak(self) -> float:
+        """The ray-tube peak, capped by diffraction near a focus."""
+
+class GhostStation:
+    """A real-ray result at one place on a ghost's path."""
+
+    @property
+    def kind(self) -> str:
+        """``"surface"`` or ``"in_element"``."""
+
+    @property
+    def surface(self) -> int | None:
+        """The nominal surface index, ``None`` for a focus inside an element."""
+
+    @property
+    def leg(self) -> str:
+        """The leg on which the ghost is there."""
+
+    @property
+    def focus(self) -> GhostFocus | None:
+        """The focus inside an element, ``None`` for a surface."""
+
+    @property
+    def light(self) -> GhostLight:
+        """The light there."""
+
+class TracedGhost:
+    """One ghost traced with real rays."""
+
+    @property
+    def path(self) -> GhostPath:
+        """Where it reflects."""
+
+    @property
+    def image(self) -> GhostLight | None:
+        """The light on the image; ``None`` when no ray gets there."""
+
+    @property
+    def stations(self) -> list[GhostStation]:
+        """The light on every surface after the first reflection and at every
+        focus inside an element, in path order."""
+
+class GhostFinding:
+    """A place where a ghost may damage the lens."""
+
+    @property
+    def path(self) -> GhostPath:
+        """The ghost."""
+
+    @property
+    def station(self) -> GhostStation:
+        """Where, and how bright it is there."""
+
+class GhostAnalysis:
+    """The screen, the traced ghosts and the damage risks found among them.
+
+    The screen is second order and on axis. ``GhostOptions.field`` affects only
+    the traced rays. A finding is a place to check against the material's damage
+    threshold, not a verdict.
+    """
+
+    @staticmethod
+    def compute(
+        system: System, wavelength_nm: float, options: GhostOptions | None = None
+    ) -> GhostAnalysis:
+        """Screens ``system``, then traces the ghosts ``options`` selects.
+
+        The interpreter lock is released during the run. Raises
+        :class:`SeqError` for a system or options the engine refuses.
+        """
+
+    @property
+    def screen(self) -> GhostScreen:
+        """Every ghost, to first order."""
+
+    @property
+    def traced(self) -> list[TracedGhost]:
+        """The traced ghosts, in the screen's order."""
+
+    @property
+    def findings(self) -> list[GhostFinding]:
+        """Every focus inside an element and every surface at or above the
+        concentration limit, brightest first."""
+
+def ghost_system(system: System, path: GhostPath) -> System:
+    """The unfolded sequential system of one ghost, for any other analysis.
+
+    Launch into it with the *nominal* system's :class:`Launcher`.
+    """

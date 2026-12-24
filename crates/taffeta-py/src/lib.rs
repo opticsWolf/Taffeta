@@ -42,6 +42,9 @@ pub mod studies;
 pub mod tolerance;
 pub mod waveguide;
 
+// F6 group 4: ghost analysis.
+pub mod ghost;
+
 /// The package version, from the crate's own manifest.
 #[pyfunction]
 fn version() -> String {
@@ -77,6 +80,9 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     coatings::register(m)?;
     studies::register(m)?;
     tolerance::register(m)?;
+
+    // F6 group 4: ghost analysis.
+    ghost::register(m)?;
 
     Ok(())
 }
