@@ -1,6 +1,6 @@
 # Lens catalogue
 
-1,974 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
+1,999 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
 159 are catalogue achromats of Edmund Optics.
 
 | Folder | Lenses | |
