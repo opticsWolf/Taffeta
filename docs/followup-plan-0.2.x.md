@@ -210,7 +210,9 @@ sweeps finished on 2026-12-25. PGO on Linux remains and needs CI.
 
 Found while measuring:
 
-- **Energy cutoff on hero traces.** `energy_cutoff` is an absolute weight, and a
+- **Energy cutoff on hero traces, done.** `TraceConfig::with_relative_cutoff` measures the
+  cutoff against the launch weight of each wavelength. The default stays absolute
+  ([report](hero-cutoff-and-width-report.md)). `energy_cutoff` is an absolute weight, and a
   split child carries about 1/N of its bundle's. In the N-BK7 cascade with 8192
   bundles, a cutoff of 1e-6 dropped 0.8 % of the input at N = 4 and 13 % at N = 8,
   where Y came out 38 % low. The ledger shows the loss in `cutoff`. Document it, or
@@ -226,9 +228,11 @@ Found while measuring:
 - **Films at many angles, open.** A sensor with a film costs 28 times the Stokes
   eyebox on a 30° cone, because each new angle is solved. `SensorResponse` already
   accepts a `CoatingLut`. Time and check that, and recommend it in the docs. Size S.
-- **Hero width, open.** On a coated cascade the time grows in step with N, so wider
-  bundles save almost no time per wavelength. Profile where it goes before any
-  change. Size S.
+- **Hero width, counted; the profile is open.** On a coated cascade the time grows in step
+  with N, so wider bundles save almost no time per wavelength. While whole, a bundle shares
+  its scene searches and repeats media, interaction and coating work per wavelength. After a
+  split it shares nothing. Possible changes are ranked in the
+  [report](hero-cutoff-and-width-report.md), section 5. Profile before any change. Size S.
 
 Found while binding Format 1, approved by the owner and done on 2026-12-24:
 

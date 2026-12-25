@@ -3732,3 +3732,8 @@ Things a later revision should pick up:
   26.1, 13.4, 22.43 and 169.33 ms among them) predate the coupler fix `bd4f01d`. The
   seeded batch counts and errors in those tables have changed too. Both were repeated
   on 2026-12-24 ([F7 report](f7-measurements-report.md), section 5); the verdict stands.
+- `TraceConfig::with_relative_cutoff` measures the energy cutoff against the launch weight
+  ([report](hero-cutoff-and-width-report.md)). With an absolute cutoff of 1e-6 the N-BK7
+  cascade drops 0 %, 0.9 % and 14 % of the input at N = 1, 4 and 8. With a relative cutoff of
+  0.1 it drops 5.8 %, 5.7 % and 5.7 %. Per-wavelength ledger entries of hero traces with
+  `DispersionPolicy::Split` were booked in the first slot before; their sums were right.

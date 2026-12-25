@@ -13,6 +13,9 @@ owner to take.
 
 ### Fixed
 
+- **The per-wavelength ledger of hero traces that split by dispersion is right.** Light of a
+  split-off wavelength was booked under the first wavelength. Sums over the wavelengths and
+  detector hits were right and are unchanged.
 - **Curved surfaces in non-sequential scenes no longer split a ray twice.** A ray that hit a
   curved surface near a vertex at the scene's origin could hit it again at once. For rays aimed
   at the middle of a lens there, about a third of the light took such a path. Results of scenes
@@ -33,6 +36,12 @@ owner to take.
   `instances[i].component`.
 - **A model glass is exported with its stated `nd` and `Vd`**, not with values computed from the
   fit, which differed in the last digits.
+
+### Tracing
+
+- **`TraceConfig.with_relative_cutoff()`** measures `energy_cutoff` against the launch weight,
+  so wide hero bundles are not cut harder than single wavelengths. `cutoff_reference` says
+  which rule is set. The default stays absolute.
 
 ### Tolerancing
 
