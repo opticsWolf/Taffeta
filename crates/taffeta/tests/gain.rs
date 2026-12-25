@@ -15,7 +15,7 @@ use taffeta_core::interaction::{Absorbing, PassThrough, Reflective, Refractive};
 use taffeta_core::material::{Constant, Vacuum};
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Conic, Frame, Material, Ray, Surface, Vec3};
-use taffeta_gain::{GainMedium, PlacedGain};
+use taffeta_gain::{Across, Along, GainMedium, PlacedGain, Pump, VoxelGrid};
 use taffeta_seq::system::{SeqSurface, SequentialSystem};
 use taffeta_seq::{SystemGain, trace_polarized_with_gain, trace_with_gain};
 use taffeta_waveguide::{Scene, SceneGain, SceneSurface, Side, TraceConfig, Tracer};
@@ -137,4 +137,25 @@ fn agree(medium: GainMedium) {
 #[test]
 fn sequential_and_non_sequential_traces_agree_on_a_pumped_plate() {
     agree(GainMedium::per_pass(2.5).unwrap());
+    // A small pump off the axis, absorbed along the plate: every crossing sees
+    // another part of it.
+    let bell = Pump::shape(
+        Across::SuperGaussian {
+            radius_mm: 3.0,
+            order: 4.0,
+            centre_mm: [2.0, 1.0],
+        },
+        Along::BeerLambert {
+            absorption_per_mm: 0.1,
+            direction: Vec3::z(),
+            entrance_mm: Vec3::zeros(),
+        },
+    )
+    .unwrap();
+    let grid = VoxelGrid::sampled(Vec3::new(-2.0, -2.0, 0.0), Vec3::new(1.0, 1.0, 2.0), [8, 8, 3], |p| {
+        bell.at(p)
+    })
+    .unwrap();
+    agree(GainMedium::small_signal(0.15, bell).unwrap());
+    agree(GainMedium::small_signal(0.15, Pump::Grid(grid)).unwrap());
 }

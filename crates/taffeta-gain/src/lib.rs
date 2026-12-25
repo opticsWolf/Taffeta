@@ -20,8 +20,10 @@
 
 pub mod error;
 pub mod medium;
+pub mod pump;
 pub mod scenario;
 
 pub use error::{GainError, Result};
 pub use medium::{Booked, GainMedium, GainModel, HostLoss, Pass, PlacedGain};
+pub use pump::{Across, Along, ChordIntegral, Pump, VoxelGrid};
 pub use scenario::{Scenario, Scenarios};

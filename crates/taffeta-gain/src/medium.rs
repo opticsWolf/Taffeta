@@ -5,6 +5,7 @@ use std::sync::Arc;
 use taffeta_core::{Frame, Vec3};
 
 use crate::error::{GainError, Result, positive};
+use crate::pump::Pump;
 
 /// Nanometres per millimetre.
 const NM_PER_MM: f64 = 1e6;
@@ -21,6 +22,14 @@ pub enum GainModel {
     PerPass {
         /// Energy out over energy in, positive.
         factor: f64,
+    },
+    /// Small-signal gain with a place (G2): the local gain is `g₀·β(r)`, and a
+    /// pass multiplies the energy by `exp(g₀·∫β ds)` along its own chord.
+    SmallSignal {
+        /// The peak gain `g₀` per mm. Negative for an absorbing dopant.
+        peak_per_mm: f64,
+        /// The pump shape `β`.
+        pump: Pump,
     },
 }
 
@@ -62,8 +71,8 @@ pub struct Pass {
     pub gain: f64,
     /// `∫α ds` of the host along the pass.
     pub loss: f64,
-    /// Bound on the absolute error of [`Self::gain`] from quadrature; zero where
-    /// the integral is a closed form.
+    /// Estimated absolute error of [`Self::gain`] from quadrature; zero where the
+    /// integral is a closed form.
     pub error: f64,
 }
 
@@ -127,6 +136,19 @@ impl GainMedium {
         Ok(Self::of(GainModel::PerPass { factor }))
     }
 
+    /// A small-signal gain of `peak_per_mm` where the pump is one (G2).
+    ///
+    /// # Errors
+    /// [`GainError::InvalidParameter`] if `peak_per_mm` is not finite.
+    pub fn small_signal(peak_per_mm: f64, pump: Pump) -> Result<Self> {
+        if !peak_per_mm.is_finite() {
+            return Err(GainError::InvalidParameter(format!(
+                "the small-signal gain must be finite, got {peak_per_mm} per mm"
+            )));
+        }
+        Ok(Self::of(GainModel::SmallSignal { peak_per_mm, pump }))
+    }
+
     fn of(model: GainModel) -> Self {
         Self {
             model,
@@ -186,6 +208,10 @@ impl GainMedium {
         let loss = self.host.per_mm(k, wavelength_nm) * length;
         let (gain, error) = match &self.model {
             GainModel::PerPass { factor } => (factor.ln(), 0.0),
+            GainModel::SmallSignal { peak_per_mm, pump } => {
+                let chord = pump.along_chord(from, to);
+                (peak_per_mm * chord.value, (peak_per_mm * chord.error).abs())
+            }
         };
         Ok(Pass { gain, loss, error })
     }
