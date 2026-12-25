@@ -2,7 +2,9 @@
 
 This register covers the work reported against the [0.2.0 implementation
 plan](implementation-plan-0.2.0.md), including P3 and all four Wave 3
-worktrees, as integrated through `dev` at `d65db761`. Each section records
+worktrees, as integrated through `dev` at `d65db761`. Points closed since then are
+marked with their date, last on 2026-12-25. What is open today, from every wave, is in
+the [list of open items](open-items.md). Each section records
 what still needs work, the limits of the evidence, and any deviation from the
 plan. The [December plan](plan-2026-12.md) retains the full designs.
 [Results §8](results.md#8-raw-data) indexes historical worker
@@ -46,8 +48,9 @@ reports for the earlier development phases.
 
 - **Inputs.** The opt-in Rust sensor consumes polarized point hits on a plain,
   planar absorbing detector with one fixed normal. Polygon beams and coherent
-  sums are covered by `CoherenceDetector::with_sensor`. Curved sensors are
-  outside this implementation. The sensor
+  sums are covered by `CoherenceDetector::with_sensor`. Curved sensors followed on
+  2026-12-25 for point hits ([report](curved-sensor-report.md)); coherent sums on them
+  are still refused. The sensor
   evaluates its own optional interface response. The caller supplies
   wavelength for that response because a hit does not carry wavelength.
 - **Polarimetry.** Mosaic recovery assumes one Stokes vector and uniform
@@ -147,10 +150,11 @@ reports for the earlier development phases.
   object medium. T2–T4 supplied the Format 1 model and sampler, measured form
   cost, and fixed the T1 first-surface centering defect that moved the launch
   frame. The original T1 report records the earlier, narrower state.
-- **Unsupported or report-only callouts.** Wavefront requirements at component
+- **Unsupported or report-only callouts.** Closed 2026-12-25: part mounting, instance
+  placement, cement wedge and bond thickness are sampled
+  ([report](mounting-tolerances-report.md)). The rest of this item stands. Wavefront requirements at component
   or assembly scope, slope, coating requirements, material lot variation,
-  part mounting and instance placement, interface cement wedge and bond
-  thickness, and ISO 10110-11 defaults have no sampled mapping. Surface and
+  and ISO 10110-11 defaults have no sampled mapping. Surface and
   bulk imperfections, texture, LIDT, raw blanks, finished cemented-assembly
   material callouts, diameter and general mechanical or standards metadata
   remain report-only or have no perturbation. See the field-level inventory
@@ -203,6 +207,12 @@ reports for the earlier development phases.
 [T2–T4 tolerancing](t2-t4-tolerancing-report.md)
 
 ## A7 · Second-order ghost analysis
+
+Closed 2026-12-25 ([report](ghost-analysis-report.md)): the Optiland comparison, polarized
+light, light outside the entrance pupil, fourth order as an option, and systems with
+mirrors, gratings, tilts, thin lenses and gradient media through `RouteAnalysis`. Still
+open: a published doublet number, sixth order, surfaces that both transmit and reflect,
+a screen off axis and damage thresholds. The points below record the first version.
 
 - **Reference gap.** The doublet agrees with independent hand-derived
   conjugates and the non-sequential engine. No published numerical result
@@ -350,8 +360,9 @@ reports for the earlier development phases.
   O1, T1–T4, ghosts and P3 with their scope and caveats, and the design wording
   for D1, O1 and A7 is updated. The form-A rule stays parabolic for 0.2.x.
 - **Related planned work without a worker handoff here.** [A8 export](a8-export-report.md)
-  landed on 2026-12-24, without STEP. The dependent T7b drawing sheet, B4's entry-distance-ordered hybrid wide-BVH
-  experiment, and B5's fused tube raster kernel remain plan items. The
+  landed on 2026-12-24, and [STEP](step-export-report.md) after it. B4's wide BVH and B5's
+  tube raster are [done](wide-bvh-report.md) since 2026-12-24. The T7b drawing sheet waits
+  for the ISO texts. The
   reflective-array M1b redesign and P4 concave solids remain demand-driven.
 
 [workspace gate and A7 results](ghost-analysis-report.md#gate) ·

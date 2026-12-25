@@ -1,8 +1,9 @@
 # Taffeta 0.2.x follow-up plan (drafted 2026-12-24)
 
 Status: approved by the owner on 2026-12-24, see [Decisions](#decisions). Waves 1
-to 3, and F11 and F12 of Wave 4, are implemented and merged into `dev`. PGO on
-Linux and the points found on the way remain. F10 is on hold.
+to 3, F11 and F12 of Wave 4, and the five topics of Wave 5 are implemented and merged
+into `dev`. F10 is on hold. PGO on Linux and the timings of Wave 5 remain. Everything
+still open, from every wave, is in the [list of open items](open-items.md).
 
 | Done | Report |
 |---|---|
@@ -16,6 +17,13 @@ Linux and the points found on the way remain. F10 is on hold.
 | F8 | [inverse tolerancing](t6-inverse-tolerancing-report.md) |
 | F9 | [export crate](a8-export-report.md), [STEP and separate STL files](step-export-report.md) |
 | Hero ray seeds; F7 without PGO on Linux | [hero seeds and F7 benches](f7-measurements-report.md) |
+| F11 | [wide BVH and tube raster](wide-bvh-report.md) |
+| F12, and ghosts through mirrors and gratings (Wave 5) | [ghost analysis](ghost-analysis-report.md) |
+| Wave 5: hero cutoff and width | [cutoff and width](hero-cutoff-and-width-report.md) |
+| Wave 5: curved sensors | [curved sensors](curved-sensor-report.md) |
+| Wave 5: mounting errors | [mounting errors](mounting-tolerances-report.md) |
+| Wave 5: laser gain | [laser gain](laser-gain-report.md) |
+| Glass absorption as an option | [glass absorption](bulk-absorption-report.md) |
 
 This plan turns the [worker follow-up register](implementation-0.2.0-worker-followups.md),
 the worker reports behind it and the open rows of
@@ -294,7 +302,8 @@ its `Layout` and `svg::to_svg`.
   - `data/lenses/microscope/stereo-microscope-objective-200-mm-na-0-12-kurata-1998.json`
     states a stop of 25 mm semi-diameter on a radius of 21.0069 mm. The right value
     has to come from the source.
-  - No CAD program has opened the DXF or STL files yet.
+  - The owner opened the DXF, STL and glTF files in a CAD program. What came of it is in
+    the [STEP report](step-export-report.md).
 
 ## Wave 4: drawing sheet and experiments
 
@@ -336,8 +345,8 @@ lenses agree with Optiland to 2.1e-11 mm and 3.1e-13 in polarized power.
 
 Systems with mirrors, tilts, gratings, thin lenses and gradient media followed on the same
 day with `RouteAnalysis` ([report](ghost-analysis-report.md#mirrors-and-gratings-2026-12-25)).
-Open: its timing, and the launch in `aiming.rs`, which loses rim rays on a first surface
-that is concave to the object and more than 1 mm deep. The ghost analyses work around it.
+Open: its timing. The launch in `aiming.rs`, which lost rim rays on a first surface that is
+concave to the object and more than 1 mm deep, is fixed for every analysis (`40ef41b6`).
 
 ## R. Repository and release
 
