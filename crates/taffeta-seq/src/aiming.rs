@@ -45,6 +45,11 @@
 //! to differentiate. [`Launcher::with_multi_start`] — on by default — keeps a
 //! fallback list of starts for exactly that case, and
 //! [`AimOutcome::path`] says which start produced the ray.
+//!
+//! # Vignetting
+//!
+//! Aiming ignores the clear apertures, so a pupil point that is vignetted in
+//! front of the stop converges like any other, to a ray the trace then blocks.
 
 use taffeta_core::types::{Ray, Vec3};
 
@@ -508,12 +513,14 @@ impl<'a> Launcher<'a> {
 
     /// The residual `(dx, dy)` of a trial launch at the stop, or `None` when the
     /// stop is not reached.
+    ///
+    /// The clear apertures do not count here. A pupil point that is vignetted in
+    /// front of the stop still has its own ray, and that is the ray to find: the
+    /// trace that uses it blocks it. A search that stopped at the apertures would
+    /// find no such ray and settle for another point's.
     fn residual(&self, ray: &Ray, stop: usize, target: (f64, f64)) -> Result<Option<(f64, f64)>> {
-        let result = trace::trace(self.system, ray)?;
-        let Some(record) = result.record(stop) else {
-            return Ok(None);
-        };
-        Ok(Some((record.local.x - target.0, record.local.y - target.1)))
+        let hit = trace::unclipped_hit(self.system, ray, stop)?;
+        Ok(hit.map(|local| (local.x - target.0, local.y - target.1)))
     }
 
     /// Aims at the real stop hit of the requested pupil point: the damped
