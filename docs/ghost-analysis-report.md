@@ -262,13 +262,13 @@ no light and are listed last, with a score of 0.
 
 ### Faults found on the way
 
-1. **Lost rim rays, fixed for ghosts only.** `Launcher` starts a ray 1 mm in front of
+1. **Lost rim rays, fixed for every analysis after the merge** (`40ef41b6`, tests in
+   `tests/aiming.rs`). What follows is the state before. `Launcher` started a ray 1 mm in front of
    the first vertex. If the first surface is concave to the object and its rim is
    deeper than that, rim rays start inside the glass and the trace reports a miss. For
    R = −30 mm this happens above a height of 7.7 mm. Both ghost analyses now start
-   such rays further back. *Every other analysis still loses them.* The fix belongs in
-   `aiming.rs`, in `launch_geometry`: `margin` should also cover the sag of the first
-   surface at the pupil's rim.
+   such rays further back. The other analyses lost them until `launch_geometry` in
+   `aiming.rs` took the rim of the first surface into account.
 2. **`schmidt_cassegrain` missed a pass; fixed after the merge.** The plate now stands in
    front of the secondary, as in a real instrument. Before, it put the corrector between
    the secondary and the primary. The light from the primary to the secondary crossed
