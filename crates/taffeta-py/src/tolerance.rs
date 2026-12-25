@@ -316,9 +316,13 @@ impl Options {
     ///
     /// `coatings` maps the coating names a document may refer to onto stacks. A
     /// reference that is restricted to one catalogue does not find them.
+    ///
+    /// `mounting` is `"sampled"`, the default, or `"reported"`: the mounting and
+    /// joint tolerances of an assembly then only become findings.
     #[new]
     #[pyo3(signature = (*, radius = None, thickness = None, form = None, material = None, centering = None,
-                        irregularity = None, power = None, melt = None, coatings = None))]
+                        irregularity = None, power = None, melt = None, coatings = None, roll = None,
+                        mounting = "sampled"))]
     #[allow(clippy::too_many_arguments)] // one keyword per engine field
     fn new(
         radius: Option<&Distribution>,
@@ -330,13 +334,24 @@ impl Options {
         power: Option<&Power>,
         melt: Option<&Melt>,
         coatings: Option<HashMap<String, PyRef<'_, Stack>>>,
-    ) -> Self {
+        roll: Option<&Distribution>,
+        mounting: &str,
+    ) -> PyResult<Self> {
+        let mounting = match mounting {
+            "sampled" => engine::MountingErrors::Sampled,
+            "reported" => engine::MountingErrors::Reported,
+            other => {
+                return Err(error::argument(format!(
+                    "mounting must be \"sampled\" or \"reported\", got {other:?}"
+                )));
+            }
+        };
         let distribution = |given: Option<&Distribution>| given.map_or_else(Default::default, |d| d.inner);
         let mut catalogue = CoatingCatalogue::new();
         for (name, stack) in coatings.into_iter().flatten() {
             catalogue.insert("python", &name, stack.inner().clone());
         }
-        Self {
+        Ok(Self {
             inner: engine::ToleranceOptions {
                 radius: distribution(radius),
                 thickness: distribution(thickness),
@@ -347,8 +362,10 @@ impl Options {
                 power: power.map_or_else(Default::default, |p| p.inner),
                 melt: melt.map_or_else(Default::default, |m| m.inner),
                 coatings: catalogue,
+                roll: distribution(roll),
+                mounting,
             },
-        }
+        })
     }
 
     /// Distribution of radius tolerances.
@@ -411,10 +428,25 @@ impl Options {
         Melt { inner: self.inner.melt }
     }
 
+    /// Distribution of the roll of parts and groups about their axis.
+    #[getter]
+    fn roll(&self) -> Distribution {
+        Distribution { inner: self.inner.roll }
+    }
+
+    /// `"sampled"` or `"reported"`: what becomes of mounting and joint tolerances.
+    #[getter]
+    fn mounting(&self) -> &'static str {
+        match self.inner.mounting {
+            engine::MountingErrors::Sampled => "sampled",
+            engine::MountingErrors::Reported => "reported",
+        }
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "<ToleranceOptions radius {}, thickness {}, form {}, material {}, centering {}, irregularity {}, \
-             power {}, melt {}>",
+             power {}, melt {}, roll {}, mounting {}>",
             self.radius().kind(),
             self.thickness().kind(),
             self.form().kind(),
@@ -422,7 +454,9 @@ impl Options {
             self.centering().kind(),
             self.irregularity().kind(),
             self.power().kind(),
-            self.melt().kind()
+            self.melt().kind(),
+            self.roll().kind(),
+            self.mounting()
         )
     }
 }
@@ -507,6 +541,12 @@ fn kind_name(kind: engine::ToleranceKind) -> &'static str {
         engine::ToleranceKind::Thickness => "thickness",
         engine::ToleranceKind::Index => "index",
         engine::ToleranceKind::AbbeNumber => "abbe_number",
+        engine::ToleranceKind::MountTilt => "mount_tilt",
+        engine::ToleranceKind::MountDecenter => "mount_decenter",
+        engine::ToleranceKind::AxialPosition => "axial_position",
+        engine::ToleranceKind::Roll => "roll",
+        engine::ToleranceKind::CementWedge => "cement_wedge",
+        engine::ToleranceKind::BondThickness => "bond_thickness",
     }
 }
 

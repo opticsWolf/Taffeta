@@ -142,8 +142,8 @@ fn a_folded_and_a_signed_stack_move_the_same_way() {
             .with(refracting(60.0, 4.0, true))
             .with(refracting(-60.0, 10.0, false))
             .with(mirror(sign * 10.0))
-            .with(refracting(-60.0 * sign * -1.0, sign * 4.0, true))
-            .with(refracting(60.0 * sign * -1.0, sign * 20.0, false))
+            .with(refracting(60.0 * sign, sign * 4.0, true))
+            .with(refracting(-60.0 * sign, sign * 20.0, false))
             .with(SeqSurface::new(
                 Surface::new(Arc::new(Conic::plane()), Arc::new(interaction::PassThrough)),
                 Arc::new(Vacuum),

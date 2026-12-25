@@ -7,7 +7,11 @@
 //! A build of the system is a list of numbers, one per [`Tolerance::components`],
 //! in the units the callout is written in. All zeros is the nominal system, bit
 //! for bit.
+//!
+//! The errors of an assembly come after those of its parts: how each part, cell
+//! or joint sits as a rigid body, see `model/mounting.rs`.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -19,8 +23,8 @@ use taffeta_core::types::Vec3;
 use taffeta_core::{CoordinateBreak, Geometry};
 use taffeta_io::document::{
     AssemblyDocument, AssemblyTolerances, BulkTolerances, Centering, ComponentDocument, ComponentRef,
-    ComponentTolerances, Datum, FormTolerances, InstanceTolerances, InterfaceTolerances, MaterialImperfections,
-    MediumRef, PlusMinus, ShapeSpec, SurfaceTolerances, TestArea,
+    ComponentTolerances, Datum, FormTolerances, FrameSpec, MaterialImperfections, MediumRef, PlusMinus, ShapeSpec,
+    SurfaceTolerances, TestArea,
 };
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::{SequentialSystem, SurfacePerturbation};
@@ -29,6 +33,10 @@ use super::distribution::{Distribution, normal_quantile};
 use super::shape;
 use crate::document::{self, Finding};
 use crate::{Error, Result};
+
+mod mounting;
+
+use mounting::{BodyErrors, MountError, Mounting, Site};
 
 /// The thickness step that finds which gaps a thickness moves, in mm. Gaps are
 /// linear in a thickness, so its size only has to clear the rounding.
@@ -55,6 +63,35 @@ pub enum ToleranceKind {
     Index,
     /// Abbe number.
     AbbeNumber,
+    /// Tilt of a whole part or cell about its datum point.
+    MountTilt,
+    /// Lateral offset of a whole part or cell.
+    MountDecenter,
+    /// Axial position of a whole part or cell. For a part placed by contact it
+    /// is the error of the gap in front of it.
+    AxialPosition,
+    /// Turn of a whole part or cell about its axis.
+    Roll,
+    /// Lean of one cemented part against the other.
+    CementWedge,
+    /// Thickness of a cement layer.
+    BondThickness,
+}
+
+impl ToleranceKind {
+    /// Whether it is an error of putting parts together, not of making them.
+    #[must_use]
+    pub fn is_mounting(self) -> bool {
+        matches!(
+            self,
+            Self::MountTilt
+                | Self::MountDecenter
+                | Self::AxialPosition
+                | Self::Roll
+                | Self::CementWedge
+                | Self::BondThickness
+        )
+    }
 }
 
 /// Why a stated callout is not, or not fully, in the sampled tolerances.
@@ -137,19 +174,36 @@ pub enum MeltCorrelation {
     PerGlass,
 }
 
+/// What becomes of the mounting and joint tolerances of an assembly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MountingErrors {
+    /// They are sampled like every other tolerance.
+    #[default]
+    Sampled,
+    /// They are only listed as findings, and every part sits at its nominal
+    /// place. The errors of the parts are the same in both cases.
+    Reported,
+}
+
 /// How a document's tolerances are turned into random draws.
 #[derive(Debug, Clone, Default)]
 pub struct ToleranceOptions {
     /// Distribution of radius tolerances.
     pub radius: Distribution,
-    /// Distribution of thickness tolerances.
+    /// Distribution of thickness tolerances, and of the axial positions and
+    /// bond thicknesses of an assembly.
     pub thickness: Distribution,
     /// Distribution of form amplitudes.
     pub form: Distribution,
     /// Distribution of index and Abbe-number tolerances.
     pub material: Distribution,
-    /// How centering errors are drawn.
+    /// How centering errors are drawn, those of surfaces as well as those of
+    /// whole parts, cells and cement wedges.
     pub centering: CenteringSampling,
+    /// Distribution of the turn of a part about its axis.
+    pub roll: Distribution,
+    /// Whether mounting and joint tolerances are sampled.
+    pub mounting: MountingErrors,
     /// The shape of irregularity.
     pub irregularity: IrregularityModel,
     /// What the height of a power callout means on a curved surface.
@@ -305,6 +359,11 @@ enum Effect {
     Gaps(Vec<(usize, f64)>),
     Index,
     AbbeNumber,
+    /// A motion of one of the model's bodies.
+    Mount {
+        body: usize,
+        error: MountError,
+    },
 }
 
 /// One sampled manufacturing error.
@@ -315,6 +374,7 @@ pub struct Tolerance {
     /// Dotted path of the callout it comes from.
     pub path: String,
     /// Rows of the system it acts on. A surface the light meets twice has two.
+    /// A mounting error lists every row it moves.
     pub surfaces: Vec<usize>,
     /// Lower limit, in [`Tolerance::unit`].
     pub minus: f64,
@@ -394,6 +454,7 @@ pub struct ToleranceModel {
     findings: Vec<ToleranceFinding>,
     build_findings: Vec<Finding>,
     reference_wavelength_nm: f64,
+    mounting: Mounting,
 }
 
 impl ToleranceModel {
@@ -414,6 +475,7 @@ impl ToleranceModel {
                 system: built.builder().build(&built.catalogue(catalogue))?,
                 faces: (0..built.rows.len()).map(|face| Some((0, face))).collect(),
                 findings: built.findings,
+                placements: BTreeMap::new(),
             })
         };
         let parts = [Part {
@@ -432,8 +494,13 @@ impl ToleranceModel {
     /// while the gap in front of it absorbs the change. An assembly without an
     /// image gets one at its paraxial focus.
     ///
+    /// Mounting tolerances of instances, groups and cemented joints move whole
+    /// parts as rigid bodies, on top of the errors the parts have. They follow
+    /// the same placement rules, and come after every tolerance of the parts.
+    ///
     /// # Errors
-    /// The build errors of the document, or a limit that is not usable.
+    /// The build errors of the document, a limit that is not usable, or groups
+    /// that do not hold together.
     pub fn from_assembly(
         assembly: &AssemblyDocument,
         load: &dyn Fn(&ComponentRef) -> Option<ComponentDocument>,
@@ -454,9 +521,15 @@ impl ToleranceModel {
                     })
                     .collect(),
                 findings: built.findings,
+                placements: built.placements,
             })
         };
+        let sampled = options.mounting == MountingErrors::Sampled;
+        if sampled {
+            mounting::check_groups(assembly)?;
+        }
         let nominal = build(assembly)?;
+        let placements = nominal.placements.clone();
         let mut parts = Vec::with_capacity(assembly.instances.len());
         for instance in &assembly.instances {
             let component = document::component_of(instance, load).ok_or_else(|| {
@@ -479,7 +552,11 @@ impl ToleranceModel {
         };
         let reference = assembly.conventions.reference_wavelength_nm;
         let mut reader = Reader::start(nominal, &parts, options, &rebuild, reference)?;
+        if !sampled {
+            reader.report_mounting(assembly);
+        }
         reader.assembly(assembly);
+        reader.site = sampled.then_some(Site { assembly, placements });
         reader.finish()
     }
 
@@ -539,7 +616,8 @@ impl ToleranceModel {
     /// The surface changes that a list of errors amounts to.
     ///
     /// `errors` has [`Self::components`] entries, tolerance after tolerance, in
-    /// the unit of each. Errors on one surface add up.
+    /// the unit of each. Errors on one surface add up. Mounting errors become
+    /// rigid motions, which are applied to the surfaces with their own errors.
     ///
     /// # Errors
     /// A list of the wrong length, or an error the surface cannot take, such as
@@ -553,6 +631,7 @@ impl ToleranceModel {
             )));
         }
         let mut changes = vec![RowChange::default(); self.nominal.len()];
+        let mut bodies = vec![BodyErrors::default(); self.mounting.bodies()];
         let mut rest = errors;
         for tolerance in &self.tolerances {
             let (own, after) = rest.split_at(tolerance.components());
@@ -563,13 +642,20 @@ impl ToleranceModel {
                 }
                 continue;
             }
+            if let Effect::Mount { body, error } = tolerance.effect {
+                bodies[body].add(error, own);
+                continue;
+            }
             for &row in &tolerance.surfaces {
                 changes[row].add(&tolerance.effect, own);
             }
         }
+        let gaps: Vec<f64> = changes.iter().map(|change| change.gap_mm).collect();
+        let motions = self.mounting.motions(&bodies, &gaps)?;
         let mut perturbations = Vec::new();
         for (row, change) in changes.iter().enumerate() {
-            let perturbation = change.perturbation(&self.nominal, row)?;
+            let mut perturbation = change.perturbation(&self.nominal, row)?;
+            perturbation.motion = motions.get(&row).copied();
             if !perturbation.is_noop() {
                 perturbations.push(perturbation);
             }
@@ -609,7 +695,7 @@ impl RowChange {
             }
             Effect::Tilt => pair(&mut self.tilt_arcmin),
             Effect::Decenter => pair(&mut self.decenter_mm),
-            Effect::Gaps(_) => {}
+            Effect::Gaps(_) | Effect::Mount { .. } => {}
             Effect::Index => self.index += errors[0],
             Effect::AbbeNumber => self.abbe_pct += errors[0],
         }
@@ -686,6 +772,8 @@ struct Built {
     system: SequentialSystem,
     faces: Vec<Option<(usize, usize)>>,
     findings: Vec<Finding>,
+    /// Where the parts of an assembly are, in its root frame.
+    placements: BTreeMap<String, FrameSpec>,
 }
 
 type Rebuild<'a> = &'a dyn Fn(usize, ComponentDocument) -> Result<Built>;
@@ -712,6 +800,8 @@ struct Reader<'a> {
     /// Glass name of each index or Abbe tolerance, for [`MeltCorrelation::PerGlass`].
     glasses: Vec<(usize, String)>,
     findings: Vec<ToleranceFinding>,
+    /// The assembly whose mounting errors are sampled.
+    site: Option<Site<'a>>,
 }
 
 impl<'a> Reader<'a> {
@@ -722,7 +812,13 @@ impl<'a> Reader<'a> {
         rebuild: Rebuild<'a>,
         reference_wavelength_nm: Option<f64>,
     ) -> Result<Self> {
-        for distribution in [options.radius, options.thickness, options.form, options.material] {
+        for distribution in [
+            options.radius,
+            options.thickness,
+            options.form,
+            options.material,
+            options.roll,
+        ] {
             distribution.check()?;
         }
         if let CenteringSampling::PerAxis(distribution) = options.centering {
@@ -747,6 +843,7 @@ impl<'a> Reader<'a> {
             tolerances: Vec::new(),
             glasses: Vec::new(),
             findings: Vec::new(),
+            site: None,
         })
     }
 
@@ -754,14 +851,20 @@ impl<'a> Reader<'a> {
         for part in 0..self.parts.len() {
             self.part(part)?;
         }
-        let model = ToleranceModel {
+        let mounting = match self.site.take() {
+            Some(site) => self.mounting(&site)?,
+            None => Mounting::default(),
+        };
+        let mut model = ToleranceModel {
             nominal: self.nominal,
             tolerances: self.tolerances,
             findings: self.findings,
             build_findings: self.build_findings,
             reference_wavelength_nm: self.reference_wavelength_nm,
+            mounting,
         };
         model.nominal.validate()?;
+        model.try_mounting();
         Ok(model)
     }
 
@@ -1395,10 +1498,7 @@ impl<'a> Reader<'a> {
         let geometry = self.geometry(rows);
         let spherical = shape::is_spherical(geometry.as_ref());
         let flat = spherical && geometry.paraxial_curvature() == 0.0;
-        let draw = match self.options.centering {
-            CenteringSampling::UniformDisc => Draw::Disc,
-            CenteringSampling::PerAxis(distribution) => Draw::PerAxis(distribution),
-        };
+        let draw = self.centering_draw();
         if let Some(limit) = *tilt_arcmin {
             let path = format!("{path}.tilt_arcmin");
             self.push(
@@ -1434,6 +1534,13 @@ impl<'a> Reader<'a> {
             }
         }
         Ok(())
+    }
+
+    fn centering_draw(&self) -> Draw {
+        match self.options.centering {
+            CenteringSampling::UniformDisc => Draw::Disc,
+            CenteringSampling::PerAxis(distribution) => Draw::PerAxis(distribution),
+        }
     }
 
     fn thickness(&mut self, part: usize, face: usize, path: &str, band: &PlusMinus) -> Result<()> {
@@ -1703,44 +1810,11 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Reports the tolerances an assembly states about mounting its parts.
+    /// Reports the tolerances an assembly states about itself as a whole.
     fn assembly(&mut self, assembly: &AssemblyDocument) {
-        use ToleranceFindingKind::NotMapped;
-        const MOUNT: &str = "how a part sits in its mount is not sampled, only how the part is made";
-        for instance in &assembly.instances {
-            let Some(InstanceTolerances { centering, axial_mm }) = &instance.tolerances else {
-                continue;
-            };
-            let path = format!("instances[{}].tolerances", instance.id);
-            self.list(centering.is_some(), NotMapped, format!("{path}.centering"), MOUNT);
-            self.list(axial_mm.is_some(), NotMapped, format!("{path}.axial_mm"), MOUNT);
-        }
-        for (index, interface) in assembly.interfaces.iter().enumerate() {
-            let Some(InterfaceTolerances {
-                cement_wedge_arcmin,
-                bond_thickness_mm,
-            }) = &interface.tolerances
-            else {
-                continue;
-            };
-            let path = format!("interfaces[{index}].tolerances");
-            let detail = "how two parts are joined is not sampled, only how each is made";
-            self.list(
-                cement_wedge_arcmin.is_some(),
-                NotMapped,
-                format!("{path}.cement_wedge_arcmin"),
-                detail,
-            );
-            self.list(
-                bond_thickness_mm.is_some(),
-                NotMapped,
-                format!("{path}.bond_thickness_mm"),
-                detail,
-            );
-        }
         if let Some(AssemblyTolerances { wavefront: Some(_) }) = &assembly.tolerances {
             self.find(
-                NotMapped,
+                ToleranceFindingKind::NotMapped,
                 "tolerances.wavefront",
                 "a wavefront requirement on the assembly does not say which part is wrong",
             );

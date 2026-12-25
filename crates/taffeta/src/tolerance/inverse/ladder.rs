@@ -24,11 +24,15 @@ pub struct StandardValues {
 const LENGTHS: &str = "workshop convention: a 1-2-3-5 series in mm; no standard prescribes it";
 const FRINGES: &str =
     "workshop convention: a 1-2-3-5 series; ISO 10110-5 defines the callout, and these values are not taken from it";
+const MOUNTS: &str = "provisional: a 1-2-3-5 series with a reference and range chosen for this program; no source for \
+                      what mounts can hold or cost was used, so set your own limits and cost weights";
 
 /// Every ladder of standard values.
 ///
-/// The reference and the default range of each are choices of this program.
-pub const STANDARD_VALUES: [StandardValues; 9] = [
+/// The reference and the default range of each are choices of this program. The
+/// rows for mounting errors are provisional, as their source says, and a budget
+/// uses them only for callouts that the caller gives a rule.
+pub const STANDARD_VALUES: [StandardValues; 15] = [
     StandardValues {
         kind: ToleranceKind::Radius,
         unit: "mm",
@@ -117,6 +121,60 @@ pub const STANDARD_VALUES: [StandardValues; 9] = [
                  glasses only; 0.8 % is an ISO 12123 step as quoted by secondary sources, not checked against the \
                  standard",
     },
+    StandardValues {
+        kind: ToleranceKind::MountTilt,
+        unit: "arcmin",
+        values: &[10.0, 5.0, 3.0, 2.0, 1.0, 0.5, 0.3, 0.2],
+        reference: 1.0,
+        loosest: 5.0,
+        tightest: 0.3,
+        source: MOUNTS,
+    },
+    StandardValues {
+        kind: ToleranceKind::MountDecenter,
+        unit: "mm",
+        values: &[0.2, 0.1, 0.05, 0.03, 0.02, 0.01, 0.005],
+        reference: 0.02,
+        loosest: 0.1,
+        tightest: 0.005,
+        source: MOUNTS,
+    },
+    StandardValues {
+        kind: ToleranceKind::AxialPosition,
+        unit: "mm",
+        values: &[0.5, 0.2, 0.1, 0.05, 0.03, 0.02, 0.01, 0.005],
+        reference: 0.05,
+        loosest: 0.2,
+        tightest: 0.01,
+        source: MOUNTS,
+    },
+    StandardValues {
+        kind: ToleranceKind::Roll,
+        unit: "arcmin",
+        values: &[120.0, 60.0, 30.0, 20.0, 10.0, 5.0, 3.0, 2.0, 1.0],
+        reference: 30.0,
+        loosest: 60.0,
+        tightest: 5.0,
+        source: MOUNTS,
+    },
+    StandardValues {
+        kind: ToleranceKind::CementWedge,
+        unit: "arcmin",
+        values: &[10.0, 5.0, 3.0, 2.0, 1.0, 0.5, 0.3, 0.2],
+        reference: 1.0,
+        loosest: 5.0,
+        tightest: 0.3,
+        source: MOUNTS,
+    },
+    StandardValues {
+        kind: ToleranceKind::BondThickness,
+        unit: "mm",
+        values: &[0.02, 0.01, 0.005, 0.003, 0.002, 0.001],
+        reference: 0.005,
+        loosest: 0.005,
+        tightest: 0.002,
+        source: MOUNTS,
+    },
 ];
 
 /// The row of [`STANDARD_VALUES`] for one kind.
@@ -132,6 +190,12 @@ pub fn standard_values(kind: ToleranceKind) -> &'static StandardValues {
         ToleranceKind::Thickness => 6,
         ToleranceKind::Index => 7,
         ToleranceKind::AbbeNumber => 8,
+        ToleranceKind::MountTilt => 9,
+        ToleranceKind::MountDecenter => 10,
+        ToleranceKind::AxialPosition => 11,
+        ToleranceKind::Roll => 12,
+        ToleranceKind::CementWedge => 13,
+        ToleranceKind::BondThickness => 14,
     };
     &STANDARD_VALUES[row]
 }

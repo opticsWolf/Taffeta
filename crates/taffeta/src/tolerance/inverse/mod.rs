@@ -313,6 +313,11 @@ impl InverseTolerancing {
     /// decenter of aspheres, thickness, index and Abbe number. A radius or a
     /// rotationally symmetric irregularity joins when the document states one or
     /// a rule asks for it.
+    ///
+    /// Mounting errors are never budgeted by default. What a mount can hold and
+    /// what that costs is not known here, and the ladders for them are
+    /// provisional. One that the document states is simulated as stated. A rule
+    /// with limits and a cost weight brings it into the budget, stated or not.
     #[must_use]
     pub fn new(run: MonteCarlo, required_yield: f64) -> Self {
         Self {
@@ -577,6 +582,16 @@ impl InverseTolerancing {
             if on_request && !given && callout.stated.is_none() {
                 continue;
             }
+            if callout.kind.is_mounting() && !given {
+                if callout.stated.is_some() {
+                    setup.note(
+                        &callout,
+                        "a mounting error is budgeted only when a rule gives it limits and a cost; it is simulated as \
+                         the document states it",
+                    );
+                }
+                continue;
+            }
             let surface = callout.paths[0].split(".tolerances").next().unwrap_or("").to_owned();
             let radius_stays = callout.kind == ToleranceKind::Radius
                 && (rule.action != BudgetAction::LeaveOut || callout.stated.is_some());
@@ -630,16 +645,22 @@ impl InverseTolerancing {
                 setup.findings.push(datum_added(callout, &datum));
             }
         }
+        let model = probe(&setup)?;
         if let Design::Assembly { .. } = design {
+            let mounting = model.tolerances().iter().any(|tolerance| tolerance.kind.is_mounting());
             setup.findings.push(ToleranceFinding {
                 kind: ToleranceFindingKind::NotBudgeted,
                 path: "instances".into(),
-                detail: "mounting errors and the air gaps between parts are not simulated, so the yield assumes that \
-                         they are zero"
-                    .into(),
+                detail: if mounting {
+                    "only the mounting errors among the entries are simulated; the yield assumes that every other part, \
+                     group and joint sits at its nominal place"
+                } else {
+                    "mounting errors and the air gaps between parts are not simulated, so the yield assumes that they \
+                     are zero"
+                }
+                .into(),
             });
         }
-        let model = probe(&setup)?;
         for (callout, rung) in &mut setup.varied {
             rung.members = members(callout, &model);
         }
@@ -666,7 +687,11 @@ fn datum_added(callout: &Callout, datum: &str) -> ToleranceFinding {
     ToleranceFinding {
         kind: ToleranceFindingKind::Approximated,
         path: callout.paths[0].clone(),
-        detail: format!("the part named no axis to centre on, so datum {datum}, its outer cylinder, was added"),
+        detail: if callout.kind.is_mounting() {
+            format!("the assembly named no axis to mount on, so datum {datum}, its mechanical axis, was added")
+        } else {
+            format!("the part named no axis to centre on, so datum {datum}, its outer cylinder, was added")
+        },
     }
 }
 
@@ -688,7 +713,7 @@ fn keep(callout: &Callout, model: &ToleranceModel, dropped: &mut Vec<ToleranceFi
         ToleranceKind::Index | ToleranceKind::AbbeNumber => {
             (surfaces[*row].medium_after.n(lines::D) - 1.0).abs() > 0.01
         }
-        ToleranceKind::Thickness => true,
+        ToleranceKind::Thickness | ToleranceKind::AxialPosition | ToleranceKind::BondThickness => true,
         _ => surfaces[*row].role.is_optical(),
     };
     if members
