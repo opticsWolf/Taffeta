@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/taffeta-core",
+    "crates/taffeta-gain",
     "crates/taffeta-seq",
     "crates/taffeta-coatings",
     "crates/taffeta-materials",
@@ -20,6 +21,7 @@ members = [
 # crates only. See `crates/taffeta-py/README.md` for why `taffeta-py` stays out.
 default-members = [
     "crates/taffeta-core",
+    "crates/taffeta-gain",
     "crates/taffeta-seq",
     "crates/taffeta-coatings",
     "crates/taffeta-materials",
@@ -58,6 +60,7 @@ kiddo     = { version = "5.3.3", default-features = false }
 obvhs     = { version = "0.4.0", default-features = false }
 
 taffeta-core      = { path = "crates/taffeta-core" }
+taffeta-gain      = { path = "crates/taffeta-gain" }
 taffeta-seq       = { path = "crates/taffeta-seq" }
 taffeta-coatings  = { path = "crates/taffeta-coatings" }
 taffeta-waveguide = { path = "crates/taffeta-waveguide" }

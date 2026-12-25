@@ -1,0 +1,402 @@
+//! Laser gain in a sequential system: which gaps are pumped, and the traces that
+//! apply it.
+//!
+//! A gap is the space between a surface and the next one, named by the surface
+//! in front of it: gap `i` holds
+//! [`medium_after`](crate::ResolvedSurface::medium_after) of row `i`. A
+//! [`SystemGain`] fills gaps with pumped media. It is not part of the system: the
+//! system stays the hardware, and an operating point is handed to the trace that
+//! should see it.
+//!
+//! Gain changes the energy of a ray and never its path. So the traces here give
+//! the same geometry as [`trace`](crate::trace::trace),
+//! [`trace_polarized`](crate::trace_polarized) and
+//! [`trace_differential`](crate::trace_differential), and no other function of
+//! this crate takes a gain: aiming, spots, wavefronts and the packet tracer
+//! cannot be handed one by mistake.
+//!
+//! A system that folds back through the same rod lists the rod once per
+//! crossing, so all of its gaps belong to one element and every crossing counts.
+//!
+//! # What is refused
+//!
+//! A pumped gap with a gradient index, whose ray is bent, and a pumped gap that
+//! runs backwards against the light are errors.
+
+use std::collections::BTreeMap;
+
+use taffeta_core::differential::RayDifferential;
+use taffeta_core::fresnel::Index;
+use taffeta_core::interaction::BranchKind;
+use taffeta_core::polarization::JonesVector;
+use taffeta_core::{Frame, Ray, Vec3};
+use taffeta_gain::scenario::unknown_element;
+use taffeta_gain::{Booked, GainError, Pass, PlacedGain, Scenario};
+
+use crate::error::Result;
+use crate::polarized::{PolarizedTrace, trace_polarized_recording};
+use crate::system::ResolvedSystem;
+use crate::trace::{Bulk, DifferentialTraceResult, Indices, TraceResult, trace_all_with, trace_with_differential};
+
+/// The place of an element that a scenario may pump.
+#[derive(Debug, Clone)]
+pub struct GapBody {
+    /// The element's own frame. The pump's axis is its `z`.
+    pub frame: Frame,
+    /// Every gap the element fills, one per crossing.
+    pub gaps: Vec<usize>,
+}
+
+impl GapBody {
+    /// The element that fills `gaps`, with the frame of the surface in front of
+    /// the first one: the origin is the vertex of the face the light enters by.
+    ///
+    /// # Errors
+    /// [`GainError::InvalidParameter`] if `gaps` is empty or names no row.
+    pub fn at_entrance(system: &ResolvedSystem, gaps: &[usize]) -> Result<Self> {
+        let first = gaps
+            .first()
+            .and_then(|&gap| system.surfaces().get(gap))
+            .ok_or_else(|| GainError::InvalidParameter("a pumped element needs a gap of the system".into()))?;
+        Ok(Self {
+            frame: *first.frame(),
+            gaps: gaps.to_vec(),
+        })
+    }
+}
+
+/// The pumped gaps of one resolved system at one operating point.
+#[derive(Debug, Clone)]
+pub struct SystemGain {
+    gaps: Vec<Option<usize>>,
+    elements: Vec<PlacedGain>,
+}
+
+impl SystemGain {
+    /// No pumped gap in `system` yet.
+    #[must_use]
+    pub fn new(system: &ResolvedSystem) -> Self {
+        Self {
+            gaps: vec![None; system.len()],
+            elements: Vec::new(),
+        }
+    }
+
+    /// Fills `gaps` with a pumped medium.
+    ///
+    /// # Errors
+    /// [`GainError::InvalidParameter`] if the list is empty, names a gap the
+    /// system does not have, or names one that is already pumped.
+    pub fn fill(mut self, medium: PlacedGain, gaps: &[usize]) -> Result<Self> {
+        let element = self.elements.len();
+        if gaps.is_empty() {
+            return Err(GainError::InvalidParameter(format!("'{}' has no gaps", medium.name)).into());
+        }
+        for &gap in gaps {
+            let slot = self
+                .gaps
+                .get_mut(gap)
+                .ok_or_else(|| GainError::InvalidParameter(format!("'{}': there is no gap {gap}", medium.name)))?;
+            if let Some(other) = *slot {
+                let other = self.elements.get(other).map_or(&medium.name, |e| &e.name);
+                return Err(GainError::InvalidParameter(format!(
+                    "gap {gap} belongs to both '{other}' and '{}'",
+                    medium.name
+                ))
+                .into());
+            }
+            *slot = Some(element);
+        }
+        self.elements.push(medium);
+        Ok(self)
+    }
+
+    /// Pumps the elements of `bodies` that `scenario` names.
+    ///
+    /// # Errors
+    /// [`GainError::Unknown`] if the scenario names an element that is not in
+    /// `bodies`, and as [`Self::fill`].
+    pub fn from_scenario(
+        system: &ResolvedSystem,
+        scenario: &Scenario,
+        bodies: &BTreeMap<String, GapBody>,
+    ) -> Result<Self> {
+        let mut gain = Self::new(system);
+        for (name, medium) in scenario.iter() {
+            let body = bodies.get(name).ok_or_else(|| unknown_element(name, bodies.keys()))?;
+            gain = gain.fill(PlacedGain::new(name, medium.clone(), body.frame), &body.gaps)?;
+        }
+        Ok(gain)
+    }
+
+    /// The pumped elements.
+    #[must_use]
+    pub fn elements(&self) -> &[PlacedGain] {
+        &self.elements
+    }
+
+    /// The element in `gap`, as an index into [`Self::elements`].
+    #[must_use]
+    pub fn element_in(&self, gap: usize) -> Option<usize> {
+        self.gaps.get(gap).copied().flatten()
+    }
+
+    /// The straight pass between two global points in `gap`, in a host of
+    /// extinction coefficient `k`; `None` when the gap is not pumped.
+    ///
+    /// # Errors
+    /// As [`PlacedGain::pass`].
+    pub fn pass(&self, gap: usize, from: &Vec3, to: &Vec3, wavelength_nm: f64, k: f64) -> Result<Option<Pass>> {
+        let Some(element) = self.element_in(gap).and_then(|e| self.elements.get(e)) else {
+            return Ok(None);
+        };
+        Ok(Some(element.pass(from, to, wavelength_nm, k)?))
+    }
+
+    /// Checks that this was made for a system of the same length.
+    fn check(&self, system: &ResolvedSystem) -> Result<()> {
+        if self.gaps.len() == system.len() {
+            return Ok(());
+        }
+        Err(GainError::InvalidParameter(format!(
+            "the gain was set up for {} surfaces, the system has {}",
+            self.gaps.len(),
+            system.len()
+        ))
+        .into())
+    }
+}
+
+/// One crossing of a pumped element.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GainPass {
+    /// The surface the crossing started from.
+    pub gap: usize,
+    /// The element, as an index into [`SystemGain::elements`].
+    pub element: usize,
+    /// Start in global coordinates.
+    pub from: Vec3,
+    /// End in global coordinates.
+    pub to: Vec3,
+    /// Energy entering the medium.
+    pub energy: f64,
+    /// The gain and loss of the pass.
+    pub pass: Pass,
+    /// Energy leaving the medium, and what was exchanged with it.
+    pub booked: Booked,
+}
+
+/// A trace through a system with pumped gaps.
+///
+/// The energy ledger along the ray is `launched + gained = absorbed + what the
+/// surfaces took + exit energy`.
+#[derive(Debug, Clone)]
+pub struct GainTrace<T = TraceResult> {
+    /// The trace. Its energies, throughput and fields include the gain.
+    pub trace: T,
+    /// Every crossing of a pumped element, in order.
+    pub passes: Vec<GainPass>,
+    /// Energy the ray took from pumped elements.
+    pub gained: f64,
+    /// Energy the hosts of the pumped elements took from the ray.
+    pub absorbed: f64,
+}
+
+impl<T> GainTrace<T> {
+    /// Product of the factors of all passes.
+    #[must_use]
+    pub fn factor(&self) -> f64 {
+        self.passes.iter().map(|p| p.pass.factor()).product()
+    }
+}
+
+/// Follows a ray from hit to hit and applies the gain of the gaps in between.
+struct GainWalk<'a> {
+    system: &'a ResolvedSystem,
+    gain: &'a SystemGain,
+    wavelength_nm: f64,
+    /// The last hit; `None` in front of the first surface.
+    last: Option<(usize, Vec3)>,
+    /// The element the ray is in.
+    element: Option<usize>,
+    /// The row whose `medium_after` the ray is in; `None` for the object space.
+    medium: Option<usize>,
+    /// The ray came straight on through a plane inside its element, so the
+    /// crossing goes on.
+    continued: bool,
+    passes: Vec<GainPass>,
+}
+
+impl<'a> GainWalk<'a> {
+    fn new(system: &'a ResolvedSystem, gain: &'a SystemGain, wavelength_nm: f64) -> Result<Self> {
+        gain.check(system)?;
+        Ok(Self {
+            system,
+            gain,
+            wavelength_nm,
+            last: None,
+            element: None,
+            medium: None,
+            continued: false,
+            passes: Vec::new(),
+        })
+    }
+
+    fn index_in(&self, medium: Option<usize>) -> Index {
+        let material = medium.map_or(self.system.object(), |row| &self.system.surfaces()[row].medium_after);
+        material.nk(self.wavelength_nm)
+    }
+
+    fn unsupported<T>(&self, element: usize, what: &str) -> Result<T> {
+        let name = &self.gain.elements[element].name;
+        Err(GainError::Unsupported(format!("the pumped element '{name}' {what}")).into())
+    }
+
+    /// The run to row `index`, met at `point`.
+    fn run(&self, index: usize, point: Vec3, segment_mm: f64, energy: f64) -> Result<Option<GainPass>> {
+        let Some((gap, from)) = self.last else {
+            return Ok(None);
+        };
+        for skipped in gap + 1..index {
+            let other = self.gain.element_in(skipped);
+            if other != self.element
+                && let Some(element) = self.element.or(other)
+            {
+                return self.unsupported(element, "is bounded by a reference plane that the ray does not meet");
+            }
+        }
+        let Some(element) = self.element else {
+            return Ok(None);
+        };
+        if self
+            .medium
+            .is_some_and(|row| self.system.surfaces()[row].medium_after.gradient().is_some())
+        {
+            return self.unsupported(element, "has a gradient index; its bent rays are not followed");
+        }
+        if segment_mm < 0.0 {
+            return self.unsupported(element, "fills a gap that runs against the light");
+        }
+        let placed = &self.gain.elements[element];
+        let mut pass = placed.pass(&from, &point, self.wavelength_nm, self.index_in(self.medium).im)?;
+        if self.continued && placed.medium.counts_passes() {
+            pass.gain = 0.0;
+        }
+        let booked = pass.apply(energy);
+        if !booked.energy.is_finite() {
+            return Err(GainError::Diverges("the energy of a ray is no longer a finite number".into()).into());
+        }
+        Ok(Some(GainPass {
+            gap,
+            element,
+            from,
+            to: point,
+            energy,
+            pass,
+            booked,
+        }))
+    }
+}
+
+impl Bulk for GainWalk<'_> {
+    fn cross(
+        &mut self,
+        index: usize,
+        point: &Vec3,
+        segment_mm: f64,
+        kind: Option<BranchKind>,
+        energy: f64,
+    ) -> Result<f64> {
+        let pass = self.run(index, *point, segment_mm, energy)?;
+        self.passes.extend(pass);
+
+        // Total reflection where the design expected refraction keeps the light
+        // in the medium it was in.
+        let stays = kind == Some(BranchKind::TotalInternalReflection)
+            && self.index_in(self.medium) != self.index_in(Some(index));
+        if !stays {
+            let next = self.gain.element_in(index);
+            self.continued = next.is_some() && next == self.element && kind == Some(BranchKind::Transmitted);
+            self.element = next;
+            self.medium = Some(index);
+        } else {
+            self.continued = false;
+        }
+        self.last = Some((index, *point));
+        Ok(pass.map_or(1.0, |p| p.pass.factor()))
+    }
+}
+
+fn finish<T>(trace: T, passes: Vec<GainPass>) -> GainTrace<T> {
+    GainTrace {
+        trace,
+        gained: passes.iter().map(|p| p.booked.gained).sum(),
+        absorbed: passes.iter().map(|p| p.booked.absorbed).sum(),
+        passes,
+    }
+}
+
+/// [`trace`](crate::trace::trace) with the gain of the pumped gaps.
+///
+/// # Errors
+/// As [`trace`](crate::trace::trace), and [`SeqError::Gain`](crate::SeqError::Gain)
+/// for what the [module](self) refuses.
+pub fn trace_with_gain(system: &ResolvedSystem, ray: &Ray, gain: &SystemGain) -> Result<GainTrace> {
+    let mut walk = GainWalk::new(system, gain, ray.wavelength_nm)?;
+    let indices = Indices::new(system, ray.wavelength_nm);
+    let trace = trace_all_with(system, ray, &indices, &mut walk)?;
+    Ok(finish(trace, walk.passes))
+}
+
+/// [`trace_polarized_recording`] with the gain of the pumped gaps.
+///
+/// Gain does not depend on the polarization, so every field scales with the
+/// square root of the factor and the state is the passive one. The energies in
+/// [`GainTrace::passes`] are powers of the field.
+///
+/// # Errors
+/// As [`trace_with_gain`].
+pub fn trace_polarized_with_gain(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    input: &JonesVector,
+    gain: &SystemGain,
+) -> Result<GainTrace<PolarizedTrace>> {
+    let mut walk = GainWalk::new(system, gain, ray.wavelength_nm)?;
+    let mut trace = trace_polarized_recording(system, ray, input)?;
+    let scale = |factor: f64| Index::new(factor.sqrt(), 0.0);
+    let mut factor = 1.0;
+    for ((record, step), field) in trace.trace.records.iter().zip(&mut trace.steps).zip(&mut trace.fields) {
+        let energy = step.power_before * factor;
+        factor *= walk.cross(record.index, &record.point, record.segment_mm, record.kind, energy)?;
+        step.power_before *= factor;
+        step.power_after *= factor;
+        *field *= scale(factor);
+    }
+    trace.field *= scale(factor);
+    trace.prt *= scale(factor);
+    trace.trace.throughput *= factor;
+    trace.trace.exit.energy *= factor;
+    Ok(finish(trace, walk.passes))
+}
+
+/// [`trace_differential`](crate::trace_differential) with the gain of the pumped
+/// gaps.
+///
+/// The footprints are the passive ones: a gain that varies across the beam
+/// changes the energy a ray stands for, not the area.
+///
+/// # Errors
+/// As [`trace_differential`](crate::trace_differential) and [`trace_with_gain`].
+pub fn trace_differential_with_gain(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    differential: RayDifferential,
+    gain: &SystemGain,
+) -> Result<GainTrace<DifferentialTraceResult>> {
+    let indices = Indices::new(system, ray.wavelength_nm);
+    let mut result = trace_with_differential(system, ray, differential, &indices)?;
+    let pumped = trace_with_gain(system, ray, gain)?;
+    result.trace = pumped.trace;
+    Ok(finish(result, pumped.passes))
+}

@@ -99,6 +99,7 @@ pub mod cv;
 pub mod cwbvh;
 pub mod error;
 pub mod eyebox;
+pub mod gain;
 pub mod grating;
 pub mod guide;
 pub mod hero;
@@ -113,6 +114,7 @@ pub mod solid;
 pub mod source;
 pub mod trace;
 mod trace_diff;
+mod trace_gain;
 pub mod weight_window;
 pub mod wide;
 
@@ -139,6 +141,7 @@ pub use eyebox::{
     Eyebox, MIN_UNIFORMITY_BATCHES, MapError, MapSpread, REPORT_THRESHOLD, SubBin, Uniformity, UniformityEstimate,
     UniformityMetric, UniformitySpread, pupil_power_from_map, pupil_sweep_from_map,
 };
+pub use gain::{GainBody, SceneGain, Side};
 pub use grating::{
     GradeMode, GradedEfficiency, GradedProfile, GuidedGrating, LinearRamp, Regional, SeparableProfile, Table1D,
     Table2D, UniformProfile,

@@ -25,19 +25,37 @@ impl Tracer<'_> {
         sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<TraceResult> {
+        if self.gain.is_some() {
+            return self.trace_one_with_gain_cold(scratch, ray, Some(differential), seed, sampling, eyebox);
+        }
         match (self.config.roulette_cutoff(), self.has_weight_window()) {
-            (true, false) => {
-                self.trace_one_loop::<true, false, true>(scratch, ray, Some(differential), seed, sampling, eyebox)
-            }
-            (false, false) => {
-                self.trace_one_loop::<false, false, true>(scratch, ray, Some(differential), seed, sampling, eyebox)
-            }
+            (true, false) => self.trace_one_loop::<true, false, true, false>(
+                scratch,
+                ray,
+                Some(differential),
+                seed,
+                sampling,
+                eyebox,
+            ),
+            (false, false) => self.trace_one_loop::<false, false, true, false>(
+                scratch,
+                ray,
+                Some(differential),
+                seed,
+                sampling,
+                eyebox,
+            ),
             (true, true) => {
-                self.trace_one_loop::<true, true, true>(scratch, ray, Some(differential), seed, sampling, eyebox)
+                self.trace_one_loop::<true, true, true, false>(scratch, ray, Some(differential), seed, sampling, eyebox)
             }
-            (false, true) => {
-                self.trace_one_loop::<false, true, true>(scratch, ray, Some(differential), seed, sampling, eyebox)
-            }
+            (false, true) => self.trace_one_loop::<false, true, true, false>(
+                scratch,
+                ray,
+                Some(differential),
+                seed,
+                sampling,
+                eyebox,
+            ),
         }
     }
 
@@ -55,8 +73,20 @@ impl Tracer<'_> {
         sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<PolarizedTraceResult> {
+        if self.gain.is_some() {
+            return self.trace_polarized_with_gain_cold(
+                scratch,
+                ray,
+                state,
+                field,
+                Some(differential),
+                seed,
+                sampling,
+                eyebox,
+            );
+        }
         match (self.config.roulette_cutoff(), self.has_weight_window()) {
-            (true, false) => self.trace_polarized_loop::<true, false, true>(
+            (true, false) => self.trace_polarized_loop::<true, false, true, false>(
                 scratch,
                 ray,
                 state,
@@ -66,7 +96,7 @@ impl Tracer<'_> {
                 sampling,
                 eyebox,
             ),
-            (false, false) => self.trace_polarized_loop::<false, false, true>(
+            (false, false) => self.trace_polarized_loop::<false, false, true, false>(
                 scratch,
                 ray,
                 state,
@@ -76,7 +106,7 @@ impl Tracer<'_> {
                 sampling,
                 eyebox,
             ),
-            (true, true) => self.trace_polarized_loop::<true, true, true>(
+            (true, true) => self.trace_polarized_loop::<true, true, true, false>(
                 scratch,
                 ray,
                 state,
@@ -86,7 +116,7 @@ impl Tracer<'_> {
                 sampling,
                 eyebox,
             ),
-            (false, true) => self.trace_polarized_loop::<false, true, true>(
+            (false, true) => self.trace_polarized_loop::<false, true, true, false>(
                 scratch,
                 ray,
                 state,

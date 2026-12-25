@@ -56,6 +56,7 @@ use taffeta_core::{Ray, Surface, SurfaceHit, Vec2, Vec3};
 use crate::beam::{BeamLaunch, BeamResult, BeamTracer, eyebox as beam_eyebox};
 use crate::error::{Error, Result};
 use crate::eyebox::{Eyebox, SubBin};
+use crate::gain::Growth;
 use crate::path::{PATH_KEY_SEED, mix_path_key, mix_path_key_with_region};
 use crate::rng::Rng;
 use crate::scene::{Scene, SurfaceRole};
@@ -581,6 +582,9 @@ pub struct HeroTraceResult<const N: usize = DEFAULT_HERO_WAVELENGTHS> {
     pub cutoff: [f64; N],
     /// Energy that escaped the scene per wavelength.
     pub escaped: [f64; N],
+    /// Energy the light took from pumped elements per wavelength
+    /// ([`Tracer::with_gain`]). The ledger closes as `input + gained`.
+    pub gained: [f64; N],
     /// Signed roulette / termination weight-conservation adjustment per
     /// wavelength.
     pub roulette_adjustment: [f64; N],
@@ -621,6 +625,7 @@ impl<const N: usize> HeroTraceResult<N> {
             edge: [0.0; N],
             cutoff: [0.0; N],
             escaped: [0.0; N],
+            gained: [0.0; N],
             roulette_adjustment: [0.0; N],
             detector_hits: Vec::new(),
             detector_footprints: None,
@@ -718,6 +723,33 @@ fn book<const N: usize>(ledger: &mut [f64; N], amounts: &[f64; N], home: usize) 
     } else {
         ledger[home] += amounts[0];
     }
+}
+
+/// The ledger slot of the light in slot `k` of a branch: its own wavelength's
+/// slot, as [`book`] has it.
+#[inline]
+fn home_slot(k: usize, home: usize) -> usize {
+    if home == 0 { k } else { home }
+}
+
+/// The share of each launched wavelength that a child keeps, measured against
+/// the launch weights so that a [`DispersionPolicy::Terminate`] survivor's
+/// scaling drops out.
+fn kept_share<const N: usize>(
+    (weights, reference, home): (&[f64; N], &[f64; N], usize),
+    (child_weights, child_reference, child_home): (&[f64; N], &[f64; N], usize),
+) -> [f64; N] {
+    let relative = |weight: f64, reference: f64| if reference > 0.0 { weight / reference } else { weight };
+    let mut share = [0.0; N];
+    for k in 0..N {
+        let slot = home_slot(k, child_home);
+        let parent = if home == 0 { slot } else { 0 };
+        let before = relative(weights[parent], reference[parent]);
+        if child_weights[k] > 0.0 && before > 0.0 {
+            share[slot] = relative(child_weights[k], child_reference[k]) / before;
+        }
+    }
+    share
 }
 
 /// Seed of copy `copy` of a weight-window split, from one draw of the parent's
@@ -977,7 +1009,26 @@ impl Tracer<'_> {
         hero_cfg: &HeroConfig,
         seed: u64,
     ) -> Result<HeroTraceResult<N>> {
+        if self.gain.is_some() {
+            self.check_gain()?;
+            return self.trace_one_hero_loop::<N, true>(ray, hero_cfg, seed);
+        }
+        self.trace_one_hero_loop::<N, false>(ray, hero_cfg, seed)
+    }
+
+    fn trace_one_hero_loop<const N: usize, const GAIN: bool>(
+        &self,
+        ray: &HeroRay<N>,
+        hero_cfg: &HeroConfig,
+        seed: u64,
+    ) -> Result<HeroTraceResult<N>> {
         let cfg = self.config;
+        let gain = if GAIN { self.gain } else { None };
+        let mut growth = Growth::<N>::new();
+        let energy_cutoff = match gain {
+            Some(gain) if GAIN => cfg.energy_cutoff / gain.cutoff_headroom(),
+            _ => cfg.energy_cutoff,
+        };
         let roulette_cutoff = cfg.roulette_cutoff();
         let ww_cfg = if self.has_weight_window() {
             self.weight_window
@@ -1017,18 +1068,22 @@ impl Tracer<'_> {
         }
 
         while let Some(mut item) = pending.pop() {
+            if GAIN {
+                let limits = (item.depth, cfg.max_depth);
+                growth.enter(&pending, |p| (p.direction, p.home), &item, limits);
+            }
             let level = cutoff_level(cfg.cutoff_reference, &item.weights, &item.reference);
-            if level < cfg.energy_cutoff {
+            if level < energy_cutoff {
                 if roulette_cutoff {
                     if item.depth > cfg.max_depth
                         || out.interactions as usize >= cfg.max_interactions
                         || level <= 0.0
-                        || !cutoff_survives(&mut item.rng, level, cfg.energy_cutoff)
+                        || !cutoff_survives(&mut item.rng, level, energy_cutoff)
                     {
                         book(&mut out.cutoff, &item.weights, item.home);
                         continue;
                     }
-                    let inv_q = cfg.energy_cutoff / level;
+                    let inv_q = energy_cutoff / level;
                     let mut adjustment = [0.0; N];
                     for k in 0..N {
                         let old = item.weights[k];
@@ -1043,6 +1098,10 @@ impl Tracer<'_> {
                 }
             }
             if item.depth > cfg.max_depth || out.interactions as usize >= cfg.max_interactions {
+                if GAIN {
+                    let capped = out.interactions as usize >= cfg.max_interactions;
+                    growth.dropped(item.weights.iter().sum(), capped, cfg.max_depth)?;
+                }
                 book(&mut out.cutoff, &item.weights, item.home);
                 continue;
             }
@@ -1058,6 +1117,9 @@ impl Tracer<'_> {
                 self.scene
                     .nearest_avoiding(&probe_ray, forward.t_min, forward.skip, &mut candidates)?
             else {
+                if let Some(gain) = gain {
+                    gain.check_closed(self.scene, item.from, &probe_ray)?;
+                }
                 book(&mut out.escaped, &item.weights, item.home);
                 continue;
             };
@@ -1086,6 +1148,18 @@ impl Tracer<'_> {
                 let wl = item.wavelengths.wavelengths_nm[k];
                 let (n1, n2) = scene_surface.media(hit.global.front_face, wl);
                 check_indices(n1, n2)?;
+                if GAIN
+                    && let Some(gain) = gain
+                    && let Some(pass) =
+                        gain.pass(id, hit.global.front_face, &item.origin, &hit.global.point, wl, n1.im)?
+                {
+                    let booked = pass.apply(item.weights[k]);
+                    let slot = home_slot(k, item.home);
+                    out.gained[slot] += booked.gained;
+                    out.absorbed[slot] += booked.absorbed;
+                    item.weights[k] = booked.energy;
+                    growth.pumped(slot, pass.factor(), booked.energy)?;
+                }
                 n1_re[k] = n1.re;
                 n2_re[k] = n2.re;
                 let ctx = Context::new(hit.local_ray.direction, &hit.local, n1, n2, wl, coating);
@@ -1457,6 +1531,13 @@ impl Tracer<'_> {
                 continue;
             }
 
+            if GAIN {
+                let parent = (&item.weights, &item.reference, item.home);
+                for child in &outgoing {
+                    let share = kept_share(parent, (&child.weights, &child.reference, child.home));
+                    growth.branch(child.direction, child.home, share);
+                }
+            }
             let next_depth = item.depth + 1;
             let is_regional = scene_surface.is_regional();
 
@@ -1698,6 +1779,9 @@ impl Tracer<'_> {
             }
         }
 
+        if GAIN {
+            growth.finish(cfg.mode == TraceMode::Deterministic, cfg.max_depth)?;
+        }
         Ok(out)
     }
 
@@ -1711,11 +1795,25 @@ impl Tracer<'_> {
         rays: &[HeroRay<N>],
         hero_cfg: &HeroConfig,
     ) -> Result<Vec<HeroTraceResult<N>>> {
+        self.probe_hero_gain(rays, None)?;
         let base_seed = self.config.seed;
         rays.par_iter()
             .enumerate()
             .map(|(i, ray)| self.trace_one_hero(ray, hero_cfg, Rng::stream_seed(base_seed, i as u64)))
             .collect()
+    }
+
+    /// [`Self::probe_gain`] for every wavelength of a bundle.
+    fn probe_hero_gain<const N: usize>(&self, rays: &[HeroRay<N>], state: Option<&JonesVector>) -> Result<()> {
+        for k in 0..N {
+            self.probe_gain(rays.len(), state, |i| Ray {
+                origin: rays[i].origin,
+                direction: rays[i].direction,
+                wavelength_nm: rays[i].wavelengths.wavelengths_nm[k],
+                energy: rays[i].weights[k],
+            })?;
+        }
+        Ok(())
     }
 
     /// Traces a single polarized hero-wavelength ray bundle carrying `N`
@@ -1735,7 +1833,27 @@ impl Tracer<'_> {
         hero_cfg: &HeroConfig,
         seed: u64,
     ) -> Result<HeroTraceResult<N>> {
+        if self.gain.is_some() {
+            self.check_gain()?;
+            return self.trace_one_hero_polarized_loop::<N, true>(ray, input, hero_cfg, seed);
+        }
+        self.trace_one_hero_polarized_loop::<N, false>(ray, input, hero_cfg, seed)
+    }
+
+    fn trace_one_hero_polarized_loop<const N: usize, const GAIN: bool>(
+        &self,
+        ray: &HeroRay<N>,
+        input: &JonesVector,
+        hero_cfg: &HeroConfig,
+        seed: u64,
+    ) -> Result<HeroTraceResult<N>> {
         let cfg = self.config;
+        let gain = if GAIN { self.gain } else { None };
+        let mut growth = Growth::<N>::new();
+        let energy_cutoff = match gain {
+            Some(gain) if GAIN => cfg.energy_cutoff / gain.cutoff_headroom(),
+            _ => cfg.energy_cutoff,
+        };
         let roulette_cutoff = cfg.roulette_cutoff();
         let ww_cfg = if self.has_weight_window() {
             self.weight_window
@@ -1778,18 +1896,22 @@ impl Tracer<'_> {
         }
 
         while let Some(mut item) = pending.pop() {
+            if GAIN {
+                let limits = (item.depth, cfg.max_depth);
+                growth.enter(&pending, |p| (p.direction, p.home), &item, limits);
+            }
             let level = cutoff_level(cfg.cutoff_reference, &item.weights, &item.reference);
-            if level < cfg.energy_cutoff {
+            if level < energy_cutoff {
                 if roulette_cutoff {
                     if item.depth > cfg.max_depth
                         || out.interactions as usize >= cfg.max_interactions
                         || level <= 0.0
-                        || !cutoff_survives(&mut item.rng, level, cfg.energy_cutoff)
+                        || !cutoff_survives(&mut item.rng, level, energy_cutoff)
                     {
                         book(&mut out.cutoff, &item.weights, item.home);
                         continue;
                     }
-                    let inv_q = cfg.energy_cutoff / level;
+                    let inv_q = energy_cutoff / level;
                     let amp_scale = Index::new(inv_q.sqrt(), 0.0);
                     let mut adjustment = [0.0; N];
                     for k in 0..N {
@@ -1806,6 +1928,10 @@ impl Tracer<'_> {
                 }
             }
             if item.depth > cfg.max_depth || out.interactions as usize >= cfg.max_interactions {
+                if GAIN {
+                    let capped = out.interactions as usize >= cfg.max_interactions;
+                    growth.dropped(item.weights.iter().sum(), capped, cfg.max_depth)?;
+                }
                 book(&mut out.cutoff, &item.weights, item.home);
                 continue;
             }
@@ -1821,6 +1947,9 @@ impl Tracer<'_> {
                 self.scene
                     .nearest_avoiding(&probe_ray, forward.t_min, forward.skip, &mut candidates)?
             else {
+                if let Some(gain) = gain {
+                    gain.check_closed(self.scene, item.from, &probe_ray)?;
+                }
                 book(&mut out.escaped, &item.weights, item.home);
                 continue;
             };
@@ -1850,6 +1979,21 @@ impl Tracer<'_> {
                 let wl = item.wavelengths.wavelengths_nm[k];
                 let (n1, n2) = scene_surface.media(hit.global.front_face, wl);
                 check_indices(n1, n2)?;
+                if GAIN
+                    && let Some(gain) = gain
+                    && let Some(pass) =
+                        gain.pass(id, hit.global.front_face, &item.origin, &hit.global.point, wl, n1.im)?
+                {
+                    let booked = pass.apply(item.weights[k]);
+                    let slot = home_slot(k, item.home);
+                    out.gained[slot] += booked.gained;
+                    out.absorbed[slot] += booked.absorbed;
+                    item.weights[k] = booked.energy;
+                    // A launched state is written with the new weight below; the
+                    // fields are still zero then.
+                    item.fields[k] *= Index::new(pass.factor().sqrt(), 0.0);
+                    growth.pumped(slot, pass.factor(), booked.energy)?;
+                }
                 n1_arr[k] = n1;
                 n2_arr[k] = n2;
                 n1_re[k] = n1.re;
@@ -2288,6 +2432,13 @@ impl Tracer<'_> {
                 continue;
             }
 
+            if GAIN {
+                let parent = (&item.weights, &item.reference, item.home);
+                for child in &outgoing {
+                    let share = kept_share(parent, (&child.weights, &child.reference, child.home));
+                    growth.branch(child.direction, child.home, share);
+                }
+            }
             let next_depth = item.depth + 1;
             let is_regional = scene_surface.is_regional();
 
@@ -2551,6 +2702,9 @@ impl Tracer<'_> {
             }
         }
 
+        if GAIN {
+            growth.finish(cfg.mode == TraceMode::Deterministic, cfg.max_depth)?;
+        }
         Ok(out)
     }
 
@@ -2565,6 +2719,7 @@ impl Tracer<'_> {
         input: &JonesVector,
         hero_cfg: &HeroConfig,
     ) -> Result<Vec<HeroTraceResult<N>>> {
+        self.probe_hero_gain(rays, Some(input))?;
         let base_seed = self.config.seed;
         rays.par_iter()
             .enumerate()
@@ -2583,6 +2738,9 @@ impl Tracer<'_> {
         hero_cfg: &HeroConfig,
     ) -> Result<Vec<[HeroTraceResult<N>; 2]>> {
         let [h, v] = JonesVector::orthogonal_pair();
+        for state in [&h, &v] {
+            self.probe_hero_gain(rays, Some(state))?;
+        }
         let base_seed = self.config.seed;
         rays.par_iter()
             .enumerate()

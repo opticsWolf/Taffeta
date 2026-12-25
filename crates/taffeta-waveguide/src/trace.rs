@@ -15,6 +15,9 @@
 //! delivered + absorbed + cutoff + escaped + edge = input
 //! ```
 //!
+//! With a pumped element ([`Tracer::with_gain`]) the light it adds is booked in
+//! `gained`, and the sum equals `input + gained`.
+//!
 //! `delivered` is energy removed at a [`SurfaceRole::Detector`] surface,
 //! `absorbed` is energy removed at any other optical surface (an absorbing
 //! interaction, a coating's `R + T < 1`, an interaction that produced no
@@ -138,6 +141,7 @@ use crate::error::{Error, Result};
 use crate::eyebox::{
     Eyebox, MIN_UNIFORMITY_BATCHES, MapSpread, Uniformity, UniformityEstimate, UniformityMetric, UniformitySpread,
 };
+use crate::gain::{Growth, SceneGain};
 use crate::guide::{HitKey, Pilot, RouletteGuide, Sample, Sampling};
 use crate::path::{PATH_KEY_SEED, PathRecord, PathStep, mix_path_key_with_region};
 use crate::rng::Rng;
@@ -808,6 +812,10 @@ pub struct TraceResult {
     pub cutoff: f64,
     /// Energy that left the scene.
     pub escaped: f64,
+    /// Energy the light took from pumped elements ([`Tracer::with_gain`]). Zero
+    /// in a passive trace. [`Self::absorbed`] then also holds the bulk loss
+    /// inside those elements.
+    pub gained: f64,
     /// Signed correction for guided sampling and [`CutoffPolicy::Roulette`].
     /// At each reweighted draw this books the pre-draw power minus the
     /// realized survivor power, so [`Self::accounted`] still closes to the
@@ -842,10 +850,11 @@ impl TraceResult {
         self.delivered + self.absorbed + self.edge + self.cutoff + self.escaped + self.roulette_adjustment
     }
 
-    /// Energy unaccounted for, `input − accounted`; zero in exact arithmetic.
+    /// Energy unaccounted for, `input + gained − accounted`; zero in exact
+    /// arithmetic.
     #[must_use]
     pub fn imbalance(&self) -> f64 {
-        self.input - self.accounted()
+        self.input + self.gained - self.accounted()
     }
 
     /// Projected 2-D ray-differential footprints parallel to
@@ -1137,6 +1146,8 @@ pub struct Tracer<'a> {
     /// Optional opt-in ray-differential cell area in mm² (L4). `None` keeps
     /// differentials compiled out of the hot loop.
     pub(crate) differential_cell_area: Option<f64>,
+    /// Optional pumped elements of the scene.
+    pub(crate) gain: Option<&'a SceneGain>,
 }
 
 impl<'a> Tracer<'a> {
@@ -1149,6 +1160,33 @@ impl<'a> Tracer<'a> {
             guide: None,
             weight_window: None,
             differential_cell_area: None,
+            gain: None,
+        }
+    }
+
+    /// Pumps the elements `gain` names, so light that crosses them is amplified;
+    /// see [`crate::gain`].
+    ///
+    /// Held on [`Tracer`] because it is an operating point and not part of the
+    /// scene. Without it every trace is the passive one, bit for bit.
+    /// Plain, polarized and hero traces, ray differentials, weight windows and
+    /// the target-error loops all apply it. The control-variate methods refuse
+    /// it.
+    #[must_use]
+    pub fn with_gain(mut self, gain: &'a SceneGain) -> Self {
+        self.gain = Some(gain);
+        self
+    }
+
+    /// A tracer of the same scene with this one's operating point under another
+    /// configuration.
+    pub(crate) fn sibling<'b>(&self, config: &'b TraceConfig) -> Tracer<'b>
+    where
+        'a: 'b,
+    {
+        Tracer {
+            gain: self.gain,
+            ..Tracer::new(self.scene, config)
         }
     }
 
@@ -1303,15 +1341,29 @@ impl<'a> Tracer<'a> {
             let init_diff = RayDifferential::collimated_isotropic(&ray.direction, area);
             return self.trace_one_with_diff_cold(scratch, ray, &init_diff, seed, sampling, eyebox);
         }
+        if self.gain.is_some() {
+            return self.trace_one_with_gain_cold(scratch, ray, None, seed, sampling, eyebox);
+        }
         match (self.config.roulette_cutoff(), self.has_weight_window()) {
-            (true, false) => self.trace_one_loop::<true, false, false>(scratch, ray, None, seed, sampling, eyebox),
-            (false, false) => self.trace_one_loop::<false, false, false>(scratch, ray, None, seed, sampling, eyebox),
-            (true, true) => self.trace_one_loop::<true, true, false>(scratch, ray, None, seed, sampling, eyebox),
-            (false, true) => self.trace_one_loop::<false, true, false>(scratch, ray, None, seed, sampling, eyebox),
+            (true, false) => {
+                self.trace_one_loop::<true, false, false, false>(scratch, ray, None, seed, sampling, eyebox)
+            }
+            (false, false) => {
+                self.trace_one_loop::<false, false, false, false>(scratch, ray, None, seed, sampling, eyebox)
+            }
+            (true, true) => self.trace_one_loop::<true, true, false, false>(scratch, ray, None, seed, sampling, eyebox),
+            (false, true) => {
+                self.trace_one_loop::<false, true, false, false>(scratch, ray, None, seed, sampling, eyebox)
+            }
         }
     }
 
-    pub(crate) fn trace_one_loop<const ROULETTE_CUTOFF: bool, const WEIGHT_WINDOW: bool, const DIFFERENTIALS: bool>(
+    pub(crate) fn trace_one_loop<
+        const ROULETTE_CUTOFF: bool,
+        const WEIGHT_WINDOW: bool,
+        const DIFFERENTIALS: bool,
+        const GAIN: bool,
+    >(
         &self,
         scratch: &mut LoopScratch,
         ray: &Ray,
@@ -1321,7 +1373,12 @@ impl<'a> Tracer<'a> {
         eyebox: Option<&Eyebox>,
     ) -> Result<TraceResult> {
         let cfg = self.config;
-        let cutoff = cfg.cutoff_floor(ray.energy);
+        let gain = if GAIN { self.gain } else { None };
+        let mut growth = Growth::<1>::new();
+        let cutoff = match gain {
+            Some(gain) if GAIN => cfg.cutoff_floor(ray.energy) / gain.cutoff_headroom(),
+            _ => cfg.cutoff_floor(ray.energy),
+        };
         let ww_cfg = if WEIGHT_WINDOW { self.weight_window } else { None };
         let record = cfg.max_paths > 0;
         let mut rng = Rng::new(seed);
@@ -1374,6 +1431,10 @@ impl<'a> Tracer<'a> {
         }
 
         while let Some(item) = pending.pop() {
+            if GAIN {
+                let limits = (item.depth, cfg.max_depth);
+                growth.enter(pending, |p| (p.ray.direction, 0), &item, limits);
+            }
             let cached = if cache_hits { pending_hits.pop().flatten() } else { None };
             let mut item_ww = if WEIGHT_WINDOW { pending_ww.pop() } else { None };
             let mut item_diff = if DIFFERENTIALS { pending_diff.pop() } else { None };
@@ -1408,6 +1469,9 @@ impl<'a> Tracer<'a> {
             #[allow(clippy::cast_possible_truncation)]
             let capped = out.interactions as usize >= cfg.max_interactions;
             if item.depth > cfg.max_depth || capped {
+                if GAIN {
+                    growth.dropped(energy, capped, cfg.max_depth)?;
+                }
                 out.cutoff += energy;
                 continue;
             }
@@ -1419,6 +1483,9 @@ impl<'a> Tracer<'a> {
                     .nearest_avoiding(&item.ray, forward.t_min, forward.skip, candidates)?
             };
             let Some((id, hit)) = next else {
+                if let Some(gain) = gain {
+                    gain.check_closed(self.scene, item.from, &item.ray)?;
+                }
                 out.escaped += energy;
                 continue;
             };
@@ -1432,6 +1499,23 @@ impl<'a> Tracer<'a> {
             // through `Surface::interact`: that one builds a branch list of its
             // own on every call, which is a heap allocation per hit.
             check_indices(n1, n2)?;
+            if GAIN
+                && let Some(gain) = gain
+                && let Some(pass) = gain.pass(
+                    id,
+                    hit.global.front_face,
+                    &item.ray.origin,
+                    &hit.global.point,
+                    item.ray.wavelength_nm,
+                    n1.im,
+                )?
+            {
+                let booked = pass.apply(energy);
+                out.gained += booked.gained;
+                out.absorbed += booked.absorbed;
+                energy = booked.energy;
+                growth.pumped(0, pass.factor(), energy)?;
+            }
             // The scalar trace reads branch weights only: powers, no field.
             let ctx = Context::new(
                 hit.local_ray.direction,
@@ -1461,6 +1545,11 @@ impl<'a> Tracer<'a> {
                     ray: child,
                     kind: branch.kind,
                 });
+            }
+            if GAIN {
+                for branch in outgoing.iter() {
+                    growth.branch(branch.ray.direction, 0, [branch.ray.energy / energy]);
+                }
             }
             out.interactions += 1;
             out.max_depth = out.max_depth.max(item.depth + 1);
@@ -1537,7 +1626,7 @@ impl<'a> Tracer<'a> {
                                 } else {
                                     None
                                 };
-                                plan_roulette(self.scene, cfg, &branch.ray, id, candidates, cache)?
+                                plan_roulette(self.scene, cfg, &branch.ray, id, candidates, cache)?.with_gain::<GAIN>()
                             } else {
                                 Worth::Draw
                             };
@@ -1803,6 +1892,9 @@ impl<'a> Tracer<'a> {
             }
         }
 
+        if GAIN {
+            growth.finish(cfg.mode == TraceMode::Deterministic, cfg.max_depth)?;
+        }
         Ok(out)
     }
 
@@ -1831,7 +1923,10 @@ impl<'a> Tracer<'a> {
             .collect()
     }
 
+    /// What a batch needs before its first ray: the guide, and with gain the
+    /// probe for a runaway.
     fn bundle_guide(&self, rays: &[Ray], state: Option<JonesVector>) -> Result<RouletteGuide> {
+        self.probe_gain(rays.len(), state.as_ref(), |i| rays[i])?;
         let count = if self.guided() && self.guide.is_none() && self.config.eyebox.is_some() {
             rays.len() / 32
         } else {
@@ -1863,7 +1958,7 @@ impl<'a> Tracer<'a> {
         if let Some(eye) = eyebox {
             pilot_cfg.eyebox = Some(eye.detector);
         }
-        Tracer::new(self.scene, &pilot_cfg)
+        self.sibling(&pilot_cfg)
             .train_guide(rays, eyebox, state, count, None)
             .map(|(guide, _)| guide)
     }
@@ -1981,6 +2076,7 @@ impl<'a> Tracer<'a> {
         }
         let started = Instant::now();
         let batch = batch_of(rays, target)?;
+        self.probe_gain(batch.len(), state.as_ref(), |i| batch[i])?;
         let mut config = self.config.clone();
         if self.guided() {
             config.eyebox = Some(eyebox.detector);
@@ -1994,7 +2090,7 @@ impl<'a> Tracer<'a> {
         } else {
             0
         };
-        let (trained, pilot_rays) = Tracer::new(self.scene, &config).train_guide(
+        let (trained, pilot_rays) = self.sibling(&config).train_guide(
             &batch,
             Some(eyebox),
             state,
@@ -2028,7 +2124,8 @@ impl<'a> Tracer<'a> {
             #[allow(clippy::cast_possible_truncation)]
             let seed = Rng::stream_seed(self.config.seed, batches as u64);
             config.seed = seed;
-            let tracer = Tracer::new(self.scene, &config)
+            let tracer = self
+                .sibling(&config)
                 .with_guide(guide)
                 .with_weight_window_opt(self.weight_window);
             accumulator.clear();
@@ -2156,7 +2253,7 @@ impl<'a> Tracer<'a> {
         let (trained, pilot_rays) = if pilot_budget > 0 {
             let pilot_seed = Rng::stream_seed(self.config.seed, u64::MAX);
             let pilot_batch = source.sample_batch_with_energy(pilot_budget, pilot_seed, source.total_flux)?;
-            Tracer::new(self.scene, &config).train_guide(
+            self.sibling(&config).train_guide(
                 &pilot_batch,
                 Some(eyebox),
                 state,
@@ -2202,8 +2299,12 @@ impl<'a> Tracer<'a> {
             let src_seed = Rng::stream_seed(self.config.seed, batch_idx);
             let trace_seed = Rng::stream_seed(self.config.seed ^ 0xA5A5_5A5A_D3C3_B2A1, batch_idx);
             let batch_rays_vec = source.sample_batch_with_energy(target.batch_rays, src_seed, source.total_flux)?;
+            if batches == 0 {
+                self.probe_gain(batch_rays_vec.len(), state.as_ref(), |i| batch_rays_vec[i])?;
+            }
             config.seed = trace_seed;
-            let tracer = Tracer::new(self.scene, &config)
+            let tracer = self
+                .sibling(&config)
                 .with_guide(guide)
                 .with_weight_window_opt(self.weight_window);
             accumulator.clear();
@@ -2363,7 +2464,7 @@ impl<'a> Tracer<'a> {
             let trace_seed = Rng::stream_seed(self.config.seed ^ 0xA5A5_5A5A_D3C3_B2A1, batch_idx);
             let rays = source.sample_batch_with_energy(batch_rays, src_seed, source.total_flux)?;
             config.seed = trace_seed;
-            let tracer = Tracer::new(self.scene, &config).with_weight_window_opt(self.weight_window);
+            let tracer = self.sibling(&config).with_weight_window_opt(self.weight_window);
 
             for acc in &mut accs {
                 acc.clear();
@@ -2485,6 +2586,18 @@ pub(crate) enum Worth {
     Escape,
     /// Drawn with probability proportional to weight.
     Draw,
+}
+
+impl Worth {
+    /// A branch that would be booked without tracing it is followed when there
+    /// is gain: the run to the wall may cross a pumped element.
+    #[inline]
+    pub(crate) fn with_gain<const GAIN: bool>(self) -> Self {
+        match self {
+            Self::Edge | Self::Escape if GAIN => Self::Split,
+            plan => plan,
+        }
+    }
 }
 
 /// What a roulette trace should do with `ray`, one of the branches of a hit.
@@ -2664,7 +2777,8 @@ impl PolarizedTraceResult {
         self.jones().and_then(|j| j.retardance())
     }
 
-    /// `delivered + absorbed + edge + cutoff + escaped`, which is the input.
+    /// `delivered + absorbed + edge + cutoff + escaped`, which is the input plus
+    /// what pumped elements added.
     #[must_use]
     pub fn accounted(&self) -> f64 {
         self.trace.accounted()
@@ -2888,16 +3002,22 @@ impl Tracer<'_> {
             let init_diff = RayDifferential::collimated_isotropic(&ray.direction, area);
             return self.trace_polarized_with_diff_cold(scratch, ray, state, field, &init_diff, seed, sampling, eyebox);
         }
+        if self.gain.is_some() {
+            return self.trace_polarized_with_gain_cold(scratch, ray, state, field, None, seed, sampling, eyebox);
+        }
         match (self.config.roulette_cutoff(), self.has_weight_window()) {
-            (true, false) => self
-                .trace_polarized_loop::<true, false, false>(scratch, ray, state, field, None, seed, sampling, eyebox),
-            (false, false) => self
-                .trace_polarized_loop::<false, false, false>(scratch, ray, state, field, None, seed, sampling, eyebox),
-            (true, true) => {
-                self.trace_polarized_loop::<true, true, false>(scratch, ray, state, field, None, seed, sampling, eyebox)
-            }
-            (false, true) => self
-                .trace_polarized_loop::<false, true, false>(scratch, ray, state, field, None, seed, sampling, eyebox),
+            (true, false) => self.trace_polarized_loop::<true, false, false, false>(
+                scratch, ray, state, field, None, seed, sampling, eyebox,
+            ),
+            (false, false) => self.trace_polarized_loop::<false, false, false, false>(
+                scratch, ray, state, field, None, seed, sampling, eyebox,
+            ),
+            (true, true) => self.trace_polarized_loop::<true, true, false, false>(
+                scratch, ray, state, field, None, seed, sampling, eyebox,
+            ),
+            (false, true) => self.trace_polarized_loop::<false, true, false, false>(
+                scratch, ray, state, field, None, seed, sampling, eyebox,
+            ),
         }
     }
 
@@ -2910,6 +3030,7 @@ impl Tracer<'_> {
         const ROULETTE_CUTOFF: bool,
         const WEIGHT_WINDOW: bool,
         const DIFFERENTIALS: bool,
+        const GAIN: bool,
     >(
         &self,
         scratch: &mut LoopScratch,
@@ -2932,7 +3053,12 @@ impl Tracer<'_> {
         if field.is_some() {
             root.energy = given_power;
         }
-        let cutoff = cfg.cutoff_floor(root.energy);
+        let gain = if GAIN { self.gain } else { None };
+        let mut growth = Growth::<1>::new();
+        let cutoff = match gain {
+            Some(gain) if GAIN => cfg.cutoff_floor(root.energy) / gain.cutoff_headroom(),
+            _ => cfg.cutoff_floor(root.energy),
+        };
         let LoopScratch {
             candidates,
             branches,
@@ -2985,7 +3111,11 @@ impl Tracer<'_> {
         // plane of incidence; every child carries its field instead.
         let mut launched = state;
 
-        while let Some(item) = polarized.pop() {
+        while let Some(mut item) = polarized.pop() {
+            if GAIN {
+                let limits = (item.depth, cfg.max_depth);
+                growth.enter(polarized, |p| (p.ray.direction, 0), &item, limits);
+            }
             let mut item_ww = if WEIGHT_WINDOW { pending_ww.pop() } else { None };
             let mut item_diff = if DIFFERENTIALS { pending_diff.pop() } else { None };
             let parent_sample_id = item_ww.as_ref().map_or(seed, |st| st.sample_id);
@@ -3028,6 +3158,9 @@ impl Tracer<'_> {
             #[allow(clippy::cast_possible_truncation)]
             let capped = out.interactions as usize >= cfg.max_interactions;
             if item.depth > cfg.max_depth || capped {
+                if GAIN {
+                    growth.dropped(energy, capped, cfg.max_depth)?;
+                }
                 out.cutoff += energy;
                 continue;
             }
@@ -3036,6 +3169,9 @@ impl Tracer<'_> {
                 .scene
                 .nearest_avoiding(&item.ray, forward.t_min, forward.skip, candidates)?
             else {
+                if let Some(gain) = gain {
+                    gain.check_closed(self.scene, item.from, &item.ray)?;
+                }
                 out.escaped += energy;
                 continue;
             };
@@ -3044,6 +3180,29 @@ impl Tracer<'_> {
             }
             let scene_surface = &self.scene.surfaces()[id];
             let (n1, n2) = scene_surface.media(hit.global.front_face, item.ray.wavelength_nm);
+            if GAIN
+                && let Some(gain) = gain
+                && let Some(pass) = gain.pass(
+                    id,
+                    hit.global.front_face,
+                    &item.ray.origin,
+                    &hit.global.point,
+                    item.ray.wavelength_nm,
+                    n1.im,
+                )?
+            {
+                let booked = pass.apply(energy);
+                out.gained += booked.gained;
+                out.absorbed += booked.absorbed;
+                energy = booked.energy;
+                growth.pumped(0, pass.factor(), energy)?;
+                // Gain does not depend on the polarization: the field and the
+                // operator behind it scale alike.
+                let scale = Index::new(pass.factor().sqrt(), 0.0);
+                field *= scale;
+                item.prt = push_prt(prt_nodes, item.prt, Matrix3::identity() * scale);
+                resolved = Some((field, item.prt, item.beam.map(|b| b.pair())));
+            }
             let surface = &scene_surface.surface;
             let coating = surface.interaction.coating().or(surface.coating.as_deref());
             // One coating answer per hit: this trace reads the amplitudes, so
@@ -3111,6 +3270,9 @@ impl Tracer<'_> {
                     for branch in branches.iter() {
                         let child = handed.of(branch);
                         let power = child.power();
+                        if GAIN {
+                            growth.branch(child.direction, 0, [power / energy]);
+                        }
                         carried += power;
                         let is_tir = branch.kind == BranchKind::TotalInternalReflection;
                         if is_tir {
@@ -3175,6 +3337,9 @@ impl Tracer<'_> {
                     for branch in branches.iter() {
                         let child = handed.of(branch);
                         let power = child.power();
+                        if GAIN {
+                            growth.branch(child.direction, 0, [power / energy]);
+                        }
                         carried += power;
                         let plan = if cfg.look_ahead() {
                             let probe = Ray {
@@ -3182,7 +3347,7 @@ impl Tracer<'_> {
                                 direction: child.direction,
                                 ..item.ray
                             };
-                            plan_roulette(self.scene, cfg, &probe, id, candidates, None)?
+                            plan_roulette(self.scene, cfg, &probe, id, candidates, None)?.with_gain::<GAIN>()
                         } else {
                             Worth::Draw
                         };
@@ -3515,6 +3680,10 @@ impl Tracer<'_> {
                     pending_diff.push(d);
                 }
             }
+        }
+
+        if GAIN {
+            growth.finish(cfg.mode == TraceMode::Deterministic, cfg.max_depth)?;
         }
 
         let (exit_field, prt, basis) = match resolved {

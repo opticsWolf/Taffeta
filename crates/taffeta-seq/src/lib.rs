@@ -84,6 +84,7 @@ pub mod differential;
 pub mod error;
 pub mod field;
 pub mod footprint;
+pub mod gain;
 pub mod packet;
 pub mod paraxial;
 pub mod perturbation;
@@ -95,6 +96,9 @@ pub mod trace;
 pub use error::{Result, SeqError};
 pub use field::{Field, FieldGroup, Pupil};
 pub use footprint::{FOOTPRINT_RING_SAMPLES, SemiDiameterSolve};
+pub use gain::{
+    GainPass, GainTrace, GapBody, SystemGain, trace_differential_with_gain, trace_polarized_with_gain, trace_with_gain,
+};
 pub use packet::{
     BundleOptions, BundleRay, PacketProgram, PolarizedBundleRay, PolarizedFieldRay, trace_bundle,
     trace_polarized_bundle, trace_polarized_field_bundle,

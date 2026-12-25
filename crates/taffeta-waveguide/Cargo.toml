@@ -8,6 +8,7 @@ license.workspace      = true
 
 [dependencies]
 taffeta-core  = { workspace = true }
+taffeta-gain  = { workspace = true }
 taffeta-color = { workspace = true }
 i_overlay     = { workspace = true }
 rayon         = { workspace = true }
