@@ -363,7 +363,14 @@ impl<'a> Launcher<'a> {
         // transverse offset is extrapolated along the ray.
         let margin = 1.0_f64.max(0.01 * along.abs());
         let z_launch = match self.system.conjugate() {
-            Conjugate::Infinite => z_pupil.min(-margin),
+            Conjugate::Infinite => {
+                let plane = z_pupil.min(-margin);
+                // A concave front surface, such as a telescope's primary, has
+                // its rim in front of its vertex. A ray launched behind the rim
+                // would miss the surface.
+                let rim = self.front_rim_z(&frame, radius);
+                if rim <= plane { rim - margin } else { plane }
+            }
             Conjugate::Finite { distance_mm } => -distance_mm,
         };
         Ok(LaunchGeometry {
@@ -374,6 +381,24 @@ impl<'a> Launcher<'a> {
             margin,
             telecentric,
         })
+    }
+
+    /// The lowest z the rim of the first surface reaches in the launch frame, in
+    /// mm. A surface without a clear aperture counts out to `radius`.
+    fn front_rim_z(&self, frame: &taffeta_core::frame::Frame, radius: f64) -> f64 {
+        let Some(first) = self.system.surfaces().first() else {
+            return 0.0;
+        };
+        let reach = first.semi_diameter_mm().filter(|r| r.is_finite()).unwrap_or(radius);
+        (0..8)
+            .filter_map(|step| {
+                let (sin, cos) = (f64::from(step) * std::f64::consts::FRAC_PI_4).sin_cos();
+                let (x, y) = (reach * cos, reach * sin);
+                let z = first.surface.geometry.sag(x, y)?;
+                let global = first.frame().to_global_point(Vec3::new(x, y, z));
+                Some(frame.to_local_point(global).z)
+            })
+            .fold(0.0, f64::min)
     }
 
     /// The z of the stop's vertex in the first surface's frame, in mm, or `0`
