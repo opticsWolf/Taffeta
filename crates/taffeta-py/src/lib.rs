@@ -10,7 +10,8 @@
 //! - **Errors.** Every Rust error enum becomes one Python class: `TaffetaError`
 //!   for the umbrella crate's own [`taffeta::Error`], and a subclass per engine
 //!   error (`CoreError`, `SeqError`, `WaveguideError`, `CoatingError`,
-//!   `FormatError`, `MaterialsError`). The message is the Rust `Display` text.
+//!   `FormatError`, `MaterialsError`, `GainError`). The message is the Rust
+//!   `Display` text.
 //! - **Arrays.** Ray batches, spot diagrams, eyebox maps and LUT grids cross as
 //!   NumPy arrays through `numpy` (rust-numpy), never as per-element objects.
 //! - **The GIL.** Every call that traces, measures or fits releases the
@@ -60,6 +61,9 @@ pub mod format1;
 // F9: glTF, 2-D sections and STL.
 pub mod export;
 
+// Laser gain.
+pub mod gain;
+
 /// The package version, from the crate's own manifest.
 #[pyfunction]
 fn version() -> String {
@@ -80,6 +84,7 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("CoatingError", py.get_type::<error::CoatingError>())?;
     m.add("FormatError", py.get_type::<error::FormatError>())?;
     m.add("MaterialsError", py.get_type::<error::MaterialsError>())?;
+    m.add("GainError", py.get_type::<error::GainError>())?;
 
     materials::register(m)?;
     sampling::register(m)?;
@@ -113,6 +118,9 @@ fn _taffeta(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // F9: glTF, 2-D sections and STL.
     export::register(m)?;
+
+    // Laser gain.
+    gain::register(m)?;
 
     Ok(())
 }

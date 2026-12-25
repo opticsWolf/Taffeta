@@ -59,6 +59,13 @@
 //!
 //! Foci are not looked for inside a gradient medium, where rays are not straight.
 //! [`RouteAnalysis::gradient_gaps`] lists those gaps.
+//!
+//! # Laser gain
+//!
+//! [`RouteAnalysis::compute_with_gain`] takes a system with pumped elements. Every
+//! crossing of one counts, in either direction, and since the screen sends real
+//! rays it ranks with the gain. An element that the main path crosses several
+//! times fills several gaps, and all of them have to be named.
 
 use std::sync::Arc;
 
@@ -73,16 +80,14 @@ use taffeta_core::{CoordinateBreak, Frame};
 
 use super::layout::{Gap, Layout, Reach};
 use super::{
-    AFOCAL_SLOPE, Arrival, Beam, ELEMENT_INDEX, GhostLight, GhostOptions, TOUCHING_MM, airy_peak, airy_radius_mm,
-    check_options, extent, interact_polarized, launcher,
+    AFOCAL_SLOPE, Arrival, Beam, ELEMENT_INDEX, GhostLight, GhostOptions, SCREEN_RINGS, TOUCHING_MM, airy_peak,
+    airy_radius_mm, arrived_gain, check_options, extent, interact_polarized, launcher,
 };
 use crate::approach;
 use crate::error::{Result, SeqError};
+use crate::gain::{SystemGain, Way, WayGain};
 use crate::polarized::Polarization;
 use crate::system::{AxisConvention, ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole};
-
-/// Rings of the ray pattern the screen uses.
-const SCREEN_RINGS: usize = 6;
 
 /// Rays of the pattern's centre and first ring.
 const INNER_RAYS: usize = 7;
@@ -382,8 +387,36 @@ impl RouteAnalysis {
     /// [`GhostAnalysis::compute`](super::GhostAnalysis::compute) refuses and for too
     /// many routes, and any launch, trace or estimator error.
     pub fn compute(system: &SequentialSystem, wavelength_nm: f64, options: &GhostOptions) -> Result<Self> {
+        Self::compute_any(system, wavelength_nm, options, None)
+    }
+
+    /// [`Self::compute`] for a system with pumped gaps. `gain` is set up for
+    /// `system`, resolved.
+    ///
+    /// # Errors
+    /// As [`Self::compute`], and [`SeqError::Gain`] for what [`crate::gain`]
+    /// refuses.
+    pub fn compute_with_gain(
+        system: &SequentialSystem,
+        wavelength_nm: f64,
+        options: &GhostOptions,
+        gain: &SystemGain,
+    ) -> Result<Self> {
+        Self::compute_any(system, wavelength_nm, options, Some(gain))
+    }
+
+    fn compute_any(
+        system: &SequentialSystem,
+        wavelength_nm: f64,
+        options: &GhostOptions,
+        gain: Option<&SystemGain>,
+    ) -> Result<Self> {
         check_options(options)?;
         let resolved = system.resolve()?;
+        let gain = gain
+            .map(|gain| WayGain::new(&resolved, gain, wavelength_nm))
+            .transpose()?;
+        let gain = gain.as_ref();
         let layout = Layout::new(&resolved, wavelength_nm)?;
         let launcher = launcher(&resolved, wavelength_nm, options.pupil_radius_mm)?;
         if options.pupil_radius_mm.is_none() && launcher.paraxial().is_astigmatic() {
@@ -410,7 +443,7 @@ impl RouteAnalysis {
         )?;
         let screened = routes
             .into_par_iter()
-            .map(|route| screen(&coarse, &layout, route, &main))
+            .map(|route| screen(&coarse, &layout, route, &main, gain))
             .collect::<Result<Vec<_>>>()?;
         let mut screened: Vec<ScreenedRoute> = screened.into_iter().flatten().collect();
         screened.sort_by(|a, b| {
@@ -420,7 +453,7 @@ impl RouteAnalysis {
         let beam = Beam::new(&resolved, &launcher, options)?;
         let traced = choose(&screened, options)
             .par_iter()
-            .map(|ghost| trace_route(&beam, &layout, &ghost.route, &main))
+            .map(|ghost| trace_route(&beam, &layout, &ghost.route, &main, gain))
             .collect::<Result<Vec<_>>>()?;
         let mut findings: Vec<RouteFinding> = traced
             .iter()
@@ -640,10 +673,10 @@ fn index_at(gap: &Gap, point: Vec3) -> Index {
 fn follow_route(
     route: &[Placed<'_>],
     ray: &Ray,
-    power: f64,
-    field: Option<ComplexField>,
+    (power, field, way): (f64, Option<ComplexField>, Option<&Way<'_>>),
     mut arrive: impl FnMut(usize, Arrival),
 ) -> Result<Ending> {
+    let mut pumped = way.map(Way::start);
     let mut current = *ray;
     let launched = ray.energy;
     let mut out = Vec::with_capacity(1);
@@ -700,16 +733,18 @@ fn follow_route(
             _ => break,
         };
         let far = placed.behind.unwrap_or_else(|| index_at(placed.far, hit.global.point));
+        let gain = arrived_gain(pumped.as_mut(), at, hit.global.point)?;
         arrive(
             at,
             Arrival {
                 local: Vec2::new(hit.local.point.x, hit.local.point.y),
                 point: hit.global.point,
                 direction: current.direction,
-                power: match &light {
-                    Some(light) => power * light.carried_power.unwrap_or(1.0),
-                    None => power * current.energy / launched,
-                },
+                power: gain
+                    * match &light {
+                        Some(light) => power * light.carried_power.unwrap_or(1.0),
+                        None => power * current.energy / launched,
+                    },
                 vignetted: hit.vignetted,
             },
         );
@@ -739,6 +774,9 @@ fn follow_route(
         if hit.vignetted {
             break;
         }
+        if let Some(pumped) = &mut pumped {
+            pumped.leave(kind);
+        }
         current = next;
     }
     Ok(Ending::Ordinary)
@@ -749,7 +787,14 @@ type Arrivals = Vec<Vec<Option<Arrival>>>;
 
 /// Sends the whole beam along a route. `None` when an order on the way is
 /// evanescent for every ray that gets to its grating.
-fn send(beam: &Beam, route: &[Placed<'_>]) -> Result<Option<Arrivals>> {
+fn send(beam: &Beam, route: &[Placed<'_>], gain: Option<&WayGain<'_>>) -> Result<Option<Arrivals>> {
+    let way = gain.map(|gain| {
+        gain.way(route.iter().map(|placed| {
+            // Gap 0 of the layout is the object space.
+            let gap = Layout::arrival_gap(&placed.step).checked_sub(1);
+            (gap, placed.near.index.im)
+        }))
+    });
     let mut arrivals: Arrivals = vec![vec![None; beam.rays.len()]; route.len()];
     // The furthest step rays reach, and the furthest at which one finds no order.
     let mut furthest = None;
@@ -757,7 +802,7 @@ fn send(beam: &Beam, route: &[Placed<'_>]) -> Result<Option<Arrivals>> {
     for (index, (ray, &power)) in beam.rays.iter().zip(&beam.powers).enumerate() {
         let field = beam.fields.as_ref().map(|fields| fields[index]);
         let mut last = 0;
-        let ending = follow_route(route, ray, power, field, |step, arrival| {
+        let ending = follow_route(route, ray, (power, field, way.as_ref()), |step, arrival| {
             arrivals[step][index] = Some(arrival);
             last = step;
         })?;
@@ -945,9 +990,15 @@ fn cone(hits: &[Option<Arrival>]) -> f64 {
 }
 
 /// Rates a route with the coarse beam; `None` when it does not exist.
-fn screen(beam: &Beam, layout: &Layout<'_>, route: GhostRoute, main: &[RouteStep]) -> Result<Option<ScreenedRoute>> {
+fn screen(
+    beam: &Beam,
+    layout: &Layout<'_>,
+    route: GhostRoute,
+    main: &[RouteStep],
+    gain: Option<&WayGain<'_>>,
+) -> Result<Option<ScreenedRoute>> {
     let placed = place(layout.system(), layout, &route)?;
-    let Some(arrivals) = send(beam, &placed)? else {
+    let Some(arrivals) = send(beam, &placed, gain)? else {
         return Ok(None);
     };
     let known = route.has_known_power();
@@ -1019,9 +1070,15 @@ fn focus(crossing: &Crossing, from: usize, placed: &[Placed<'_>], in_element: bo
 }
 
 /// Traces the full beam along a route.
-fn trace_route(beam: &Beam, layout: &Layout<'_>, route: &GhostRoute, main: &[RouteStep]) -> Result<TracedRoute> {
+fn trace_route(
+    beam: &Beam,
+    layout: &Layout<'_>,
+    route: &GhostRoute,
+    main: &[RouteStep],
+    gain: Option<&WayGain<'_>>,
+) -> Result<TracedRoute> {
     let placed = place(layout.system(), layout, route)?;
-    let arrivals = send(beam, &placed)?.unwrap_or_else(|| vec![vec![None; beam.rays.len()]; placed.len()]);
+    let arrivals = send(beam, &placed, gain)?.unwrap_or_else(|| vec![vec![None; beam.rays.len()]; placed.len()]);
     let last = placed.len() - 1;
     let landed = unblocked(&arrivals[last]);
     let mut traced = TracedRoute {

@@ -721,6 +721,7 @@ fn assembly_document(
         interfaces: Vec::new(),
         groups: Vec::new(),
         light_path,
+        scenarios: Vec::new(),
         tolerances: None,
         fabrication: None,
         meta: options.meta.clone(),

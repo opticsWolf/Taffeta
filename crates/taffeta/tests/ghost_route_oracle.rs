@@ -19,14 +19,16 @@ use taffeta_core::irradiance::TubeMesh;
 use taffeta_core::material::{Constant, Material, MaterialLibrary, Vacuum};
 use taffeta_core::phase::LinearGrating;
 use taffeta_core::snell::Side;
-use taffeta_core::{Aperture, Conic, Ray, Surface, Vec2, Vec3};
+use taffeta_core::{Aperture, Conic, Frame, Ray, Surface, Vec2, Vec3};
+use taffeta_gain::{Across, Along, GainMedium, HostLoss, PlacedGain, Pump};
 use taffeta_seq::aiming::Launcher;
 use taffeta_seq::analysis::{GhostOptions, GhostRoute, PupilPattern, RouteAnalysis, RouteEvent, route_system};
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::field::Field;
 use taffeta_seq::system::SequentialSystem;
 use taffeta_seq::trace;
-use taffeta_waveguide::{Scene, SceneSurface, TraceConfig, Tracer};
+use taffeta_seq::{SystemGain, trace_with_gain};
+use taffeta_waveguide::{Scene, SceneGain, SceneSurface, Side as SceneSide, TraceConfig, Tracer};
 
 const NM: f64 = 587.5618;
 /// Branches below this are not followed.
@@ -92,8 +94,50 @@ fn medium(n: f64) -> Arc<dyn Material> {
     }
 }
 
+/// Length and half-width of the pumped rods, whose faces are planes.
+const ROD: (f64, f64) = (8.0, 9.0);
+
+/// A pumped rod: the gaps it fills in the prescription, and the sides of the parts
+/// that look into it. The scene gets four black walls that close it.
+struct Pumped {
+    medium: GainMedium,
+    gaps: Vec<usize>,
+    sides: Vec<(usize, SceneSide)>,
+}
+
+fn rod_face() -> Aperture {
+    Aperture::rectangular(ROD.1, ROD.1)
+}
+
+/// The walls of a rod whose front vertex and axis are those of `frame`. Each has
+/// its own `+z` outward.
+fn walls(frame: &Frame) -> [Surface; 4] {
+    let (length, half) = ROD;
+    let along_y = Aperture::rectangular(length / 2.0, half);
+    let along_x = Aperture::rectangular(half, length / 2.0);
+    [
+        (Vec3::new(half, 0.0, length / 2.0), (0.0, 90.0), along_y.clone()),
+        (Vec3::new(-half, 0.0, length / 2.0), (0.0, -90.0), along_y),
+        (Vec3::new(0.0, half, length / 2.0), (-90.0, 0.0), along_x.clone()),
+        (Vec3::new(0.0, -half, length / 2.0), (90.0, 0.0), along_x),
+    ]
+    .map(|(at, (x, y), aperture)| {
+        Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+            .with_aperture(aperture)
+            .with_frame(frame.then(&Frame::from_tilts_deg(at, x, y, 0.0).unwrap()))
+    })
+}
+
 fn compare(name: &str, case: &Case) -> Outcome {
+    compare_pumped(name, case, None)
+}
+
+fn compare_pumped(name: &str, case: &Case, pumped: Option<&Pumped>) -> Outcome {
     let resolved = case.system.resolve().unwrap();
+    let element = pumped.map(|pumped| {
+        let frame = resolved.surfaces()[pumped.gaps[0]].surface.frame;
+        PlacedGain::new("rod", Arc::new(pumped.medium.clone()), frame)
+    });
     let rows = resolved.surfaces();
     let mut scene = Scene::new();
     for part in &case.parts {
@@ -106,13 +150,27 @@ fn compare(name: &str, case: &Case) -> Outcome {
     for block in &case.blocks {
         scene.push(SceneSurface::new(block.clone(), medium(1.0), medium(1.0)));
     }
+    let mut sides = Vec::new();
+    if let (Some(pumped), Some(element)) = (pumped, &element) {
+        sides.clone_from(&pumped.sides);
+        for wall in walls(&element.frame) {
+            let wall = scene.push(SceneSurface::new(wall, medium(1.5168), medium(1.0)));
+            sides.push((wall, SceneSide::Front));
+        }
+    }
     let image = rows.last().unwrap();
     let mut detector = image.surface.clone();
     detector.interaction = Arc::new(Absorbing);
     let detector = scene.push(SceneSurface::new(detector, medium(1.0), medium(1.0)).detector());
 
     // The rays and their shares are the ones the analysis uses.
-    let analysis = RouteAnalysis::compute(&case.system, NM, &case.options).unwrap();
+    let analysis = match (pumped, &element) {
+        (Some(pumped), Some(element)) => {
+            let gain = SystemGain::new(&resolved).fill(element.clone(), &pumped.gaps).unwrap();
+            RouteAnalysis::compute_with_gain(&case.system, NM, &case.options, &gain).unwrap()
+        }
+        _ => RouteAnalysis::compute(&case.system, NM, &case.options).unwrap(),
+    };
     let radius = analysis.pupil_radius_mm;
     let launcher = Launcher::new(&resolved, NM).unwrap().with_pupil_radius(radius);
     let points = PupilPattern::hexapolar(case.options.rings).points();
@@ -133,7 +191,13 @@ fn compare(name: &str, case: &Case) -> Outcome {
         .recording(case.branches)
         .with_max_depth(40)
         .with_energy_cutoff(CUTOFF);
-    let tracer = Tracer::new(&scene, &config);
+    let scene_gain = element
+        .clone()
+        .map(|element| SceneGain::new(&scene).fill(element, &sides).unwrap());
+    let mut tracer = Tracer::new(&scene, &config);
+    if let Some(gain) = &scene_gain {
+        tracer = tracer.with_gain(gain);
+    }
     let field = case.options.field.unwrap_or(Field::on_axis());
     // From well before the first surface, whose rim may stand out.
     let rays: Vec<_> = points
@@ -208,8 +272,33 @@ fn compare(name: &str, case: &Case) -> Outcome {
         outcome.worst_place = outcome.worst_place.max(off);
         // Ray by ray through the unfolded system, too.
         let unfolded = route_system(&case.system, NM, &ghost.route).unwrap().resolve().unwrap();
+        let mut gain = SystemGain::new(&unfolded);
+        if let (Some(pumped), Some(element)) = (pumped, &element) {
+            // Row `at` of the unfolded system is step `at` of the route. A step
+            // that arrives backward comes through the gap behind its own row.
+            let gaps: Vec<usize> = (1..ghost.route.steps().len())
+                .filter(|&at| {
+                    let step = ghost.route.steps()[at];
+                    let gap = if step.backward {
+                        Some(step.surface)
+                    } else {
+                        step.surface.checked_sub(1)
+                    };
+                    gap.is_some_and(|gap| pumped.gaps.contains(&gap))
+                })
+                .map(|at| at - 1)
+                .collect();
+            // Light that reflects at the front never enters.
+            if !gaps.is_empty() {
+                gain = gain.fill(element.clone(), &gaps).unwrap();
+            }
+        }
         for (index, energy, point) in single {
-            let traced = trace::trace_through(&unfolded, &rays[index]).unwrap();
+            let traced = if pumped.is_some() {
+                trace_with_gain(&unfolded, &rays[index], &gain).unwrap().trace
+            } else {
+                trace::trace_through(&unfolded, &rays[index]).unwrap()
+            };
             let hit = traced.record_at_image(&unfolded).unwrap();
             outcome.worst_place = outcome.worst_place.max((hit.point - point).norm());
             outcome.worst_power = outcome.worst_power.max((traced.throughput / energy - 1.0).abs());
@@ -296,6 +385,106 @@ fn check(outcome: &Outcome, routes: usize) {
     assert_eq!(outcome.routes, routes, "{outcome:?}");
     assert!(outcome.worst_power < 1e-10, "{outcome:?}");
     assert!(outcome.worst_place < 1e-8, "{outcome:?}");
+}
+
+/// A pump off the axis, absorbed along the element, in a host that absorbs: every
+/// run through it has another factor.
+fn shaped(peak_per_mm: f64) -> GainMedium {
+    let across = Across::SuperGaussian {
+        radius_mm: 2.5,
+        order: 3.0,
+        centre_mm: [0.8, -0.4],
+    };
+    let along = Along::BeerLambert {
+        absorption_per_mm: 0.2,
+        direction: Vec3::z(),
+        entrance_mm: Vec3::zeros(),
+    };
+    GainMedium::small_signal(peak_per_mm, Pump::shape(across, along).unwrap())
+        .unwrap()
+        .with_host_loss(HostLoss::PerMm(0.01))
+        .unwrap()
+}
+
+/// A lens, a tilted mirror and a pumped rod behind it.
+#[test]
+fn a_pumped_rod_behind_a_folding_mirror() {
+    let mut system = build([
+        Row::new(60.0, 4.0).index(1.62).semi_diameter(8.0).stop(),
+        Row::new(-90.0, 14.0).semi_diameter(8.0),
+        Row::new(0.0, 16.0)
+            .mirror()
+            .semi_diameter(16.0)
+            .tilt_deg(Vec3::new(45.0, 0.0, 20.0)),
+        Row::new(0.0, ROD.0).index(1.5168).aperture(rod_face()),
+        Row::new(0.0, 25.0).aperture(rod_face()),
+        Row::new(0.0, 0.0).image().semi_diameter(12.0),
+    ]);
+    silver(&mut system, &[2], 0.9);
+    let part = |row, front, back| Part { row, front, back };
+    let case = Case {
+        system,
+        parts: vec![
+            part(0, 1.0, 1.62),
+            part(1, 1.62, 1.0),
+            part(2, 1.0, 1.0),
+            part(3, 1.0, 1.5168),
+            part(4, 1.5168, 1.0),
+        ],
+        part_of: one_part_each(5),
+        blocks: Vec::new(),
+        options: options(3.5, Field::angle(2.0, 3.0)),
+        branches: 20_000,
+    };
+    let passive = compare("rod", &case);
+    check(&passive, 6);
+    let constant = GainMedium::per_pass(2.0).unwrap();
+    for medium in [shaped(0.5), constant] {
+        let pumped = Pumped {
+            medium,
+            gaps: vec![3],
+            sides: vec![(3, SceneSide::Back), (4, SceneSide::Front)],
+        };
+        let outcome = compare_pumped("rod, pumped", &case, Some(&pumped));
+        check(&outcome, 6);
+        assert!(outcome.listed > 1.2 * passive.listed, "{outcome:?}");
+    }
+}
+
+/// An active mirror: a pumped plate with a mirror on its back. The main path
+/// crosses it twice, so it fills two gaps, and light runs through either in both
+/// directions.
+#[test]
+fn a_pumped_plate_with_a_mirror_on_its_back() {
+    let mut system = build([
+        Row::new(0.0, ROD.0).index(1.5168).aperture(rod_face()).stop(),
+        Row::new(0.0, -ROD.0).mirror().aperture(rod_face()),
+        Row::new(0.0, -118.0).aperture(rod_face()),
+        Row::new(0.0, 0.0).image().semi_diameter(9.0),
+    ]);
+    silver(&mut system, &[1], 0.93);
+    let part = |row, front, back| Part { row, front, back };
+    let case = Case {
+        system,
+        parts: vec![part(0, 1.0, 1.5168), part(1, 1.5168, 1.0)],
+        part_of: vec![Some(0), Some(1), Some(0), None],
+        blocks: Vec::new(),
+        options: options(4.0, Field::angle_y(0.5)),
+        branches: 20_000,
+    };
+    let passive = compare("active mirror", &case);
+    check(&passive, passive.routes);
+    let constant = GainMedium::per_pass(1.5).unwrap();
+    for medium in [shaped(0.2), constant] {
+        let pumped = Pumped {
+            medium,
+            gaps: vec![0, 1],
+            sides: vec![(0, SceneSide::Back), (1, SceneSide::Front)],
+        };
+        let outcome = compare_pumped("active mirror, pumped", &case, Some(&pumped));
+        check(&outcome, passive.routes);
+        assert!(outcome.listed > 1.2 * passive.listed, "{outcome:?}");
+    }
 }
 
 #[test]

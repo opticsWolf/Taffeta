@@ -11,6 +11,7 @@
 //!     ├── WaveguideError      taffeta::waveguide::Error
 //!     ├── CoatingError        taffeta::coatings::CoatingError
 //!     ├── FormatError         taffeta::io::FormatParseError, DecodeError
+//!     ├── GainError           taffeta::gain::GainError
 //!     └── MaterialsError      taffeta::materials::Error, TableError
 //! ```
 //!
@@ -60,6 +61,13 @@ create_exception!(
     "A glass catalogue or a sample table could not be read."
 );
 
+create_exception!(
+    taffeta,
+    GainError,
+    TaffetaError,
+    "A gain medium or a pump cannot be built from these numbers."
+);
+
 /// The umbrella crate's error.
 pub fn taffeta(error: taffeta::Error) -> PyErr {
     TaffetaError::new_err(error.to_string())
@@ -101,6 +109,11 @@ pub fn coating(error: impl std::fmt::Display) -> PyErr {
 /// A file-format error.
 pub fn format(error: impl std::fmt::Display) -> PyErr {
     FormatError::new_err(error.to_string())
+}
+
+/// A gain-model error.
+pub fn gain(error: taffeta::gain::GainError) -> PyErr {
+    GainError::new_err(error.to_string())
 }
 
 /// A catalogue or table error.

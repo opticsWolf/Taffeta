@@ -1938,6 +1938,7 @@ dependencies = [
  "taffeta-coatings",
  "taffeta-color",
  "taffeta-core",
+ "taffeta-gain",
  "taffeta-io",
  "taffeta-materials",
  "taffeta-seq",
@@ -1991,6 +1992,14 @@ dependencies = [
  "taffeta-core",
  "taffeta-seq",
  "taffeta-waveguide",
+ "thiserror",
+]
+
+[[package]]
+name = "taffeta-gain"
+version = "0.2.0"
+dependencies = [
+ "taffeta-core",
  "thiserror",
 ]
 
@@ -2050,6 +2059,7 @@ dependencies = [
  "rayon",
  "taffeta-coatings",
  "taffeta-core",
+ "taffeta-gain",
  "taffeta-materials",
  "thiserror",
  "wide",
@@ -2065,6 +2075,7 @@ dependencies = [
  "taffeta-coatings",
  "taffeta-color",
  "taffeta-core",
+ "taffeta-gain",
  "taffeta-materials",
  "thiserror",
 ]

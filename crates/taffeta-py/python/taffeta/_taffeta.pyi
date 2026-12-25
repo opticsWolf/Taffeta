@@ -56,6 +56,9 @@ class FormatError(TaffetaError):
 class MaterialsError(TaffetaError):
     """A glass catalogue or a sample table could not be read."""
 
+class GainError(TaffetaError):
+    """A gain medium or a pump cannot be built from these numbers."""
+
 # ------------------------------------------------------------------ sampling
 
 class Sequence:
@@ -1318,6 +1321,395 @@ def launch(
 ) -> tuple[float, float] | None:
     """Traces one ray through a launcher; ``(x_mm, y_mm)`` at the image or ``None``."""
 
+# ---------------------------------------------------------------- laser gain
+
+@final
+class Pump:
+    """The relative strength of the pump in an element.
+
+    Points are in the frame of the element, whose axis is ``z``.
+    """
+
+    @staticmethod
+    def flat() -> Pump:
+        """The same everywhere."""
+
+    @staticmethod
+    def top_hat(radius_mm: float, centre_mm: tuple[float, float] = (0.0, 0.0)) -> Pump:
+        """One inside a circle, zero outside."""
+
+    @staticmethod
+    def super_gaussian(
+        radius_mm: float, order: float = 2.0, centre_mm: tuple[float, float] = (0.0, 0.0)
+    ) -> Pump:
+        """``exp(-(r/radius)^order)``; order 2 is a Gaussian."""
+
+    @staticmethod
+    def grid(
+        corner_mm: tuple[float, float, float],
+        cell_mm: tuple[float, float, float],
+        values: npt.NDArray[np.float64],
+    ) -> Pump:
+        """Values indexed ``[x, y, z]``: constant in a cell, zero outside."""
+
+    def absorbed(
+        self,
+        per_mm: float,
+        direction: tuple[float, float, float] = (0.0, 0.0, 1.0),
+        entrance_mm: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> Pump:
+        """The same shape with pump light that is absorbed on its way."""
+
+    def at(self, point_mm: tuple[float, float, float]) -> float:
+        """The strength at a point of the element's frame."""
+
+@final
+class CrossSections:
+    """Emission and absorption cross sections on a list of wavelengths."""
+
+    def __init__(
+        self,
+        wavelengths_nm: abc.Sequence[float],
+        emission_cm2: abc.Sequence[float] | None = None,
+        absorption_cm2: abc.Sequence[float] | None = None,
+        mccumber: tuple[float, float, float] | None = None,
+    ) -> None:
+        """Both columns, or one of them and ``mccumber``.
+
+        ``mccumber`` holds the zero line in nm, the partition function of the
+        lower level over that of the upper one, and the temperature in K.
+        """
+
+    @property
+    def range_nm(self) -> tuple[float, float]:
+        """The first and the last wavelength."""
+
+    def at(self, wavelength_nm: float) -> tuple[float, float]:
+        """Emission and absorption in cm². An error outside the list."""
+
+@final
+class GainMedium:
+    """The gain of a pumped medium."""
+
+    @staticmethod
+    def per_pass(factor: float) -> GainMedium:
+        """The same factor for every pass, whatever its length."""
+
+    @staticmethod
+    def small_signal(peak_per_mm: float, pump: Pump | None = None) -> GainMedium:
+        """A gain coefficient where the pump is one."""
+
+    @staticmethod
+    def spectral(
+        cross_sections: CrossSections,
+        upper_per_mm3: float,
+        lower_per_mm3: float,
+        pump: Pump | None = None,
+    ) -> GainMedium:
+        """Gain from cross sections and the ions in the two levels where the pump is one."""
+
+    def with_host_loss(self, per_mm: float) -> GainMedium:
+        """States the absorption of the host. Zero means none.
+
+        Without it the material's own extinction coefficient counts.
+        """
+
+    def with_saturation(
+        self,
+        corner_mm: tuple[float, float, float],
+        cell_mm: tuple[float, float, float],
+        counts: tuple[int, int, int],
+        fluence_j_per_mm2: float | None = None,
+    ) -> GainMedium:
+        """Lets strong light use up the gain; the box of cells holds its store.
+
+        A medium with cross sections can leave out the saturation fluence. Such a
+        medium takes a whole :class:`Pulse` with :func:`amplify`; traces of single
+        rays refuse it.
+        """
+
+    @property
+    def saturates(self) -> bool:
+        """Whether strong light uses up the gain."""
+
+    def pass_factor(
+        self,
+        start_mm: tuple[float, float, float],
+        end_mm: tuple[float, float, float],
+        wavelength_nm: float,
+        k: float = 0.0,
+    ) -> float:
+        """Energy behind over energy in front of a straight pass of weak light."""
+
+def assembly_scenarios(document: AssemblyDocument) -> dict[str, dict[str, GainMedium]]:
+    """The operating points an assembly document states, by name."""
+
+@final
+class SystemGain:
+    """The pumped gaps of a resolved system at one operating point."""
+
+    def __init__(
+        self,
+        system: ResolvedSystem,
+        media: abc.Mapping[str, GainMedium],
+        gaps: abc.Mapping[str, abc.Sequence[int]],
+    ) -> None:
+        """``media`` is the operating point, by element.
+
+        ``gaps`` lists the gaps every element fills, one per crossing, each named
+        by the surface in front of it. The element's frame is that of the surface
+        in front of its first gap.
+        """
+
+    @staticmethod
+    def from_assembly(
+        document: AssemblyDocument, build: AssemblyBuild, system: ResolvedSystem, scenario: str
+    ) -> SystemGain:
+        """One operating point of an assembly document, in the system built from it."""
+
+    @property
+    def elements(self) -> list[str]:
+        """The pumped elements."""
+
+@final
+class GainBatch:
+    """What a batch of rays became in a system with pumped gaps."""
+
+    @property
+    def trace(self) -> TraceBatch:
+        """The trace. Its throughput includes the gain."""
+
+    @property
+    def energy(self) -> npt.NDArray[np.float64]:
+        """Energy of each ray behind the last surface it reached."""
+
+    @property
+    def gained(self) -> npt.NDArray[np.float64]:
+        """Energy each ray took from the pumped elements."""
+
+    @property
+    def absorbed(self) -> npt.NDArray[np.float64]:
+        """Energy the hosts of the pumped elements took from each ray."""
+
+    @property
+    def factor(self) -> npt.NDArray[np.float64]:
+        """Product of the factors of all passes of each ray."""
+
+    def __len__(self) -> int: ...
+
+def trace_with_gain(
+    system: ResolvedSystem,
+    gain: SystemGain,
+    origins: npt.NDArray[np.float64],
+    directions: npt.NDArray[np.float64],
+    wavelength_nm: float,
+    energy: float = 1.0,
+    jones: tuple[float, float] | None = None,
+) -> GainBatch:
+    """Traces ``(n, 3)`` rays through a system with pumped gaps.
+
+    With ``jones``, the incident ``(s, p)`` amplitudes, the rays are traced
+    polarized; a unit state stands for the given energy.
+    """
+
+@final
+class Pulse:
+    """A pulse as a bundle of rays with energies on the triangles between them."""
+
+    def __init__(
+        self,
+        origins: npt.NDArray[np.float64],
+        directions: npt.NDArray[np.float64],
+        wavelength_nm: float,
+        fluence_j_per_mm2: npt.NDArray[np.float64],
+        grid: tuple[int, int] | None = None,
+        triangles: abc.Sequence[abc.Sequence[int]] | None = None,
+    ) -> None:
+        """``fluence_j_per_mm2`` has one value per ray, across the light.
+
+        Give ``grid = (nx, ny)`` for rays in rows of ``nx``, or the ``triangles``
+        as triples of ray indices.
+        """
+
+    def with_energy(self, joules: float) -> Pulse:
+        """The same shape scaled to a total energy."""
+
+    def with_jones(self, jones: tuple[float, float]) -> Pulse:
+        """The same light in one state, as ``(s, p)`` amplitudes at the first surface."""
+
+    def in_time(self, shares: abc.Sequence[float]) -> Pulse:
+        """The same pulse cut into slices of time, the leading one first."""
+
+    @property
+    def energy(self) -> float:
+        """Total energy, J."""
+
+    @property
+    def triangles(self) -> npt.NDArray[np.int64]:
+        """The triangles, ``(m, 3)`` indices of rays."""
+
+@final
+class GainStore:
+    """What is left in the saturating elements of a system.
+
+    :func:`amplify` changes it, so a second pulse finds what the first one left.
+    """
+
+    def __init__(self, system: ResolvedSystem, gain: SystemGain, wavelength_nm: float) -> None:
+        """The freshly pumped elements, all of which have to saturate."""
+
+    def copy(self) -> GainStore:
+        """A copy that later pulses do not change."""
+
+    def energy(self, element: str) -> float:
+        """Extractable energy of an element, J."""
+
+    def density(self, element: str) -> npt.NDArray[np.float64]:
+        """Extractable energy per cell, J/mm³, indexed ``[x, y, z]``."""
+
+    def saturation_fluence(self, element: str) -> float:
+        """Saturation fluence of an element, J/mm²."""
+
+@final
+class AmplifiedPass:
+    """One crossing of a pumped element by a whole pulse. Energies in J."""
+
+    @property
+    def gap(self) -> int:
+        """The surface the crossing started from."""
+
+    @property
+    def element(self) -> str:
+        """Name of the element."""
+
+    @property
+    def input(self) -> float:
+        """Energy entering the medium."""
+
+    @property
+    def output(self) -> float:
+        """Energy leaving it."""
+
+    @property
+    def extracted(self) -> float:
+        """Energy taken from the store."""
+
+    @property
+    def absorbed(self) -> float:
+        """Energy the host absorbed."""
+
+    @property
+    def slices(self) -> npt.NDArray[np.float64]:
+        """One row per slice of time.
+
+        The columns are input, output, extracted, absorbed and the highest
+        fluence in a cell in J/mm².
+        """
+
+@final
+class AmplifiedPulse:
+    """What came out of :func:`amplify`. Energies in J.
+
+    ``input + extracted = output + absorbed + surfaces + clipped``.
+    """
+
+    @property
+    def passes(self) -> list[AmplifiedPass]:
+        """The crossings in the order of time."""
+
+    @property
+    def input(self) -> float:
+        """Energy that went in."""
+
+    @property
+    def output(self) -> float:
+        """Energy that came out."""
+
+    @property
+    def extracted(self) -> float:
+        """Energy taken from the pumped elements."""
+
+    @property
+    def absorbed(self) -> float:
+        """Energy the hosts of the pumped elements absorbed."""
+
+    @property
+    def surfaces(self) -> float:
+        """Energy that left the path at surfaces."""
+
+    @property
+    def clipped(self) -> float:
+        """Energy of triangles that were stopped because a corner ray was."""
+
+    @property
+    def energies(self) -> npt.NDArray[np.float64]:
+        """Energy per triangle behind the last surface, one row per slice of time."""
+
+    @property
+    def origins(self) -> npt.NDArray[np.float64]:
+        """Where the corner rays left the last surface, ``(n, 3)``; ``nan`` if stopped."""
+
+    @property
+    def directions(self) -> npt.NDArray[np.float64]:
+        """The directions of the corner rays, ``(n, 3)``; ``nan`` if stopped."""
+
+    @property
+    def ray_energy(self) -> npt.NDArray[np.float64]:
+        """Energy of the corner rays: a third of every triangle around each."""
+
+def amplify(
+    system: ResolvedSystem, pulse: Pulse, gain: SystemGain, store: GainStore
+) -> AmplifiedPulse:
+    """Sends a pulse through a system whose pumped elements saturate.
+
+    ``store`` is left as the pulse leaves it. An error leaves it unchanged.
+    """
+
+@final
+class GainBody:
+    """Where a pumped element is in a scene."""
+
+    def __init__(
+        self,
+        sides: abc.Sequence[tuple[int, str]],
+        origin_mm: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        tilt_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> None:
+        """``sides`` lists every side of a surface that looks into the element.
+
+        Each is ``(surface id, "front" | "back")``; front is the side of the
+        surface's local -z. ``origin_mm`` and ``tilt_deg`` give the frame of the
+        pump.
+        """
+
+    @staticmethod
+    def of_material(
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
+        material: str,
+        origin_mm: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        tilt_deg: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> GainBody:
+        """The element whose material has this name."""
+
+    @property
+    def sides(self) -> list[tuple[int, str]]:
+        """The sides that look into the element."""
+
+@final
+class SceneGain:
+    """The pumped elements of a scene, for :meth:`Tracer.with_gain`."""
+
+    def __init__(
+        self,
+        plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism | Assembly | Polyhedron,
+        media: abc.Mapping[str, GainMedium],
+        bodies: abc.Mapping[str, GainBody],
+    ) -> None:
+        """``media`` is the operating point; ``bodies`` says where the elements are."""
+
+    def with_cutoff_headroom(self, factor: float) -> SceneGain:
+        """Lowers the energy cutoff, for weak light that still has gain ahead of it."""
+
 # ----------------------------------------------------------------- waveguide
 
 class Face:
@@ -2375,6 +2767,9 @@ class HeroTraceBatch:
     def total_delivered(self) -> float:
         """Total scalar energy delivered across all wavelengths and bundles."""
 
+    def total_gained(self) -> float:
+        """Total energy taken from pumped elements; see :meth:`Tracer.with_gain`."""
+
     def terminations(self) -> int:
         """Total number of dispersive separation events across the batch."""
 
@@ -2845,6 +3240,10 @@ class WaveguideBatch:
     @property
     def delivered(self) -> npt.NDArray[np.float64]: ...
     @property
+    def gained(self) -> npt.NDArray[np.float64]:
+        """Energy taken from pumped elements; see :meth:`Tracer.with_gain`."""
+
+    @property
     def absorbed(self) -> npt.NDArray[np.float64]: ...
     @property
     def edge(self) -> npt.NDArray[np.float64]: ...
@@ -2854,7 +3253,7 @@ class WaveguideBatch:
     def escaped(self) -> npt.NDArray[np.float64]: ...
     @property
     def imbalance(self) -> npt.NDArray[np.float64]:
-        """``input − accounted``, per ray: zero in exact arithmetic."""
+        """``input + gained − accounted``, per ray: zero in exact arithmetic."""
 
     @property
     def tir_count(self) -> npt.NDArray[np.int64]: ...
@@ -3159,6 +3558,14 @@ class Tracer:
 
     def with_guide(self, guide: RouletteGuide) -> Tracer:
         """Supplies a frozen guide for guided roulette, skipping the pilot pass."""
+
+    def with_gain(self, gain: SceneGain) -> Tracer:
+        """Pumps elements of the scene, so light that crosses them is amplified.
+
+        Every trace of this tracer applies the gain, except the control-variate
+        one, which refuses it. A closed path that gains as much as it loses raises
+        :class:`WaveguideError`.
+        """
 
     def with_differentials(self, cell_area_mm2: float | None = None) -> Tracer:
         """Enables opt-in per-ray differential footprint propagation (L4).
@@ -7311,6 +7718,11 @@ class ScreenedGhost:
         """The same at the third and at the fourth reflection."""
 
     @property
+    def gain(self) -> float:
+        """Mean factor by which pumped elements change the power on the way to the
+        image, ``1`` without any."""
+
+    @property
     def internal_peak(self) -> float:
         """Estimated peak of its brightest focus inside an element, 1/mm² for unit
         launched power, ``0`` without one."""
@@ -7334,7 +7746,8 @@ class ScreenedGhost:
 
     @property
     def score(self) -> float:
-        """The ranking figure, the reflectances' product over ``image_area_mm2``, 1/mm²."""
+        """The ranking figure, the product of the reflectances and ``gain`` over
+        ``image_area_mm2``, 1/mm²."""
 
     def focuses_in_element(self) -> bool:
         """Whether any paraxial focus lies inside an element."""
@@ -7351,8 +7764,11 @@ class GhostScreen:
         wavelength_nm: float,
         pupil_radius_mm: float | None = None,
         fourth_order: bool = False,
+        gain: SystemGain | None = None,
     ) -> GhostScreen:
         """Screens ``system`` at a vacuum wavelength in nm.
+
+        ``gain`` pumps elements of the system; every crossing of one counts.
 
         Raises :class:`SeqError` for mirrors, gratings, thin lenses, gradient
         media, negative gaps, coordinate breaks, astigmatic systems or a
@@ -7496,9 +7912,15 @@ class GhostAnalysis:
 
     @staticmethod
     def compute(
-        system: System, wavelength_nm: float, options: GhostOptions | None = None
+        system: System,
+        wavelength_nm: float,
+        options: GhostOptions | None = None,
+        gain: SystemGain | None = None,
     ) -> GhostAnalysis:
         """Screens ``system``, then traces the ghosts ``options`` selects.
+
+        ``gain`` pumps elements of the system, and a ghost gains on every crossing
+        of one. Powers may then exceed 1.
 
         The interpreter lock is released during the run. Raises
         :class:`SeqError` for a system or options the engine refuses.
@@ -7716,14 +8138,18 @@ class GhostRouteAnalysis:
 
     @staticmethod
     def compute(
-        system: System, wavelength_nm: float, options: GhostOptions | None = None
+        system: System,
+        wavelength_nm: float,
+        options: GhostOptions | None = None,
+        gain: SystemGain | None = None,
     ) -> GhostRouteAnalysis:
         """Finds every route, screens it with a coarse pattern of real rays and
         traces the best with ``options.rings``.
 
         ``top_k`` counts for each :attr:`GhostRoute.kind` by itself, and again for
         routes without a known power. An astigmatic system needs
-        ``pupil_radius_mm``.
+        ``pupil_radius_mm``. ``gain`` pumps elements of the system. Name every gap
+        such an element fills, one per crossing of the main path.
         """
 
     @property

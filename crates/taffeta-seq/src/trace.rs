@@ -561,11 +561,62 @@ impl TraceBuffers {
             (start, state),
             indices,
             &mut self.outgoing,
-            &mut self.records,
+            (&mut self.records, &mut ()),
             keep,
             reference,
         )
     }
+}
+
+/// What the medium between two hits does to the energy.
+///
+/// The trace asks once per hit. The passive trace has `()` here, whose answer is
+/// a constant the compiler folds away.
+pub(crate) trait Bulk {
+    /// Whether [`Self::cross`] does anything.
+    const ACTIVE: bool = true;
+
+    /// The factor on the energy for the run of `segment_mm` that ends on row
+    /// `index` at `point`, entered with `energy`. `kind` says how the light
+    /// leaves the row.
+    fn cross(
+        &mut self,
+        index: usize,
+        point: &Vec3,
+        segment_mm: f64,
+        kind: Option<BranchKind>,
+        energy: f64,
+    ) -> Result<f64>;
+}
+
+impl Bulk for () {
+    const ACTIVE: bool = false;
+
+    #[inline(always)]
+    fn cross(&mut self, _: usize, _: &Vec3, _: f64, _: Option<BranchKind>, _: f64) -> Result<f64> {
+        Ok(1.0)
+    }
+}
+
+/// [`trace_with`], with `bulk` acting between the hits.
+#[cold]
+pub(crate) fn trace_all_with<B: Bulk>(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    indices: &Indices,
+    bulk: &mut B,
+) -> Result<TraceResult> {
+    let mut buffers = TraceBuffers::with_capacity(system.len());
+    let summary = trace_from(
+        system,
+        (0, TraceState::new(*ray, indices.object)),
+        indices,
+        &mut buffers.outgoing,
+        (&mut buffers.records, bulk),
+        Keep::All,
+        None,
+    )?;
+    Ok(buffers.into_result(*ray, summary))
 }
 
 /// The trace loop itself, on caller-owned buffers.
@@ -589,19 +640,19 @@ fn trace_into(
         (0, TraceState::new(*ray, indices.object)),
         indices,
         outgoing,
-        records,
+        (records, &mut ()),
         keep,
         reference,
     )
 }
 
 #[inline]
-fn trace_from(
+fn trace_from<B: Bulk>(
     system: &ResolvedSystem,
     (start, state): (usize, TraceState),
     indices: &Indices,
     outgoing: &mut Vec<taffeta_core::Outgoing>,
-    records: &mut Vec<SurfaceRecord>,
+    (records, bulk): (&mut Vec<SurfaceRecord>, &mut B),
     keep: Keep,
     reference: Option<&[f64]>,
 ) -> Result<TraceSummary> {
@@ -687,6 +738,15 @@ fn trace_from(
         path.add(segment_mm);
         reached += 1;
 
+        if B::ACTIVE {
+            let kind = outgoing.first().map(|o| o.kind);
+            let factor = bulk.cross(index, &hit.global.point, segment_mm, kind, current.energy)?;
+            current.energy *= factor;
+            throughput *= factor;
+            for branch in outgoing.iter_mut() {
+                branch.ray.energy *= factor;
+            }
+        }
         let primary = outgoing.first().copied();
         let crossing = primary.is_some_and(|o| o.kind.crosses());
         let n_after_record = if crossing { n_next } else { n_current };

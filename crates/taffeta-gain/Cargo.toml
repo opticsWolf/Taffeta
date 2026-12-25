@@ -1,0 +1,14 @@
+[package]
+name         = "taffeta-gain"
+description  = "Taffeta laser gain: pumped media, scenarios and Frantz-Nodvik saturation"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+
+[dependencies]
+taffeta-core = { workspace = true }
+thiserror    = { workspace = true }
+
+[lints]
+workspace = true

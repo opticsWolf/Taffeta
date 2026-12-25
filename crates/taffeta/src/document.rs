@@ -144,6 +144,9 @@ pub struct AssemblyBuild {
     pub axis: AxisConvention,
     /// The resolved placement of each instance, in the assembly root frame.
     pub placements: BTreeMap<String, FrameSpec>,
+    /// Where the system starts on the `z` axis of the root frame: the resolved
+    /// system has its first vertex at `z = 0`, so it is shifted by this much.
+    pub start_z_mm: f64,
     /// Everything the conversion could not carry exactly.
     pub findings: Vec<Finding>,
 }
@@ -1030,7 +1033,7 @@ pub fn assembly_system_with_coatings(
             .iter()
             .flat_map(|component| &component.surfaces)
             .any(|surface| surface.frame.is_some());
-    let (rows, faces) = if placed {
+    let (rows, faces, start_z_mm) = if placed {
         let mut parts = Vec::with_capacity(pieces.len() + 1);
         for ((piece, frame), component) in pieces.into_iter().zip(&frames).zip(&components) {
             parts.push(Part::new(piece.id, component, &spec::frame_of(frame)?, piece.rows)?);
@@ -1072,6 +1075,7 @@ pub fn assembly_system_with_coatings(
         faces,
         axis,
         placements,
+        start_z_mm,
         findings,
     })
 }
@@ -1143,8 +1147,8 @@ fn no_image_plane(assembly: &AssemblyDocument, last: &str) -> Finding {
     )
 }
 
-/// Rows and the part surface each one comes from.
-type AddressedRows = (Vec<Row>, Vec<Option<SurfaceAddress>>);
+/// Rows, the part surface each one comes from, and the root `z` of the first vertex.
+type AddressedRows = (Vec<Row>, Vec<Option<SurfaceAddress>>, f64);
 
 fn face_address(instance: &str, face: usize) -> SurfaceAddress {
     SurfaceAddress {
@@ -1181,6 +1185,9 @@ fn placed_rows(
             on_station: vec![false],
         });
     }
+    let start_z_mm = path
+        .first()
+        .map_or(0.0, |&(part, face)| parts[part].faces[face].origin().z);
     let mut rows = step(&parts, &path);
     let mut before = ends.object.clone();
     for index in 0..count {
@@ -1213,7 +1220,7 @@ fn placed_rows(
     {
         findings.push(no_image_plane(assembly, &parts[part].id));
     }
-    Ok((rows, faces))
+    Ok((rows, faces, start_z_mm))
 }
 
 /// The rows of an assembly whose parts stand on the axis, front to back.
@@ -1282,7 +1289,7 @@ fn stacked_rows(
         rows.push(image.clone());
         faces.push(None);
     }
-    Ok((rows, faces))
+    Ok((rows, faces, starts.first().copied().unwrap_or(0.0)))
 }
 
 /// The medium the joint between two parts puts in the gap: the cement when an interface spans

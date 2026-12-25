@@ -13,6 +13,9 @@ pub enum Error {
     /// A core geometry, ray, frame or material operation failed.
     #[error(transparent)]
     Core(#[from] taffeta_core::Error),
+    /// A gain model or its scenario cannot be used, or the gain diverges.
+    #[error(transparent)]
+    Gain(#[from] taffeta_gain::GainError),
 }
 
 /// Result alias using [`Error`].

@@ -533,12 +533,52 @@ like a thickness: a normal distribution cut off at the limits, which are two sta
 the centre. The roll has the same default. All of these can be changed. `MountingErrors::Reported`
 turns every field of this section into a finding.
 
+## Operating points
+
+`scenarios[]` lists named operating points of an assembly: which parts are pumped, and how hard. They
+are not hardware. An assembly is passive until a scenario is chosen, and a part that a scenario does not
+list is passive in it. `example-amplifier.assembly.json` uses most of the fields; its numbers are examples.
+
+```json
+"scenarios": [
+  {"id": "full_power", "pumped": [
+    {"instance": "rod",
+     "gain": {"type": "small_signal", "peak_per_mm": 0.06,
+              "pump": {"across": {"type": "super_gaussian", "radius_mm": 1.5, "order": 4},
+                       "absorption": {"per_mm": 0.08, "direction": [0, 0, 1]}}},
+     "saturation": {"fluence_j_per_mm2": 0.02,
+                    "corner_mm": [-3, -3, 0], "cell_mm": [0.25, 0.25, 5], "counts": [24, 24, 5]}}]}
+]
+```
+
+Lengths are in the frame of the instance: `z` runs along the part and the origin is the vertex of its
+first surface. So the pump moves and turns with the part.
+
+| `gain.type` | the gain of one pass |
+| --- | --- |
+| `per_pass` | `factor`, whatever the length |
+| `small_signal` | `exp` of `peak_per_mm` times the integral of the pump along the light |
+| `spectral` | the same from cross sections and the ions in the upper and the lower level, at the wavelength of the light |
+
+- `pump` is `across` times `absorption`, or a `grid`. Omitted means one everywhere. A `super_gaussian` is
+  `exp(-(r/radius)^order)`, so its radius is the `1/e` radius. `absorption` follows Beer and Lambert's law
+  from the point `entrance_mm`, and it is not cut off in front of that point.
+- `host_loss_per_mm` is the absorption of the host. Omitted means what the medium's own extinction
+  coefficient gives. It acts only in pumped parts: the tracers have no bulk absorption elsewhere.
+- `cross_sections` needs a `source`. Give both columns, or one of them and `mccumber`. A wavelength outside
+  the list is an error, not zero.
+- `saturation` makes strong light use up the gain. The part then needs a whole pulse
+  (`taffeta_seq::amplify`); a trace of single rays refuses it. The box should be the pumped part.
+
+`taffeta::scenario::scenarios(&assembly)` reads the block, and `assembly_gain(&assembly, &build, &resolved,
+"full_power")` puts one scenario into the sequential system. A pumped instance needs one medium inside.
+
 ## Diagnostics
 
 `validate_component` / `validate_assembly_with` return `Diagnostic { severity, code, path,
 message }`. Errors block loading, warnings do not. Codes are stable: `E001`–`E010` component
 structure, `E011`–`E027` assembly structure and placement, `E028`–`E042` component tolerance,
-test-area, slope, wavefront and coating conflicts, `E043`–`E047` light path, surface numbers, object and image, `E048`–`E050` groups and mounting numbers, `W001`–`W015` warnings (redundant frame, unread
+test-area, slope, wavefront and coating conflicts, `E043`–`E047` light path, surface numbers, object and image, `E048`–`E050` groups and mounting numbers, `E051`–`E052` operating points, `W001`–`W015` warnings (redundant frame, unread
 `replace_with`, unresolved component, unstated standard, frame disagreement, an untoleranced
 diameter, two deprecated forms, a test area past the aperture, a requirement on an absorbing face).
 
@@ -599,6 +639,13 @@ The codes added for groups and mounting:
 | `E048` | A group that is not one: no name, a name that is taken, no members, a member that does not exist or is stated later, or a member of two groups. |
 | `E049` | A number that cannot be a group's frame or tolerance, or a part's `roll_arcmin` or `pivot_mm`: not finite, a negative limit, or a band with its ends the wrong way round. |
 | `E050` | A cemented or contacted joint with one part inside a group and the other outside it. The group would tear the joint apart. |
+
+The codes added for operating points:
+
+| Code | Meaning |
+|---|---|
+| `E051` | A scenario without a name of its own, or one that pumps something that is not an instance, or an instance twice. |
+| `E052` | Numbers no gain can be built from: a negative factor or loss, a pump radius that is not positive, an order below 1, a grid whose values do not fit its cells, cross sections that do not fit their wavelengths, or a `saturation` on a constant factor. |
 
 The placement codes, added with the resolver:
 

@@ -84,11 +84,13 @@ pub mod differential;
 pub mod error;
 pub mod field;
 pub mod footprint;
+pub mod gain;
 pub mod packet;
 pub mod paraxial;
 pub mod perturbation;
 pub mod polarized;
 pub mod presets;
+pub mod pulse;
 mod stop_edge;
 pub mod system;
 pub mod trace;
@@ -96,12 +98,16 @@ pub mod trace;
 pub use error::{Result, SeqError};
 pub use field::{Field, FieldGroup, Pupil};
 pub use footprint::{FOOTPRINT_RING_SAMPLES, SemiDiameterSolve};
+pub use gain::{
+    GainPass, GainTrace, GapBody, SystemGain, trace_differential_with_gain, trace_polarized_with_gain, trace_with_gain,
+};
 pub use packet::{
     BundleOptions, BundleRay, PacketProgram, PolarizedBundleRay, PolarizedFieldRay, trace_bundle,
     trace_polarized_bundle, trace_polarized_field_bundle,
 };
 pub use perturbation::SurfacePerturbation;
 pub use polarized::{PolarizedStep, PolarizedTrace, trace_polarized, trace_polarized_field, trace_polarized_recording};
+pub use pulse::{AmplifiedPass, AmplifiedPulse, Pulse, amplify, pumped_stores};
 pub use system::{
     AxisConvention, ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem,
     SurfaceRole,

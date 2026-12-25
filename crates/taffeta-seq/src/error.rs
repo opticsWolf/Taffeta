@@ -14,6 +14,9 @@ pub enum SeqError {
     /// A core geometry, frame, ray or material operation failed.
     #[error(transparent)]
     Core(#[from] CoreError),
+    /// A gain model or its scenario cannot be used, or the gain diverges.
+    #[error(transparent)]
+    Gain(#[from] taffeta_gain::GainError),
     /// The system has no surfaces.
     #[error("the sequential system has no surfaces")]
     NoSurfaces,

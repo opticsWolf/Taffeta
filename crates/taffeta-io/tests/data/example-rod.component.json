@@ -1,0 +1,23 @@
+{
+  "format": "taffeta.component/1",
+  "kind": "stack",
+  "name": "example-rod",
+  "description": "A laser rod with flat ends. The index is an example, not a material.",
+  "medium": { "inline": { "name": "EXAMPLE-ROD", "nd": 1.82, "vd": 60.0 } },
+  "surfaces": [
+    {
+      "id": "front",
+      "geometry": { "type": "plane" },
+      "interaction": { "type": "refractive" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 3.0 } },
+      "to_next_mm": 25.0,
+      "medium_after": { "inline": { "name": "EXAMPLE-ROD", "nd": 1.82, "vd": 60.0 } }
+    },
+    {
+      "id": "rear",
+      "geometry": { "type": "plane" },
+      "interaction": { "type": "refractive" },
+      "aperture": { "outer": { "type": "circle", "radius_mm": 3.0 } }
+    }
+  ]
+}

@@ -20,6 +20,7 @@ use taffeta::seq::analysis::ghost as engine;
 
 use crate::convert::{array1, array2};
 use crate::error;
+use crate::gain::SystemGain;
 use crate::sequential::{Field, System};
 
 /// The leg names, as Python sees them.
@@ -298,6 +299,13 @@ impl Screened {
         self.inner.again_reflectance
     }
 
+    /// Mean factor by which pumped elements change the power on the way to the
+    /// image. One without any.
+    #[getter]
+    fn gain(&self) -> f64 {
+        self.inner.gain
+    }
+
     /// Estimated peak of its brightest focus inside an element, 1/mm² for unit
     /// launched power, `0` without one.
     #[getter]
@@ -330,7 +338,7 @@ impl Screened {
         self.inner.foci.iter().map(|&inner| Focus { inner }).collect()
     }
 
-    /// The ranking figure, the product of the reflectances over
+    /// The ranking figure, the product of the reflectances and `gain` over
     /// `image_area_mm2`, 1/mm².
     #[getter]
     fn score(&self) -> f64 {
@@ -371,18 +379,19 @@ impl Screen {
     ///
     /// The screen is on axis: the beam is the one that fills the entrance pupil,
     /// or `pupil_radius_mm`. With `fourth_order`, the ghosts that reflect four
-    /// times are in [`Self::fourth_order`].
+    /// times are in [`Self::fourth_order`]. `gain` pumps elements of the system.
     ///
     /// # Errors
     /// `SeqError` for a system the analysis does not cover, or with no stop.
     #[staticmethod]
-    #[pyo3(signature = (system, wavelength_nm, pupil_radius_mm = None, fourth_order = false))]
+    #[pyo3(signature = (system, wavelength_nm, pupil_radius_mm = None, fourth_order = false, gain = None))]
     fn compute(
         py: Python<'_>,
         system: &System,
         wavelength_nm: f64,
         pupil_radius_mm: Option<f64>,
         fourth_order: bool,
+        gain: Option<&SystemGain>,
     ) -> PyResult<Self> {
         let screen = if fourth_order {
             engine::GhostScreen::with_fourth_order
@@ -390,7 +399,12 @@ impl Screen {
             engine::GhostScreen::with_pupil_radius
         };
         let system = system.inner().clone();
-        let inner = py.detach(move || screen(&system, wavelength_nm, pupil_radius_mm).map_err(error::seq))?;
+        let gain = gain.map(SystemGain::engine);
+        let inner = py.detach(move || match gain {
+            None => screen(&system, wavelength_nm, pupil_radius_mm),
+            Some(gain) => engine::GhostScreen::with_gain(&system, wavelength_nm, pupil_radius_mm, fourth_order, gain),
+        });
+        let inner = inner.map_err(error::seq)?;
         Ok(Self { inner })
     }
 
@@ -703,19 +717,30 @@ impl Analysis {
     /// Screens `system`, then traces the ghosts `options` selects.
     ///
     /// The screen is on axis. `options.field` affects only the traced rays. A finding is a place to check against the material's damage
-    /// threshold, not a verdict.
+    /// threshold, not a verdict. `gain` pumps elements of the system.
     ///
     /// # Errors
     /// `SeqError` for a system the analysis does not cover, options that ask for
     /// no rays or cells, or a launch, trace or estimator error.
     #[staticmethod]
-    #[pyo3(signature = (system, wavelength_nm, options = None))]
-    fn compute(py: Python<'_>, system: &System, wavelength_nm: f64, options: Option<&Options>) -> PyResult<Self> {
+    #[pyo3(signature = (system, wavelength_nm, options = None, gain = None))]
+    fn compute(
+        py: Python<'_>,
+        system: &System,
+        wavelength_nm: f64,
+        options: Option<&Options>,
+        gain: Option<&SystemGain>,
+    ) -> PyResult<Self> {
         let system = system.inner().clone();
         let options = options.map_or_else(engine::GhostOptions::default, |o| o.inner);
-        let inner =
-            py.detach(move || engine::GhostAnalysis::compute(&system, wavelength_nm, &options).map_err(error::seq))?;
-        Ok(Self { inner })
+        let gain = gain.map(SystemGain::engine);
+        let inner = py.detach(move || match gain {
+            None => engine::GhostAnalysis::compute(&system, wavelength_nm, &options),
+            Some(gain) => engine::GhostAnalysis::compute_with_gain(&system, wavelength_nm, &options, gain),
+        });
+        Ok(Self {
+            inner: inner.map_err(error::seq)?,
+        })
     }
 
     /// Every ghost, to first order.

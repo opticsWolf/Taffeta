@@ -329,6 +329,13 @@ pub struct Resolved {
     inner: Arc<ResolvedSystem>,
 }
 
+impl Resolved {
+    /// The engine's system, for the gain.
+    pub(crate) fn engine(&self) -> &Arc<ResolvedSystem> {
+        &self.inner
+    }
+}
+
 #[pymethods]
 impl Resolved {
     /// The first-order model at a vacuum wavelength in nm.
@@ -1212,6 +1219,14 @@ pub struct Batch {
 }
 
 impl Batch {
+    /// Results of rays traced through `system`.
+    pub(crate) fn new(system: &Arc<ResolvedSystem>, results: Vec<taffeta::seq::TraceResult>) -> Self {
+        Self {
+            system: Arc::clone(system),
+            results,
+        }
+    }
+
     /// The image point of one result, if the light arrived.
     fn image(&self, result: &taffeta::seq::TraceResult) -> Option<(f64, f64)> {
         if result.blocked.is_some() {

@@ -810,6 +810,7 @@ impl Tracer<'_> {
     /// Propagates surface intersection, interaction, and ray construction
     /// errors from `taffeta-core`.
     pub fn trace_one_cv(&self, ray: &Ray, input: &JonesVector, seed: u64) -> Result<CvRayResult> {
+        self.refuse_gain()?;
         with_cv_scratch(
             |scratch| match (self.config.roulette_cutoff(), self.has_weight_window()) {
                 (true, false) => self.trace_one_cv_loop::<true, false>(scratch, ray, input, seed),
@@ -826,6 +827,7 @@ impl Tracer<'_> {
     /// # Errors
     /// Fails with the first ray's error; see [`Self::trace_one_cv`].
     pub fn trace_cv(&self, rays: &[Ray], input: &JonesVector) -> Result<Vec<CvRayResult>> {
+        self.refuse_gain()?;
         rays.par_iter()
             .enumerate()
             .map(|(index, ray)| {
@@ -834,6 +836,19 @@ impl Tracer<'_> {
                 self.trace_one_cv(ray, input, Rng::stream_seed(self.config.seed, index))
             })
             .collect()
+    }
+
+    /// Refuses a pumped scene. The expectation of the control comes from a beam
+    /// trace or a map that knows nothing of the gain, so the corrected estimate
+    /// would be biased.
+    fn refuse_gain(&self) -> Result<()> {
+        if self.gain.is_some() {
+            return Err(taffeta_gain::GainError::Unsupported(
+                "control variates do not carry gain; use the plain or polarized trace".into(),
+            )
+            .into());
+        }
+        Ok(())
     }
 
     // Drift guard: mirrors `trace::Tracer::trace_polarized_loop` so the target
@@ -1369,6 +1384,7 @@ impl Tracer<'_> {
         control: &ControlMap,
         coeff: CvCoefficient,
     ) -> Result<CvTrace> {
+        self.refuse_gain()?;
         target.validate()?;
         if let Some(ww) = self.weight_window {
             ww.validate()?;
@@ -1488,6 +1504,7 @@ impl Tracer<'_> {
         control: &ControlMap,
         coeff: CvCoefficient,
     ) -> Result<CvTrace> {
+        self.refuse_gain()?;
         target.validate()?;
         if let Some(ww) = self.weight_window {
             ww.validate()?;
@@ -1616,6 +1633,7 @@ impl Tracer<'_> {
         state: Option<&JonesVector>,
         coeff: CvCoefficient,
     ) -> Result<CvTrace> {
+        self.refuse_gain()?;
         target.validate()?;
         control.validate_against(control_eyebox)?;
         check_single_slot(eyebox)?;

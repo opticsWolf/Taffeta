@@ -1,0 +1,71 @@
+{
+  "format": "taffeta.assembly/1",
+  "name": "example-amplifier",
+  "description": "Two rods in a row at four operating points. All gain and pump numbers are examples, not data of a laser.",
+  "instances": [
+    { "id": "preamp", "component": { "path": "example-rod.component.json" }, "frame": { "decenter_mm": [0, 0, 10] } },
+    { "id": "main", "component": { "path": "example-rod.component.json" }, "frame": { "decenter_mm": [0, 0, 60] } }
+  ],
+  "scenarios": [
+    {
+      "id": "cold",
+      "description": "Nothing is pumped, but the first rod still absorbs.",
+      "pumped": [
+        { "instance": "preamp", "gain": { "type": "per_pass", "factor": 1.0 }, "host_loss_per_mm": 0.002 }
+      ]
+    },
+    {
+      "id": "stated",
+      "pumped": [
+        { "instance": "preamp", "gain": { "type": "per_pass", "factor": 4.0 }, "host_loss_per_mm": 0.0 }
+      ]
+    },
+    {
+      "id": "shaped",
+      "pumped": [
+        {
+          "instance": "preamp",
+          "gain": {
+            "type": "small_signal",
+            "peak_per_mm": 0.06,
+            "pump": {
+              "across": { "type": "super_gaussian", "radius_mm": 1.5, "order": 4.0, "decenter_mm": [0.2, 0.0] },
+              "absorption": { "per_mm": 0.08, "direction": [0, 0, 1], "entrance_mm": [0, 0, 0] }
+            }
+          }
+        },
+        {
+          "instance": "main",
+          "gain": {
+            "type": "small_signal",
+            "peak_per_mm": 0.03,
+            "pump": {
+              "grid": { "corner_mm": [-3, -3, 0], "cell_mm": [3, 3, 25], "counts": [2, 2, 1], "values": [1.0, 0.9, 0.9, 1.0] }
+            }
+          }
+        }
+      ],
+      "meta": { "illustrative": true }
+    },
+    {
+      "id": "strong",
+      "pumped": [
+        {
+          "instance": "main",
+          "gain": {
+            "type": "small_signal",
+            "peak_per_mm": 0.05,
+            "pump": { "across": { "type": "top_hat", "radius_mm": 2.5 } }
+          },
+          "saturation": {
+            "fluence_j_per_mm2": 0.02,
+            "corner_mm": [-3, -3, 0],
+            "cell_mm": [0.25, 0.25, 5],
+            "counts": [24, 24, 5]
+          }
+        }
+      ]
+    }
+  ],
+  "meta": { "illustrative": true }
+}

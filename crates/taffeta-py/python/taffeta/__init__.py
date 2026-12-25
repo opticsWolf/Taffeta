@@ -346,6 +346,25 @@ from ._taffeta import (
     export_solids,
 )
 
+# Laser gain.
+from ._taffeta import (
+    AmplifiedPass,
+    AmplifiedPulse,
+    CrossSections,
+    GainBatch,
+    GainBody,
+    GainError,
+    GainMedium,
+    GainStore,
+    Pulse,
+    Pump,
+    SceneGain,
+    SystemGain,
+    amplify,
+    assembly_scenarios,
+    trace_with_gain,
+)
+
 __all__ = [
     # The module itself.
     "__version__",
@@ -674,4 +693,20 @@ __all__ = [
     "export_text",
     "export_formats",
     "export_solids",
+    # Laser gain.
+    "GainError",
+    "Pump",
+    "CrossSections",
+    "GainMedium",
+    "SystemGain",
+    "GainBatch",
+    "trace_with_gain",
+    "Pulse",
+    "GainStore",
+    "AmplifiedPass",
+    "AmplifiedPulse",
+    "amplify",
+    "GainBody",
+    "SceneGain",
+    "assembly_scenarios",
 ]

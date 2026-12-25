@@ -41,6 +41,7 @@
 pub use taffeta_coatings as coatings;
 pub use taffeta_color as color;
 pub use taffeta_core as core;
+pub use taffeta_gain as gain;
 pub use taffeta_io as io;
 pub use taffeta_materials as materials;
 pub use taffeta_seq as seq;
@@ -60,6 +61,7 @@ pub mod prism_optics;
 pub mod prism_pupil;
 pub mod projector;
 pub mod roof_systems;
+pub mod scenario;
 mod spec;
 pub mod spectro;
 pub mod tolerance;
