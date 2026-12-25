@@ -145,6 +145,29 @@ def test_both_tracers_agree_on_the_direct_light() -> None:
     np.testing.assert_allclose(found, sequential.energy, rtol=1e-12)
 
 
+def test_hero_bundles_book_what_they_gain() -> None:
+    scene = solid(1.0)
+    scene.add_detector(taffeta.Detector("eye", 8.0, 40.0, 40.0))
+    body = taffeta.GainBody.of_material(scene, "crystal")
+    medium = taffeta.GainMedium.small_signal(0.2)
+    gain = taffeta.SceneGain(scene, {"rod": medium}, {"rod": body})
+    domain = taffeta.WavelengthDomain.spectral(taffeta.SpectralSource.d65())
+    source = taffeta.StochasticSource((0.0, 0.0, -2.0), (0.0, 0.0, 1.0), 550.0)
+    batch = source.with_wavelength(domain).sample_hero_batch(
+        32, 3, taffeta.HeroImportance(domain, taffeta.HeroDensity.color())
+    )
+    tracer = taffeta.Tracer(taffeta.TraceConfig.deterministic())
+    config = taffeta.HeroConfig.for_colour()
+    passive = tracer.trace_hero(scene, batch, config)
+    hot = tracer.with_gain(gain).trace_hero(scene, batch, config)
+    assert passive.total_gained() == 0.0
+    factor = math.exp(0.2 * LENGTH)
+    assert hot.total_delivered() == pytest.approx(passive.total_delivered() * factor, rel=1e-12)
+    assert hot.total_gained() == pytest.approx(
+        passive.total_delivered() * (factor - 1.0), rel=1e-12
+    )
+
+
 def test_a_closed_path_that_gains_too_much_is_an_error() -> None:
     scene = solid(1.5)
     body = taffeta.GainBody.of_material(scene, "crystal")
@@ -241,6 +264,40 @@ def test_single_rays_refuse_a_medium_that_saturates() -> None:
     body = taffeta.GainBody.of_material(scene, "crystal")
     with pytest.raises(taffeta.TaffetaError, match="satur"):
         taffeta.SceneGain(scene, {"rod": strong()}, {"rod": body})
+
+
+def test_ghosts_gain_on_every_crossing() -> None:
+    builder = taffeta.SystemBuilder()
+    builder = builder.row(taffeta.Row.sphere(50.0, 5.0).index(1.5).semi_diameter(6.0))
+    builder = builder.row(taffeta.Row.sphere(-80.0, 4.0))
+    builder = builder.row(taffeta.Row.sphere(-70.0, 3.0).index(1.6))
+    builder = builder.row(taffeta.Row.sphere(400.0, 60.0))
+    system = builder.with_stop(0).build(taffeta.MaterialLibrary()).with_image_plane(60.0)
+    medium = taffeta.GainMedium.per_pass(3.0).with_host_loss(0.0)
+    gain = pumped(system.resolve(), medium)
+
+    passive = taffeta.GhostAnalysis.compute(system, NM)
+    hot = taffeta.GhostAnalysis.compute(system, NM, gain=gain)
+    crossings = {(g.path.first, g.path.second): g.gain for g in hot.screen.ghosts}
+    assert len(crossings) == 6
+    for (_, second), factor in crossings.items():
+        assert factor == pytest.approx(27.0 if second == 0 else 3.0, rel=1e-13)
+    assert all(ghost.gain == 1.0 for ghost in passive.screen.ghosts)
+    alone = taffeta.GhostScreen.compute(system, NM, gain=gain)
+    np.testing.assert_array_equal(alone.scores, hot.screen.scores)
+
+    routes = taffeta.GhostRouteAnalysis.compute(system, NM, gain=gain)
+    before = taffeta.GhostRouteAnalysis.compute(system, NM)
+    powers = {tuple(r.route.reflections): r.power for r in before.screened}
+    for ghost in routes.screened:
+        power, cold = ghost.power, powers[tuple(ghost.route.reflections)]
+        assert power is not None and cold is not None
+        assert power == pytest.approx(cold * crossings[_pair(ghost.route)], rel=1e-12)
+
+
+def _pair(route: taffeta.GhostRoute) -> tuple[int, int]:
+    first, second = route.reflections
+    return first, second
 
 
 def test_operating_points_of_a_document() -> None:

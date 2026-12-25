@@ -445,18 +445,30 @@ pub struct Analysis {
 #[pymethods]
 impl Analysis {
     /// Finds every route, screens it with a coarse ray pattern and traces the best.
+    /// `gain` pumps elements of the system.
     ///
     /// # Errors
     /// `SeqError` for a system the analysis does not cover, options that ask for
     /// no rays or cells, too many routes, or a launch, trace or estimator error.
     #[staticmethod]
-    #[pyo3(signature = (system, wavelength_nm, options = None))]
-    fn compute(py: Python<'_>, system: &System, wavelength_nm: f64, options: Option<&Options>) -> PyResult<Self> {
+    #[pyo3(signature = (system, wavelength_nm, options = None, gain = None))]
+    fn compute(
+        py: Python<'_>,
+        system: &System,
+        wavelength_nm: f64,
+        options: Option<&Options>,
+        gain: Option<&crate::gain::SystemGain>,
+    ) -> PyResult<Self> {
         let system = system.inner().clone();
         let options = options.map(|o| o.inner).unwrap_or_default();
-        let inner =
-            py.detach(move || engine::RouteAnalysis::compute(&system, wavelength_nm, &options).map_err(error::seq))?;
-        Ok(Self { inner })
+        let gain = gain.map(crate::gain::SystemGain::engine);
+        let inner = py.detach(move || match gain {
+            None => engine::RouteAnalysis::compute(&system, wavelength_nm, &options),
+            Some(gain) => engine::RouteAnalysis::compute_with_gain(&system, wavelength_nm, &options, gain),
+        });
+        Ok(Self {
+            inner: inner.map_err(error::seq)?,
+        })
     }
 
     /// Vacuum wavelength, nm.

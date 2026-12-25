@@ -289,6 +289,13 @@ pub struct SystemGain {
     inner: seq::SystemGain,
 }
 
+impl SystemGain {
+    /// The engine's gain, for the ghost analyses.
+    pub(crate) fn engine(&self) -> &seq::SystemGain {
+        &self.inner
+    }
+}
+
 #[pymethods]
 impl SystemGain {
     /// `media` is the operating point. `gaps` lists, for every element, the gaps

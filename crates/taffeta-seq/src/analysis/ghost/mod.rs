@@ -62,6 +62,20 @@
 //! launches it. Give every lens its clear aperture then, because a surface
 //! without one lets light through at any height.
 //!
+//! # Laser gain
+//!
+//! [`GhostAnalysis::compute_with_gain`] and [`GhostScreen::with_gain`] take a
+//! system with pumped elements. A ghost gains on every crossing of one, in either
+//! direction, so it can win against the main beam where a passive ghost never
+//! does. The screen follows a coarse pattern of rays along the paraxial path and
+//! ranks by the reflectances times the mean gain. Powers stay fractions of the
+//! launched power, and may then exceed one.
+//!
+//! Each ghost is a number of its own. If light gains more on a round trip between
+//! two surfaces than it loses, their sum over all orders has no limit and the
+//! system oscillates by itself. The analysis does not look for that; the
+//! non-sequential tracer does.
+//!
 //! # Limits
 //!
 //! - [`GhostAnalysis`] and [`GhostScreen`] take refracting lenses on one straight
@@ -91,6 +105,7 @@ use taffeta_core::nalgebra::Vector2;
 use taffeta_core::polarization::{ComplexField, JonesVector, branch_amplitudes};
 use taffeta_core::surface::{Surface, SurfaceHit};
 use taffeta_core::types::{Ray, Vec2, Vec3};
+use taffeta_gain::GainError;
 
 use super::irradiance::{DEFAULT_AUTO_GRID_PADDING, IrradianceSamples};
 use super::sampling::PupilPattern;
@@ -98,6 +113,7 @@ use crate::abcd;
 use crate::aiming::Launcher;
 use crate::error::{Result, SeqError};
 use crate::field::{Field, Pupil};
+use crate::gain::{SystemGain, Way, WayGain, WayWalk};
 use crate::polarized::{Polarization, check_indices};
 use crate::system::{AxisConvention, ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole};
 
@@ -105,6 +121,9 @@ use crate::system::{AxisConvention, ResolvedSystem, SeqSurface, SequentialSystem
 ///
 /// It separates gases from glasses and liquids.
 pub const ELEMENT_INDEX: f64 = 1.1;
+
+/// Rings of the ray pattern a screen uses where it needs one.
+const SCREEN_RINGS: usize = 6;
 
 /// Slope below which a paraxial ray is taken as parallel to the axis.
 const AFOCAL_SLOPE: f64 = 1e-14;
@@ -243,6 +262,9 @@ pub struct ScreenedGhost {
     pub reflectance: (f64, f64),
     /// The same at the third and at the fourth reflection.
     pub again_reflectance: Option<(f64, f64)>,
+    /// Mean factor by which pumped elements change the power on the way to the
+    /// image, their host's absorption included. One without any.
+    pub gain: f64,
     /// Paraxial beam radius at the image, in mm.
     pub image_radius_mm: f64,
     /// Spot area at the image in mm², never smaller than the Airy disc's.
@@ -253,12 +275,12 @@ pub struct ScreenedGhost {
     /// Real foci after the first reflection and before the image, in path order.
     /// For fourth order, after the third reflection.
     pub foci: Vec<GhostFocus>,
-    /// The ranking figure, the product of the reflectances over
-    /// `image_area_mm2`, in 1/mm².
+    /// The ranking figure, the product of the reflectances and [`Self::gain`]
+    /// over `image_area_mm2`, in 1/mm².
     pub score: f64,
     /// Estimate of the brightest of [`Self::foci`] inside an element, in 1/mm² for
-    /// unit launched power: the reflectances up to there times the peak of an
-    /// aberration-free focus. Zero when there is none.
+    /// unit launched power: the reflectances and the gain up to there times the
+    /// peak of an aberration-free focus. Zero when there is none.
     pub internal_peak: f64,
 }
 
@@ -311,7 +333,7 @@ impl GhostScreen {
         let image = check_lens(system)?;
         let resolved = system.resolve()?;
         let launcher = launcher(&resolved, wavelength_nm, pupil_radius_mm)?;
-        Self::from_launcher(&launcher, image, false)
+        Self::from_launcher(&launcher, image, false, None)
     }
 
     /// [`Self::with_pupil_radius`] with every fourth-order ghost as well.
@@ -326,11 +348,35 @@ impl GhostScreen {
         let image = check_lens(system)?;
         let resolved = system.resolve()?;
         let launcher = launcher(&resolved, wavelength_nm, pupil_radius_mm)?;
-        Self::from_launcher(&launcher, image, true)
+        Self::from_launcher(&launcher, image, true, None)
     }
 
-    fn from_launcher(launcher: &Launcher<'_>, image: usize, with_fourth_order: bool) -> Result<Self> {
-        let model = Model::new(launcher, image)?;
+    /// [`Self::with_pupil_radius`], or [`Self::with_fourth_order`] when asked, for
+    /// a system with pumped gaps. `gain` is set up for `system`, resolved.
+    ///
+    /// # Errors
+    /// As [`Self::new`], and [`SeqError::Gain`] for what [`crate::gain`] refuses.
+    pub fn with_gain(
+        system: &SequentialSystem,
+        wavelength_nm: f64,
+        pupil_radius_mm: Option<f64>,
+        fourth_order: bool,
+        gain: &SystemGain,
+    ) -> Result<Self> {
+        let image = check_lens(system)?;
+        let resolved = system.resolve()?;
+        let gain = WayGain::new(&resolved, gain, wavelength_nm)?;
+        let launcher = launcher(&resolved, wavelength_nm, pupil_radius_mm)?;
+        Self::from_launcher(&launcher, image, fourth_order, Some(&gain))
+    }
+
+    fn from_launcher(
+        launcher: &Launcher<'_>,
+        image: usize,
+        with_fourth_order: bool,
+        gain: Option<&WayGain<'_>>,
+    ) -> Result<Self> {
+        let model = Model::new(launcher, image, gain)?;
         let reflecting: Vec<usize> = (0..image).filter(|&k| model.rows[k].refracts).collect();
         let n = reflecting.len();
         let mut ghosts = Vec::with_capacity(n * n.saturating_sub(1) / 2);
@@ -383,6 +429,37 @@ struct ScreenRow {
     after: Index,
 }
 
+/// The gain as the screen sees it: a pattern of rays, each at a fixed share of
+/// the marginal ray's height.
+struct PumpedRays<'a> {
+    gain: &'a WayGain<'a>,
+    /// Places in the unit pupil.
+    places: Vec<Vec2>,
+    /// Shares of the power; the sum is one.
+    shares: Vec<f64>,
+    /// The factor of each ray where the nominal beam arrives at each surface.
+    arriving: Vec<Vec<f64>>,
+}
+
+impl PumpedRays<'_> {
+    /// Mean of the rays' factors over the beam.
+    fn mean(&self, factors: &[f64]) -> f64 {
+        factors.iter().zip(&self.shares).map(|(f, share)| f * share).sum()
+    }
+}
+
+/// A run through a gap along the paraxial path.
+struct ScreenRun {
+    /// The gap, and the one before it.
+    gap: usize,
+    before: Option<usize>,
+    /// The surface it starts from and the marginal ray's height there.
+    from: (usize, f64),
+    to: (usize, f64),
+    /// Whether the light went straight on at the start.
+    straight: bool,
+}
+
 /// The nominal lens, with the marginal ray at every surface.
 struct Model<'a> {
     system: &'a ResolvedSystem,
@@ -391,10 +468,11 @@ struct Model<'a> {
     rows: Vec<ScreenRow>,
     /// Marginal `(y, u)` arriving at each surface on the direct path.
     arriving: Vec<Vector2<f64>>,
+    pumped: Option<PumpedRays<'a>>,
 }
 
 impl<'a> Model<'a> {
-    fn new(launcher: &'a Launcher<'_>, image: usize) -> Result<Self> {
+    fn new(launcher: &'a Launcher<'_>, image: usize, gain: Option<&'a WayGain<'a>>) -> Result<Self> {
         let paraxial = launcher.paraxial();
         if paraxial.is_astigmatic() {
             return Err(SeqError::Analysis(
@@ -422,13 +500,57 @@ impl<'a> Model<'a> {
             image,
             rows,
             arriving: Vec::with_capacity(image + 1),
+            pumped: None,
         };
         let mut state = launch_state(launcher)?;
         for k in 0..=image {
             model.arriving.push(state);
             state = abcd::free_space(model.rows[k].gap) * model.act(k, GhostLeg::Outbound, state);
         }
+        if let Some(gain) = gain {
+            let places: Vec<Vec2> = PupilPattern::hexapolar(SCREEN_RINGS)
+                .points()
+                .iter()
+                .map(|p| p.to_vec2())
+                .collect();
+            let areas = TubeMesh::hexapolar(SCREEN_RINGS).source_areas(&places);
+            let total: f64 = areas.iter().sum();
+            let mut factors = vec![1.0; places.len()];
+            let mut pumped = PumpedRays {
+                gain,
+                places,
+                shares: areas.iter().map(|area| area / total).collect(),
+                arriving: vec![factors.clone()],
+            };
+            for k in 0..image {
+                let run = ScreenRun {
+                    gap: k,
+                    before: k.checked_sub(1),
+                    from: (k, model.arriving[k][0]),
+                    to: (k + 1, model.arriving[k + 1][0]),
+                    straight: !model.rows[k].refracts,
+                };
+                model.amplify(&pumped, &mut factors, &run)?;
+                pumped.arriving.push(factors.clone());
+            }
+            model.pumped = Some(pumped);
+        }
         Ok(model)
+    }
+
+    /// Takes the factor of every ray through a gap. The surfaces count as planes
+    /// at their vertices, as everywhere in the screen.
+    fn amplify(&self, pumped: &PumpedRays<'_>, factors: &mut [f64], run: &ScreenRun) -> Result<()> {
+        let k = self.rows[run.gap].after.im;
+        let at = |(surface, height): (usize, f64), place: &Vec2| {
+            let local = Vec3::new(place.x * height, place.y * height, 0.0);
+            self.system.surfaces()[surface].frame().to_global_point(local)
+        };
+        for (factor, place) in factors.iter_mut().zip(&pumped.places) {
+            let ends = (&at(run.from, place), &at(run.to, place));
+            *factor *= pumped.gain.run(run.gap, run.before, ends, k, run.straight)?;
+        }
+        Ok(())
     }
 
     /// The state leaving surface `k`. A surface met from behind has the opposite
@@ -493,6 +615,10 @@ impl<'a> Model<'a> {
         let mut foci = Vec::new();
         let mut last_height = state[0];
         let mut n_image = 1.0;
+        let pumped = self.pumped.as_ref();
+        let mut factors = pumped.map(|pumped| pumped.arriving[route.path.first].clone());
+        let mut gain = 1.0;
+        let mut before = route.path.first.checked_sub(1);
         for (k, leg) in route.steps_from_first(self.image) {
             if k == self.image {
                 break;
@@ -509,12 +635,32 @@ impl<'a> Model<'a> {
             last_height = state[0];
             let (gap, index) = self.gap_after(k, leg);
             n_image = index;
+            let next = abcd::free_space(gap) * state;
+            if let (Some(pumped), Some(factors)) = (pumped, &mut factors) {
+                let (gap, to) = if leg.leaves_backward() {
+                    (k - 1, k - 1)
+                } else {
+                    (k, k + 1)
+                };
+                let run = ScreenRun {
+                    gap,
+                    before,
+                    from: (k, state[0]),
+                    to: (to, next[0]),
+                    straight: !self.rows[k].refracts,
+                };
+                self.amplify(pumped, factors, &run)?;
+                gain = pumped.mean(factors);
+                before = Some(gap);
+            }
             if own && state[1].abs() > AFOCAL_SLOPE {
                 let distance_mm = -state[0] / state[1];
                 if (0.0..=gap).contains(&distance_mm) {
                     let in_element = index > ELEMENT_INDEX;
                     if in_element {
-                        internal_peak = internal_peak.max(kept * airy_peak(self.wavelength_nm, index * state[1].abs()));
+                        let power = kept * gain;
+                        internal_peak =
+                            internal_peak.max(power * airy_peak(self.wavelength_nm, index * state[1].abs()));
                     }
                     foci.push(GhostFocus {
                         after_surface: k,
@@ -524,7 +670,10 @@ impl<'a> Model<'a> {
                     });
                 }
             }
-            state = abcd::free_space(gap) * state;
+            state = next;
+        }
+        if !gain.is_finite() {
+            return Err(GainError::Diverges("the gain of a ghost is no longer a finite number".into()).into());
         }
         let (y, u) = (state[0].abs(), state[1]);
         // At a focus the spot is the Airy disc, not a point. A beam that hardly
@@ -538,11 +687,12 @@ impl<'a> Model<'a> {
             again: route.again,
             reflectance: (reflectances[0], reflectances[1]),
             again_reflectance: route.again.map(|_| (reflectances[2], reflectances[3])),
+            gain,
             image_radius_mm: y,
             image_area_mm2,
             image_defocus_mm: (u.abs() > AFOCAL_SLOPE).then(|| -state[0] / u),
             foci,
-            score: kept / image_area_mm2,
+            score: kept * gain / image_area_mm2,
             internal_peak,
         })
     }
@@ -915,11 +1065,39 @@ impl GhostAnalysis {
     /// polarization without a direction, and any launch, trace or estimator
     /// error.
     pub fn compute(system: &SequentialSystem, wavelength_nm: f64, options: &GhostOptions) -> Result<Self> {
+        Self::compute_any(system, wavelength_nm, options, None)
+    }
+
+    /// [`Self::compute`] for a system with pumped gaps. `gain` is set up for
+    /// `system`, resolved.
+    ///
+    /// # Errors
+    /// As [`Self::compute`], and [`SeqError::Gain`] for what [`crate::gain`]
+    /// refuses.
+    pub fn compute_with_gain(
+        system: &SequentialSystem,
+        wavelength_nm: f64,
+        options: &GhostOptions,
+        gain: &SystemGain,
+    ) -> Result<Self> {
+        Self::compute_any(system, wavelength_nm, options, Some(gain))
+    }
+
+    fn compute_any(
+        system: &SequentialSystem,
+        wavelength_nm: f64,
+        options: &GhostOptions,
+        gain: Option<&SystemGain>,
+    ) -> Result<Self> {
         check_options(options)?;
         let image = check_lens(system)?;
         let resolved = system.resolve()?;
+        let gain = gain
+            .map(|gain| WayGain::new(&resolved, gain, wavelength_nm))
+            .transpose()?;
+        let gain = gain.as_ref();
         let launcher = launcher(&resolved, wavelength_nm, options.pupil_radius_mm)?;
-        let screen = GhostScreen::from_launcher(&launcher, image, options.fourth_order_top_k > 0)?;
+        let screen = GhostScreen::from_launcher(&launcher, image, options.fourth_order_top_k > 0, gain)?;
         let beam = Beam::new(&resolved, &launcher, options)?;
         let internal_limit = options
             .trace_internal_foci
@@ -938,7 +1116,7 @@ impl GhostAnalysis {
             .collect();
         let traced = chosen
             .par_iter()
-            .map(|ghost| beam.trace_ghost(system, ghost, image))
+            .map(|ghost| beam.trace_ghost(system, ghost, image, gain))
             .collect::<Result<Vec<_>>>()?;
         let mut findings: Vec<GhostFinding> = traced
             .iter()
@@ -1086,7 +1264,13 @@ impl Beam {
         })
     }
 
-    fn trace_ghost(&self, system: &SequentialSystem, ghost: &ScreenedGhost, image: usize) -> Result<TracedGhost> {
+    fn trace_ghost(
+        &self,
+        system: &SequentialSystem,
+        ghost: &ScreenedGhost,
+        image: usize,
+        gain: Option<&WayGain<'_>>,
+    ) -> Result<TracedGhost> {
         let route = Route {
             path: ghost.path,
             again: ghost.again,
@@ -1100,11 +1284,23 @@ impl Beam {
             .iter()
             .map(|s| s.medium_after.nk(self.wavelength_nm))
             .collect();
+        // The gap in front of a surface belongs to the row before it.
+        let way = gain.map(|gain| {
+            gain.way(steps.iter().map(|&(k, leg)| {
+                let gap = if leg.arrives_backward() {
+                    Some(k)
+                } else {
+                    k.checked_sub(1)
+                };
+                let host = gap.map_or(&system.object, |gap| &system.surfaces[gap].medium_after);
+                (gap, host.nk(self.wavelength_nm).im)
+            }))
+        });
         // arrivals[step][ray]
         let mut arrivals = vec![vec![None; self.rays.len()]; steps.len()];
         for (index, (ray, &power)) in self.rays.iter().zip(&self.powers).enumerate() {
             let field = self.fields.as_ref().map(|fields| fields[index]);
-            follow(&resolved, &media, ray, power, field, |step, arrival| {
+            follow(&resolved, &media, ray, (power, field, way.as_ref()), |step, arrival| {
                 arrivals[step][index] = Some(arrival);
             })?;
         }
@@ -1243,14 +1439,15 @@ impl Beam {
 /// where the ghost should refract has left the path and stops there.
 ///
 /// With a unit `field`, in global coordinates, the running power is the field's.
+/// With a `way` it includes the gain up to the arrival.
 fn follow(
     system: &ResolvedSystem,
     media: &[Index],
     ray: &Ray,
-    power: f64,
-    field: Option<ComplexField>,
+    (power, field, way): (f64, Option<ComplexField>, Option<&Way<'_>>),
     mut arrive: impl FnMut(usize, Arrival),
 ) -> Result<()> {
+    let mut pumped = way.map(Way::start);
     let mut current = *ray;
     let launched = ray.energy;
     let mut n = system.object().nk(ray.wavelength_nm);
@@ -1264,16 +1461,18 @@ fn follow(
             _ if row.role == SurfaceRole::Dummy => continue,
             _ => break,
         };
+        let gain = arrived_gain(pumped.as_mut(), step, hit.global.point)?;
         arrive(
             step,
             Arrival {
                 local: Vec2::new(hit.local.point.x, hit.local.point.y),
                 point: hit.global.point,
                 direction: current.direction,
-                power: match &light {
-                    Some(light) => power * light.carried_power.unwrap_or(1.0),
-                    None => power * current.energy / launched,
-                },
+                power: gain
+                    * match &light {
+                        Some(light) => power * light.carried_power.unwrap_or(1.0),
+                        None => power * current.energy / launched,
+                    },
                 vignetted: hit.vignetted,
             },
         );
@@ -1291,9 +1490,17 @@ fn follow(
         if kind.crosses() {
             n = n_after;
         }
+        if let Some(pumped) = &mut pumped {
+            pumped.leave(kind);
+        }
         current = next;
     }
     Ok(())
+}
+
+/// The gain of a ray up to where it arrives now; one without pumped gaps.
+fn arrived_gain(pumped: Option<&mut WayWalk<'_>>, step: usize, point: Vec3) -> Result<f64> {
+    pumped.map_or(Ok(1.0), |pumped| pumped.arrive(step, point))
 }
 
 /// [`Surface::interact`] for a ray that carries a field: the primary branch, with

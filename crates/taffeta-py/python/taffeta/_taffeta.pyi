@@ -7718,6 +7718,11 @@ class ScreenedGhost:
         """The same at the third and at the fourth reflection."""
 
     @property
+    def gain(self) -> float:
+        """Mean factor by which pumped elements change the power on the way to the
+        image, ``1`` without any."""
+
+    @property
     def internal_peak(self) -> float:
         """Estimated peak of its brightest focus inside an element, 1/mm² for unit
         launched power, ``0`` without one."""
@@ -7741,7 +7746,8 @@ class ScreenedGhost:
 
     @property
     def score(self) -> float:
-        """The ranking figure, the reflectances' product over ``image_area_mm2``, 1/mm²."""
+        """The ranking figure, the product of the reflectances and ``gain`` over
+        ``image_area_mm2``, 1/mm²."""
 
     def focuses_in_element(self) -> bool:
         """Whether any paraxial focus lies inside an element."""
@@ -7758,8 +7764,11 @@ class GhostScreen:
         wavelength_nm: float,
         pupil_radius_mm: float | None = None,
         fourth_order: bool = False,
+        gain: SystemGain | None = None,
     ) -> GhostScreen:
         """Screens ``system`` at a vacuum wavelength in nm.
+
+        ``gain`` pumps elements of the system; every crossing of one counts.
 
         Raises :class:`SeqError` for mirrors, gratings, thin lenses, gradient
         media, negative gaps, coordinate breaks, astigmatic systems or a
@@ -7903,9 +7912,15 @@ class GhostAnalysis:
 
     @staticmethod
     def compute(
-        system: System, wavelength_nm: float, options: GhostOptions | None = None
+        system: System,
+        wavelength_nm: float,
+        options: GhostOptions | None = None,
+        gain: SystemGain | None = None,
     ) -> GhostAnalysis:
         """Screens ``system``, then traces the ghosts ``options`` selects.
+
+        ``gain`` pumps elements of the system, and a ghost gains on every crossing
+        of one. Powers may then exceed 1.
 
         The interpreter lock is released during the run. Raises
         :class:`SeqError` for a system or options the engine refuses.
@@ -8123,14 +8138,18 @@ class GhostRouteAnalysis:
 
     @staticmethod
     def compute(
-        system: System, wavelength_nm: float, options: GhostOptions | None = None
+        system: System,
+        wavelength_nm: float,
+        options: GhostOptions | None = None,
+        gain: SystemGain | None = None,
     ) -> GhostRouteAnalysis:
         """Finds every route, screens it with a coarse pattern of real rays and
         traces the best with ``options.rings``.
 
         ``top_k`` counts for each :attr:`GhostRoute.kind` by itself, and again for
         routes without a known power. An astigmatic system needs
-        ``pupil_radius_mm``.
+        ``pupil_radius_mm``. ``gain`` pumps elements of the system. Name every gap
+        such an element fills, one per crossing of the main path.
         """
 
     @property

@@ -11,9 +11,12 @@
 //! Gain changes the energy of a ray and never its path. So the traces here give
 //! the same geometry as [`trace`](crate::trace::trace),
 //! [`trace_polarized`](crate::trace_polarized) and
-//! [`trace_differential`](crate::trace_differential), and no other function of
-//! this crate takes a gain: aiming, spots, wavefronts and the packet tracer
-//! cannot be handed one by mistake.
+//! [`trace_differential`](crate::trace_differential). Besides these only the two
+//! ghost analyses take a gain, with
+//! [`GhostAnalysis::compute_with_gain`](crate::analysis::GhostAnalysis::compute_with_gain)
+//! and
+//! [`RouteAnalysis::compute_with_gain`](crate::analysis::RouteAnalysis::compute_with_gain).
+//! Aiming, spots, wavefronts and the packet tracer cannot be handed one by mistake.
 //!
 //! These traces refuse a medium that saturates, because one ray does not know the
 //! fluence of the beam. [`pulse`](crate::pulse) takes a whole beam instead.
@@ -353,6 +356,140 @@ impl Bulk for GainWalk<'_> {
         }
         self.last = Some((index, *point));
         Ok(pass.map_or(1.0, |p| p.pass.factor()))
+    }
+}
+
+/// The gain for ways that do not follow the order of the system, such as a
+/// ghost's: light may run through a gap in either direction and as often as it
+/// likes, and every crossing counts.
+pub(crate) struct WayGain<'a> {
+    gain: &'a SystemGain,
+    wavelength_nm: f64,
+}
+
+impl<'a> WayGain<'a> {
+    /// Refuses what [`GainWalk`] refuses, for every pumped gap at once.
+    pub(crate) fn new(system: &ResolvedSystem, gain: &'a SystemGain, wavelength_nm: f64) -> Result<Self> {
+        gain.check(system)?;
+        for element in &gain.elements {
+            element.medium.require_small_signal(&element.name)?;
+        }
+        let rows = system.surfaces();
+        for (gap, element) in gain.gaps.iter().enumerate() {
+            let Some(element) = element else { continue };
+            let is_gradient = |row: usize| rows[row].medium_after.gradient().is_some();
+            let what = if is_gradient(gap) || medium_row(system, gap).is_some_and(is_gradient) {
+                "has a gradient index; its bent rays are not followed"
+            } else if rows[gap].light_distance_mm < 0.0 {
+                "fills a gap that runs against the light"
+            } else {
+                continue;
+            };
+            let name = &gain.elements[*element].name;
+            return Err(GainError::Unsupported(format!("the pumped element '{name}' {what}")).into());
+        }
+        Ok(Self { gain, wavelength_nm })
+    }
+
+    /// The factor of a straight run through `gap`, whose medium has the
+    /// extinction coefficient `k`. `continued` says that the light came straight
+    /// on from the gap `before`; within one element that is one pass.
+    pub(crate) fn run(
+        &self,
+        gap: usize,
+        before: Option<usize>,
+        (from, to): (&Vec3, &Vec3),
+        k: f64,
+        continued: bool,
+    ) -> Result<f64> {
+        let Some(element) = self.gain.element_in(gap) else {
+            return Ok(1.0);
+        };
+        let same = before.and_then(|gap| self.gain.element_in(gap)) == Some(element);
+        self.factor(element, from, to, k, continued && same)
+    }
+
+    fn factor(&self, element: usize, from: &Vec3, to: &Vec3, k: f64, continued: bool) -> Result<f64> {
+        let placed = &self.gain.elements[element];
+        let mut pass = placed.pass(from, to, self.wavelength_nm, k)?;
+        if continued && placed.medium.counts_passes() {
+            pass.gain = 0.0;
+        }
+        Ok(pass.factor())
+    }
+
+    /// The way whose steps the light reaches through `gaps`, each with the
+    /// extinction coefficient of its medium. `None` is the object space.
+    pub(crate) fn way(&self, gaps: impl Iterator<Item = (Option<usize>, f64)>) -> Way<'_> {
+        Way {
+            gain: self,
+            steps: gaps
+                .map(|(gap, k)| (gap.and_then(|gap| self.gain.element_in(gap)), k))
+                .collect(),
+        }
+    }
+}
+
+/// The elements a way runs through.
+pub(crate) struct Way<'a> {
+    gain: &'a WayGain<'a>,
+    /// For every step the element the light arrives through, and the extinction
+    /// coefficient there.
+    steps: Vec<(Option<usize>, f64)>,
+}
+
+impl Way<'_> {
+    /// Starts a ray along the way.
+    pub(crate) fn start(&self) -> WayWalk<'_> {
+        WayWalk {
+            way: self,
+            last: None,
+            straight: false,
+            factor: 1.0,
+        }
+    }
+}
+
+/// One ray on its [`Way`].
+pub(crate) struct WayWalk<'a> {
+    way: &'a Way<'a>,
+    /// The last step it met, and where.
+    last: Option<(usize, Vec3)>,
+    /// Whether it went straight on there.
+    straight: bool,
+    factor: f64,
+}
+
+impl WayWalk<'_> {
+    /// Arrives at `step`, and returns the product of all factors so far.
+    pub(crate) fn arrive(&mut self, step: usize, point: Vec3) -> Result<f64> {
+        let steps = &self.way.steps;
+        if let Some((last, from)) = self.last {
+            let (element, k) = steps[step];
+            // Steps in between are planes the ray ran past.
+            if let Some(other) = steps[last + 1..step].iter().find(|s| s.0 != element) {
+                let elements = &self.way.gain.gain.elements;
+                let name = element.or(other.0).map_or("", |e| &elements[e].name);
+                return Err(GainError::Unsupported(format!(
+                    "the pumped element '{name}' is bounded by a reference plane that the ray does not meet"
+                ))
+                .into());
+            }
+            if let Some(element) = element {
+                let continued = self.straight && steps[last].0 == Some(element);
+                self.factor *= self.way.gain.factor(element, &from, &point, k, continued)?;
+                if !self.factor.is_finite() {
+                    return Err(GainError::Diverges("the energy of a ray is no longer a finite number".into()).into());
+                }
+            }
+        }
+        self.last = Some((step, point));
+        Ok(self.factor)
+    }
+
+    /// Leaves the step it arrived at last.
+    pub(crate) fn leave(&mut self, kind: BranchKind) {
+        self.straight = kind == BranchKind::Transmitted;
     }
 }
 
