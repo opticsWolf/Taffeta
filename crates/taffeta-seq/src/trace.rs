@@ -82,8 +82,10 @@ pub enum BlockReason {
         /// Index of the absorbing surface.
         surface: usize,
     },
-    /// No ray could be aimed at this pupil point on the stop, for example
-    /// because of a miss or total internal reflection in front of the stop.
+    /// Real aiming found no ray to this pupil point on the stop. Usually none
+    /// exists (because of a miss or total internal reflection in front of the
+    /// stop), though in extreme fisheyes the search can miss a ray that does
+    /// exist.
     Unreachable {
         /// Index of the stop surface.
         surface: usize,

@@ -123,7 +123,7 @@ impl MetricRays {
         let result = launcher.trace(*field, Pupil::on_axis())?;
         if matches!(result.blocked, Some(BlockReason::Unreachable { .. })) {
             return Err(Error::InvalidParameter(
-                "the chief ray is unreachable: no ray reaches the centre of the stop".into(),
+                "the chief ray is unreachable: real aiming found no ray through the centre of the stop".into(),
             ));
         }
         let point = result

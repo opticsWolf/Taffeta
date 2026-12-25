@@ -296,7 +296,7 @@ impl Reference {
         let aim = launcher.aim(field, Pupil::on_axis())?;
         if launcher.unreachable_reason(&aim).is_some() {
             return Err(SeqError::Analysis(format!(
-                "the chief ray for {field:?} is unreachable: no ray reaches the centre of the stop"
+                "the chief ray for {field:?} is unreachable: real aiming found no ray through the centre of the stop"
             )));
         }
         let result = crate::trace::trace_with(launcher.system(), &aim.ray, &indices)?;
@@ -428,42 +428,36 @@ impl Reference {
         let mut results = Vec::with_capacity(4);
         let launcher = launches.launcher();
         for (chunk, out) in pupils.chunks(4).zip(samples.chunks_mut(4)) {
-            if launcher.mode() == AimingMode::Paraxial {
-                let first = launches.launch(chunk[0])?;
-                let mut rays = [first; 4];
-                for (pupil, ray) in chunk.iter().zip(&mut rays).skip(1) {
-                    *ray = launches.launch(*pupil)?;
-                }
-                results.clear();
-                program.trace_packet(
-                    &rays[..chunk.len()],
-                    Some(&self.segments_mm),
-                    &mut buffers,
-                    &mut results,
-                )?;
-                for (((pupil, ray), BundleRay { summary, image }), sample) in
-                    chunk.iter().zip(rays).zip(&results).zip(out)
-                {
-                    *sample = self.sample_from_trace(*pupil, ray.origin, *summary, image.as_ref());
-                }
-                continue;
-            }
-            let mut active_rays = Vec::with_capacity(chunk.len());
+            let first = launches.aim(chunk[0])?;
+            let mut active_rays = [first.ray; 4];
             let mut active_slots = [0usize; 4];
-            for (slot, (&pupil, sample)) in chunk.iter().zip(out.iter_mut()).enumerate() {
+            let mut active_count = 0usize;
+            if let Some(reason) = launcher.unreachable_reason(&first) {
+                out[0] = unreachable_pupil_sample(chunk[0], reason);
+            } else {
+                active_count = 1;
+            }
+            for slot in 1..chunk.len() {
+                let pupil = chunk[slot];
                 let aim = launches.aim(pupil)?;
                 if let Some(reason) = launcher.unreachable_reason(&aim) {
-                    *sample = unreachable_pupil_sample(pupil, reason);
+                    out[slot] = unreachable_pupil_sample(pupil, reason);
                 } else {
-                    active_slots[active_rays.len()] = slot;
-                    active_rays.push(aim.ray);
+                    active_rays[active_count] = aim.ray;
+                    active_slots[active_count] = slot;
+                    active_count += 1;
                 }
             }
-            if active_rays.is_empty() {
+            if active_count == 0 {
                 continue;
             }
             results.clear();
-            program.trace_packet(&active_rays, Some(&self.segments_mm), &mut buffers, &mut results)?;
+            program.trace_packet(
+                &active_rays[..active_count],
+                Some(&self.segments_mm),
+                &mut buffers,
+                &mut results,
+            )?;
             for (index, BundleRay { summary, image }) in results.iter().enumerate() {
                 let slot = active_slots[index];
                 out[slot] = self.sample_from_trace(chunk[slot], active_rays[index].origin, *summary, image.as_ref());

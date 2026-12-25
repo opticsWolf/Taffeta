@@ -704,7 +704,7 @@ impl MtfIntegration<'_, '_> {
                 let origin = if self.domain.field_patch.is_some() {
                     let Some(chief_index) = chief_slots[i] else {
                         return Err(SeqError::Analysis(
-                            "a sampled field has an unreachable chief ray: no ray reaches the centre of the stop"
+                            "a sampled field has an unreachable chief ray: real aiming found no ray through the centre of the stop"
                                 .into(),
                         ));
                     };

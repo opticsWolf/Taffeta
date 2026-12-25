@@ -27,10 +27,10 @@ owner to take.
   replaced by one through another point of the stop, and spots and wavefronts counted it.
   Results of vignetted systems with `"real"` aiming change. If something in front of
   the stop blocks the chief ray, the wavefront now fails, as with paraxial aiming.
-- **Real aiming no longer counts unreachable pupil points.** A pupil point that no ray can
-  reach, because of a miss or total reflection, is now blocked as `"unreachable"` instead of
-  being replaced by another point's ray. If no ray reaches the centre of the stop, analyses
-  that need a chief ray fail with a clear message.
+- **Real aiming no longer counts unreachable pupil points.** A pupil point for which real
+  aiming finds no ray is now blocked as `"unreachable"` instead of being replaced by another
+  point's ray. When real aiming finds no ray through the centre of the stop, analyses that
+  need a chief ray fail with a clear message.
 - **The tolerances of a cement between two parts are checked** when a Format 1 assembly is
   validated. Contradictions in them (`E030`, `E031`) went unreported.
 - **The Zemax import no longer warns about ring-shaped apertures.** They are imported exactly;

@@ -729,7 +729,7 @@ fn launch_state(launcher: &Launcher<'_>) -> Result<Vector2<f64>> {
     let aim = launcher.aim(field, Pupil { px: 0.0, py: 1.0 })?;
     if launcher.unreachable_reason(&aim).is_some() {
         return Err(SeqError::Analysis(
-            "the marginal ray is unreachable: no ray reaches the edge of the stop".into(),
+            "the marginal ray is unreachable: real aiming found no ray through the edge of the stop".into(),
         ));
     }
     let ray = aim.ray;

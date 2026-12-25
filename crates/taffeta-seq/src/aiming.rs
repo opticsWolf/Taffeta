@@ -226,13 +226,14 @@ impl<'a> Launcher<'a> {
         self.scalar_bundles
     }
 
-    /// Returns `Some(BlockReason::Unreachable { surface })` when a real-aimed
-    /// outcome did not reach the requested pupil point on the stop.
+    /// Returns `Some(BlockReason::Unreachable { surface })` when real aiming
+    /// found no ray to the requested pupil point on the stop. Usually none
+    /// exists, though in extreme fisheyes the search can miss one.
     ///
     /// Paraxial aims and systems without a stop index always return `None`.
-    /// An unconverged real aim whose stop residual is within
-    /// [`ACCEPTABLE_RESIDUAL_FRACTION`] of the stop semi-diameter is still
-    /// accepted so that a nearly converged ray is not dropped silently.
+    /// An unconverged real aim whose stop residual is within one millionth of
+    /// the stop's semi-diameter is still accepted so that a nearly converged
+    /// ray is not dropped silently.
     #[must_use]
     pub fn unreachable_reason(&self, outcome: &AimOutcome) -> Option<BlockReason> {
         if outcome.converged || self.mode == AimingMode::Paraxial {
@@ -249,23 +250,6 @@ impl<'a> Launcher<'a> {
 
     pub(crate) fn trace_pupils(&self, field: Field, pupils: &[Pupil]) -> Result<Vec<crate::BundleRay>> {
         let launches = self.for_field(field)?;
-        if self.mode == AimingMode::Paraxial {
-            let rays = pupils
-                .iter()
-                .map(|&pupil| launches.launch(pupil))
-                .collect::<Result<Vec<_>>>()?;
-            let mut traces = Vec::new();
-            crate::trace_bundle(
-                self.system,
-                &rays,
-                crate::BundleOptions {
-                    force_scalar: self.scalar_bundles,
-                    reference: None,
-                },
-                &mut traces,
-            )?;
-            return Ok(traces);
-        }
         let mut rays = Vec::with_capacity(pupils.len());
         let mut blocked = Vec::new();
         for (index, &pupil) in pupils.iter().enumerate() {

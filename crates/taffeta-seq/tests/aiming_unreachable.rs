@@ -109,7 +109,8 @@ fn unreachable_pupil_points_are_blocked_across_analyses() {
             let err = Wavefront::compute_with(&packet_launcher, field, PATTERN)
                 .expect_err("unreachable chief ray must fail wavefront");
             assert!(
-                err.to_string().contains("no ray reaches the centre of the stop"),
+                err.to_string()
+                    .contains("real aiming found no ray through the centre of the stop"),
                 "{deg} deg unexpected wavefront error: {err}"
             );
         } else {
@@ -346,7 +347,7 @@ fn unreachable_chief_ray_gives_clear_error_message() {
     match err {
         SeqError::Analysis(message) => {
             assert!(
-                message.contains("no ray reaches the centre of the stop"),
+                message.contains("real aiming found no ray through the centre of the stop"),
                 "unexpected message: {message}"
             );
         }
