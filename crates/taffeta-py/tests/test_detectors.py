@@ -586,6 +586,84 @@ def test_a_sensor_map_needs_one_wavelength(expander: tuple[taffeta.Plate, int, i
     assert np.array_equal(sensor_map.signal_map(), before)
 
 
+# -------------------------------------------------------- curved detectors
+
+
+def bowl() -> tuple[taffeta.Plate, int, int]:
+    """A plate with a sphere of 10 mm around (0, 0, 10), and a plane behind it."""
+    glass = taffeta.Material.constant("glass", 1.5)
+    plate = taffeta.SlabBuilder(glass, AIR, 1.0).size(5.0, 5.0).build()
+    flat_one = taffeta.Detector("screen", 20.0, 20.0, 20.0)
+    curved = plate.add_detector(flat_one.with_curvature(-10.0))
+    return plate, curved, plate.add_detector(taffeta.Detector("flat", 30.0, 90.0, 90.0))
+
+
+def from_the_centre(plate: taffeta.Plate, count: int) -> taffeta.PolarizedWaveguideBatch:
+    """Rays of unit power, even over the half space, from the centre of the sphere."""
+    cos = (np.arange(count) + 0.5) / count
+    turn = np.arange(count) * np.pi * (3.0 - np.sqrt(5.0))
+    sin = np.sqrt(1.0 - cos**2)
+    directions = np.stack([sin * np.cos(turn), sin * np.sin(turn), cos], axis=1)
+    origins = np.tile([0.0, 0.0, 10.0], (count, 1))
+    return taffeta.Tracer(taffeta.TraceConfig.deterministic()).trace_polarized(
+        plate, origins, directions, LAMBDA_NM, 1.0, (0.6, 0.8)
+    )
+
+
+@pytest.mark.parametrize(
+    ("coordinates", "half"),
+    [
+        (taffeta.SensorCoordinates.projected(), 10.5),
+        (taffeta.SensorCoordinates.arc_length(), 16.0),
+        (taffeta.SensorCoordinates.field_angle(-10.0), 92.0),
+    ],
+)
+def test_a_point_source_lights_a_sphere_evenly(
+    coordinates: taffeta.SensorCoordinates, half: float
+) -> None:
+    """Normal incidence and the irradiance I/R² everywhere, in every mapping."""
+    plate, curved, _ = bowl()
+    grid = taffeta.MapGrid((-half, half), (-half, half), 9, 9)
+    count = 20_000
+    sensor_map = taffeta.SensorMap(curved, grid, coordinates=coordinates)
+    sensor_map.accumulate(plate, from_the_centre(plate, count), LAMBDA_NM)
+    assert sensor_map.coordinates == coordinates
+    assert sensor_map.ledger.recorded == pytest.approx(count, rel=1e-11)
+
+    areas = sensor_map.cell_areas_mm2(plate)
+    assert areas.sum() == pytest.approx(2.0 * math.pi * 100.0, rel=1e-11)
+    same_areas = taffeta.sensor_cell_areas_mm2(plate, curved, grid, coordinates)
+    assert np.array_equal(areas, same_areas)
+    whole = areas > 0.6 * float(np.max(areas))
+    irradiance = sensor_map.irradiance_map(plate)
+    even = count / (2.0 * math.pi * 100.0)
+    assert np.abs(irradiance[whole] / even - 1.0).max() < 0.05
+    np.testing.assert_allclose(irradiance * areas, sensor_map.signal_map(), rtol=1e-12)
+
+
+def test_curved_detectors_say_what_they_are_and_what_they_cannot_do() -> None:
+    """The getters, the flat areas, and the refusals."""
+    plane = taffeta.Detector("screen", 20.0, 20.0, 20.0)
+    assert (plane.radius_mm, plane.conic_constant) == (math.inf, 0.0)
+    curved = plane.with_curvature(-12.0, -0.5)
+    assert curved.radius_mm == pytest.approx(-12.0)
+    assert (curved.conic_constant, curved.origin_mm) == (-0.5, plane.origin_mm)
+    with pytest.raises(taffeta.TaffetaError):
+        plane.with_curvature(0.0)
+    angle = taffeta.SensorCoordinates.field_angle(-7.0)
+    assert (angle.kind, angle.from_z_mm) == ("field_angle", -7.0)
+    assert taffeta.SensorCoordinates.arc_length().from_z_mm is None
+
+    plate, sphere, flat_one = bowl()
+    grid = taffeta.MapGrid((-1.0, 1.0), (-1.0, 1.0), 4, 2)
+    np.testing.assert_allclose(taffeta.sensor_cell_areas_mm2(plate, flat_one, grid), 0.5)
+    assert taffeta.sensor_cell_areas_mm2(plate, sphere, grid).shape == (2, 4)
+    with pytest.raises(taffeta.WaveguideError, match="other than zero"):
+        taffeta.SensorMap(sphere, grid, coordinates=taffeta.SensorCoordinates.field_angle(0.0))
+    with pytest.raises(taffeta.WaveguideError, match="folds over"):
+        taffeta.sensor_cell_areas_mm2(plate, sphere, grid, taffeta.SensorCoordinates.field_angle(3.0))
+
+
 # ------------------------------------------------------------------ the GIL
 
 
