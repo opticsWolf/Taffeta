@@ -6,6 +6,7 @@ use taffeta_core::{Frame, Vec3};
 
 use crate::error::{GainError, Result, positive};
 use crate::pump::Pump;
+use crate::spectral::CrossSections;
 
 /// Nanometres per millimetre.
 const NM_PER_MM: f64 = 1e6;
@@ -28,6 +29,21 @@ pub enum GainModel {
     SmallSignal {
         /// The peak gain `g₀` per mm. Negative for an absorbing dopant.
         peak_per_mm: f64,
+        /// The pump shape `β`.
+        pump: Pump,
+    },
+    /// Gain from cross sections (G3): `g(r, λ) = σ_e(λ)·N₂(r) − σ_a(λ)·N₁(r)`.
+    ///
+    /// The pump moves ions from the lower to the upper manifold, so
+    /// `N₂(r) = N₂·β(r)` and `N₁(r) = N₁ + N₂ − N₂(r)`: where the pump does not
+    /// reach, all ions are below and absorb.
+    Spectral {
+        /// The cross sections.
+        cross_sections: Arc<CrossSections>,
+        /// `N₂` per mm³ where the pump is one.
+        upper_per_mm3: f64,
+        /// `N₁` per mm³ where the pump is one.
+        lower_per_mm3: f64,
         /// The pump shape `β`.
         pump: Pump,
     },
@@ -149,6 +165,46 @@ impl GainMedium {
         Ok(Self::of(GainModel::SmallSignal { peak_per_mm, pump }))
     }
 
+    /// Gain from cross sections and the ion densities where the pump is one (G3).
+    ///
+    /// # Errors
+    /// [`GainError::InvalidParameter`] for a density that is negative or not
+    /// finite, or a pump grid that asks for more ions in the upper manifold than
+    /// there are, or for fewer than none.
+    pub fn spectral(
+        cross_sections: Arc<CrossSections>,
+        upper_per_mm3: f64,
+        lower_per_mm3: f64,
+        pump: Pump,
+    ) -> Result<Self> {
+        for density in [upper_per_mm3, lower_per_mm3] {
+            if !(density.is_finite() && density >= 0.0) {
+                return Err(GainError::InvalidParameter(format!(
+                    "an ion density must be finite and not negative, got {density} per mm³"
+                )));
+            }
+        }
+        if let Pump::Grid(grid) = &pump {
+            let ions = upper_per_mm3 + lower_per_mm3;
+            if let Some(bad) = grid
+                .values()
+                .iter()
+                .find(|&&v| v < 0.0 || v * upper_per_mm3 > ions * (1.0 + 1e-12))
+            {
+                return Err(GainError::InvalidParameter(format!(
+                    "a pump cell of {bad} puts {} of {ions} ions per mm³ into the upper manifold",
+                    bad * upper_per_mm3
+                )));
+            }
+        }
+        Ok(Self::of(GainModel::Spectral {
+            cross_sections,
+            upper_per_mm3,
+            lower_per_mm3,
+            pump,
+        }))
+    }
+
     fn of(model: GainModel) -> Self {
         Self {
             model,
@@ -196,7 +252,7 @@ impl GainMedium {
     ///
     /// # Errors
     /// [`GainError::InvalidParameter`] for a wavelength, a point or a `k` that is
-    /// not finite.
+    /// not finite, and for a wavelength outside the cross-section table.
     pub fn pass(&self, from: &Vec3, to: &Vec3, wavelength_nm: f64, k: f64) -> Result<Pass> {
         positive(wavelength_nm, "the wavelength")?;
         let length = (to - from).norm();
@@ -211,6 +267,19 @@ impl GainMedium {
             GainModel::SmallSignal { peak_per_mm, pump } => {
                 let chord = pump.along_chord(from, to);
                 (peak_per_mm * chord.value, (peak_per_mm * chord.error).abs())
+            }
+            GainModel::Spectral {
+                cross_sections,
+                upper_per_mm3,
+                lower_per_mm3,
+                pump,
+            } => {
+                let sigma = cross_sections.at(wavelength_nm)?;
+                let chord = pump.along_chord(from, to);
+                // g = β·N₂·(σ_e + σ_a) − σ_a·(N₁ + N₂).
+                let pumped = upper_per_mm3 * (sigma.emission_mm2 + sigma.absorption_mm2);
+                let idle = sigma.absorption_mm2 * (upper_per_mm3 + lower_per_mm3);
+                (pumped * chord.value - idle * length, pumped * chord.error)
             }
         };
         Ok(Pass { gain, loss, error })
