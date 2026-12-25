@@ -178,6 +178,7 @@ from ._taffeta import (
     StopMetric,
     StopRule,
     SubBin,
+    SurfaceSpot,
     System,
     SystemBuilder,
     PolarizedReweightResult,
@@ -488,6 +489,7 @@ __all__ = [
     # Light-level (irradiance) maps and estimators (L1-L5).
     "MapGrid",
     "SubBin",
+    "SurfaceSpot",
     "EnergyReport",
     "FoldReport",
     "SheetReport",

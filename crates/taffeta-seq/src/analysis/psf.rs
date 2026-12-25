@@ -34,6 +34,12 @@
 //! paraxial model. That is Optiland's calibration, and it is why the grid's
 //! last lag is exactly the diffraction cutoff `n·bandwidth / λ` and the Fourier
 //! pixel is `λ·(size − 1) / (grid_size·n·bandwidth)` millimetres.
+//!
+//! On a **curved image** these are millimetres of a flat image parallel to the plane
+//! of its vertex: the bandwidth is the part of the direction cosines in that plane.
+//! [`PupilFunction::compute_on_surface`] takes the part in the tangent plane at the
+//! chief ray's image point instead. The same field then has its pixels, its
+//! frequencies and its cutoff along the surface.
 
 use core::f64::consts::TAU;
 
@@ -47,6 +53,7 @@ use crate::field::{Field, Pupil};
 
 use super::sampling::PupilPattern;
 use super::spot::SpotDiagram;
+use super::tangent::{MARGINAL, TangentPlane};
 
 /// The vacuum wavelength a synthetic pupil is reported at, in nm: the helium d
 /// line, so a pupil built by [`PupilFunction::ideal`] carries a plausible
@@ -93,6 +100,21 @@ impl PupilFunction {
     /// [`SeqError::Analysis`] when no sample reaches the image at all, or when
     /// the marginal rays leave the image-space index undefined.
     pub fn compute(launcher: &Launcher<'_>, field: Field, size: usize) -> Result<Self> {
+        Self::compute_in(launcher, field, size, None)
+    }
+
+    /// [`Self::compute`] with the frequency scale along a curved image: the
+    /// bandwidth is measured in the [`TangentPlane`] of the field. The samples are
+    /// the same.
+    ///
+    /// # Errors
+    /// As [`Self::compute`] and [`TangentPlane::at_field`].
+    pub fn compute_on_surface(launcher: &Launcher<'_>, field: Field, size: usize) -> Result<Self> {
+        let plane = TangentPlane::at_field(launcher, field)?;
+        Self::compute_in(launcher, field, size, Some(&plane))
+    }
+
+    fn compute_in(launcher: &Launcher<'_>, field: Field, size: usize, plane: Option<&TangentPlane>) -> Result<Self> {
         if size < 2 {
             return Err(SeqError::Analysis(
                 "a pupil function needs at least two samples across the diameter".into(),
@@ -120,7 +142,7 @@ impl PupilFunction {
                 "no pupil sample reaches the image, so there is no pupil function".into(),
             ));
         }
-        let bandwidth = image_bandwidth(launcher, field)?;
+        let bandwidth = image_bandwidth(launcher, field, plane)?;
         Ok(Self {
             size,
             samples,
@@ -608,14 +630,15 @@ pub(super) fn image_index(launcher: &Launcher<'_>) -> Result<f64> {
 /// axis, measured by tracing them.
 ///
 /// This is Optiland's `_get_mtf_frequency_steps`: the difference of the two
-/// rim rays' direction cosines, projected onto the image surface's tangent
-/// plane. A marginal ray that does not reach the image falls back to the
+/// rim rays' direction cosines, projected onto the image's vertex plane, or onto
+/// `plane`. A marginal ray that does not reach the image falls back to the
 /// paraxial marginal slope of the same field, which is the same quantity to
-/// first order.
+/// first order; in a tangent plane it is foreshortened by the chief ray's tilt.
 ///
 /// # Errors
-/// The launch errors of [`Launcher::trace`].
-pub(super) fn image_bandwidth(launcher: &Launcher<'_>, field: Field) -> Result<Vec2> {
+/// The launch errors of [`Launcher::trace`], and [`SeqError::Analysis`] when
+/// the fallback in a tangent plane has no chief ray.
+pub(super) fn image_bandwidth(launcher: &Launcher<'_>, field: Field, plane: Option<&TangentPlane>) -> Result<Vec2> {
     let system = launcher.system();
     let normal = system
         .image()
@@ -623,14 +646,13 @@ pub(super) fn image_bandwidth(launcher: &Launcher<'_>, field: Field) -> Result<V
         .filter(|axis| axis.norm() > 0.0)
         .unwrap_or_else(Vec3::z);
     let normal = normal / normal.norm();
+    let frame = system.image().map(crate::system::ResolvedSurface::frame);
+    let normal = match (plane, frame) {
+        (Some(plane), Some(frame)) => frame.to_global_direction(plane.axes.z),
+        _ => normal,
+    };
     let mut bandwidth = Vec2::zeros();
-    let pupils = [
-        Pupil::new(-1.0, 0.0),
-        Pupil::new(1.0, 0.0),
-        Pupil::new(0.0, -1.0),
-        Pupil::new(0.0, 1.0),
-    ];
-    let traces = launcher.trace_pupils(field, &pupils)?;
+    let traces = launcher.trace_pupils(field, &MARGINAL)?;
     for (axis, pair) in traces.as_chunks::<2>().0.iter().enumerate() {
         let value = match (pair[0].image.map(|r| r.direction), pair[1].image.map(|r| r.direction)) {
             (Some(first), Some(second)) => {
@@ -638,11 +660,34 @@ pub(super) fn image_bandwidth(launcher: &Launcher<'_>, field: Field) -> Result<V
                 let projected = difference - normal * difference.dot(&normal);
                 projected.norm()
             }
-            _ => 2.0 * paraxial_slope(launcher),
+            _ => {
+                let span = 2.0 * paraxial_slope(launcher);
+                match (plane, frame) {
+                    (Some(plane), Some(frame)) => {
+                        let along = if axis == 0 { plane.axes.x } else { plane.axes.y };
+                        span * foreshortening(launcher, field, &frame.to_global_direction(along), &normal)?
+                    }
+                    _ => span,
+                }
+            }
         };
         bandwidth[axis] = value;
     }
     Ok(bandwidth)
+}
+
+/// How much of a small change of the chief ray's direction, towards `along`, lies in
+/// the plane with `normal`.
+fn foreshortening(launcher: &Launcher<'_>, field: Field, along: &Vec3, normal: &Vec3) -> Result<f64> {
+    let chief = launcher
+        .trace_pupils(field, &[Pupil::on_axis()])?
+        .first()
+        .and_then(|result| result.image)
+        .ok_or_else(|| SeqError::Analysis("too few rays of the field reach the image to find its bandwidth".into()))?
+        .direction;
+    let turn = along - chief * along.dot(&chief);
+    let turn = turn / turn.norm();
+    Ok((turn - normal * turn.dot(normal)).norm())
 }
 
 /// The image-space marginal slope of the paraxial model, `|u|`.

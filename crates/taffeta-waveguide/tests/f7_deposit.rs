@@ -1,5 +1,6 @@
 //! F7 benches of the point-hit deposits:
-//! the projecting sensor against the ordinary eyebox, and the eyebox Stokes
+//! the projecting sensor against the ordinary eyebox, with its film solved per hit
+//! or read from a table, and on a flat or a curved detector; and the eyebox Stokes
 //! rotation when the direction or the bin changes with every hit.
 //!
 //! `cargo test --release -p taffeta-waveguide --test f7_deposit -- --ignored --nocapture --test-threads=1`
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use support::bench::{Variant, interleave, time_ms};
 use support::{LAMBDA_NM, air, n_glass};
 
-use taffeta_coatings::{LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
+use taffeta_coatings::{EntranceLut, LayerSpec, LayerStack, MaterialRegistry, NavetteCoating};
 use taffeta_core::geometry::Conic;
 use taffeta_core::interaction::Absorbing;
 use taffeta_core::irradiance::{MapGrid, SubBin};
@@ -23,8 +24,8 @@ use taffeta_core::material::Constant;
 use taffeta_core::polarization::{JonesVector, Stokes};
 use taffeta_core::{Aperture, Frame, Material, Ray, Surface, Vec3};
 use taffeta_waveguide::{
-    Analyzer, DetectorHit, Eyebox, ProjectingSensor, Rng, Scene, SceneSurface, SensorMap, SensorResponse, TraceConfig,
-    TraceResult, Tracer,
+    Analyzer, DetectorHit, Eyebox, ProjectingSensor, Rng, Scene, SceneSurface, SensorCoordinates, SensorMap,
+    SensorResponse, TraceConfig, TraceResult, Tracer,
 };
 
 type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
@@ -32,11 +33,11 @@ type TestResult = core::result::Result<(), Box<dyn std::error::Error>>;
 const BINS: usize = 32;
 const EXTENT: (f64, f64) = (-5.0, 5.0);
 
-fn detector_scene() -> (Scene, usize) {
+fn detector_scene(shape: Conic) -> (Scene, usize) {
     let mut scene = Scene::new();
     let id = scene.push(
         SceneSurface::new(
-            Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+            Surface::new(Arc::new(shape), Arc::new(Absorbing))
                 .with_frame(Frame::identity())
                 .with_aperture(Aperture::rectangular(10.0, 10.0)),
             air(),
@@ -93,15 +94,31 @@ fn close(got: f64, want: f64, tol: f64, what: &str) {
 #[test]
 #[ignore = "F7 bench: run alone, in release"]
 fn f7_projecting_sensor_against_the_eyebox() -> TestResult {
-    let (scene, id) = detector_scene();
+    let (scene, id) = detector_scene(Conic::plane());
     let grid = MapGrid::new(EXTENT, EXTENT, BINS, BINS)?;
     let film: Arc<dyn Material> = Arc::new(Constant::real("film", 2.0));
     let registry = Arc::new(MaterialRegistry::new().with(film));
-    let coating = NavetteCoating::new(LayerStack::new(vec![LayerSpec::new("film", 70.0)]), registry);
+    let stack = LayerStack::new(vec![LayerSpec::new("film", 70.0)]);
+    let build_table = || {
+        EntranceLut::build(stack.clone(), Arc::clone(&registry), &*air(), &*n_glass(1.5), |grid| {
+            grid.wavelength_range_nm(LAMBDA_NM - 10.0, LAMBDA_NM + 10.0, 2.0)
+                .angle_intervals(128)
+        })
+        .expect("a table")
+    };
+    let table = build_table();
+    let coating = NavetteCoating::new(stack.clone(), Arc::clone(&registry));
     let bare = ProjectingSensor::new();
     let pixel = ProjectingSensor::new()
         .with_response(SensorResponse::new(Arc::new(coating), n_glass(1.5)))
         .with_analyzer_mosaic(2, Analyzer::linear_set().to_vec())?;
+    let table_pixel = pixel
+        .clone()
+        .with_response(SensorResponse::new(Arc::new(table), n_glass(1.5)));
+
+    // What a table costs before the first hit, on its own.
+    let build: Vec<Variant<'_>> = vec![("entrance_lut_build".into(), Box::new(|| time_ms(build_table).0))];
+    interleave("sensor_film_table intervals=128", 9, build);
 
     for (case, cone_deg) in [("normal", 0.0_f64), ("cone30", 30.0)] {
         let traced = hits(&scene, 100_000, cone_deg.to_radians())?;
@@ -110,6 +127,7 @@ fn f7_projecting_sensor_against_the_eyebox() -> TestResult {
             let scalar_eye = eyebox(id).with_sub_bin(sub_bin);
             let bare_map = SensorMap::new(id, grid, bare.clone())?.with_sub_bin(sub_bin);
             let pixel_map = SensorMap::new(id, grid, pixel.clone())?.with_sub_bin(sub_bin);
+            let table_map = SensorMap::new(id, grid, table_pixel.clone())?.with_sub_bin(sub_bin);
 
             // The same answer, or the expected one, before anything is timed.
             let eye = fill_eyebox(&scene, stokes_eye.clone(), &traced);
@@ -133,6 +151,13 @@ fn f7_projecting_sensor_against_the_eyebox() -> TestResult {
                 assert!(signal < energy && signal > 0.8 * energy, "{signal} vs {energy}");
             }
 
+            let solved = fill_sensor(&scene, pixel_map.clone(), &traced);
+            let read = fill_sensor(&scene, table_map.clone(), &traced);
+            let brightest = solved.signal_map().iter().copied().fold(0.0, f64::max);
+            for (a, b) in solved.signal_map().iter().zip(read.signal_map()) {
+                close(*b, *a, 1e-3 * brightest, "film from the table");
+            }
+
             let label = format!("sensor_{case}_{sub_bin:?} hits={}", traced.len());
             let (scene, traced) = (&scene, &traced);
             let variants: Vec<Variant<'_>> = vec![
@@ -152,9 +177,63 @@ fn f7_projecting_sensor_against_the_eyebox() -> TestResult {
                     "sensor_film_and_mosaic".into(),
                     Box::new(move || time_ms(|| fill_sensor(scene, pixel_map.clone(), traced)).0),
                 ),
+                (
+                    "sensor_film_table_and_mosaic".into(),
+                    Box::new(move || time_ms(|| fill_sensor(scene, table_map.clone(), traced)).0),
+                ),
             ];
             interleave(&label, 9, variants);
         }
+    }
+    curved_against_flat(grid, &bare)
+}
+
+/// The bare sensor on a sphere, in projected and in arc-length coordinates, against
+/// the flat one. Each detector has its own traces, of the same rays.
+fn curved_against_flat(grid: MapGrid, bare: &ProjectingSensor) -> TestResult {
+    let (flat, id) = detector_scene(Conic::plane());
+    let (sphere, _) = detector_scene(Conic::sphere(-20.0)?);
+    let cone = 30.0_f64.to_radians();
+    let on_flat = hits(&flat, 100_000, cone)?;
+    let on_sphere = hits(&sphere, 100_000, cone)?;
+    for sub_bin in [SubBin::Nearest, SubBin::CloudInCell] {
+        let map = || Ok::<_, taffeta_waveguide::Error>(SensorMap::new(id, grid, bare.clone())?.with_sub_bin(sub_bin));
+        let (flat_map, projected) = (map()?, map()?);
+        // A trace without hits makes the map follow the meridian now, so that only
+        // the deposits are timed.
+        let mut nothing = on_sphere[0].clone();
+        nothing.detector_hits.clear();
+        let mut arc = map()?.with_coordinates(SensorCoordinates::ArcLength)?;
+        arc.accumulate(&sphere, &nothing, LAMBDA_NM)?;
+
+        // The coordinates move power between cells, not into or out of the map.
+        let total = |map: &SensorMap| -> f64 {
+            let filled = fill_sensor(&sphere, map.clone(), &on_sphere);
+            close(filled.ledger().outside, 0.0, 0.0, "power outside");
+            filled.signal_map().iter().sum()
+        };
+        close(total(&arc), total(&projected), 1e-6, "arc length against projected");
+
+        let (flat, sphere, on_flat, on_sphere) = (&flat, &sphere, &on_flat, &on_sphere);
+        let variants: Vec<Variant<'_>> = vec![
+            (
+                "sensor_flat".into(),
+                Box::new(move || time_ms(|| fill_sensor(flat, flat_map.clone(), on_flat)).0),
+            ),
+            (
+                "sensor_sphere_projected".into(),
+                Box::new(move || time_ms(|| fill_sensor(sphere, projected.clone(), on_sphere)).0),
+            ),
+            (
+                "sensor_sphere_arc_length".into(),
+                Box::new(move || time_ms(|| fill_sensor(sphere, arc.clone(), on_sphere)).0),
+            ),
+        ];
+        interleave(
+            &format!("sensor_curved_{sub_bin:?} hits={}", on_sphere.len()),
+            9,
+            variants,
+        );
     }
     Ok(())
 }
@@ -205,7 +284,7 @@ fn directions(count: usize) -> Vec<Vec3> {
 #[test]
 #[ignore = "F7 bench: run alone, in release"]
 fn f7_stokes_rotation_when_direction_or_bin_changes() -> TestResult {
-    let (scene, id) = detector_scene();
+    let (scene, id) = detector_scene(Conic::plane());
     let template = hits(&scene, 1, 0.0)?.remove(0);
     let count = 1_000_000;
     let (one, eight, many) = (directions(1), directions(8), directions(4096));

@@ -54,6 +54,7 @@ pub mod polarization;
 pub mod sampling;
 pub mod snell;
 pub mod surface;
+pub mod surface_map;
 pub mod types;
 
 pub use aperture::Aperture;

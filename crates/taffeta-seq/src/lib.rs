@@ -91,6 +91,7 @@ pub mod perturbation;
 pub mod polarized;
 pub mod presets;
 pub mod pulse;
+mod stop_edge;
 pub mod system;
 pub mod trace;
 

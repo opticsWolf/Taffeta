@@ -13,6 +13,8 @@ owner to take.
 
 ### Fixed
 
+- **Rays on the edge of the stop are no longer lost to round-off.** Spots, MTFs and maps
+  with rays on the edge, such as `PupilPattern.hexapolar`, may change where rays were lost.
 - **The per-wavelength ledger of hero traces that split by dispersion is right.** Light of a
   split-off wavelength was booked under the first wavelength. Sums over the wavelengths and
   detector hits were right and are unchanged.
@@ -49,6 +51,15 @@ owner to take.
 - **`TraceConfig.with_relative_cutoff()`** measures `energy_cutoff` against the launch weight,
   so wide hero bundles are not cut harder than single wavelengths. `cutoff_reference` says
   which rule is set. The default stays absolute.
+
+### Curved images
+
+- **`Row.image()`** makes a row the image, which may be curved.
+- **`SurfaceSpot`** measures a spot along a curved image. **`Mtf.geometric_on_surface`**,
+  **`Mtf.geometric_sampled_on_surface`**, **`Mtf.diffraction_on_surface`** and
+  **`PupilFunction.compute_on_surface`** count frequencies along it.
+  **`ResolvedSystem.surface_cell_areas_mm2`** gives true cell areas. The defaults stay
+  projected on the plane of the image's vertex.
 
 ### Tolerancing
 

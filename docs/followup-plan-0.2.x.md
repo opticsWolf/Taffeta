@@ -229,7 +229,8 @@ Found while measuring:
   the Stokes eyebox on a 30° cone, because each new angle is solved. A `CoatingLut` does
   not fit a sensor lit from behind or an absorbing one, so `EntranceLut` was added. It is
   checked to 4.1e-5 of the incident power and recommended in the docs
-  ([report](curved-sensor-report.md), section 1).
+  ([report](curved-sensor-report.md), section 1). The bench group `sensor` has variants for
+  it and for a curved `SensorMap`; they have not been run.
 - **Hero width, counted; the profile is open.** On a coated cascade the time grows in step
   with N, so wider bundles save almost no time per wavelength. While whole, a bundle shares
   its scene searches and repeats media, interaction and coating work per wavelength. After a
