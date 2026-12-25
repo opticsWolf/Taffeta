@@ -122,6 +122,7 @@ The 15-pair single-threaded A/B (`+1.82 %` scalar, `−1.05 %` polarized) confir
 
 ## 8. Open Risks
 
+- **The absolute energy cutoff and wide bundles:** `TraceConfig::energy_cutoff` is an absolute weight by default. A slot carries `1/N` of a ray's weight, so a wider bundle reaches the cutoff sooner. In the N-BK7 cascade with 8192 bundles, `1e-6` dropped 0.8 % of the input at `N = 4` and 13 % at `N = 8` (Y 38 % low). `TraceConfig::with_relative_cutoff` measures the cutoff against each wavelength's launch weight; see the [cutoff and width report](hero-cutoff-and-width-report.md).
 - **Near-critical-angle dispersion under `DispersionPolicy::Terminate`:** When a companion refracts across a dispersive interface while the hero undergoes TIR, `Terminate` terminates the reflected bundle as well to stay unbiased, increasing variance near the critical angle; `DispersionPolicy::Split` avoids this.
 - **Product density support outside 360–830 nm:** `HeroDensity::Color` and `HeroDensity::Photometry` sample only where `x̄ + ȳ + z̄ > 0` or `V(λ) > 0`; callers needing UV/IR radiometric flux must use `HeroDensity::Radiometry`.
 - **M1 quadrature on dispersive geometries:** `BeamTracer::trace_spectral_xyz` currently traces each quadrature wavelength in parallel with rayon; once M1c monomial re-weighting lands, non-dispersive scenes can skip per-wavelength geometry tracing.

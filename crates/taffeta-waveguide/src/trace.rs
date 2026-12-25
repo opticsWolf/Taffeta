@@ -179,6 +179,9 @@ pub enum RouletteSampling {
 /// always truncates regardless of this setting. The [`TraceConfig::max_depth`]
 /// and [`TraceConfig::max_interactions`] caps also remain hard truncations
 /// under both policies: they are limits of the trace, not of the estimator.
+///
+/// Under [`CutoffReference::Launch`] the level is `energy_cutoff` times the
+/// launch weight, and both policies work at that level.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CutoffPolicy {
     /// Drop every branch below [`TraceConfig::energy_cutoff`] and book its
@@ -198,6 +201,35 @@ pub enum CutoffPolicy {
     Roulette,
 }
 
+/// What [`TraceConfig::energy_cutoff`] is measured against.
+///
+/// The reference is the **launch weight of the light a branch carries**, per
+/// wavelength:
+///
+/// - **Plain ray** (scalar or polarized): the launched [`Ray::energy`]. Each of
+///   the two states of an unpolarized trace is a launch of its own.
+/// - **Hero bundle**: the launch weight of each wavelength slot,
+///   [`HeroRay::weights`](crate::HeroRay::weights)`[k]`. A bundle that is still
+///   whole is compared through `max_k(w_k / w0_k)`, so it is cut only when
+///   *every* wavelength is below its own cutoff.
+/// - **Split child**: the launch weight of the one wavelength it carries. So a
+///   child obeys the same rule as a single-wavelength trace of that
+///   wavelength.
+/// - **[`DispersionPolicy::Terminate`](crate::DispersionPolicy::Terminate)**:
+///   the surviving hero is scaled by `N`, and its reference is scaled with it.
+///
+/// Weight-window copies and roulette survivors keep the reference of the
+/// launch. A launch of zero weight has no scale to measure against, so its
+/// cutoff stays absolute.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CutoffReference {
+    /// The cutoff is an absolute weight. The default.
+    #[default]
+    Absolute,
+    /// The cutoff is a fraction of the launch weight.
+    Launch,
+}
+
 /// Limits and mode of a trace.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TraceConfig {
@@ -210,9 +242,22 @@ pub struct TraceConfig {
     /// Defaults to [`CutoffPolicy::Roulette`] for [`TraceMode::RussianRoulette`];
     /// ignored in [`TraceMode::Deterministic`], which always truncates.
     pub cutoff_policy: CutoffPolicy,
-    /// A branch carrying less than this absolute energy is subject to
-    /// [`TraceConfig::cutoff_policy`].
+    /// A branch carrying less than this energy is subject to
+    /// [`TraceConfig::cutoff_policy`]. It is an absolute weight, or a fraction
+    /// of the launch weight, as [`TraceConfig::cutoff_reference`] says.
+    ///
+    /// An absolute cutoff depends on how much weight each launch carries. The
+    /// same light split over more rays is cut harder. It also cuts **wide hero
+    /// bundles** harder: each of the `N` wavelengths, whole or split off, carries
+    /// about `1/N` of the bundle's launch weight. A four-mirror N-BK7 cascade
+    /// with 8192 bundles of unit total flux and a cutoff of `1e-6` dropped 0.8 %
+    /// of the input at `N = 4` and 13 % at `N = 8`, where `Y` came out 38 % low.
+    /// The loss is booked in [`TraceResult::cutoff`], so check it, or use
+    /// [`CutoffReference::Launch`].
     pub energy_cutoff: f64,
+    /// What [`TraceConfig::energy_cutoff`] is measured against. The default is
+    /// [`CutoffReference::Absolute`].
+    pub cutoff_reference: CutoffReference,
     /// Maximum number of interactions along one branch.
     pub max_depth: u32,
     /// A fixed floor, in mm, on the distance to the next surface — or zero, the
@@ -258,6 +303,7 @@ impl Default for TraceConfig {
             roulette_sampling: RouletteSampling::EyeboxAware,
             cutoff_policy: CutoffPolicy::Roulette,
             energy_cutoff: 1e-12,
+            cutoff_reference: CutoffReference::Absolute,
             max_depth: 64,
             t_min: 0.0,
             seed: 0x5EED_0001,
@@ -299,13 +345,40 @@ impl TraceConfig {
         self
     }
 
-    /// Sets the absolute energy below which a branch is dropped (and booked as
+    /// Sets the energy below which a branch is dropped (and booked as
     /// cutoff). The default, `1e-12`, follows a 4 % Fresnel reflection for
     /// about eight bounces; design studies rarely need more than `1e-4`.
+    ///
+    /// The value is an absolute weight unless
+    /// [`TraceConfig::with_relative_cutoff`] is set; see
+    /// [`TraceConfig::energy_cutoff`] for what that means on wide hero bundles.
     #[must_use]
     pub fn with_energy_cutoff(mut self, cutoff: f64) -> Self {
         self.energy_cutoff = cutoff;
         self
+    }
+
+    /// Measures [`TraceConfig::energy_cutoff`] against the launch weight
+    /// ([`CutoffReference::Launch`]), so the value is a fraction.
+    ///
+    /// Scaling the source power then scales every result and changes no share.
+    /// Both [`CutoffPolicy`] values keep their meaning.
+    ///
+    /// The beam tracer takes a [`BeamConfig`](crate::BeamConfig), whose cutoff
+    /// is always relative to the launch power; this setting does not reach it.
+    #[must_use]
+    pub fn with_relative_cutoff(mut self) -> Self {
+        self.cutoff_reference = CutoffReference::Launch;
+        self
+    }
+
+    /// The weight below which a branch of a launch of weight `launch` is cut.
+    #[inline]
+    pub(crate) fn cutoff_floor(&self, launch: f64) -> f64 {
+        match self.cutoff_reference {
+            CutoffReference::Launch if launch > 0.0 => self.energy_cutoff * launch,
+            _ => self.energy_cutoff,
+        }
     }
 
     /// Declares the detector surface an eyebox sits on, so a roulette trace can
@@ -1248,6 +1321,7 @@ impl<'a> Tracer<'a> {
         eyebox: Option<&Eyebox>,
     ) -> Result<TraceResult> {
         let cfg = self.config;
+        let cutoff = cfg.cutoff_floor(ray.energy);
         let ww_cfg = if WEIGHT_WINDOW { self.weight_window } else { None };
         let record = cfg.max_paths > 0;
         let mut rng = Rng::new(seed);
@@ -1315,17 +1389,17 @@ impl<'a> Tracer<'a> {
                 &mut rng
             };
             let mut energy = item.ray.energy;
-            if energy < cfg.energy_cutoff {
+            if energy < cutoff {
                 if ROULETTE_CUTOFF {
                     if item.depth > cfg.max_depth
                         || out.interactions as usize >= cfg.max_interactions
-                        || !cutoff_survives(active_rng, energy, cfg.energy_cutoff)
+                        || !cutoff_survives(active_rng, energy, cutoff)
                     {
                         out.cutoff += energy;
                         continue;
                     }
-                    out.roulette_adjustment += energy - cfg.energy_cutoff;
-                    energy = cfg.energy_cutoff;
+                    out.roulette_adjustment += energy - cutoff;
+                    energy = cutoff;
                 } else {
                     out.cutoff += energy;
                     continue;
@@ -1516,13 +1590,13 @@ impl<'a> Tracer<'a> {
                     let waste = branch.ray.energy;
                     if item.depth >= cfg.max_depth || capped {
                         out.cutoff += waste;
-                    } else if waste < cfg.energy_cutoff {
-                        if ROULETTE_CUTOFF && cutoff_survives(active_rng, waste, cfg.energy_cutoff) {
-                            out.roulette_adjustment += waste - cfg.energy_cutoff;
+                    } else if waste < cutoff {
+                        if ROULETTE_CUTOFF && cutoff_survives(active_rng, waste, cutoff) {
+                            out.roulette_adjustment += waste - cutoff;
                             if plan == Worth::Edge {
-                                out.edge += cfg.energy_cutoff;
+                                out.edge += cutoff;
                             } else {
-                                out.escaped += cfg.energy_cutoff;
+                                out.escaped += cutoff;
                             }
                         } else {
                             out.cutoff += waste;
@@ -2858,6 +2932,7 @@ impl Tracer<'_> {
         if field.is_some() {
             root.energy = given_power;
         }
+        let cutoff = cfg.cutoff_floor(root.energy);
         let LoopScratch {
             candidates,
             branches,
@@ -2929,21 +3004,21 @@ impl Tracer<'_> {
             // The stack is LIFO, so the state popped last is the one the tracer
             // resolved last — which is what the result reports.
             resolved = Some((field, item.prt, item.beam.map(|b| b.pair())));
-            if energy < cfg.energy_cutoff {
+            if energy < cutoff {
                 if ROULETTE_CUTOFF {
                     if item.depth > cfg.max_depth
                         || out.interactions as usize >= cfg.max_interactions
-                        || !cutoff_survives(active_rng, energy, cfg.energy_cutoff)
+                        || !cutoff_survives(active_rng, energy, cutoff)
                     {
                         out.cutoff += energy;
                         continue;
                     }
-                    let scale = (cfg.energy_cutoff / energy).sqrt();
+                    let scale = (cutoff / energy).sqrt();
                     for z in field.iter_mut() {
                         *z *= scale;
                     }
-                    out.roulette_adjustment += energy - cfg.energy_cutoff;
-                    energy = cfg.energy_cutoff;
+                    out.roulette_adjustment += energy - cutoff;
+                    energy = cutoff;
                     resolved = Some((field, item.prt, item.beam.map(|b| b.pair())));
                 } else {
                     out.cutoff += energy;
@@ -3206,13 +3281,13 @@ impl Tracer<'_> {
                     // without tracing the branch to find out; see the scalar loop.
                     if item.depth >= cfg.max_depth || capped {
                         out.cutoff += power;
-                    } else if power < cfg.energy_cutoff {
-                        if ROULETTE_CUTOFF && cutoff_survives(active_rng, power, cfg.energy_cutoff) {
-                            out.roulette_adjustment += power - cfg.energy_cutoff;
+                    } else if power < cutoff {
+                        if ROULETTE_CUTOFF && cutoff_survives(active_rng, power, cutoff) {
+                            out.roulette_adjustment += power - cutoff;
                             if plan == Worth::Edge {
-                                out.edge += cfg.energy_cutoff;
+                                out.edge += cutoff;
                             } else {
-                                out.escaped += cfg.energy_cutoff;
+                                out.escaped += cutoff;
                             }
                         } else {
                             out.cutoff += power;

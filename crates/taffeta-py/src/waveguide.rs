@@ -51,10 +51,11 @@ use taffeta::waveguide::source::{
     StochasticSource as SeqStochasticSource, WavelengthDomain as SeqWavelengthDomain,
 };
 use taffeta::waveguide::trace::{
-    CutoffPolicy as SeqCutoffPolicy, PolarizedTraceResult, RouletteSampling as SeqRouletteSampling,
-    SampledPosition as SeqSampledPosition, SampledTrace as SeqSampledTrace, StopMetric as SeqStopMetric,
-    StopRule as SeqStopRule, TargetError as SeqTargetError, TargetOutcome as SeqTargetOutcome,
-    TargetedTrace as SeqTargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer as SeqTracer,
+    CutoffPolicy as SeqCutoffPolicy, CutoffReference as SeqCutoffReference, PolarizedTraceResult,
+    RouletteSampling as SeqRouletteSampling, SampledPosition as SeqSampledPosition, SampledTrace as SeqSampledTrace,
+    StopMetric as SeqStopMetric, StopRule as SeqStopRule, TargetError as SeqTargetError,
+    TargetOutcome as SeqTargetOutcome, TargetedTrace as SeqTargetedTrace, TraceConfig, TraceMode, TraceResult,
+    Tracer as SeqTracer,
 };
 use taffeta::waveguide::weight_window::{
     DEFAULT_MAX_SPLITS, DEFAULT_MIN_SURVIVAL, DEFAULT_TARGET_FRACTION, DEFAULT_WINDOW_SIZE,
@@ -2334,11 +2335,29 @@ impl Config {
         }
     }
 
-    /// The absolute energy below which a branch is dropped.
+    /// The energy below which a branch is dropped.
+    ///
+    /// Absolute by default, so a wide hero bundle, whose slots carry ``1 / N``
+    /// of a ray's weight, reaches it sooner than a single-wavelength ray.
+    /// ``with_relative_cutoff`` measures it against the launch weight instead.
     #[must_use]
     fn with_energy_cutoff(&self, cutoff: f64) -> Self {
         Self {
             inner: self.inner.clone().with_energy_cutoff(cutoff),
+        }
+    }
+
+    /// Measures the energy cutoff against the launch weight.
+    ///
+    /// A branch is dropped below ``energy_cutoff * launch``: the launched
+    /// ray's energy, or for a hero bundle the launch weight of each wavelength
+    /// (a bundle is cut when all its wavelengths are below their own level).
+    /// The result shares then do not depend on the source power. The default
+    /// stays absolute.
+    #[must_use]
+    fn with_relative_cutoff(&self) -> Self {
+        Self {
+            inner: self.inner.clone().with_relative_cutoff(),
         }
     }
 
@@ -2413,10 +2432,20 @@ impl Config {
         }
     }
 
-    /// The absolute energy a branch is cut at.
+    /// The energy a branch is cut at; a fraction of the launch weight when
+    /// ``cutoff_reference`` is ``"launch"``.
     #[getter]
     fn energy_cutoff(&self) -> f64 {
         self.inner.energy_cutoff
+    }
+
+    /// `"absolute"` or `"launch"`: what `energy_cutoff` is measured against.
+    #[getter]
+    fn cutoff_reference(&self) -> &'static str {
+        match self.inner.cutoff_reference {
+            SeqCutoffReference::Absolute => "absolute",
+            SeqCutoffReference::Launch => "launch",
+        }
     }
 
     /// `"truncate"` or `"roulette"`: what happens below the cutoff.

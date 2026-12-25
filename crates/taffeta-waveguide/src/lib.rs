@@ -176,8 +176,9 @@ pub use taffeta_core::sampling::{
     sample_shifted, sample_visible_wavelengths, visible_wavelengths_cdf, visible_wavelengths_pdf,
 };
 pub use trace::{
-    CutoffPolicy, DetectorHit, PolarizedTraceResult, RouletteSampling, SampledPosition, SampledTrace, StopMetric,
-    StopRule, TargetError, TargetOutcome, TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer, launch_basis,
+    CutoffPolicy, CutoffReference, DetectorHit, PolarizedTraceResult, RouletteSampling, SampledPosition, SampledTrace,
+    StopMetric, StopRule, TargetError, TargetOutcome, TargetedTrace, TraceConfig, TraceMode, TraceResult, Tracer,
+    launch_basis,
 };
 pub use weight_window::{
     AdjointImportance, BeamAdjointImportance, BeamImportanceEntry, DEFAULT_DIRECTION_COS_TOL, DEFAULT_MAX_SPLITS,
