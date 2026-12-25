@@ -59,7 +59,7 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
   as not converged.
 - Real aiming still gives a pupil point that no ray can reach (a miss or total reflection) a
   substitute ray, which can reach the image and be counted. The analyses would have to treat
-  an unconverged aim as blocked. See issue #1.
+  an unconverged aim as blocked. See issue #3.
 - In some fisheyes two rays cross the same point of the stop, one of them outside a rim. Real
   aiming looks for the one that passes only for the centre of the pupil. At a few angles other
   points take the wrong ray and count as blocked: 4 of about 290,000 rays in the lens catalogue.
