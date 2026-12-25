@@ -295,3 +295,58 @@ fn the_fisheye_aims_at_80_degrees_only_with_the_fallback() {
         common::assert_close(miss, residual, 1e-12, "the stop hit matches the residual");
     }
 }
+
+/// A paraboloid mirror hollow towards the light, itself the stop.
+fn primary_mirror(focal_length_mm: f64, semi_diameter_mm: f64) -> taffeta_seq::ResolvedSystem {
+    SystemBuilder::new()
+        .row(
+            Row::new(-2.0 * focal_length_mm, 0.0)
+                .conic(-1.0)
+                .mirror()
+                .semi_diameter(semi_diameter_mm),
+        )
+        .with_stop(0)
+        .build(&common::catalogue())
+        .expect("the mirror builds")
+        .resolve()
+        .expect("the mirror resolves")
+}
+
+#[test]
+fn rays_start_in_front_of_the_rim_of_a_concave_front_surface() {
+    // The rim of a 200 mm f/5 paraboloid is 100²/(4·1000) = 2.5 mm in front of its vertex, farther
+    // than the 1 mm at which rays start by default.
+    let resolved = primary_mirror(1000.0, 100.0);
+    let rim_z = -2.5;
+    for mode in [AimingMode::Paraxial, AimingMode::RealIterative] {
+        let launcher = Launcher::new(&resolved, common::D_LINE)
+            .expect("the launcher builds")
+            .with_mode(mode);
+        for field in [Field::on_axis(), Field::angle_y(0.25)] {
+            for pupil in [(0.99, 0.0), (-0.99, 0.0), (0.0, 0.99), (0.0, -0.99), (0.7, 0.7)] {
+                let pupil = Pupil::new(pupil.0, pupil.1);
+                let ray = launcher.launch(field, pupil).expect("the launch runs");
+                assert!(
+                    ray.origin.z < rim_z,
+                    "{mode:?} {field:?} {pupil:?} starts at z = {}, behind the rim",
+                    ray.origin.z
+                );
+                let hit = stop_hit(&resolved, &ray, 0).expect("the ray hits the mirror");
+                let miss = (hit.0 - 100.0 * pupil.px).hypot(hit.1 - 100.0 * pupil.py);
+                // A paraxial launch aims at the plane of the vertex, up to 2.5 mm · tan 0.25° away.
+                assert!(miss < 0.02, "{mode:?} {field:?} {pupil:?} misses by {miss} mm");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_shallow_concave_front_surface_keeps_its_launch_plane() {
+    // Here the rim is only 20²/(4·1000) = 0.1 mm in front of the vertex.
+    let resolved = primary_mirror(1000.0, 20.0);
+    let launcher = Launcher::new(&resolved, common::D_LINE).expect("the launcher builds");
+    let ray = launcher
+        .launch(Field::on_axis(), Pupil::new(0.99, 0.0))
+        .expect("the launch runs");
+    common::assert_close(ray.origin.z, -1.0, 1e-12, "the launch plane stays 1 mm in front");
+}
