@@ -324,10 +324,31 @@ fn with_field_lens(library: &DesignLibrary, tip: &Design, spec: &EndoscopeSpec, 
     Some(design)
 }
 
+/// Endoscope objectives, then other lenses until there are enough.
+///
+/// All are sharper than the diffraction at this size, so a miniature camera lens of many elements would
+/// win by a blur that nobody can see.
+fn tips_for_a_chip(library: &DesignLibrary, mut wanted: Requirements) -> Result<Selection> {
+    let others = wanted.categories.split_off(1);
+    let mut found = select(library, &wanted)?;
+    if found.designs.len() < wanted.count {
+        wanted.categories = others;
+        wanted.count -= found.designs.len();
+        let more = select(library, &wanted)?;
+        found.designs.extend(more.designs);
+        for (reason, count) in more.rejected {
+            *found.rejected.entry(reason).or_default() += count;
+        }
+        found.nearest = if found.designs.is_empty() { more.nearest } else { None };
+    }
+    Ok(found)
+}
+
 /// Designs an endoscope.
 ///
 /// Objectives are lenses of the catalogue made as small as needed: endoscope objectives and wide
-/// camera lenses. When none fits, the relay is designed all the same and
+/// camera lenses. For a chip at the tip, endoscope objectives come first and the others fill up the list.
+/// When none fits, the relay is designed all the same and
 /// [`Selection::nearest`] says what is missing.
 ///
 /// # Errors
@@ -356,7 +377,7 @@ pub fn endoscope(library: &DesignLibrary, spec: &EndoscopeSpec) -> Result<Endosc
     } = spec.kind
     else {
         return Ok(EndoscopeDesign {
-            objectives: select(library, &wanted)?,
+            objectives: tips_for_a_chip(library, wanted)?,
             relay: None,
             relay_count: 0,
             train: None,
