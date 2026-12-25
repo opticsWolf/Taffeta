@@ -2466,7 +2466,19 @@ class TraceConfig:
         """The depth limit."""
 
     def with_energy_cutoff(self, cutoff: float) -> TraceConfig:
-        """The absolute energy below which a branch is dropped."""
+        """The energy below which a branch is dropped.
+
+        Absolute by default, so a wide hero bundle, whose slots carry ``1 / N``
+        of a ray's weight, reaches it sooner than a single-wavelength ray.
+        ``with_relative_cutoff`` measures it against the launch weight instead."""
+
+    def with_relative_cutoff(self) -> TraceConfig:
+        """Measures the energy cutoff against the launch weight.
+
+        A branch is dropped below ``energy_cutoff * launch``: the launched ray's
+        energy, or for a hero bundle the launch weight of each wavelength (a
+        bundle is cut when all its wavelengths are below their own level). The
+        result shares then do not depend on the source power."""
 
     def with_eyebox(self, detector: int) -> TraceConfig:
         """Declares the detector an eyebox sits on."""
@@ -2489,7 +2501,12 @@ class TraceConfig:
 
     @property
     def energy_cutoff(self) -> float:
-        """The absolute energy a branch is cut at."""
+        """The energy a branch is cut at; a fraction of the launch weight when
+        ``cutoff_reference`` is ``"launch"``."""
+
+    @property
+    def cutoff_reference(self) -> str:
+        """``"absolute"`` or ``"launch"``."""
 
     @property
     def max_depth(self) -> int:

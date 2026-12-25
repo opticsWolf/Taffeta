@@ -26,6 +26,20 @@
 //!   and Mitsuba 3 `dr::max`), preventing variance blowup on dichroic or
 //!   narrowband coatings while keeping every wavelength component strictly
 //!   unbiased.
+//!
+//! # The energy cutoff and the bundle width
+//!
+//! [`TraceConfig::energy_cutoff`](crate::TraceConfig::energy_cutoff) is an
+//! absolute weight by default. Each slot carries `1 / N` of a ray's weight, and
+//! a split companion carries its slot alone, so a wider bundle reaches the
+//! cutoff sooner and drops more light. In the N-BK7 cascade with 8192 bundles,
+//! a cutoff of `1e-6` dropped 0.8 % of the input at `N = 4` and 13 % at
+//! `N = 8`, where Y came out 38 % low. The ledger shows the loss in `cutoff`.
+//!
+//! [`TraceConfig::with_relative_cutoff`](crate::TraceConfig::with_relative_cutoff)
+//! measures the cutoff against each wavelength's launch weight, so every width
+//! applies the rule a single-wavelength trace applies. A bundle is cut (or
+//! enters roulette) only when all its wavelengths are below their own level.
 
 use rayon::prelude::*;
 use taffeta_color::{Observer, XyzMap, cmf, photopic_v};
@@ -46,7 +60,7 @@ use crate::path::{PATH_KEY_SEED, mix_path_key, mix_path_key_with_region};
 use crate::rng::Rng;
 use crate::scene::{Scene, SurfaceRole};
 use crate::source::WavelengthDomain;
-use crate::trace::{Forward, Handed, TraceMode, TraceResult, Tracer, check_indices, cutoff_survives};
+use crate::trace::{CutoffReference, Forward, Handed, TraceMode, TraceResult, Tracer, check_indices, cutoff_survives};
 use crate::weight_window::{ImportanceQuery, SplitStats, WindowDecision};
 
 /// Default tolerance on the refractive-index ratio difference
@@ -554,7 +568,8 @@ impl<const N: usize> HeroDetectorHit<N> {
 /// Result of tracing one hero-wavelength ray bundle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeroTraceResult<const N: usize = DEFAULT_HERO_WAVELENGTHS> {
-    /// Input weight per wavelength.
+    /// Input weight per wavelength. Every entry of this ledger is indexed by the
+    /// launch slot of the wavelength, also for companions that were split off.
     pub input: [f64; N],
     /// Energy delivered to detector surfaces per wavelength.
     pub delivered: [f64; N],
@@ -656,6 +671,55 @@ fn max_arr<const N: usize>(a: &[f64; N]) -> f64 {
     m
 }
 
+/// The level a hero branch is compared with
+/// [`TraceConfig::energy_cutoff`](crate::TraceConfig::energy_cutoff): the
+/// largest weight, or under [`CutoffReference::Launch`] the largest weight as a
+/// fraction of its own wavelength's reference.
+///
+/// A slot without a reference carries no light of the launch. A branch with no
+/// reference at all has level zero.
+#[inline]
+fn cutoff_level<const N: usize>(mode: CutoffReference, weights: &[f64; N], reference: &[f64; N]) -> f64 {
+    match mode {
+        CutoffReference::Absolute => max_arr(weights),
+        CutoffReference::Launch => {
+            let mut level = 0.0_f64;
+            for k in 0..N {
+                if reference[k] > 0.0 {
+                    level = level.max(weights[k] / reference[k]);
+                }
+            }
+            level
+        }
+    }
+}
+
+/// The reference of a split child: the launch weight of its one wavelength `k`,
+/// moved to slot 0 with it.
+#[inline]
+fn split_reference<const N: usize>(parent: &[f64; N], k: usize) -> [f64; N] {
+    let mut out = [0.0; N];
+    out[0] = parent[k];
+    out
+}
+
+/// Adds a branch's per-slot amounts to a ledger entry, each to the slot of its
+/// wavelength.
+///
+/// A split companion carries its light in slot 0, and `home` is the slot its
+/// wavelength was launched in. Every other branch has `home == 0` and books
+/// slot by slot; a split companion's other slots are zero.
+#[inline]
+fn book<const N: usize>(ledger: &mut [f64; N], amounts: &[f64; N], home: usize) {
+    if home == 0 {
+        for k in 0..N {
+            ledger[k] += amounts[k];
+        }
+    } else {
+        ledger[home] += amounts[0];
+    }
+}
+
 /// Seed of copy `copy` of a weight-window split, from one draw of the parent's
 /// stream.
 ///
@@ -676,6 +740,10 @@ struct HeroPending<const N: usize> {
     direction: Vec3,
     wavelengths: HeroWavelengths<N>,
     weights: [f64; N],
+    /// Launch weight of each slot's wavelength ([`CutoffReference::Launch`]).
+    reference: [f64; N],
+    /// Launch slot of the wavelength in slot 0 (non-zero for a split companion).
+    home: usize,
     depth: u32,
     tir: u32,
     path_key: u64,
@@ -691,6 +759,10 @@ struct HeroPolPending<const N: usize> {
     direction: Vec3,
     wavelengths: HeroWavelengths<N>,
     weights: [f64; N],
+    /// Launch weight of each slot's wavelength ([`CutoffReference::Launch`]).
+    reference: [f64; N],
+    /// Launch slot of the wavelength in slot 0 (non-zero for a split companion).
+    home: usize,
     fields: [ComplexField; N],
     frame: Option<BeamFrame>,
     /// Unresolved launch Jones state before the first hit (resolved in the
@@ -711,6 +783,8 @@ struct HeroOutgoing<const N: usize> {
     kind: BranchKind,
     wavelengths: HeroWavelengths<N>,
     weights: [f64; N],
+    reference: [f64; N],
+    home: usize,
     /// For `DispersionPolicy::Split`, cloned RNG state is kept per child.
     rng_override: Option<Rng>,
     diffs: Option<Box<[RayDifferential; N]>>,
@@ -721,6 +795,8 @@ struct HeroPolOutgoing<const N: usize> {
     kind: BranchKind,
     wavelengths: HeroWavelengths<N>,
     weights: [f64; N],
+    reference: [f64; N],
+    home: usize,
     fields: [ComplexField; N],
     frame: BeamFrame,
     rng_override: Option<Rng>,
@@ -924,6 +1000,8 @@ impl Tracer<'_> {
             direction: ray.direction,
             wavelengths: ray.wavelengths,
             weights: ray.weights,
+            reference: ray.weights,
+            home: 0,
             depth: 0,
             tir: 0,
             path_key: PATH_KEY_SEED,
@@ -939,37 +1017,33 @@ impl Tracer<'_> {
         }
 
         while let Some(mut item) = pending.pop() {
-            let max_w = max_arr(&item.weights);
-            if max_w < cfg.energy_cutoff {
+            let level = cutoff_level(cfg.cutoff_reference, &item.weights, &item.reference);
+            if level < cfg.energy_cutoff {
                 if roulette_cutoff {
                     if item.depth > cfg.max_depth
                         || out.interactions as usize >= cfg.max_interactions
-                        || max_w <= 0.0
-                        || !cutoff_survives(&mut item.rng, max_w, cfg.energy_cutoff)
+                        || level <= 0.0
+                        || !cutoff_survives(&mut item.rng, level, cfg.energy_cutoff)
                     {
-                        for k in 0..N {
-                            out.cutoff[k] += item.weights[k];
-                        }
+                        book(&mut out.cutoff, &item.weights, item.home);
                         continue;
                     }
-                    let inv_q = cfg.energy_cutoff / max_w;
+                    let inv_q = cfg.energy_cutoff / level;
+                    let mut adjustment = [0.0; N];
                     for k in 0..N {
                         let old = item.weights[k];
                         let new = old * inv_q;
-                        out.roulette_adjustment[k] += old - new;
+                        adjustment[k] = old - new;
                         item.weights[k] = new;
                     }
+                    book(&mut out.roulette_adjustment, &adjustment, item.home);
                 } else {
-                    for k in 0..N {
-                        out.cutoff[k] += item.weights[k];
-                    }
+                    book(&mut out.cutoff, &item.weights, item.home);
                     continue;
                 }
             }
             if item.depth > cfg.max_depth || out.interactions as usize >= cfg.max_interactions {
-                for k in 0..N {
-                    out.cutoff[k] += item.weights[k];
-                }
+                book(&mut out.cutoff, &item.weights, item.home);
                 continue;
             }
 
@@ -984,9 +1058,7 @@ impl Tracer<'_> {
                 self.scene
                     .nearest_avoiding(&probe_ray, forward.t_min, forward.skip, &mut candidates)?
             else {
-                for k in 0..N {
-                    out.escaped[k] += item.weights[k];
-                }
+                book(&mut out.escaped, &item.weights, item.home);
                 continue;
             };
             if let Some(diffs) = item.diffs.as_mut() {
@@ -1064,6 +1136,8 @@ impl Tracer<'_> {
                         );
                     }
                     outgoing.push(HeroOutgoing {
+                        reference: item.reference,
+                        home: item.home,
                         direction,
                         kind: b.kind,
                         wavelengths: item.wavelengths,
@@ -1137,6 +1211,8 @@ impl Tracer<'_> {
                             }
                         }
                         outgoing.push(HeroOutgoing {
+                            reference: item.reference,
+                            home: item.home,
                             direction,
                             kind: hb.kind,
                             wavelengths: item.wavelengths,
@@ -1187,9 +1263,13 @@ impl Tracer<'_> {
                                         item.wavelengths.wavelengths_nm[0],
                                     );
                                 }
+                                let mut term_reference = [0.0; N];
+                                term_reference[0] = item.reference[0] * n_f;
                                 outgoing.push(HeroOutgoing {
                                     direction,
                                     kind: hb.kind,
+                                    reference: term_reference,
+                                    home: item.home,
                                     wavelengths: term_wl,
                                     weights: child_w,
                                     rng_override: None,
@@ -1225,6 +1305,8 @@ impl Tracer<'_> {
                                         );
                                     }
                                     outgoing.push(HeroOutgoing {
+                                        reference: split_reference(&item.reference, 0),
+                                        home: item.home,
                                         direction,
                                         kind: hb.kind,
                                         wavelengths: single_companion_wavelengths(&item.wavelengths, 0),
@@ -1263,6 +1345,8 @@ impl Tracer<'_> {
                                                 );
                                             }
                                             outgoing.push(HeroOutgoing {
+                                                reference: split_reference(&item.reference, k),
+                                                home: k,
                                                 direction,
                                                 kind: cb.kind,
                                                 wavelengths: single_companion_wavelengths(&item.wavelengths, k),
@@ -1311,6 +1395,8 @@ impl Tracer<'_> {
                                     );
                                 }
                                 outgoing.push(HeroOutgoing {
+                                    reference: split_reference(&item.reference, k),
+                                    home: k,
                                     direction,
                                     kind: cb.kind,
                                     wavelengths: single_companion_wavelengths(&item.wavelengths, k),
@@ -1337,9 +1423,7 @@ impl Tracer<'_> {
             if any_removed {
                 match scene_surface.role {
                     SurfaceRole::Detector => {
-                        for k in 0..N {
-                            out.delivered[k] += removed[k];
-                        }
+                        book(&mut out.delivered, &removed, item.home);
                         out.detector_hits.push(HeroDetectorHit {
                             surface: id,
                             point: hit.global.point,
@@ -1361,14 +1445,10 @@ impl Tracer<'_> {
                         }
                     }
                     SurfaceRole::Optical => {
-                        for k in 0..N {
-                            out.absorbed[k] += removed[k];
-                        }
+                        book(&mut out.absorbed, &removed, item.home);
                     }
                     SurfaceRole::Edge => {
-                        for k in 0..N {
-                            out.edge[k] += removed[k];
-                        }
+                        book(&mut out.edge, &removed, item.home);
                     }
                 }
             }
@@ -1394,6 +1474,8 @@ impl Tracer<'_> {
                             mix_path_key(item.path_key, id, interaction_kind, child.kind)
                         };
                         pending.push(HeroPending {
+                            reference: child.reference,
+                            home: child.home,
                             origin: hit.global.point,
                             direction: child.direction,
                             wavelengths: child.wavelengths,
@@ -1456,6 +1538,8 @@ impl Tracer<'_> {
                                     for s_idx in 0..copies {
                                         let sub_rng = Rng::new(split_copy_seed(child_rng.next_u64(), s_idx));
                                         pending.push(HeroPending {
+                                            reference: child.reference,
+                                            home: child.home,
                                             origin: hit.global.point,
                                             direction: child.direction,
                                             wavelengths: child.wavelengths,
@@ -1472,16 +1556,20 @@ impl Tracer<'_> {
                                 }
                                 WindowDecision::Survive { inv_p } => {
                                     let mut surv_w = [0.0; N];
+                                    let mut adjustment = [0.0; N];
                                     for j in 0..N {
                                         let old = child.weights[j];
                                         let new = old * inv_p;
-                                        out.roulette_adjustment[j] += old - new;
+                                        adjustment[j] = old - new;
                                         surv_w[j] = new;
                                     }
+                                    book(&mut out.roulette_adjustment, &adjustment, child.home);
                                     if is_tir {
                                         out.tir_count += 1;
                                     }
                                     pending.push(HeroPending {
+                                        reference: child.reference,
+                                        home: child.home,
                                         origin: hit.global.point,
                                         direction: child.direction,
                                         wavelengths: child.wavelengths,
@@ -1496,15 +1584,15 @@ impl Tracer<'_> {
                                     });
                                 }
                                 WindowDecision::Kill => {
-                                    for j in 0..N {
-                                        out.roulette_adjustment[j] += child.weights[j];
-                                    }
+                                    book(&mut out.roulette_adjustment, &child.weights, child.home);
                                 }
                                 WindowDecision::Keep => {
                                     if is_tir {
                                         out.tir_count += 1;
                                     }
                                     pending.push(HeroPending {
+                                        reference: child.reference,
+                                        home: child.home,
                                         origin: hit.global.point,
                                         direction: child.direction,
                                         wavelengths: child.wavelengths,
@@ -1534,6 +1622,8 @@ impl Tracer<'_> {
                                 mix_path_key(item.path_key, id, interaction_kind, child.kind)
                             };
                             pending.push(HeroPending {
+                                reference: child.reference,
+                                home: child.home,
                                 origin: hit.global.point,
                                 direction: child.direction,
                                 wavelengths: child.wavelengths,
@@ -1568,17 +1658,17 @@ impl Tracer<'_> {
                         let inv_p = 1.0 / p;
                         // Book dropped branches in roulette_adjustment.
                         for dropped in outgoing.drain(..) {
-                            for j in 0..N {
-                                out.roulette_adjustment[j] += dropped.weights[j];
-                            }
+                            book(&mut out.roulette_adjustment, &dropped.weights, dropped.home);
                         }
                         let mut surv_w = [0.0; N];
+                        let mut adjustment = [0.0; N];
                         for j in 0..N {
                             let old = chosen.weights[j];
                             let new = old * inv_p;
-                            out.roulette_adjustment[j] += old - new;
+                            adjustment[j] = old - new;
                             surv_w[j] = new;
                         }
+                        book(&mut out.roulette_adjustment, &adjustment, chosen.home);
                         let is_tir = matches!(chosen.kind, BranchKind::TotalInternalReflection);
                         if is_tir {
                             out.tir_count += 1;
@@ -1589,6 +1679,8 @@ impl Tracer<'_> {
                             mix_path_key(item.path_key, id, interaction_kind, chosen.kind)
                         };
                         pending.push(HeroPending {
+                            reference: chosen.reference,
+                            home: chosen.home,
                             origin: hit.global.point,
                             direction: chosen.direction,
                             wavelengths: chosen.wavelengths,
@@ -1666,6 +1758,8 @@ impl Tracer<'_> {
             direction: ray.direction,
             wavelengths: ray.wavelengths,
             weights: ray.weights,
+            reference: ray.weights,
+            home: 0,
             fields: [ComplexField::zeros(); N],
             frame: None,
             launched: Some(*input),
@@ -1684,39 +1778,35 @@ impl Tracer<'_> {
         }
 
         while let Some(mut item) = pending.pop() {
-            let max_w = max_arr(&item.weights);
-            if max_w < cfg.energy_cutoff {
+            let level = cutoff_level(cfg.cutoff_reference, &item.weights, &item.reference);
+            if level < cfg.energy_cutoff {
                 if roulette_cutoff {
                     if item.depth > cfg.max_depth
                         || out.interactions as usize >= cfg.max_interactions
-                        || max_w <= 0.0
-                        || !cutoff_survives(&mut item.rng, max_w, cfg.energy_cutoff)
+                        || level <= 0.0
+                        || !cutoff_survives(&mut item.rng, level, cfg.energy_cutoff)
                     {
-                        for k in 0..N {
-                            out.cutoff[k] += item.weights[k];
-                        }
+                        book(&mut out.cutoff, &item.weights, item.home);
                         continue;
                     }
-                    let inv_q = cfg.energy_cutoff / max_w;
+                    let inv_q = cfg.energy_cutoff / level;
                     let amp_scale = Index::new(inv_q.sqrt(), 0.0);
+                    let mut adjustment = [0.0; N];
                     for k in 0..N {
                         let old = item.weights[k];
                         let new = old * inv_q;
-                        out.roulette_adjustment[k] += old - new;
+                        adjustment[k] = old - new;
                         item.weights[k] = new;
                         item.fields[k] *= amp_scale;
                     }
+                    book(&mut out.roulette_adjustment, &adjustment, item.home);
                 } else {
-                    for k in 0..N {
-                        out.cutoff[k] += item.weights[k];
-                    }
+                    book(&mut out.cutoff, &item.weights, item.home);
                     continue;
                 }
             }
             if item.depth > cfg.max_depth || out.interactions as usize >= cfg.max_interactions {
-                for k in 0..N {
-                    out.cutoff[k] += item.weights[k];
-                }
+                book(&mut out.cutoff, &item.weights, item.home);
                 continue;
             }
 
@@ -1731,9 +1821,7 @@ impl Tracer<'_> {
                 self.scene
                     .nearest_avoiding(&probe_ray, forward.t_min, forward.skip, &mut candidates)?
             else {
-                for k in 0..N {
-                    out.escaped[k] += item.weights[k];
-                }
+                book(&mut out.escaped, &item.weights, item.home);
                 continue;
             };
             if let Some(diffs) = item.diffs.as_mut() {
@@ -1849,6 +1937,8 @@ impl Tracer<'_> {
                         );
                     }
                     outgoing.push(HeroPolOutgoing {
+                        reference: item.reference,
+                        home: item.home,
                         direction: dir_out,
                         kind: b.kind,
                         wavelengths: item.wavelengths,
@@ -1930,6 +2020,8 @@ impl Tracer<'_> {
                             }
                         }
                         outgoing.push(HeroPolOutgoing {
+                            reference: item.reference,
+                            home: item.home,
                             direction: dir_out,
                             kind: hb.kind,
                             wavelengths: item.wavelengths,
@@ -1981,9 +2073,13 @@ impl Tracer<'_> {
                                         item.wavelengths.wavelengths_nm[0],
                                     );
                                 }
+                                let mut term_reference = [0.0; N];
+                                term_reference[0] = item.reference[0] * n_f;
                                 outgoing.push(HeroPolOutgoing {
                                     direction: dir_out,
                                     kind: hb.kind,
+                                    reference: term_reference,
+                                    home: item.home,
                                     wavelengths: term_wl,
                                     weights: cw,
                                     fields: cf,
@@ -2020,6 +2116,8 @@ impl Tracer<'_> {
                                         );
                                     }
                                     outgoing.push(HeroPolOutgoing {
+                                        reference: split_reference(&item.reference, 0),
+                                        home: item.home,
                                         direction: dir0,
                                         kind: hb.kind,
                                         wavelengths: single_companion_wavelengths(&item.wavelengths, 0),
@@ -2060,6 +2158,8 @@ impl Tracer<'_> {
                                                 );
                                             }
                                             outgoing.push(HeroPolOutgoing {
+                                                reference: split_reference(&item.reference, k),
+                                                home: k,
                                                 direction: dirk,
                                                 kind: cb.kind,
                                                 wavelengths: single_companion_wavelengths(&item.wavelengths, k),
@@ -2110,6 +2210,8 @@ impl Tracer<'_> {
                                     );
                                 }
                                 outgoing.push(HeroPolOutgoing {
+                                    reference: split_reference(&item.reference, k),
+                                    home: k,
                                     direction: dirk,
                                     kind: cb.kind,
                                     wavelengths: single_companion_wavelengths(&item.wavelengths, k),
@@ -2145,8 +2247,8 @@ impl Tracer<'_> {
                             s2: 0.0,
                             s3: 0.0,
                         }; N];
+                        book(&mut out.delivered, &removed, item.home);
                         for k in 0..N {
-                            out.delivered[k] += removed[k];
                             if removed[k] > 0.0 && item.weights[k] > 0.0 {
                                 let frac = (removed[k] / item.weights[k]).sqrt();
                                 let rem_f = item.fields[k] * Index::new(frac, 0.0);
@@ -2174,14 +2276,10 @@ impl Tracer<'_> {
                         }
                     }
                     SurfaceRole::Optical => {
-                        for k in 0..N {
-                            out.absorbed[k] += removed[k];
-                        }
+                        book(&mut out.absorbed, &removed, item.home);
                     }
                     SurfaceRole::Edge => {
-                        for k in 0..N {
-                            out.edge[k] += removed[k];
-                        }
+                        book(&mut out.edge, &removed, item.home);
                     }
                 }
             }
@@ -2206,6 +2304,8 @@ impl Tracer<'_> {
                             mix_path_key(item.path_key, id, interaction_kind, child.kind)
                         };
                         pending.push(HeroPolPending {
+                            reference: child.reference,
+                            home: child.home,
                             origin: hit.global.point,
                             direction: child.direction,
                             wavelengths: child.wavelengths,
@@ -2273,6 +2373,8 @@ impl Tracer<'_> {
                                     for s_idx in 0..copies {
                                         let sub_rng = Rng::new(split_copy_seed(child_rng.next_u64(), s_idx));
                                         pending.push(HeroPolPending {
+                                            reference: child.reference,
+                                            home: child.home,
                                             origin: hit.global.point,
                                             direction: child.direction,
                                             wavelengths: child.wavelengths,
@@ -2294,17 +2396,21 @@ impl Tracer<'_> {
                                     let amp = Index::new(inv_p.sqrt(), 0.0);
                                     let mut surv_w = [0.0; N];
                                     let mut surv_f = [ComplexField::zeros(); N];
+                                    let mut adjustment = [0.0; N];
                                     for j in 0..N {
                                         let old = child.weights[j];
                                         let new = old * inv_p;
-                                        out.roulette_adjustment[j] += old - new;
+                                        adjustment[j] = old - new;
                                         surv_w[j] = new;
                                         surv_f[j] = child.fields[j] * amp;
                                     }
+                                    book(&mut out.roulette_adjustment, &adjustment, child.home);
                                     if is_tir {
                                         out.tir_count += 1;
                                     }
                                     pending.push(HeroPolPending {
+                                        reference: child.reference,
+                                        home: child.home,
                                         origin: hit.global.point,
                                         direction: child.direction,
                                         wavelengths: child.wavelengths,
@@ -2322,15 +2428,15 @@ impl Tracer<'_> {
                                     });
                                 }
                                 WindowDecision::Kill => {
-                                    for j in 0..N {
-                                        out.roulette_adjustment[j] += child.weights[j];
-                                    }
+                                    book(&mut out.roulette_adjustment, &child.weights, child.home);
                                 }
                                 WindowDecision::Keep => {
                                     if is_tir {
                                         out.tir_count += 1;
                                     }
                                     pending.push(HeroPolPending {
+                                        reference: child.reference,
+                                        home: child.home,
                                         origin: hit.global.point,
                                         direction: child.direction,
                                         wavelengths: child.wavelengths,
@@ -2362,6 +2468,8 @@ impl Tracer<'_> {
                                 mix_path_key(item.path_key, id, interaction_kind, child.kind)
                             };
                             pending.push(HeroPolPending {
+                                reference: child.reference,
+                                home: child.home,
                                 origin: hit.global.point,
                                 direction: child.direction,
                                 wavelengths: child.wavelengths,
@@ -2398,19 +2506,19 @@ impl Tracer<'_> {
                         let inv_p = 1.0 / p;
                         let amp = Index::new(inv_p.sqrt(), 0.0);
                         for dropped in outgoing.drain(..) {
-                            for j in 0..N {
-                                out.roulette_adjustment[j] += dropped.weights[j];
-                            }
+                            book(&mut out.roulette_adjustment, &dropped.weights, dropped.home);
                         }
                         let mut surv_w = [0.0; N];
                         let mut surv_f = [ComplexField::zeros(); N];
+                        let mut adjustment = [0.0; N];
                         for j in 0..N {
                             let old = chosen.weights[j];
                             let new = old * inv_p;
-                            out.roulette_adjustment[j] += old - new;
+                            adjustment[j] = old - new;
                             surv_w[j] = new;
                             surv_f[j] = chosen.fields[j] * amp;
                         }
+                        book(&mut out.roulette_adjustment, &adjustment, chosen.home);
                         let is_tir = matches!(chosen.kind, BranchKind::TotalInternalReflection);
                         if is_tir {
                             out.tir_count += 1;
@@ -2421,6 +2529,8 @@ impl Tracer<'_> {
                             mix_path_key(item.path_key, id, interaction_kind, chosen.kind)
                         };
                         pending.push(HeroPolPending {
+                            reference: chosen.reference,
+                            home: chosen.home,
                             origin: hit.global.point,
                             direction: chosen.direction,
                             wavelengths: chosen.wavelengths,

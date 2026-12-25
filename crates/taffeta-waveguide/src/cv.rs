@@ -848,6 +848,7 @@ impl Tracer<'_> {
         seed: u64,
     ) -> Result<CvRayResult> {
         let cfg = self.config;
+        let cutoff = cfg.cutoff_floor(ray.energy);
         let ww_cfg = if WEIGHT_WINDOW { self.weight_window } else { None };
         let mut rng = Rng::new(seed);
         let CvScratch {
@@ -902,46 +903,46 @@ impl Tracer<'_> {
             let mut f_energy = item.ray.energy;
             let mut g_energy = item.control_energy;
             let mut field = item.field;
-            if f_energy < cfg.energy_cutoff {
+            if f_energy < cutoff {
                 let f_negligible_vs_g = g_energy > 0.0 && f_energy < 1e-12 * g_energy;
                 if f_energy > 0.0 && !f_negligible_vs_g {
                     if ROULETTE_CUTOFF {
                         if item.depth > cfg.max_depth
                             || out.interactions as usize >= cfg.max_interactions
-                            || !cutoff_survives(active_rng, f_energy, cfg.energy_cutoff)
+                            || !cutoff_survives(active_rng, f_energy, cutoff)
                         {
                             out.target_cutoff += f_energy;
                             continue;
                         }
-                        let scale = (cfg.energy_cutoff / f_energy).sqrt();
+                        let scale = (cutoff / f_energy).sqrt();
                         for z in field.iter_mut() {
                             *z *= scale;
                         }
-                        out.target_roulette_adjustment += f_energy - cfg.energy_cutoff;
-                        g_energy *= cfg.energy_cutoff / f_energy;
-                        f_energy = cfg.energy_cutoff;
+                        out.target_roulette_adjustment += f_energy - cutoff;
+                        g_energy *= cutoff / f_energy;
+                        f_energy = cutoff;
                     } else {
                         out.target_cutoff += f_energy;
                         continue;
                     }
-                } else if g_energy > 0.0 && g_energy < cfg.energy_cutoff {
+                } else if g_energy > 0.0 && g_energy < cutoff {
                     // Only reachable on a zero-f / near-zero-f defensive branch (e.g. Brewster).
                     if ROULETTE_CUTOFF {
                         if item.depth > cfg.max_depth
                             || out.interactions as usize >= cfg.max_interactions
-                            || !cutoff_survives(active_rng, g_energy, cfg.energy_cutoff)
+                            || !cutoff_survives(active_rng, g_energy, cutoff)
                         {
                             out.target_cutoff += f_energy;
                             continue;
                         }
-                        let inv_p = cfg.energy_cutoff / g_energy;
+                        let inv_p = cutoff / g_energy;
                         let scale = inv_p.sqrt();
                         for z in field.iter_mut() {
                             *z *= scale;
                         }
                         out.target_roulette_adjustment += f_energy - f_energy * inv_p;
                         f_energy *= inv_p;
-                        g_energy = cfg.energy_cutoff;
+                        g_energy = cutoff;
                     } else {
                         out.target_cutoff += f_energy;
                         continue;
@@ -1103,13 +1104,13 @@ impl Tracer<'_> {
                     if matches!(plan, Worth::Edge | Worth::Escape) {
                         if item.depth >= cfg.max_depth || capped {
                             out.target_cutoff += power;
-                        } else if power < cfg.energy_cutoff {
-                            if ROULETTE_CUTOFF && cutoff_survives(active_rng, power, cfg.energy_cutoff) {
-                                out.target_roulette_adjustment += power - cfg.energy_cutoff;
+                        } else if power < cutoff {
+                            if ROULETTE_CUTOFF && cutoff_survives(active_rng, power, cutoff) {
+                                out.target_roulette_adjustment += power - cutoff;
                                 if plan == Worth::Edge {
-                                    out.target_edge += cfg.energy_cutoff;
+                                    out.target_edge += cutoff;
                                 } else {
-                                    out.target_escaped += cfg.energy_cutoff;
+                                    out.target_escaped += cutoff;
                                 }
                             } else {
                                 out.target_cutoff += power;
@@ -1272,13 +1273,13 @@ impl Tracer<'_> {
                 if matches!(plan, Worth::Edge | Worth::Escape) {
                     if item.depth >= cfg.max_depth || capped {
                         out.target_cutoff += power;
-                    } else if power < cfg.energy_cutoff {
-                        if ROULETTE_CUTOFF && cutoff_survives(&mut rng, power, cfg.energy_cutoff) {
-                            out.target_roulette_adjustment += power - cfg.energy_cutoff;
+                    } else if power < cutoff {
+                        if ROULETTE_CUTOFF && cutoff_survives(&mut rng, power, cutoff) {
+                            out.target_roulette_adjustment += power - cutoff;
                             if plan == Worth::Edge {
-                                out.target_edge += cfg.energy_cutoff;
+                                out.target_edge += cutoff;
                             } else {
-                                out.target_escaped += cfg.energy_cutoff;
+                                out.target_escaped += cutoff;
                             }
                         } else {
                             out.target_cutoff += power;
