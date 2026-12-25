@@ -624,16 +624,18 @@ fn arc_inside([x, y]: [(f64, f64); 2], m: f64) -> f64 {
     if farthest <= m {
         return 0.0;
     }
+    // Half the chord a line cuts off; well conditioned for a line close to the rim.
+    let half = |line: f64| ((m - line) * (m + line)).sqrt();
     let mut cuts = vec![0.0, TAU];
     for line in [x.0, x.1] {
         if line.abs() < m {
-            let angle = (line / m).acos();
+            let angle = half(line).atan2(line);
             cuts.extend([angle, TAU - angle]);
         }
     }
     for line in [y.0, y.1] {
         if line.abs() < m {
-            let angle = (line / m).asin();
+            let angle = line.atan2(half(line));
             cuts.extend([angle.rem_euclid(TAU), PI - angle]);
         }
     }
@@ -642,7 +644,8 @@ fn arc_inside([x, y]: [(f64, f64); 2], m: f64) -> f64 {
         .filter(|pair| {
             let (sin, cos) = (0.5 * (pair[0] + pair[1])).sin_cos();
             let (px, py) = (m * cos, m * sin);
-            px > x.0 && px < x.1 && py > y.0 && py < y.1
+            // A border that touches the rim has its middle right on it.
+            px >= x.0 && px <= x.1 && py >= y.0 && py <= y.1
         })
         .map(|pair| pair[1] - pair[0])
         .sum()
