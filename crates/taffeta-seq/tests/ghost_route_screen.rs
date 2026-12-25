@@ -50,6 +50,8 @@ fn the_screen_of_a_tilted_system_ranks_as_the_full_trace_does() {
         relative(spot.0.rms_radius_mm, spot.1.rms_radius_mm, 0.25, "spot");
     }
     assert_eq!(lit, 9, "the others miss the image");
+    let dark = analysis.screened.iter().filter(|g| g.spot.is_none());
+    assert!(dark.into_iter().all(|g| g.power.unwrap().to_bits() == 0), "plain zero");
     // Sorted by the figure itself.
     let scores: Vec<f64> = analysis.screened.iter().map(|g| g.score.unwrap()).collect();
     assert!(scores.windows(2).all(|w| w[0] >= w[1]));

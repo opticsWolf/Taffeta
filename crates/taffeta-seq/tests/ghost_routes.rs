@@ -530,3 +530,34 @@ fn light_does_not_go_round_forever_between_two_mirrors() {
     // secondary back to the corrector.
     assert!(analysis.screened.iter().any(|s| s.route.reflections() == [1]));
 }
+
+/// Times the analysis of a folded triplet. Run it alone, in release.
+#[test]
+#[ignore = "timing; run in release"]
+fn time_the_routes_of_a_folded_triplet() {
+    let metal = Metal { rho_s: 0.9, rho_p: 0.9 };
+    let system = folded_triplet(Some(metal), 0.0);
+    for (name, options) in [
+        ("top 5", GhostOptions::default()),
+        ("all", all()),
+        (
+            "top 5 and fourth order",
+            GhostOptions {
+                fourth_order_top_k: 5,
+                ..GhostOptions::default()
+            },
+        ),
+    ] {
+        let mut times: Vec<f64> = (0..21)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let analysis = RouteAnalysis::compute(&system, NM, &options).expect("analysis");
+                let time = start.elapsed().as_secs_f64() * 1e3;
+                assert!(!analysis.traced.is_empty());
+                time
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!("{name}: median {:.3} ms, fastest {:.3} ms", times[10], times[0]);
+    }
+}

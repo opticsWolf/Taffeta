@@ -972,7 +972,8 @@ fn screen(beam: &Beam, layout: &Layout<'_>, route: GhostRoute, main: &[RouteStep
     let last = placed.len() - 1;
     let hits = unblocked(&arrivals[last]);
     let spot = spot(&hits);
-    let power: f64 = hits.iter().flatten().map(|a| a.power).sum();
+    // An empty sum is −0, which would show in the result.
+    let power = hits.iter().flatten().map(|a| a.power).sum::<f64>() + 0.0;
     let image_area_mm2 = spot.map(|spot| {
         let mut spread = taffeta_core::nalgebra::Matrix2::<f64>::zeros();
         for a in hits.iter().flatten() {
