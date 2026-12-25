@@ -2963,6 +2963,12 @@ impl Batch {
         array1(py, self.results.iter().map(|result| result.delivered).collect())
     }
 
+    /// Energy taken from pumped elements, per ray; see `Tracer.with_gain`.
+    #[getter]
+    fn gained(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
+        array1(py, self.results.iter().map(|result| result.gained).collect())
+    }
+
     /// Energy removed at an optical surface that is not a detector, per ray.
     #[getter]
     fn absorbed(&self, py: Python<'_>) -> Py<numpy::PyArray1<f64>> {
@@ -4359,6 +4365,8 @@ pub struct Tracer {
     differential_cell_area: Option<f64>,
     /// Optional ADRRS weight-window configuration (M3).
     weight_window: Option<SeqWeightWindowConfig>,
+    /// The pumped elements, when there are any.
+    gain: Option<crate::gain::SceneGain>,
 }
 
 impl Tracer {
@@ -4373,6 +4381,9 @@ impl Tracer {
         }
         if let Some(ww) = &self.weight_window {
             tracer = tracer.with_weight_window(ww);
+        }
+        if let Some(gain) = &self.gain {
+            tracer = tracer.with_gain(gain.engine());
         }
         tracer
     }
@@ -4427,6 +4438,7 @@ impl Tracer {
             differentials: false,
             differential_cell_area: None,
             weight_window: None,
+            gain: None,
         }
     }
 
@@ -4445,6 +4457,23 @@ impl Tracer {
             differentials: self.differentials,
             differential_cell_area: self.differential_cell_area,
             weight_window: self.weight_window.clone(),
+            gain: self.gain.clone(),
+        }
+    }
+
+    /// Pumps elements of the scene, so light that crosses them is amplified.
+    ///
+    /// Every trace of this tracer applies the gain, except the control-variate
+    /// one, which refuses it.
+    #[must_use]
+    fn with_gain(&self, gain: &crate::gain::SceneGain) -> Self {
+        Self {
+            config: self.config.clone(),
+            guide: self.guide.clone(),
+            differentials: self.differentials,
+            differential_cell_area: self.differential_cell_area,
+            weight_window: self.weight_window.clone(),
+            gain: Some(gain.clone()),
         }
     }
 
@@ -4472,6 +4501,7 @@ impl Tracer {
             differentials: true,
             differential_cell_area: cell_area_mm2.or(self.differential_cell_area),
             weight_window: self.weight_window.clone(),
+            gain: self.gain.clone(),
         })
     }
 
@@ -4492,6 +4522,7 @@ impl Tracer {
             differentials: self.differentials,
             differential_cell_area: self.differential_cell_area,
             weight_window: Some(window.inner.clone()),
+            gain: self.gain.clone(),
         }
     }
 
@@ -6020,6 +6051,11 @@ pub struct HeroTraceBatch {
 
 #[pymethods]
 impl HeroTraceBatch {
+    /// Total energy taken from pumped elements; see `Tracer.with_gain`.
+    fn total_gained(&self) -> f64 {
+        self.results.iter().flat_map(|r| r.gained).sum()
+    }
+
     /// Total CIE `(X, Y, Z)` delivered across all detector hits.
     #[pyo3(signature = (observer="1931_2deg"))]
     fn total_xyz(&self, observer: &str) -> PyResult<(f64, f64, f64)> {
