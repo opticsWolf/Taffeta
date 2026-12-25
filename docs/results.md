@@ -2972,6 +2972,11 @@ gives single-error changes against Optiland matching to `1e-13 mm`, and to
 confirmed line-level explanation. The report's proposed test table keeps 12
 cases and 3 metrics at `1e-11 mm`.
 
+Since 2026-12-25 mounting errors of parts and groups, cement wedge and bond thickness
+are sampled too ([report](mounting-tolerances-report.md)). A triplet and a doublet agree
+with Optiland to `5.1e-14 mm`. With example mounting values the Cooke yield falls from
+0.782 to 0.281, and the decenter of a lens becomes the largest contributor.
+
 #### Reference values
 
 | Quantity | Value | Tolerance | Test | Commit |
@@ -3009,7 +3014,7 @@ own seed domain (`4974c6a3`); the old ones are in the
 | What was tried | Result | Impact | Decision | Source |
 |---|---|---|---|---|
 | Form-A power convention: parabolic height against exact axial sag | the plan's `Δc = 8·ΔPV/D²` is a parabola's height; axial sag is larger than the callout by `0.75 %` at R = 100, D = 20 mm and by `11 %` on the triplet's last surface (R = 16.4, D = 12 mm); Optiland uses exact axial sag there, and an interferometer measures along the normal | on steep surfaces the two conventions differ materially | parabolic rule kept for 0.2.x (decided 2026-12-24); a rule along the normal is studied as T8 | [T2–T4 report](t2-t4-tolerancing-report.md) §6 |
-| Unsupported or report-only callouts: mounting errors of parts, cement wedge and bond thickness, wavefront and slope callouts, lot variation, ISO 10110-11 defaults | no sampled mapping; each gives a `ToleranceFinding` | they are reported rather than silently dropped | documented limit | [T2–T4 report](t2-t4-tolerancing-report.md) §2, §6 |
+| Unsupported or report-only callouts: wavefront and slope callouts, lot variation, ISO 10110-11 defaults | no sampled mapping; each gives a `ToleranceFinding` | they are reported rather than silently dropped | documented limit | [T2–T4 report](t2-t4-tolerancing-report.md) §2, §6 |
 | Datums, test areas and geometry limits | a datum with its own centering callout is held nominal with a finding and Format 1 has no seating-face datum; test areas other than one centred circle leave form unsampled; a thickness that moves a surface sideways is unsampled; shapes without a single curvature (biconic, toroidal, roof, axicon, Fresnel) take no radius or power tolerance | limits of placement, form and datum sampling | documented limit | [T2–T4 report](t2-t4-tolerancing-report.md) §6; [T1 report](t1-perturbation-report.md) §2.2 |
 | Paraxial refocus with form errors | paraxial refocus is insensitive to irregularity | defocus compensation hides form error | use `BackFocus::Best` when form errors matter | [T2–T4 report](t2-t4-tolerancing-report.md) §6 |
 | Yield and percentile interval assumptions | Wilson yield and pooled order-statistic intervals assume independent trials; for scrambled Sobol runs these are nominal reference intervals; yield also reports standard error across independent scrambles | intervals are nominal for Sobol | documented limit | [T2–T4 report](t2-t4-tolerancing-report.md) §6 |

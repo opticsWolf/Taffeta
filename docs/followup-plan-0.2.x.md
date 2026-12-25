@@ -395,7 +395,9 @@ right column to become work.
 | | erectors moved to `AssemblyBuilder` | the builder gains air gaps; the oracle passes as they are |
 | | tunnelling through thin air gaps between solids | a cube or prism with a gap near one wavelength |
 | | P4 concave solids, sequential wedge presets | a real part |
-| Tolerancing | mounting errors, cement wedge, bond thickness | the owner wants the assembly layer. This is the most useful next step here |
+| Tolerancing | paraxial aiming that follows a decentered stop; real aiming does | a design with the stop on a decentered lens |
+| | errors of the image sensor | a camera is toleranced |
+| | sourced standard values and costs for mounts | the owner has workshop data |
 | | slope and wavefront callouts, lot variation, ISO 10110-11 defaults, other test areas, seating datum | a drawing uses them; each gives a finding today |
 | | radius and power on toroidal and freeform shapes | a design with such a surface |
 | | power rule for aspheres measured along the normal | after decision 4 |

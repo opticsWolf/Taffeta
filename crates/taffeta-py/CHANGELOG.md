@@ -52,6 +52,11 @@ owner to take.
 
 ### Tolerancing
 
+- **Mounting errors are sampled.** Tilt, decenter, axial position and roll of parts and of
+  groups of parts, cement wedge and bond thickness work in sensitivities, Monte Carlo,
+  yield, refocus and, with a rule from the caller, in budgets. Documents that state such
+  tolerances give a lower yield than before; `ToleranceOptions(mounting="reported")` gives
+  the old results. `ToleranceOptions` also has `roll`.
 - **`ToleranceModel.from_file(path)`** and **`from_text(text)`** read the ISO 10110
   tolerances of a `taffeta.component/1` or `taffeta.assembly/1` document. They are
   the first readers of Format 1 documents in Python. Every callout becomes a
@@ -182,6 +187,8 @@ owner to take.
 
 ### Format 1 documents
 
+- An assembly can carry **`groups`**, and mounting tolerances have **`roll_arcmin`** and
+  **`pivot_mm`**. All are optional.
 - **`ComponentDocument`** and **`AssemblyDocument`** read, check, edit, build and write
   `taffeta.component/1` and `taffeta.assembly/1` documents. `read_document` and
   `parse_document` choose the class from the `format` tag. Editing goes through
