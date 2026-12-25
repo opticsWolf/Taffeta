@@ -6,8 +6,8 @@
 use serde_json::{Value, json};
 use taffeta::tolerance::{
     BackFocus, CenteringSampling, Compensator, Distribution, Evaluation, IrregularityModel, MeltCorrelation, Metric,
-    MetricRays, MonteCarlo, MtfDirection, NoCompensation, PowerRule, Requirement, SensitivityReport, Tolerance,
-    ToleranceFindingKind, ToleranceKind, ToleranceModel, ToleranceOptions,
+    MetricRays, MonteCarlo, MountingErrors, MtfDirection, NoCompensation, PowerRule, Requirement, SensitivityReport,
+    Tolerance, ToleranceFindingKind, ToleranceKind, ToleranceModel, ToleranceOptions,
 };
 use taffeta::{ExportOptions, export_system};
 use taffeta_core::Aperture;
@@ -385,7 +385,51 @@ fn the_shipped_doublet_gives_every_callout_a_tolerance_or_a_finding() {
         ComponentRef::Path { path } => serde_json::from_str(&read(path)).ok(),
         _ => None,
     };
-    let model = ToleranceModel::from_assembly(&assembly, &load, &presets(), &ToleranceOptions::default()).unwrap();
+    let read_with = |mounting| {
+        let options = ToleranceOptions {
+            mounting,
+            ..ToleranceOptions::default()
+        };
+        ToleranceModel::from_assembly(&assembly, &load, &presets(), &options).unwrap()
+    };
+    let (full, model) = (read_with(MountingErrors::Sampled), read_with(MountingErrors::Reported));
+    // The assembly's own errors come after those of the parts.
+    let parts = model.tolerances().len();
+    assert_eq!(&full.tolerances()[..parts], model.tolerances());
+    let mounting: Vec<_> = full.tolerances()[parts..]
+        .iter()
+        .map(|t| (t.kind, t.path.as_str()))
+        .collect();
+    assert_eq!(
+        mounting,
+        [
+            (
+                ToleranceKind::MountTilt,
+                "instances[L1].tolerances.centering.tilt_arcmin"
+            ),
+            (
+                ToleranceKind::CementWedge,
+                "interfaces[0].tolerances.cement_wedge_arcmin"
+            ),
+            (
+                ToleranceKind::BondThickness,
+                "interfaces[0].tolerances.bond_thickness_mm"
+            ),
+        ]
+    );
+    let found: Vec<_> = full.findings().iter().map(|f| (f.kind, f.path.as_str())).collect();
+    use ToleranceFindingKind::{Check, DoubleCounted, NotMapped};
+    assert_eq!(
+        found,
+        [
+            (NotMapped, "tolerances.wavefront"),
+            (DoubleCounted, "instances[L2].tolerances.centering.tilt_arcmin"),
+            (DoubleCounted, "instances[L2].tolerances.axial_mm"),
+            (Check, "interfaces[0].tolerances.cement_wedge_arcmin"),
+        ]
+    );
+
+    // Without mounting errors every one of them is a finding.
     let sampled: Vec<_> = model.tolerances().iter().map(|t| (t.kind, t.path.as_str())).collect();
     assert_eq!(
         sampled,
@@ -410,7 +454,6 @@ fn the_shipped_doublet_gives_every_callout_a_tolerance_or_a_finding() {
         ]
     );
     let found: Vec<_> = model.findings().iter().map(|f| (f.kind, f.path.as_str())).collect();
-    use ToleranceFindingKind::NotMapped;
     assert_eq!(
         found,
         [

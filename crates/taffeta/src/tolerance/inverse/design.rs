@@ -2,8 +2,9 @@
 
 use taffeta_core::material::MaterialLibrary;
 use taffeta_io::document::{
-    AssemblyDocument, BulkTolerances, Centering, ComponentDocument, ComponentRef, Datum, Diagnostic, FormTolerances,
-    MediumRef, PlusMinus, SurfaceTolerances, TolerancingStandard, validate_assembly_with, validate_component,
+    AssemblyDocument, BulkTolerances, Centering, ComponentDocument, ComponentRef, Datum, Datums, Diagnostic,
+    FormTolerances, InstanceTolerances, InterfaceKind, MediumRef, PlusMinus, SurfaceTolerances, TolerancingStandard,
+    validate_assembly_with, validate_component,
 };
 
 use crate::document::component_of;
@@ -32,9 +33,11 @@ enum Slot {
     Inline(usize),
     /// This entry of the named parts.
     Part(usize),
+    /// The assembly itself, not a component.
+    Assembly,
 }
 
-/// Where in a component a callout is written.
+/// Where in a component, or in the assembly, a callout is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     /// The tolerances of a surface.
@@ -45,6 +48,12 @@ enum Place {
     Bulk,
     /// The centre thickness of a singlet.
     CentreThickness,
+    /// The place of this instance.
+    Instance(usize),
+    /// The place of this group.
+    Group(usize),
+    /// The joint of this interface.
+    Joint(usize),
 }
 
 /// One callout a budget can set. It is one number on the drawings, and may be
@@ -231,6 +240,19 @@ impl Design {
                 });
             }
         }
+        if let Self::Assembly { assembly, .. } = self {
+            found.extend(
+                mounting_places(assembly)
+                    .into_iter()
+                    .map(|(prefix, kind, place)| Callout {
+                        kind,
+                        paths: vec![format!("{prefix}{}", field_path(kind, place))],
+                        stated: stated_mounting(assembly, kind, place),
+                        radius_mm: None,
+                        places: vec![(Slot::Assembly, place)],
+                    }),
+            );
+        }
         found
     }
 
@@ -239,7 +261,9 @@ impl Design {
     pub(super) fn write(&mut self, callout: &Callout, value: f64) -> Option<String> {
         let mut added = None;
         for &(slot, place) in &callout.places {
-            if let Some(component) = self.at_mut(slot) {
+            if let (Self::Assembly { assembly, .. }, Slot::Assembly) = (&mut *self, slot) {
+                added = write_mounting(assembly, callout.kind, place, value).or(added);
+            } else if let Some(component) = self.at_mut(slot) {
                 added = write(component, callout.kind, place, value).or(added);
             }
         }
@@ -307,18 +331,123 @@ fn field_path(kind: ToleranceKind, place: Place) -> String {
         ToleranceKind::Power => "form.power_fringes",
         ToleranceKind::Irregularity => "form.irregularity_fringes",
         ToleranceKind::RotationalIrregularity => "form.rot_sym_fringes",
-        ToleranceKind::Tilt => "centering.tilt_arcmin",
-        ToleranceKind::Decenter => "centering.decenter_mm",
+        ToleranceKind::Tilt | ToleranceKind::MountTilt => "centering.tilt_arcmin",
+        ToleranceKind::Decenter | ToleranceKind::MountDecenter => "centering.decenter_mm",
         ToleranceKind::Thickness => "to_next_mm",
         ToleranceKind::Index => "delta_n",
         ToleranceKind::AbbeNumber => "delta_vd_pct",
+        ToleranceKind::AxialPosition => "axial_mm",
+        ToleranceKind::Roll => "roll_arcmin",
+        ToleranceKind::CementWedge => "cement_wedge_arcmin",
+        ToleranceKind::BondThickness => "bond_thickness_mm",
     };
     match place {
         Place::Surface(face) => format!("surfaces[{face}].tolerances.{field}"),
         Place::Gap(gap) => format!("surfaces[{gap}].medium_after.tolerances.{field}"),
         Place::Bulk => format!("medium.tolerances.{field}"),
         Place::CentreThickness => "tolerances.center_thickness_mm".into(),
+        Place::Instance(_) | Place::Group(_) | Place::Joint(_) => format!("tolerances.{field}"),
     }
+}
+
+/// The mounting callouts an assembly has room for, with the path in front.
+fn mounting_places(assembly: &AssemblyDocument) -> Vec<(String, ToleranceKind, Place)> {
+    const PLACED: [ToleranceKind; 4] = [
+        ToleranceKind::MountTilt,
+        ToleranceKind::MountDecenter,
+        ToleranceKind::AxialPosition,
+        ToleranceKind::Roll,
+    ];
+    let instances = assembly.instances.iter().enumerate().flat_map(|(index, instance)| {
+        PLACED.map(|kind| (format!("instances[{}].", instance.id), kind, Place::Instance(index)))
+    });
+    let joints = assembly
+        .interfaces
+        .iter()
+        .enumerate()
+        .filter(|(_, interface)| interface.kind == InterfaceKind::Cemented)
+        .flat_map(|(index, _)| {
+            [ToleranceKind::CementWedge, ToleranceKind::BondThickness]
+                .map(|kind| (format!("interfaces[{index}]."), kind, Place::Joint(index)))
+        });
+    let groups =
+        assembly.groups.iter().enumerate().flat_map(|(index, group)| {
+            PLACED.map(|kind| (format!("groups[{}].", group.id), kind, Place::Group(index)))
+        });
+    instances.chain(joints).chain(groups).collect()
+}
+
+/// The half band an assembly states for one mounting callout.
+fn stated_mounting(assembly: &AssemblyDocument, kind: ToleranceKind, place: Place) -> Option<f64> {
+    let half = |band: &PlusMinus| 0.5 * (band.plus - band.minus_or_symmetric());
+    let placed = match place {
+        Place::Instance(index) => assembly.instances[index].tolerances.as_ref()?,
+        Place::Group(index) => assembly.groups[index].tolerances.as_ref()?,
+        Place::Joint(index) => {
+            let joint = assembly.interfaces[index].tolerances.as_ref()?;
+            return match kind {
+                ToleranceKind::CementWedge => joint.cement_wedge_arcmin,
+                _ => joint.bond_thickness_mm.as_ref().map(half),
+            };
+        }
+        _ => return None,
+    };
+    match kind {
+        ToleranceKind::MountTilt => placed.centering.as_ref()?.tilt_arcmin,
+        ToleranceKind::MountDecenter => placed.centering.as_ref()?.decenter_mm,
+        ToleranceKind::AxialPosition => placed.axial_mm.as_ref().map(half),
+        ToleranceKind::Roll => placed.roll_arcmin,
+        _ => None,
+    }
+}
+
+/// Writes one mounting callout. Returns the name of a datum it had to add.
+fn write_mounting(assembly: &mut AssemblyDocument, kind: ToleranceKind, place: Place, value: f64) -> Option<String> {
+    let AssemblyDocument {
+        instances,
+        interfaces,
+        groups,
+        datums,
+        ..
+    } = assembly;
+    let placed: &mut InstanceTolerances = match place {
+        Place::Instance(index) => instances[index].tolerances.get_or_insert_default(),
+        Place::Group(index) => groups[index].tolerances.get_or_insert_default(),
+        Place::Joint(index) => {
+            let joint = interfaces[index].tolerances.get_or_insert_default();
+            match kind {
+                ToleranceKind::CementWedge => joint.cement_wedge_arcmin = Some(value),
+                _ => symmetric(&mut joint.bond_thickness_mm, value),
+            }
+            return None;
+        }
+        _ => return None,
+    };
+    let mut added = None;
+    match kind {
+        ToleranceKind::AxialPosition => symmetric(&mut placed.axial_mm, value),
+        ToleranceKind::Roll => placed.roll_arcmin = Some(value),
+        _ => {
+            let centering = placed.centering.get_or_insert_with(|| {
+                let (datum_ref, is_new) = datum_among(datums, [&Datum::MechanicalAxis, &Datum::OuterCylinder]);
+                if is_new {
+                    datums.insert(datum_ref.clone(), Datum::MechanicalAxis);
+                    added = Some(datum_ref.clone());
+                }
+                Centering {
+                    tilt_arcmin: None,
+                    decenter_mm: None,
+                    datum_ref,
+                }
+            });
+            if kind == ToleranceKind::MountTilt {
+                centering.tilt_arcmin = Some(value);
+            } else {
+                centering.decenter_mm = Some(value);
+            }
+        }
+    }
+    added
 }
 
 fn glass_value(medium: &MediumRef, kind: ToleranceKind) -> Option<f64> {
@@ -340,6 +469,7 @@ fn stated(component: &ComponentDocument, kind: ToleranceKind, place: Place) -> O
             return component.tolerances.as_ref()?.center_thickness_mm.as_ref().map(half);
         }
         Place::Surface(face) => face,
+        Place::Instance(_) | Place::Group(_) | Place::Joint(_) => return None,
     };
     let tolerances = component.surfaces[face].tolerances.as_ref()?;
     let form = tolerances.form.as_ref();
@@ -359,7 +489,8 @@ fn stated(component: &ComponentDocument, kind: ToleranceKind, place: Place) -> O
         }
         ToleranceKind::Tilt => tolerances.centering.as_ref()?.tilt_arcmin,
         ToleranceKind::Decenter => tolerances.centering.as_ref()?.decenter_mm,
-        ToleranceKind::Index | ToleranceKind::AbbeNumber => None,
+        // A glass or the assembly states these.
+        _ => None,
     }
 }
 
@@ -398,6 +529,7 @@ fn write(component: &mut ComponentDocument, kind: ToleranceKind, place: Place, v
             return None;
         }
         Place::Surface(face) => face,
+        Place::Instance(_) | Place::Group(_) | Place::Joint(_) => return None,
     };
     let mut added = None;
     if matches!(kind, ToleranceKind::Tilt | ToleranceKind::Decenter)
@@ -406,7 +538,7 @@ fn write(component: &mut ComponentDocument, kind: ToleranceKind, place: Place, v
             .as_ref()
             .is_none_or(|tolerances| tolerances.centering.is_none())
     {
-        let (datum_ref, is_new) = centering_datum(component);
+        let (datum_ref, is_new) = datum_among(&component.datums, [&Datum::OuterCylinder, &Datum::MechanicalAxis]);
         if is_new {
             component.datums.insert(datum_ref.clone(), Datum::OuterCylinder);
             added = Some(datum_ref.clone());
@@ -445,7 +577,8 @@ fn write(component: &mut ComponentDocument, kind: ToleranceKind, place: Place, v
                 }
             }
         }
-        ToleranceKind::Index | ToleranceKind::AbbeNumber => {}
+        // A glass or the assembly holds these.
+        _ => {}
     }
     added
 }
@@ -458,18 +591,18 @@ fn surface(component: &mut ComponentDocument, face: usize) -> &mut SurfaceTolera
 }
 
 /// The datum a new centering callout refers to, and whether it has to be added:
-/// the outer cylinder, or the mechanical axis when the part names only that.
-fn centering_datum(component: &ComponentDocument) -> (String, bool) {
+/// the first of `wanted` that a document names, or else a name that is free.
+fn datum_among(datums: &Datums, wanted: [&Datum; 2]) -> (String, bool) {
     let named = |wanted: &Datum| {
-        let mut datums = component.datums.iter();
+        let mut datums = datums.iter();
         datums.find(|(_, datum)| *datum == wanted).map(|(name, _)| name.clone())
     };
-    if let Some(name) = named(&Datum::OuterCylinder).or_else(|| named(&Datum::MechanicalAxis)) {
+    if let Some(name) = wanted.into_iter().find_map(named) {
         return (name, false);
     }
     let free = ('A'..='Z')
         .map(String::from)
         .chain((1..).map(|n| format!("D{n}")))
-        .find(|name| !component.datums.contains_key(name));
+        .find(|name| !datums.contains_key(name));
     (free.unwrap_or_default(), true)
 }

@@ -34,7 +34,7 @@ pub mod tolerances;
 pub mod validate;
 
 pub use assembly::{
-    AssemblyDocument, AssemblyFormat, CoatingPolicy, ComponentRef, FrameSpec, ImageSpec, InstanceSpec,
+    AssemblyDocument, AssemblyFormat, CoatingPolicy, ComponentRef, FrameSpec, GroupSpec, ImageSpec, InstanceSpec,
     InstanceTolerances, InterfaceCoatings, InterfaceKind, InterfaceSpec, InterfaceTolerances, ObjectSpec, RelationKind,
     RelationSpec, SurfaceAddress, SurfaceSelector,
 };

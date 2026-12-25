@@ -719,6 +719,7 @@ fn assembly_document(
         image: ends.image,
         instances,
         interfaces: Vec::new(),
+        groups: Vec::new(),
         light_path,
         tolerances: None,
         fabrication: None,

@@ -180,10 +180,34 @@ def test_settings_that_cannot_be_used_say_why() -> None:
             search.solve(singlet())
 
 
+def test_a_mounting_error_is_budgeted_only_with_a_rule() -> None:
+    """Without one a stated callout stays as stated; with one it is chosen."""
+    lens = {"id": "L", "component": {"inline": SINGLET}, "frame": {"decenter_mm": [0, 0, 0]}}
+    lens["tolerances"] = {"centering": {"tilt_arcmin": 2.0, "datum_ref": "M"}}
+    assembly = taffeta.AssemblyDocument.from_dict(
+        {
+            "format": "taffeta.assembly/1",
+            "name": "mounted singlet",
+            "datums": {"M": {"kind": "mechanical_axis"}},
+            "instances": [lens],
+        }
+    )
+    path = "instances[L].tolerances.centering.tilt_arcmin"
+    run = focal_length_run(1.0)
+    plain = taffeta.InverseTolerancing(run, 0.8).solve(assembly)
+    assert {e.path: e.status for e in plain.entries if e.kind == "mount_tilt"} == {path: "stated"}
+    ruled = taffeta.InverseTolerancing(run, 0.8, kinds={"mount_tilt": taffeta.BudgetRule(cost=2.0)})
+    (entry,) = [e for e in ruled.solve(assembly).entries if e.kind == "mount_tilt"]
+    assert (entry.path, entry.status, entry.cost) == (path, "budgeted", 2.0)
+
+
 def test_the_standard_values_are_one_table() -> None:
     """Every kind has its ladder, its defaults and its source."""
     table = taffeta.standard_values()
-    assert len(table) == 9
+    assert len(table) == 15
+    # What a mount can hold has no source, and the table says so.
+    mounting = {"mount_tilt", "mount_decenter", "axial_position", "roll", "cement_wedge", "bond_thickness"}
+    assert {kind for kind, row in table.items() if row.source.startswith("provisional")} == mounting
     for kind, row in table.items():
         assert row.kind == kind and row.source
         assert row.values == sorted(row.values, reverse=True)

@@ -91,6 +91,12 @@ impl MonteCarlo {
     /// first. The tolerances it ranks highest get the Sobol dimensions and the
     /// rest are pseudo-random.
     ///
+    /// The errors of the parts are served first and the
+    /// [mounting errors](crate::tolerance::ToleranceKind::is_mounting) get
+    /// what they leave. So a part is drawn the same with and without mounting
+    /// tolerances in the document, and two such runs can be compared build by
+    /// build.
+    ///
     /// # Errors
     /// Settings that cannot be run, or a nominal system that cannot be measured.
     pub fn prepare<'a>(&'a self, model: &'a ToleranceModel) -> Result<MonteCarloRun<'a>> {
@@ -121,10 +127,36 @@ impl MonteCarlo {
             Sequence::Pseudo => 0,
             Sequence::Sobol => MAX_SOBOL_DIMS,
         };
-        let order = if self.sequence == Sequence::Sobol && model.dimensions() > MAX_SOBOL_DIMS {
-            SensitivityReport::with(model, &prepared).order()
+        let (parts, mounts): (Vec<usize>, Vec<usize>) =
+            (0..model.tolerances().len()).partition(|&index| !model.tolerances()[index].kind.is_mounting());
+        let dimensions =
+            |group: &[usize]| -> usize { group.iter().map(|&index| model.tolerances()[index].dimensions()).sum() };
+        let part_dimensions = dimensions(&parts);
+        let ranked = |group: &[usize], report: &SensitivityReport| -> Vec<usize> {
+            // Shares are taken within the group, so the other does not shift them.
+            let own = SensitivityReport {
+                nominal: report.nominal.clone(),
+                entries: report
+                    .entries
+                    .iter()
+                    .filter(|entry| group.contains(&entry.tolerance))
+                    .cloned()
+                    .collect(),
+            };
+            let mut order = own.order();
+            order.retain(|index| group.contains(index));
+            order
+        };
+        let order: Vec<usize> = if self.sequence == Sequence::Sobol && model.dimensions() > MAX_SOBOL_DIMS {
+            let report = SensitivityReport::with(model, &prepared);
+            let parts = if part_dimensions > MAX_SOBOL_DIMS {
+                ranked(&parts, &report)
+            } else {
+                parts
+            };
+            [parts, ranked(&mounts, &report)].concat()
         } else {
-            (0..model.tolerances().len()).collect()
+            [parts, mounts].concat()
         };
         // Each tolerance is wholly in one sequence, so its own dimensions match.
         let mut slots = vec![Slot::default(); model.tolerances().len()];

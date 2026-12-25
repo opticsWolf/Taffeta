@@ -4586,11 +4586,17 @@ class ToleranceOptions:
         power: PowerRule | None = None,
         melt: MeltCorrelation | None = None,
         coatings: abc.Mapping[str, LayerStack] | None = None,
+        roll: Distribution | None = None,
+        mounting: str = "sampled",
     ) -> None:
         """Every argument left out keeps the engine's default.
 
         ``coatings`` maps the coating names a document may refer to onto stacks.
         A reference that is restricted to one catalogue does not find them.
+
+        ``mounting`` is ``"sampled"``, the default, or ``"reported"``: the
+        mounting and joint tolerances of an assembly then only become findings,
+        and every part sits at its nominal place.
         """
 
     @property
@@ -4599,7 +4605,7 @@ class ToleranceOptions:
 
     @property
     def thickness(self) -> Distribution:
-        """Distribution of thickness tolerances."""
+        """Distribution of thickness, axial position and bond tolerances."""
 
     @property
     def form(self) -> Distribution:
@@ -4611,7 +4617,7 @@ class ToleranceOptions:
 
     @property
     def centering(self) -> CenteringSampling:
-        """How centering errors are drawn."""
+        """How centering errors are drawn, those of a mounting included."""
 
     @property
     def irregularity(self) -> IrregularityModel:
@@ -4624,6 +4630,14 @@ class ToleranceOptions:
     @property
     def melt(self) -> MeltCorrelation:
         """Which elements share a melt."""
+
+    @property
+    def roll(self) -> Distribution:
+        """Distribution of the roll of parts and groups about their axis."""
+
+    @property
+    def mounting(self) -> str:
+        """``"sampled"`` or ``"reported"``."""
 
 class ToleranceFinding:
     """One callout that is not sampled, or not traced, exactly as written."""
@@ -4662,7 +4676,11 @@ class Tolerance:
     def kind(self) -> str:
         """``"radius"``, ``"power"``, ``"irregularity"``,
         ``"rotational_irregularity"``, ``"tilt"``, ``"decenter"``,
-        ``"thickness"``, ``"index"`` or ``"abbe_number"``."""
+        ``"thickness"``, ``"index"`` or ``"abbe_number"`` for an error of a part.
+
+        ``"mount_tilt"``, ``"mount_decenter"``, ``"axial_position"`` or ``"roll"``
+        for a part or a group in its mount, ``"cement_wedge"`` or
+        ``"bond_thickness"`` for a cemented joint."""
 
     @property
     def path(self) -> str:
@@ -5312,6 +5330,9 @@ class InverseTolerancing:
         A budget passes when the lower end of the yield's interval reaches
         ``required_yield``. ``kinds`` has rules by :attr:`Tolerance.kind`, and
         ``callouts`` by :attr:`BudgetEntry.path`, which goes first.
+        Mounting errors and joints are chosen only where a rule names their kind
+        or their path; otherwise they stay as stated. Their standard values are
+        provisional.
         ``max_trials`` counts the trials of all rounds. At least two rounds are
         needed.
         """
