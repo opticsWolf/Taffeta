@@ -45,8 +45,12 @@ const SYMMETRIES: usize = 3;
 
 fn symmetry(kind: ToleranceKind) -> usize {
     match kind {
-        ToleranceKind::Tilt | ToleranceKind::Decenter => 1,
-        ToleranceKind::Irregularity => 2,
+        ToleranceKind::Tilt
+        | ToleranceKind::Decenter
+        | ToleranceKind::MountTilt
+        | ToleranceKind::MountDecenter
+        | ToleranceKind::CementWedge => 1,
+        ToleranceKind::Irregularity | ToleranceKind::Roll => 2,
         _ => 0,
     }
 }

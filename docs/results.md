@@ -2916,11 +2916,15 @@ power and an oblique beam covers a larger footprint; `Obliquity::Cosine` is an
 additional pixel acceptance. All numbers below are from the
 [D1 sensor report](d1-sensor-report.md), which records 11 passing sensor tests.
 
-Limits: polarized point hits on a plain, planar absorbing detector with one
-fixed normal; curved sensors are outside this implementation. Polygon beams and
+Limits: polarized point hits on a plain absorbing detector. Since
+[curved sensors](curved-sensor-report.md) it may be any smooth built-in shape, read in
+the tangent plane at each hit, with true cell areas. Coherent sums still need a flat
+detector. Polygon beams and
 coherent sums go through `CoherenceDetector::with_sensor` (§5.34). Python has both since 2026-12-24. For 100 000 hits
 it takes 21.0 ms bare, against 14.5 ms for the Stokes eyebox, and 497 ms with a film on a
-30° cone, where every new angle is solved ([F7](f7-measurements-report.md)). The
+30° cone, where every new angle is solved ([F7](f7-measurements-report.md)).
+`EntranceLut` replaces the solve with a table. At 128 angle intervals and 2 nm the maps
+differ by at most 4.1e-5 of the incident power. Its run time is not measured yet. The
 sensor evaluates its own optional interface response, with wavelength a caller
 argument. Mosaic recovery assumes one Stokes vector and uniform illumination
 across the tile, with no demosaicing or response inversion; recovered Stokes
@@ -2951,7 +2955,7 @@ No throughput measurement was taken (D1 report §4).
 
 | What was tried | Result | Impact | Decision | Source |
 |---|---|---|---|---|
-| Polygon beams, coherent sums and curved sensors | `SensorMap` takes only polarized point hits on a plain planar absorber | polygon beams and coherent sums need the coherent detector | beams and coherent sums done in `CoherenceDetector::with_sensor` (§5.34); curved sensors not planned | [D1 sensor report](d1-sensor-report.md) §4, §5 |
+| Polygon beams, coherent sums and curved sensors | `SensorMap` takes only polarized point hits on a plain planar absorber | polygon beams and coherent sums need the coherent detector | beams and coherent sums done in `CoherenceDetector::with_sensor` (§5.34); curved sensors done for `SensorMap`, not for coherent sums ([report](curved-sensor-report.md)) | [D1 sensor report](d1-sensor-report.md) §4, §5 |
 | Mosaic demosaicing and response inversion | not implemented; recovery assumes one Stokes vector and uniform illumination across the tile | polarimetric recovery is limited to a uniformly lit tile, and recovered Stokes describes the in-plane field | documented limit | [D1 sensor report](d1-sensor-report.md) §4 |
 | Absorbing sensor media | normalized complex refracted p axis; tested since 2026-12-24 for `4.15 + 0.044i` and `0.6 + 3i`, 0–80° | worst error `1.1e-15` | verified | [small-items report](followup-small-items-report.md) b |
 | Throughput | 1.2–1.5 times the Stokes eyebox when bare; 28 times with a film at mixed angles | about 5 µs a hit for the film | measured 2026-12-24; a `CoatingLut` as the response should help and is not timed | [F7 benches](f7-measurements-report.md); [Python detectors](f6-python-detectors-coatings-report.md) |
@@ -2967,6 +2971,11 @@ gives single-error changes against Optiland matching to `1e-13 mm`, and to
 `2.8e-9 mm` for a tilt of the stop surface; the stop-tilt difference has no
 confirmed line-level explanation. The report's proposed test table keeps 12
 cases and 3 metrics at `1e-11 mm`.
+
+Since 2026-12-25 mounting errors of parts and groups, cement wedge and bond thickness
+are sampled too ([report](mounting-tolerances-report.md)). A triplet and a doublet agree
+with Optiland to `5.1e-14 mm`. With example mounting values the Cooke yield falls from
+0.782 to 0.281, and the decenter of a lens becomes the largest contributor.
 
 #### Reference values
 
@@ -3005,7 +3014,7 @@ own seed domain (`4974c6a3`); the old ones are in the
 | What was tried | Result | Impact | Decision | Source |
 |---|---|---|---|---|
 | Form-A power convention: parabolic height against exact axial sag | the plan's `Δc = 8·ΔPV/D²` is a parabola's height; axial sag is larger than the callout by `0.75 %` at R = 100, D = 20 mm and by `11 %` on the triplet's last surface (R = 16.4, D = 12 mm); Optiland uses exact axial sag there, and an interferometer measures along the normal | on steep surfaces the two conventions differ materially | parabolic rule kept for 0.2.x (decided 2026-12-24); a rule along the normal is studied as T8 | [T2–T4 report](t2-t4-tolerancing-report.md) §6 |
-| Unsupported or report-only callouts: mounting errors of parts, cement wedge and bond thickness, wavefront and slope callouts, lot variation, ISO 10110-11 defaults | no sampled mapping; each gives a `ToleranceFinding` | they are reported rather than silently dropped | documented limit | [T2–T4 report](t2-t4-tolerancing-report.md) §2, §6 |
+| Unsupported or report-only callouts: wavefront and slope callouts, lot variation, ISO 10110-11 defaults | no sampled mapping; each gives a `ToleranceFinding` | they are reported rather than silently dropped | documented limit | [T2–T4 report](t2-t4-tolerancing-report.md) §2, §6 |
 | Datums, test areas and geometry limits | a datum with its own centering callout is held nominal with a finding and Format 1 has no seating-face datum; test areas other than one centred circle leave form unsampled; a thickness that moves a surface sideways is unsampled; shapes without a single curvature (biconic, toroidal, roof, axicon, Fresnel) take no radius or power tolerance | limits of placement, form and datum sampling | documented limit | [T2–T4 report](t2-t4-tolerancing-report.md) §6; [T1 report](t1-perturbation-report.md) §2.2 |
 | Paraxial refocus with form errors | paraxial refocus is insensitive to irregularity | defocus compensation hides form error | use `BackFocus::Best` when form errors matter | [T2–T4 report](t2-t4-tolerancing-report.md) §6 |
 | Yield and percentile interval assumptions | Wilson yield and pooled order-statistic intervals assume independent trials; for scrambled Sobol runs these are nominal reference intervals; yield also reports standard error across independent scrambles | intervals are nominal for Sobol | documented limit | [T2–T4 report](t2-t4-tolerancing-report.md) §6 |
@@ -3046,7 +3055,7 @@ which is `55` for ten surfaces. On a quiet machine on 2026-12-24 the screen took
 | Published doublet reference | the one paper found lacks the prescription, so it could not be checked; Optiland agrees on all 18 ghosts of a doublet and a triplet, to 2.1e-11 mm and 3.1e-13 in polarized power | reference rests on hand-derived conjugates, the non-sequential engine and Optiland | accepted; no published doublet number | [ghost analysis report](ghost-analysis-report.md) §"Incomplete or not covered" |
 | Fourth order | opt-in with `GhostOptions::fourth_order_top_k`; the doublet's eight agree with Optiland to 3.8e-12 mm and 2.5e-13 in polarized power | matters where surfaces reflect strongly | done 2026-12-25; sixth order and above not built | [ghost analysis report](ghost-analysis-report.md) |
 | Polarized reflectance | `GhostOptions::polarization` carries the field through every coating; the default is the mean of s and p at every surface | matters for a polarized laser at steep incidence | done 2026-12-25; the on-axis screen keeps the mean | [ghost analysis report](ghost-analysis-report.md) |
-| Refused systems | mirrors, gratings, thin lenses, gradient media, negative gaps, carried or surface-local coordinate breaks, and astigmatic lenses are refused; coating-query errors propagate | scope of the model is rotationally symmetric refracting lenses | documented limit | [ghost analysis report](ghost-analysis-report.md) |
+| Mirrors, gratings, tilts, thin lenses, gradient media | `RouteAnalysis`: 350 routes with light in five systems match the non-sequential engine to 5e-15 in power and 6e-13 mm; eight mirror ghosts match Optiland to 4.1e-12 and 3.0e-13 | `GhostAnalysis` still refuses these systems and names the new analysis | done 2026-12-25; not timed; surfaces that both transmit and reflect as intended (pancake lenses, beam splitters) are refused | [ghost analysis report](ghost-analysis-report.md) |
 | Field, pupil and intensity limits | the paraxial screen is on-axis and `GhostOptions::field` moves real rays only; the default launch fills the nominal entrance pupil, and `beam_radius_mm` adds the light around it that the stop blocks on the direct path; the ray-tube peak is grid dependent and capped by a diffraction estimate; the damage finding is a concentration flag with no material threshold | findings are places to check, not damage verdicts | documented limit | [ghost analysis report](ghost-analysis-report.md); [follow-up register](implementation-0.2.0-worker-followups.md) §A7 |
 | Python binding | `GhostAnalysis`, `GhostScreen`, `GhostOptions` and `ghost_system` | 1580 floats equal Rust's | done 2026-12-24 | [Python ghosts](f6-python-ghosts-assemblies-report.md) |
 

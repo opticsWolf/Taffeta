@@ -1,10 +1,10 @@
-//! A projecting sensor: what a flat polarization-sensitive detector measures.
+//! A projecting sensor: what a polarization-sensitive detector measures.
 //!
 //! [`Eyebox::stokes_map`](crate::Eyebox::stokes_map) answers "what polarization
 //! arrives": it rotates each hit's field into the detector axes and keeps all
 //! of its power. This module is the opt-in alternative that answers "what does
-//! a flat sensor read". It keeps only the field component lying *in* the
-//! detector plane and books the axial rest as projected away. Nothing here runs
+//! a sensor read". It keeps only the field component lying *in* the detector
+//! surface and books the axial rest as projected away. Nothing here runs
 //! unless a caller builds a [`SensorMap`] or gives a
 //! [`CoherenceDetector`](crate::CoherenceDetector) a sensor.
 //!
@@ -39,17 +39,36 @@
 //! incidence that is the eyebox's rotation frame. For arrival along `−z` the
 //! eyebox reads in `(x, −y)`, so its `S₂` and `S₃` have the opposite sign there.
 //!
+//! # Curved detectors
+//!
+//! A [`SensorMap`] also stands on a curved detector, for example the retina of an
+//! eye model. Everything above then refers to the **tangent plane at the hit**:
+//! the incidence angle, `ŝ` and `p̂`, the projection, the film, the obliquity, and
+//! the axes `(x, y)` of the analyzers and Stokes vectors. How the axes are carried
+//! over the surface, and which shapes are supported, is described in
+//! [`sensor_surface`](crate::sensor_surface).
+//!
+//! The cells hold *power*. What their two axes measure is chosen with
+//! [`SensorMap::with_coordinates`], and [`SensorMap::irradiance_map`] divides by
+//! the true area of the surface in each cell. On a curved detector equal cells do
+//! not have equal areas, so evenness has to be judged on the irradiance.
+//!
+//! The model is local: a cell is treated as flat, and light that a real sensor
+//! would scatter from one side of the bowl to the other is not followed.
+//!
 //! # Interference
 //!
 //! In a [`SensorMap`] every hit adds its *power* response, so no two hits
 //! interfere, whatever their wavelength, source point or launch state.
 //! [`CoherenceDetector::with_sensor`](crate::CoherenceDetector::with_sensor)
-//! applies the same model to polygon beams before their fields are summed.
+//! applies the same model to polygon beams before their fields are summed. It
+//! needs a flat detector.
 
 use std::sync::Arc;
 
 use taffeta_core::coating::Coating;
 use taffeta_core::fresnel::{self, Index};
+use taffeta_core::geometry::Geometry;
 use taffeta_core::interaction::InteractionKind;
 use taffeta_core::irradiance::{MapGrid, SubBin, deposit_with};
 use taffeta_core::polarization::{ComplexField, JonesMatrix, JonesVector, Stokes, dot_real, sp_basis_of_unit};
@@ -57,6 +76,9 @@ use taffeta_core::{Frame, Material, Vec2, Vec3};
 
 use crate::error::{Error, Result};
 use crate::scene::{Rehit, Scene, SceneSurface, SurfaceRole};
+use crate::sensor_surface::{
+    LocalAxes, Meridian, SensorCoordinates, azimuthal, cell_areas, corner_radius, field_angle_deg, smooth_shape,
+};
 use crate::trace::TraceResult;
 
 /// How far a principal transmittance may exceed one from round-off alone.
@@ -92,6 +114,26 @@ impl Obliquity {
 /// The stack is listed as every [`Coating`] is, from the detector's local `−z`
 /// side; light arriving along local `+z` meets its front. The incident medium
 /// is the scene's medium on the side the hit came from.
+///
+/// # Use a table for a film
+///
+/// A solved film (`taffeta_coatings::NavetteCoating`) is solved again for every
+/// new angle. On light with many directions, give the sensor a
+/// `taffeta_coatings::EntranceLut` instead: the same film, tabulated once.
+///
+/// - **Resolution.** 128 angle intervals and 2 nm steps are recommended. On a
+///   30° cone the plane field of a single hit is then within `1.2e-4` of the solved
+///   film's, and signal, Stokes map and ledger within `6e-5` of the incident power
+///   (`tests/sensor_film_table.rs`). Halving both steps divides the error by about
+///   four.
+/// - **Media.** Tabulate from the scene's medium into [`Self::medium`]. The same
+///   two media serve light from both sides.
+/// - **Outside the table.** Another angle, wavelength or medium is an error, and
+///   the map stays as it was. Nothing is clamped or solved silently.
+///
+/// A plain `CoatingLut` works only for light arriving on the front and only on a
+/// medium that does not absorb. Its back side is light that *leaves* the sensor
+/// medium, which is not what a sensor asks, so it refuses.
 #[derive(Debug, Clone)]
 pub struct SensorResponse {
     /// The interface: [`FresnelCoating`](taffeta_core::coating::FresnelCoating)
@@ -323,6 +365,9 @@ impl ProjectingSensor {
     /// Exposes the sensor plane of `frame` to one world-frame `field`
     /// travelling along the unit `direction`, before any analyzer.
     ///
+    /// On a curved detector this is the tangent plane at a hit, and `frame` has to
+    /// be the local one; [`SensorMap`] builds it.
+    ///
     /// `n1` is the index of the incident medium; it matters only with a
     /// [`SensorResponse`]. A coating without amplitudes contributes its power
     /// split and no phase.
@@ -339,6 +384,18 @@ impl ProjectingSensor {
         n1: Index,
         wavelength_nm: f64,
     ) -> Result<SensorExposure> {
+        self.expose_on(&LocalAxes::flat(frame), field, direction, n1, wavelength_nm)
+    }
+
+    /// [`Self::expose`] on the plane of the given axes.
+    fn expose_on(
+        &self,
+        axes: &LocalAxes,
+        field: &ComplexField,
+        direction: Vec3,
+        n1: Index,
+        wavelength_nm: f64,
+    ) -> Result<SensorExposure> {
         crate::error::positive(wavelength_nm, "sensor wavelength")?;
         let incident: f64 = field.iter().map(|z| z.norm_sqr()).sum();
         // Written so that a NaN direction is not unit.
@@ -348,18 +405,17 @@ impl ProjectingSensor {
                 "a sensor needs a finite field and a unit direction".into(),
             ));
         }
-        let x = frame.to_global_direction(Vec3::x());
-        let y = frame.to_global_direction(Vec3::y());
-        let along = direction.dot(&frame.axis());
+        let &LocalAxes { x, y, z } = axes;
+        let along = direction.dot(&z);
         let cos_i = along.abs().min(1.0);
 
         let (mut plane, admitted) = match &self.response {
             None => (JonesVector::new(dot_real(field, &x), dot_real(field, &y)), incident),
             Some(response) => {
-                let (s_hat, p_hat) = sp_basis_of_unit(&direction, &frame.axis());
+                let (s_hat, p_hat) = sp_basis_of_unit(&direction, &z);
                 // The in-plane axis every transmitted p̂ leans along: n̂ × ŝ with
                 // n̂ against the ray.
-                let normal = if along > 0.0 { -frame.axis() } else { frame.axis() };
+                let normal = if along > 0.0 { -z } else { z };
                 let t_hat = normal.cross(&s_hat);
                 let admission = response.admission(cos_i, wavelength_nm, n1, along > 0.0)?;
                 let s = dot_real(field, &s_hat) * admission.s;
@@ -440,18 +496,21 @@ impl SensorResponse {
     }
 }
 
-/// The scene surface `id`, if a sensor can stand there: a plain planar
-/// detector that absorbs everything and has no coating of its own.
+/// The scene surface `id`, if a sensor can stand there: a detector that
+/// absorbs everything and has no coating of its own.
+fn absorbing_detector(scene: &Scene, id: usize) -> Option<&SceneSurface> {
+    scene.surface(id).filter(|surface| {
+        surface.role == SurfaceRole::Detector
+            && surface.surface.interaction.kind() == InteractionKind::Absorb
+            && surface.surface.coating.is_none()
+            && surface.surface.interaction.coating().is_none()
+    })
+}
+
+/// [`absorbing_detector`], if it is also flat.
 pub(crate) fn plain_detector(scene: &Scene, id: usize) -> Result<&SceneSurface> {
-    scene
-        .surface(id)
-        .filter(|surface| {
-            surface.role == SurfaceRole::Detector
-                && surface.surface.interaction.kind() == InteractionKind::Absorb
-                && Rehit::of(&surface.surface) == Rehit::Never
-                && surface.surface.coating.is_none()
-                && surface.surface.interaction.coating().is_none()
-        })
+    absorbing_detector(scene, id)
+        .filter(|surface| Rehit::of(&surface.surface) == Rehit::Never)
         .ok_or_else(|| {
             Error::InvalidParameter(format!(
                 "projecting sensor surface {id} must be a plain planar detector"
@@ -466,7 +525,7 @@ pub struct SensorLedger {
     pub incident: f64,
     /// Reflected or absorbed by the sensor's interface.
     pub response_loss: f64,
-    /// Axial field power, which a flat sensor does not read.
+    /// Axial field power, which the sensor does not read.
     pub projected_away: f64,
     /// Refused by the obliquity factor.
     pub obliquity_loss: f64,
@@ -496,11 +555,16 @@ impl SensorLedger {
 /// The model reads the field that arrives *before* the detector surface's own
 /// interaction, so the scene's detector should be a plain absorber; a coating
 /// belongs in [`SensorResponse`], not on both.
+///
+/// The detector may be flat or curved; see the [module documentation](self).
 #[derive(Debug, Clone)]
 pub struct SensorMap {
     detector: usize,
     grid: MapGrid,
     sub_bin: SubBin,
+    coordinates: SensorCoordinates,
+    /// The meridian of the last detector seen, for arc-length coordinates.
+    meridian: Option<(Arc<dyn Geometry>, Arc<Meridian>)>,
     sensor: ProjectingSensor,
     signal: Vec<f64>,
     stokes: Vec<Stokes>,
@@ -526,6 +590,8 @@ impl SensorMap {
             detector,
             grid,
             sub_bin: SubBin::default(),
+            coordinates: SensorCoordinates::default(),
+            meridian: None,
             sensor,
             signal: vec![0.0; cells],
             stokes: vec![Stokes::default(); cells],
@@ -541,6 +607,25 @@ impl SensorMap {
         self
     }
 
+    /// Chooses what the grid's two axes measure; the default is the detector's
+    /// `(x, y)` in mm.
+    ///
+    /// The cells of [`SensorCoordinates::FieldAngle`] are in degrees, although the
+    /// grid's fields are called `x_mm` and `y_mm`.
+    ///
+    /// # Errors
+    /// [`Error::InvalidParameter`] after the first deposit, or if the point an
+    /// angle is seen from is not a finite distance from the vertex.
+    pub fn with_coordinates(mut self, coordinates: SensorCoordinates) -> Result<Self> {
+        if self.ledger != SensorLedger::default() {
+            return Err(Error::InvalidParameter(
+                "a sensor map's coordinates must be set before the first deposit".into(),
+            ));
+        }
+        self.coordinates = coordinates.validate()?;
+        Ok(self)
+    }
+
     /// Adds one trace's hits on the detector.
     ///
     /// `wavelength_nm` is the traced ray's vacuum wavelength; a hit does not
@@ -548,12 +633,24 @@ impl SensorMap {
     /// The map is untouched on an error.
     ///
     /// # Errors
-    /// [`Error::InvalidParameter`] if the detector is not a plain planar
-    /// absorber in the scene, a hit on it has no field (a scalar trace), or
-    /// [`ProjectingSensor::expose`] refuses it.
+    /// [`Error::InvalidParameter`] if the detector is not a plain absorber in the
+    /// scene, its shape is not supported or does not suit the coordinates, a hit
+    /// on it has no field (a scalar trace), or [`ProjectingSensor::expose`] refuses
+    /// it.
     pub fn accumulate(&mut self, scene: &Scene, result: &TraceResult, wavelength_nm: f64) -> Result<()> {
-        let detector = plain_detector(scene, self.detector)?;
+        let detector = absorbing_detector(scene, self.detector).ok_or_else(|| {
+            Error::InvalidParameter(format!(
+                "projecting sensor surface {} must be a plain detector: absorbing and uncoated",
+                self.detector
+            ))
+        })?;
         let frame = &detector.surface.frame;
+        let geometry = &detector.surface.geometry;
+        let flat = (Rehit::of(&detector.surface) == Rehit::Never).then(|| LocalAxes::flat(frame));
+        if flat.is_none() {
+            smooth_shape(geometry.as_ref())?;
+        }
+        let meridian = self.meridian_of(geometry)?;
         let mut exposures = Vec::with_capacity(result.detector_hits.len());
         for hit in result.detector_hits.iter().filter(|hit| hit.surface == self.detector) {
             let Some(field) = hit.field.as_ref() else {
@@ -561,16 +658,47 @@ impl SensorMap {
                     "a projecting sensor needs polarized hits; use a polarized trace".into(),
                 ));
             };
-            let front = hit.direction.dot(&frame.axis()) > 0.0;
-            let (n1, _) = detector.media(front, wavelength_nm);
-            let exposure = self.sensor.expose(frame, field, hit.direction, n1, wavelength_nm)?;
             let local = frame.to_local_point(hit.point);
-            exposures.push((Vec2::new(local.x, local.y), exposure));
+            let axes = match flat {
+                Some(axes) => axes,
+                None => LocalAxes::curved(frame, geometry.as_ref(), &local)?,
+            };
+            let front = hit.direction.dot(&axes.z) > 0.0;
+            let (n1, _) = detector.media(front, wavelength_nm);
+            let exposure = self.sensor.expose_on(&axes, field, hit.direction, n1, wavelength_nm)?;
+            let point = match (self.coordinates, &meridian) {
+                (SensorCoordinates::FieldAngle { from_z_mm }, _) => {
+                    azimuthal(&local, field_angle_deg(local.x.hypot(local.y), local.z, from_z_mm))
+                }
+                // A hit without an arc length is outside the map, as is its ρ.
+                (SensorCoordinates::ArcLength, Some(meridian)) => meridian
+                    .arc_to(&local)
+                    .map_or_else(|| Vec2::new(local.x, local.y), |arc| azimuthal(&local, arc)),
+                _ => Vec2::new(local.x, local.y),
+            };
+            exposures.push((point, exposure));
+        }
+        if let Some(meridian) = meridian {
+            self.meridian = Some((Arc::clone(geometry), meridian));
         }
         for (point, exposure) in exposures {
             self.deposit(point, &exposure);
         }
         Ok(())
+    }
+
+    /// The meridian of `geometry`, if the coordinates are azimuthal.
+    fn meridian_of(&self, geometry: &Arc<dyn Geometry>) -> Result<Option<Arc<Meridian>>> {
+        if self.coordinates == SensorCoordinates::Projected {
+            return Ok(None);
+        }
+        match &self.meridian {
+            Some((known, meridian)) if Arc::ptr_eq(known, geometry) => Ok(Some(Arc::clone(meridian))),
+            _ => {
+                let reach = corner_radius(&self.grid);
+                Ok(Some(Arc::new(Meridian::new(geometry, self.coordinates, reach)?)))
+            }
+        }
     }
 
     fn deposit(&mut self, point: Vec2, exposure: &SensorExposure) {
@@ -607,6 +735,12 @@ impl SensorMap {
         &self.grid
     }
 
+    /// What the grid's axes measure.
+    #[must_use]
+    pub fn coordinates(&self) -> SensorCoordinates {
+        self.coordinates
+    }
+
     /// The sensor model.
     #[must_use]
     pub fn sensor(&self) -> &ProjectingSensor {
@@ -619,8 +753,39 @@ impl SensorMap {
         &self.signal
     }
 
+    /// The true area in mm² of the detector surface in each cell; see
+    /// [`sensor_cell_areas_mm2`](crate::sensor_cell_areas_mm2).
+    ///
+    /// # Errors
+    /// As [`sensor_cell_areas_mm2`](crate::sensor_cell_areas_mm2).
+    pub fn cell_areas_mm2(&self, scene: &Scene) -> Result<Vec<f64>> {
+        let surface = scene
+            .surface(self.detector)
+            .ok_or_else(|| Error::InvalidParameter(format!("no surface with id {}", self.detector)))?;
+        cell_areas(&surface.surface.geometry, &self.grid, self.coordinates)
+    }
+
+    /// [`Self::signal_map`] per mm² of detector surface.
+    ///
+    /// A cell that holds none of the surface reads zero. [`SubBin::CloudInCell`]
+    /// may move power over the rim of a hemisphere into such cells, or into cells
+    /// with a sliver of surface; use [`SubBin::Nearest`] there.
+    ///
+    /// # Errors
+    /// As [`Self::cell_areas_mm2`].
+    pub fn irradiance_map(&self, scene: &Scene) -> Result<Vec<f64>> {
+        let areas = self.cell_areas_mm2(scene)?;
+        Ok(self
+            .signal
+            .iter()
+            .zip(areas)
+            .map(|(power, area)| if area > 0.0 { power / area } else { 0.0 })
+            .collect())
+    }
+
     /// The Stokes vector each cell is exposed to *in front of* its analyzer, in
-    /// detector-local `(x, y)`.
+    /// detector-local `(x, y)`; on a curved detector, in the axes carried to each
+    /// hit.
     ///
     /// Only the in-plane field is in it, so at oblique incidence it is not the
     /// Stokes vector of the arriving wave.

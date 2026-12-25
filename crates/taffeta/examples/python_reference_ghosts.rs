@@ -26,9 +26,10 @@ use taffeta_core::sampling::{SpectralLine, SpectralSource, Spectrum};
 use taffeta_core::{Aperture, Frame, Ray, Surface, Vec3};
 use taffeta_materials::presets::presets;
 use taffeta_seq::analysis::ghost::{
-    GhostAnalysis, GhostFocus, GhostLeg, GhostLight, GhostOptions, GhostPath, GhostScreen, GhostSite, GhostStation,
+    GhostAnalysis, GhostFocus, GhostLeg, GhostLight, GhostOptions, GhostPath, GhostRoute, GhostScreen, GhostSite,
+    GhostStation, RouteAnalysis, RouteFocus, RouteSite, RouteSpot, RouteStation,
 };
-use taffeta_seq::builder::{Row, SystemBuilder};
+use taffeta_seq::builder::{Grating, Row, SystemBuilder};
 use taffeta_seq::{Field, SequentialSystem};
 use taffeta_waveguide::hero::{HeroConfig, HeroDensity, HeroImportance, HeroTraceResult};
 use taffeta_waveguide::plate::WallBehaviour;
@@ -179,6 +180,88 @@ fn inner_focus() -> Result<SequentialSystem, Box<dyn Error>> {
     )
 }
 
+/// A lens, a fold mirror and a plate whose rear face is a grating.
+fn folded() -> Result<SequentialSystem, Box<dyn Error>> {
+    lens(
+        SystemBuilder::new()
+            .row(Row::new(60.0, 5.0).index(1.5).semi_diameter(6.0))
+            .row(Row::new(-80.0, 20.0).semi_diameter(8.0))
+            .row(
+                Row::new(0.0, 20.0)
+                    .mirror()
+                    .semi_diameter(12.0)
+                    .tilt_deg(Vec3::new(45.0, 0.0, 0.0)),
+            )
+            .row(Row::new(0.0, 3.0).index(1.5).semi_diameter(9.0))
+            .row(Row::new(0.0, 60.0).grating(Grating::new(0.005, 1)).semi_diameter(9.0))
+            .with_stop(0),
+        60.0,
+    )
+}
+
+fn way(route: &GhostRoute) -> Value {
+    let steps: Vec<_> = route.steps().iter().map(|s| (s.surface, s.backward)).collect();
+    json!([
+        steps,
+        route.reflections(),
+        route.orders(),
+        route.wrong_orders(),
+        route.has_known_power()
+    ])
+}
+
+fn route_focus(value: &RouteFocus) -> Value {
+    json!([
+        value.after_step,
+        value.after_surface,
+        number(value.distance_mm),
+        value.point.iter().map(|&x| number(x)).collect::<Vec<_>>(),
+        value.in_element,
+    ])
+}
+
+fn route_spot(value: &RouteSpot) -> Value {
+    json!([
+        number(value.centroid_mm.x),
+        number(value.centroid_mm.y),
+        number(value.rms_radius_mm),
+        value.rays,
+    ])
+}
+
+fn route_station(value: &RouteStation) -> Value {
+    let (step, surface, inner) = match &value.site {
+        RouteSite::Surface { step, surface } => (*step, Some(*surface), None),
+        RouteSite::InElement(at) => (at.after_step, None, Some(route_focus(at))),
+    };
+    json!([step, surface, inner, light(&value.light)])
+}
+
+fn routes(value: &RouteAnalysis) -> Value {
+    json!({
+        "pupil_radius_mm": number(value.pupil_radius_mm),
+        "gradient_gaps": value.gradient_gaps,
+        "screened": value.screened.iter().map(|g| json!([
+            way(&g.route),
+            optional(g.power),
+            g.spot.as_ref().map(route_spot),
+            optional(g.image_area_mm2),
+            g.foci.iter().map(route_focus).collect::<Vec<_>>(),
+            optional(g.score),
+            number(g.internal_peak),
+        ])).collect::<Vec<_>>(),
+        "traced": value.traced.iter().map(|g| json!([
+            way(&g.route),
+            g.spot.as_ref().map(route_spot),
+            g.image.as_ref().map(light),
+            g.stations.iter().map(route_station).collect::<Vec<_>>(),
+        ])).collect::<Vec<_>>(),
+        "findings": value.findings.iter().map(|f| {
+            json!([way(&f.route), route_station(&f.station)])
+        }).collect::<Vec<_>>(),
+    })
+}
+
 /// The refusals a Python caller can reach, by name.
 fn refusals() -> Result<Value, Box<dyn Error>> {
     let mirror = lens(
@@ -228,6 +311,14 @@ fn ghost() -> Result<Value, Box<dyn Error>> {
         beam_radius_mm: Some(6.5),
         ..changed
     };
+    let followed = GhostOptions {
+        top_k: 10,
+        rings: 8,
+        pupil_radius_mm: Some(4.0),
+        surface_concentration_limit: 0.0,
+        unlisted_orders: 1,
+        ..GhostOptions::default()
+    };
     let narrow = GhostOptions {
         top_k: 0,
         pupil_radius_mm: Some(1.0),
@@ -240,6 +331,7 @@ fn ghost() -> Result<Value, Box<dyn Error>> {
         "polarized": analysis(&GhostAnalysis::compute(&cooke, NM, &polarized)?),
         "inner_focus": analysis(&GhostAnalysis::compute(&inner_focus()?, NM, &narrow)?),
         "screen": screen(&GhostScreen::with_pupil_radius(&triplet()?, NM, Some(3.0))?),
+        "routes": routes(&RouteAnalysis::compute(&folded()?, NM, &followed)?),
         "refusals": refusals()?,
     }))
 }

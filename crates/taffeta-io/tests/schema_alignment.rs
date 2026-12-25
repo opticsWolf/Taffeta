@@ -196,6 +196,41 @@ fn the_ends_of_the_light_path_round_trip_and_are_declared() {
 }
 
 #[test]
+fn groups_and_mounting_tolerances_round_trip_and_are_declared() {
+    let schema = schema_file("taffeta.assembly-1.schema.json");
+    let text = example("example-mounted-pair.assembly.json");
+    let given: Value = serde_json::from_str(&text).expect("example");
+    let parsed: AssemblyDocument = serde_json::from_str(&text).expect("groups parse");
+    let output = serde_json::to_value(&parsed).expect("groups serialize");
+    let group = &output["groups"][0];
+    assert_declared(group, &schema["$defs"]["group"], "group");
+    assert_declared(
+        &group["tolerances"],
+        &schema["$defs"]["instance_tolerances"],
+        "group.tolerances",
+    );
+    assert_eq!(group["members"], given["groups"][0]["members"]);
+    let second = &output["instances"][1]["tolerances"];
+    assert_declared(second, &schema["$defs"]["instance_tolerances"], "instance.tolerances");
+    assert_eq!(second["roll_arcmin"], 30.0);
+    assert_eq!(output["instances"][0]["tolerances"]["pivot_mm"], 3.5);
+
+    // A document without them writes none of the new keys.
+    let old: AssemblyDocument =
+        serde_json::from_str(&example("example-doublet.assembly.json")).expect("the older example parses");
+    let output = serde_json::to_value(old).expect("serializes");
+    assert!(output.get("groups").is_none());
+    assert_eq!(
+        output["instances"][0]["tolerances"]
+            .as_object()
+            .expect("tolerances")
+            .keys()
+            .collect::<Vec<_>>(),
+        ["centering"]
+    );
+}
+
+#[test]
 fn every_schema_referenced_by_id_is_present() {
     // The documents reference each other by $id, so a missing file is only
     // noticed at validation time. Catch it here instead.
@@ -238,7 +273,6 @@ const UNEXERCISED: &[(&str, &str)] = &[
     ("assembly", "object"),
     ("bulk_tolerances", "inhomogeneity_class"),
     ("bulk_tolerances", "striae_class"),
-    ("centering", "decenter_mm"),
     ("coating_layer", "material"),
     ("coating_layer", "thickness_nm"),
     ("coating_ref", "catalogue"),

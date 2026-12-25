@@ -15,6 +15,15 @@
 //! weights are ([`SourceGrid`]), and the metrics are ratios of those weights,
 //! so the answer does not depend on the flux scale.
 //!
+//! The detector may be curved. A cell is then a cell of the projection along the
+//! detector's axis, and holds the power that lands on the surface in it. Two
+//! things follow. Equal cells cover unequal surface areas, so the uniformity
+//! metrics and the irradiance maps are per *projected* area; divide a map by
+//! [`sensor_cell_areas_mm2`](crate::sensor_cell_areas_mm2) for the irradiance on
+//! the surface. And [`Eyebox::stokes_map`] still describes the arriving light in
+//! the axes of the detector's vertex; what a curved sensor reads is the business
+//! of [`SensorMap`](crate::SensorMap).
+//!
 //! By default a hit lands in the one cell that contains it. At low ray counts
 //! that under-samples the map — a cell either holds a whole ray or nothing —
 //! so [`SubBin::CloudInCell`] can spread each hit over the up-to-four cells
@@ -44,7 +53,7 @@ use taffeta_core::polarization::{Stokes, sp_basis_of_unit};
 use taffeta_core::{Frame, Vec2, Vec3};
 
 use crate::error::{Error, Result, positive};
-use crate::scene::Scene;
+use crate::scene::{Rehit, Scene};
 use crate::source::SourceGrid;
 use crate::trace::{DetectorHit, PolarizedTraceResult, TraceResult};
 
@@ -192,9 +201,11 @@ fn close_stokes_sum(cell: &mut Stokes, rotation: &StokesRotation, sum: &Stokes) 
     cell.s3 += rotated.s3;
 }
 
-/// Pre-rotation detector Stokes path, kept only as the oracle for the
-/// randomized equivalence test.
-#[cfg(test)]
+/// The detector-frame Stokes vector of one hit, from its field.
+///
+/// [`DetectorAxesCache`] gives the same numbers on a flat detector, where one
+/// normal serves every hit. On a curved one `DetectorHit::stokes` is written in
+/// the incidence pair of the *local* normal, so the field is read directly.
 fn stokes_by_field_projection(frame: &Frame, hit: &DetectorHit) -> Option<Stokes> {
     let field = hit.field.as_ref()?;
     let power = hit.stokes?.s0;
@@ -1124,7 +1135,8 @@ impl Eyebox {
         };
         let frame = &detector.surface.frame;
         self.launched[slot] += result.input;
-        if self.stokes.is_some() && self.sub_bin == SubBin::Nearest {
+        let curved = self.stokes.is_some() && Rehit::of(&detector.surface) == Rehit::Possible;
+        if self.stokes.is_some() && self.sub_bin == SubBin::Nearest && !curved {
             self.deposit_stokes_runs(slot, frame, &result.detector_hits);
             return Ok(());
         }
@@ -1135,7 +1147,9 @@ impl Eyebox {
             }
             self.delivered[slot] += hit.energy;
             let local = frame.to_local_point(hit.point);
-            let stokes = if self.stokes.is_some() {
+            let stokes = if curved {
+                stokes_by_field_projection(frame, hit)
+            } else if self.stokes.is_some() {
                 detector_axes.stokes(frame, hit)
             } else {
                 None

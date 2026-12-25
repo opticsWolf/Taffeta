@@ -749,7 +749,7 @@ pub const ENTRIES: &[CatalogueEntry] = &[
         name: "Schmidt-Cassegrain, f = 2000 mm at f/10, Ø200 mm",
         kind: EntryKind::LensSystem,
         description: "Spherical primary (f = 400 mm) and spherical convex secondary (magnification \
-                      5×, 300 mm separation) with an aspheric corrector plate just behind the \
+                      5×, 300 mm separation) with an aspheric corrector plate 60 mm in front of the \
                       secondary; the corrector coefficient is solved on traced axial aberration.",
         provenance: "original generator (`catadioptric::schmidt_cassegrain`); N-BK7 corrector chosen deliberately",
     },

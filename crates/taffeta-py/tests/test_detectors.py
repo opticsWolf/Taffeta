@@ -270,6 +270,44 @@ def test_the_sensor_maps_equal_rust(
     assert same(mine, reference["maps"]) > 600
 
 
+@pytest.mark.parametrize("front", [True, False])
+def test_a_tabulated_film_reads_like_the_solved_one(
+    expander: tuple[taffeta.Plate, int, int], front: bool
+) -> None:
+    """A cone from either side on an absorbing sensor; outside the table is an error."""
+    plate, _, tilted = expander
+    registry = taffeta.MaterialRegistry()
+    registry.insert(taffeta.Material.constant("SiO2", 1.46))
+    registry.insert(taffeta.Material.constant("TiO2", 2.35))
+    stack = taffeta.LayerStack([taffeta.Layer("SiO2", 90.0), taffeta.Layer("TiO2", 45.0)])
+    silicon = taffeta.Material.constant("silicon", 4.1, 0.05)
+    solved = taffeta.SensorResponse(taffeta.Coating(stack, registry), silicon)
+    table = taffeta.SensorResponse.tabulated(stack, registry, AIR, silicon, (600.0, 620.0, 2.0))
+
+    lean = np.linspace(-0.5, 0.5, 40)
+    side = 1.0 if front else -1.0
+    directions = np.stack([lean, 0.2 * lean, np.full(40, side)], axis=1)
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    origins = np.array([0.0, 0.0, 9.0]) - directions
+    batch = taffeta.Tracer(taffeta.TraceConfig.deterministic()).trace_polarized(
+        plate, origins, directions, 611.0, 0.5, (0.6, 0.8)
+    )
+
+    def read(response: taffeta.SensorResponse, wavelength_nm: float) -> taffeta.SensorMap:
+        sensor = taffeta.ProjectingSensor().with_response(response)
+        cells = taffeta.SensorMap(tilted, taffeta.MapGrid((-3.0, 3.0), (-3.0, 3.0), 2, 2), sensor)
+        cells.accumulate(plate, batch, wavelength_nm)
+        return cells
+
+    want, got = read(solved, 611.0), read(table, 611.0)
+    assert want.ledger.recorded > 0.1 * want.ledger.incident > 0.0
+    scale = want.ledger.incident
+    assert np.abs(got.stokes_map() - want.stokes_map()).max() < 6e-5 * scale
+    assert got.ledger.response_loss == pytest.approx(want.ledger.response_loss, abs=6e-5 * scale)
+    with pytest.raises(taffeta.WaveguideError, match="outside the tabulated grid"):
+        read(table, 599.0)
+
+
 def test_the_small_functions_equal_rust(reference: dict[str, Any]) -> None:
     """Stokes recovery, the analyzers and the coherence functions."""
     six = [0.31, 0.22, 0.17, 0.26, 0.4, 0.08]
@@ -546,6 +584,84 @@ def test_a_sensor_map_needs_one_wavelength(expander: tuple[taffeta.Plate, int, i
     with pytest.raises(taffeta.WaveguideError, match="wavelength"):
         sensor_map.accumulate(plate, batch, -1.0)
     assert np.array_equal(sensor_map.signal_map(), before)
+
+
+# -------------------------------------------------------- curved detectors
+
+
+def bowl() -> tuple[taffeta.Plate, int, int]:
+    """A plate with a sphere of 10 mm around (0, 0, 10), and a plane behind it."""
+    glass = taffeta.Material.constant("glass", 1.5)
+    plate = taffeta.SlabBuilder(glass, AIR, 1.0).size(5.0, 5.0).build()
+    flat_one = taffeta.Detector("screen", 20.0, 20.0, 20.0)
+    curved = plate.add_detector(flat_one.with_curvature(-10.0))
+    return plate, curved, plate.add_detector(taffeta.Detector("flat", 30.0, 90.0, 90.0))
+
+
+def from_the_centre(plate: taffeta.Plate, count: int) -> taffeta.PolarizedWaveguideBatch:
+    """Rays of unit power, even over the half space, from the centre of the sphere."""
+    cos = (np.arange(count) + 0.5) / count
+    turn = np.arange(count) * np.pi * (3.0 - np.sqrt(5.0))
+    sin = np.sqrt(1.0 - cos**2)
+    directions = np.stack([sin * np.cos(turn), sin * np.sin(turn), cos], axis=1)
+    origins = np.tile([0.0, 0.0, 10.0], (count, 1))
+    return taffeta.Tracer(taffeta.TraceConfig.deterministic()).trace_polarized(
+        plate, origins, directions, LAMBDA_NM, 1.0, (0.6, 0.8)
+    )
+
+
+@pytest.mark.parametrize(
+    ("coordinates", "half"),
+    [
+        (taffeta.SensorCoordinates.projected(), 10.5),
+        (taffeta.SensorCoordinates.arc_length(), 16.0),
+        (taffeta.SensorCoordinates.field_angle(-10.0), 92.0),
+    ],
+)
+def test_a_point_source_lights_a_sphere_evenly(
+    coordinates: taffeta.SensorCoordinates, half: float
+) -> None:
+    """Normal incidence and the irradiance I/R² everywhere, in every mapping."""
+    plate, curved, _ = bowl()
+    grid = taffeta.MapGrid((-half, half), (-half, half), 9, 9)
+    count = 20_000
+    sensor_map = taffeta.SensorMap(curved, grid, coordinates=coordinates)
+    sensor_map.accumulate(plate, from_the_centre(plate, count), LAMBDA_NM)
+    assert sensor_map.coordinates == coordinates
+    assert sensor_map.ledger.recorded == pytest.approx(count, rel=1e-11)
+
+    areas = sensor_map.cell_areas_mm2(plate)
+    assert areas.sum() == pytest.approx(2.0 * math.pi * 100.0, rel=1e-11)
+    same_areas = taffeta.sensor_cell_areas_mm2(plate, curved, grid, coordinates)
+    assert np.array_equal(areas, same_areas)
+    whole = areas > 0.6 * float(np.max(areas))
+    irradiance = sensor_map.irradiance_map(plate)
+    even = count / (2.0 * math.pi * 100.0)
+    assert np.abs(irradiance[whole] / even - 1.0).max() < 0.05
+    np.testing.assert_allclose(irradiance * areas, sensor_map.signal_map(), rtol=1e-12)
+
+
+def test_curved_detectors_say_what_they_are_and_what_they_cannot_do() -> None:
+    """The getters, the flat areas, and the refusals."""
+    plane = taffeta.Detector("screen", 20.0, 20.0, 20.0)
+    assert (plane.radius_mm, plane.conic_constant) == (math.inf, 0.0)
+    curved = plane.with_curvature(-12.0, -0.5)
+    assert curved.radius_mm == pytest.approx(-12.0)
+    assert (curved.conic_constant, curved.origin_mm) == (-0.5, plane.origin_mm)
+    with pytest.raises(taffeta.TaffetaError):
+        plane.with_curvature(0.0)
+    angle = taffeta.SensorCoordinates.field_angle(-7.0)
+    assert (angle.kind, angle.from_z_mm) == ("field_angle", -7.0)
+    assert taffeta.SensorCoordinates.arc_length().from_z_mm is None
+
+    plate, sphere, flat_one = bowl()
+    grid = taffeta.MapGrid((-1.0, 1.0), (-1.0, 1.0), 4, 2)
+    np.testing.assert_allclose(taffeta.sensor_cell_areas_mm2(plate, flat_one, grid), 0.5)
+    assert taffeta.sensor_cell_areas_mm2(plate, sphere, grid).shape == (2, 4)
+    with pytest.raises(taffeta.WaveguideError, match="other than zero"):
+        taffeta.SensorMap(sphere, grid, coordinates=taffeta.SensorCoordinates.field_angle(0.0))
+    with pytest.raises(taffeta.WaveguideError, match="folds over"):
+        taffeta.sensor_cell_areas_mm2(plate, sphere, grid, taffeta.SensorCoordinates.field_angle(3.0))
 
 
 # ------------------------------------------------------------------ the GIL

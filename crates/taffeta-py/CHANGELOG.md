@@ -16,6 +16,13 @@ owner to take.
 - **The per-wavelength ledger of hero traces that split by dispersion is right.** Light of a
   split-off wavelength was booked under the first wavelength. Sums over the wavelengths and
   detector hits were right and are unchanged.
+- **The Schmidt-Cassegrain of the catalogue** has its corrector in front of the secondary. It
+  stood between the mirrors, where light would cross it on every leg. Focal length and
+  mirrors are unchanged; the corrector's coefficient is solved again.
+- **Ghost analyses keep the rim of the beam** on a front surface that is concave to the
+  object.
+- **The Stokes map of an `Eyebox` on a curved detector is right.** It used the normal at the
+  vertex for every hit. Flat detectors are unchanged.
 - **Curved surfaces in non-sequential scenes no longer split a ray twice.** A ray that hit a
   curved surface near a vertex at the scene's origin could hit it again at once. For rays aimed
   at the middle of a lens there, about a third of the light took such a path. Results of scenes
@@ -45,6 +52,11 @@ owner to take.
 
 ### Tolerancing
 
+- **Mounting errors are sampled.** Tilt, decenter, axial position and roll of parts and of
+  groups of parts, cement wedge and bond thickness work in sensitivities, Monte Carlo,
+  yield, refocus and, with a rule from the caller, in budgets. Documents that state such
+  tolerances give a lower yield than before; `ToleranceOptions(mounting="reported")` gives
+  the old results. `ToleranceOptions` also has `roll`.
 - **`ToleranceModel.from_file(path)`** and **`from_text(text)`** read the ISO 10110
   tolerances of a `taffeta.component/1` or `taffeta.assembly/1` document. They are
   the first readers of Format 1 documents in Python. Every callout becomes a
@@ -70,6 +82,13 @@ owner to take.
 
 ### Detectors
 
+- **`Detector.with_curvature(radius_mm, conic_constant)`** makes a spherical or conic
+  detector, such as a retina. `SensorMap` reads it in the local plane of each hit, takes
+  `coordinates` (**`SensorCoordinates`**: projected, arc length or field angle), and has
+  `cell_areas_mm2` and `irradiance_map`. **`sensor_cell_areas_mm2`** serves other maps.
+  `CoherenceDetector` refuses a curved detector.
+- **`SensorResponse.tabulated`** reads a sensor film from a table instead of solving it for
+  every new angle, for light from both sides.
 - **`BeamTracer.trace_field_with_phase(scene, launch)`** keeps the complex field and the
   optical path of every detector footprint in a `PhasedBeamResult`. **`BeamLaunch.with_field`**
   sets the launch's complex field, so two launches can have a known relative phase.
@@ -124,6 +143,10 @@ owner to take.
 
 ### Ghost analysis
 
+- **`GhostRouteAnalysis`** finds ghosts in systems with mirrors, tilts, gratings, thin lenses
+  and gradient media, and light in wrong grating orders. **`ghost_route_system`** unfolds
+  one. `GhostOptions` has `unlisted_orders`, `wrong_order_reflections` and
+  `extra_mirror_passes`.
 - **`GhostAnalysis.compute(system, wavelength_nm, options)`** finds the second-order
   ghosts of a lens: a paraxial screen ranks them, the best and every one that
   focuses inside an element are traced with real rays, and `findings` lists places
@@ -164,6 +187,8 @@ owner to take.
 
 ### Format 1 documents
 
+- An assembly can carry **`groups`**, and mounting tolerances have **`roll_arcmin`** and
+  **`pivot_mm`**. All are optional.
 - **`ComponentDocument`** and **`AssemblyDocument`** read, check, edit, build and write
   `taffeta.component/1` and `taffeta.assembly/1` documents. `read_document` and
   `parse_document` choose the class from the `format` tag. Editing goes through

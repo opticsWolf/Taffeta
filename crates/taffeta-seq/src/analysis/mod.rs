@@ -36,8 +36,10 @@ pub mod spot;
 pub mod zernike;
 
 pub use ghost::{
-    GhostAnalysis, GhostFinding, GhostFocus, GhostLeg, GhostLight, GhostOptions, GhostPath, GhostScreen, GhostSite,
-    GhostStation, ScreenedGhost, TracedGhost, fourth_order_ghost_system, ghost_system,
+    GhostAnalysis, GhostFinding, GhostFocus, GhostLeg, GhostLight, GhostOptions, GhostPath, GhostRoute, GhostScreen,
+    GhostSite, GhostStation, RouteAnalysis, RouteEvent, RouteFinding, RouteFocus, RouteKind, RouteSite, RouteSpot,
+    RouteStation, RouteStep, ScreenedGhost, ScreenedRoute, TracedGhost, TracedRoute, fourth_order_ghost_system,
+    ghost_system, route_system,
 };
 pub use irradiance::{
     DEFAULT_AUTO_GRID_PADDING, DifferentialSamples, IrradianceAnalysis, IrradianceSamples, IrradianceSurface,

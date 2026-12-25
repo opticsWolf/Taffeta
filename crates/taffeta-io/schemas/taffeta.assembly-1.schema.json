@@ -55,6 +55,13 @@
       },
       "description": "Where two instances meet. An interface is where a cement layer, a bond-line thickness or an optical-contact rule belongs, because neither component owns the gap between them."
     },
+    "groups": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/group"
+      },
+      "description": "Parts that are mounted together in a cell or a barrel and move as one. Groups change nothing about the nominal placement; they say what a mounting tolerance moves."
+    },
     "light_path": {
       "type": "array",
       "items": {
@@ -419,16 +426,62 @@
         }
       ]
     },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "members"
+      ],
+      "description": "Parts held in one cell. The members keep their own tolerances, measured inside the cell; the cell's error is applied to the result.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Unique among the instances and groups of the assembly."
+        },
+        "members": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "Ids of instances, or of groups declared earlier. Each belongs to at most one group directly, and parts that are cemented together belong to the same one."
+        },
+        "frame": {
+          "$ref": "#/$defs/frame",
+          "description": "The frame of the cell in the assembly's root frame, which its tolerances refer to. Omitted means the frame of the first member."
+        },
+        "tolerances": {
+          "$ref": "#/$defs/instance_tolerances"
+        },
+        "meta": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta"
+        }
+      }
+    },
     "instance_tolerances": {
       "type": "object",
-      "description": "How far this instance may sit from its nominal place, referenced to an assembly datum.",
+      "description": "How far this instance or group may sit from its nominal place, as a rigid body, referenced to an assembly datum.",
       "additionalProperties": false,
       "properties": {
         "centering": {
           "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/centering"
         },
         "axial_mm": {
-          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/plus_minus"
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/plus_minus",
+          "description": "Axial position. For an instance placed by face_contact this is the tolerance of the gap to the part it is placed on; parts placed on this one follow it."
+        },
+        "roll_arcmin": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Largest turn about the part's own axis, to either side. It matters only to a part that is not rotationally symmetric."
+        },
+        "pivot_mm": {
+          "type": "number",
+          "default": 0,
+          "description": "The datum point the part tilts about, along the part's own axis from the origin of its frame."
         }
       }
     }

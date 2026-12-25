@@ -521,6 +521,8 @@ pub struct Detector {
     center_x_mm: f64,
     /// Euler tilts of the plane about global x, y and z, in degrees.
     tilt_deg: (f64, f64, f64),
+    /// The plane, or the conic of a curved detector.
+    shape: Conic,
 }
 
 #[pymethods]
@@ -546,6 +548,7 @@ impl Detector {
             half_height_mm,
             center_x_mm,
             tilt_deg: (tilt_x_deg, tilt_y_deg, tilt_z_deg),
+            shape: Conic::plane(),
         }
     }
 
@@ -571,7 +574,46 @@ impl Detector {
             half_height_mm,
             center_x_mm: 0.0,
             tilt_deg,
+            shape: Conic::plane(),
         }
+    }
+
+    /// The same detector curved to a conic of revolution about its axis.
+    ///
+    /// The vertex stays where the plane's centre was. `radius_mm` is positive when
+    /// the centre of curvature lies on the detector's `+z` side, so light along
+    /// `+z` meets a concave detector for a negative radius, as in an eye.
+    /// `conic_constant` is 0 for a sphere. The surface ends where its slope is
+    /// vertical: a sphere is at most a hemisphere. The window is measured in the
+    /// plane of the vertex.
+    ///
+    /// Interference needs a flat detector: `CoherenceDetector` refuses a curved
+    /// one, and so does `BeamTracer`.
+    ///
+    /// # Errors
+    /// `CoreError` for a radius that is zero or not a number.
+    #[pyo3(signature = (radius_mm, conic_constant = 0.0))]
+    fn with_curvature(&self, radius_mm: f64, conic_constant: f64) -> PyResult<Self> {
+        Ok(Self {
+            shape: Conic::from_radius(radius_mm, conic_constant).map_err(error::core)?,
+            ..self.clone()
+        })
+    }
+
+    /// The radius of curvature at the vertex in mm; infinite for a plane.
+    #[getter]
+    fn radius_mm(&self) -> f64 {
+        if self.shape.curvature == 0.0 {
+            f64::INFINITY
+        } else {
+            1.0 / self.shape.curvature
+        }
+    }
+
+    /// The conic constant; 0 for a sphere and for a plane.
+    #[getter]
+    fn conic_constant(&self) -> f64 {
+        self.shape.conic_constant
     }
 
     /// The centre the plane is turned about, `(x_mm, y_mm, z_mm)`.
@@ -620,7 +662,7 @@ impl Detector {
 }
 
 impl Detector {
-    /// The scene surface this detector is: a plane that absorbs, in air, marked
+    /// The scene surface this detector is: a plane or conic that absorbs, in air, marked
     /// as a detector and windowed to the rectangle asked for.
     pub(crate) fn surface(&self) -> PyResult<SceneSurface> {
         let origin = Vec3::new(self.offset_mm.0, self.offset_mm.1, self.z_mm);
@@ -632,7 +674,7 @@ impl Detector {
         } else {
             Frame::from_tilts_deg(origin, tilt_x, tilt_y, tilt_z).map_err(error::core)?
         };
-        let surface = Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+        let surface = Surface::new(Arc::new(self.shape), Arc::new(Absorbing))
             .with_frame(frame)
             .with_aperture(
                 CoreAperture::rectangular(self.half_width_mm, self.half_height_mm).decentered(self.center_x_mm, 0.0),

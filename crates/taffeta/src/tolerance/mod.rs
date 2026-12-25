@@ -4,7 +4,8 @@
 //! This module turns them into random builds of the traced system:
 //!
 //! 1. [`ToleranceModel`] reads the document. Every callout becomes a
-//!    [`Tolerance`] or a [`ToleranceFinding`] that says why not.
+//!    [`Tolerance`] or a [`ToleranceFinding`] that says why not. The errors of
+//!    an assembly, which move whole parts, are among them.
 //! 2. An [`Evaluation`] says what is measured on a build, and which
 //!    [`Compensator`] refocuses it first.
 //! 3. [`SensitivityReport`] applies one error at a time and ranks them.
@@ -49,7 +50,7 @@ pub use inverse::{
 };
 pub use metric::{BackFocus, Compensator, Evaluation, Measured, Metric, MetricRays, MtfDirection, NoCompensation};
 pub use model::{
-    CenteringSampling, IrregularityModel, MeltCorrelation, PowerRule, Tolerance, ToleranceFinding,
+    CenteringSampling, IrregularityModel, MeltCorrelation, MountingErrors, PowerRule, Tolerance, ToleranceFinding,
     ToleranceFindingKind, ToleranceKind, ToleranceModel, ToleranceOptions,
 };
 pub use monte_carlo::{MetricSummary, MonteCarlo, MonteCarloResult, MonteCarloRun, Requirement, Trial, Yield};

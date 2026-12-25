@@ -225,9 +225,11 @@ Found while measuring:
   coupler fix lies between the two and is the likely cause, but this was not
   isolated. The quiet run keeps the verdict: at 40 facets the exact trace is 2.1 times
   cheaper than the draw at 1 %. The one-batch crossover table is not to be used.
-- **Films at many angles, open.** A sensor with a film costs 28 times the Stokes
-  eyebox on a 30° cone, because each new angle is solved. `SensorResponse` already
-  accepts a `CoatingLut`. Time and check that, and recommend it in the docs. Size S.
+- **Films at many angles, built; the timing is open.** A sensor with a film costs 28 times
+  the Stokes eyebox on a 30° cone, because each new angle is solved. A `CoatingLut` does
+  not fit a sensor lit from behind or an absorbing one, so `EntranceLut` was added. It is
+  checked to 4.1e-5 of the incident power and recommended in the docs
+  ([report](curved-sensor-report.md), section 1).
 - **Hero width, counted; the profile is open.** On a coated cascade the time grows in step
   with N, so wider bundles save almost no time per wavelength. While whole, a bundle shares
   its scene searches and repeats media, interaction and coating work per wavelength. After a
@@ -331,6 +333,11 @@ lenses agree with Optiland to 2.1e-11 mm and 3.1e-13 in polarized power.
 - Rays outside the entrance pupil that the stop blocks on the direct path.
 - Fourth order, opt-in, only if a design needs it.
 
+Systems with mirrors, tilts, gratings, thin lenses and gradient media followed on the same
+day with `RouteAnalysis` ([report](ghost-analysis-report.md#mirrors-and-gratings-2026-12-25)).
+Open: its timing, and the launch in `aiming.rs`, which loses rim rays on a first surface
+that is concave to the object and more than 1 mm deep. The ghost analyses work around it.
+
 ## R. Repository and release
 
 | | Task | State |
@@ -378,7 +385,8 @@ right column to become work.
 |---|---|---|
 | Coherence | merged and stochastic traces | a coherent source needs a scene that unmerged beams cannot handle |
 | | tabulated or asymmetric spectra, own coherence functions | a measured laser or LED spectrum is to be used |
-| Sensor | curved sensors, demosaicing, response inversion | a real camera is to be compared |
+| Sensor | coherent sums on a curved sensor | a design needs interference on a curved surface |
+| | demosaicing, response inversion | a real camera is to be compared |
 | | microlenses, crosstalk, quantum efficiency, noise | same |
 | Pupil | spatially varying magnification in the prism bridge | a prism sits in a converging beam |
 | Coatings | film indices from deposition data, protected metal mirrors, other bands | measured data or a real mirror specification exists |
@@ -387,12 +395,14 @@ right column to become work.
 | | erectors moved to `AssemblyBuilder` | the builder gains air gaps; the oracle passes as they are |
 | | tunnelling through thin air gaps between solids | a cube or prism with a gap near one wavelength |
 | | P4 concave solids, sequential wedge presets | a real part |
-| Tolerancing | mounting errors, cement wedge, bond thickness | the owner wants the assembly layer. This is the most useful next step here |
+| Tolerancing | paraxial aiming that follows a decentered stop; real aiming does | a design with the stop on a decentered lens |
+| | errors of the image sensor | a camera is toleranced |
+| | sourced standard values and costs for mounts | the owner has workshop data |
 | | slope and wavefront callouts, lot variation, ISO 10110-11 defaults, other test areas, seating datum | a drawing uses them; each gives a finding today |
 | | radius and power on toroidal and freeform shapes | a design with such a surface |
 | | power rule for aspheres measured along the normal | after decision 4 |
 | | miss-cull for `SagDelta`, the 2.8e-9 mm stop-tilt difference to Optiland | form errors limit the run time; the difference grows |
-| Ghosts | mirrors, gratings, gradient media, folded systems | a system with them |
+| Ghosts | surfaces that both transmit and reflect as intended (pancake lenses, beam splitters) | a system with them |
 | | damage thresholds | material data is available |
 | Speed | PGO for Linux arm64 and macOS wheels | native training machines are available |
 | | cloud-in-cell Stokes deposit, M1b for reflective arrays | it becomes the bottleneck |

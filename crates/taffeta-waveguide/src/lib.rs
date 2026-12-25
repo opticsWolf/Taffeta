@@ -66,8 +66,11 @@
 //!   reflection at every face ([`PrismBuilder`]).
 //! - [`assembly`] — compound prisms: convex solids joined at declared faces,
 //!   one surface per cemented interface ([`AssemblyBuilder`]).
-//! - [`sensor`] — an opt-in flat sensor that reads the field projected on its
-//!   plane, with its own interface and analyzers ([`SensorMap`]).
+//! - [`sensor`] — an opt-in sensor, flat or curved, that reads the field
+//!   projected on its surface, with its own interface and analyzers
+//!   ([`SensorMap`]).
+//! - [`sensor_surface`] — the axes, map coordinates and cell areas of a curved
+//!   detector ([`SensorCoordinates`]).
 //! - [`source`] — collimated field × pupil × wavelength grids with radiometric
 //!   flux weights.
 //!
@@ -110,6 +113,7 @@ pub mod rng;
 pub mod roof;
 pub mod scene;
 pub mod sensor;
+pub mod sensor_surface;
 pub mod solid;
 pub mod source;
 pub mod trace;
@@ -168,6 +172,7 @@ pub use sensor::{
     Analyzer, Obliquity, ProjectingSensor, SensorExposure, SensorLedger, SensorMap, SensorResponse,
     recover_linear_stokes, recover_stokes,
 };
+pub use sensor_surface::{SensorCoordinates, sensor_cell_areas_mm2};
 pub use solid::{HalfSpace, Polyhedron, PolyhedronBuilder};
 pub use source::{
     FieldDomain, FieldGrid, PupilDomain, PupilGrid, PupilTopology, SourceGrid, SourceRay, StochasticSource,

@@ -386,6 +386,20 @@ rays only. Irradiance is per mm² for one unit of launched power. Names:
 `GhostFocus`, `TracedGhost`, `GhostStation`, `GhostLight`, `GhostFinding`,
 `ghost_system`.
 
+Systems with mirrors, tilted parts, gratings, thin lenses or gradient media have
+their own analysis, which names a ghost by every surface it meets:
+
+```python
+analysis = taffeta.GhostRouteAnalysis.compute(system, 587.5618)
+for ghost in analysis.traced:
+    print(ghost.route.kind, ghost.route.reflections, ghost.route.wrong_orders, ghost.image)
+```
+
+A route whose grating order has no known efficiency has a `spot` and no power.
+Names: `GhostRouteAnalysis`, `GhostRoute`, `GhostRouteStep`, `GhostRouteFocus`,
+`GhostRouteSpot`, `GhostRouteStation`, `GhostRouteFinding`, `ScreenedGhostRoute`,
+`TracedGhostRoute`, `ghost_route_system`.
+
 ### Hero footprints
 
 A hero trace with ray differentials (`Tracer.with_differentials`) carries one

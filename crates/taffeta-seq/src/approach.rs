@@ -122,7 +122,7 @@ pub(crate) fn approach(
 }
 
 /// The index of a gradient medium at a local point.
-fn local_index(profile: &GradientProfile, at_vertex: Index, point: &Vec3) -> Index {
+pub(crate) fn local_index(profile: &GradientProfile, at_vertex: Index, point: &Vec3) -> Index {
     Index::new(profile.index(at_vertex.re, point), at_vertex.im)
 }
 
@@ -178,7 +178,7 @@ fn doubled_step(profile: &GradientProfile, n0: f64, from: &State, dt: f64) -> Op
 }
 
 /// Follows a ray through a gradient medium to just short of `target`.
-fn bend(
+pub(crate) fn bend(
     profile: &GradientProfile,
     frame: &taffeta_core::Frame,
     target: &taffeta_core::Surface,
