@@ -57,6 +57,12 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 - Real aiming needs a size for the stop. Its fallback for extreme fisheyes tries fixed steps, so
   a very narrow range of rays that reach the stop could be missed; the ray is then reported
   as not converged.
+- Real aiming still gives a pupil point that no ray can reach (a miss or total reflection) a
+  substitute ray, which can reach the image and be counted. The analyses would have to treat
+  an unconverged aim as blocked. See issue #1.
+- In some fisheyes two rays cross the same point of the stop, one of them outside a rim. Real
+  aiming looks for the one that passes only for the centre of the pupil. At a few angles other
+  points take the wrong ray and count as blocked: 4 of about 290,000 rays in the lens catalogue.
 - A solved elliptical aperture always lies along the surface's local axes.
 - The fast packet trace covers systems whose surfaces are all symmetric about their axis, with
   plain interactions and no detours. One freeform, toroid or grating sends the whole system

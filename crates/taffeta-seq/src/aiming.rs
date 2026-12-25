@@ -50,6 +50,11 @@
 //!
 //! Aiming ignores the clear apertures, so a pupil point that is vignetted in
 //! front of the stop converges like any other, to a ray the trace then blocks.
+//!
+//! In a fisheye two rays can cross the same point of the stop, one of them outside a
+//! rim. For the centre of the pupil, whose ray every wavefront needs, the fallback
+//! starts then look for the one that passes. Other pupil points keep the first ray
+//! found and may count as blocked: the search for every vignetted point is slow.
 
 use taffeta_core::types::{Ray, Vec3};
 
@@ -591,7 +596,12 @@ impl<'a> Launcher<'a> {
 
         let direct = self.newton(&build, seed, stop, target, limit, tolerance)?;
         let mut best = direct.into_outcome(AimPath::Newton);
-        if best.converged || !self.multi_start {
+        let chief = (pupil.px, pupil.py) == (0.0, 0.0);
+        // Whether to stop at an outcome. The chief ray must also get to the stop.
+        let settled = |outcome: &AimOutcome| -> Result<bool> {
+            Ok(outcome.converged && (!chief || trace::trace(self.system, &outcome.ray)?.record(stop).is_some()))
+        };
+        if !self.multi_start || settled(&best)? {
             return Ok(best);
         }
         for (index, start_parameters) in self
@@ -601,10 +611,10 @@ impl<'a> Launcher<'a> {
         {
             let run = self.newton(&build, start_parameters, stop, target, limit, tolerance)?;
             let outcome = run.into_outcome(AimPath::MultiStart { index });
-            if outcome.converged {
+            if settled(&outcome)? {
                 return Ok(outcome);
             }
-            if closer(&outcome, &best) {
+            if !best.converged && (outcome.converged || closer(&outcome, &best)) {
                 best = outcome;
             }
         }

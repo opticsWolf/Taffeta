@@ -23,6 +23,10 @@ owner to take.
   mirrors are unchanged; the corrector's coefficient is solved again.
 - **All analyses keep the rim of the beam** on a front surface that is concave to the
   object, such as the primary mirror of a telescope. The outer rays used to miss it.
+- **Real aiming no longer replaces vignetted rays.** A ray blocked in front of the stop was
+  replaced by one through another point of the stop, and spots and wavefronts counted it.
+  Results of vignetted systems with `"real"` aiming change. If something in front of
+  the stop blocks the chief ray, the wavefront now fails, as with paraxial aiming.
 - **The tolerances of a cement between two parts are checked** when a Format 1 assembly is
   validated. Contradictions in them (`E030`, `E031`) went unreported.
 - **The Zemax import no longer warns about ring-shaped apertures.** They are imported exactly;
