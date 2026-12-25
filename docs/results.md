@@ -3746,3 +3746,8 @@ Things a later revision should pick up:
   cascade drops 0 %, 0.9 % and 14 % of the input at N = 1, 4 and 8. With a relative cutoff of
   0.1 it drops 5.8 %, 5.7 % and 5.7 %. Per-wavelength ledger entries of hero traces with
   `DispersionPolicy::Split` were booked in the first slot before; their sums were right.
+- Curved images in the sequential engine: `SurfaceSpot`, the `on_surface` variants of the MTF
+  and `per_true_area` measure along the surface; the defaults stay projected. In the Navarro
+  eye at 40° they agree with a separate meridional trace to 2e-6 µm
+  ([report](curved-sensor-report.md), section 8). Rays aimed at the edge of the stop now pass
+  it in every tracer (section 7). No pinned figure moved.
