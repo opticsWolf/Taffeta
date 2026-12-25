@@ -11,7 +11,7 @@ use taffeta_io::document::{AssemblyDocument, ComponentRef, GeometrySpec};
 use taffeta_materials::glass_record::{GlassRecord, GlassStatus};
 use taffeta_materials::{load_glass_dir, optical_material_library};
 
-use super::patents::{self, PatentAge};
+use super::patents::{self, Patent, PatentAge};
 use crate::error::{Error, Result};
 
 /// A lens of the library.
@@ -25,8 +25,8 @@ pub struct LensEntry {
     pub category: String,
     /// Designs of one family share this name: the positions of a zoom, or variants of one patent.
     pub family: Option<String>,
-    /// Patent numbers as the file lists them.
-    pub patents: Vec<String>,
+    /// Its patents, with their dates as far as known.
+    pub patents: Vec<Patent>,
     /// Focal length at the d line, in mm.
     pub efl_mm: Option<f64>,
     /// Focal lengths across and along the picture of a lens with cylinders, in mm.
@@ -149,6 +149,11 @@ fn read_entry(directory: &Path, row: &Value) -> Result<LensEntry> {
     };
     let mut patents = list("patents");
     patents.extend(list("other_patents"));
+    let dates = &row["patent_dates"];
+    let patents = patents
+        .iter()
+        .map(|number| Patent::new(number, &dates[number.as_str()]))
+        .collect();
     let aspheric = surfaces(&document).any(|surface| match &surface.geometry {
         GeometrySpec::Plane => false,
         GeometrySpec::Conic { conic, .. } => *conic != 0.0,

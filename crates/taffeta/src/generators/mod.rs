@@ -86,7 +86,7 @@ pub use endoscope::{EndoscopeDesign, EndoscopeKind, EndoscopeSpec, Relay, RelayS
 pub use library::{DesignLibrary, Glass, LensEntry, LensLibrary};
 pub use makers::PREFERRED_MAKERS;
 pub use objective::{ObjectiveKind, ObjectiveSpec, objectives};
-pub use patents::{PatentAge, Patents};
+pub use patents::{Patent, PatentAge, Patents};
 pub use performance::{FieldPerformance, Mapping, Performance, Probe, evaluate};
 pub use scale::scale_assembly;
 pub use visual::{

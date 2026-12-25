@@ -139,7 +139,12 @@ impl Printer<'_> {
                 "  from {} x {:.4}, {}",
                 origin.file,
                 origin.scale,
-                origin.patents.join(", ")
+                origin
+                    .patents
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
         }
         for note in &design.notes {

@@ -13,7 +13,7 @@ use taffeta_seq::{Conjugate, Field, SequentialSystem};
 use super::clear::{fits_axis_only, needed};
 use super::library::{DesignLibrary, LensEntry};
 use super::makers::use_preferred;
-use super::patents::{PatentAge, Patents};
+use super::patents::{Patent, PatentAge, Patents, listed};
 use super::performance::{Mapping, Performance, Probe, evaluate, without_image};
 use super::scale::scale_assembly;
 use crate::document::assembly_system;
@@ -29,8 +29,8 @@ pub struct Origin {
     pub file: String,
     /// The factor its lengths were multiplied by.
     pub scale: f64,
-    /// Patent numbers.
-    pub patents: Vec<String>,
+    /// Its patents, with their dates.
+    pub patents: Vec<Patent>,
     /// How old they are.
     pub patent_age: PatentAge,
 }
@@ -572,13 +572,22 @@ pub(super) fn adapt_scaled(
     if undersized {
         set_clear_radii(library, &mut document, &fields).map_err(|_| UNUSABLE)?;
     }
-    let system = build(&document)?;
-    let probe = Probe::new(fields)
+    let mut system = build(&document)?;
+    let probe = Probe::new(fields.clone())
         .wavelengths(&requirements.wavelengths_nm)
         .rings(3)
         .mapping(requirements.mapping);
     let name = format!("{} scaled to {:.4} mm", entry.name, efl);
-    let mut design = Design::measure(name, &system, &probe).map_err(|_| "no light at the edge of the field")?;
+    let blocked = |_| "no light at the edge of the field";
+    let mut design = Design::measure(name.clone(), &system, &probe).map_err(blocked);
+    // The field is within the one the source states, so its diameters are wrong if they block it.
+    let widened = design.is_err() && !undersized;
+    if widened {
+        set_clear_radii(library, &mut document, &fields).map_err(blocked)?;
+        system = build(&document)?;
+        design = Design::measure(name, &system, &probe).map_err(blocked);
+    }
+    let mut design = design?;
 
     place_image(&mut document, &system, &design).ok_or(UNUSABLE)?;
     if cover_glass(&system) < system.surfaces.len() {
@@ -590,13 +599,18 @@ pub(super) fn adapt_scaled(
         design
             .notes
             .push("the source gives no clear diameters; these were calculated from the light".to_string());
+    } else if widened {
+        design.notes.push(
+            "the clear diameters of the source block the edge of its own field; these were calculated from the light"
+                .to_string(),
+        );
     }
     let patent_age = entry.patent_age();
     describe(&mut document, entry, &design, scale);
     if patent_age == PatentAge::Recent {
         design
             .notes
-            .push(format!("patent may still be in force: {}", entry.patents.join(", ")));
+            .push(format!("patent may still be in force: {}", listed(&entry.patents)));
     } else if patent_age == PatentAge::Unknown {
         design
             .notes
@@ -698,7 +712,16 @@ fn describe(document: &mut AssemblyDocument, entry: &LensEntry, design: &Design,
         meta.insert("source".to_string(), source);
     }
     if !entry.patents.is_empty() {
-        meta.insert("patents".to_string(), json!(entry.patents));
+        let numbers: Vec<&String> = entry.patents.iter().map(|patent| &patent.number).collect();
+        meta.insert("patents".to_string(), json!(numbers));
+        let dates: serde_json::Map<String, serde_json::Value> = entry
+            .patents
+            .iter()
+            .filter_map(|patent| Some((patent.number.clone(), patent.dates()?)))
+            .collect();
+        if !dates.is_empty() {
+            meta.insert("patent_dates".to_string(), json!(dates));
+        }
     }
     record_numbers(document, design);
 }

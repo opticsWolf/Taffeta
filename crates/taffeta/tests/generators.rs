@@ -373,6 +373,34 @@ fn a_rigid_endoscope_is_complete() {
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow without optimisation: use --release")]
+fn a_chip_endoscope_takes_a_modern_objective_and_states_its_dates() {
+    let made = endoscope(
+        library(),
+        &EndoscopeSpec {
+            half_field_deg: 40.0,
+            f_number: 5.0,
+            diameter_mm: 3.0,
+            kind: EndoscopeKind::ChipOnTip { image_radius_mm: 0.5 },
+            patents: Patents::Modern,
+            vendors: Vec::new(),
+            count: 2,
+        },
+    )
+    .expect("the search runs");
+    let tip = made.objectives.designs.first().expect("an objective");
+    // The image is as large as the chip, with the height in proportion to the angle.
+    assert_meets(tip, 0.5 / 40.0_f64.to_radians(), 5.0, 0.003);
+    let origin = tip.origin.as_ref().expect("a scaled lens");
+    assert!(origin.file.starts_with("endoscope/"), "{}", origin.file);
+    let patent = &origin.patents[0];
+    let filed = patent.filed.as_ref().expect("a filing date");
+    let meta = tip.document(&library().materials).expect("it can be written").meta;
+    let dates = &meta.expect("the file says where the lens is from")["patent_dates"];
+    assert_eq!(dates[&patent.number]["filed"], filed.as_str());
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow without optimisation: use --release")]
 fn a_projection_lens_meets_its_limits() {
     let spec = ProjectionSpec {
         panel: Format::Size {
