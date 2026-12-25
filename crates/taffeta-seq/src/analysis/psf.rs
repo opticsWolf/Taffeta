@@ -35,8 +35,8 @@
 //! last lag is exactly the diffraction cutoff `n·bandwidth / λ` and the Fourier
 //! pixel is `λ·(size − 1) / (grid_size·n·bandwidth)` millimetres.
 //!
-//! On a **curved image** these millimetres are projected on the plane of its
-//! vertex: the bandwidth is the part of the direction cosines in that plane.
+//! On a **curved image** these are millimetres of a flat image parallel to the plane
+//! of its vertex: the bandwidth is the part of the direction cosines in that plane.
 //! [`PupilFunction::compute_on_surface`] takes the part in the tangent plane at the
 //! chief ray's image point instead. The same field then has its pixels, its
 //! frequencies and its cutoff along the surface.

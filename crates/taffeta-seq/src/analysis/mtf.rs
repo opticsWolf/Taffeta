@@ -11,13 +11,17 @@
 //! the field's own plane — pupil `y` here, the plane a field in `y` fans out
 //! in) and **sagittal** (the orthogonal one, pupil `x`).
 //!
-//! On a **curved image** the millimetres are those of the vertex plane: the spot and
-//! the cone of light are both projected on it along the image's axis. Along a
-//! surface that slopes by `β` the same modulation has `cos β` times the frequency,
-//! in the direction of the slope. [`Mtf::geometric_on_surface`],
+//! On a **curved image** the geometric MTF counts millimetres of the hits projected
+//! along the image's axis on the plane of its vertex. Along a surface that slopes by
+//! `β` the same modulation has `cos β` times the frequency, in the direction of the
+//! slope. The diffraction MTF and every cutoff belong to a flat image parallel to
+//! the vertex plane, through the chief ray's hit. The two scales agree on a flat
+//! image only: on a steep one a geometric curve must not be held against its own
+//! cutoff. [`Mtf::geometric_on_surface`],
 //! [`Mtf::geometric_sampled_on_surface`] and [`Mtf::diffraction_on_surface`] count
 //! cycles per millimetre in the [`TangentPlane`] of the field instead. Tangential is
-//! then its `y` and sagittal its `x`, and the cutoff belongs to the local normal.
+//! then its `y` and sagittal its `x`, the cutoff belongs to the local normal, and
+//! all of them share one scale.
 //!
 //! # The geometric MTF
 //!
