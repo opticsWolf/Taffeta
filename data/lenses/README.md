@@ -17,7 +17,7 @@
 | `spectrometer` | 13 | complete instruments with prisms or gratings; some use ideal lenses |
 | `other` | 10 | designs without a clear type |
 
-`index.json` lists every lens with its file, names, patents, focal length and f-number.
+`index.json` lists every lens with its file, names, patents and their dates, focal length and f-number.
 
 ## Loading a lens
 
@@ -41,6 +41,8 @@ The surfaces, spacings, clear apertures and glasses are in `instances`. `meta` a
 | Field | Meaning |
 |---|---|
 | `patents`, `example` | patent numbers, and the example if the source names it |
+| `patent_dates` | for each patent number, `priority`, `filed` and `published` as far as known: a day, or only the year. A lone year comes from the number itself, from lists of patent numbers per year, or from dated patents with neighbouring numbers. A few old German, British, French and Swiss patents have none |
+| `published` | for a lens from a book or a paper: the year of that publication |
 | `other_names`, `other_patents` | further names of the same lens, and other patents that print the same prescription |
 | `efl_mm`, `bfl_mm` | focal length and back focal length at the d line, computed by Taffeta |
 | `efl_x_mm`, `efl_y_mm` | the same for a lens with two focal lengths |
