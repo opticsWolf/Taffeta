@@ -30,6 +30,7 @@ pub mod assembly;
 pub mod common;
 pub mod component;
 pub mod placement;
+pub mod scenarios;
 pub mod tolerances;
 pub mod validate;
 
@@ -50,6 +51,10 @@ pub use component::{
     XyTermSpec, ZernikeCoefficient,
 };
 pub use placement::{Resolved, resolve_placements};
+pub use scenarios::{
+    CrossSectionSpec, GainSpec, McCumberSpec, PumpAbsorption, PumpAcross, PumpGrid, PumpSpec, PumpedPart,
+    SaturationSpec, ScenarioSpec,
+};
 pub use tolerances::{
     AssemblyTolerances, BandPerMm, Centering, CoatingFunction, CoatingLimit, CoatingQuantity, CoatingRequirement,
     CoatingSpec, ComponentTolerances, FieldAngle, FormInNanometres, FormTolerances, ImagePoint, ImperfectionAllowance,

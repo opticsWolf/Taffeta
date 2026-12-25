@@ -1012,6 +1012,7 @@ pub fn validate_assembly_with(
     check_mounting_numbers(doc, &mut out);
     check_addresses(doc, resolve, &mut out);
     check_light_path(doc, resolve, &mut out);
+    super::scenarios::check_scenarios(doc, &mut out);
     check_ends(doc, &mut out);
     if let Some(fabrication) = &doc.fabrication {
         check_fabrication("fabrication", fabrication, &mut out);

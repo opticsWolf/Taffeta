@@ -62,6 +62,13 @@
       },
       "description": "Parts that are mounted together in a cell or a barrel and move as one. Groups change nothing about the nominal placement; they say what a mounting tolerance moves."
     },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/scenario"
+      },
+      "description": "Operating points: which parts are pumped, and how hard. They are not part of the hardware; an assembly is passive until one is chosen."
+    },
     "light_path": {
       "type": "array",
       "items": {
@@ -482,6 +489,467 @@
           "type": "number",
           "default": 0,
           "description": "The datum point the part tilts about, along the part's own axis from the origin of its frame."
+        }
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "description": "One operating point, such as full power or alignment.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name, unique in the assembly."
+        },
+        "description": {
+          "type": "string"
+        },
+        "pumped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pumped_part"
+          },
+          "description": "The pumped parts. A part that is not listed is passive."
+        },
+        "meta": {
+          "$ref": "https://taffeta.dev/schema/taffeta.common/1#/$defs/meta"
+        }
+      }
+    },
+    "pumped_part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instance",
+        "gain"
+      ],
+      "description": "A pumped part. Lengths are in the frame of the instance: z runs along the part and the origin is the vertex of its first surface.",
+      "properties": {
+        "instance": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Id of the instance."
+        },
+        "gain": {
+          "$ref": "#/$defs/gain"
+        },
+        "host_loss_per_mm": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Absorption of the host. Omitted means what the medium's own extinction coefficient gives; zero means none."
+        },
+        "saturation": {
+          "$ref": "#/$defs/saturation"
+        }
+      }
+    },
+    "gain": {
+      "type": "object",
+      "description": "The gain of the part's medium.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "factor"
+          ],
+          "description": "The same factor for every pass, whatever its length.",
+          "properties": {
+            "type": {
+              "const": "per_pass"
+            },
+            "factor": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Energy behind the medium over energy in front of it, for every pass."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "peak_per_mm"
+          ],
+          "description": "A gain coefficient that light does not change, unless the part has a `saturation`.",
+          "properties": {
+            "type": {
+              "const": "small_signal"
+            },
+            "peak_per_mm": {
+              "type": "number",
+              "description": "Gain coefficient where the pump is one."
+            },
+            "pump": {
+              "$ref": "#/$defs/pump",
+              "description": "Shape of the pump. Omitted means the same everywhere."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "cross_sections",
+            "upper_per_mm3",
+            "lower_per_mm3"
+          ],
+          "description": "Gain from cross sections and the density of ions. Where the pump is weaker the missing ions are in the lower level.",
+          "properties": {
+            "type": {
+              "const": "spectral"
+            },
+            "cross_sections": {
+              "$ref": "#/$defs/cross_sections"
+            },
+            "upper_per_mm3": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Ions in the upper level where the pump is one."
+            },
+            "lower_per_mm3": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Ions in the lower level where the pump is one."
+            },
+            "pump": {
+              "$ref": "#/$defs/pump",
+              "description": "Shape of the pump. Omitted means the same everywhere."
+            }
+          }
+        }
+      ]
+    },
+    "pump": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "description": "The relative strength of the pump: a shape across the part times an absorption along it, or a grid.",
+      "properties": {
+        "across": {
+          "type": "object",
+          "description": "The shape across z. Omitted means the same everywhere.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "radius_mm"
+              ],
+              "description": "One inside a circle, zero outside.",
+              "properties": {
+                "type": {
+                  "const": "top_hat"
+                },
+                "radius_mm": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Radius."
+                },
+                "decenter_mm": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "Centre in the part's x and y. Omitted means the axis."
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "radius_mm",
+                "order"
+              ],
+              "description": "exp(-(r/radius)^order).",
+              "properties": {
+                "type": {
+                  "const": "super_gaussian"
+                },
+                "radius_mm": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Radius where the pump has fallen to 1/e."
+                },
+                "order": {
+                  "type": "number",
+                  "minimum": 1,
+                  "description": "The order; 2 is a Gaussian."
+                },
+                "decenter_mm": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "Centre in the part's x and y. Omitted means the axis."
+                }
+              }
+            }
+          ]
+        },
+        "absorption": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "per_mm",
+            "direction"
+          ],
+          "description": "Pump light that is absorbed on its way, by Beer and Lambert's law.",
+          "properties": {
+            "per_mm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Absorption coefficient of the pump light."
+            },
+            "direction": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              },
+              "description": "Direction of the pump light. Its length does not matter."
+            },
+            "entrance_mm": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              },
+              "description": "A point where the pump is at full strength. Omitted means the origin."
+            }
+          }
+        },
+        "grid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "corner_mm",
+            "cell_mm",
+            "counts",
+            "values"
+          ],
+          "description": "Values that are constant in every cell of a box and zero outside.",
+          "properties": {
+            "corner_mm": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              },
+              "description": "The corner with the smallest coordinates."
+            },
+            "cell_mm": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "description": "Size of one cell."
+            },
+            "counts": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "description": "Cells along x, y and z."
+            },
+            "values": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "number"
+              },
+              "description": "One value per cell, x fastest, then y, then z."
+            }
+          }
+        }
+      },
+      "not": {
+        "required": [
+          "grid"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "across"
+            ]
+          },
+          {
+            "required": [
+              "absorption"
+            ]
+          }
+        ]
+      }
+    },
+    "cross_sections": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "wavelength_nm"
+      ],
+      "description": "Cross sections on a list of wavelengths: both columns, or one of them and `mccumber`. Between the entries they are interpolated on a straight line. Outside the list there is no value.",
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where the numbers come from."
+        },
+        "wavelength_nm": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "description": "The wavelengths, rising."
+        },
+        "emission_cm2": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "description": "Emission cross section at each wavelength."
+        },
+        "absorption_cm2": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "description": "Absorption cross section at each wavelength."
+        },
+        "mccumber": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "zero_line_nm",
+            "partition_ratio",
+            "temperature_k"
+          ],
+          "description": "The McCumber relation, which gives the column that is left out.",
+          "properties": {
+            "zero_line_nm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Wavelength of the zero line."
+            },
+            "partition_ratio": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Partition function of the lower level over that of the upper one."
+            },
+            "temperature_k": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Temperature."
+            }
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "emission_cm2",
+            "absorption_cm2"
+          ],
+          "not": {
+            "required": [
+              "mccumber"
+            ]
+          }
+        },
+        {
+          "required": [
+            "emission_cm2",
+            "mccumber"
+          ],
+          "not": {
+            "required": [
+              "absorption_cm2"
+            ]
+          }
+        },
+        {
+          "required": [
+            "absorption_cm2",
+            "mccumber"
+          ],
+          "not": {
+            "required": [
+              "emission_cm2"
+            ]
+          }
+        }
+      ]
+    },
+    "saturation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "corner_mm",
+        "cell_mm",
+        "counts"
+      ],
+      "description": "How strong light uses up the gain, and the cells its store is kept in. The box should be the pumped part.",
+      "properties": {
+        "fluence_j_per_mm2": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Saturation fluence. Omitted means what the cross sections give."
+        },
+        "corner_mm": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number"
+          },
+          "description": "The corner of the grid with the smallest coordinates."
+        },
+        "cell_mm": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "description": "Size of one cell."
+        },
+        "counts": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Cells along x, y and z."
         }
       }
     }

@@ -61,6 +61,7 @@ pub mod prism_optics;
 pub mod prism_pupil;
 pub mod projector;
 pub mod roof_systems;
+pub mod scenario;
 mod spec;
 pub mod spectro;
 pub mod tolerance;

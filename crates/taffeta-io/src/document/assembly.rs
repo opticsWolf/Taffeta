@@ -386,6 +386,10 @@ pub struct AssemblyDocument {
     /// faces the light with.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub light_path: Vec<String>,
+    /// Operating points: which parts are pumped, and how hard. Not part of the
+    /// hardware; an assembly is passive until one is chosen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenarios: Vec<super::scenarios::ScenarioSpec>,
     /// Tolerances of the assembled stack as a whole, ISO 10110-14 wavefront.
     ///
     /// An assembly has no surfaces of its own, so this is the only place a
