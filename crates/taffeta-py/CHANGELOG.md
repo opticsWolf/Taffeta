@@ -52,6 +52,16 @@ owner to take.
   so wide hero bundles are not cut harder than single wavelengths. `cutoff_reference` says
   which rule is set. The default stays absolute.
 
+### Laser gain
+
+- **`GainMedium`** describes a pumped part by a factor per pass, a gain coefficient with a
+  `Pump` shape, or `CrossSections`. **`SystemGain`** with `trace_with_gain` applies it in
+  lens systems, and **`SceneGain`** with `Tracer.with_gain` in scenes.
+- **`Pulse`**, **`GainStore`** and **`amplify`** let a strong pulse use up the gain.
+- `GhostScreen`, `GhostAnalysis` and `GhostRouteAnalysis` take `gain=`.
+  **`assembly_scenarios`** reads operating points from documents. Errors are `GainError`.
+- `WaveguideBatch.gained`, `HeroTraceBatch.total_gained()` and `ScreenedGhost.gain`.
+
 ### Curved images
 
 - **`Row.image()`** makes a row the image, which may be curved.

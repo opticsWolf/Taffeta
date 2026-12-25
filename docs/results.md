@@ -3751,3 +3751,8 @@ Things a later revision should pick up:
   eye at 40° they agree with a separate meridional trace to 2e-6 µm
   ([report](curved-sensor-report.md), section 8). Rays aimed at the edge of the stop now pass
   it in every tracer (section 7). No pinned figure moved.
+- Laser gain G1 to G4 ([report](laser-gain-report.md)): crate `taffeta-gain`, both tracers,
+  pulses, ghosts, Format 1 scenarios and Python. The calculated values of a published CO₂
+  amplifier are reproduced within 0.2 % or half a printed digit. Ghosts of pumped parts agree
+  with the non-sequential tracer to 1e-13 in power. Not timed. Neither tracer applies the
+  absorption inside unpumped glass.
