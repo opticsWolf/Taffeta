@@ -265,7 +265,7 @@ pub fn spot(curved: bool, field_deg: f64, n: usize) -> Fallible<Spot> {
 pub fn sequential_spot(curved: bool, field_deg: f64) -> Fallible<f64> {
     let resolved = sequential_eye(CORNEA, curved)?.resolve()?;
     let launcher = Launcher::new(&resolved, WAVELENGTH_NM)?.with_mode(AimingMode::RealIterative);
-    // Points inside the pupil only: rays on its very edge may be lost to round-off.
+    // Even over the pupil, as the beam of `spot` is.
     let pattern = PupilPattern::Sobol { points: 4096, seed: 1 };
     Ok(SpotDiagram::compute_with(&launcher, Field::angle_y(field_deg), pattern)?.rms_radius_mm)
 }

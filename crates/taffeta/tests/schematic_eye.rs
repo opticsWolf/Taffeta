@@ -3,7 +3,10 @@
 #[path = "../examples/schematic_eye.rs"]
 mod eye;
 
-use eye::{CORNEA, Fallible, PUBLISHED, cardinal_points, sequential_spot, sky, spot};
+use eye::{CORNEA, Fallible, PUBLISHED, WAVELENGTH_NM, cardinal_points, sequential_eye, sequential_spot, sky, spot};
+use taffeta_seq::aiming::{AimingMode, Launcher};
+use taffeta_seq::analysis::{PupilPattern, SpotDiagram};
+use taffeta_seq::field::Field;
 
 #[test]
 fn the_cardinal_points_are_the_published_ones() -> Fallible<()> {
@@ -42,6 +45,25 @@ fn a_spherical_retina_keeps_the_field_sharp() -> Fallible<()> {
         last = curved.rms_mm;
         // The nodal point sees the image where the eye sees the object.
         assert!((curved.seen_deg - field).abs() < 0.3, "{} at {field}°", curved.seen_deg);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_edge_of_the_pupil_is_in_the_spot() -> Fallible<()> {
+    let resolved = sequential_eye(CORNEA, true)?.resolve()?;
+    let launcher = Launcher::new(&resolved, WAVELENGTH_NM)?.with_mode(AimingMode::RealIterative);
+    for field in [0.0, 10.0, 20.0, 30.0, 40.0] {
+        let diagram = SpotDiagram::compute_with(&launcher, Field::angle_y(field), PupilPattern::hexapolar(24))?;
+        assert!(diagram.points.iter().all(|p| p.blocked.is_none()), "at {field}°");
+        if field == 0.0 {
+            // The independent meridional trace, over the same rings.
+            assert!(
+                (diagram.rms_radius_mm - 5.803e-3).abs() < 1e-6,
+                "{}",
+                diagram.rms_radius_mm
+            );
+        }
     }
     Ok(())
 }
