@@ -8,20 +8,21 @@
 
 use std::sync::Arc;
 
-use numpy::PyReadonlyArray2;
+use numpy::{PyArray2, PyReadonlyArray2};
 use pyo3::prelude::*;
 use taffeta::core::fresnel::Index;
 use taffeta::seq::aiming::{AimingMode, Launcher as SeqLauncher};
 use taffeta::seq::analysis::{
-    PupilPattern, SeidelSums as SeqSeidel, SpotDiagram as SeqSpot, Wavefront as SeqWavefront, ZernikeFit as SeqZernike,
-    ZernikeOrdering as SeqOrdering,
+    IrradianceSurface, PupilPattern, SeidelSums as SeqSeidel, SpotDiagram as SeqSpot, SurfaceSpot as SeqSurfaceSpot,
+    Wavefront as SeqWavefront, ZernikeFit as SeqZernike, ZernikeOrdering as SeqOrdering, surface_cell_areas_mm2,
 };
 use taffeta::seq::builder::{Grating, Row as SeqRow, SystemBuilder as SeqBuilder};
 use taffeta::seq::paraxial::ParaxialSystem as SeqParaxial;
 use taffeta::seq::{Field as SeqField, Pupil as SeqPupil, ResolvedSystem, SequentialSystem};
 
-use crate::convert::{array1, borrowed_rows, vec3};
+use crate::convert::{array1, array2_flat, borrowed_rows, vec3};
 use crate::error;
+use crate::irradiance::MapGrid;
 use crate::materials::Library;
 
 /// One row of a prescription: a surface of infinite extent in local (x, y),
@@ -97,6 +98,13 @@ impl Row {
     #[must_use]
     fn semi_diameter(&self, semi_diameter_mm: f64) -> Self {
         row_from(self.inner.clone().semi_diameter(semi_diameter_mm))
+    }
+
+    /// Makes this row the image surface, which may be curved.
+    /// `System.with_image_plane` adds a flat one.
+    #[must_use]
+    fn image(&self) -> Self {
+        row_from(self.inner.clone().image())
     }
 
     /// Marks the row for the clear-aperture solve.
@@ -343,6 +351,29 @@ impl Resolved {
             mode: AimingMode::Paraxial,
             pupil_radius_mm: None,
         }
+    }
+
+    /// The true area in mm² of a surface inside every cell of `grid`, as a
+    /// `(ny, nx)` array. `surface` is an index; the default is the image.
+    ///
+    /// The grid is in the surface's own `(x, y)`, projected along its axis. On a
+    /// curved surface a cell covers more than `grid.cell_area()`, so divide a power
+    /// map by these areas to get the irradiance of the surface itself. A cell past
+    /// the edge of the surface counts only the part on it.
+    ///
+    /// # Errors
+    /// [`SeqError`][crate::error::SeqError] for a system without that surface, or a
+    /// surface without a normal everywhere.
+    #[pyo3(signature = (grid, surface = None))]
+    fn surface_cell_areas_mm2(
+        &self,
+        py: Python<'_>,
+        grid: &MapGrid,
+        surface: Option<usize>,
+    ) -> PyResult<Py<PyArray2<f64>>> {
+        let surface = surface.map_or(IrradianceSurface::Image, IrradianceSurface::Index);
+        let areas = surface_cell_areas_mm2(&self.inner, surface, &grid.inner).map_err(error::seq)?;
+        array2_flat(py, areas, grid.inner.ny, grid.inner.nx, "a cell map")
     }
 
     /// The number of surfaces.
@@ -706,7 +737,7 @@ impl Spot {
         self.inner.geometric_radius_mm
     }
 
-    /// The centroid `(x, y)` in mm.
+    /// The centroid `(x, y)` in mm; on a curved image, in the plane of its vertex.
     #[getter]
     fn centroid(&self) -> (f64, f64) {
         (self.inner.centroid.x, self.inner.centroid.y)
@@ -776,6 +807,83 @@ impl Spot {
             self.inner.rms_radius_mm,
             self.inner.used(),
             self.inner.points.len()
+        )
+    }
+}
+
+/// A spot measured on a curved image instead of in projection.
+///
+/// A `SpotDiagram` projects the hits along the image's axis on the plane of its
+/// vertex. This one measures them in space, and in the plane that touches the image
+/// at the chief ray's hit.
+#[pyclass(module = "taffeta", name = "SurfaceSpot", frozen)]
+pub struct SurfaceSpot {
+    /// The engine's spot.
+    inner: SeqSurfaceSpot,
+}
+
+#[pymethods]
+impl SurfaceSpot {
+    /// Traces `pattern` at `field`.
+    ///
+    /// # Errors
+    /// [`SeqError`][crate::error::SeqError] from the launch or the trace, without an
+    /// image, or for an image without a normal everywhere.
+    #[staticmethod]
+    fn compute(py: Python<'_>, launcher: &Launcher, field: &Field, pattern: &Pattern) -> PyResult<Self> {
+        let (system, wavelength_nm, mode, radius) = launcher.parts();
+        let (field, pattern) = (field.inner, pattern.inner);
+        let inner = py.detach(move || -> PyResult<SeqSurfaceSpot> {
+            let engine = engine_of(&system, wavelength_nm, mode, radius)?;
+            SeqSurfaceSpot::compute_with(&engine, field, pattern).map_err(error::seq)
+        })?;
+        Ok(Self { inner })
+    }
+
+    /// The RMS distance in space from the centroid, in mm.
+    #[getter]
+    fn rms_radius_mm(&self) -> f64 {
+        self.inner.rms_radius_mm
+    }
+
+    /// The largest distance in space from the centroid, in mm.
+    #[getter]
+    fn geometric_radius_mm(&self) -> f64 {
+        self.inner.geometric_radius_mm
+    }
+
+    /// The centroid `(x, y, z)` in the image's own frame, in mm.
+    #[getter]
+    fn centroid(&self) -> (f64, f64, f64) {
+        (self.inner.centroid.x, self.inner.centroid.y, self.inner.centroid.z)
+    }
+
+    /// Where the tangent plane touches the image, `(x, y, z)` in mm.
+    #[getter]
+    fn contact(&self) -> (f64, f64, f64) {
+        let point = self.inner.plane.point;
+        (point.x, point.y, point.z)
+    }
+
+    /// The angle in degrees between the tangent plane and the vertex plane.
+    #[getter]
+    fn slope_deg(&self) -> f64 {
+        self.inner.plane.slope_deg()
+    }
+
+    /// The spot in the tangent plane, in mm from the contact point.
+    #[getter]
+    fn diagram(&self) -> Spot {
+        Spot {
+            inner: self.inner.diagram.clone(),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "<SurfaceSpot rms={:.9} mm, slope {:.3}°>",
+            self.inner.rms_radius_mm,
+            self.inner.plane.slope_deg()
         )
     }
 }
@@ -1417,6 +1525,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Pattern>()?;
     m.add_class::<Launcher>()?;
     m.add_class::<Spot>()?;
+    m.add_class::<SurfaceSpot>()?;
     m.add_class::<Wavefront>()?;
     m.add_class::<Seidel>()?;
     m.add_class::<Zernike>()?;

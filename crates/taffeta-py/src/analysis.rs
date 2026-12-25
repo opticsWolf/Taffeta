@@ -68,6 +68,25 @@ impl Pupil {
         })
     }
 
+    /// `compute` with the bandwidth, and so every frequency and PSF pixel made
+    /// from it, measured along a curved image: in the plane that touches it at the
+    /// chief ray's hit instead of the plane of its vertex.
+    ///
+    /// # Errors
+    /// As `compute`, and for an image without a normal everywhere.
+    #[staticmethod]
+    fn compute_on_surface(py: Python<'_>, launcher: &Launcher, field: &Field, size: usize) -> PyResult<Self> {
+        let (system, wavelength_nm, mode, radius) = launcher.parts();
+        let field = field.inner();
+        let computed = py.detach(move || -> PyResult<_> {
+            let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
+            SeqPupilFunction::compute_on_surface(&engine, field, size).map_err(error::seq)
+        });
+        Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
+    }
+
     /// The unaberrated reference pupil: unit amplitude on the disc, zero phase.
     #[staticmethod]
     fn ideal(size: usize) -> Self {
@@ -1050,6 +1069,83 @@ impl Transfer {
             SeqMtf::diffraction_with(&engine, field, pupil_size).map_err(error::seq)
         });
         Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
+    }
+
+    /// [`Mtf.diffraction_with`] with the frequencies and the cutoff along a curved
+    /// image, in the plane that touches it at the chief ray's hit.
+    ///
+    /// # Errors
+    /// As [`PupilFunction.compute_on_surface`].
+    #[staticmethod]
+    fn diffraction_on_surface(py: Python<'_>, launcher: &Launcher, field: &Field, pupil_size: usize) -> PyResult<Self> {
+        let (system, wavelength_nm, mode, radius) = launcher.parts();
+        let field = field.inner();
+        let computed = py.detach(move || -> PyResult<_> {
+            let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
+            SeqMtf::diffraction_on_surface(&engine, field, pupil_size).map_err(error::seq)
+        });
+        Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
+    }
+
+    /// [`Mtf.geometric`] with the frequencies and the cutoff along a curved image,
+    /// in the plane that touches it at the chief ray's hit.
+    ///
+    /// # Errors
+    /// As [`Mtf.geometric`], and for an image without a normal everywhere.
+    #[staticmethod]
+    fn geometric_on_surface(
+        py: Python<'_>,
+        launcher: &Launcher,
+        field: &Field,
+        frequencies_cpmm: Vec<f64>,
+        bins: usize,
+        pattern: &Pattern,
+    ) -> PyResult<Self> {
+        let (system, wavelength_nm, mode, radius) = launcher.parts();
+        let (field, pattern) = (field.inner(), pattern.inner());
+        let computed = py.detach(move || -> PyResult<_> {
+            let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
+            SeqMtf::geometric_on_surface(&engine, field, &frequencies_cpmm, bins, pattern).map_err(error::seq)
+        });
+        Ok(Self {
+            inner: computed.map_err(error::seq)?,
+        })
+    }
+
+    /// The sampled geometric MTF with the frequencies along a curved image, in the
+    /// plane that touches it at the chief ray's hit of `field`.
+    ///
+    /// Without `domain` it is [`Mtf.geometric_sampled`], with it
+    /// [`Mtf.geometric_sampled_with`], and with `target`
+    /// [`Mtf.geometric_sampled_to_error`].
+    ///
+    /// # Errors
+    /// As those, and for an image without a normal everywhere.
+    #[staticmethod]
+    #[pyo3(signature = (launcher, field, frequencies_cpmm, sampling, domain = None, target = None))]
+    fn geometric_sampled_on_surface(
+        py: Python<'_>,
+        launcher: &Launcher,
+        field: &Field,
+        frequencies_cpmm: Vec<f64>,
+        sampling: &Sampled,
+        domain: Option<&Domain>,
+        target: Option<&ErrorTarget>,
+    ) -> PyResult<SampledResult> {
+        let (system, wavelength_nm, mode, radius) = launcher.parts();
+        let (field, sampling, domain) = (field.inner(), sampling.inner, domain.cloned());
+        let target = target.map(|t| t.inner);
+        let computed = py.detach(move || -> PyResult<_> {
+            let engine = crate::sequential::engine_of(&system, wavelength_nm, mode, radius)?;
+            let domain = domain.as_ref().map_or_else(SeqMtfSampleDomain::default, Domain::engine);
+            SeqMtf::geometric_sampled_on_surface(&engine, field, &frequencies_cpmm, &sampling, &domain, target)
+                .map_err(error::seq)
+        });
+        Ok(SampledResult {
             inner: computed.map_err(error::seq)?,
         })
     }

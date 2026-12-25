@@ -17,6 +17,11 @@
 //! [`Binning`](taffeta_core::irradiance::Binning), etc.), so estimators compare
 //! on equal terms.
 //!
+//! Map coordinates are the surface's local `(x, y)`. On a **curved surface** a map is
+//! thus projected on the plane of the vertex, and its values are per mm² of that
+//! plane. [`IrradianceAnalysis::per_true_area`] divides by the area of the surface
+//! itself, which [`surface_cell_areas_mm2`] gives for any grid.
+//!
 //! [`PupilPattern::Cross`] has no 2-D topology; it works with
 //! [`Binning`](taffeta_core::irradiance::Binning) (equal share `1 / N` per
 //! ray) and returns a clear [`SeqError::Analysis`] error when given to
@@ -29,6 +34,7 @@ use taffeta_core::differential::RayDifferential;
 use taffeta_core::irradiance::{
     DifferentialEstimator, DifferentialHit, Estimator, IrradianceMap, MapGrid, RaySample, TubeMesh,
 };
+use taffeta_core::surface_map::{SensorCoordinates, cell_areas_mm2};
 use taffeta_core::types::{Vec2, Vec3};
 
 use crate::aiming::{AimingMode, Launcher};
@@ -434,6 +440,17 @@ impl DifferentialSamples {
     }
 }
 
+/// The true area in mm² of a surface inside every cell of `grid`, row-major
+/// `[iy·nx + ix]`; see [`cell_areas_mm2`].
+///
+/// # Errors
+/// [`SeqError::NoSurfaces`] or [`SeqError::IndexOutOfRange`] for the surface, and
+/// [`SeqError::Core`] for a grid or a shape [`cell_areas_mm2`] refuses.
+pub fn surface_cell_areas_mm2(system: &ResolvedSystem, surface: IrradianceSurface, grid: &MapGrid) -> Result<Vec<f64>> {
+    let geometry = &system.surfaces()[surface.resolve(system)?].surface.geometry;
+    Ok(cell_areas_mm2(geometry, grid, SensorCoordinates::Projected)?)
+}
+
 /// Irradiance map analysis on a surface of a sequential system.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IrradianceAnalysis {
@@ -445,11 +462,35 @@ pub struct IrradianceAnalysis {
     pub surface: usize,
     /// Entrance-pupil radius in mm.
     pub pupil_radius_mm: f64,
-    /// Reconstructed irradiance map.
+    /// Reconstructed irradiance map; on a curved surface, per projected area.
     pub map: IrradianceMap,
 }
 
 impl IrradianceAnalysis {
+    /// The irradiance of the surface itself, per mm² of its true area: row-major
+    /// as [`IrradianceMap::values`], and equal to them on a flat surface.
+    ///
+    /// Each cell keeps its power, its value times [`MapGrid::cell_area`]. A cell
+    /// that holds none of the surface reads zero.
+    ///
+    /// `system` must be the one the map was computed for.
+    ///
+    /// # Errors
+    /// As [`surface_cell_areas_mm2`].
+    pub fn per_true_area(&self, system: &ResolvedSystem) -> Result<Vec<f64>> {
+        let grid = &self.map.grid;
+        let areas = surface_cell_areas_mm2(system, IrradianceSurface::Index(self.surface), grid)?;
+        let cell = grid.cell_area();
+        let share = |area: f64| if area > 0.0 { cell / area } else { 0.0 };
+        Ok(self
+            .map
+            .values
+            .iter()
+            .zip(areas)
+            .map(|(value, area)| value * share(area))
+            .collect())
+    }
+
     /// Traces `pattern` through `system` and estimates irradiance on `grid` at
     /// `surface`.
     ///

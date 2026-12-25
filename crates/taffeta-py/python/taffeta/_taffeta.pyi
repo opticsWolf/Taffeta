@@ -353,6 +353,12 @@ class Row:
     def semi_diameter(self, semi_diameter_mm: float) -> Row:
         """A fixed clear semi-diameter in mm."""
 
+    def image(self) -> Row:
+        """Makes this row the image surface, which may be curved.
+
+        ``System.with_image_plane`` adds a flat one.
+        """
+
     def solve_semi_diameter(self) -> Row:
         """Marks the row for the clear-aperture solve."""
 
@@ -434,6 +440,16 @@ class ResolvedSystem:
 
     def launcher(self, wavelength_nm: float) -> Launcher:
         """A launcher at a vacuum wavelength in nm."""
+
+    def surface_cell_areas_mm2(
+        self, grid: MapGrid, surface: int | None = None
+    ) -> npt.NDArray[np.float64]:
+        """The true area in mm² of a surface inside every cell, ``(ny, nx)``.
+
+        ``surface`` is an index; the default is the image. The grid is in the
+        surface's own ``(x, y)``, projected along its axis. Divide a power map by
+        the areas to get the irradiance of a curved surface itself.
+        """
 
     def __len__(self) -> int: ...
 
@@ -550,7 +566,7 @@ class SpotDiagram:
 
     @property
     def centroid(self) -> tuple[float, float]:
-        """The centroid ``(x, y)`` in mm."""
+        """The centroid ``(x, y)`` in mm; on a curved image, in its vertex plane."""
 
     @property
     def chief(self) -> tuple[float, float] | None:
@@ -579,6 +595,42 @@ class SpotDiagram:
     @property
     def pupil_y(self) -> npt.NDArray[np.float64]:
         """The normalised pupil ``y`` of every ray, in pupil order."""
+
+class SurfaceSpot:
+    """A spot measured on a curved image instead of in projection.
+
+    A :class:`SpotDiagram` projects the hits along the image's axis on the plane of
+    its vertex. This one measures them in space, and in the plane that touches the
+    image at the chief ray's hit.
+    """
+
+    @staticmethod
+    def compute(launcher: Launcher, field: Field, pattern: PupilPattern) -> SurfaceSpot:
+        """Traces ``pattern`` at ``field``."""
+
+    @property
+    def rms_radius_mm(self) -> float:
+        """The RMS distance in space from the centroid, in mm."""
+
+    @property
+    def geometric_radius_mm(self) -> float:
+        """The largest distance in space from the centroid, in mm."""
+
+    @property
+    def centroid(self) -> tuple[float, float, float]:
+        """The centroid ``(x, y, z)`` in the image's own frame, in mm."""
+
+    @property
+    def contact(self) -> tuple[float, float, float]:
+        """Where the tangent plane touches the image, ``(x, y, z)`` in mm."""
+
+    @property
+    def slope_deg(self) -> float:
+        """The angle in degrees between the tangent plane and the vertex plane."""
+
+    @property
+    def diagram(self) -> SpotDiagram:
+        """The spot in the tangent plane, in mm from the contact point."""
 
 class Wavefront:
     """The optical path difference over a pupil pattern."""
@@ -617,6 +669,14 @@ class PupilFunction:
     @staticmethod
     def compute(launcher: Launcher, field: Field, size: int) -> PupilFunction:
         """Traces the pupil of a launcher's system at a field."""
+
+    @staticmethod
+    def compute_on_surface(launcher: Launcher, field: Field, size: int) -> PupilFunction:
+        """``compute`` with the frequency scale along a curved image.
+
+        The bandwidth, and so every frequency and PSF pixel made from it, counts in
+        the plane that touches the image at the chief ray's hit.
+        """
 
     @staticmethod
     def ideal(size: int) -> PupilFunction:
@@ -825,6 +885,35 @@ class Mtf:
     @staticmethod
     def diffraction_with(launcher: Launcher, field: Field, pupil_size: int) -> Mtf:
         """Traces a pupil and returns its diffraction MTF."""
+
+    @staticmethod
+    def diffraction_on_surface(launcher: Launcher, field: Field, pupil_size: int) -> Mtf:
+        """The diffraction MTF with the frequencies along a curved image.
+
+        They, and the cutoff, count in the plane that touches the image at the chief
+        ray's hit.
+        """
+
+    @staticmethod
+    def geometric_on_surface(
+        launcher: Launcher,
+        field: Field,
+        frequencies_cpmm: abc.Sequence[float] | npt.NDArray[np.float64],
+        bins: int,
+        pattern: PupilPattern,
+    ) -> Mtf:
+        """The geometric MTF with the frequencies along a curved image."""
+
+    @staticmethod
+    def geometric_sampled_on_surface(
+        launcher: Launcher,
+        field: Field,
+        frequencies_cpmm: abc.Sequence[float] | npt.NDArray[np.float64],
+        sampling: SampledMtf,
+        domain: MtfSampleDomain | None = None,
+        target: MtfErrorTarget | None = None,
+    ) -> SampledMtfResult:
+        """The sampled geometric MTF with the frequencies along a curved image."""
 
     @staticmethod
     def frequency_grid(cutoff_cpmm: float, points: int) -> npt.NDArray[np.float64]:

@@ -72,13 +72,14 @@ use taffeta_core::geometry::Geometry;
 use taffeta_core::interaction::InteractionKind;
 use taffeta_core::irradiance::{MapGrid, SubBin, deposit_with};
 use taffeta_core::polarization::{ComplexField, JonesMatrix, JonesVector, Stokes, dot_real, sp_basis_of_unit};
+use taffeta_core::surface_map::{
+    LocalAxes, Meridian, azimuthal, cell_areas_mm2, corner_radius, field_angle_deg, smooth_shape,
+};
 use taffeta_core::{Frame, Material, Vec2, Vec3};
 
 use crate::error::{Error, Result};
 use crate::scene::{Rehit, Scene, SceneSurface, SurfaceRole};
-use crate::sensor_surface::{
-    LocalAxes, Meridian, SensorCoordinates, azimuthal, cell_areas, corner_radius, field_angle_deg, smooth_shape,
-};
+use crate::sensor_surface::{SensorCoordinates, lift};
 use crate::trace::TraceResult;
 
 /// How far a principal transmittance may exceed one from round-off alone.
@@ -622,7 +623,7 @@ impl SensorMap {
                 "a sensor map's coordinates must be set before the first deposit".into(),
             ));
         }
-        self.coordinates = coordinates.validate()?;
+        self.coordinates = coordinates.validate().map_err(lift)?;
         Ok(self)
     }
 
@@ -648,7 +649,7 @@ impl SensorMap {
         let geometry = &detector.surface.geometry;
         let flat = (Rehit::of(&detector.surface) == Rehit::Never).then(|| LocalAxes::flat(frame));
         if flat.is_none() {
-            smooth_shape(geometry.as_ref())?;
+            smooth_shape(geometry.as_ref()).map_err(lift)?;
         }
         let meridian = self.meridian_of(geometry)?;
         let mut exposures = Vec::with_capacity(result.detector_hits.len());
@@ -661,7 +662,7 @@ impl SensorMap {
             let local = frame.to_local_point(hit.point);
             let axes = match flat {
                 Some(axes) => axes,
-                None => LocalAxes::curved(frame, geometry.as_ref(), &local)?,
+                None => LocalAxes::curved(frame, geometry.as_ref(), &local).map_err(lift)?,
             };
             let front = hit.direction.dot(&axes.z) > 0.0;
             let (n1, _) = detector.media(front, wavelength_nm);
@@ -696,7 +697,8 @@ impl SensorMap {
             Some((known, meridian)) if Arc::ptr_eq(known, geometry) => Ok(Some(Arc::clone(meridian))),
             _ => {
                 let reach = corner_radius(&self.grid);
-                Ok(Some(Arc::new(Meridian::new(geometry, self.coordinates, reach)?)))
+                let meridian = Meridian::new(geometry, self.coordinates, reach).map_err(lift)?;
+                Ok(Some(Arc::new(meridian)))
             }
         }
     }
@@ -762,7 +764,7 @@ impl SensorMap {
         let surface = scene
             .surface(self.detector)
             .ok_or_else(|| Error::InvalidParameter(format!("no surface with id {}", self.detector)))?;
-        cell_areas(&surface.surface.geometry, &self.grid, self.coordinates)
+        cell_areas_mm2(&surface.surface.geometry, &self.grid, self.coordinates).map_err(lift)
     }
 
     /// [`Self::signal_map`] per mm² of detector surface.

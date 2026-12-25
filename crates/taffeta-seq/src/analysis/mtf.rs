@@ -11,6 +11,14 @@
 //! the field's own plane — pupil `y` here, the plane a field in `y` fans out
 //! in) and **sagittal** (the orthogonal one, pupil `x`).
 //!
+//! On a **curved image** the millimetres are those of the vertex plane: the spot and
+//! the cone of light are both projected on it along the image's axis. Along a
+//! surface that slopes by `β` the same modulation has `cos β` times the frequency,
+//! in the direction of the slope. [`Mtf::geometric_on_surface`],
+//! [`Mtf::geometric_sampled_on_surface`] and [`Mtf::diffraction_on_surface`] count
+//! cycles per millimetre in the [`TangentPlane`] of the field instead. Tangential is
+//! then its `y` and sagittal its `x`, and the cutoff belongs to the local normal.
+//!
 //! # The geometric MTF
 //!
 //! The spot diagram is the impulse response of a ray-traced system, so its
@@ -46,7 +54,7 @@
 use rayon::prelude::*;
 use taffeta_core::nalgebra::Complex;
 use taffeta_core::sampling::sequence::SequenceIter;
-use taffeta_core::types::Vec2;
+use taffeta_core::types::{Vec2, Vec3};
 
 use crate::aiming::Launcher;
 use crate::error::{Result, SeqError};
@@ -55,7 +63,8 @@ use crate::packet::{BundleOptions, trace_bundle};
 
 use super::psf::{JonesPupil, PupilFunction, image_bandwidth, image_index};
 use super::sampling::{MtfSampleDomain, PupilPattern, Sequence, disc_pupil};
-use super::spot::SpotDiagram;
+use super::spot::{SpotDiagram, SurfaceSpot};
+use super::tangent::TangentPlane;
 
 /// Which analysis produced a curve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,7 +237,7 @@ impl Mtf {
         sampling: &SampledMtf,
         domain: &MtfSampleDomain<'_>,
     ) -> Result<SampledMtfResult> {
-        sampled_mtf(launcher, field, frequencies_cpmm, *sampling, *domain, None)
+        sampled_mtf(launcher, field, frequencies_cpmm, *sampling, *domain, None, None)
     }
 
     /// Starts with the given sampling budget and extends the same sequences
@@ -245,7 +254,44 @@ impl Mtf {
         domain: &MtfSampleDomain<'_>,
         target: MtfErrorTarget,
     ) -> Result<SampledMtfResult> {
-        sampled_mtf(launcher, field, frequencies_cpmm, *sampling, *domain, Some(target))
+        sampled_mtf(
+            launcher,
+            field,
+            frequencies_cpmm,
+            *sampling,
+            *domain,
+            Some(target),
+            None,
+        )
+    }
+
+    /// [`Self::geometric_sampled_with`] with the frequencies along a curved image,
+    /// in the [`TangentPlane`] of `field`; with a `target`,
+    /// [`Self::geometric_sampled_to_error`].
+    ///
+    /// A field patch keeps the plane of its centre, so it should be small against
+    /// the radius of the image.
+    ///
+    /// # Errors
+    /// As those two and [`TangentPlane::at_field`].
+    pub fn geometric_sampled_on_surface(
+        launcher: &Launcher<'_>,
+        field: Field,
+        frequencies_cpmm: &[f64],
+        sampling: &SampledMtf,
+        domain: &MtfSampleDomain<'_>,
+        target: Option<MtfErrorTarget>,
+    ) -> Result<SampledMtfResult> {
+        let plane = TangentPlane::at_field(launcher, field)?;
+        sampled_mtf(
+            launcher,
+            field,
+            frequencies_cpmm,
+            *sampling,
+            *domain,
+            target,
+            Some(plane),
+        )
     }
 
     /// The **geometric** MTF of a traced spot diagram.
@@ -270,10 +316,28 @@ impl Mtf {
         pattern: PupilPattern,
     ) -> Result<Self> {
         let spot = SpotDiagram::compute_with(launcher, field, pattern)?;
-        let bandwidth = image_bandwidth(launcher, field)?;
+        let bandwidth = image_bandwidth(launcher, field, None)?;
         let momentum = image_index(launcher)? / (launcher.wavelength_nm() * 1e-6);
         let cutoff = Vec2::new(bandwidth.x * momentum, bandwidth.y * momentum);
         Self::geometric_from_spot(&spot, frequencies_cpmm, bins, cutoff)
+    }
+
+    /// [`Self::geometric`] with the frequencies and the cutoff along a curved
+    /// image, in the [`TangentPlane`] of `field`.
+    ///
+    /// # Errors
+    /// As [`Self::geometric`] and [`SurfaceSpot::compute_with`].
+    pub fn geometric_on_surface(
+        launcher: &Launcher<'_>,
+        field: Field,
+        frequencies_cpmm: &[f64],
+        bins: usize,
+        pattern: PupilPattern,
+    ) -> Result<Self> {
+        let spot = SurfaceSpot::compute_with(launcher, field, pattern)?;
+        let bandwidth = image_bandwidth(launcher, field, Some(&spot.plane))?;
+        let cutoff = bandwidth * (image_index(launcher)? / (launcher.wavelength_nm() * 1e-6));
+        Self::geometric_from_spot(&spot.diagram, frequencies_cpmm, bins, cutoff)
     }
 
     /// The geometric MTF of an existing spot diagram, with the cutoff supplied
@@ -369,6 +433,16 @@ impl Mtf {
         Ok(Self::diffraction(&pupil))
     }
 
+    /// [`Self::diffraction_with`] with the frequencies and the cutoff along a
+    /// curved image, in the [`TangentPlane`] of `field`.
+    ///
+    /// # Errors
+    /// As [`PupilFunction::compute_on_surface`].
+    pub fn diffraction_on_surface(launcher: &Launcher<'_>, field: Field, pupil_size: usize) -> Result<Self> {
+        let pupil = PupilFunction::compute_on_surface(launcher, field, pupil_size)?;
+        Ok(Self::diffraction(&pupil))
+    }
+
     /// Both curves at one frequency, `(tangential, sagittal)`.
     #[must_use]
     pub fn at(&self, frequency_cpmm: f64) -> (f64, f64) {
@@ -410,6 +484,7 @@ fn sampled_mtf(
     sampling: SampledMtf,
     domain: MtfSampleDomain<'_>,
     target: Option<MtfErrorTarget>,
+    plane: Option<TangentPlane>,
 ) -> Result<SampledMtfResult> {
     let max = target.map_or(sampling.points, |target| target.max_points);
     if sampling.points == 0
@@ -433,14 +508,14 @@ fn sampled_mtf(
         ));
     }
     domain.validate()?;
-    let bandwidth = image_bandwidth(launcher, field)?;
+    let bandwidth = image_bandwidth(launcher, field, plane.as_ref())?;
     let cutoff = bandwidth * (image_index(launcher)? / (launcher.wavelength_nm() * 1e-6));
     let phase: Vec<_> = frequencies.iter().map(|f| core::f64::consts::TAU * f).collect();
     let origin = if domain.field_patch.is_none() {
         launcher
             .trace(field, Pupil::on_axis())?
             .image_record()
-            .map_or_else(Vec2::zeros, |r| Vec2::new(r.local.x, r.local.y))
+            .map_or_else(Vec2::zeros, |r| position(plane.as_ref(), &r.local))
     } else {
         Vec2::zeros()
     };
@@ -450,6 +525,7 @@ fn sampled_mtf(
         domain,
         phase: &phase,
         origin,
+        plane,
     };
     match (domain.wavelengths.bounds().is_some(), domain.field_patch.is_some()) {
         (false, false) => integration.run::<2>(sampling, target, frequencies, cutoff),
@@ -465,6 +541,12 @@ struct MtfIntegration<'a, 's> {
     domain: MtfSampleDomain<'a>,
     phase: &'a [f64],
     origin: Vec2,
+    plane: Option<TangentPlane>,
+}
+
+/// Where an image hit counts: in the tangent plane, or projected on the vertex plane.
+fn position(plane: Option<&TangentPlane>, local: &Vec3) -> Vec2 {
+    plane.map_or_else(|| Vec2::new(local.x, local.y), |plane| plane.project(local))
 }
 
 struct Scramble<const D: usize> {
@@ -596,11 +678,11 @@ impl MtfIntegration<'_, '_> {
                     let image = chief.image.filter(|_| chief.summary.blocked.is_none()).ok_or_else(|| {
                         SeqError::Analysis("a sampled field has no chief-ray image for registration".into())
                     })?;
-                    Vec2::new(image.local.x, image.local.y)
+                    position(self.plane.as_ref(), &image.local)
                 } else {
                     self.origin
                 };
-                let delta = Vec2::new(image.local.x, image.local.y) - origin;
+                let delta = position(self.plane.as_ref(), &image.local) - origin;
                 if !(max_phase * delta.x).is_finite() || !(max_phase * delta.y).is_finite() {
                     return Err(SeqError::Analysis("non-finite phase in sampled MTF".into()));
                 }
