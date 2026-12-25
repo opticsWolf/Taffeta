@@ -1,11 +1,17 @@
 # Sensor films at many angles, and curved sensors
 
-Branch `opticsWolf/w5-sensor`, from `dev` at `2b957735`. Two parts:
+Branch `opticsWolf/w5-sensor`. The first round started from `dev` at `2b957735`:
 
 1. a film table that serves a sensor from both sides (section 1);
 2. curved detectors for `SensorMap`, with an eye as the example (sections 2 to 6).
 
-No run times were measured. The commands to run later are in section 8.
+The second round started from `dev` at `4091d09a`:
+
+3. rays on the edge of the stop are no longer lost (section 7);
+4. spot, MTF and irradiance along a curved image in `taffeta-seq` (section 8);
+5. two more bench variants (section 10).
+
+No run times were measured. The commands to run later are in section 10.
 
 ## 1. The film table
 
@@ -53,7 +59,7 @@ error includes the phase between s and p.
 
 The table's own `max_power_error` stays near 1e-2 for the clear medium at every
 resolution. It comes from the last cells before grazing incidence. The maps above do
-not see it. See section 7.
+not see it. See section 9.
 
 ## 2. Curved detectors: what was built
 
@@ -119,7 +125,7 @@ The scalar maps were right as power per cell. Their irradiance and uniformity ar
 
 ## 5. How it was checked
 
-`crates/taffeta-waveguide/tests/curved_sensor.rs`, 14 tests:
+`crates/taffeta-waveguide/tests/curved_sensor.rs`, 15 tests:
 
 | Check | Result |
 |---|---|
@@ -140,6 +146,12 @@ The worst-cell numbers are the unevenness of the ray pattern, not of the areas.
 
 The tests found one defect in the new code: on an asphere with a rim the total area came
 out as not a number. It is fixed.
+
+**A second defect was found in the second round, after the merge.** When a cell border
+only touches the rim of a hemisphere, the cells there got the area zero. Example: a
+sphere of 12 mm on a grid with a line at y = 12 mm lost 19.6 of 904.8 mm². It is fixed in
+its own commit. A new test covers six such grids to 1e-11. Of the areas compared, only
+those of cells cut by a hemisphere's rim changed otherwise, in the last digits.
 
 **Flat detectors are bit-identical.** A program ran the old commit `d5bf8d38` and the
 new code on the same input: 4000 polarized rays from both sides onto a plain and a
@@ -216,47 +228,175 @@ Not built here:
 - a decentred pupil, and the fovea about 5° off the axis;
 - a retina past its equator.
 
-## 7. Found elsewhere, not changed
+## 7. Rays on the edge of the stop
 
-1. **Rays on the edge of the stop are lost** (`taffeta-seq`, real ray aiming). In the eye
-   the stop has a fixed radius of 1.5 mm. The hexapolar pattern with 24 rings has 144
-   rays on the edge. On axis all 144 are blocked, probably because the solved ray lands
-   outside by round-off or by the aiming tolerance. The RMS spot is 5.10 µm. A separate
-   calculation of the same pattern gives 5.80 µm. A pattern without edge rays gives
-   5.452 µm, and the separate calculation 5.455 µm. `SpotDiagram::blocked()` shows the
-   loss, but nothing warns. The place to fix it is `aiming.rs` or the aperture test in the
-   sequential trace.
-2. **Spots on a curved image** (`spot.rs`) are projected on the plane of the vertex. The
-   projection is not named in the documentation. In the eye at 40° the diagram gives
-   37.2 µm and the spot in space is 42.8 µm.
-3. **MTF on a curved image** (`mtf.rs`, `image_bandwidth` in `psf.rs`). Frequencies are
-   per mm of the projected `(x, y)`, and the diffraction limit uses the normal at the
-   vertex. In the direction of the slope, the frequency along the surface is the stated
-   one times the cosine of the slope. At 40° in the eye the slope is about 54° and the
-   factor about 0.59. This follows from reading the code; no MTF was computed.
-4. **Irradiance in `taffeta-seq`** is per projected area on a curved image.
-5. **Wavefronts** (`opd.rs`) use the true hit points and are right on a curved image.
+### Cause
+
+The suspicion was right, with one addition. `Aperture::contains` compares exactly, and an
+aimed ray does not land exactly.
+
+| Aiming | How far outside a lost edge ray lands | Lost |
+|---|---|---|
+| Real, eye, 24 rings (144 edge rays) | 1.8e-15 to 9.8e-10 mm, always below the tolerance of 1e-9 | 144, 68, 11, 15, 41 at 0°, 10°, 20°, 30°, 40° |
+| Real, singlet with the stop on a rear surface (72 edge rays) | below the tolerance | up to all 72 |
+| **Paraxial, the default**, stop in front | up to 8.9e-16 mm: round-off | 8 to 15 of 72 |
+
+No ray inside the edge was lost. A paraxial launch at a stop behind a lens can miss by
+aberration, 4.6e-4 mm and more in the singlet. Those rays are rightly blocked, and stay so.
+
+### Fix
+
+The apertures and all tracers are unchanged. The *requested point* moves instead.
+
+- **Real aiming:** a point on the edge is aimed 0.5e-9 mm inside it, and solved to
+  0.4e-9 mm. The ray passes, and is still within 1e-9 mm of the point asked for.
+- **Paraxial launch:** a point on the edge moves inside by round-off, 16 units in the last
+  place of the largest length involved.
+- A point further from the edge than this slack keeps its bits.
+- All aperture shapes are covered, also decentred ones, the inner edge of a ring and the
+  edge of an obscuration.
+
+The scalar, polarized, differential, packet and ghost traces all start from the
+launcher's ray, so they cannot disagree.
+
+The logic is in the new `crates/taffeta-seq/src/stop_edge.rs`. `aiming.rs` calls it. The
+changes there stay clear of `launch_geometry` (lines 357 to 383) and of the lines around
+it.
+
+### Check
+
+`crates/taffeta-seq/tests/stop_edge.rs`, 5 tests. Four of them, and the eye test below, fail
+without the fix. The fifth checks the rays that must stay blocked.
+
+- Three stop positions, both aiming modes, near and far object, five radii, three fields:
+  no edge ray is lost, and every ray is within 1e-9 mm of its point. The scalar,
+  polarized and differential traces and both bundle paths block the same rays.
+- A ray aimed 1e-8 mm outside is still blocked. So is a paraxial launch that aberration
+  carries outside.
+- A ghost has the same power as with a stop that is 1 % too wide for the same rays.
+- The eye, 24 rings on axis: no ray blocked, RMS spot 5.803 µm. The separate meridional
+  trace gives 5.8031 µm. Before the fix it was 5.10 µm.
+
+### Pinned numbers
+
+No pinned number moved. No expected value or tolerance in an existing test was changed, and
+the whole suite passes with the fix, the comparisons with recorded Optiland values
+included. The pinned ghost closed forms, good to 1e-12, pass too: the paraxial shift is
+smaller than that. Values computed with edge rays do change where rays were lost, as in
+the eye.
+
+### Ghosts
+
+`analysis/ghost.rs` was only read. It needs no change: it takes its rays from the
+launcher. It always sets the pupil radius itself, so the fix also holds for a launcher
+with `with_pupil_radius`. A ghost that meets the stop a second time is not aimed there,
+and gets no slack.
+
+## 8. Values along a curved image
+
+### What the default values mean
+
+They keep their bits. The documentation now names what they are.
+
+- **Spot and ray fan:** the hits projected along the image's axis on the plane of its vertex.
+- **Geometric MTF:** cycles per mm of that projection. Along a surface that slopes by β the
+  same modulation has `cos β` times the frequency.
+- **Diffraction MTF, PSF and every cutoff:** a flat image parallel to the vertex plane.
+- **Irradiance:** per mm² of the projection.
+
+**On a steep image the geometric curve and its own cutoff therefore do not share a
+scale.** At 40° in the eye the default cutoff is 288.9 cycles/mm. The cutoff along the
+retina, 316.5 cycles/mm, would be 538.6 on the scale of the projected hits. My first report
+gave only the factor `cos β`. That is right for the geometric curve, not for the cutoff.
+
+### What was added, all opt-in
+
+| Rust | Python | Gives |
+|---|---|---|
+| `SurfaceSpot` | `SurfaceSpot` | RMS and largest radius in space; the spot in the tangent plane as a normal `SpotDiagram` |
+| `TangentPlane` | inside `SurfaceSpot` | contact point, axes and slope |
+| `Mtf::geometric_on_surface`, `geometric_sampled_on_surface`, `diffraction_on_surface` | the same names | frequencies and cutoff along the surface |
+| `PupilFunction::compute_on_surface` | the same name | the PSF's pixels along the surface |
+| `IrradianceAnalysis::per_true_area`, `surface_cell_areas_mm2` | `ResolvedSystem.surface_cell_areas_mm2` | irradiance per true area; true cell areas |
+| exists | `Row.image()` | a curved image in Python; without it the rest could not be reached |
+
+- The plane touches the image at the chief ray's hit. If the chief ray is blocked, it is
+  the point above the mean of the marginal rays.
+- Its axes follow the same rule as those of `SensorMap`. `y` is the meridian for a field
+  in `y`.
+- The diffraction limit uses the marginal rays in this plane. If one of them is blocked,
+  the paraxial slope is used, as by default, but foreshortened by the chief ray's tilt.
+  In a test at 10° it is 3.4 % below the real rays, because it leaves out the greater power
+  of a lens for oblique light.
+- An axicon, a roof and a Fresnel surface are refused, as in section 2.
+- `per_true_area` returns an array and not an `IrradianceMap`, because the map's own cell
+  area would then give a wrong power.
+- `IrradianceAnalysis` has no Python binding, so only the areas are bound.
+
+The area code moved to `taffeta_core::surface_map`. The public paths of the waveguide
+crate still work: `SensorCoordinates`, `sensor_cell_areas_mm2` and the module
+`sensor_surface`.
+
+### Check
+
+The eye, against the separate meridional trace, extended to a field angle and to the
+spherical retina. Upper marginal ray, distance from the chief ray in µm:
+
+| Field | Slope | Projected | Tangent plane | In space | Cutoff, default / along the retina, cycles/mm |
+|---|---|---|---|---|---|
+| 20° | 27.45° | 49.03 | 55.19 | 55.19 | 335.0 / 342.1 |
+| 40° | 54.01° | 68.15 | 115.22 | 115.22 | 288.9 / 316.5 |
+
+- Four rays for each field agree with it to 2e-6 µm, the slope to 1e-6°, the bandwidths to
+  2e-9.
+- Geometric MTF: at 40° and 20° the curve along the retina at `f·cos β` equals the default
+  one at `f` to 5e-3. The two bin the spot differently.
+- A flat image, plain and tilted, gives the same values both ways to 1e-8 or better.
+- Irradiance on a sphere keeps its power to 1e-13, and follows the slope of each cell.
+
+**Defaults are bit-identical.** A program that was not committed ran before and after this
+part:
+flat and curved retina, both aiming modes, three fields, spots with three patterns, all
+MTFs, the PSF, two irradiance estimators and the cell areas. All 198 digests were equal
+before the fix of the rim in section 5, which changes one of them, a set of cell areas.
+
+## 9. Found elsewhere, not changed
+
+1. **Wavefronts** (`opd.rs`) use the true hit points and are right on a curved image.
    **Seidel sums** describe the optics alone and do not include the image curvature.
-6. **`CoatingLut` near grazing.** `max_power_error` hardly falls with a finer table on a
+2. **`CoatingLut` near grazing.** `max_power_error` hardly falls with a finer table on a
    high-index medium (1.2e-2 to 1.1e-2). The likely cause is the interpolation in the
    last cells before 90°. It was not studied further.
 
-## 8. To run later
+## 10. To run later
 
-The film table against the solved film, and curved against flat, need a quiet machine.
-The existing group measures the solved film:
+On a quiet machine:
 
 ```
 python scripts/f7-bench.py sensor
 ```
 
-It does not yet have a variant with `EntranceLut` or with a curved detector. Two variants
-should be added to its bench in `crates/taffeta-waveguide/tests/f7_deposit.rs`: the
-mosaic sensor with `EntranceLut` (128 intervals, 2 nm) on the same cone, and the bare
-sensor on a sphere in `Projected` and `ArcLength` coordinates. The time to build the
-table has to be measured separately from the time to read it.
+The group now also measures, in `crates/taffeta-waveguide/tests/f7_deposit.rs`:
 
-## 9. Files outside this task's own area
+- `sensor_film_table_and_mosaic`: the mosaic sensor with `EntranceLut` (128 intervals,
+  2 nm), on the same rays as the solved film;
+- `entrance_lut_build`: building that table, on its own;
+- `sensor_flat`, `sensor_sphere_projected`, `sensor_sphere_arc_length`: the bare sensor on
+  a plane and on a sphere of 20 mm, with the same rays in a 30° cone. The meridian for the
+  arc length is tabulated before the timing starts.
+
+The benches were compiled and not run. Their comparisons, without the timings, were run
+once with an empty timing function, and hold.
+
+### Final checks of the second round
+
+`cargo fmt`, clippy and `cargo doc` with warnings as errors, and `mypy --strict` are clean.
+1627 Rust tests passed, 100 are ignored (benches and measurements). 306 Python tests passed;
+`test_overhead.py` was left out as told.
+
+## 11. Files outside this task's own area
+
+First round:
 
 - `crates/taffeta-coatings/src/entrance.rs` (new), `lut.rs` (`front_only`, `sides`),
   `lib.rs` (one export line);
@@ -265,40 +405,42 @@ table has to be measured separately from the time to read it.
 - `crates/taffeta-py/src/waveguide.rs` (`Detector.with_curvature`), `__init__.py`,
   `_taffeta.pyi`.
 
-`aiming.rs` and `crates/taffeta/src/lib.rs` were not touched.
+Second round, besides the four analysis files named in the task:
 
-## 10. Proposed amendments
+- `crates/taffeta-seq/src/aiming.rs`, `lib.rs` (one line), `stop_edge.rs` (new);
+- `crates/taffeta-seq/src/analysis/tangent.rs` (new), `mod.rs` (exports);
+- `crates/taffeta-core/src/surface_map.rs` (moved from the waveguide crate), `lib.rs` (one
+  line);
+- `crates/taffeta-py/src/sequential.rs`, `analysis.rs`, `__init__.py`, `_taffeta.pyi`.
 
-**`docs/results.md`, §5.30**, replace "Limits: polarized point hits on a plain, planar
-absorbing detector with one fixed normal; curved sensors are outside this
-implementation." with:
+`crates/taffeta/src/lib.rs` was not touched.
 
-> Limits: polarized point hits on a plain absorbing detector. Since
-> [curved sensors](curved-sensor-report.md) it may be any smooth built-in shape, read in
-> the tangent plane at each hit, with true cell areas. Coherent sums still need a flat
-> detector.
+## 12. Proposed amendments
 
-and add after the sentence on 497 ms with a film:
+The proposals of the first round are in the shared documents since `4091d09a`. New ones:
 
-> `EntranceLut` replaces the solve with a table. At 128 angle intervals and 2 nm the maps
-> differ by at most 4.1e-5 of the incident power. Its run time is not measured yet.
+**`docs/results.md`**, a short new entry:
 
-**`docs/results.md`, table row on projecting sensors**: change "plain, planar absorbing
-detector with one fixed normal" to "plain absorbing detector, flat or curved".
+> **Curved images in the sequential engine.** `SurfaceSpot`, the `on_surface` variants of
+> the MTF and `per_true_area` measure along the surface; the defaults stay projected. In
+> the Navarro eye at 40° they agree with a separate meridional trace to 2e-6 µm
+> ([report](curved-sensor-report.md), section 8). Rays aimed at the edge of the stop now
+> pass it in every tracer (section 7).
 
-**`docs/followup-plan-0.2.x.md`**, new items:
+**`docs/followup-plan-0.2.x.md`**, in "Films at many angles":
 
-> - Rays on the edge of a fixed stop are blocked under real aiming; the hexapolar spot
->   loses its outer ring (curved-sensor report, section 7).
-> - Name the projection in `SpotDiagram`, `mtf` and `irradiance` on a curved image, or add
->   values along the surface.
-> - Bench `EntranceLut` and the curved `SensorMap`.
+> The bench variants for `EntranceLut` and for a curved `SensorMap` exist in the group
+> `sensor`; they have not been run.
 
-**`crates/taffeta-py/CHANGELOG.md`**, under Detectors:
+**`crates/taffeta-py/CHANGELOG.md`**:
 
-> - `SensorResponse.tabulated` reads a sensor film from a table, for light from both sides.
-> - `Detector.with_curvature` makes a spherical or conic detector. `SensorMap` reads it in
->   the local plane, takes `coordinates=SensorCoordinates…`, and has `cell_areas_mm2` and
->   `irradiance_map`. `sensor_cell_areas_mm2` serves other maps.
-> - `CoherenceDetector` refuses a curved detector.
-> - Fixed: the Stokes map of an `Eyebox` on a curved detector.
+> - **Rays on the edge of the stop are no longer lost to round-off.** Spots, MTFs and maps
+>   with rays on the edge, such as `PupilPattern.hexapolar`, may change where rays were lost.
+> - **`SurfaceSpot`** measures a spot along a curved image. **`Mtf.geometric_on_surface`**,
+>   **`Mtf.geometric_sampled_on_surface`**, **`Mtf.diffraction_on_surface`** and
+>   **`PupilFunction.compute_on_surface`** count frequencies along it.
+>   **`ResolvedSystem.surface_cell_areas_mm2`** gives true cell areas. The defaults stay
+>   projected.
+> - **`Row.image()`** makes a row the image, which may be curved.
+> - Fixed: `sensor_cell_areas_mm2` lost the cells whose border just touches the rim of a
+>   hemisphere.

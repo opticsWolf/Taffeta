@@ -51,6 +51,7 @@ use taffeta_core::types::{Ray, Vec3};
 use crate::error::{Result, SeqError};
 use crate::field::{Field, Pupil};
 use crate::paraxial::{ParaxialSystem, PupilSize};
+use crate::stop_edge;
 use crate::system::{Conjugate, ResolvedSystem};
 use crate::trace::{self, TraceResult};
 
@@ -63,6 +64,10 @@ use crate::trace::{self, TraceResult};
 /// ends of what a paraxial pupil can be wrong by, measured in the sizes the
 /// field and the pupil set.
 const FALLBACK_STEPS: u32 = 8;
+
+/// The round-off of a hit on the stop, as a share of the largest coordinate it is
+/// worked out from: a few units in the last place.
+const ROUND_OFF: f64 = 16.0 * f64::EPSILON;
 
 /// How a pupil coordinate becomes a ray.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,7 +102,8 @@ pub struct AimOutcome {
     /// The ray to trace.
     pub ray: Ray,
     /// Distance in mm between the stop hit and the requested point; `None`
-    /// when the stop was never reached.
+    /// when the stop was never reached. For a point on the edge of the stop it
+    /// is counted from the point just inside that was aimed at.
     pub residual_mm: Option<f64>,
     /// Newton iterations the reported run used. A fallback run counts only its
     /// own iterations, not those of the starts before it.
@@ -320,9 +326,11 @@ impl<'a> Launcher<'a> {
     /// # Errors
     /// [`SeqError::NoStop`] when no stop and no override define a pupil.
     pub fn pupil_radius(&self) -> Result<f64> {
-        if let Some(r) = self.pupil_radius_mm {
-            return Ok(r);
-        }
+        self.pupil_radius_mm.map_or_else(|| self.stop_pupil_radius(), Ok)
+    }
+
+    /// The pupil semi-diameter the stop defines, whatever the override says.
+    fn stop_pupil_radius(&self) -> Result<f64> {
         match self.entrance_pupil {
             Some(pupil) if pupil.semi_diameter_mm > 0.0 => Ok(pupil.semi_diameter_mm),
             // A telecentric object space has no entrance pupil to measure, so
@@ -522,7 +530,16 @@ impl<'a> Launcher<'a> {
             });
         };
         let stop_radius = self.stop_radius()?;
-        let target = (pupil.px * stop_radius, pupil.py * stop_radius);
+        let asked = (pupil.px * stop_radius, pupil.py * stop_radius);
+        // On the edge of the stop, half the tolerance goes into aiming inside it and
+        // less than half into the solve. The ray then passes in every tracer, and
+        // still lands within the tolerance of the point asked for.
+        let target = self.inside_stop(asked, (0.5 * self.tolerance_mm).max(self.round_off_mm(geometry)));
+        let tolerance = if target == asked {
+            self.tolerance_mm
+        } else {
+            0.4 * self.tolerance_mm
+        };
         let finite = self.system.conjugate().distance_mm().is_finite();
 
         // The two parameters: the launch offset for an infinite object, the
@@ -540,7 +557,7 @@ impl<'a> Launcher<'a> {
         let seed = launch_parameters(geometry, &start, finite);
         let limit = geometry.margin.min(geometry.radius.max(1e-3));
 
-        let direct = self.newton(&build, seed, stop, target, limit, self.max_iterations)?;
+        let direct = self.newton(&build, seed, stop, target, limit, tolerance)?;
         let mut best = direct.into_outcome(AimPath::Newton);
         if best.converged || !self.multi_start {
             return Ok(best);
@@ -550,7 +567,7 @@ impl<'a> Launcher<'a> {
             .into_iter()
             .enumerate()
         {
-            let run = self.newton(&build, start_parameters, stop, target, limit, self.max_iterations)?;
+            let run = self.newton(&build, start_parameters, stop, target, limit, tolerance)?;
             let outcome = run.into_outcome(AimPath::MultiStart { index });
             if outcome.converged {
                 return Ok(outcome);
@@ -668,6 +685,43 @@ impl<'a> Launcher<'a> {
         }
     }
 
+    /// The point of the stop to aim at instead of `point`: itself, or a point
+    /// `slack_mm` inside when it lies on the edge. See [`crate::stop_edge`].
+    fn inside_stop(&self, point: (f64, f64), slack_mm: f64) -> (f64, f64) {
+        self.stop_index()
+            .and_then(|stop| self.system.surfaces().get(stop)?.surface.aperture.as_ref())
+            .map_or(point, |aperture| stop_edge::inside_edge(aperture, point, slack_mm))
+    }
+
+    /// How far round-off can move the stop hit of a launch.
+    fn round_off_mm(&self, geometry: &LaunchGeometry) -> f64 {
+        let object = match self.system.conjugate() {
+            Conjugate::Finite { distance_mm } => distance_mm.abs(),
+            Conjugate::Infinite => 0.0,
+        };
+        let reach = [geometry.radius, geometry.z_pupil.abs(), geometry.z_launch.abs(), object];
+        ROUND_OFF * reach.into_iter().fold(0.0, f64::max)
+    }
+
+    /// The pupil of a paraxial launch, kept inside the stop's edge by round-off.
+    ///
+    /// Aberration still carries the ray where it will. Only a launch that meets the
+    /// stop where the paraxial model says, as with a stop in front, gains from it.
+    fn paraxial_pupil(&self, pupil: Pupil, geometry: &LaunchGeometry) -> Pupil {
+        let (Ok(stop), Ok(defined)) = (self.stop_radius(), self.stop_pupil_radius()) else {
+            return pupil;
+        };
+        // One pupil unit on the stop, which an override of the pupil's radius scales.
+        let radius = stop * (geometry.radius / defined);
+        let point = (pupil.px * radius, pupil.py * radius);
+        let aimed = self.inside_stop(point, self.round_off_mm(geometry));
+        if aimed == point {
+            pupil
+        } else {
+            Pupil::new(aimed.0 / radius, aimed.1 / radius)
+        }
+    }
+
     /// One damped Gauss-Newton run on the two launch coordinates, aiming at the
     /// real stop hit of the requested pupil point.
     fn newton(
@@ -677,7 +731,7 @@ impl<'a> Launcher<'a> {
         stop: usize,
         target: (f64, f64),
         limit: f64,
-        max_iterations: usize,
+        tolerance_mm: f64,
     ) -> Result<NewtonRun> {
         let mut parameters = start;
         let mut best = (parameters, build(parameters)?, f64::INFINITY);
@@ -685,7 +739,7 @@ impl<'a> Launcher<'a> {
         let mut iterations = 0;
         let step = 1e-4_f64;
 
-        for _ in 0..max_iterations {
+        for _ in 0..self.max_iterations {
             iterations += 1;
             let ray = build(parameters)?;
             let Some(residual) = self.residual(&ray, stop, target)? else {
@@ -699,7 +753,7 @@ impl<'a> Launcher<'a> {
                 best = (parameters, ray, error);
                 lambda = (lambda * 0.5).max(1e-9);
             }
-            if error < self.tolerance_mm {
+            if error < tolerance_mm {
                 return Ok(NewtonRun {
                     ray,
                     residual_mm: Some(error),
@@ -747,7 +801,7 @@ impl<'a> Launcher<'a> {
             ray: best.1,
             residual_mm: residual.map(|r| r.0.hypot(r.1)),
             iterations,
-            converged: best.2 < self.tolerance_mm,
+            converged: best.2 < tolerance_mm,
         })
     }
 }
@@ -792,8 +846,12 @@ impl FieldLauncher<'_, '_> {
     /// As [`Launcher::launch`].
     pub fn aim(&self, pupil: Pupil) -> Result<AimOutcome> {
         let launcher = self.launcher;
-        let ray = launcher.paraxial_ray(self.field, pupil, &self.geometry)?;
         if launcher.mode == AimingMode::Paraxial {
+            let ray = launcher.paraxial_ray(
+                self.field,
+                launcher.paraxial_pupil(pupil, &self.geometry),
+                &self.geometry,
+            )?;
             return Ok(AimOutcome {
                 ray,
                 residual_mm: None,
@@ -802,6 +860,7 @@ impl FieldLauncher<'_, '_> {
                 path: AimPath::Paraxial,
             });
         }
+        let ray = launcher.paraxial_ray(self.field, pupil, &self.geometry)?;
         launcher.iterate(self.field, pupil, &self.geometry, ray)
     }
 }

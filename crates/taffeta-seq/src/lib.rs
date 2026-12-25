@@ -89,6 +89,7 @@ pub mod paraxial;
 pub mod perturbation;
 pub mod polarized;
 pub mod presets;
+mod stop_edge;
 pub mod system;
 pub mod trace;
 

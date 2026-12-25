@@ -33,6 +33,7 @@ pub mod psf;
 pub mod sampling;
 pub mod seidel;
 pub mod spot;
+pub mod tangent;
 pub mod zernike;
 
 pub use ghost::{
@@ -43,6 +44,7 @@ pub use ghost::{
 };
 pub use irradiance::{
     DEFAULT_AUTO_GRID_PADDING, DifferentialSamples, IrradianceAnalysis, IrradianceSamples, IrradianceSurface,
+    surface_cell_areas_mm2,
 };
 pub use mtf::{Mtf, MtfCurve, MtfErrorTarget, MtfKind, SampledMtf, SampledMtfResult, diffraction_limited_mtf};
 pub use opd::{OpdFan, PupilSample, Wavefront};
@@ -50,5 +52,6 @@ pub use polarized::{PolarizedPupilMap, PolarizedPupilPoint};
 pub use psf::{DiffractionPsf, GeometricPsf, JonesPupil, PupilFunction};
 pub use sampling::{FanAxis, MtfFieldPatch, MtfSampleDomain, MtfWavelengths, PupilPattern, Sequence};
 pub use seidel::{C_LINE_NM, F_LINE_NM, SeidelOptions, SeidelSums, SeidelTotal, SurfaceSeidel};
-pub use spot::{FanPoint, RayFan, SpotDiagram, SpotPoint, statistics};
+pub use spot::{FanPoint, RayFan, SpotDiagram, SpotPoint, SurfaceSpot, statistics};
+pub use tangent::TangentPlane;
 pub use zernike::{ZernikeBasis, ZernikeFit, ZernikeOrdering, ZernikeTerm};

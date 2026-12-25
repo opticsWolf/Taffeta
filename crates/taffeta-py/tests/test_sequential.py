@@ -316,3 +316,72 @@ def test_the_semi_diameter_may_be_left_out() -> None:
     short, full = system.with_image_plane(40.0), system.with_image_plane(40.0, None)
     assert len(short) == len(full) == len(system) + 1
     assert isinstance(taffeta.fold_mirror(45.0), taffeta.Row)
+
+
+def navarro_eye() -> taffeta.ResolvedSystem:
+    """The eye of `crates/taffeta/examples/schematic_eye.rs`, retina of 12 mm."""
+    builder = taffeta.SystemBuilder()
+    for radius, conic, thickness, clear, index in [
+        (7.72, -0.26, 0.55, 6.0, 1.376),
+        (6.50, 0.0, 3.05, 5.0, 1.3374),
+        (10.20, -3.1316, 4.00, 1.5, 1.42),
+        (-6.00, -1.0, 16.40398, 4.5, 1.336),
+    ]:
+        row = taffeta.Row.sphere(radius, thickness).conic(conic).index(index)
+        builder = builder.row(row.semi_diameter(clear))
+    retina = taffeta.Row.sphere(-12.0, 0.0).index(1.336).image()
+    return builder.row(retina).with_stop(2).build(taffeta.MaterialLibrary()).resolve()
+
+
+def test_a_curved_image_is_measured_along_its_surface() -> None:
+    """The numbers at 40° are those of the separate trace in the Rust test."""
+    launcher = taffeta.Launcher(navarro_eye(), 589.3).with_mode("real")
+    field = taffeta.Field.angle_y(40.0)
+    pattern = taffeta.PupilPattern.cross(2)
+    flat = taffeta.SpotDiagram.compute(launcher, field, pattern)
+    spot = taffeta.SurfaceSpot.compute(launcher, field, pattern)
+    assert spot.slope_deg == pytest.approx(54.014205, abs=1e-6)
+    assert spot.contact == pytest.approx((0.0, 9.709952386, -4.948984140), abs=1e-8)
+    assert flat.chief is not None
+    upper = (spot.diagram.pupil_x == 0.0) & np.isclose(spot.diagram.pupil_y, 1.0)
+    assert 1e3 * (flat.y[upper][0] - flat.chief[1]) == pytest.approx(-68.146263, abs=2e-6)
+    assert 1e3 * spot.diagram.y[upper][0] == pytest.approx(-115.215227, abs=2e-6)
+    assert flat.rms_radius_mm < spot.diagram.rms_radius_mm < spot.geometric_radius_mm
+    assert spot.rms_radius_mm == pytest.approx(spot.diagram.rms_radius_mm, rel=1e-4)
+    assert spot.centroid[2] == pytest.approx(spot.contact[2], abs=0.1)
+    assert "SurfaceSpot" in repr(spot)
+
+    cutoff = 1.336 / 589.3e-6
+    pupil = taffeta.PupilFunction.compute_on_surface(launcher, field, 32)
+    assert pupil.bandwidth[1] == pytest.approx(0.139600609, abs=2e-9)
+    limit = taffeta.Mtf.diffraction_on_surface(launcher, field, 32)
+    assert limit.tangential.cutoff_cpmm == pytest.approx(0.139600609 * cutoff, abs=1e-5)
+
+    # One target on the retina has cos(slope) times the projected frequency.
+    projected = np.array([3.0, 6.0])
+    along = projected * np.cos(np.radians(spot.slope_deg))
+    pattern = taffeta.PupilPattern.rectangular(48, 48)
+    a = taffeta.Mtf.geometric(launcher, field, projected, 256, pattern)
+    b = taffeta.Mtf.geometric_on_surface(launcher, field, along, 256, pattern)
+    np.testing.assert_allclose(a.tangential.values, b.tangential.values, atol=5e-3)
+    sampling = taffeta.SampledMtf(1024, 4, taffeta.Sequence.sobol())
+    c = taffeta.Mtf.geometric_sampled_on_surface(launcher, field, along, sampling)
+    np.testing.assert_allclose(c.tangential, b.tangential.values, atol=2e-2)
+    target = taffeta.MtfErrorTarget(0.05, 2048)
+    domain = taffeta.MtfSampleDomain()
+    d = taffeta.Mtf.geometric_sampled_on_surface(launcher, field, along, sampling, domain, target)
+    assert d.target_met
+
+
+def test_the_cells_of_a_curved_image_have_their_true_area() -> None:
+    eye = navarro_eye()
+    grid = taffeta.MapGrid((-13.0, 13.0), (-13.0, 13.0), 13, 26)
+    areas = eye.surface_cell_areas_mm2(grid)
+    assert areas.shape == (26, 13)
+    # The grid holds the whole hemisphere.
+    assert areas.sum() == pytest.approx(2.0 * np.pi * 144.0, rel=1e-12)
+    with pytest.raises(taffeta.SeqError, match="out of range"):
+        eye.surface_cell_areas_mm2(grid, 9)
+    flat = taffeta.Row.sphere(float("inf"), 0.0).index(1.0).image()
+    plane = taffeta.SystemBuilder().row(flat).build(taffeta.MaterialLibrary()).resolve()
+    np.testing.assert_array_equal(plane.surface_cell_areas_mm2(grid, 0), 2.0)

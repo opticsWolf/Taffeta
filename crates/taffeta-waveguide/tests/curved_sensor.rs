@@ -193,6 +193,29 @@ fn half_ellipsoids_have_their_closed_form_areas() -> TestResult {
 }
 
 #[test]
+fn a_rim_that_touches_a_cell_border_is_not_lost() -> TestResult {
+    for (radius, half, nx, ny) in [
+        (12.0, 13.0, 13, 26),
+        (12.0, 13.0, 26, 13),
+        (12.0, 12.0, 1, 1),
+        (12.0, 12.0, 5, 6),
+        (7.3, 7.3, 7, 4),
+        (0.3, 0.9, 9, 3),
+    ] {
+        let scene = scene(Conic::sphere(-radius)?);
+        let grid = MapGrid::new((-half, half), (-half, half), nx, ny)?;
+        let total: f64 = sensor_cell_areas_mm2(&scene, 0, &grid, PROJECTED)?.iter().sum();
+        close(
+            total / (2.0 * PI * radius * radius),
+            1.0,
+            1e-11,
+            &format!("radius {radius}, {nx} × {ny}"),
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn two_ways_to_the_same_area_agree() -> TestResult {
     // A biconic of equal meridians is integrated over its cells in two
     // dimensions; the conic is integrated along the cell borders.

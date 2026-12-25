@@ -9,10 +9,15 @@
 //! about its centroid) and as a geometric radius (the largest distance from the
 //! centroid).
 //!
+//! On a **curved image** the points of a [`SpotDiagram`] and the values of a
+//! [`RayFan`] are projections along the image's axis on the plane of its vertex. On
+//! a surface that slopes by `β` the spot is longer than that by `1/cos β` in the
+//! direction of the slope. [`SurfaceSpot`] measures it along the surface.
+//!
 //! Blocked rays stay in the diagram with their [`BlockReason`], so a reader sees
 //! which part of the pupil the aperture cut off instead of losing the ray.
 
-use taffeta_core::types::Vec2;
+use taffeta_core::types::{Vec2, Vec3};
 
 use crate::aiming::{AimingMode, Launcher};
 use crate::error::Result;
@@ -21,13 +26,15 @@ use crate::system::ResolvedSystem;
 use crate::trace::BlockReason;
 
 use super::sampling::{FanAxis, PupilPattern};
+use super::tangent::TangentPlane;
 
 /// One sampled ray of a spot diagram.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpotPoint {
     /// Normalized pupil coordinate the ray was launched for.
     pub pupil: Pupil,
-    /// Image-surface local `(x, y)` in mm, when the ray reached the image.
+    /// Image-surface local `(x, y)` in mm, when the ray reached the image: on a
+    /// curved image, the hit projected on the vertex plane.
     pub point: Option<Vec2>,
     /// Why the ray did not reach the image, if it did not.
     pub blocked: Option<BlockReason>,
@@ -74,31 +81,8 @@ impl SpotDiagram {
     /// # Errors
     /// The launch errors of [`Launcher::launch`].
     pub fn compute_with(launcher: &Launcher<'_>, field: Field, pattern: PupilPattern) -> Result<Self> {
-        let mut points = Vec::with_capacity(pattern.count());
-        let mut chief = None;
-        let pupils = pattern.points();
-        let traces = launcher.trace_pupils(field, &pupils)?;
-        for (pupil, result) in pupils.into_iter().zip(traces) {
-            let point = result
-                .image
-                .filter(|_| result.summary.blocked.is_none())
-                .map(|r| Vec2::new(r.local.x, r.local.y));
-            let blocked = result.summary.blocked;
-            if pupil == Pupil::on_axis() {
-                chief = point;
-            }
-            points.push(SpotPoint { pupil, point, blocked });
-        }
-        if matches!(pattern, PupilPattern::Sobol { .. }) && chief.is_none() {
-            chief = launcher
-                .trace_pupils(field, &[Pupil::on_axis()])?
-                .first()
-                .filter(|result| result.summary.blocked.is_none())
-                .and_then(|result| result.image)
-                .map(|r| Vec2::new(r.local.x, r.local.y));
-        }
-        let diagram = Self::from_points(field, launcher.wavelength_nm(), points);
-        Ok(Self { chief, ..diagram })
+        let hits = Hits::trace(launcher, field, pattern)?;
+        Ok(hits.diagram(field, launcher.wavelength_nm(), |hit| Vec2::new(hit.x, hit.y)))
     }
 
     /// Builds the statistics of an existing point set.
@@ -147,6 +131,101 @@ impl SpotDiagram {
     }
 }
 
+/// The image hits of a sampled pupil, in the image's local frame.
+struct Hits {
+    rays: Vec<(Pupil, Option<Vec3>, Option<BlockReason>)>,
+    chief: Option<Vec3>,
+}
+
+impl Hits {
+    fn trace(launcher: &Launcher<'_>, field: Field, pattern: PupilPattern) -> Result<Self> {
+        let mut rays = Vec::with_capacity(pattern.count());
+        let mut chief = None;
+        let pupils = pattern.points();
+        let traces = launcher.trace_pupils(field, &pupils)?;
+        for (pupil, result) in pupils.into_iter().zip(traces) {
+            let blocked = result.summary.blocked;
+            let hit = result.image.filter(|_| blocked.is_none()).map(|r| r.local);
+            if pupil == Pupil::on_axis() {
+                chief = hit;
+            }
+            rays.push((pupil, hit, blocked));
+        }
+        if matches!(pattern, PupilPattern::Sobol { .. }) && chief.is_none() {
+            chief = launcher
+                .trace_pupils(field, &[Pupil::on_axis()])?
+                .first()
+                .filter(|result| result.summary.blocked.is_none())
+                .and_then(|result| result.image)
+                .map(|r| r.local);
+        }
+        Ok(Self { rays, chief })
+    }
+
+    /// The diagram of the hits as `flatten` maps them.
+    fn diagram(&self, field: Field, wavelength_nm: f64, flatten: impl Fn(&Vec3) -> Vec2) -> SpotDiagram {
+        let points = self
+            .rays
+            .iter()
+            .map(|(pupil, hit, blocked)| SpotPoint {
+                pupil: *pupil,
+                point: hit.as_ref().map(&flatten),
+                blocked: *blocked,
+            })
+            .collect();
+        SpotDiagram {
+            chief: self.chief.as_ref().map(&flatten),
+            ..SpotDiagram::from_points(field, wavelength_nm, points)
+        }
+    }
+}
+
+/// A spot measured on the image surface instead of in projection.
+///
+/// A spot is small against the radius of the image, so the tangent plane and the
+/// distances in space nearly agree. Where they do not, the spot is too large for
+/// one plane.
+#[derive(Debug, Clone)]
+pub struct SurfaceSpot {
+    /// The tangent plane at the chief ray's image point.
+    pub plane: TangentPlane,
+    /// The spot in that plane. Its coordinates count from the contact point.
+    ///
+    /// [`Mtf::geometric_from_spot`](super::Mtf::geometric_from_spot) and
+    /// [`GeometricPsf::from_spot`](super::GeometricPsf::from_spot) take it as any
+    /// other diagram.
+    pub diagram: SpotDiagram,
+    /// Centroid of the hits in space, image-local mm. It lies off a curved surface.
+    pub centroid: Vec3,
+    /// RMS distance in space from [`Self::centroid`], mm.
+    pub rms_radius_mm: f64,
+    /// Largest distance in space from [`Self::centroid`], mm.
+    pub geometric_radius_mm: f64,
+}
+
+impl SurfaceSpot {
+    /// Traces the pattern with a prepared launcher.
+    ///
+    /// # Errors
+    /// The launch errors of [`Launcher::launch`] and the errors of
+    /// [`TangentPlane::at_field`].
+    pub fn compute_with(launcher: &Launcher<'_>, field: Field, pattern: PupilPattern) -> Result<Self> {
+        let plane = TangentPlane::at_field(launcher, field)?;
+        let hits = Hits::trace(launcher, field, pattern)?;
+        let used: Vec<Vec3> = hits.rays.iter().filter_map(|ray| ray.1).collect();
+        let n = used.len().max(1) as f64;
+        let centroid = used.iter().sum::<Vec3>() / n;
+        let squares = || used.iter().map(|hit| (hit - centroid).norm_squared());
+        Ok(Self {
+            plane,
+            diagram: hits.diagram(field, launcher.wavelength_nm(), |hit| plane.project(hit)),
+            centroid,
+            rms_radius_mm: (squares().sum::<f64>() / n).sqrt(),
+            geometric_radius_mm: squares().fold(0.0, f64::max).sqrt(),
+        })
+    }
+}
+
 /// Centroid, RMS radius and geometric radius of a point set.
 ///
 /// An empty set reports zeros; a single point reports zero radii, which is the
@@ -169,7 +248,8 @@ pub struct FanPoint {
     /// Normalized pupil coordinate.
     pub pupil: Pupil,
     /// Image-local transverse coordinate in mm, perpendicular to the fan axis
-    /// (`y` for a tangential fan, `x` for a sagittal one).
+    /// (`y` for a tangential fan, `x` for a sagittal one). On a curved image it is
+    /// projected on the vertex plane.
     pub transverse_mm: Option<f64>,
     /// Why the ray did not reach the image, if it did not.
     pub blocked: Option<BlockReason>,
