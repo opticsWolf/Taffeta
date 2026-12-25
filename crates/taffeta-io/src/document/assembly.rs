@@ -149,16 +149,58 @@ pub enum SurfaceSelector {
     Id(String),
 }
 
-/// How far an instance may sit from its nominal place.
+/// How far an instance, or a [group](GroupSpec) of them, may sit from its
+/// nominal place.
+///
+/// The part moves as one rigid body: every surface keeps its place in it. The
+/// `centering` allowance shifts the part's datum point across its axis and
+/// tilts the part about that point; `roll_arcmin` turns it about the axis, and
+/// `axial_mm` slides it along the axis.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceTolerances {
     /// Centering against an assembly datum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centering: Option<super::tolerances::Centering>,
-    /// Axial position tolerance.
+    /// Axial position tolerance. For a part placed by `face_contact` this is
+    /// the tolerance of the gap to the part it is placed on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axial_mm: Option<PlusMinus>,
+    /// Largest turn about the part's own axis, in arcminutes, to either side.
+    /// It matters only to a part that is not rotationally symmetric.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_arcmin: Option<f64>,
+    /// The datum point the part tilts about, in mm along the part's own axis
+    /// from the origin of its frame. Omitted means that origin, which is the
+    /// vertex of the first surface for a part without a surface frame there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot_mm: Option<f64>,
+}
+
+/// Several parts held in one cell or barrel, which move together.
+///
+/// The members keep their own tolerances: a part's error is measured inside
+/// its cell, and the error of the cell is applied to the result. Groups nest;
+/// a member is an instance or a group declared earlier in the document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupSpec {
+    /// Group id, unique among the instances and groups of the assembly.
+    pub id: String,
+    /// The instances and earlier groups in the cell. A part belongs to at most
+    /// one group directly.
+    pub members: Vec<String>,
+    /// The frame of the cell in the assembly's root frame: its origin and axis
+    /// are what the group's tolerances refer to. Omitted means the frame of
+    /// the first member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<FrameSpec>,
+    /// Placement tolerance of the cell as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerances: Option<InstanceTolerances>,
+    /// Reserved escape hatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Meta>,
 }
 
 /// One placed component.
@@ -329,6 +371,9 @@ pub struct AssemblyDocument {
     /// Joints between them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interfaces: Vec<InterfaceSpec>,
+    /// Parts that are mounted together and move as one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupSpec>,
     /// The surfaces in the order the light meets them, when that is not
     /// simply front to back.
     ///
@@ -361,6 +406,18 @@ impl AssemblyDocument {
     #[must_use]
     pub fn instance(&self, id: &str) -> Option<&InstanceSpec> {
         self.instances.iter().find(|i| i.id == id)
+    }
+
+    /// The group with this id.
+    #[must_use]
+    pub fn group(&self, id: &str) -> Option<&GroupSpec> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+
+    /// The group that holds this instance or group directly.
+    #[must_use]
+    pub fn group_of(&self, id: &str) -> Option<&GroupSpec> {
+        self.groups.iter().find(|g| g.members.iter().any(|m| m == id))
     }
 
     /// A datum by name.

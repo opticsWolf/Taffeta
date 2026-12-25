@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::assembly::{AssemblyDocument, ComponentRef, InterfaceKind, SurfaceAddress};
+use super::assembly::{AssemblyDocument, ComponentRef, InstanceTolerances, InterfaceKind, SurfaceAddress};
 use super::component::{ApertureSpec, ComponentDocument, GeometrySpec, InteractionSpec, ShapeSpec, SurfaceSpec};
 use super::tolerances::{
     CoatingRequirement, CoatingSpec, Imperfections, SlopeTolerances, SurfaceTolerances, TestArea, WavefrontTolerances,
@@ -1008,6 +1008,8 @@ pub fn validate_assembly_with(
     check_relation_graph(doc, &mut out);
     check_interfaces(doc, &mut out);
     check_instance_datums(doc, &mut out);
+    check_groups(doc, &mut out);
+    check_mounting_numbers(doc, &mut out);
     check_addresses(doc, resolve, &mut out);
     check_light_path(doc, resolve, &mut out);
     check_ends(doc, &mut out);
@@ -1288,6 +1290,155 @@ fn check_instance_datums(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
             ));
         }
     }
+    for (i, group) in doc.groups.iter().enumerate() {
+        if let Some(centering) = group.tolerances.as_ref().and_then(|t| t.centering.as_ref())
+            && !doc.datums.contains_key(&centering.datum_ref)
+        {
+            out.push(Diagnostic::error(
+                "E023",
+                format!("groups[{i}].tolerances.centering.datum_ref"),
+                format!("datum {} is not declared in this assembly", centering.datum_ref),
+            ));
+        }
+    }
+}
+
+/// Group ids, membership, and joints that a group would tear apart.
+fn check_groups(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
+    let instances: BTreeSet<&str> = doc.instances.iter().map(|i| i.id.as_str()).collect();
+    let mut declared: BTreeSet<&str> = BTreeSet::new();
+    let mut held: BTreeMap<&str, &str> = BTreeMap::new();
+    for (i, group) in doc.groups.iter().enumerate() {
+        let path = format!("groups[{i}]");
+        if group.id.trim().is_empty() {
+            out.push(Diagnostic::error("E048", format!("{path}.id"), "a group needs a name"));
+        }
+        if instances.contains(group.id.as_str()) || declared.contains(group.id.as_str()) {
+            out.push(Diagnostic::error(
+                "E048",
+                format!("{path}.id"),
+                format!("{} already names an instance or a group", group.id),
+            ));
+        }
+        if group.members.is_empty() {
+            out.push(Diagnostic::error(
+                "E048",
+                format!("{path}.members"),
+                "a group needs at least one member",
+            ));
+        }
+        for (j, member) in group.members.iter().enumerate() {
+            let path = format!("{path}.members[{j}]");
+            if !instances.contains(member.as_str()) && !declared.contains(member.as_str()) {
+                out.push(Diagnostic::error(
+                    "E048",
+                    path,
+                    format!("{member} is neither an instance nor a group declared before this one"),
+                ));
+            } else if let Some(other) = held.insert(member, &group.id) {
+                out.push(Diagnostic::error(
+                    "E048",
+                    path,
+                    format!("{member} is already a member of {other}"),
+                ));
+            }
+        }
+        declared.insert(&group.id);
+    }
+    // Two parts in one joint are one solid, so they sit in one cell.
+    for (i, interface) in doc.interfaces.iter().enumerate() {
+        if interface.kind == InterfaceKind::AirGap {
+            continue;
+        }
+        let ends = interface.between.each_ref().map(|text| SurfaceAddress::parse(text));
+        if let [Some(a), Some(b)] = &ends
+            && held.get(a.instance.as_str()) != held.get(b.instance.as_str())
+        {
+            out.push(Diagnostic::error(
+                "E050",
+                format!("interfaces[{i}].between"),
+                format!(
+                    "{} and {} are joined but not in the same group, so one of them would be torn off",
+                    a.instance, b.instance
+                ),
+            ));
+        }
+    }
+}
+
+/// The numbers of the mounting fields that a tolerance run would use.
+///
+/// `centering` and `axial_mm` of an instance are older than these checks and
+/// stay unchecked here, so that no document that used to load stops loading;
+/// the tolerance model refuses unusable numbers in them.
+fn check_mounting_numbers(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
+    fn common(tolerances: &InstanceTolerances, path: &str, out: &mut Vec<Diagnostic>) {
+        if let Some(roll) = tolerances.roll_arcmin
+            && !(roll.is_finite() && roll >= 0.0)
+        {
+            out.push(Diagnostic::error(
+                "E049",
+                format!("{path}.roll_arcmin"),
+                format!("a largest roll is a number of at least zero, got {roll}"),
+            ));
+        }
+        if let Some(pivot) = tolerances.pivot_mm
+            && !pivot.is_finite()
+        {
+            out.push(Diagnostic::error(
+                "E049",
+                format!("{path}.pivot_mm"),
+                format!("the datum point is a finite distance along the axis, got {pivot}"),
+            ));
+        }
+    }
+    for (i, instance) in doc.instances.iter().enumerate() {
+        if let Some(tolerances) = &instance.tolerances {
+            common(tolerances, &format!("instances[{i}].tolerances"), out);
+        }
+    }
+    for (i, group) in doc.groups.iter().enumerate() {
+        if let Some(frame) = &group.frame
+            && !frame.decenter_mm.iter().chain(&frame.tilt_deg).all(|v| v.is_finite())
+        {
+            out.push(Diagnostic::error(
+                "E049",
+                format!("groups[{i}].frame"),
+                "a frame needs finite numbers",
+            ));
+        }
+        let Some(tolerances) = &group.tolerances else {
+            continue;
+        };
+        let path = format!("groups[{i}].tolerances");
+        common(tolerances, &path, out);
+        if let Some(centering) = &tolerances.centering {
+            for (field, value) in [
+                ("tilt_arcmin", centering.tilt_arcmin),
+                ("decenter_mm", centering.decenter_mm),
+            ] {
+                if let Some(value) = value
+                    && !(value.is_finite() && value >= 0.0)
+                {
+                    out.push(Diagnostic::error(
+                        "E049",
+                        format!("{path}.centering.{field}"),
+                        format!("a centering allowance is a number of at least zero, got {value}"),
+                    ));
+                }
+            }
+        }
+        if let Some(axial) = &tolerances.axial_mm {
+            let (low, high) = (axial.minus_or_symmetric(), axial.plus);
+            if !(low.is_finite() && high.is_finite() && low <= high) {
+                out.push(Diagnostic::error(
+                    "E049",
+                    format!("{path}.axial_mm"),
+                    format!("the limits must be finite and in order, got {low} and {high}"),
+                ));
+            }
+        }
+    }
 }
 
 fn check_addresses(
@@ -1305,12 +1456,14 @@ fn check_addresses(
             continue;
         };
         for (j, relation) in instance.relations.iter().enumerate() {
-            check_address(
-                &component,
-                &relation.to,
-                &format!("instances[{i}].relations[{j}].to"),
-                out,
-            );
+            // The address names a face of the other part, not of this one.
+            let target = SurfaceAddress::parse(&relation.to)
+                .filter(|address| address.index.is_some() || address.id.is_some())
+                .and_then(|address| doc.instance(&address.instance))
+                .and_then(|other| resolve(&other.component));
+            if let Some(target) = target {
+                check_address(&target, &relation.to, &format!("instances[{i}].relations[{j}].to"), out);
+            }
             if let Some(selector) = &relation.self_face {
                 check_selector(
                     &component,
@@ -1670,6 +1823,149 @@ mod tests {
         broken.interfaces[0].between[1] = "L2/9".to_owned();
         let diags = validate_assembly_with(&broken, &resolver);
         assert!(diags.iter().any(|d| d.code == "E024"), "{diags:?}");
+    }
+
+    #[test]
+    fn a_relation_is_checked_against_the_part_it_names() {
+        // L1 has two surfaces here and L2 three, so each address is right for
+        // one of them only.
+        let l1: ComponentDocument =
+            serde_json::from_str(include_str!("../../tests/data/example-l1.component.json")).expect("parses");
+        let mut l2: ComponentDocument =
+            serde_json::from_str(include_str!("../../tests/data/example-l2.component.json")).expect("parses");
+        l2.surfaces.push(l2.surfaces[1].clone());
+        let resolver = |r: &ComponentRef| match r {
+            ComponentRef::Path { path } if path.contains("l1") => Some(l1.clone()),
+            ComponentRef::Path { path } if path.contains("l2") => Some(l2.clone()),
+            _ => None,
+        };
+        let codes = |to: &str| {
+            let mut doc = assembly();
+            doc.instances[1].relations[0].to = to.to_owned();
+            validate_assembly_with(&doc, &resolver)
+                .into_iter()
+                .filter(|d| d.path == "instances[1].relations[0].to")
+                .map(|d| d.code)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(codes("L1/2"), ["E024"], "L1 has no third surface, although L2 has");
+        assert!(codes("L1/rear").is_empty());
+        assert!(codes("L1").is_empty(), "a bare part stands for its first surface");
+    }
+
+    fn mounted() -> AssemblyDocument {
+        serde_json::from_str(include_str!("../../tests/data/example-mounted-pair.assembly.json")).expect("parses")
+    }
+
+    fn errors(doc: &AssemblyDocument) -> Vec<(&'static str, String)> {
+        validate_assembly(doc)
+            .into_iter()
+            .filter(Diagnostic::is_error)
+            .map(|d| (d.code, d.path))
+            .collect()
+    }
+
+    #[test]
+    fn a_group_names_parts_that_exist_and_holds_each_once() {
+        assert!(errors(&mounted()).is_empty());
+        let group = |id: &str, members: &[&str]| super::super::assembly::GroupSpec {
+            id: id.to_owned(),
+            members: members.iter().map(|m| (*m).to_owned()).collect(),
+            frame: None,
+            tolerances: None,
+            meta: None,
+        };
+
+        let mut nested = mounted();
+        nested.groups.push(group("barrel", &["cell"]));
+        assert!(errors(&nested).is_empty());
+        assert_eq!(nested.group_of("L1").map(|g| g.id.as_str()), Some("cell"));
+        assert_eq!(nested.group_of("cell").map(|g| g.id.as_str()), Some("barrel"));
+        assert!(nested.group("barrel").is_some());
+
+        for (added, path) in [
+            (group("L1", &["cell"]), "groups[1].id"),
+            (group("cell", &["cell"]), "groups[1].id"),
+            (group("", &["cell"]), "groups[1].id"),
+            (group("barrel", &[]), "groups[1].members"),
+            (group("barrel", &["L3"]), "groups[1].members[0]"),
+            (group("barrel", &["barrel"]), "groups[1].members[0]"),
+            (group("barrel", &["cell", "L1"]), "groups[1].members[1]"),
+        ] {
+            let mut doc = mounted();
+            doc.groups.push(added);
+            assert_eq!(errors(&doc), [("E048", path.to_owned())]);
+        }
+    }
+
+    #[test]
+    fn a_group_does_not_tear_a_joint_apart() {
+        let mut doc = assembly();
+        doc.groups = mounted().groups;
+        doc.datums = mounted().datums;
+        assert!(errors(&doc).is_empty());
+        doc.groups[0].members.pop();
+        assert_eq!(errors(&doc), [("E050", "interfaces[0].between".to_owned())]);
+        doc.interfaces[0].kind = InterfaceKind::AirGap;
+        assert!(errors(&doc).is_empty());
+    }
+
+    #[test]
+    fn mounting_numbers_that_mean_nothing_are_errors() {
+        type Edit = fn(&mut AssemblyDocument);
+        fn own(doc: &mut AssemblyDocument) -> &mut InstanceTolerances {
+            doc.instances[0].tolerances.as_mut().expect("tolerances")
+        }
+        fn cell(doc: &mut AssemblyDocument) -> &mut InstanceTolerances {
+            doc.groups[0].tolerances.as_mut().expect("tolerances")
+        }
+        let cases: [(Edit, &str, &str); 8] = [
+            (
+                |d| own(d).roll_arcmin = Some(-1.0),
+                "E049",
+                "instances[0].tolerances.roll_arcmin",
+            ),
+            (
+                |d| own(d).pivot_mm = Some(f64::NAN),
+                "E049",
+                "instances[0].tolerances.pivot_mm",
+            ),
+            (
+                |d| cell(d).roll_arcmin = Some(f64::INFINITY),
+                "E049",
+                "groups[0].tolerances.roll_arcmin",
+            ),
+            (
+                |d| cell(d).centering.as_mut().expect("centering").tilt_arcmin = Some(-2.0),
+                "E049",
+                "groups[0].tolerances.centering.tilt_arcmin",
+            ),
+            (
+                |d| cell(d).centering.as_mut().expect("centering").decenter_mm = Some(f64::NAN),
+                "E049",
+                "groups[0].tolerances.centering.decenter_mm",
+            ),
+            (
+                |d| cell(d).axial_mm.as_mut().expect("axial").minus = Some(0.2),
+                "E049",
+                "groups[0].tolerances.axial_mm",
+            ),
+            (
+                |d| d.groups[0].frame.as_mut().expect("frame").decenter_mm[1] = f64::NAN,
+                "E049",
+                "groups[0].frame",
+            ),
+            (
+                |d| cell(d).centering.as_mut().expect("centering").datum_ref = "Z".to_owned(),
+                "E023",
+                "groups[0].tolerances.centering.datum_ref",
+            ),
+        ];
+        for (edit, code, path) in cases {
+            let mut doc = mounted();
+            edit(&mut doc);
+            assert_eq!(errors(&doc), [(code, path.to_owned())]);
+        }
     }
 
     #[test]

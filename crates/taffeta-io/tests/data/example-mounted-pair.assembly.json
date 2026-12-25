@@ -1,0 +1,42 @@
+{
+  "format": "taffeta.assembly/1",
+  "name": "example-mounted-pair",
+  "description": "Two air-spaced elements in one cell, with mounting tolerances. Each element's error is measured inside the cell; the cell's own error moves both. All tolerance values are examples, not a recommendation.",
+  "datums": { "M": { "kind": "mechanical_axis" } },
+  "instances": [
+    {
+      "id": "L1",
+      "component": { "path": "example-l1.component.json" },
+      "frame": { "decenter_mm": [0, 0, 0] },
+      "tolerances": {
+        "centering": { "tilt_arcmin": 1.0, "decenter_mm": 0.02, "datum_ref": "M" },
+        "pivot_mm": 3.5
+      }
+    },
+    {
+      "id": "L2",
+      "component": { "path": "example-l2.component.json" },
+      "relations": [
+        { "kind": "face_contact", "to": "L1/1", "self_face": 0, "gap_mm": 7.5 }
+      ],
+      "tolerances": {
+        "centering": { "tilt_arcmin": 1.0, "decenter_mm": 0.02, "datum_ref": "M" },
+        "axial_mm": { "plus": 0.03, "minus": -0.03 },
+        "roll_arcmin": 30.0
+      }
+    }
+  ],
+  "groups": [
+    {
+      "id": "cell",
+      "members": ["L1", "L2"],
+      "frame": { "decenter_mm": [0, 0, 8] },
+      "tolerances": {
+        "centering": { "tilt_arcmin": 2.0, "decenter_mm": 0.05, "datum_ref": "M" },
+        "axial_mm": { "plus": 0.1 }
+      },
+      "meta": { "note": "the barrel's shoulder is the datum" }
+    }
+  ],
+  "meta": { "illustrative": true }
+}
