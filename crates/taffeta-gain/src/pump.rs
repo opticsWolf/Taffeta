@@ -498,7 +498,7 @@ impl VoxelGrid {
     ///
     /// # Errors
     /// As [`Self::new`].
-    pub fn sampled(corner: Vec3, cell: Vec3, counts: [usize; 3], shape: impl Fn(&Vec3) -> f64) -> Result<Self> {
+    pub fn sampled(corner: Vec3, cell: Vec3, counts: [usize; 3], mut shape: impl FnMut(&Vec3) -> f64) -> Result<Self> {
         let mut values = Vec::new();
         for k in 0..counts[2] {
             for j in 0..counts[1] {
@@ -534,6 +534,11 @@ impl VoxelGrid {
     #[must_use]
     pub fn values(&self) -> &[f64] {
         &self.values
+    }
+
+    /// The values, to change in place.
+    pub(crate) fn values_mut(&mut self) -> &mut [f64] {
+        &mut self.values
     }
 
     /// The value at a point; zero outside the box.

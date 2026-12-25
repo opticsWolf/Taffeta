@@ -90,6 +90,7 @@ pub mod paraxial;
 pub mod perturbation;
 pub mod polarized;
 pub mod presets;
+pub mod pulse;
 pub mod system;
 pub mod trace;
 
@@ -105,6 +106,7 @@ pub use packet::{
 };
 pub use perturbation::SurfacePerturbation;
 pub use polarized::{PolarizedStep, PolarizedTrace, trace_polarized, trace_polarized_field, trace_polarized_recording};
+pub use pulse::{AmplifiedPass, AmplifiedPulse, Pulse, amplify, pumped_stores};
 pub use system::{
     AxisConvention, ClearAperture, Conjugate, ResolvedSurface, ResolvedSystem, SeqSurface, SequentialSystem,
     SurfaceRole,

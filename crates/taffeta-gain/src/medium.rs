@@ -6,6 +6,7 @@ use taffeta_core::{Frame, Vec3};
 
 use crate::error::{GainError, Result, positive};
 use crate::pump::Pump;
+use crate::saturation::Saturation;
 use crate::spectral::CrossSections;
 
 /// Nanometres per millimetre.
@@ -140,6 +141,7 @@ impl Pass {
 pub struct GainMedium {
     model: GainModel,
     host: HostLoss,
+    saturation: Option<Saturation>,
 }
 
 impl GainMedium {
@@ -209,6 +211,70 @@ impl GainMedium {
         Self {
             model,
             host: HostLoss::default(),
+            saturation: None,
+        }
+    }
+
+    /// Lets strong light use up the gain (G4).
+    ///
+    /// Such a medium needs the fluence of the light and the order of the passes,
+    /// so a trace of single rays refuses it. Use
+    /// `taffeta_seq::amplify`, or an [`Amplifier`](crate::Amplifier)
+    /// directly.
+    ///
+    /// # Errors
+    /// [`GainError::Unsupported`] for a constant factor per pass, and
+    /// [`GainError::InvalidParameter`] for a grid or a saturation fluence that is
+    /// not positive, or a missing one that no cross section can stand in for.
+    pub fn with_saturation(mut self, saturation: Saturation) -> Result<Self> {
+        saturation.validate(&self.model)?;
+        self.saturation = Some(saturation);
+        Ok(self)
+    }
+
+    /// How the medium saturates; `None` for a small-signal medium.
+    #[must_use]
+    pub fn saturation(&self) -> Option<&Saturation> {
+        self.saturation.as_ref()
+    }
+
+    /// An error if the medium saturates, for a trace that knows no fluence.
+    ///
+    /// # Errors
+    /// [`GainError::Unsupported`].
+    pub fn require_small_signal(&self, name: &str) -> Result<()> {
+        if self.saturation.is_none() {
+            return Ok(());
+        }
+        Err(GainError::Unsupported(format!(
+            "'{name}' saturates, and a single ray does not know the fluence of the beam; send a pulse through \
+             a sequential system with `amplify`"
+        )))
+    }
+
+    /// The gain coefficient `g` at a point of the element, per mm, without the
+    /// host's loss.
+    ///
+    /// # Errors
+    /// [`GainError::Unsupported`] for a constant factor per pass, and
+    /// [`GainError::InvalidParameter`] for a wavelength outside the
+    /// cross-section table.
+    pub fn gain_per_mm(&self, point: &Vec3, wavelength_nm: f64) -> Result<f64> {
+        match &self.model {
+            GainModel::PerPass { .. } => Err(GainError::Unsupported(
+                "a constant factor per pass has no gain per mm".into(),
+            )),
+            GainModel::SmallSignal { peak_per_mm, pump } => Ok(peak_per_mm * pump.at(point)),
+            GainModel::Spectral {
+                cross_sections,
+                upper_per_mm3,
+                lower_per_mm3,
+                pump,
+            } => {
+                let sigma = cross_sections.at(wavelength_nm)?;
+                let upper = upper_per_mm3 * pump.at(point);
+                Ok(sigma.emission_mm2 * upper - sigma.absorption_mm2 * (upper_per_mm3 + lower_per_mm3 - upper))
+            }
         }
     }
 
@@ -248,7 +314,8 @@ impl GainMedium {
     }
 
     /// The pass from `from` to `to`, both in the element's local frame, in a host
-    /// of extinction coefficient `k`.
+    /// of extinction coefficient `k`. For a medium that saturates this is the
+    /// pass of weak light through the fresh store.
     ///
     /// # Errors
     /// [`GainError::InvalidParameter`] for a wavelength, a point or a `k` that is

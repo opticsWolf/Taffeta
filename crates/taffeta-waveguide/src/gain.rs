@@ -144,6 +144,7 @@ impl SceneGain {
     /// on the light level, which one ray does not know.
     pub fn fill(mut self, medium: PlacedGain, sides: &[(usize, Side)]) -> Result<Self> {
         let element = self.elements.len();
+        medium.medium.require_small_signal(&medium.name)?;
         if sides.is_empty() {
             return Err(GainError::InvalidParameter(format!("'{}' has no faces", medium.name)).into());
         }

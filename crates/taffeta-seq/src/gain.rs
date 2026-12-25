@@ -15,6 +15,9 @@
 //! this crate takes a gain: aiming, spots, wavefronts and the packet tracer
 //! cannot be handed one by mistake.
 //!
+//! These traces refuse a medium that saturates, because one ray does not know the
+//! fluence of the beam. [`pulse`](crate::pulse) takes a whole beam instead.
+//!
 //! A system that folds back through the same rod lists the rod once per
 //! crossing, so all of its gaps belong to one element and every crossing counts.
 //!
@@ -154,7 +157,7 @@ impl SystemGain {
     }
 
     /// Checks that this was made for a system of the same length.
-    fn check(&self, system: &ResolvedSystem) -> Result<()> {
+    pub(crate) fn check(&self, system: &ResolvedSystem) -> Result<()> {
         if self.gaps.len() == system.len() {
             return Ok(());
         }
@@ -224,11 +227,25 @@ struct GainWalk<'a> {
     /// The ray came straight on through a plane inside its element, so the
     /// crossing goes on.
     continued: bool,
+    /// Only write the crossings down, and leave the energy alone.
+    paths_only: bool,
     passes: Vec<GainPass>,
 }
 
 impl<'a> GainWalk<'a> {
     fn new(system: &'a ResolvedSystem, gain: &'a SystemGain, wavelength_nm: f64) -> Result<Self> {
+        gain.check(system)?;
+        for element in &gain.elements {
+            element.medium.require_small_signal(&element.name)?;
+        }
+        Self::paths(system, gain, wavelength_nm).map(|walk| Self {
+            paths_only: false,
+            ..walk
+        })
+    }
+
+    /// A walk that finds the crossings of any medium and changes nothing.
+    fn paths(system: &'a ResolvedSystem, gain: &'a SystemGain, wavelength_nm: f64) -> Result<Self> {
         gain.check(system)?;
         Ok(Self {
             system,
@@ -238,6 +255,7 @@ impl<'a> GainWalk<'a> {
             element: None,
             medium: None,
             continued: false,
+            paths_only: true,
             passes: Vec::new(),
         })
     }
@@ -278,7 +296,11 @@ impl<'a> GainWalk<'a> {
             return self.unsupported(element, "fills a gap that runs against the light");
         }
         let placed = &self.gain.elements[element];
-        let mut pass = placed.pass(&from, &point, self.wavelength_nm, self.index_in(self.medium).im)?;
+        let mut pass = if self.paths_only {
+            Pass::default()
+        } else {
+            placed.pass(&from, &point, self.wavelength_nm, self.index_in(self.medium).im)?
+        };
         if self.continued && placed.medium.counts_passes() {
             pass.gain = 0.0;
         }
@@ -342,7 +364,15 @@ fn finish<T>(trace: T, passes: Vec<GainPass>) -> GainTrace<T> {
 /// As [`trace`](crate::trace::trace), and [`SeqError::Gain`](crate::SeqError::Gain)
 /// for what the [module](self) refuses.
 pub fn trace_with_gain(system: &ResolvedSystem, ray: &Ray, gain: &SystemGain) -> Result<GainTrace> {
-    let mut walk = GainWalk::new(system, gain, ray.wavelength_nm)?;
+    scalar(system, ray, GainWalk::new(system, gain, ray.wavelength_nm)?)
+}
+
+/// The passive trace with the crossings of the pumped gaps written down.
+pub(crate) fn scalar_paths(system: &ResolvedSystem, ray: &Ray, gain: &SystemGain) -> Result<GainTrace> {
+    scalar(system, ray, GainWalk::paths(system, gain, ray.wavelength_nm)?)
+}
+
+fn scalar(system: &ResolvedSystem, ray: &Ray, mut walk: GainWalk<'_>) -> Result<GainTrace> {
     let indices = Indices::new(system, ray.wavelength_nm);
     let trace = trace_all_with(system, ray, &indices, &mut walk)?;
     Ok(finish(trace, walk.passes))
@@ -362,7 +392,25 @@ pub fn trace_polarized_with_gain(
     input: &JonesVector,
     gain: &SystemGain,
 ) -> Result<GainTrace<PolarizedTrace>> {
-    let mut walk = GainWalk::new(system, gain, ray.wavelength_nm)?;
+    polarized(system, ray, input, GainWalk::new(system, gain, ray.wavelength_nm)?)
+}
+
+/// [`scalar_paths`] for light in one state of polarization.
+pub(crate) fn polarized_paths(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    input: &JonesVector,
+    gain: &SystemGain,
+) -> Result<GainTrace<PolarizedTrace>> {
+    polarized(system, ray, input, GainWalk::paths(system, gain, ray.wavelength_nm)?)
+}
+
+fn polarized(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    input: &JonesVector,
+    mut walk: GainWalk<'_>,
+) -> Result<GainTrace<PolarizedTrace>> {
     let mut trace = trace_polarized_recording(system, ray, input)?;
     let scale = |factor: f64| Index::new(factor.sqrt(), 0.0);
     let mut factor = 1.0;
