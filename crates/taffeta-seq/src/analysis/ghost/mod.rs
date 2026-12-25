@@ -64,10 +64,19 @@
 //!
 //! # Limits
 //!
-//! - Refracting lenses on one straight axis: mirrors, gratings, thin lenses,
-//!   gradient media, negative gaps, coordinate breaks and surface-local breaks
-//!   are refused. The screen also refuses an astigmatic system.
+//! - [`GhostAnalysis`] and [`GhostScreen`] take refracting lenses on one straight
+//!   axis. They refuse mirrors, gratings, thin lenses, gradient media, negative
+//!   gaps, coordinate breaks and surface-local breaks, and an astigmatic system.
+//!   [`RouteAnalysis`] takes these; see [`route`].
 //! - Ghosts are incoherent, one at a time, and of fourth order at most.
+
+mod layout;
+pub mod route;
+
+pub use route::{
+    GhostRoute, RouteAnalysis, RouteEvent, RouteFinding, RouteFocus, RouteKind, RouteSite, RouteSpot, RouteStation,
+    RouteStep, ScreenedRoute, TracedRoute, route_system,
+};
 
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 use std::sync::Arc;
@@ -597,13 +606,16 @@ fn check_lens(system: &SequentialSystem) -> Result<usize> {
         if index != image && !passes {
             return Err(SeqError::surface(
                 index,
-                format!("ghosts are followed through refracting surfaces only, not {kind:?}"),
+                format!(
+                    "ghosts are followed through refracting surfaces only, not {kind:?}; the route analysis takes \
+                     this system"
+                ),
             ));
         }
         if row.break_before.is_some() || row.local_break.is_some() {
             return Err(SeqError::surface(
                 index,
-                "ghosts across a coordinate break are not supported",
+                "ghosts across a coordinate break are not supported here; the route analysis takes this system",
             ));
         }
         if index != image && row.thickness_mm < 0.0 {
@@ -768,6 +780,17 @@ pub struct GhostOptions {
     pub grid: usize,
     /// Concentration at which a surface is reported as a damage risk.
     pub surface_concentration_limit: f64,
+    /// For [`RouteAnalysis`] only: follow every grating order from minus to plus
+    /// this one, besides those the grating lists. If the grating's model gives such
+    /// an order nothing, its efficiency is not known and its route has no power.
+    pub unlisted_orders: u32,
+    /// For [`RouteAnalysis`] only: also follow light that both takes a wrong order
+    /// and reflects without being asked to. There can be many such routes.
+    pub wrong_order_reflections: bool,
+    /// How many more times than on the main path light is followed over the same
+    /// gap without an unintended reflection in between. Two mirrors that face each
+    /// other can pass light to and fro for long. Used by [`RouteAnalysis`] only.
+    pub extra_mirror_passes: u32,
 }
 
 impl Default for GhostOptions {
@@ -783,6 +806,9 @@ impl Default for GhostOptions {
             rings: 16,
             grid: 64,
             surface_concentration_limit: 1.0,
+            unlisted_orders: 0,
+            wrong_order_reflections: false,
+            extra_mirror_passes: 0,
         }
     }
 }
@@ -889,11 +915,7 @@ impl GhostAnalysis {
     /// polarization without a direction, and any launch, trace or estimator
     /// error.
     pub fn compute(system: &SequentialSystem, wavelength_nm: f64, options: &GhostOptions) -> Result<Self> {
-        if options.rings == 0 || options.grid == 0 || options.surface_concentration_limit.is_nan() {
-            return Err(SeqError::Analysis(
-                "a ghost analysis needs at least one ring, one cell and a concentration limit".into(),
-            ));
-        }
+        check_options(options)?;
         let image = check_lens(system)?;
         let resolved = system.resolve()?;
         let launcher = launcher(&resolved, wavelength_nm, options.pupil_radius_mm)?;
@@ -940,6 +962,16 @@ impl GhostAnalysis {
     }
 }
 
+/// Refuses options that ask for no rays or no cells.
+fn check_options(options: &GhostOptions) -> Result<()> {
+    if options.rings == 0 || options.grid == 0 || options.surface_concentration_limit.is_nan() {
+        return Err(SeqError::Analysis(
+            "a ghost analysis needs at least one ring, one cell and a concentration limit".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// The `count`-th largest positive [`ScreenedGhost::internal_peak`], or the smallest
 /// one when there are fewer.
 fn nth_largest_peak(ghosts: &[ScreenedGhost], count: usize) -> Option<f64> {
@@ -983,6 +1015,28 @@ struct Beam {
     cell_excess: f64,
 }
 
+/// `ray`, started further back when it begins behind the first surface.
+///
+/// A launch starts 1 mm in front of the first vertex. The rim of a surface that is
+/// concave to the object can lie before that, and a ray from inside the glass would
+/// be lost.
+fn before_the_glass(system: &ResolvedSystem, ray: Ray, beam_radius_mm: f64) -> Result<Ray> {
+    let first = &system.surfaces()[0].surface;
+    let infinite = matches!(system.conjugate(), crate::system::Conjugate::Infinite);
+    if !infinite || first.intersect(&ray, 0.0)?.is_some_and(|hit| hit.global.t >= 0.0) {
+        return Ok(ray);
+    }
+    // No sphere is deeper than the height the ray has on it.
+    let back = Ray::new(
+        ray.at(-(1.0 + beam_radius_mm)),
+        ray.direction,
+        ray.wavelength_nm,
+        ray.energy,
+    )?;
+    let reaches = first.intersect(&back, 0.0)?.is_some_and(|hit| hit.global.t >= 0.0);
+    Ok(if reaches { back } else { ray })
+}
+
 impl Beam {
     fn new(resolved: &ResolvedSystem, nominal: &Launcher<'_>, options: &GhostOptions) -> Result<Self> {
         let field = options.field.unwrap_or(match resolved.conjugate() {
@@ -1010,7 +1064,7 @@ impl Beam {
         let launches = launcher.for_field(field)?;
         let rays = pupils
             .iter()
-            .map(|&pupil| launches.launch(pupil))
+            .map(|&pupil| before_the_glass(resolved, launches.launch(pupil)?, beam_radius_mm))
             .collect::<Result<Vec<_>>>()?;
         let fields = options
             .polarization

@@ -7068,6 +7068,12 @@ class GhostOptions:
     ``fourth_order_top_k`` adds ghosts that reflect four times, which matter where
     surfaces reflect strongly. All are screened. That many are traced by score
     and, with ``trace_internal_foci``, as many again by ``internal_peak``.
+
+    The last three are for :class:`GhostRouteAnalysis` only. ``unlisted_orders``
+    follows every grating order up to that one, besides those the grating lists.
+    ``wrong_order_reflections`` also combines wrong orders with reflections.
+    ``extra_mirror_passes`` lets light run that many more times than the main path
+    over the same gap between two mirrors.
     """
 
     def __init__(
@@ -7082,6 +7088,9 @@ class GhostOptions:
         polarization: tuple[complex, complex] | None = None,
         beam_radius_mm: float | None = None,
         fourth_order_top_k: int | None = None,
+        unlisted_orders: int | None = None,
+        wrong_order_reflections: bool | None = None,
+        extra_mirror_passes: int | None = None,
     ) -> None: ...
     @property
     def top_k(self) -> int:
@@ -7119,6 +7128,18 @@ class GhostOptions:
     @property
     def surface_concentration_limit(self) -> float:
         """The concentration at which a surface is reported."""
+
+    @property
+    def unlisted_orders(self) -> int:
+        """Highest grating order to follow that the grating does not list."""
+
+    @property
+    def wrong_order_reflections(self) -> bool:
+        """Whether to combine wrong orders with reflections."""
+
+    @property
+    def extra_mirror_passes(self) -> int:
+        """How many more times than the main path light may cross a gap."""
 
 class GhostPath:
     """The two surfaces a second-order ghost reflects at.
@@ -7391,6 +7412,241 @@ def ghost_system(system: System, path: GhostPath, again: GhostPath | None = None
 
     ``again`` is the third and fourth reflection of a fourth-order ghost. Launch
     into it with the *nominal* system's :class:`Launcher`.
+    """
+
+class GhostRouteStep:
+    """One surface of a :class:`GhostRoute`, and what the light does there."""
+
+    @property
+    def surface(self) -> int:
+        """Row of the prescription. A surface the main path passes twice has two."""
+
+    @property
+    def event(self) -> str:
+        """``"transmit"``, ``"mirror"``, ``"reflect"`` (not intended),
+        ``"diffract"``, ``"pass"`` (a stop or reference plane) or ``"arrive"``."""
+
+    @property
+    def order(self) -> int | None:
+        """The order taken at a grating, ``None`` elsewhere."""
+
+    @property
+    def backward(self) -> bool:
+        """Whether the light arrives against the order of the prescription."""
+
+class GhostRoute:
+    """The way of one ghost from the object to the image. Routes compare and hash."""
+
+    @property
+    def steps(self) -> list[GhostRouteStep]:
+        """Every surface the light meets, in order. The last is the image."""
+
+    @property
+    def reflections(self) -> list[int]:
+        """The rows it reflects at without being asked to, in order."""
+
+    @property
+    def orders(self) -> list[tuple[int, int]]:
+        """The gratings it passes, as ``(surface, order)``."""
+
+    @property
+    def wrong_orders(self) -> list[tuple[int, int]]:
+        """The part of :attr:`orders` that is not the design's."""
+
+    @property
+    def has_known_power(self) -> bool:
+        """Whether every grating on the way knows the efficiency of its order."""
+
+    @property
+    def kind(self) -> str:
+        """``"reflections"``, ``"wrong_order"``, ``"wrong_order_and_reflections"``
+        or ``"other_way"``: the mirrors in another order and nothing else."""
+
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+
+class GhostRouteFocus:
+    """A focus of a route, or one of the two focal lines of an astigmatic beam."""
+
+    @property
+    def after_step(self) -> int:
+        """The step of :attr:`GhostRoute.steps` the light left last."""
+
+    @property
+    def after_surface(self) -> int:
+        """The row of that step."""
+
+    @property
+    def distance_mm(self) -> float:
+        """Distance along the light from where the beam's middle left that surface."""
+
+    @property
+    def point(self) -> tuple[float, float, float]:
+        """Where it is, in global mm."""
+
+    @property
+    def in_element(self) -> bool:
+        """Whether it lies inside an element."""
+
+class GhostRouteSpot:
+    """Where the rays of a route land on the image."""
+
+    @property
+    def centroid_mm(self) -> tuple[float, float]:
+        """The centroid in the image's own frame, mm."""
+
+    @property
+    def rms_radius_mm(self) -> float:
+        """RMS radius about the centroid, mm."""
+
+    @property
+    def rays(self) -> int:
+        """How many of the launched rays arrive."""
+
+class GhostRouteStation:
+    """The light of a route at one place."""
+
+    @property
+    def kind(self) -> str:
+        """``"surface"`` or ``"in_element"``."""
+
+    @property
+    def step(self) -> int:
+        """The step on that surface, or the last one before the focus."""
+
+    @property
+    def surface(self) -> int | None:
+        """The row, ``None`` for a focus inside an element."""
+
+    @property
+    def focus(self) -> GhostRouteFocus | None:
+        """The focus inside an element, ``None`` for a surface."""
+
+    @property
+    def light(self) -> GhostLight:
+        """The light there."""
+
+class ScreenedGhostRoute:
+    """A route as the coarse ray pattern sees it."""
+
+    @property
+    def route(self) -> GhostRoute:
+        """The way of the light."""
+
+    @property
+    def power(self) -> float | None:
+        """Power on the image as a fraction of the power in the entrance pupil.
+        ``None`` when a grating does not know the efficiency of the order taken."""
+
+    @property
+    def spot(self) -> GhostRouteSpot | None:
+        """Where the pattern lands, ``None`` when no ray of it arrives."""
+
+    @property
+    def image_area_mm2(self) -> float | None:
+        """Area of the ellipse the light fills on the image, mm², never smaller than
+        the Airy disc."""
+
+    @property
+    def foci(self) -> list[GhostRouteFocus]:
+        """Foci and focal lines from where the light is the route's own."""
+
+    @property
+    def score(self) -> float | None:
+        """The ranking figure, the power over :attr:`image_area_mm2`, 1/mm²."""
+
+    @property
+    def internal_peak(self) -> float:
+        """Estimated peak of its brightest focus inside an element, 1/mm² for unit
+        launched power; ``0`` without one."""
+
+    def focuses_in_element(self) -> bool:
+        """Whether any focus lies inside an element."""
+
+class TracedGhostRoute:
+    """A route traced with the full ray pattern."""
+
+    @property
+    def route(self) -> GhostRoute:
+        """The way of the light."""
+
+    @property
+    def spot(self) -> GhostRouteSpot | None:
+        """Where it lands on the image, ``None`` when no ray gets there."""
+
+    @property
+    def image(self) -> GhostLight | None:
+        """The light on the image. ``None`` when none gets there, or when its power
+        is not known."""
+
+    @property
+    def stations(self) -> list[GhostRouteStation]:
+        """The light on every surface and at every focus inside an element, from
+        where the light is the route's own."""
+
+class GhostRouteFinding:
+    """A place where a route may damage the system."""
+
+    @property
+    def route(self) -> GhostRoute:
+        """The way of the light."""
+
+    @property
+    def station(self) -> GhostRouteStation:
+        """Where, and how bright it is there."""
+
+class GhostRouteAnalysis:
+    """The ghosts of a system with mirrors, tilts, gratings or thin lenses.
+
+    It also takes astigmatic lenses, gradient media and stops written with a
+    negative gap, which :class:`GhostAnalysis` refuses, and straight lenses. A
+    ghost is a :class:`GhostRoute`: unintended reflections at refracting surfaces,
+    or light in the wrong order of a grating. Light a mirror lets through is lost.
+    """
+
+    @staticmethod
+    def compute(
+        system: System, wavelength_nm: float, options: GhostOptions | None = None
+    ) -> GhostRouteAnalysis:
+        """Finds every route, screens it with a coarse pattern of real rays and
+        traces the best with ``options.rings``.
+
+        ``top_k`` counts for each :attr:`GhostRoute.kind` by itself, and again for
+        routes without a known power. An astigmatic system needs
+        ``pupil_radius_mm``.
+        """
+
+    @property
+    def wavelength_nm(self) -> float:
+        """Vacuum wavelength, nm."""
+
+    @property
+    def pupil_radius_mm(self) -> float:
+        """Radius of the entrance pupil the beam fills, mm."""
+
+    @property
+    def screened(self) -> list[ScreenedGhostRoute]:
+        """Every route to the image, by falling score, those without a power last."""
+
+    @property
+    def traced(self) -> list[TracedGhostRoute]:
+        """The traced ones, in the same order."""
+
+    @property
+    def findings(self) -> list[GhostRouteFinding]:
+        """Every focus inside an element and every surface at or above the
+        concentration limit, brightest first."""
+
+    @property
+    def gradient_gaps(self) -> list[int]:
+        """Rows after which the light runs through a gradient medium. No focus was
+        looked for there."""
+
+def ghost_route_system(system: System, wavelength_nm: float, route: GhostRoute) -> System:
+    """The unfolded sequential system of one route, for any other analysis.
+
+    Launch into it with the *nominal* system's :class:`Launcher`. An order whose
+    efficiency is not known carries all the light here.
     """
 
 # F6 group 5: hero footprints.
