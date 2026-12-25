@@ -615,6 +615,9 @@ pub(crate) trait Bulk {
     /// Whether [`Self::cross`] does anything.
     const ACTIVE: bool = true;
 
+    /// Whether a hit outside a clear aperture ends the trace.
+    const CLIPS: bool = true;
+
     /// The factor on the energy for the run of `segment_mm` that ends on row
     /// `index` at `point`, entered with `energy`, with all that the medium does.
     /// `kind` says how the light leaves the row.
@@ -635,6 +638,39 @@ impl Bulk for () {
     fn cross(&mut self, _: usize, _: &Vec3, _: f64, _: Option<BranchKind>, _: f64) -> Result<f64> {
         Ok(1.0)
     }
+}
+
+/// The passive trace, going on past the clear apertures.
+struct Unclipped;
+
+impl Bulk for Unclipped {
+    const ACTIVE: bool = false;
+    const CLIPS: bool = false;
+
+    #[inline(always)]
+    fn cross(&mut self, _: usize, _: &Vec3, _: f64, _: Option<BranchKind>, _: f64) -> Result<f64> {
+        Ok(1.0)
+    }
+}
+
+/// Where a ray crosses surface `index`, in that surface's frame, whether or not
+/// a clear aperture on the way would have stopped it. `None` when the ray never
+/// gets there for another reason, such as a miss.
+///
+/// The hits are [`trace`]'s own up to the first aperture the ray fails.
+pub(crate) fn unclipped_hit(system: &ResolvedSystem, ray: &Ray, index: usize) -> Result<Option<Vec3>> {
+    let indices = Indices::new(system, ray.wavelength_nm);
+    let mut buffers = TraceBuffers::with_capacity(1);
+    trace_from(
+        system,
+        (0, TraceState::new(*ray, indices.object)),
+        &indices,
+        &mut buffers.outgoing,
+        (&mut buffers.records, &mut Unclipped),
+        Keep::Only(index),
+        None,
+    )?;
+    Ok(buffers.records.first().map(|record| record.local))
 }
 
 /// The absorption of the media along the path.
@@ -871,7 +907,7 @@ fn trace_from<B: Bulk>(
             }
         }
 
-        if hit.vignetted {
+        if B::CLIPS && hit.vignetted {
             blocked = Some(BlockReason::Aperture { surface: s.index });
             break;
         }
