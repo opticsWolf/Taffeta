@@ -13,7 +13,8 @@ use taffeta_core::interaction::{PassThrough, Reflective, Refractive};
 use taffeta_core::material::{Constant, Vacuum};
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Conic, Frame, Material, Ray, Surface, Vec3};
-use taffeta_gain::{GainMedium, HostLoss, PlacedGain, Scenario};
+use taffeta_gain::{GainMedium, HostLoss, PlacedGain, Pump, Saturation, Scenario};
+use taffeta_seq::pulse::pumped_stores;
 use taffeta_seq::system::{ResolvedSystem, SeqSurface, SequentialSystem, SurfaceRole};
 use taffeta_seq::{
     GapBody, SeqError, SystemGain, trace, trace_differential, trace_differential_with_gain, trace_polarized_recording,
@@ -118,6 +119,55 @@ fn every_crossing_counts_and_the_ledger_closes() {
     let faces = 0.01 * (2.0 + first.booked.energy + first.booked.energy * 0.99 + second.booked.energy);
     let left = 2.0 + pumped.gained - pumped.absorbed - faces - pumped.trace.exit.energy;
     assert!(left.abs() < 1e-12, "{left}");
+}
+
+/// A rod whose far face is a mirror. The row of a mirror may name what is behind
+/// it, which the light never enters.
+#[test]
+fn a_mirror_on_the_rod_keeps_the_light_in_the_host() {
+    let coated = |behind: Arc<dyn Material>| {
+        let mirror = Surface::new(Arc::new(Conic::plane()), Arc::new(Reflective::default())).with_coating(Arc::new(
+            IdealCoating {
+                reflectance: 1.0,
+                transmittance: 0.0,
+            },
+        ));
+        resolved(vec![
+            face(doped(), ROD),
+            SeqSurface::new(mirror, behind, -ROD),
+            face(Arc::new(Vacuum), -5.0),
+            plane(Arc::new(Vacuum), 0.0),
+        ])
+    };
+    let metal = || -> Arc<dyn Material> {
+        Arc::new(Constant {
+            name: "metal".into(),
+            index: Index::new(1.3, 10.0),
+        })
+    };
+    let ray = Ray::new(Vec3::new(0.0, 0.0, -1.0), Vec3::z(), NM, 1.0).unwrap();
+    let alpha = 4.0 * core::f64::consts::PI * K / (NM * 1e-6);
+    let expected = 9.0 * (-2.0 * alpha * ROD).exp();
+    for behind in [doped(), metal()] {
+        let system = coated(behind);
+        let hot = gain(&system, GainMedium::per_pass(3.0).unwrap(), &[0, 1]);
+        let traced = trace_with_gain(&system, &ray, &hot).unwrap();
+        assert!((traced.factor() - expected).abs() < 1e-12 * expected);
+        let state = JonesVector::linear_at(0.3);
+        let traced = trace_polarized_with_gain(&system, &ray, &state, &hot).unwrap();
+        assert!((traced.factor() - expected).abs() < 1e-12 * expected);
+
+        let saturating = GainMedium::small_signal(0.01, Pump::flat())
+            .unwrap()
+            .with_saturation(Saturation {
+                fluence_j_per_mm2: Some(0.01),
+                corner_mm: Vec3::new(-1.0, -1.0, 0.0),
+                cell_mm: Vec3::new(1.0, 1.0, ROD),
+                counts: [2, 2, 1],
+            })
+            .unwrap();
+        assert!(pumped_stores(&system, &gain(&system, saturating, &[0, 1]), NM).is_ok());
+    }
 }
 
 #[test]

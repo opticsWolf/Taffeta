@@ -27,7 +27,7 @@ use taffeta_core::{Ray, Vec3};
 use taffeta_gain::{Amplifier, GainError, PassReport, TubePath};
 
 use crate::error::Result;
-use crate::gain::{GainPass, SystemGain, polarized_paths, scalar_paths};
+use crate::gain::{GainPass, SystemGain, medium_row, polarized_paths, scalar_paths};
 use crate::system::ResolvedSystem;
 
 fn invalid<T>(what: impl Into<String>) -> Result<T> {
@@ -56,6 +56,27 @@ impl Pulse {
     /// [`GainError::InvalidParameter`] if the mesh does not fit the rays, the
     /// rays differ in wavelength, or the fluence is negative or not finite.
     pub fn new(rays: Vec<Ray>, mesh: &TubeMesh, fluence: impl Fn(&Vec3) -> f64) -> Result<Self> {
+        Self::meshed(rays, mesh, |rays, [a, b, c]| {
+            let middle = |p: usize, q: usize| fluence(&((rays[p].origin + rays[q].origin) * 0.5));
+            (middle(a, b) + middle(b, c) + middle(c, a)) / 3.0
+        })
+    }
+
+    /// The same from one value of the fluence per ray. Each triangle gets the mean
+    /// of its corners.
+    ///
+    /// # Errors
+    /// As [`Self::new`], and if there is not one value per ray.
+    pub fn sampled(rays: Vec<Ray>, mesh: &TubeMesh, fluence: &[f64]) -> Result<Self> {
+        if fluence.len() != rays.len() {
+            return invalid(format!("{} fluences do not fit {} rays", fluence.len(), rays.len()));
+        }
+        Self::meshed(rays, mesh, |_, corners| {
+            corners.iter().map(|&v| fluence[v]).sum::<f64>() / 3.0
+        })
+    }
+
+    fn meshed(rays: Vec<Ray>, mesh: &TubeMesh, mean: impl Fn(&[Ray], [usize; 3]) -> f64) -> Result<Self> {
         if mesh.n_vertices() != rays.len() || mesh.triangles().is_empty() {
             return invalid(format!(
                 "a mesh of {} vertices and {} triangles does not fit {} rays",
@@ -70,15 +91,11 @@ impl Pulse {
         }
         let triangles: Vec<[usize; 3]> = mesh.triangles().iter().map(|t| t.map(|v| v as usize)).collect();
         let mut energies = Vec::with_capacity(triangles.len());
-        for corners in &triangles {
+        for &corners in &triangles {
             let [a, b, c] = corners.map(|v| rays[v].origin);
             let along = corners.iter().map(|&v| rays[v].direction).sum::<Vec3>().normalize();
             let area = 0.5 * (b - a).cross(&(c - a)).dot(&along).abs();
-            let mean = [(a, b), (b, c), (c, a)]
-                .iter()
-                .map(|(p, q)| fluence(&((p + q) * 0.5)))
-                .sum::<f64>()
-                / 3.0;
+            let mean = mean(&rays, corners);
             let energy: f64 = area * mean;
             if !(energy.is_finite() && energy >= 0.0) {
                 return invalid(format!(
@@ -221,7 +238,10 @@ pub fn pumped_stores(system: &ResolvedSystem, gain: &SystemGain, wavelength_nm: 
     for (number, element) in gain.elements().iter().enumerate() {
         let mut hosts = (0..system.len())
             .filter(|&gap| gain.element_in(gap) == Some(number))
-            .map(|gap| system.surfaces()[gap].medium_after.nk(wavelength_nm).im);
+            .map(|gap| {
+                let host = medium_row(system, gap).map_or(system.object(), |row| &system.surfaces()[row].medium_after);
+                host.nk(wavelength_nm).im
+            });
         let k = hosts.next().unwrap_or(0.0);
         #[allow(clippy::float_cmp)]
         if hosts.any(|other| other != k) {

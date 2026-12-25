@@ -238,6 +238,22 @@ fn clipped_light_is_booked_where_it_ends() {
 }
 
 #[test]
+fn a_sampled_fluence_is_the_mean_of_the_corners() {
+    let rays = pulse(3, 1.0, Vec3::new(0.3, 0.0, 1.0), |_| 1.0).rays().to_vec();
+    let mesh = TubeMesh::rectangular(3, 3);
+    // Linear in x, so the mean of the corners is the mean over the triangle.
+    let linear = |p: &Vec3| 2.0 + p.x;
+    let values: Vec<f64> = rays.iter().map(|ray| linear(&ray.origin)).collect();
+    let sampled = Pulse::sampled(rays.clone(), &mesh, &values).unwrap().energy();
+    let exact = Pulse::new(rays.clone(), &mesh, linear).unwrap().energy();
+    // Two by two millimetres, seen under the slant of the light.
+    let expected = 2.0 * 4.0 / 1.09_f64.sqrt();
+    assert!((sampled - expected).abs() < 1e-14 * expected, "{sampled} {expected}");
+    assert!((sampled - exact).abs() < 1e-14 * expected);
+    assert!(Pulse::sampled(rays, &mesh, &values[1..]).is_err());
+}
+
+#[test]
 fn what_does_not_fit_is_refused() {
     let (system, gaps) = multipass(1, 0.0);
     let hot = rod(&system, &gaps, medium(4, 1.0));

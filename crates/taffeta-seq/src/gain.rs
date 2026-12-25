@@ -68,6 +68,13 @@ impl GapBody {
     }
 }
 
+/// The row whose `medium_after` the light in `gap` is in, `None` for the object
+/// space. A mirror keeps the light in the medium in front of it, and its own row
+/// may name what is behind it.
+pub(crate) fn medium_row(system: &ResolvedSystem, gap: usize) -> Option<usize> {
+    (0..=gap).rev().find(|&row| !system.surfaces()[row].is_reflective())
+}
+
 /// The pumped gaps of one resolved system at one operating point.
 #[derive(Debug, Clone)]
 pub struct SystemGain {
@@ -286,10 +293,8 @@ impl<'a> GainWalk<'a> {
         let Some(element) = self.element else {
             return Ok(None);
         };
-        if self
-            .medium
-            .is_some_and(|row| self.system.surfaces()[row].medium_after.gradient().is_some())
-        {
+        let is_gradient = |row: usize| self.system.surfaces()[row].medium_after.gradient().is_some();
+        if is_gradient(gap) || self.medium.is_some_and(is_gradient) {
             return self.unsupported(element, "has a gradient index; its bent rays are not followed");
         }
         if segment_mm < 0.0 {
@@ -340,9 +345,11 @@ impl Bulk for GainWalk<'_> {
             let next = self.gain.element_in(index);
             self.continued = next.is_some() && next == self.element && kind == Some(BranchKind::Transmitted);
             self.element = next;
-            self.medium = Some(index);
         } else {
             self.continued = false;
+        }
+        if kind.is_some_and(|kind| kind.crosses()) {
+            self.medium = Some(index);
         }
         self.last = Some((index, *point));
         Ok(pass.map_or(1.0, |p| p.pass.factor()))
