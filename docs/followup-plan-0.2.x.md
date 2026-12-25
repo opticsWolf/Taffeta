@@ -333,6 +333,11 @@ lenses agree with Optiland to 2.1e-11 mm and 3.1e-13 in polarized power.
 - Rays outside the entrance pupil that the stop blocks on the direct path.
 - Fourth order, opt-in, only if a design needs it.
 
+Systems with mirrors, tilts, gratings, thin lenses and gradient media followed on the same
+day with `RouteAnalysis` ([report](ghost-analysis-report.md#mirrors-and-gratings-2026-12-25)).
+Open: its timing, and the launch in `aiming.rs`, which loses rim rays on a first surface
+that is concave to the object and more than 1 mm deep. The ghost analyses work around it.
+
 ## R. Repository and release
 
 | | Task | State |
@@ -395,7 +400,7 @@ right column to become work.
 | | radius and power on toroidal and freeform shapes | a design with such a surface |
 | | power rule for aspheres measured along the normal | after decision 4 |
 | | miss-cull for `SagDelta`, the 2.8e-9 mm stop-tilt difference to Optiland | form errors limit the run time; the difference grows |
-| Ghosts | mirrors, gratings, gradient media, folded systems | a system with them |
+| Ghosts | surfaces that both transmit and reflect as intended (pancake lenses, beam splitters) | a system with them |
 | | damage thresholds | material data is available |
 | Speed | PGO for Linux arm64 and macOS wheels | native training machines are available |
 | | cloud-in-cell Stokes deposit, M1b for reflective arrays | it becomes the bottleneck |

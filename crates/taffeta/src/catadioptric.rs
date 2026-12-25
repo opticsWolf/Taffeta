@@ -184,7 +184,8 @@ pub fn schmidt_camera(
 
 /// A Schmidt‑Cassegrain: a spherical primary, a spherical convex secondary
 /// of magnification `secondary_magnification`, and an aspheric corrector
-/// plate `corrector_offset_mm` behind the secondary (toward the primary).
+/// plate whose back face is `corrector_offset_mm` in front of the secondary
+/// (away from the primary), so light crosses the plate once, on its way in.
 /// The corrector coefficient is solved on the traced axial residual at
 /// 85 % of the aperture, as in [`schmidt_camera`].
 ///
@@ -215,11 +216,6 @@ pub fn schmidt_cassegrain(
             "a Schmidt-Cassegrain secondary magnification must exceed 1, got {secondary_magnification}"
         )));
     }
-    if offset >= separation {
-        return Err(Error::InvalidParameter(format!(
-            "the corrector offset {offset} mm must be below the mirror separation {separation} mm"
-        )));
-    }
     if (secondary_magnification * primary_focal - focal).abs() > 0.01 * focal {
         return Err(Error::InvalidParameter(format!(
             "the Schmidt-Cassegrain focal length {focal} mm must equal magnification × primary \
@@ -228,7 +224,7 @@ pub fn schmidt_cassegrain(
         )));
     }
     let secondary_focal = secondary_focal_magnitude(primary_focal, separation, secondary_magnification)?;
-    let gap = separation - offset - thickness;
+    let gap = separation + offset;
     let make = |a4: f64| -> Result<SequentialSystem> {
         let primary = MirrorSpec::new(primary_focal)?.semi_diameter_mm(semi);
         let secondary = MirrorSpec::new(-secondary_focal)?.semi_diameter_mm(1.3 * semi / secondary_magnification);

@@ -269,9 +269,10 @@ no light and are listed last, with a score of 0.
    such rays further back. *Every other analysis still loses them.* The fix belongs in
    `aiming.rs`, in `launch_geometry`: `margin` should also cover the sag of the first
    surface at the pupil's rim.
-2. **`schmidt_cassegrain` misses a pass, not changed.** It puts the corrector between
-   the secondary and the primary. The light from the primary to the secondary crosses
-   it there, but the prescription has no rows for that. Ghosts follow the
+2. **`schmidt_cassegrain` missed a pass; fixed after the merge.** The plate now stands in
+   front of the secondary, as in a real instrument. Before, it put the corrector between
+   the secondary and the primary. The light from the primary to the secondary crossed
+   it there, but the prescription had no rows for that. Ghosts follow the
    prescription.
 
 ### Changes outside the ghost module

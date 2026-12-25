@@ -16,6 +16,11 @@ owner to take.
 - **The per-wavelength ledger of hero traces that split by dispersion is right.** Light of a
   split-off wavelength was booked under the first wavelength. Sums over the wavelengths and
   detector hits were right and are unchanged.
+- **The Schmidt-Cassegrain of the catalogue** has its corrector in front of the secondary. It
+  stood between the mirrors, where light would cross it on every leg. Focal length and
+  mirrors are unchanged; the corrector's coefficient is solved again.
+- **Ghost analyses keep the rim of the beam** on a front surface that is concave to the
+  object.
 - **The Stokes map of an `Eyebox` on a curved detector is right.** It used the normal at the
   vertex for every hit. Flat detectors are unchanged.
 - **Curved surfaces in non-sequential scenes no longer split a ray twice.** A ray that hit a
@@ -133,6 +138,10 @@ owner to take.
 
 ### Ghost analysis
 
+- **`GhostRouteAnalysis`** finds ghosts in systems with mirrors, tilts, gratings, thin lenses
+  and gradient media, and light in wrong grating orders. **`ghost_route_system`** unfolds
+  one. `GhostOptions` has `unlisted_orders`, `wrong_order_reflections` and
+  `extra_mirror_passes`.
 - **`GhostAnalysis.compute(system, wavelength_nm, options)`** finds the second-order
   ghosts of a lens: a paraxial screen ranks them, the best and every one that
   focuses inside an element are traced with real rays, and `findings` lists places

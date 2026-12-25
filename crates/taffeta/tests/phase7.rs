@@ -698,6 +698,17 @@ fn schmidt_cassegrain_and_maksutov_hit_focal_length_with_corrected_sa() {
     assert!((paraxial_of(&sc).efl().expect("EFL") - 2000.0).abs() < 2.0);
     let sa_sc = sa_residual(&sc, 85.0);
     assert!(sa_sc.abs() < 2.0, "SC marginal SA {sa_sc} mm");
+    // The secondary stands behind the corrector, so light from the primary does
+    // not meet the plate again.
+    let resolved = sc.resolve().expect("resolves");
+    let z = |k: usize| resolved.surfaces()[k].vertex().z;
+    assert!(
+        (z(3) - z(1) - 60.0).abs() < 1e-9,
+        "secondary at {}, plate at {}",
+        z(3),
+        z(1)
+    );
+    assert!((z(2) - z(3) - 300.0).abs() < 1e-9, "mirror separation");
     let mak = built_sequential("catadioptric.maksutov-cassegrain.f1500");
     assert!((paraxial_of(&mak).efl().expect("EFL") - 1500.0).abs() < 2.0);
     let sa_mak = sa_residual(&mak, 0.85 * 75.0);
