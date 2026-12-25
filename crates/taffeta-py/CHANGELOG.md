@@ -23,6 +23,10 @@ owner to take.
   mirrors are unchanged; the corrector's coefficient is solved again.
 - **All analyses keep the rim of the beam** on a front surface that is concave to the
   object, such as the primary mirror of a telescope. The outer rays used to miss it.
+- **The tolerances of a cement between two parts are checked** when a Format 1 assembly is
+  validated. Contradictions in them (`E030`, `E031`) went unreported.
+- **The Zemax import no longer warns about ring-shaped apertures.** They are imported exactly;
+  the message said otherwise.
 - **The Stokes map of an `Eyebox` on a curved detector is right.** It used the normal at the
   vertex for every hit. Flat detectors are unchanged.
 - **Curved surfaces in non-sequential scenes no longer split a ray twice.** A ray that hit a

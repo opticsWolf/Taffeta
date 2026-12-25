@@ -1260,6 +1260,11 @@ fn check_interfaces(doc: &AssemblyDocument, out: &mut Vec<Diagnostic>) {
             )),
             _ => {}
         }
+        check_bulk_tolerances(
+            &format!("{path}.cement.tolerances"),
+            interface.cement.as_ref().and_then(super::common::MediumRef::tolerances),
+            out,
+        );
         if let Some(coatings) = &interface.coatings {
             let replace = super::assembly::CoatingPolicy::Replace;
             match (coatings.mode, coatings.replace_with.is_some()) {
@@ -1803,6 +1808,22 @@ mod tests {
         doc.interfaces[0].cement = None;
         let diags = validate_assembly(&doc);
         assert!(diags.iter().any(|d| d.code == "E021"), "{diags:?}");
+    }
+
+    #[test]
+    fn the_tolerances_of_a_cement_are_checked() {
+        let mut doc = assembly();
+        doc.interfaces[0].cement = Some(
+            serde_json::from_str(r#"{"ref":"NOA61","tolerances":{"striae_class":1,"no_requirement":["striae"]}}"#)
+                .expect("parses"),
+        );
+        let diags = validate_assembly(&doc);
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == "E031" && d.path == "interfaces[0].cement.tolerances.no_requirement"),
+            "{diags:?}"
+        );
     }
 
     #[test]

@@ -58,6 +58,20 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
   a very narrow range of rays that reach the stop could be missed; the ray is then reported
   as not converged.
 - A solved elliptical aperture always lies along the surface's local axes.
+- The fast packet trace covers systems whose surfaces are all symmetric about their axis, with
+  plain interactions and no detours. One freeform, toroid or grating sends the whole system
+  to the slower trace, with the same result.
+- `TraceConfig` follows 64 interactions in depth by default. Long waveguides need more
+  (`with_max_depth`); the light cut off is booked under `cutoff`.
+- With an energy cutoff of 1e-4 a waveguide map can be about 0.5 to 1 % off. Lower it for
+  comparisons finer than that.
+- A surface counts as flat after a check at nine points. A freeform that is zero at all nine
+  would be missed; `with_rehit(Rehit::Possible)` is safe for any shape.
+- A surface without an aperture has no bounding box, so every ray tests it.
+- The efficiency of a grating order carries no phase. Coherent light gets the phase of the
+  grating's position, but not that of its groove shape or of total reflection in a guided order 0.
+- The scalar PSF and diffraction MTF use only the shape of the pupil, not the transmission of
+  coatings across it. The Jones pupil includes it.
 - The Seidel sums leave out the curvature of the image. The diffraction MTF and PSF assume a
   flat image unless a curved one is asked for.
 
@@ -124,6 +138,8 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 - `beam::cell_map` adds up all beams it is given. With several detectors, pass it the beams of
   one.
 - Peaks of the kernel density maps are lower bounds. The maps say so.
+- The uncertainty of a tube map is an estimate. It is 0 at margins and folds, where it cannot
+  be formed.
 - Ray differentials blur a sharp edge by about one cell. Tubes and beams keep it sharp.
 - On a curved detector no choice of local axes is free of twist far from the vertex: 13 % of a
   turn at a slope of 30°. The scalar maps of the eyebox are per projected area there;
@@ -143,6 +159,11 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 - A long Python call cannot be stopped with Ctrl-C.
 - A coating named in a Zemax file is not applied, and a grating from one sends all light into
   the order the file names.
+- The Zemax reader keeps some operands without applying them, such as `SCBD`, `MIRR`, `POPS`
+  and `USOL`, and says so. The writer replaces a polygon aperture by a circle around it.
+- The check of a cut shape against its part (E028) can miss a corner of a rotated shape.
+- The old Format 1 fields `coating_blemish`, `long_scratches` (as text) and `rq_nm` still work,
+  with a warning, and are to be removed.
 - glTF glass has transmission and index, but no thickness effects (`KHR_materials_volume`).
 - The ray paths of the Python export use a fixed energy cutoff of 1e-4.
 - A public wheel with `png` or `pdf` needs the MIT notices of some more crates.
@@ -182,4 +203,5 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 | Speed and new methods | the Sobol trace on the branch `experiment/j2-rqmc` (no clear gain), GPU, vectorised elementary functions, tabulated freeform sags, path guiding, differentiable tracing, Gaussian beamlets, one geometry trace for all wavelengths where glass dispersion plays no part, and the hero ideas ranked in the [hero report](hero-cutoff-and-width-report.md) |
 | Python | `ProjectingSensor.expose`, compensators written in Python, `ToleranceModel.perturbations`, `IrradianceAnalysis`, complex coating amplitudes; the reasons are in the reports on [detectors](f6-python-detectors-coatings-report.md) and [tolerancing](t5-python-tolerancing-report.md) |
 | Viewer | step V6: direct drawing without a copy, editing with a live trace, spot and eyebox maps in a side panel |
+| Lens and glass files | CODE V and OSLO files, the 2010 Forbes Q-bfs basis and Q2D, Chebyshev, grid and NURBS surfaces, Buchdahl glasses, 13 of 3,107 refractiveindex.info files (absorption only or a single point) |
 | Other | small ideas from the Opossum review |

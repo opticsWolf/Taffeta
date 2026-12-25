@@ -200,6 +200,14 @@ fn out_span(half_width: f64) -> (f64, f64) {
 /// # Errors
 /// Propagates builder errors.
 fn fixture(half_width: f64, pupil: (usize, usize)) -> core::result::Result<Fixture, Boxed> {
+    fixture_with(half_width, pupil, EdgeWalls::absorbing())
+}
+
+/// [`fixture`] with another rim.
+///
+/// # Errors
+/// Propagates builder errors.
+fn fixture_with(half_width: f64, pupil: (usize, usize), walls: EdgeWalls) -> core::result::Result<Fixture, Boxed> {
     let half_height = ASPECT * half_width;
     let (fold_from, fold_to) = fold_span(half_width);
     let (out_from, out_to) = out_span(half_width);
@@ -224,7 +232,7 @@ fn fixture(half_width: f64, pupil: (usize, usize)) -> core::result::Result<Fixtu
         .size(half_width, half_height)?
         .region(Face::Top, fold)
         .region(Face::Top, out_coupler)
-        .walls(EdgeWalls::absorbing())
+        .walls(walls)
         .build()?;
     let eye = plate.scene.push(
         SceneSurface::new(
@@ -598,6 +606,52 @@ fn stokes_totals(map: &[Stokes]) -> [f64; 4] {
 fn reduced_reference(fixture: &Fixture) -> core::result::Result<Vec<f64>, Boxed> {
     let config = with_cutoff(&limits(REDUCED_REFERENCE), REDUCED_REFERENCE);
     Ok(map_of(fixture, &config, &fixture.rays)?.0)
+}
+
+#[test]
+fn a_polished_rim_loses_no_light() -> TestResult {
+    // Side beams that a polished rim reflects are turned out by the out-coupler at
+    // 53 degrees and pass beside the eyebox. Planes around the plate catch them, so
+    // whatever the rim itself lost would still be booked as `escaped`.
+    let mut plate = fixture_with(REDUCED_HALF_WIDTH, REDUCED_PUPIL, EdgeWalls::polished())?;
+    let mut planes = Vec::new();
+    for z in [THICKNESS + EYE_RELIEF + 0.5, -1.0] {
+        planes.push(
+            plate.scene.push(
+                SceneSurface::new(
+                    Surface::new(Arc::new(Conic::plane()), Arc::new(Absorbing))
+                        .with_frame(Frame::translation(Vec3::new(0.0, 0.0, z))?)
+                        .with_aperture(Aperture::rectangular(1.0e4, 1.0e4)),
+                    air(),
+                    air(),
+                )
+                .detector(),
+            ),
+        );
+    }
+    let results = Tracer::new(&plate.scene, &limits(1e-6)).trace(&plate.rays)?;
+    let on = |id: usize| -> f64 {
+        results
+            .iter()
+            .flat_map(|r| &r.detector_hits)
+            .filter(|h| h.surface == id)
+            .map(|h| h.energy)
+            .sum()
+    };
+    assert!(on(plate.eye) > 0.0);
+    assert!(on(planes[0]) > 0.0, "the side beams must show up beside the eyebox");
+    assert_eq!(on(planes[1]), 0.0, "nothing leaves downwards");
+    assert_eq!(results.iter().map(|r| r.escaped).sum::<f64>(), 0.0);
+    assert_eq!(results.iter().map(|r| r.edge).sum::<f64>(), 0.0);
+    for hit in results
+        .iter()
+        .flat_map(|r| &r.detector_hits)
+        .filter(|h| h.surface == planes[0])
+    {
+        let d = hit.direction;
+        assert!(d.x.abs() < 1e-9 && (d.y.abs() - 0.8).abs() < 1e-9, "{d:?}");
+    }
+    Ok(())
 }
 
 #[test]

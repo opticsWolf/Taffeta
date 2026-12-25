@@ -1974,6 +1974,15 @@ construction:
   that light as `edge` with no escapes, and no number in §16.2–§16.6 depends on the
   polished path.
 
+**Explained later (2026-12-25).** The rims do reflect all of it. Planes that catch
+everything around the plate leave `escaped` at exactly 0, and nothing arrives at the rims
+or below the plate. The missing light leaves through the top face: beams that a `±y` rim
+sends back are turned out by the out-coupler at 53° (direction `(0, ±0.8, …)`) and pass
+beside the eyebox. Without such planes that light is booked as `escaped`. With an
+absorbing rim most of these beams end at the rim first. The exact 47.8 % was not
+reproduced, because the settings of that run were not recorded; the fixture gives 5.4 %
+at a cutoff of 1e-6. `a_polished_rim_loses_no_light` asserts it.
+
 ### 16.8 Tests added (6, three of them ignored)
 
 `tests/roulette_loop.rs`:

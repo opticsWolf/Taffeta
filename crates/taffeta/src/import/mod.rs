@@ -829,20 +829,6 @@ fn row_for(
     row = with_break(row, break_before);
 
     let aperture = surface.aperture.clone();
-    if let Some(aperture) = &aperture
-        && let taffeta_core::aperture::ApertureShape::Annular { inner_radius_mm, .. } = &aperture.shape
-        && *inner_radius_mm > 0.0
-    {
-        report.surface(
-            number,
-            ImportWarningKind::Aperture,
-            format!(
-                "the clear aperture is an annulus from {inner_radius_mm} mm outwards; \
-                 `Aperture::contains` transmits inside the ring, so a Zemax central hole is not \
-                 modelled"
-            ),
-        );
-    }
     if surface.aperture_is_floating && aperture.is_some() {
         report.surface(
             number,
