@@ -1,4 +1,5 @@
 //! Ghosts of a lens: light reflected twice, or four times, between its surfaces.
+//! Systems with mirrors, tilts and gratings are in [`route`].
 //!
 //! Every number comes from `taffeta::seq::analysis::ghost`. The binding converts
 //! the settings, releases the interpreter lock and hands the results back.
@@ -7,6 +8,8 @@
 //! `polarization` and `beam_radius_mm` change the traced rays only. Refused systems (mirrors, gratings, thin lenses,
 //! gradient media, negative gaps, coordinate breaks, an astigmatic system) reach
 //! Python as a `SeqError` with the Rust message.
+
+pub mod route;
 
 use numpy::ndarray::Array2;
 use numpy::{IntoPyArray, PyArray1, PyArray2};
@@ -53,7 +56,8 @@ impl Options {
     #[pyo3(signature = (
         top_k = None, trace_internal_foci = None, field = None, pupil_radius_mm = None, rings = None,
         grid = None, surface_concentration_limit = None, polarization = None, beam_radius_mm = None,
-        fourth_order_top_k = None
+        fourth_order_top_k = None, unlisted_orders = None, wrong_order_reflections = None,
+        extra_mirror_passes = None
     ))]
     // One argument for each setting, as Python's keywords have it.
     #[allow(clippy::too_many_arguments)]
@@ -68,6 +72,9 @@ impl Options {
         polarization: Option<(Index, Index)>,
         beam_radius_mm: Option<f64>,
         fourth_order_top_k: Option<usize>,
+        unlisted_orders: Option<u32>,
+        wrong_order_reflections: Option<bool>,
+        extra_mirror_passes: Option<u32>,
     ) -> Self {
         let default = engine::GhostOptions::default();
         Self {
@@ -82,7 +89,9 @@ impl Options {
                 rings: rings.unwrap_or(default.rings),
                 grid: grid.unwrap_or(default.grid),
                 surface_concentration_limit: surface_concentration_limit.unwrap_or(default.surface_concentration_limit),
-                ..default
+                unlisted_orders: unlisted_orders.unwrap_or(default.unlisted_orders),
+                wrong_order_reflections: wrong_order_reflections.unwrap_or(default.wrong_order_reflections),
+                extra_mirror_passes: extra_mirror_passes.unwrap_or(default.extra_mirror_passes),
             },
         }
     }
@@ -141,6 +150,24 @@ impl Options {
     #[getter]
     fn surface_concentration_limit(&self) -> f64 {
         self.inner.surface_concentration_limit
+    }
+
+    /// For routes only: follow grating orders up to this one that are not listed.
+    #[getter]
+    fn unlisted_orders(&self) -> u32 {
+        self.inner.unlisted_orders
+    }
+
+    /// For routes only: also follow light with a wrong order and reflections.
+    #[getter]
+    fn wrong_order_reflections(&self) -> bool {
+        self.inner.wrong_order_reflections
+    }
+
+    /// For routes only: how many more times than the main path light may cross a gap.
+    #[getter]
+    fn extra_mirror_passes(&self) -> u32 {
+        self.inner.extra_mirror_passes
     }
 
     fn __repr__(&self) -> String {
@@ -756,5 +783,5 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Found>()?;
     m.add_class::<Analysis>()?;
     m.add_function(wrap_pyfunction!(ghost_system, m)?)?;
-    Ok(())
+    route::register(m)
 }

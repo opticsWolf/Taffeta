@@ -245,6 +245,114 @@ def test_the_ghost_system_unfolds_the_path() -> None:
         taffeta.ghost_system(system, taffeta.GhostPath(9, 0))
 
 
+# --------------------------------------------------------------- routes
+
+
+def folded() -> taffeta.System:
+    """The Rust `folded()`."""
+    sphere = taffeta.Row.sphere
+    return lens(
+        [
+            sphere(60.0, 5.0).index(1.5).semi_diameter(6.0),
+            sphere(-80.0, 20.0).semi_diameter(8.0),
+            taffeta.Row.mirror(0.0, 20.0).semi_diameter(12.0).tilt_deg(45.0, 0.0, 0.0),
+            sphere(0.0, 3.0).index(1.5).semi_diameter(9.0),
+            taffeta.Row.grating(0.0, 60.0, 0.005, 1).semi_diameter(9.0),
+        ],
+        0,
+        60.0,
+    )
+
+
+def way(value: taffeta.GhostRoute) -> list[Any]:
+    return [
+        [[s.surface, s.backward] for s in value.steps],
+        value.reflections,
+        [list(order) for order in value.orders],
+        [list(order) for order in value.wrong_orders],
+        value.has_known_power,
+    ]
+
+
+def route_focus(value: taffeta.GhostRouteFocus) -> list[Any]:
+    return [value.after_step, value.after_surface, value.distance_mm, list(value.point), value.in_element]
+
+
+def route_spot(value: taffeta.GhostRouteSpot | None) -> list[Any] | None:
+    return None if value is None else [*value.centroid_mm, value.rms_radius_mm, value.rays]
+
+
+def route_station(value: taffeta.GhostRouteStation) -> list[Any]:
+    inner = value.focus
+    return [value.step, value.surface, None if inner is None else route_focus(inner), light(value.light)]
+
+
+ROUTE_OPTIONS = taffeta.GhostOptions(
+    top_k=10, rings=8, pupil_radius_mm=4.0, surface_concentration_limit=0.0, unlisted_orders=1
+)
+
+
+def test_the_routes_of_a_folded_system_equal_rust(reference: dict[str, Any]) -> None:
+    result = taffeta.GhostRouteAnalysis.compute(folded(), D_LINE, ROUTE_OPTIONS)
+    found = {
+        "pupil_radius_mm": result.pupil_radius_mm,
+        "gradient_gaps": result.gradient_gaps,
+        "screened": [
+            [
+                way(g.route),
+                g.power,
+                route_spot(g.spot),
+                g.image_area_mm2,
+                [route_focus(f) for f in g.foci],
+                g.score,
+                g.internal_peak,
+            ]
+            for g in result.screened
+        ],
+        "traced": [
+            [
+                way(g.route),
+                route_spot(g.spot),
+                None if g.image is None else light(g.image),
+                [route_station(s) for s in g.stations],
+            ]
+            for g in result.traced
+        ],
+        "findings": [[way(f.route), route_station(f.station)] for f in result.findings],
+    }
+    assert same(found, reference["routes"]) > 300
+
+
+def test_wrong_orders_are_kept_apart_from_reflections() -> None:
+    result = taffeta.GhostRouteAnalysis.compute(folded(), D_LINE, ROUTE_OPTIONS)
+    by_kind: dict[str, list[taffeta.TracedGhostRoute]] = {}
+    for ghost in result.traced:
+        by_kind.setdefault(ghost.route.kind, []).append(ghost)
+    assert set(by_kind) == {"reflections", "wrong_order"}
+    # The row's grating is ideal, so nothing is known of its other orders.
+    wrong = by_kind["wrong_order"]
+    assert sorted(g.route.wrong_orders[0][1] for g in wrong) == [-1, 0]
+    assert all(g.image is None and g.spot is not None and not g.route.has_known_power for g in wrong)
+    events = [(s.event, s.order) for s in wrong[0].route.steps]
+    assert [e for e, _ in events] == ["transmit", "transmit", "mirror", "transmit", "diffract", "arrive"]
+    assert any(g.image is not None for g in by_kind["reflections"])
+    both = taffeta.GhostOptions(pupil_radius_mm=4.0, unlisted_orders=1, wrong_order_reflections=True)
+    assert both.unlisted_orders == 1 and both.wrong_order_reflections and both.extra_mirror_passes == 0
+    kinds = {g.route.kind for g in taffeta.GhostRouteAnalysis.compute(folded(), D_LINE, both).screened}
+    assert "wrong_order_and_reflections" in kinds
+
+
+def test_a_route_compares_hashes_and_unfolds() -> None:
+    system = folded()
+    result = taffeta.GhostRouteAnalysis.compute(system, D_LINE, ROUTE_OPTIONS)
+    route = result.screened[0].route
+    assert route == result.traced[0].route and hash(route) == hash(result.traced[0].route)
+    assert route != result.screened[1].route
+    assert len(taffeta.ghost_route_system(system, D_LINE, route)) == len(route.steps)
+    with pytest.raises(taffeta.SeqError, match="does not belong"):
+        taffeta.ghost_route_system(triplet(), D_LINE, route)
+
+
 # ------------------------------------------------------------- refusals
 
 
