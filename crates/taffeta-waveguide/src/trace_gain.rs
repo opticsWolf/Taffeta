@@ -4,9 +4,10 @@
 //! passive loops are compiled with `GAIN = false` and hold no gain code at all.
 
 use taffeta_core::Ray;
+use taffeta_core::Vec3;
 use taffeta_core::differential::RayDifferential;
 use taffeta_core::polarization::{ComplexField, JonesVector};
-use taffeta_gain::GainError;
+use taffeta_gain::{GainError, HostLoss, Pass};
 
 use crate::error::{Error, Result};
 use crate::eyebox::Eyebox;
@@ -58,6 +59,43 @@ impl Tracer<'_> {
     /// Checks that the gain belongs to this scene.
     pub(crate) fn check_gain(&self) -> Result<()> {
         self.gain.map_or(Ok(()), |gain| gain.check(self.scene))
+    }
+
+    /// Whether light changes between two surfaces.
+    #[inline]
+    pub(crate) fn acts_in_bulk(&self) -> bool {
+        self.gain.is_some() || self.config.bulk_absorption
+    }
+
+    /// What the medium does on the run that ends on surface `id`, and whether it
+    /// can amplify. `k` is the imaginary part of its index. `None` where it does
+    /// nothing.
+    pub(crate) fn medium_pass(
+        &self,
+        id: usize,
+        front_face: bool,
+        (from, to): (&Vec3, &Vec3),
+        wavelength_nm: f64,
+        k: f64,
+    ) -> Result<Option<(Pass, bool)>> {
+        let k = if self.config.bulk_absorption {
+            self.scene.surfaces()[id].bulk_extinction(front_face, wavelength_nm)
+        } else {
+            k
+        };
+        if let Some(gain) = self.gain
+            && let Some(pass) = gain.pass(id, front_face, from, to, wavelength_nm, k)?
+        {
+            return Ok(Some((pass, true)));
+        }
+        if !self.config.bulk_absorption || k == 0.0 {
+            return Ok(None);
+        }
+        let pass = Pass {
+            loss: HostLoss::Material.per_mm(k, wavelength_nm) * (to - from).norm(),
+            ..Pass::default()
+        };
+        Ok(Some((pass, k < 0.0)))
     }
 
     #[cold]

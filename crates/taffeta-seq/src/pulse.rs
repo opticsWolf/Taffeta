@@ -220,7 +220,8 @@ pub struct AmplifiedPulse {
     pub extracted: f64,
     /// Energy the hosts of the pumped elements absorbed.
     pub absorbed: f64,
-    /// Energy that left the path at surfaces.
+    /// Energy that left the path at surfaces. In a system with bulk absorption
+    /// this includes what the media between the pumped elements absorbed.
     pub surfaces: f64,
     /// Energy of triangles that were stopped because a corner ray was.
     pub clipped: f64,
@@ -240,7 +241,7 @@ pub fn pumped_stores(system: &ResolvedSystem, gain: &SystemGain, wavelength_nm: 
             .filter(|&gap| gain.element_in(gap) == Some(number))
             .map(|gap| {
                 let host = medium_row(system, gap).map_or(system.object(), |row| &system.surfaces()[row].medium_after);
-                host.nk(wavelength_nm).im
+                system.host_extinction(host, wavelength_nm)
             });
         let k = hosts.next().unwrap_or(0.0);
         #[allow(clippy::float_cmp)]

@@ -51,6 +51,10 @@ owner to take.
 - **`TraceConfig.with_relative_cutoff()`** measures `energy_cutoff` against the launch weight,
   so wide hero bundles are not cut harder than single wavelengths. `cutoff_reference` says
   which rule is set. The default stays absolute.
+- **Glass can absorb along the path.** `System.with_bulk_absorption()` and
+  `TraceConfig.with_bulk_absorption()` switch it on; it is off by default. Catalogue glasses use
+  their measured internal transmittance, see `Material.bulk_extinction(wavelength_nm)`.
+  `BeamTracer` and the re-weighting do not include it yet, and control variates refuse it.
 
 ### Laser gain
 

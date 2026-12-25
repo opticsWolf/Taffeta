@@ -90,6 +90,8 @@ pub(super) struct Gap {
     pub(super) medium: Arc<dyn Material>,
     /// Its index, at the vertex for a gradient.
     pub(super) index: Index,
+    /// The extinction coefficient it loses light with.
+    pub(super) extinction: f64,
     /// The frame a gradient is measured in.
     pub(super) frame: Frame,
 }
@@ -139,6 +141,7 @@ impl<'a> Layout<'a> {
         let mut gaps = vec![Gap {
             medium: Arc::clone(system.object()),
             index: system.object().nk(wavelength_nm),
+            extinction: system.host_extinction(system.object(), wavelength_nm),
             frame: *system.object_frame(),
         }];
         let mut acts = Vec::with_capacity(image);
@@ -150,6 +153,7 @@ impl<'a> Layout<'a> {
             let gap = Gap {
                 medium: Arc::clone(medium),
                 index: medium.nk(wavelength_nm),
+                extinction: system.host_extinction(medium, wavelength_nm),
                 frame: *row.frame(),
             };
             crate::polarized::check_indices(gaps[k].index, gap.index)?;

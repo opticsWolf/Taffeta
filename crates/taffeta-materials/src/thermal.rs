@@ -28,6 +28,8 @@
 
 use navette::materials::Dispersion;
 use ndarray::ArrayView1;
+
+use crate::table::SampleTable;
 use taffeta_core::fresnel::Index;
 use taffeta_core::material::{Environment, Material};
 
@@ -107,6 +109,7 @@ pub struct Thermal<D> {
     model: ThermalModel,
     reference_c: f64,
     validity_nm: Option<(f64, f64)>,
+    bulk_extinction: Option<SampleTable>,
 }
 
 impl<D: Dispersion> Thermal<D> {
@@ -119,6 +122,7 @@ impl<D: Dispersion> Thermal<D> {
             model,
             reference_c: Environment::GLASS_REFERENCE.temperature_c,
             validity_nm: None,
+            bulk_extinction: None,
         }
     }
 
@@ -133,6 +137,14 @@ impl<D: Dispersion> Thermal<D> {
     #[must_use]
     pub fn with_reference_c(mut self, celsius: f64) -> Self {
         self.reference_c = celsius;
+        self
+    }
+
+    /// Keep the measured extinction of the bulk, which the model itself does not
+    /// have; see [`Material::bulk_extinction`]. The index stays as it is.
+    #[must_use]
+    pub fn with_bulk_extinction(mut self, k: SampleTable) -> Self {
+        self.bulk_extinction = Some(k);
         self
     }
 
@@ -178,6 +190,13 @@ impl<D: Dispersion> Thermal<D> {
 impl<D: Dispersion + Send + Sync + core::fmt::Debug> Material for Thermal<D> {
     fn nk(&self, wavelength_nm: f64) -> Index {
         self.index_at(wavelength_nm, 0.0)
+    }
+
+    fn bulk_extinction(&self, wavelength_nm: f64) -> f64 {
+        match &self.bulk_extinction {
+            Some(k) => k.value(wavelength_nm),
+            None => self.nk(wavelength_nm).im,
+        }
     }
 
     fn nk_env(&self, wavelength_nm: f64, env: &Environment) -> Index {

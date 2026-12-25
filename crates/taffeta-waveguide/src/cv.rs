@@ -838,13 +838,19 @@ impl Tracer<'_> {
             .collect()
     }
 
-    /// Refuses a pumped scene. The expectation of the control comes from a beam
-    /// trace or a map that knows nothing of the gain, so the corrected estimate
-    /// would be biased.
+    /// Refuses a pumped scene and bulk absorption. The expectation of the control
+    /// comes from a beam trace or a map that knows nothing of either, so the
+    /// corrected estimate would be biased.
     fn refuse_gain(&self) -> Result<()> {
         if self.gain.is_some() {
             return Err(taffeta_gain::GainError::Unsupported(
                 "control variates do not carry gain; use the plain or polarized trace".into(),
+            )
+            .into());
+        }
+        if self.config.bulk_absorption {
+            return Err(taffeta_gain::GainError::Unsupported(
+                "control variates do not carry bulk absorption; use the plain or polarized trace".into(),
             )
             .into());
         }

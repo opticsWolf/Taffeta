@@ -25,7 +25,7 @@ impl Tracer<'_> {
         sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<TraceResult> {
-        if self.gain.is_some() {
+        if self.acts_in_bulk() {
             return self.trace_one_with_gain_cold(scratch, ray, Some(differential), seed, sampling, eyebox);
         }
         match (self.config.roulette_cutoff(), self.has_weight_window()) {
@@ -73,7 +73,7 @@ impl Tracer<'_> {
         sampling: Sampling<'_>,
         eyebox: Option<&Eyebox>,
     ) -> Result<PolarizedTraceResult> {
-        if self.gain.is_some() {
+        if self.acts_in_bulk() {
             return self.trace_polarized_with_gain_cold(
                 scratch,
                 ray,

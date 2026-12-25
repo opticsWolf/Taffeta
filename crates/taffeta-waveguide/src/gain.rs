@@ -21,6 +21,12 @@
 //!   tracing it. With gain such a branch is traced, because it may still be
 //!   amplified on the way.
 //!
+//! Outside the pumped elements a medium absorbs only with
+//! [`TraceConfig::with_bulk_absorption`](crate::TraceConfig::with_bulk_absorption).
+//! That setting also gives a pumped element the bulk extinction of its host,
+//! which for a catalogue glass is the measured one, unless the element states
+//! its own loss.
+//!
 //! # The energy cutoff
 //!
 //! The cutoff looks at a branch *before* its next pass. A weak ghost that is
@@ -370,12 +376,16 @@ impl<const N: usize> Growth<N> {
         }
     }
 
-    /// The current branch crossed a pumped element.
+    /// The current branch crossed a pumped element or, if not `pumped`, a medium
+    /// that absorbs.
     ///
     /// # Errors
     /// [`GainError::Diverges`] when the light has outgrown an `f64`.
-    pub(crate) fn pumped(&mut self, slot: usize, factor: f64, energy: f64) -> Result<()> {
+    pub(crate) fn crossed(&mut self, slot: usize, factor: f64, energy: f64, pumped: bool) -> Result<()> {
         self.current.weight[slot] *= factor;
+        if !pumped {
+            return Ok(());
+        }
         self.current.pumped = true;
         self.pumped = true;
         self.levels[self.depth] += energy;

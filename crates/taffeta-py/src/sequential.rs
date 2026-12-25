@@ -262,6 +262,22 @@ impl System {
         }
     }
 
+    /// The same system with media that absorb along the path.
+    ///
+    /// Every trace and analysis of it then includes the loss inside the glass,
+    /// from `Material.bulk_extinction`. Off by default.
+    fn with_bulk_absorption(&self) -> Self {
+        Self {
+            inner: self.inner.clone().with_bulk_absorption(),
+        }
+    }
+
+    /// Whether the media absorb along the path.
+    #[getter]
+    fn bulk_absorption(&self) -> bool {
+        self.inner.bulk_absorption
+    }
+
     /// The same system with every numeric clear aperture removed, so nothing
     /// vignettes. It is what a model with no declared semi-diameters amounts to
     /// (Optiland's, for one).

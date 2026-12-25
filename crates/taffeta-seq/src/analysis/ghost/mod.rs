@@ -62,6 +62,12 @@
 //! launches it. Give every lens its clear aperture then, because a surface
 //! without one lets light through at any height.
 //!
+//! # Absorption
+//!
+//! In a system [with bulk absorption](SequentialSystem::with_bulk_absorption)
+//! every crossing of a medium costs light, in either direction, from the first
+//! surface on. [`ScreenedGhost::gain`] is then a loss.
+//!
 //! # Laser gain
 //!
 //! [`GhostAnalysis::compute_with_gain`] and [`GhostScreen::with_gain`] take a
@@ -262,8 +268,8 @@ pub struct ScreenedGhost {
     pub reflectance: (f64, f64),
     /// The same at the third and at the fourth reflection.
     pub again_reflectance: Option<(f64, f64)>,
-    /// Mean factor by which pumped elements change the power on the way to the
-    /// image, their host's absorption included. One without any.
+    /// Mean factor by which pumped elements, and in a system with bulk absorption
+    /// all media, change the power on the way to the image. One without either.
     pub gain: f64,
     /// Paraxial beam radius at the image, in mm.
     pub image_radius_mm: f64,
@@ -332,8 +338,9 @@ impl GhostScreen {
     ) -> Result<Self> {
         let image = check_lens(system)?;
         let resolved = system.resolve()?;
+        let media = WayGain::of(&resolved, None, wavelength_nm)?;
         let launcher = launcher(&resolved, wavelength_nm, pupil_radius_mm)?;
-        Self::from_launcher(&launcher, image, false, None)
+        Self::from_launcher(&launcher, image, false, media.as_ref())
     }
 
     /// [`Self::with_pupil_radius`] with every fourth-order ghost as well.
@@ -347,8 +354,9 @@ impl GhostScreen {
     ) -> Result<Self> {
         let image = check_lens(system)?;
         let resolved = system.resolve()?;
+        let media = WayGain::of(&resolved, None, wavelength_nm)?;
         let launcher = launcher(&resolved, wavelength_nm, pupil_radius_mm)?;
-        Self::from_launcher(&launcher, image, true, None)
+        Self::from_launcher(&launcher, image, true, media.as_ref())
     }
 
     /// [`Self::with_pupil_radius`], or [`Self::with_fourth_order`] when asked, for
@@ -541,7 +549,8 @@ impl<'a> Model<'a> {
     /// Takes the factor of every ray through a gap. The surfaces count as planes
     /// at their vertices, as everywhere in the screen.
     fn amplify(&self, pumped: &PumpedRays<'_>, factors: &mut [f64], run: &ScreenRun) -> Result<()> {
-        let k = self.rows[run.gap].after.im;
+        let host = &self.system.surfaces()[run.gap].medium_after;
+        let k = self.system.host_extinction(host, self.wavelength_nm);
         let at = |(surface, height): (usize, f64), place: &Vec2| {
             let local = Vec3::new(place.x * height, place.y * height, 0.0);
             self.system.surfaces()[surface].frame().to_global_point(local)
@@ -857,6 +866,7 @@ fn build_ghost(system: &SequentialSystem, route: Route, image: usize) -> Sequent
     };
     let mut ghost = SequentialSystem::new(Arc::clone(&system.object), system.conjugate)
         .with_axis_convention(AxisConvention::AsWritten);
+    ghost.bulk_absorption = system.bulk_absorption;
     let mut stop_seen = false;
     for (k, leg) in route.steps(image) {
         let mut row: SeqSurface = system.surfaces[k].clone();
@@ -1092,9 +1102,7 @@ impl GhostAnalysis {
         check_options(options)?;
         let image = check_lens(system)?;
         let resolved = system.resolve()?;
-        let gain = gain
-            .map(|gain| WayGain::new(&resolved, gain, wavelength_nm))
-            .transpose()?;
+        let gain = WayGain::of(&resolved, gain, wavelength_nm)?;
         let gain = gain.as_ref();
         let launcher = launcher(&resolved, wavelength_nm, options.pupil_radius_mm)?;
         let screen = GhostScreen::from_launcher(&launcher, image, options.fourth_order_top_k > 0, gain)?;
@@ -1293,7 +1301,7 @@ impl Beam {
                     k.checked_sub(1)
                 };
                 let host = gap.map_or(&system.object, |gap| &system.surfaces[gap].medium_after);
-                (gap, host.nk(self.wavelength_nm).im)
+                (gap, resolved.host_extinction(host, self.wavelength_nm))
             }))
         });
         // arrivals[step][ray]

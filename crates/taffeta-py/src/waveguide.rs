@@ -2403,6 +2403,24 @@ impl Config {
         }
     }
 
+    /// Lets the media absorb along the path.
+    ///
+    /// The loss comes from `Material.bulk_extinction` and is booked as absorbed.
+    /// Scalar, polarized and hero traces follow it. `BeamTracer` and the
+    /// re-weighting do not take this setting, and control variates refuse it.
+    #[must_use]
+    fn with_bulk_absorption(&self) -> Self {
+        Self {
+            inner: self.inner.clone().with_bulk_absorption(),
+        }
+    }
+
+    /// Whether the media absorb along the path.
+    #[getter]
+    fn bulk_absorption(&self) -> bool {
+        self.inner.bulk_absorption
+    }
+
     /// Declares the detector an eyebox sits on.
     #[must_use]
     fn with_eyebox(&self, detector: usize) -> Self {

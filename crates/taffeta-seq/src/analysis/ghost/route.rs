@@ -60,6 +60,12 @@
 //! Foci are not looked for inside a gradient medium, where rays are not straight.
 //! [`RouteAnalysis::gradient_gaps`] lists those gaps.
 //!
+//! # Absorption
+//!
+//! In a system [with bulk absorption](SequentialSystem::with_bulk_absorption)
+//! every crossing of a medium costs light, on any way. In a gradient medium the
+//! length is that of the chord.
+//!
 //! # Laser gain
 //!
 //! [`RouteAnalysis::compute_with_gain`] takes a system with pumped elements. Every
@@ -413,9 +419,7 @@ impl RouteAnalysis {
     ) -> Result<Self> {
         check_options(options)?;
         let resolved = system.resolve()?;
-        let gain = gain
-            .map(|gain| WayGain::new(&resolved, gain, wavelength_nm))
-            .transpose()?;
+        let gain = WayGain::of(&resolved, gain, wavelength_nm)?;
         let gain = gain.as_ref();
         let layout = Layout::new(&resolved, wavelength_nm)?;
         let launcher = launcher(&resolved, wavelength_nm, options.pupil_radius_mm)?;
@@ -541,6 +545,7 @@ pub fn route_system(system: &SequentialSystem, wavelength_nm: f64, route: &Ghost
     let layout = Layout::new(&resolved, wavelength_nm)?;
     let mut unfolded = SequentialSystem::new(Arc::clone(&system.object), system.conjugate)
         .with_axis_convention(AxisConvention::AsWritten);
+    unfolded.bulk_absorption = system.bulk_absorption;
     let mut previous = Frame::identity();
     let mut stop_seen = false;
     for placed in place(&resolved, &layout, route)? {
@@ -792,7 +797,7 @@ fn send(beam: &Beam, route: &[Placed<'_>], gain: Option<&WayGain<'_>>) -> Result
         gain.way(route.iter().map(|placed| {
             // Gap 0 of the layout is the object space.
             let gap = Layout::arrival_gap(&placed.step).checked_sub(1);
-            (gap, placed.near.index.im)
+            (gap, placed.near.extinction)
         }))
     });
     let mut arrivals: Arrivals = vec![vec![None; beam.rays.len()]; route.len()];

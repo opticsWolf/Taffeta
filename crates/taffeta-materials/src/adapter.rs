@@ -29,6 +29,8 @@ use ndarray::{Array1, ArrayView1};
 use taffeta_core::fresnel::Index;
 use taffeta_core::material::Material;
 
+use crate::table::SampleTable;
+
 /// Map a formula written for one wavelength over a whole grid, in nm.
 pub(crate) fn map_nm<F>(wavelength_nm: ArrayView1<f64>, f: F) -> Array1<Index>
 where
@@ -55,6 +57,7 @@ pub struct NavetteMaterial<D> {
     model: D,
     validity_nm: Option<(f64, f64)>,
     stated_nd_vd: Option<(f64, f64)>,
+    bulk_extinction: Option<SampleTable>,
 }
 
 impl<D: Dispersion> NavetteMaterial<D> {
@@ -66,6 +69,7 @@ impl<D: Dispersion> NavetteMaterial<D> {
             model,
             validity_nm: None,
             stated_nd_vd: None,
+            bulk_extinction: None,
         }
     }
 
@@ -81,6 +85,14 @@ impl<D: Dispersion> NavetteMaterial<D> {
     #[must_use]
     pub fn with_stated_nd_vd(mut self, nd: f64, vd: f64) -> Self {
         self.stated_nd_vd = Some((nd, vd));
+        self
+    }
+
+    /// Keep the measured extinction of the bulk, which the model itself does not
+    /// have; see [`Material::bulk_extinction`]. The index stays as it is.
+    #[must_use]
+    pub fn with_bulk_extinction(mut self, k: SampleTable) -> Self {
+        self.bulk_extinction = Some(k);
         self
     }
 
@@ -115,6 +127,13 @@ impl<D: Dispersion + Send + Sync + fmt::Debug> Material for NavetteMaterial<D> {
 
     fn validity_nm(&self) -> Option<(f64, f64)> {
         self.validity_nm
+    }
+
+    fn bulk_extinction(&self, wavelength_nm: f64) -> f64 {
+        match &self.bulk_extinction {
+            Some(k) => k.value(wavelength_nm),
+            None => self.nk(wavelength_nm).im,
+        }
     }
 
     fn stated_nd_vd(&self) -> Option<(f64, f64)> {

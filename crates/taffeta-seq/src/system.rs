@@ -58,6 +58,8 @@
 
 use std::sync::Arc;
 
+use taffeta_gain::HostLoss;
+
 use taffeta_core::frame::{CoordinateBreak, Frame};
 use taffeta_core::material::{Material, Vacuum};
 use taffeta_core::surface::Surface;
@@ -347,6 +349,9 @@ pub struct SequentialSystem {
     pub surfaces: Vec<SeqSurface>,
     /// How the gaps after a mirror are written.
     pub axis: AxisConvention,
+    /// Whether the media absorb along the path, see
+    /// [`Self::with_bulk_absorption`]. Off by default.
+    pub bulk_absorption: bool,
 }
 
 impl SequentialSystem {
@@ -358,7 +363,25 @@ impl SequentialSystem {
             conjugate,
             surfaces: Vec::new(),
             axis: AxisConvention::Auto,
+            bulk_absorption: false,
         }
+    }
+
+    /// Lets the media absorb along the path.
+    ///
+    /// Every trace and every analysis of the system then multiplies a ray's
+    /// energy by `exp(−4πk·L/λ)` for each run of length `L` through a medium of
+    /// extinction [`Material::bulk_extinction`], from the start of the ray on.
+    /// For a catalogue glass that is its measured internal transmittance.
+    /// Without this a medium costs no energy, whatever its `k`.
+    ///
+    /// Paths, optical paths and the coefficients of the surfaces do not change.
+    /// A gap that runs against the light, as in front of a surface that is met
+    /// behind its vertex, takes back what the gap before it charged too much.
+    #[must_use]
+    pub fn with_bulk_absorption(mut self) -> Self {
+        self.bulk_absorption = true;
+        self
     }
 
     /// Says how the gaps after a mirror are written, instead of leaving it to
@@ -801,6 +824,7 @@ impl SequentialSystem {
             object_frame,
             surfaces,
             effective_stop: self.effective_stop(),
+            bulk_absorption: self.bulk_absorption,
         })
     }
 }
@@ -934,6 +958,7 @@ pub struct ResolvedSystem {
     effective_stop: Option<usize>,
     object_frame: Frame,
     surfaces: Vec<ResolvedSurface>,
+    bulk_absorption: bool,
 }
 
 impl ResolvedSystem {
@@ -959,6 +984,32 @@ impl ResolvedSystem {
     #[must_use]
     pub fn object(&self) -> &Arc<dyn Material> {
         &self.object
+    }
+
+    /// Whether the media absorb along the path, see
+    /// [`SequentialSystem::with_bulk_absorption`].
+    #[must_use]
+    pub fn bulk_absorption(&self) -> bool {
+        self.bulk_absorption
+    }
+
+    /// What `medium` absorbs per mm at a wavelength in nm: zero unless
+    /// [`Self::bulk_absorption`] is on.
+    pub(crate) fn absorbed_per_mm(&self, medium: &Arc<dyn Material>, wavelength_nm: f64) -> f64 {
+        if self.bulk_absorption {
+            HostLoss::Material.per_mm(medium.bulk_extinction(wavelength_nm), wavelength_nm)
+        } else {
+            0.0
+        }
+    }
+
+    /// The extinction coefficient a pumped `medium` loses light with.
+    pub(crate) fn host_extinction(&self, medium: &Arc<dyn Material>, wavelength_nm: f64) -> f64 {
+        if self.bulk_absorption {
+            medium.bulk_extinction(wavelength_nm)
+        } else {
+            medium.nk(wavelength_nm).im
+        }
     }
 
     /// Where the object is.

@@ -85,6 +85,16 @@ impl Material {
         (index.re, index.im)
     }
 
+    /// The extinction coefficient `k` for absorption along a path, at a vacuum
+    /// wavelength in nm: a length `L` transmits `exp(−4πk·L/λ)`.
+    ///
+    /// For a catalogue glass it comes from the measured internal transmittance,
+    /// which `nk` does not include. Otherwise it is the `k` of `nk`. Outside the
+    /// measured wavelengths it keeps the value at the nearest one.
+    fn bulk_extinction(&self, wavelength_nm: f64) -> f64 {
+        self.handle.bulk_extinction(wavelength_nm)
+    }
+
     fn __repr__(&self) -> String {
         format!("<Material {:?}>", self.handle.name())
     }
