@@ -28,6 +28,9 @@ COOKE = REPO / "crates" / "taffeta-py" / "examples" / "data" / "cooke_toleranced
 #: The shipped doublet, an assembly that names its components by path.
 DOUBLET = REPO / "crates" / "taffeta-io" / "tests" / "data" / "example-doublet.assembly.json"
 
+#: Two lenses in a cell, with tolerances for how each part and the cell sit.
+MOUNTED = REPO / "crates" / "taffeta-io" / "tests" / "data" / "example-mounted-pair.assembly.json"
+
 AXIS = taffeta.Field.on_axis()
 EDGE = taffeta.Field.angle_y(5.0)
 #: The F and C lines, nm.
@@ -326,6 +329,9 @@ def test_an_assembly_finds_its_components(presets: taffeta.MaterialLibrary) -> N
         "power",
         "irregularity",
         "tilt",
+        "mount_tilt",
+        "cement_wedge",
+        "bond_thickness",
     ]
     assert "not_mapped" in {each.kind for each in from_file.findings()}
 
@@ -404,6 +410,70 @@ def test_the_options_keep_what_they_are_given() -> None:
     assert changed.power.kind() == "surface_normal"
     assert changed.power != default.power
     assert "surface_normal" in repr(changed)
+
+    assert (default.roll, default.mounting) == (taffeta.Distribution.truncated_normal(), "sampled")
+    turned = taffeta.ToleranceOptions(roll=taffeta.Distribution.uniform(), mounting="reported")
+    assert (turned.roll.kind(), turned.mounting) == ("uniform", "reported")
+    assert repr(turned).endswith("roll uniform, mounting reported>")
+    with pytest.raises(taffeta.TaffetaError, match='mounting must be "sampled" or "reported"'):
+        taffeta.ToleranceOptions(mounting="ignored")
+
+
+def test_mounting_errors_come_on_top_of_the_parts(presets: taffeta.MaterialLibrary) -> None:
+    """A cell and its lenses move as bodies, and the lenses' own draws stay."""
+    sampled = taffeta.ToleranceModel.from_file(MOUNTED, presets)
+    reported = taffeta.ToleranceModel.from_file(
+        MOUNTED, presets, options=taffeta.ToleranceOptions(mounting="reported")
+    )
+    own = len(reported.tolerances())
+    parts, mounts = sampled.tolerances()[:own], sampled.tolerances()[own:]
+    assert [str(each) for each in parts] == [str(each) for each in reported.tolerances()]
+    assert [(each.kind, each.path, each.surfaces) for each in mounts] == [
+        ("mount_tilt", "instances[L1].tolerances.centering.tilt_arcmin", [0, 1]),
+        ("mount_decenter", "instances[L1].tolerances.centering.decenter_mm", [0, 1]),
+        ("mount_tilt", "instances[L2].tolerances.centering.tilt_arcmin", [2, 3]),
+        ("mount_decenter", "instances[L2].tolerances.centering.decenter_mm", [2, 3]),
+        ("axial_position", "instances[L2].tolerances.axial_mm", [2, 3]),
+        ("mount_tilt", "groups[cell].tolerances.centering.tilt_arcmin", [0, 1, 2, 3]),
+        ("mount_decenter", "groups[cell].tolerances.centering.decenter_mm", [0, 1, 2, 3]),
+        ("axial_position", "groups[cell].tolerances.axial_mm", [0, 1, 2, 3]),
+    ]
+    found = {each.path: each.kind for each in sampled.findings()}
+    assert found["instances[L2].tolerances.roll_arcmin"] == "no_effect"
+    assert "groups[cell].tolerances.centering" in {each.path for each in reported.findings()}
+
+    run = taffeta.MonteCarlo(paraxial_evaluation(), trials=64, seed=5)
+    with_mounts, without = run.run(sampled), run.run(reported)
+    np.testing.assert_array_equal(
+        with_mounts.errors[:, : without.errors.shape[1]], without.errors
+    )
+    assert not np.array_equal(with_mounts.values, without.values)
+
+
+def test_a_mounting_error_is_the_document_with_the_part_moved(
+    presets: taffeta.MaterialLibrary,
+) -> None:
+    """The gap in front of a lens that stands on another is its axial error."""
+    document = taffeta.AssemblyDocument.from_file(MOUNTED).to_dict()
+    folder = MOUNTED.parent
+    longer = json.loads(json.dumps(document))
+    longer["instances"][1]["relations"][0]["gap_mm"] = 7.53
+
+    def read(value: dict[str, Any]) -> taffeta.ToleranceModel:
+        assembly = taffeta.AssemblyDocument.from_dict(value, folder)
+        return taffeta.ToleranceModel.from_document(assembly, presets)
+
+    model = read(document)
+    errors = np.zeros(sum(each.components for each in model.tolerances()))
+    first = 0
+    for each in model.tolerances():
+        if each.path == "instances[L2].tolerances.axial_mm":
+            errors[first] = 0.03
+        first += each.components
+    evaluation = taffeta.Evaluation([taffeta.Metric.focal_length(D_LINE)], taffeta.NoCompensation())
+    moved = evaluation.measure(model.system(errors)).values[0]
+    assert moved == pytest.approx(evaluation.measure(read(longer).nominal).values[0], rel=1e-13)
+    assert moved != evaluation.measure(model.nominal).values[0]
 
 
 def test_the_power_rule_changes_only_the_power(model: taffeta.ToleranceModel) -> None:

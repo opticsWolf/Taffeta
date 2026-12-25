@@ -198,6 +198,7 @@ drawing and a glass catalogue quote.
 | -1, -5, -7, -14 (test areas) | `form.area`, `imperfections.area`, `slope.area`, `wavefront.area`, `coating_spec.area` | `shape` with `decenter_mm`, or `subaperture_diameter_mm` with `all_subapertures` |
 | -11 / 2768 | `component.tolerances` | `general_mechanical`, `untoleranced`, `diameter_mm`, `center_thickness_mm`, `assembly_material` |
 | -6 (`4/t`) | `interfaces[i].tolerances` | `cement_wedge_arcmin`, `bond_thickness_mm` |
+| none (assembly) | `instances[i].tolerances`, `groups[i].tolerances` | `centering: {tilt_arcmin, decenter_mm, datum_ref}`, `axial_mm`, `roll_arcmin`, `pivot_mm`; see [Assembly tolerances](#assembly-tolerances) |
 | -1, -9 (edge) | `fabrication.edge` | `thickness_mm`, `texture` (`ground`, `fine_ground`, `polished`), `blackened`, `protective_treatment` |
 | -1 (chamfer) | `fabrication.chamfer`, `surfaces[i].fabrication.chamfer` | `face_width_mm` or `face_width_range_mm`, `angle_deg`, `protective` |
 
@@ -446,12 +447,98 @@ outline to apply to (`W011`).
 4. **Datums.** Every `centering` block requires `datum_ref`, and the reference must exist in the
    document's `datums` (`E005`, `E023`). A tilt or decenter without an axis is not a tolerance.
 
+## Assembly tolerances
+
+A surface's tolerances say how a part is made. The fields here say how finished parts sit in the
+assembly. `example-mounted-pair.assembly.json` uses all of them.
+
+```json
+"datums": {"M": {"kind": "mechanical_axis"}},
+"instances": [
+  {"id": "L1", "component": {"path": "l1.component.json"}, "frame": {"decenter_mm": [0, 0, 0]},
+   "tolerances": {
+     "centering": {"tilt_arcmin": 1.0, "decenter_mm": 0.02, "datum_ref": "M"},
+     "pivot_mm": 3.5}},
+  {"id": "L2", "component": {"path": "l2.component.json"},
+   "relations": [{"kind": "face_contact", "to": "L1/1", "self_face": 0, "gap_mm": 7.5}],
+   "tolerances": {"axial_mm": {"plus": 0.03, "minus": -0.03}, "roll_arcmin": 30.0}}
+],
+"groups": [
+  {"id": "cell", "members": ["L1", "L2"], "frame": {"decenter_mm": [0, 0, 8]},
+   "tolerances": {"centering": {"tilt_arcmin": 2.0, "decenter_mm": 0.05, "datum_ref": "M"}}}
+]
+```
+
+**One part.** An instance moves as a rigid body, with all its surfaces. A part the light passes twice
+is one instance, so it moves once, for both passes.
+
+| Field | Error | Limit |
+|---|---|---|
+| `centering.tilt_arcmin` | lean of the part's axis, about the datum point | total angle, in any direction |
+| `centering.decenter_mm` | shift across the axis | total distance, in any direction |
+| `axial_mm` | shift along the axis | `plus` and `minus` |
+| `roll_arcmin` | turn about the axis, about the datum point | ± the value |
+
+The **datum point** is the origin of the instance's frame, which is the vertex of its first surface.
+`pivot_mm` moves it along the part's axis, for example to the seat of the lens. The axes of the errors
+are those of the instance's frame. `datum_ref` names an entry of the assembly's `datums`. All kinds
+except `surface_axis` stand for the nominal axis of the part or group; an assembly has no surface of
+its own, so `surface_axis` gives a finding.
+
+**Groups.** `groups[]` lists parts that move together: a cell, or a whole barrel. `members` are
+instances or groups stated earlier in the list, so groups can be nested. A part or group belongs to at
+most one group. A group's `frame` gives its datum point and axes, in the root frame of the assembly.
+Without a `frame` the group uses the datum frame of its first member. Parts that are cemented together
+belong to the same group (`E050`). A group moves no part of the nominal system: the frame is only the
+datum of its errors.
+
+**Order.** The error of one body is, in the axes of its datum and with the rightmost factor first,
+
+```text
+E = slide · decenter · tilt about the moved datum point · roll
+```
+
+For a part in nested groups the errors combine as `E_barrel · E_cell · E_part`. The part's own error is
+measured inside its cell, and the cell's error carries it along. Errors of surfaces and thicknesses come
+first: a part moves with the shape it was made with, from the place the thicknesses in front of it give.
+
+**Axial errors and air gaps.** The nominal placement decides what `axial_mm` means:
+
+- A part placed by `face_contact` stands on another part. Its `axial_mm` **is the tolerance of that air
+  gap**, and a positive error makes the gap larger. The parts that stand on it by `face_contact` move
+  with it, and so on down the chain. Their own gaps keep their lengths.
+- A part with its own `frame`, or placed by another relation, stands by itself. Its `axial_mm` is an
+  error along its own axis, positive towards the root's +z. Parts behind it stay, unless they stand on
+  it. The gaps on both sides take up the change.
+
+There is no second field for an air gap, so no gap is counted twice. Only `axial_mm` is passed on to
+the parts behind. A tilt, decenter or roll moves the part itself and what is cemented to it. An error of
+`to_next_mm` belongs to the glass of a part and still moves every surface behind it.
+The object and the image stay where they are.
+
+**Cemented joints.** Parts joined by `cemented` or `optical_contact` are one solid. The part that does
+not stand on another member carries the solid: its mounting tolerances move all of it.
+
+- `cement_wedge_arcmin` is the lean of the second part against the first, about the vertex of its
+  cemented face. Everything that hangs behind the joint leans with it. The cement becomes a thin prism.
+- `bond_thickness_mm` in the joint's tolerances is the error of the bond, and the only error of that gap.
+- A `centering` on the carried part is measured against the carrier. Its tilt is the same error as the
+  wedge, so with a stated wedge only the wedge counts. Its `axial_mm` is never used; state the bond.
+- The wedge is an error of assembly. The `centering` of a cemented face is an error of the part. Both
+  are used as they are stated. Do not state a wedge in both.
+
+`taffeta::tolerance` samples these fields. A tilt, a decenter and a wedge are drawn like the tilt of a
+surface: uniform over a disc with the limit as its radius. An axial error and a bond error are drawn
+like a thickness: a normal distribution cut off at the limits, which are two standard deviations from
+the centre. The roll has the same default. All of these can be changed. `MountingErrors::Reported`
+turns every field of this section into a finding.
+
 ## Diagnostics
 
 `validate_component` / `validate_assembly_with` return `Diagnostic { severity, code, path,
 message }`. Errors block loading, warnings do not. Codes are stable: `E001`–`E010` component
 structure, `E011`–`E027` assembly structure and placement, `E028`–`E042` component tolerance,
-test-area, slope, wavefront and coating conflicts, `E043`–`E047` light path, surface numbers, object and image, `W001`–`W015` warnings (redundant frame, unread
+test-area, slope, wavefront and coating conflicts, `E043`–`E047` light path, surface numbers, object and image, `E048`–`E050` groups and mounting numbers, `W001`–`W015` warnings (redundant frame, unread
 `replace_with`, unresolved component, unstated standard, frame disagreement, an untoleranced
 diameter, two deprecated forms, a test area past the aperture, a requirement on an absorbing face).
 
@@ -504,6 +591,14 @@ The codes added for the object, the image and central stops:
 |---|---|
 | `E046` | An `object.distance_mm` or `image.frame` that is not finite, or an image `geometry` or `aperture` without the `frame` that places it. |
 | `E047` | An `aperture` with neither an `outer` boundary nor an obscuration. |
+
+The codes added for groups and mounting:
+
+| Code | Meaning |
+|---|---|
+| `E048` | A group that is not one: no name, a name that is taken, no members, a member that does not exist or is stated later, or a member of two groups. |
+| `E049` | A number that cannot be a group's frame or tolerance, or a part's `roll_arcmin` or `pivot_mm`: not finite, a negative limit, or a band with its ends the wrong way round. |
+| `E050` | A cemented or contacted joint with one part inside a group and the other outside it. The group would tear the joint apart. |
 
 The placement codes, added with the resolver:
 
