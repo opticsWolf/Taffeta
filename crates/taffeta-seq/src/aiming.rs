@@ -63,7 +63,7 @@ use crate::field::{Field, Pupil};
 use crate::paraxial::{ParaxialSystem, PupilSize};
 use crate::stop_edge;
 use crate::system::{Conjugate, ResolvedSystem};
-use crate::trace::{self, TraceResult};
+use crate::trace::{self, BlockReason, TraceResult, TraceSummary};
 
 /// How many halvings of the launch scale the multi-start fallback tries, per
 /// sign and axis.
@@ -78,6 +78,15 @@ const FALLBACK_STEPS: u32 = 8;
 /// The round-off of a hit on the stop, as a share of the largest coordinate it is
 /// worked out from: a few units in the last place.
 const ROUND_OFF: f64 = 16.0 * f64::EPSILON;
+
+/// Largest stop residual, as a fraction of the stop semi-diameter, for which an
+/// unconverged real aim still counts as having reached the requested pupil point.
+///
+/// Measured across 1,976 catalogue lenses (362,637 aims, hexapolar(3) at up to
+/// 1.15x half-field): 327,256 converged within tolerance, 3,010 never reached
+/// the stop, and all 32,371 unconverged aims with a stop hit had
+/// `residual_mm / stop_radius >= 6.68e-6`, leaving an empty gap below `1e-6`.
+const ACCEPTABLE_RESIDUAL_FRACTION: f64 = 1e-6;
 
 /// How a pupil coordinate becomes a ray.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -217,13 +226,57 @@ impl<'a> Launcher<'a> {
         self.scalar_bundles
     }
 
+    /// Returns `Some(BlockReason::Unreachable { surface })` when a real-aimed
+    /// outcome did not reach the requested pupil point on the stop.
+    ///
+    /// Paraxial aims and systems without a stop index always return `None`.
+    /// An unconverged real aim whose stop residual is within
+    /// [`ACCEPTABLE_RESIDUAL_FRACTION`] of the stop semi-diameter is still
+    /// accepted so that a nearly converged ray is not dropped silently.
+    #[must_use]
+    pub fn unreachable_reason(&self, outcome: &AimOutcome) -> Option<BlockReason> {
+        if outcome.converged || self.mode == AimingMode::Paraxial {
+            return None;
+        }
+        let stop = self.stop_index()?;
+        if let (Some(residual), Ok(stop_radius)) = (outcome.residual_mm, self.stop_radius())
+            && residual <= ACCEPTABLE_RESIDUAL_FRACTION * stop_radius
+        {
+            return None;
+        }
+        Some(BlockReason::Unreachable { surface: stop })
+    }
+
     pub(crate) fn trace_pupils(&self, field: Field, pupils: &[Pupil]) -> Result<Vec<crate::BundleRay>> {
         let launches = self.for_field(field)?;
-        let rays = pupils
-            .iter()
-            .map(|&pupil| launches.launch(pupil))
-            .collect::<Result<Vec<_>>>()?;
-        let mut traces = Vec::new();
+        if self.mode == AimingMode::Paraxial {
+            let rays = pupils
+                .iter()
+                .map(|&pupil| launches.launch(pupil))
+                .collect::<Result<Vec<_>>>()?;
+            let mut traces = Vec::new();
+            crate::trace_bundle(
+                self.system,
+                &rays,
+                crate::BundleOptions {
+                    force_scalar: self.scalar_bundles,
+                    reference: None,
+                },
+                &mut traces,
+            )?;
+            return Ok(traces);
+        }
+        let mut rays = Vec::with_capacity(pupils.len());
+        let mut blocked = Vec::new();
+        for (index, &pupil) in pupils.iter().enumerate() {
+            let outcome = launches.aim(pupil)?;
+            if let Some(reason) = self.unreachable_reason(&outcome) {
+                blocked.push((index, outcome.ray, reason));
+            } else {
+                rays.push(outcome.ray);
+            }
+        }
+        let mut traced = Vec::new();
         crate::trace_bundle(
             self.system,
             &rays,
@@ -231,8 +284,21 @@ impl<'a> Launcher<'a> {
                 force_scalar: self.scalar_bundles,
                 reference: None,
             },
-            &mut traces,
+            &mut traced,
         )?;
+        if blocked.is_empty() {
+            return Ok(traced);
+        }
+        let mut traces = Vec::with_capacity(pupils.len());
+        let mut traced_iter = traced.into_iter();
+        let mut blocked_iter = blocked.into_iter().peekable();
+        for index in 0..pupils.len() {
+            if let Some((_, ray, reason)) = blocked_iter.next_if(|&(b, _, _)| b == index) {
+                traces.push(unreachable_bundle_ray(ray, reason));
+            } else if let Some(hit) = traced_iter.next() {
+                traces.push(hit);
+            }
+        }
         Ok(traces)
     }
 
@@ -474,11 +540,18 @@ impl<'a> Launcher<'a> {
 
     /// Launches and traces one ray.
     ///
+    /// With [`AimingMode::RealIterative`], an unreachable pupil point returns a
+    /// blocked [`TraceResult`] with [`BlockReason::Unreachable`] rather than
+    /// tracing a substitute ray.
+    ///
     /// # Errors
     /// As [`Launcher::launch`], plus the core errors of [`crate::trace::trace`].
     pub fn trace(&self, field: Field, pupil: Pupil) -> Result<TraceResult> {
-        let ray = self.launch(field, pupil)?;
-        trace::trace(self.system, &ray)
+        let outcome = self.aim(field, pupil)?;
+        if let Some(reason) = self.unreachable_reason(&outcome) {
+            return Ok(unreachable_trace(outcome.ray, reason));
+        }
+        trace::trace(self.system, &outcome.ray)
     }
 
     /// The paraxial launch for a field and pupil.
@@ -966,4 +1039,32 @@ struct LaunchGeometry {
     z_launch: f64,
     margin: f64,
     telecentric: bool,
+}
+
+fn unreachable_trace(ray: Ray, reason: BlockReason) -> TraceResult {
+    TraceResult {
+        start: ray,
+        records: Vec::new(),
+        blocked: Some(reason),
+        total_internal_reflections: 0,
+        exit: ray,
+        opl_mm: 0.0,
+        path_mm: 0.0,
+        throughput: 0.0,
+    }
+}
+
+fn unreachable_bundle_ray(ray: Ray, reason: BlockReason) -> crate::BundleRay {
+    crate::BundleRay {
+        summary: TraceSummary {
+            blocked: Some(reason),
+            total_internal_reflections: 0,
+            exit: ray,
+            opl_mm: 0.0,
+            path_mm: 0.0,
+            throughput: 0.0,
+            reached: 0,
+        },
+        image: None,
+    }
 }

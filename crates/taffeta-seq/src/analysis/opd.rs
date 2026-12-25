@@ -294,6 +294,11 @@ impl Reference {
     fn build(launcher: &Launcher<'_>, field: Field) -> Result<Self> {
         let indices = crate::trace::Indices::new(launcher.system(), launcher.wavelength_nm());
         let aim = launcher.aim(field, Pupil::on_axis())?;
+        if launcher.unreachable_reason(&aim).is_some() {
+            return Err(SeqError::Analysis(format!(
+                "the chief ray for {field:?} is unreachable: no ray reaches the centre of the stop"
+            )));
+        }
         let result = crate::trace::trace_with(launcher.system(), &aim.ray, &indices)?;
         if result.blocked.is_some() || result.records.len() != launcher.system().len() {
             return Err(SeqError::Analysis(format!(
@@ -421,22 +426,47 @@ impl Reference {
     ) -> Result<()> {
         let mut buffers = TraceBuffers::default();
         let mut results = Vec::with_capacity(4);
+        let launcher = launches.launcher();
         for (chunk, out) in pupils.chunks(4).zip(samples.chunks_mut(4)) {
-            let first = launches.launch(chunk[0])?;
-            let mut rays = [first; 4];
-            for (pupil, ray) in chunk.iter().zip(&mut rays).skip(1) {
-                *ray = launches.launch(*pupil)?;
+            if launcher.mode() == AimingMode::Paraxial {
+                let first = launches.launch(chunk[0])?;
+                let mut rays = [first; 4];
+                for (pupil, ray) in chunk.iter().zip(&mut rays).skip(1) {
+                    *ray = launches.launch(*pupil)?;
+                }
+                results.clear();
+                program.trace_packet(
+                    &rays[..chunk.len()],
+                    Some(&self.segments_mm),
+                    &mut buffers,
+                    &mut results,
+                )?;
+                for (((pupil, ray), BundleRay { summary, image }), sample) in
+                    chunk.iter().zip(rays).zip(&results).zip(out)
+                {
+                    *sample = self.sample_from_trace(*pupil, ray.origin, *summary, image.as_ref());
+                }
+                continue;
+            }
+            let mut active_rays = Vec::with_capacity(chunk.len());
+            let mut active_slots = [0usize; 4];
+            for (slot, (&pupil, sample)) in chunk.iter().zip(out.iter_mut()).enumerate() {
+                let aim = launches.aim(pupil)?;
+                if let Some(reason) = launcher.unreachable_reason(&aim) {
+                    *sample = unreachable_pupil_sample(pupil, reason);
+                } else {
+                    active_slots[active_rays.len()] = slot;
+                    active_rays.push(aim.ray);
+                }
+            }
+            if active_rays.is_empty() {
+                continue;
             }
             results.clear();
-            program.trace_packet(
-                &rays[..chunk.len()],
-                Some(&self.segments_mm),
-                &mut buffers,
-                &mut results,
-            )?;
-            for (((pupil, ray), BundleRay { summary, image }), sample) in chunk.iter().zip(rays).zip(&results).zip(out)
-            {
-                *sample = self.sample_from_trace(*pupil, ray.origin, *summary, image.as_ref());
+            program.trace_packet(&active_rays, Some(&self.segments_mm), &mut buffers, &mut results)?;
+            for (index, BundleRay { summary, image }) in results.iter().enumerate() {
+                let slot = active_slots[index];
+                out[slot] = self.sample_from_trace(chunk[slot], active_rays[index].origin, *summary, image.as_ref());
             }
         }
         Ok(())
@@ -450,6 +480,9 @@ impl Reference {
     ) -> Result<PupilSample> {
         let system = launches.launcher().system();
         let aim = launches.aim(pupil)?;
+        if let Some(reason) = launches.launcher().unreachable_reason(&aim) {
+            return Ok(unreachable_pupil_sample(pupil, reason));
+        }
         // The image surface's record alone: an OPD sample needs where the ray
         // landed and how much optical path it took, and nothing about the six
         // surfaces in between. The path is accumulated against the chief's own
@@ -532,6 +565,18 @@ impl Reference {
     fn image_record<'b>(&self, buffers: &'b TraceBuffers) -> Option<&'b SurfaceRecord> {
         let image = self.image_index?;
         buffers.records().iter().find(|record| record.index == image)
+    }
+}
+
+/// A wavefront sample whose pupil point no ray could reach.
+fn unreachable_pupil_sample(pupil: Pupil, reason: BlockReason) -> PupilSample {
+    PupilSample {
+        pupil,
+        image_point: None,
+        opl_mm: 0.0,
+        opd_mm: None,
+        opd_waves: None,
+        blocked: Some(reason),
     }
 }
 

@@ -394,7 +394,13 @@ pub(super) fn launch(
     let aimed = launcher.for_field(field)?;
     Ok(pupils
         .iter()
-        .map(|&pupil| aimed.aim(pupil).ok().filter(|aim| aim.converged).map(|aim| aim.ray))
+        .map(|&pupil| {
+            aimed
+                .aim(pupil)
+                .ok()
+                .filter(|aim| launcher.unreachable_reason(aim).is_none())
+                .map(|aim| aim.ray)
+        })
         .collect())
 }
 

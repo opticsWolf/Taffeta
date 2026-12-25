@@ -102,25 +102,45 @@ impl PolarizedPupilMap {
     ) -> Result<Self> {
         let pupils = pattern.points();
         let launches = launcher.for_field(field)?;
-        let rays = pupils
-            .iter()
-            .map(|&pupil| launches.launch(pupil))
-            .collect::<Result<Vec<_>>>()?;
+        let mut rays = Vec::with_capacity(pupils.len());
+        let mut blocked = Vec::new();
+        for (index, &pupil) in pupils.iter().enumerate() {
+            let aim = launches.aim(pupil)?;
+            if let Some(reason) = launcher.unreachable_reason(&aim) {
+                blocked.push((index, reason));
+            } else {
+                rays.push(aim.ray);
+            }
+        }
         let mut traces = Vec::new();
         trace_polarized_bundle(launcher.system(), &rays, &input, launcher.scalar_bundles(), &mut traces)?;
         let mut points = Vec::with_capacity(pupils.len());
-        for (pupil, traced) in pupils.into_iter().zip(traces) {
-            let reached = traced.summary.reached != 0;
-            let jones = traced.jones();
-            points.push(PolarizedPupilPoint {
-                pupil,
-                power: reached.then(|| traced.power()),
-                scalar_power: reached.then(|| traced.scalar_power()),
-                diattenuation: jones.map(|j| j.diattenuation()),
-                retardance: jones.and_then(|j| j.retardance()),
-                signed_retardance: jones.and_then(|j| j.signed_retardance(0.0)),
-                blocked: traced.summary.blocked,
-            });
+        let mut traced_iter = traces.into_iter();
+        let mut blocked_iter = blocked.into_iter().peekable();
+        for (index, pupil) in pupils.into_iter().enumerate() {
+            if let Some((_, reason)) = blocked_iter.next_if(|&(b, _)| b == index) {
+                points.push(PolarizedPupilPoint {
+                    pupil,
+                    power: None,
+                    scalar_power: None,
+                    diattenuation: None,
+                    retardance: None,
+                    signed_retardance: None,
+                    blocked: Some(reason),
+                });
+            } else if let Some(traced) = traced_iter.next() {
+                let reached = traced.summary.reached != 0;
+                let jones = traced.jones();
+                points.push(PolarizedPupilPoint {
+                    pupil,
+                    power: reached.then(|| traced.power()),
+                    scalar_power: reached.then(|| traced.scalar_power()),
+                    diattenuation: jones.map(|j| j.diattenuation()),
+                    retardance: jones.and_then(|j| j.retardance()),
+                    signed_retardance: jones.and_then(|j| j.signed_retardance(0.0)),
+                    blocked: traced.summary.blocked,
+                });
+            }
         }
         Ok(Self {
             field,
