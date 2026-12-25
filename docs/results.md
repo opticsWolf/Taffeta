@@ -2916,11 +2916,15 @@ power and an oblique beam covers a larger footprint; `Obliquity::Cosine` is an
 additional pixel acceptance. All numbers below are from the
 [D1 sensor report](d1-sensor-report.md), which records 11 passing sensor tests.
 
-Limits: polarized point hits on a plain, planar absorbing detector with one
-fixed normal; curved sensors are outside this implementation. Polygon beams and
+Limits: polarized point hits on a plain absorbing detector. Since
+[curved sensors](curved-sensor-report.md) it may be any smooth built-in shape, read in
+the tangent plane at each hit, with true cell areas. Coherent sums still need a flat
+detector. Polygon beams and
 coherent sums go through `CoherenceDetector::with_sensor` (§5.34). Python has both since 2026-12-24. For 100 000 hits
 it takes 21.0 ms bare, against 14.5 ms for the Stokes eyebox, and 497 ms with a film on a
-30° cone, where every new angle is solved ([F7](f7-measurements-report.md)). The
+30° cone, where every new angle is solved ([F7](f7-measurements-report.md)).
+`EntranceLut` replaces the solve with a table. At 128 angle intervals and 2 nm the maps
+differ by at most 4.1e-5 of the incident power. Its run time is not measured yet. The
 sensor evaluates its own optional interface response, with wavelength a caller
 argument. Mosaic recovery assumes one Stokes vector and uniform illumination
 across the tile, with no demosaicing or response inversion; recovered Stokes
@@ -2951,7 +2955,7 @@ No throughput measurement was taken (D1 report §4).
 
 | What was tried | Result | Impact | Decision | Source |
 |---|---|---|---|---|
-| Polygon beams, coherent sums and curved sensors | `SensorMap` takes only polarized point hits on a plain planar absorber | polygon beams and coherent sums need the coherent detector | beams and coherent sums done in `CoherenceDetector::with_sensor` (§5.34); curved sensors not planned | [D1 sensor report](d1-sensor-report.md) §4, §5 |
+| Polygon beams, coherent sums and curved sensors | `SensorMap` takes only polarized point hits on a plain planar absorber | polygon beams and coherent sums need the coherent detector | beams and coherent sums done in `CoherenceDetector::with_sensor` (§5.34); curved sensors done for `SensorMap`, not for coherent sums ([report](curved-sensor-report.md)) | [D1 sensor report](d1-sensor-report.md) §4, §5 |
 | Mosaic demosaicing and response inversion | not implemented; recovery assumes one Stokes vector and uniform illumination across the tile | polarimetric recovery is limited to a uniformly lit tile, and recovered Stokes describes the in-plane field | documented limit | [D1 sensor report](d1-sensor-report.md) §4 |
 | Absorbing sensor media | normalized complex refracted p axis; tested since 2026-12-24 for `4.15 + 0.044i` and `0.6 + 3i`, 0–80° | worst error `1.1e-15` | verified | [small-items report](followup-small-items-report.md) b |
 | Throughput | 1.2–1.5 times the Stokes eyebox when bare; 28 times with a film at mixed angles | about 5 µs a hit for the film | measured 2026-12-24; a `CoatingLut` as the response should help and is not timed | [F7 benches](f7-measurements-report.md); [Python detectors](f6-python-detectors-coatings-report.md) |

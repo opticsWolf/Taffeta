@@ -225,9 +225,11 @@ Found while measuring:
   coupler fix lies between the two and is the likely cause, but this was not
   isolated. The quiet run keeps the verdict: at 40 facets the exact trace is 2.1 times
   cheaper than the draw at 1 %. The one-batch crossover table is not to be used.
-- **Films at many angles, open.** A sensor with a film costs 28 times the Stokes
-  eyebox on a 30° cone, because each new angle is solved. `SensorResponse` already
-  accepts a `CoatingLut`. Time and check that, and recommend it in the docs. Size S.
+- **Films at many angles, built; the timing is open.** A sensor with a film costs 28 times
+  the Stokes eyebox on a 30° cone, because each new angle is solved. A `CoatingLut` does
+  not fit a sensor lit from behind or an absorbing one, so `EntranceLut` was added. It is
+  checked to 4.1e-5 of the incident power and recommended in the docs
+  ([report](curved-sensor-report.md), section 1).
 - **Hero width, counted; the profile is open.** On a coated cascade the time grows in step
   with N, so wider bundles save almost no time per wavelength. While whole, a bundle shares
   its scene searches and repeats media, interaction and coating work per wavelength. After a
@@ -378,7 +380,8 @@ right column to become work.
 |---|---|---|
 | Coherence | merged and stochastic traces | a coherent source needs a scene that unmerged beams cannot handle |
 | | tabulated or asymmetric spectra, own coherence functions | a measured laser or LED spectrum is to be used |
-| Sensor | curved sensors, demosaicing, response inversion | a real camera is to be compared |
+| Sensor | coherent sums on a curved sensor | a design needs interference on a curved surface |
+| | demosaicing, response inversion | a real camera is to be compared |
 | | microlenses, crosstalk, quantum efficiency, noise | same |
 | Pupil | spatially varying magnification in the prism bridge | a prism sits in a converging beam |
 | Coatings | film indices from deposition data, protected metal mirrors, other bands | measured data or a real mirror specification exists |

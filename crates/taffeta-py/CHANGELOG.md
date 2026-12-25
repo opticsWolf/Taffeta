@@ -16,6 +16,8 @@ owner to take.
 - **The per-wavelength ledger of hero traces that split by dispersion is right.** Light of a
   split-off wavelength was booked under the first wavelength. Sums over the wavelengths and
   detector hits were right and are unchanged.
+- **The Stokes map of an `Eyebox` on a curved detector is right.** It used the normal at the
+  vertex for every hit. Flat detectors are unchanged.
 - **Curved surfaces in non-sequential scenes no longer split a ray twice.** A ray that hit a
   curved surface near a vertex at the scene's origin could hit it again at once. For rays aimed
   at the middle of a lens there, about a third of the light took such a path. Results of scenes
@@ -70,6 +72,13 @@ owner to take.
 
 ### Detectors
 
+- **`Detector.with_curvature(radius_mm, conic_constant)`** makes a spherical or conic
+  detector, such as a retina. `SensorMap` reads it in the local plane of each hit, takes
+  `coordinates` (**`SensorCoordinates`**: projected, arc length or field angle), and has
+  `cell_areas_mm2` and `irradiance_map`. **`sensor_cell_areas_mm2`** serves other maps.
+  `CoherenceDetector` refuses a curved detector.
+- **`SensorResponse.tabulated`** reads a sensor film from a table instead of solving it for
+  every new angle, for light from both sides.
 - **`BeamTracer.trace_field_with_phase(scene, launch)`** keeps the complex field and the
   optical path of every detector footprint in a `PhasedBeamResult`. **`BeamLaunch.with_field`**
   sets the launch's complex field, so two launches can have a known relative phase.
