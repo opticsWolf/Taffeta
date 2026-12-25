@@ -11,6 +11,7 @@
 //! | [`format1`] | the reverse direction: one sequential system exported as a `taffeta.component/1` or `taffeta.assembly/1` plus component documents |
 //! | [`lenses`] | a singlet, a cemented achromat and a fold mirror from focal length, bending, glass and thickness |
 //! | [`catalogue`] | the named component/system catalogue: stable ids over the generators and presets, with built summaries and a JSON manifest |
+//! | [`generators`] | lens designs from requirements: camera, zoom, eyepiece, achromat, telescope, endoscope, projection, anamorphic |
 //! | [`waveguides`] | a diffractive slab (in-coupler and out-coupler from period, size and position) and a reflective slab (a cascade of partial mirrors) over [`taffeta_waveguide`] |
 //! | [`projector`] | a sequential lens's exit pupil and field angles as a [`SourceGrid`](taffeta_waveguide::SourceGrid) at a waveguide in-coupler |
 //! | [`tolerance`] | the ISO 10110 tolerances of a Format 1 document as random builds: sensitivities, percentiles and yield |
@@ -53,6 +54,7 @@ pub mod catalogue;
 pub mod document;
 pub mod error;
 pub mod format1;
+pub mod generators;
 pub mod illumination;
 pub mod import;
 pub mod lenses;
