@@ -6774,6 +6774,7 @@ dependencies = [
  "taffeta-coatings",
  "taffeta-color",
  "taffeta-core",
+ "taffeta-gain",
  "taffeta-io",
  "taffeta-materials",
  "taffeta-seq",
@@ -6827,6 +6828,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "taffeta-gain"
+version = "0.2.0"
+dependencies = [
+ "taffeta-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "taffeta-io"
 version = "0.2.0"
 dependencies = [
@@ -6856,6 +6865,7 @@ dependencies = [
  "pulp",
  "rayon",
  "taffeta-core",
+ "taffeta-gain",
  "thiserror 2.0.21",
  "wide",
 ]
@@ -6901,6 +6911,7 @@ dependencies = [
  "rayon",
  "taffeta-color",
  "taffeta-core",
+ "taffeta-gain",
  "thiserror 2.0.21",
 ]
 
