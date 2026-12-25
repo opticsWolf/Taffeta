@@ -564,7 +564,8 @@ first surface. So the pump moves and turns with the part.
   `exp(-(r/radius)^order)`, so its radius is the `1/e` radius. `absorption` follows Beer and Lambert's law
   from the point `entrance_mm`, and it is not cut off in front of that point.
 - `host_loss_per_mm` is the absorption of the host. Omitted means what the medium's own extinction
-  coefficient gives. It acts only in pumped parts: the tracers have no bulk absorption elsewhere.
+  coefficient gives. It acts only in pumped parts. Elsewhere the glass absorbs only when bulk absorption is
+  switched on, and then with its own coefficient.
 - `cross_sections` needs a `source`. Give both columns, or one of them and `mccumber`. A wavelength outside
   the list is an error, not zero.
 - `saturation` makes strong light use up the gain. The part then needs a whole pulse

@@ -26,6 +26,15 @@ pub struct PolarizedBundleRay {
 }
 
 impl PolarizedBundleRay {
+    /// Scales the power of the light, and the operator behind it.
+    pub(super) fn scale(&mut self, factor: f64) {
+        let scale = Index::new(factor.sqrt(), 0.0);
+        self.field *= scale;
+        for value in self.readout.iter_mut().flatten() {
+            *value *= scale;
+        }
+    }
+
     /// Power of the exit field.
     #[must_use]
     pub fn power(&self) -> f64 {
@@ -90,6 +99,11 @@ pub struct PolarizedFieldRay {
 }
 
 impl PolarizedFieldRay {
+    /// Scales the power of the light.
+    pub(super) fn scale(&mut self, factor: f64) {
+        self.field *= Index::new(factor.sqrt(), 0.0);
+    }
+
     /// Power of the exit field.
     #[must_use]
     pub fn power(&self) -> f64 {
@@ -182,7 +196,7 @@ fn trace_bundle(
             }
         } else {
             for &ray in group {
-                let state = PolarizedState::new(ray, system.object().nk(wavelength), None, Some(*input));
+                let state = PolarizedState::new(system, ray, Some(*input));
                 out.finish_scalar(system, 0, state)?;
             }
         }

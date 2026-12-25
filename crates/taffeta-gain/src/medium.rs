@@ -52,12 +52,14 @@ pub enum GainModel {
 
 /// The passive loss of the host material, which acts together with the gain.
 ///
-/// The tracers themselves apply no bulk absorption: a material's `k` only enters
-/// their Fresnel coefficients. A pumped element therefore brings its host loss
-/// with it. An element without gain keeps the lossless bulk it has today.
+/// The tracers apply bulk absorption only when asked to: by default a material's
+/// `k` only enters their Fresnel coefficients. A pumped element therefore brings
+/// its host loss with it.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum HostLoss {
-    /// `4πk/λ` with the material's own extinction coefficient `k`. The default.
+    /// `4πk/λ` with the material's own extinction coefficient `k`: the imaginary
+    /// part of its index, or in a trace with bulk absorption its bulk extinction,
+    /// which for a catalogue glass is the measured one. The default.
     #[default]
     Material,
     /// No loss, whatever the material says.

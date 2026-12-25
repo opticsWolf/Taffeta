@@ -1009,7 +1009,7 @@ impl Tracer<'_> {
         hero_cfg: &HeroConfig,
         seed: u64,
     ) -> Result<HeroTraceResult<N>> {
-        if self.gain.is_some() {
+        if self.acts_in_bulk() {
             self.check_gain()?;
             return self.trace_one_hero_loop::<N, true>(ray, hero_cfg, seed);
         }
@@ -1149,16 +1149,15 @@ impl Tracer<'_> {
                 let (n1, n2) = scene_surface.media(hit.global.front_face, wl);
                 check_indices(n1, n2)?;
                 if GAIN
-                    && let Some(gain) = gain
-                    && let Some(pass) =
-                        gain.pass(id, hit.global.front_face, &item.origin, &hit.global.point, wl, n1.im)?
+                    && let Some((pass, pumped)) =
+                        self.medium_pass(id, hit.global.front_face, (&item.origin, &hit.global.point), wl, n1.im)?
                 {
                     let booked = pass.apply(item.weights[k]);
                     let slot = home_slot(k, item.home);
                     out.gained[slot] += booked.gained;
                     out.absorbed[slot] += booked.absorbed;
                     item.weights[k] = booked.energy;
-                    growth.pumped(slot, pass.factor(), booked.energy)?;
+                    growth.crossed(slot, pass.factor(), booked.energy, pumped)?;
                 }
                 n1_re[k] = n1.re;
                 n2_re[k] = n2.re;
@@ -1833,7 +1832,7 @@ impl Tracer<'_> {
         hero_cfg: &HeroConfig,
         seed: u64,
     ) -> Result<HeroTraceResult<N>> {
-        if self.gain.is_some() {
+        if self.acts_in_bulk() {
             self.check_gain()?;
             return self.trace_one_hero_polarized_loop::<N, true>(ray, input, hero_cfg, seed);
         }
@@ -1980,9 +1979,8 @@ impl Tracer<'_> {
                 let (n1, n2) = scene_surface.media(hit.global.front_face, wl);
                 check_indices(n1, n2)?;
                 if GAIN
-                    && let Some(gain) = gain
-                    && let Some(pass) =
-                        gain.pass(id, hit.global.front_face, &item.origin, &hit.global.point, wl, n1.im)?
+                    && let Some((pass, pumped)) =
+                        self.medium_pass(id, hit.global.front_face, (&item.origin, &hit.global.point), wl, n1.im)?
                 {
                     let booked = pass.apply(item.weights[k]);
                     let slot = home_slot(k, item.home);
@@ -1992,7 +1990,7 @@ impl Tracer<'_> {
                     // A launched state is written with the new weight below; the
                     // fields are still zero then.
                     item.fields[k] *= Index::new(pass.factor().sqrt(), 0.0);
-                    growth.pumped(slot, pass.factor(), booked.energy)?;
+                    growth.crossed(slot, pass.factor(), booked.energy, pumped)?;
                 }
                 n1_arr[k] = n1;
                 n2_arr[k] = n2;

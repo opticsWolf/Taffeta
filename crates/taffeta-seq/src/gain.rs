@@ -24,23 +24,33 @@
 //! A system that folds back through the same rod lists the rod once per
 //! crossing, so all of its gaps belong to one element and every crossing counts.
 //!
+//! # Absorption
+//!
+//! A pumped element brings the loss of its host along, see
+//! [`HostLoss`]. The other media absorb only in a system
+//! [with bulk absorption](crate::SequentialSystem::with_bulk_absorption), and the
+//! traces here then book that loss in [`GainTrace::absorbed`] as well.
+//!
 //! # What is refused
 //!
 //! A pumped gap with a gradient index, whose ray is bent, and a pumped gap that
 //! runs backwards against the light are errors.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use taffeta_core::differential::RayDifferential;
 use taffeta_core::fresnel::Index;
 use taffeta_core::interaction::BranchKind;
+use taffeta_core::material::Material;
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::{Frame, Ray, Vec3};
 use taffeta_gain::scenario::unknown_element;
-use taffeta_gain::{Booked, GainError, Pass, PlacedGain, Scenario};
+use taffeta_gain::{Booked, GainError, HostLoss, Pass, PlacedGain, Scenario};
 
 use crate::error::Result;
-use crate::polarized::{PolarizedTrace, trace_polarized_recording};
+use crate::polarized::{PolarizedTrace, trace_polarized_with};
 use crate::system::ResolvedSystem;
 use crate::trace::{Bulk, DifferentialTraceResult, Indices, TraceResult, trace_all_with, trace_with_differential};
 
@@ -211,7 +221,8 @@ pub struct GainTrace<T = TraceResult> {
     pub passes: Vec<GainPass>,
     /// Energy the ray took from pumped elements.
     pub gained: f64,
-    /// Energy the hosts of the pumped elements took from the ray.
+    /// Energy the hosts of the pumped elements took from the ray, and in a system
+    /// with bulk absorption all other media as well.
     pub absorbed: f64,
 }
 
@@ -240,6 +251,8 @@ struct GainWalk<'a> {
     /// Only write the crossings down, and leave the energy alone.
     paths_only: bool,
     passes: Vec<GainPass>,
+    /// Energy the media outside the pumped elements took.
+    absorbed: f64,
 }
 
 impl<'a> GainWalk<'a> {
@@ -267,12 +280,16 @@ impl<'a> GainWalk<'a> {
             continued: false,
             paths_only: true,
             passes: Vec::new(),
+            absorbed: 0.0,
         })
     }
 
+    fn material(&self, medium: Option<usize>) -> &'a Arc<dyn Material> {
+        medium.map_or(self.system.object(), |row| &self.system.surfaces()[row].medium_after)
+    }
+
     fn index_in(&self, medium: Option<usize>) -> Index {
-        let material = medium.map_or(self.system.object(), |row| &self.system.surfaces()[row].medium_after);
-        material.nk(self.wavelength_nm)
+        self.material(medium).nk(self.wavelength_nm)
     }
 
     fn unsupported<T>(&self, element: usize, what: &str) -> Result<T> {
@@ -307,7 +324,10 @@ impl<'a> GainWalk<'a> {
         let mut pass = if self.paths_only {
             Pass::default()
         } else {
-            placed.pass(&from, &point, self.wavelength_nm, self.index_in(self.medium).im)?
+            let k = self
+                .system
+                .host_extinction(self.material(self.medium), self.wavelength_nm);
+            placed.pass(&from, &point, self.wavelength_nm, k)?
         };
         if self.continued && placed.medium.counts_passes() {
             pass.gain = 0.0;
@@ -339,6 +359,17 @@ impl Bulk for GainWalk<'_> {
     ) -> Result<f64> {
         let pass = self.run(index, *point, segment_mm, energy)?;
         self.passes.extend(pass);
+        let factor = pass.map_or_else(
+            || {
+                let alpha = self
+                    .system
+                    .absorbed_per_mm(self.material(self.medium), self.wavelength_nm);
+                let booked = absorption(alpha * segment_mm).apply(energy);
+                self.absorbed += booked.absorbed - booked.gained;
+                absorption(alpha * segment_mm).factor()
+            },
+            |p| p.pass.factor(),
+        );
 
         // Total reflection where the design expected refraction keeps the light
         // in the medium it was in.
@@ -355,19 +386,45 @@ impl Bulk for GainWalk<'_> {
             self.medium = Some(index);
         }
         self.last = Some((index, *point));
-        Ok(pass.map_or(1.0, |p| p.pass.factor()))
+        Ok(factor)
     }
 }
 
-/// The gain for ways that do not follow the order of the system, such as a
-/// ghost's: light may run through a gap in either direction and as often as it
-/// likes, and every crossing counts.
+/// A pass that only absorbs, with `loss = ∫α ds`.
+fn absorption(loss: f64) -> Pass {
+    Pass {
+        loss,
+        ..Pass::default()
+    }
+}
+
+/// The gain and the absorption for ways that do not follow the order of the
+/// system, such as a ghost's: light may run through a gap in either direction and
+/// as often as it likes, and every crossing counts.
 pub(crate) struct WayGain<'a> {
-    gain: &'a SystemGain,
+    gain: Cow<'a, SystemGain>,
     wavelength_nm: f64,
+    /// Whether media that are not pumped absorb.
+    absorbs: bool,
 }
 
 impl<'a> WayGain<'a> {
+    /// `None` for a system whose media do nothing to the light.
+    pub(crate) fn of(
+        system: &ResolvedSystem,
+        gain: Option<&'a SystemGain>,
+        wavelength_nm: f64,
+    ) -> Result<Option<Self>> {
+        match gain {
+            Some(gain) => Self::new(system, gain, wavelength_nm).map(Some),
+            None => Ok(system.bulk_absorption().then(|| Self {
+                gain: Cow::Owned(SystemGain::new(system)),
+                wavelength_nm,
+                absorbs: true,
+            })),
+        }
+    }
+
     /// Refuses what [`GainWalk`] refuses, for every pumped gap at once.
     pub(crate) fn new(system: &ResolvedSystem, gain: &'a SystemGain, wavelength_nm: f64) -> Result<Self> {
         gain.check(system)?;
@@ -388,7 +445,11 @@ impl<'a> WayGain<'a> {
             let name = &gain.elements[*element].name;
             return Err(GainError::Unsupported(format!("the pumped element '{name}' {what}")).into());
         }
-        Ok(Self { gain, wavelength_nm })
+        Ok(Self {
+            gain: Cow::Borrowed(gain),
+            wavelength_nm,
+            absorbs: system.bulk_absorption(),
+        })
     }
 
     /// The factor of a straight run through `gap`, whose medium has the
@@ -403,10 +464,18 @@ impl<'a> WayGain<'a> {
         continued: bool,
     ) -> Result<f64> {
         let Some(element) = self.gain.element_in(gap) else {
-            return Ok(1.0);
+            return Ok(self.passive(from, to, k));
         };
         let same = before.and_then(|gap| self.gain.element_in(gap)) == Some(element);
         self.factor(element, from, to, k, continued && same)
+    }
+
+    /// The factor of a straight run through a medium that is not pumped.
+    fn passive(&self, from: &Vec3, to: &Vec3, k: f64) -> f64 {
+        if !self.absorbs {
+            return 1.0;
+        }
+        absorption(HostLoss::Material.per_mm(k, self.wavelength_nm) * (to - from).norm()).factor()
     }
 
     fn factor(&self, element: usize, from: &Vec3, to: &Vec3, k: f64, continued: bool) -> Result<f64> {
@@ -481,6 +550,8 @@ impl WayWalk<'_> {
                 if !self.factor.is_finite() {
                     return Err(GainError::Diverges("the energy of a ray is no longer a finite number".into()).into());
                 }
+            } else {
+                self.factor *= self.way.gain.passive(&from, &point, k);
             }
         }
         self.last = Some((step, point));
@@ -493,12 +564,13 @@ impl WayWalk<'_> {
     }
 }
 
-fn finish<T>(trace: T, passes: Vec<GainPass>) -> GainTrace<T> {
+fn finish<T>(trace: T, walk: GainWalk<'_>) -> GainTrace<T> {
+    let absorbed: f64 = walk.passes.iter().map(|p| p.booked.absorbed).sum();
     GainTrace {
         trace,
-        gained: passes.iter().map(|p| p.booked.gained).sum(),
-        absorbed: passes.iter().map(|p| p.booked.absorbed).sum(),
-        passes,
+        gained: walk.passes.iter().map(|p| p.booked.gained).sum(),
+        absorbed: absorbed + walk.absorbed,
+        passes: walk.passes,
     }
 }
 
@@ -519,10 +591,11 @@ pub(crate) fn scalar_paths(system: &ResolvedSystem, ray: &Ray, gain: &SystemGain
 fn scalar(system: &ResolvedSystem, ray: &Ray, mut walk: GainWalk<'_>) -> Result<GainTrace> {
     let indices = Indices::new(system, ray.wavelength_nm);
     let trace = trace_all_with(system, ray, &indices, &mut walk)?;
-    Ok(finish(trace, walk.passes))
+    Ok(finish(trace, walk))
 }
 
-/// [`trace_polarized_recording`] with the gain of the pumped gaps.
+/// [`trace_polarized_recording`](crate::trace_polarized_recording) with the gain
+/// of the pumped gaps.
 ///
 /// Gain does not depend on the polarization, so every field scales with the
 /// square root of the factor and the state is the passive one. The energies in
@@ -555,21 +628,8 @@ fn polarized(
     input: &JonesVector,
     mut walk: GainWalk<'_>,
 ) -> Result<GainTrace<PolarizedTrace>> {
-    let mut trace = trace_polarized_recording(system, ray, input)?;
-    let scale = |factor: f64| Index::new(factor.sqrt(), 0.0);
-    let mut factor = 1.0;
-    for ((record, step), field) in trace.trace.records.iter().zip(&mut trace.steps).zip(&mut trace.fields) {
-        let energy = step.power_before * factor;
-        factor *= walk.cross(record.index, &record.point, record.segment_mm, record.kind, energy)?;
-        step.power_before *= factor;
-        step.power_after *= factor;
-        *field *= scale(factor);
-    }
-    trace.field *= scale(factor);
-    trace.prt *= scale(factor);
-    trace.trace.throughput *= factor;
-    trace.trace.exit.energy *= factor;
-    Ok(finish(trace, walk.passes))
+    let trace = trace_polarized_with(system, ray, input, &mut walk)?;
+    Ok(finish(trace, walk))
 }
 
 /// [`trace_differential`](crate::trace_differential) with the gain of the pumped
@@ -590,5 +650,10 @@ pub fn trace_differential_with_gain(
     let mut result = trace_with_differential(system, ray, differential, &indices)?;
     let pumped = trace_with_gain(system, ray, gain)?;
     result.trace = pumped.trace;
-    Ok(finish(result, pumped.passes))
+    Ok(GainTrace {
+        trace: result,
+        passes: pumped.passes,
+        gained: pumped.gained,
+        absorbed: pumped.absorbed,
+    })
 }

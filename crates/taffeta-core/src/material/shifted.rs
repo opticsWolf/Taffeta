@@ -173,6 +173,10 @@ impl Material for ShiftedMaterial {
         self.shift(index, reference)
     }
 
+    fn bulk_extinction(&self, wavelength_nm: f64) -> f64 {
+        self.base.bulk_extinction(wavelength_nm)
+    }
+
     fn nk_env(&self, wavelength_nm: f64, env: &Environment) -> Index {
         let index = self.base.nk_env(wavelength_nm, env);
         if self.is_identity() {

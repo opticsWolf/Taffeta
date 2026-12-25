@@ -27,6 +27,7 @@ use taffeta_core::material::{Material, MaterialLibrary};
 
 use crate::adapter::{BoxedDispersion, map_nm};
 use crate::dispersion::{Conrady, Extended1, Handbook1, Handbook2, PowerSeries, Schott, SellmeierN};
+use crate::table::{Interpolation, OutOfRange, SampleTable};
 use crate::thermal::{SchottThermal, Thermal, ThermalModel};
 use crate::{Error, NavetteMaterial, Result};
 
@@ -541,6 +542,40 @@ section! {
     }
 }
 
+impl Transmission {
+    /// The extinction coefficient `k = −ln τ/d · λ/4π` behind the internal
+    /// transmittances `τ` of samples of thickness `d`.
+    ///
+    /// Printed transmittances have a fixed number of decimals, so where several
+    /// thicknesses were measured at a wavelength the one with the largest `τ·d`
+    /// has the smallest error in `k` and is taken. Rows printed as zero say only
+    /// that no light came through and are left out. Between the wavelengths `k`
+    /// is linear, and outside of them it keeps the value of the last one.
+    ///
+    /// `None` with fewer than two usable wavelengths.
+    #[must_use]
+    pub fn extinction(&self) -> Option<SampleTable> {
+        let mut rows: Vec<(f64, f64, f64)> = Vec::new();
+        for table in self.internal.iter().filter(|table| table.thickness_mm > 0.0) {
+            for &[wavelength_nm, tau] in &table.samples {
+                if wavelength_nm > 0.0 && tau > 0.0 {
+                    let per_mm = -tau.min(1.0).ln() / table.thickness_mm;
+                    let k = per_mm * wavelength_nm * 1e-6 / (4.0 * std::f64::consts::PI);
+                    rows.push((wavelength_nm, tau * table.thickness_mm, k + 0.0));
+                }
+            }
+        }
+        // The best row of each wavelength comes first and stays.
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)));
+        rows.dedup_by(|later, first| later.0.total_cmp(&first.0).is_eq());
+        let points: Vec<(f64, f64)> = rows
+            .into_iter()
+            .map(|(wavelength_nm, _, k)| (wavelength_nm, k))
+            .collect();
+        SampleTable::from_points(&points, Interpolation::Linear, OutOfRange::Clamp).ok()
+    }
+}
+
 /// Internal transmittance at one sample thickness.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -732,6 +767,7 @@ impl GlassRecord {
         })?;
         let model = dispersion.model()?;
         let range = self.optical.formula_range_nm;
+        let extinction = self.transmission.extinction();
         Ok(if let Some(schott) = self.thermo_optic.schott() {
             let mut material = Thermal::new(self.name.as_str(), model, ThermalModel::Schott(schott));
             if let Some(celsius) = self.thermo_optic.reference_temperature_c {
@@ -740,11 +776,17 @@ impl GlassRecord {
             if let Some([lo, hi]) = range {
                 material = material.with_validity(lo, hi);
             }
+            if let Some(k) = extinction {
+                material = material.with_bulk_extinction(k);
+            }
             Arc::new(material)
         } else {
             let mut material = NavetteMaterial::new(self.name.as_str(), model);
             if let Some([lo, hi]) = range {
                 material = material.with_validity(lo, hi);
+            }
+            if let Some(k) = extinction {
+                material = material.with_bulk_extinction(k);
             }
             Arc::new(material)
         })
@@ -897,6 +939,48 @@ mod tests {
         };
         let slope = (material.nk_env(546.074, &warm).re - material.n(546.074)) / 20.0;
         assert!((slope - 1.6e-6).abs() < 0.05e-6, "dn/dT = {slope}");
+    }
+
+    #[test]
+    fn the_measured_transmittance_is_the_bulk_extinction_and_not_the_index() {
+        let record = n_bk7();
+        let material = record.material().unwrap_or_else(|error| panic!("{error}"));
+        for table in &record.transmission.internal {
+            for &[nm, tau] in table.samples.iter().filter(|row| row[1] > 0.0) {
+                assert_eq!(material.nk(nm).im, 0.0);
+                let k = material.bulk_extinction(nm);
+                let through = (-4.0 * std::f64::consts::PI * k * 1e6 / nm * table.thickness_mm).exp();
+                // Printed with three decimals, for two thicknesses that round apart.
+                assert!(
+                    (through - tau).abs() < 2.1e-3,
+                    "{nm} nm, {} mm: {through} for {tau}",
+                    table.thickness_mm
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_extinction_takes_the_best_sample_and_skips_opaque_rows() {
+        let table = |thickness_mm, samples: &[[f64; 2]]| InternalTransmittance {
+            thickness_mm,
+            samples: samples.to_vec(),
+        };
+        let transmission = Transmission {
+            internal: vec![
+                table(10.0, &[[300.0, 0.5], [400.0, 0.99], [500.0, 1.0]]),
+                table(25.0, &[[290.0, 0.0], [300.0, 0.1], [400.0, 0.97]]),
+            ],
+            ..Transmission::default()
+        };
+        let k = transmission.extinction().unwrap_or_else(|| panic!("no table"));
+        assert_eq!(k.xs(), [300.0, 400.0, 500.0]);
+        let expected = |tau: f64, d: f64, nm: f64| -tau.ln() / d * nm * 1e-6 / (4.0 * std::f64::consts::PI);
+        assert!((k.value(300.0) - expected(0.5, 10.0, 300.0)).abs() < 1e-18);
+        assert!((k.value(400.0) - expected(0.97, 25.0, 400.0)).abs() < 1e-18);
+        assert_eq!(k.value(500.0), 0.0);
+        assert_eq!(k.value(280.0), k.value(300.0));
+        assert!(Transmission::default().extinction().is_none());
     }
 
     #[test]

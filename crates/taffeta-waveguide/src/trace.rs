@@ -298,6 +298,9 @@ pub struct TraceConfig {
     /// look-ahead. For a guided target-error trace, the supplied [`Eyebox`]
     /// provides the detector and map extent.
     pub eyebox: Option<usize>,
+    /// Whether the media absorb along the path; see
+    /// [`TraceConfig::with_bulk_absorption`]. Off by default.
+    pub bulk_absorption: bool,
 }
 
 impl Default for TraceConfig {
@@ -314,6 +317,7 @@ impl Default for TraceConfig {
             max_paths: 0,
             max_interactions: 1_000_000,
             eyebox: None,
+            bulk_absorption: false,
         }
     }
 }
@@ -373,6 +377,25 @@ impl TraceConfig {
     #[must_use]
     pub fn with_relative_cutoff(mut self) -> Self {
         self.cutoff_reference = CutoffReference::Launch;
+        self
+    }
+
+    /// Lets the media absorb along the path.
+    ///
+    /// A run of length `L` that ends on a surface then multiplies the light by
+    /// `exp(−4πk·L/λ)`, where `k` is the medium's
+    /// [`Material::bulk_extinction`](taffeta_core::Material::bulk_extinction):
+    /// for a catalogue glass its measured internal transmittance. The loss is
+    /// booked in [`TraceResult::absorbed`]. Without this a medium costs no
+    /// light, whatever its `k`, except inside a pumped element.
+    ///
+    /// Scalar, polarized and hero traces follow it, with or without
+    /// differentials. A ray that leaves the scene through no surface has no
+    /// length for its last run and pays nothing there. The beam tracer and the
+    /// re-weighting do not take this setting, and control variates refuse it.
+    #[must_use]
+    pub fn with_bulk_absorption(mut self) -> Self {
+        self.bulk_absorption = true;
         self
     }
 
@@ -801,7 +824,7 @@ pub struct TraceResult {
     /// Energy removed at a detector surface.
     pub delivered: f64,
     /// Energy removed at an optical surface that is not a detector or a side
-    /// wall.
+    /// wall, and by the media with [`TraceConfig::with_bulk_absorption`].
     pub absorbed: f64,
     /// Energy removed at a side wall of the plate, i.e. light the slab lost
     /// through its edge. Kept apart from [`TraceResult::absorbed`] so an
@@ -1341,7 +1364,7 @@ impl<'a> Tracer<'a> {
             let init_diff = RayDifferential::collimated_isotropic(&ray.direction, area);
             return self.trace_one_with_diff_cold(scratch, ray, &init_diff, seed, sampling, eyebox);
         }
-        if self.gain.is_some() {
+        if self.acts_in_bulk() {
             return self.trace_one_with_gain_cold(scratch, ray, None, seed, sampling, eyebox);
         }
         match (self.config.roulette_cutoff(), self.has_weight_window()) {
@@ -1500,12 +1523,10 @@ impl<'a> Tracer<'a> {
             // own on every call, which is a heap allocation per hit.
             check_indices(n1, n2)?;
             if GAIN
-                && let Some(gain) = gain
-                && let Some(pass) = gain.pass(
+                && let Some((pass, pumped)) = self.medium_pass(
                     id,
                     hit.global.front_face,
-                    &item.ray.origin,
-                    &hit.global.point,
+                    (&item.ray.origin, &hit.global.point),
                     item.ray.wavelength_nm,
                     n1.im,
                 )?
@@ -1514,7 +1535,7 @@ impl<'a> Tracer<'a> {
                 out.gained += booked.gained;
                 out.absorbed += booked.absorbed;
                 energy = booked.energy;
-                growth.pumped(0, pass.factor(), energy)?;
+                growth.crossed(0, pass.factor(), energy, pumped)?;
             }
             // The scalar trace reads branch weights only: powers, no field.
             let ctx = Context::new(
@@ -2590,7 +2611,7 @@ pub(crate) enum Worth {
 
 impl Worth {
     /// A branch that would be booked without tracing it is followed when there
-    /// is gain: the run to the wall may cross a pumped element.
+    /// is gain or bulk absorption: the run to the wall changes the energy.
     #[inline]
     pub(crate) fn with_gain<const GAIN: bool>(self) -> Self {
         match self {
@@ -3002,7 +3023,7 @@ impl Tracer<'_> {
             let init_diff = RayDifferential::collimated_isotropic(&ray.direction, area);
             return self.trace_polarized_with_diff_cold(scratch, ray, state, field, &init_diff, seed, sampling, eyebox);
         }
-        if self.gain.is_some() {
+        if self.acts_in_bulk() {
             return self.trace_polarized_with_gain_cold(scratch, ray, state, field, None, seed, sampling, eyebox);
         }
         match (self.config.roulette_cutoff(), self.has_weight_window()) {
@@ -3181,12 +3202,10 @@ impl Tracer<'_> {
             let scene_surface = &self.scene.surfaces()[id];
             let (n1, n2) = scene_surface.media(hit.global.front_face, item.ray.wavelength_nm);
             if GAIN
-                && let Some(gain) = gain
-                && let Some(pass) = gain.pass(
+                && let Some((pass, pumped)) = self.medium_pass(
                     id,
                     hit.global.front_face,
-                    &item.ray.origin,
-                    &hit.global.point,
+                    (&item.ray.origin, &hit.global.point),
                     item.ray.wavelength_nm,
                     n1.im,
                 )?
@@ -3195,7 +3214,7 @@ impl Tracer<'_> {
                 out.gained += booked.gained;
                 out.absorbed += booked.absorbed;
                 energy = booked.energy;
-                growth.pumped(0, pass.factor(), energy)?;
+                growth.crossed(0, pass.factor(), energy, pumped)?;
                 // Gain does not depend on the polarization: the field and the
                 // operator behind it scale alike.
                 let scale = Index::new(pass.factor().sqrt(), 0.0);

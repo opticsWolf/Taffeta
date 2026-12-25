@@ -379,6 +379,8 @@ The owner, 2026-12-24:
 
 ## Not planned
 
+The [list of open items](open-items.md) collects these and the open points of all reports.
+
 These are limits of the present models, not defects. Each needs the reason in the
 right column to become work.
 
@@ -407,7 +409,7 @@ right column to become work.
 | | damage thresholds | material data is available |
 | Speed | PGO for Linux arm64 and macOS wheels | native training machines are available |
 | | cloud-in-cell Stokes deposit, M1b for reflective arrays | it becomes the bottleneck |
-| Bulk absorption | neither tracer applies the absorption inside unpumped glass. Only pumped parts have it | the owner decides, see the [laser gain report](laser-gain-report.md), section 11 |
+| Bulk absorption | built as an option for both tracers, see the [report](bulk-absorption-report.md). The beam tracer, re-weighting and control variates do not include it | planned next, in that order |
 | | `fresnel::power` drops the extinction coefficient of the first medium; 2.5e-11 at `k = 3e-6` | an absorbing first medium |
 | Laser gain | saturation in the non-sequential tracer, a document's scenario in a scene | a pumped scene that needs them |
 | | timing of the passive traces against `ff8eed8f` (commands in the report, section 9) | the machine is quiet |

@@ -79,6 +79,19 @@ pub trait Material: Send + Sync + core::fmt::Debug {
         self.nk(wavelength_nm).re
     }
 
+    /// Extinction coefficient for the absorption along a path through the
+    /// material, `α = 4πk/λ`.
+    ///
+    /// This is the imaginary part of [`Material::nk`] unless the material knows
+    /// better. A catalogue glass does: its dispersion formula is real, and its
+    /// measured internal transmittance gives an extinction that matters over
+    /// millimetres of glass and not at all in the Fresnel coefficients. It is
+    /// kept out of [`Material::nk`], so interfaces and coatings see a real
+    /// index. Tracers read it only when asked for bulk absorption.
+    fn bulk_extinction(&self, wavelength_nm: f64) -> f64 {
+        self.nk(wavelength_nm).im
+    }
+
     /// Display name.
     fn name(&self) -> &str;
 

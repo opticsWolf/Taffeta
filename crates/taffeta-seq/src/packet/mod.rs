@@ -45,6 +45,8 @@ struct Operation<'a> {
     surface: &'a Surface,
     aperture: Option<&'a Aperture>,
     n_next: Index,
+    /// What the medium behind it absorbs per mm.
+    absorbed_per_mm: f64,
     /// Pure translations have no per-lane quaternion work.
     translation: Option<(Vec3, Vec3)>,
 }
@@ -105,6 +107,7 @@ impl<'a> PacketProgram<'a> {
                     surface,
                     aperture: surface.aperture.as_ref(),
                     n_next,
+                    absorbed_per_mm: indices.absorbed_per_mm(Some(i)),
                     translation,
                 })
             })

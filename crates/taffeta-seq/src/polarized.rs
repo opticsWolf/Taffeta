@@ -99,7 +99,7 @@ use taffeta_core::types::{Ray, Vec3};
 use crate::approach::approach;
 use crate::error::{Result, SeqError};
 use crate::system::{ResolvedSystem, SurfaceRole};
-use crate::trace::{BlockReason, SurfaceRecord, TraceResult, TraceSummary, t_min};
+use crate::trace::{AbsorbingMedia, BlockReason, Bulk, Indices, SurfaceRecord, TraceResult, TraceSummary, t_min};
 
 /// One surface of a polarized trace.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,7 +122,9 @@ pub struct PolarizedStep {
     /// name, which a [`SurfaceRecord`] carries as
     /// its `incoming`, `normal` and `direction`.
     pub amplitudes: Option<(Index, Index)>,
-    /// Power on the ray before the hit, `|E|²`.
+    /// Power on the ray before the hit, `|E|²`, less what the medium in front of
+    /// it absorbed if the system has
+    /// [bulk absorption](crate::SequentialSystem::with_bulk_absorption).
     pub power_before: f64,
     /// Power on the ray after it, `|E|²`.
     pub power_after: f64,
@@ -167,6 +169,8 @@ pub struct PolarizedTrace {
     /// sequential trace against: the field after every branch, against the
     /// direction [`crate::trace::SurfaceRecord`] recorded for the same step.
     pub fields: Vec<ComplexField>,
+    /// `|E|²` at the launch.
+    launched: f64,
 }
 
 impl PolarizedTrace {
@@ -179,7 +183,7 @@ impl PolarizedTrace {
     /// Power the trace started with, `|E_in|²` (1 for a unit Jones state).
     #[must_use]
     pub fn power_in(&self) -> f64 {
-        self.steps.first().map_or(0.0, |s| s.power_before)
+        self.launched
     }
 
     /// The scalar trace's throughput, the product of the primary branch weights.
@@ -392,6 +396,16 @@ impl Polarization {
         self.carried = self.carried.take().map(|frame| turned(&frame, turn));
     }
 
+    /// Scales the power of the light, and the operator behind it.
+    pub(crate) fn scale(&mut self, factor: f64) {
+        let scale = Index::new(factor.sqrt(), 0.0);
+        self.field *= scale;
+        self.carried_power = self.carried_power.map(|power| power * factor);
+        for value in self.readout.iter_mut().flatten() {
+            *value *= scale;
+        }
+    }
+
     #[inline]
     pub(crate) fn apply<const OPERATOR: bool>(
         &mut self,
@@ -449,11 +463,14 @@ fn vertex_index(system: &ResolvedSystem, index: usize, wavelength_nm: f64) -> Op
 pub(crate) struct PolarizedState {
     pub(crate) summary: TraceSummary,
     pub(crate) medium: Index,
+    /// What that medium absorbs per mm.
+    pub(crate) absorbed_per_mm: f64,
     pub(crate) light: Polarization,
 }
 
 impl PolarizedState {
-    pub(crate) fn new(ray: Ray, medium: Index, field: Option<ComplexField>, input: Option<JonesVector>) -> Self {
+    /// A ray in front of the first surface.
+    pub(crate) fn new(system: &ResolvedSystem, ray: Ray, input: Option<JonesVector>) -> Self {
         Self {
             summary: TraceSummary {
                 blocked: None,
@@ -464,8 +481,9 @@ impl PolarizedState {
                 throughput: 1.0,
                 reached: 0,
             },
-            medium,
-            light: Polarization::new(field, input),
+            medium: system.object().nk(ray.wavelength_nm),
+            absorbed_per_mm: system.absorbed_per_mm(system.object(), ray.wavelength_nm),
+            light: Polarization::new(None, input),
         }
     }
 }
@@ -523,10 +541,67 @@ pub fn trace_polarized_field(system: &ResolvedSystem, ray: &Ray, field: &Complex
     trace_polarized_state::<false>(system, ray, Some(*field), None)
 }
 
+/// [`trace_polarized_recording`] with `bulk` acting between the hits, in place of
+/// what the media absorb.
+pub(crate) fn trace_polarized_with<B: Bulk>(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    input: &JonesVector,
+    bulk: &mut B,
+) -> Result<PolarizedTrace> {
+    let mut trace = trace_polarized_loop::<true>(system, ray, None, Some(*input))?;
+    trace.apply_bulk(bulk)?;
+    Ok(trace)
+}
+
+impl PolarizedTrace {
+    /// Scales the light with what `bulk` does between the hits.
+    ///
+    /// Neither gain nor absorption depends on the polarization, so every field
+    /// scales with the square root of the factor and the state is the passive one.
+    fn apply_bulk<B: Bulk>(&mut self, bulk: &mut B) -> Result<()> {
+        let scale = |factor: f64| Index::new(factor.sqrt(), 0.0);
+        let mut factor = 1.0;
+        let mut fields = self.fields.iter_mut();
+        for (record, step) in self.trace.records.iter().zip(&mut self.steps) {
+            let energy = step.power_before * factor;
+            factor *= bulk.cross(record.index, &record.point, record.segment_mm, record.kind, energy)?;
+            step.power_before *= factor;
+            step.power_after *= factor;
+            if let Some(field) = fields.next() {
+                *field *= scale(factor);
+            }
+        }
+        self.field *= scale(factor);
+        self.prt *= scale(factor);
+        self.trace.throughput *= factor;
+        self.trace.exit.energy *= factor;
+        Ok(())
+    }
+}
+
+/// [`trace_polarized_loop`] with what the media absorb.
+#[inline(always)]
+fn trace_polarized_state<const RECORD: bool>(
+    system: &ResolvedSystem,
+    ray: &Ray,
+    field: Option<ComplexField>,
+    state: Option<JonesVector>,
+) -> Result<PolarizedTrace> {
+    let mut trace = trace_polarized_loop::<RECORD>(system, ray, field, state)?;
+    if system.bulk_absorption() {
+        let indices = Indices::new(system, ray.wavelength_nm);
+        if indices.absorbs() {
+            trace.apply_bulk(&mut AbsorbingMedia::new(&indices))?;
+        }
+    }
+    Ok(trace)
+}
+
 /// The shared loop: `field` wins when two inputs are given, `state` is written in
 /// the first hit's basis, and `RECORD` keeps every step's field.
 #[inline(always)]
-fn trace_polarized_state<const RECORD: bool>(
+fn trace_polarized_loop<const RECORD: bool>(
     system: &ResolvedSystem,
     ray: &Ray,
     field: Option<ComplexField>,
@@ -833,6 +908,7 @@ fn trace_polarized_state<const RECORD: bool>(
         prt,
         input_basis,
         output_basis,
+        launched: steps.first().map_or(0.0, |step| step.power_before),
         steps,
         fields,
     })
@@ -848,6 +924,12 @@ pub(crate) fn resume_polarized<const OPERATOR: bool>(
     let summary = &mut trace.summary;
     let wavelength = summary.exit.wavelength_nm;
     let mut branches = take_branches();
+    let indices = system.bulk_absorption().then(|| Indices::new(system, wavelength));
+    let mut media = indices
+        .as_ref()
+        .filter(|i| i.absorbs())
+        .map(|i| AbsorbingMedia::within(i, trace.absorbed_per_mm));
+    let mut kept = 1.0;
     for (index, row) in system.surfaces().iter().enumerate().skip(start) {
         let mut n_next = row.medium_after.nk(wavelength);
         check_indices(trace.medium, n_next)?;
@@ -905,6 +987,9 @@ pub(crate) fn resume_polarized<const OPERATOR: bool>(
         let primary = branches.first();
         let kind = primary.map(|branch| branch.kind);
         let crossing = kind.is_some_and(|kind| kind.crosses());
+        if let Some(media) = &mut media {
+            kept *= media.run(index, segment, kind);
+        }
         let direction = primary.map_or(summary.exit.direction, |branch| {
             row.frame().to_global_direction(branch.direction)
         });
@@ -937,6 +1022,11 @@ pub(crate) fn resume_polarized<const OPERATOR: bool>(
         }
     }
     return_branches(branches);
+    if media.is_some() {
+        summary.throughput *= kept;
+        summary.exit.energy *= kept;
+        trace.light.scale(kept);
+    }
     Ok(())
 }
 

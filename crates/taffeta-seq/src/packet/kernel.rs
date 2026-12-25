@@ -233,6 +233,11 @@ impl PacketProgram<'_> {
         let mut tir = [0; 4];
         let mut throughput = one;
         let image_index = self.system.image_index();
+        // The loss of each lane's medium, and `∫α ds` so far. The path does not
+        // depend on the energy, so one exponential at the end serves them all.
+        let absorbs = self.indices.absorbs();
+        let mut alpha = simd.splat(self.indices.absorbed_per_mm(None));
+        let mut depth = zero;
 
         for (i, (op, row)) in self.ops.iter().zip(self.system.surfaces()).enumerate() {
             let (origin, incoming) = op.localize(simd, p, d);
@@ -315,6 +320,10 @@ impl PacketProgram<'_> {
                 Some(chief) => n * (hit.t - chief.get(i).copied().unwrap_or(0.0)),
                 None => n * hit.t,
             };
+            if absorbs {
+                depth = accepted.blend(depth + alpha * hit.t, depth);
+                alpha = crossed.blend(simd.splat(op.absorbed_per_mm), alpha);
+            }
             let accepted_bits = accepted.move_mask();
             if POLARIZED {
                 polarized_opl = accepted.blend(polarized_opl + segment_opl, polarized_opl);
@@ -400,10 +409,18 @@ impl PacketProgram<'_> {
 
         let origins = p.into_lanes();
         let directions = d.into_lanes();
-        let energies = energy.to_array();
+        let mut energies = energy.to_array();
         let media = n.to_array();
         let imaginary = n_im.to_array();
-        let weights = throughput.to_array();
+        let mut weights = throughput.to_array();
+        let (alpha, mut kept) = (alpha.to_array(), [1.0; 4]);
+        if absorbs {
+            kept = depth.to_array().map(|depth: f64| (-depth).exp());
+            for lane in 0..4 {
+                energies[lane] *= kept[lane];
+                weights[lane] *= kept[lane];
+            }
+        }
         let opl_values = if POLARIZED {
             polarized_opl.to_array()
         } else {
@@ -435,7 +452,8 @@ impl PacketProgram<'_> {
                             tir: tir[lane],
                             reached: count[lane],
                         };
-                        let result = buffers.resume_image(self.system, &self.indices, start, state, reference)?;
+                        let result =
+                            buffers.resume_image(self.system, &self.indices, (start, state, alpha[lane]), reference)?;
                         image[lane] = buffers.records().first().copied().or(image[lane]);
                         result
                     } else {
@@ -467,19 +485,31 @@ impl PacketProgram<'_> {
                     };
                     if let (Some(light), Some(fields)) = (&light, &fields) {
                         if let Some(start) = fallback[lane] {
-                            let state = PolarizedState {
+                            let mut state = PolarizedState {
                                 summary,
                                 medium,
+                                absorbed_per_mm: alpha[lane],
                                 light: light.lane(lane, fields[lane]),
                             };
+                            if absorbs {
+                                state.light.scale(kept[lane]);
+                            }
                             out.finish_scalar(self.system, start, state)?;
                         } else {
                             match out {
                                 PolarizedOutput::Field(out) if !OPERATOR => {
-                                    out.push(light.complete_field(lane, summary, fields[lane]))
+                                    let mut ray = light.complete_field(lane, summary, fields[lane]);
+                                    if absorbs {
+                                        ray.scale(kept[lane]);
+                                    }
+                                    out.push(ray);
                                 }
                                 PolarizedOutput::Operator(out) if OPERATOR => {
-                                    out.push(light.complete(lane, summary, fields[lane]))
+                                    let mut ray = light.complete(lane, summary, fields[lane]);
+                                    if absorbs {
+                                        ray.scale(kept[lane]);
+                                    }
+                                    out.push(ray);
                                 }
                                 _ => unreachable!(),
                             }

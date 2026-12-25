@@ -247,6 +247,15 @@ class Material:
     def nk(self, wavelength_nm: float) -> tuple[float, float]:
         """The complex index ``(n, k)`` at a vacuum wavelength in nm."""
 
+    def bulk_extinction(self, wavelength_nm: float) -> float:
+        """The extinction ``k`` for absorption along a path, at a vacuum wavelength in nm.
+
+        A length ``L`` transmits ``exp(-4 pi k L / wavelength)``. For a catalogue
+        glass it comes from the measured internal transmittance, which ``nk`` does
+        not include. Otherwise it is the ``k`` of ``nk``. Outside the measured
+        wavelengths it keeps the value at the nearest one.
+        """
+
 class MaterialLibrary:
     """Named materials a build resolves glass names through."""
 
@@ -415,6 +424,17 @@ class System:
 
     def with_solved_apertures(self) -> System:
         """Marks every row's aperture for the footprint solve."""
+
+    def with_bulk_absorption(self) -> System:
+        """The same system with media that absorb along the path.
+
+        Every trace and analysis of it then includes the loss inside the glass,
+        from ``Material.bulk_extinction``. Off by default.
+        """
+
+    @property
+    def bulk_absorption(self) -> bool:
+        """Whether the media absorb along the path."""
 
     def without_clear_apertures(self) -> System:
         """The same system with every numeric clear aperture removed."""
@@ -2981,6 +3001,17 @@ class TraceConfig:
         energy, or for a hero bundle the launch weight of each wavelength (a
         bundle is cut when all its wavelengths are below their own level). The
         result shares then do not depend on the source power."""
+
+    def with_bulk_absorption(self) -> TraceConfig:
+        """Lets the media absorb along the path.
+
+        The loss comes from ``Material.bulk_extinction`` and is booked as absorbed.
+        Scalar, polarized and hero traces follow it. ``BeamTracer`` and the
+        re-weighting do not take this setting, and control variates refuse it."""
+
+    @property
+    def bulk_absorption(self) -> bool:
+        """Whether the media absorb along the path."""
 
     def with_eyebox(self, detector: int) -> TraceConfig:
         """Declares the detector an eyebox sits on."""

@@ -165,7 +165,9 @@ pub struct TraceResult {
     /// Product of the primary branch weights. An uncoated refracting surface
     /// charges the bare interface's unpolarized Fresnel transmittance
     /// ([`taffeta_core::interaction::Context::interface_split`]); `1` only for a
-    /// lossless path.
+    /// lossless path. With
+    /// [bulk absorption](crate::SequentialSystem::with_bulk_absorption) it
+    /// includes what the media absorb.
     pub throughput: f64,
 }
 
@@ -242,6 +244,9 @@ pub struct Indices {
     object: Index,
     /// The index of each surface's `medium_after`, in surface order.
     after: Vec<Index>,
+    /// What each medium absorbs per mm, the object medium first. Empty unless
+    /// the system asks for bulk absorption and has a medium that absorbs.
+    absorbed_per_mm: Vec<f64>,
 }
 
 impl Indices {
@@ -252,7 +257,16 @@ impl Indices {
     /// surface that uses it, exactly as [`trace`] does.
     #[must_use]
     pub fn new(system: &ResolvedSystem, wavelength_nm: f64) -> Self {
+        let mut absorbed_per_mm = Vec::new();
+        if system.bulk_absorption() {
+            let media = std::iter::once(system.object()).chain(system.surfaces().iter().map(|s| &s.medium_after));
+            absorbed_per_mm.extend(media.map(|medium| system.absorbed_per_mm(medium, wavelength_nm)));
+            if absorbed_per_mm.iter().all(|&alpha| alpha == 0.0) {
+                absorbed_per_mm.clear();
+            }
+        }
         Self {
+            absorbed_per_mm,
             object: system.object().nk(wavelength_nm),
             after: system
                 .surfaces()
@@ -273,6 +287,18 @@ impl Indices {
     #[must_use]
     pub fn after(&self, index: usize) -> Option<Index> {
         self.after.get(index).copied()
+    }
+
+    /// Whether a ray loses energy between the surfaces.
+    pub(crate) fn absorbs(&self) -> bool {
+        !self.absorbed_per_mm.is_empty()
+    }
+
+    /// What the medium after surface `row` absorbs per mm; `None` is the object
+    /// medium.
+    pub(crate) fn absorbed_per_mm(&self, row: Option<usize>) -> f64 {
+        let place = row.map_or(0, |row| row + 1);
+        self.absorbed_per_mm.get(place).copied().unwrap_or(0.0)
     }
 }
 
@@ -545,17 +571,30 @@ impl TraceState {
 }
 
 impl TraceBuffers {
-    /// Continues a live lane at the first surface the packet did not process.
+    /// Continues a live lane at the first surface the packet did not process, in a
+    /// medium that absorbs `absorbed_per_mm`.
     pub(crate) fn resume_image(
         &mut self,
         system: &ResolvedSystem,
         indices: &Indices,
-        start: usize,
-        state: TraceState,
+        (start, state, absorbed_per_mm): (usize, TraceState, f64),
         reference: Option<&[f64]>,
     ) -> Result<TraceSummary> {
         self.records.clear();
         let keep = system.image_index().map_or(Keep::None, Keep::Only);
+        if indices.absorbs() {
+            let mut media = AbsorbingMedia::within(indices, absorbed_per_mm);
+            let records = (&mut self.records, &mut media);
+            return trace_from(
+                system,
+                (start, state),
+                indices,
+                &mut self.outgoing,
+                records,
+                keep,
+                reference,
+            );
+        }
         trace_from(
             system,
             (start, state),
@@ -580,8 +619,8 @@ pub(crate) trait Bulk {
     const CLIPS: bool = true;
 
     /// The factor on the energy for the run of `segment_mm` that ends on row
-    /// `index` at `point`, entered with `energy`. `kind` says how the light
-    /// leaves the row.
+    /// `index` at `point`, entered with `energy`, with all that the medium does.
+    /// `kind` says how the light leaves the row.
     fn cross(
         &mut self,
         index: usize,
@@ -634,6 +673,44 @@ pub(crate) fn unclipped_hit(system: &ResolvedSystem, ray: &Ray, index: usize) ->
     Ok(buffers.records.first().map(|record| record.local))
 }
 
+/// The absorption of the media along the path.
+pub(crate) struct AbsorbingMedia<'a> {
+    indices: &'a Indices,
+    /// What the medium the ray is in absorbs per mm.
+    absorbed_per_mm: f64,
+}
+
+impl<'a> AbsorbingMedia<'a> {
+    /// For a ray that starts in the object medium.
+    pub(crate) fn new(indices: &'a Indices) -> Self {
+        Self::within(indices, indices.absorbed_per_mm(None))
+    }
+
+    /// For a ray on its way, in a medium that absorbs `absorbed_per_mm`.
+    pub(crate) fn within(indices: &'a Indices, absorbed_per_mm: f64) -> Self {
+        Self {
+            indices,
+            absorbed_per_mm,
+        }
+    }
+
+    /// The factor for the run of `segment_mm` to surface `index`, which the light
+    /// leaves as `kind`.
+    pub(crate) fn run(&mut self, index: usize, segment_mm: f64, kind: Option<BranchKind>) -> f64 {
+        let alpha = self.absorbed_per_mm;
+        if kind.is_some_and(|kind| kind.crosses()) {
+            self.absorbed_per_mm = self.indices.absorbed_per_mm(Some(index));
+        }
+        (-alpha * segment_mm).exp()
+    }
+}
+
+impl Bulk for AbsorbingMedia<'_> {
+    fn cross(&mut self, index: usize, _: &Vec3, segment_mm: f64, kind: Option<BranchKind>, _: f64) -> Result<f64> {
+        Ok(self.run(index, segment_mm, kind))
+    }
+}
+
 /// [`trace_with`], with `bulk` acting between the hits.
 #[cold]
 pub(crate) fn trace_all_with<B: Bulk>(
@@ -671,15 +748,12 @@ fn trace_into(
     keep: Keep,
     reference: Option<&[f64]>,
 ) -> Result<TraceSummary> {
-    trace_from(
-        system,
-        (0, TraceState::new(*ray, indices.object)),
-        indices,
-        outgoing,
-        (records, &mut ()),
-        keep,
-        reference,
-    )
+    let state = (0, TraceState::new(*ray, indices.object));
+    if indices.absorbs() {
+        let mut media = AbsorbingMedia::new(indices);
+        return trace_from(system, state, indices, outgoing, (records, &mut media), keep, reference);
+    }
+    trace_from(system, state, indices, outgoing, (records, &mut ()), keep, reference)
 }
 
 #[inline]

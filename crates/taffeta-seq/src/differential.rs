@@ -12,7 +12,7 @@ use taffeta_core::types::Ray;
 use crate::approach::approach;
 use crate::error::{Result, SeqError};
 use crate::system::{ResolvedSystem, SurfaceRole};
-use crate::trace::{BlockReason, Indices, SurfaceRecord, TraceResult, t_min};
+use crate::trace::{AbsorbingMedia, BlockReason, Indices, SurfaceRecord, TraceResult, t_min};
 
 /// Outcome of a sequential ray trace with first-order ray differentials.
 #[derive(Debug, Clone)]
@@ -187,6 +187,15 @@ pub fn trace_with_differential(
         if hit.vignetted {
             blocked = Some(BlockReason::Aperture { surface: s.index });
             break;
+        }
+    }
+
+    if indices.absorbs() {
+        let mut media = AbsorbingMedia::new(indices);
+        for record in &records {
+            let factor = media.run(record.index, record.segment_mm, record.kind);
+            throughput *= factor;
+            current.energy *= factor;
         }
     }
 

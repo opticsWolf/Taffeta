@@ -292,6 +292,14 @@ impl SceneSurface {
         self
     }
 
+    /// The extinction coefficient for the bulk of the arriving medium
+    /// ([`Material::bulk_extinction`]), at a vacuum wavelength in nm.
+    #[must_use]
+    pub fn bulk_extinction(&self, front_face: bool, wavelength_nm: f64) -> f64 {
+        let medium = if front_face { &self.front } else { &self.back };
+        medium.bulk_extinction(wavelength_nm)
+    }
+
     /// The complex indices (arriving medium, far medium) for a hit, at a
     /// vacuum wavelength in nm.
     #[must_use]

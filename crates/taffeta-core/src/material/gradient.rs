@@ -233,6 +233,10 @@ impl Material for GradientMedium {
         self.base.nk_env(wavelength_nm, env)
     }
 
+    fn bulk_extinction(&self, wavelength_nm: f64) -> f64 {
+        self.base.bulk_extinction(wavelength_nm)
+    }
+
     fn name(&self) -> &str {
         &self.name
     }

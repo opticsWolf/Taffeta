@@ -55,7 +55,8 @@ everything else. For pulses it is `input + extracted = output + absorbed + surfa
 
 ## 3. What you should know before using it
 
-1. **The tracers have no bulk absorption outside pumped parts.** This was so before. The
+1. **The tracers have no bulk absorption outside pumped parts**, unless it is switched on
+   ([since 2026-12-25](bulk-absorption-report.md)). This was so before. The
    extinction coefficient of a glass only acts on the reflection at its surfaces. The host's loss
    came with this work and acts in pumped parts only. So a part pumped with the factor 1 is darker
    than the same part without a scenario, by its host's loss. Decision 1 in section 11.
@@ -201,7 +202,8 @@ nothing is needed there.
 
 ## 11. Decisions needed
 
-1. **Bulk absorption in unpumped parts.** Should the tracers apply it everywhere? It would change
+1. **Bulk absorption in unpumped parts.** *Decided 2026-12-25: an option, off by default, see the
+   [report](bulk-absorption-report.md).* Should the tracers apply it everywhere? It would change
    passive results of absorbing glass, so it was not done. Until then, pump a part with the factor 1
    to see its host's loss.
 2. **A `scenarios` block in documents for scenes**, or a function that puts an assembly's

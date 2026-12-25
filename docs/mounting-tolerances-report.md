@@ -272,6 +272,8 @@ bond thickness". Add:
 
 ## 11. Decision for the owner
 
+*Decided 2026-12-25: this stays the default.*
+
 Mounting errors are sampled by default when a document states them. The alternative is
 to keep them as findings and ask for `mounting="sampled"`. I chose the first, because a
 stated tolerance that is silently optimistic about the yield is the worse default. It
