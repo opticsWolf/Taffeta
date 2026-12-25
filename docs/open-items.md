@@ -1,7 +1,8 @@
 # Open items
 
 As of 2026-12-25. Collected from the reports of all work since 0.2.0, which are all kept
-in this directory. The reports have the details; this list says what is still open.
+in this directory, and from the milestone reports of the crates before that. The reports
+have the details; this list says what is still open.
 Performance targets that are not met are in [results, section 6](results.md#6-open-targets).
 
 ## Waiting for a quiet machine
@@ -48,6 +49,17 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
   however fine the table. The cause was not studied.
 - `System.with_image_plane` puts vacuum behind the lens, which changes the focal length of an
   immersed design.
+- The 53 LZOS glasses and two from CDGM have no transmittance data, so they never absorb.
+  Absorption does not change with temperature, and it is switched for a whole system, not
+  for single parts.
+- The bounding box of a freeform is estimated from 33 × 33 samples. Finer structure could stick
+  out of its box and be missed. The linear search has no such limit.
+- Real aiming needs a size for the stop. Its fallback for extreme fisheyes tries fixed steps, so
+  a very narrow range of rays that reach the stop could be missed; the ray is then reported
+  as not converged.
+- A solved elliptical aperture always lies along the surface's local axes.
+- The Seidel sums leave out the curvature of the image. The diffraction MTF and PSF assume a
+  flat image unless a curved one is asked for.
 
 **Laser gain** ([report](laser-gain-report.md), sections 3 and 6)
 
@@ -61,6 +73,9 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 
 - Something in the way of the light, such as a secondary mirror, casts a shadow only if the
   prescription has an aperture for it.
+- Unpolarized ghosts use the mean of s and p at every surface, which can be more than 20 % too
+  low near Brewster's angle. Averaging two runs with orthogonal polarization is exact.
+- A focus inside a gradient-index part is not looked for. `gradient_gaps` lists such parts.
 - A grating order without an efficiency is listed without a power. `TableEfficiency` returns
   0 for an order missing from its table.
 
@@ -68,6 +83,8 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 
 - `culled_power_bound` of the re-weighting method is far too large when `max_depth` cuts
   off the main beam.
+- New geometry, new indices and events the first trace did not see need a new trace; the
+  method refuses them.
 
 **Tolerancing**
 
@@ -76,6 +93,8 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 - More than 32 tolerances use pseudo-random numbers beyond the Sobol dimensions.
 - A datum surface with a centering error of its own counts as nominal, with a finding.
 - Less transmitted light is reported, but does not fail a build.
+- Paraxial refocus does not see irregularity. Use `BackFocus::Best` when form errors matter.
+- A thickness that moves a surface sideways is not sampled, with a finding.
 - Surfaces with form errors have no quick test for rays that miss them.
 - The parabolic power rule is off by more than 4 % on spheres steeper than about
   D/R = 0.8. `PowerRule` offers the other rule; aspheres measured along the normal are open.
@@ -87,6 +106,11 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 - The check for light that grows without limit tests three rays only.
 - Roulette with high gain needs a weight window.
 - `Terminate` has a high variance near the critical angle.
+- Hero traces with weight windows: a reflected and a transmitted branch that both split use
+  the same random numbers. That adds noise, not a bias. Other traces are not affected.
+- A trace to a target error stops at its own estimate, which is often a little too good: at a
+  5 % request, 63 % of the seeds met it. It cannot see a bias. Ask for slightly less error
+  than needed.
 
 **Maps and detectors**
 
@@ -95,6 +119,11 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 - Confidence intervals of colour maxima and percentiles need at least 8 batches.
 - Lumens are exact for the CIE 1931 2° observer only.
 - The coherent deposit runs on one thread.
+- Without a sensor, coherent beams that reach a detector from opposite sides are summed in
+  different axes, so their interference is wrong. `with_sensor` gives it correctly.
+- `beam::cell_map` adds up all beams it is given. With several detectors, pass it the beams of
+  one.
+- Peaks of the kernel density maps are lower bounds. The maps say so.
 - Ray differentials blur a sharp edge by about one cell. Tubes and beams keep it sharp.
 - On a curved detector no choice of local axes is free of twist far from the vertex: 13 % of a
   turn at a slope of 30°. The scalar maps of the eyebox are per projected area there;
@@ -112,6 +141,11 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 - A Format 1 export carries no coatings, and a component export does not say where the image
   is. The findings say so.
 - A long Python call cannot be stopped with Ctrl-C.
+- A coating named in a Zemax file is not applied, and a grating from one sends all light into
+  the order the file names.
+- glTF glass has transmission and index, but no thickness effects (`KHR_materials_volume`).
+- The ray paths of the Python export use a fixed energy cutoff of 1e-4.
+- A public wheel with `png` or `pdf` needs the MIT notices of some more crates.
 
 **Builds and CI**
 
@@ -120,6 +154,7 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 - `cargo update` in `viewer/` breaks its Linux build until gpui drops an old dependency. CI
   does not check the viewer on Rust 1.88, which it declares. A dependency of it,
   `proc-macro-error2`, will be refused by a future Rust.
+- `scripts/step-check.py`, which reads the STEP files in a CAD kernel, does not run in CI.
 - 16 plastics have no thermal coefficients, because the published ones are implausible.
 
 **Measurements and tests**
@@ -137,7 +172,7 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 | Coherence | sums on curved sensors, axicon, Powell and Fresnel detectors, merged and stochastic traces, tabulated spectra |
 | Sensors | demosaicing, response inversion, microlenses, crosstalk, quantum efficiency, noise, a surface past its equator, light scattered from one side of a bowl to the other |
 | Eye model | gradient-index lens, Stiles-Crawford weighting, dispersion of the media, cone density by field, decentred pupil and fovea |
-| Ghosts | beam splitters and pancake lenses, reflection at a grating besides its orders, sixth order, light through a mirror, light that skips surfaces, `route_system` through gradients, a screen off axis, damage thresholds; no published doublet number was reproduced |
+| Ghosts | beam splitters and pancake lenses, reflection at a grating besides its orders, sixth order, light through a mirror, light that skips surfaces, `route_system` through gradients, a screen off axis, damage thresholds, surfaces with two coatings or two gratings, gratings with a guided order 0, absorbing and composite surfaces; no published doublet number was reproduced |
 | Mounting errors | image sensor and object, seating datum, other test areas, slope and wavefront callouts, lot variation, radius and power on toroids and freeforms |
 | Prisms | concave solids (P4), partial joints, collision checks, automatic placement, cement of finite thickness, tunnelling through air gaps, diffraction at the ridge in the tracer (the pupil bridge has it), a changing magnification in the pupil bridge, sequential wedge presets, erectors on `AssemblyBuilder` |
 | Coatings | protected metal mirrors, film data from production, a roof coating combined with a metal reflector, other bands for the metal presets, a grating in-coupler as a `Coupler` |

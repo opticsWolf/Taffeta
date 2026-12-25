@@ -13,8 +13,8 @@ use taffeta_core::material::{Constant, lines};
 use taffeta_core::{Aperture, Coating, Conic, Frame, Material, Ray, Surface, Vec3};
 use taffeta_seq::SequentialSystem;
 use taffeta_waveguide::{
-    CascadeBuilder, Edge, EdgeWalls, FacetArray, FacetArrayBuilder, FacetRow, GuidedBeam, IncouplingPrism,
-    MirrorSpec, Scene, SceneSurface, out_coupling_facet,
+    CascadeBuilder, Edge, EdgeWalls, FacetArray, FacetArrayBuilder, FacetRow, GuidedBeam,
+    IncouplingPrism, MirrorSpec, Scene, SceneSurface, out_coupling_facet,
 };
 
 use crate::{RaySet, ViewScene};

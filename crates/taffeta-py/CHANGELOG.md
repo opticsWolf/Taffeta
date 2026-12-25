@@ -21,8 +21,8 @@ owner to take.
 - **The Schmidt-Cassegrain of the catalogue** has its corrector in front of the secondary. It
   stood between the mirrors, where light would cross it on every leg. Focal length and
   mirrors are unchanged; the corrector's coefficient is solved again.
-- **Ghost analyses keep the rim of the beam** on a front surface that is concave to the
-  object.
+- **All analyses keep the rim of the beam** on a front surface that is concave to the
+  object, such as the primary mirror of a telescope. The outer rays used to miss it.
 - **The Stokes map of an `Eyebox` on a curved detector is right.** It used the normal at the
   vertex for every hit. Flat detectors are unchanged.
 - **Curved surfaces in non-sequential scenes no longer split a ray twice.** A ray that hit a

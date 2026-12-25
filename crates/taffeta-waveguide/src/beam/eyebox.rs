@@ -50,6 +50,9 @@ pub fn pupil_power(detector_beams: &[DetectorBeam], centre: (f64, f64), radius: 
 
 /// Exact binned energy map over `extent_x × extent_y` with `nx × ny` cells.
 ///
+/// Every beam in `detector_beams` is added, whichever detector it reached. In a
+/// scene with several detectors, pass the beams of one.
+///
 /// Each cell `(ix, iy)` spans
 /// `[x0 + ix·dx, x0 + (ix+1)·dx] × [y0 + iy·dy, y0 + (iy+1)·dy]` and is stored
 /// at `iy * nx + ix` — the same layout and extent convention as
