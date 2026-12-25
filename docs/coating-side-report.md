@@ -749,7 +749,8 @@ The overhead tests compare against a Rust baseline and need the release extensio
 - The `CoatingLut` comparison in §3 lives in `taffeta-waveguide`'s tests, which
   read the table's `max_error`/`max_power_error` as the bound. `taffeta-coatings`
   has its own LUT tests; neither borrows the other's tolerance.
-- The **parity of a bin's Stokes** (§6) is the engine reporting Stokes in each
+- *Closed since: the eyebox turns every hit into the detector's axes, see the
+  [Stokes rotation report](stokes-rotation-report.md).* The **parity of a bin's Stokes** (§6) is the engine reporting Stokes in each
   hit's own `(ŝ, p̂)` pair, so a bin that mixes parities cannot be read as a
   lab-frame Stokes vector. A global basis at a detector would be a change to
   `taffeta-core`'s recording, not to any fixture; nothing in this branch depends

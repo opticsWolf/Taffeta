@@ -141,6 +141,10 @@ Python suite ran on Windows only.
 
 ## Questions for the owner
 
+All four are done since: `float_roundtrip` is declared, the baffle example is corrected,
+`AssemblyDocument.validate` includes the errors of its components, and the exporter keeps the
+stated `nd` and `Vd`.
+
 1. Should the workspace declare `float_roundtrip` itself?
 2. Should the baffle example be corrected?
 3. Should `AssemblyDocument.validate` include the diagnostics of its components?

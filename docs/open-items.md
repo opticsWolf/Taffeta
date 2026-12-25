@@ -42,7 +42,30 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
   far too small in the deep ultraviolet. A re-weighting table keeps the absorption it was
   traced with. Weight windows ignore absorption, which costs only noise. See the
   [report](bulk-absorption-report.md), section 5.
+- An absorbing rim in the slab fast path takes its light without the loss of the last run.
+  That part is booked under `edge`; the light in the detector is right.
+- `CoatingLut` on a high-index medium keeps an error near 1e-2 just before grazing incidence,
+  however fine the table. The cause was not studied.
+- `System.with_image_plane` puts vacuum behind the lens, which changes the focal length of an
+  immersed design.
+
+**Laser gain** ([report](laser-gain-report.md), sections 3 and 6)
+
 - Two passes that meet in a pumped part at the same moment are treated one after the other.
+- The energy cutoff can drop a weak ghost in front of a strong amplifier.
+  `with_cutoff_headroom` lowers it.
+- The ghost screen does not see apertures. In one case the traced gain was three times the
+  screen's. The traced powers are right.
+
+**Ghosts** ([report](ghost-analysis-report.md))
+
+- Something in the way of the light, such as a secondary mirror, casts a shadow only if the
+  prescription has an aperture for it.
+- A grating order without an efficiency is listed without a power. `TableEfficiency` returns
+  0 for an order missing from its table.
+
+**Re-weighting**
+
 - `culled_power_bound` of the re-weighting method is far too large when `max_depth` cuts
   off the main beam.
 
@@ -67,19 +90,37 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 
 **Maps and detectors**
 
-- Each hit has its Stokes vector in its own axes. A cell that mixes even and odd numbers of
-  reflections cannot be read as one Stokes vector in the laboratory frame.
 - `BandwidthRule::Knn` follows the number of hits, not their energy. Use `Abramson` for
   hits of very unequal weight.
 - Confidence intervals of colour maxima and percentiles need at least 8 batches.
 - Lumens are exact for the CIE 1931 2° observer only.
 - The coherent deposit runs on one thread.
+- Ray differentials blur a sharp edge by about one cell. Tubes and beams keep it sharp.
+- On a curved detector no choice of local axes is free of twist far from the vertex: 13 % of a
+  turn at a slope of 30°. The scalar maps of the eyebox are per projected area there;
+  `sensor_cell_areas_mm2` gives the true areas.
 
 **Export and Python**
 
 - Between rims of different shape the solid's edge is a choice; mesh and STEP differ there by
   up to 7 % in volume. Only one CAD kernel has read the STEP files.
+- STEP splines are checked to 1e-6 mm at sample points, not in between. A sharp axicon with
+  its tip beside the centre of the aperture is left out.
+- STL holds closed solids only, so mirrors and prisms built from single faces are missing.
+  Use STEP or glTF for them.
+- A section through a tilted curved surface leaves that surface out, with a note.
+- A Format 1 export carries no coatings, and a component export does not say where the image
+  is. The findings say so.
 - A long Python call cannot be stopped with Ctrl-C.
+
+**Builds and CI**
+
+- Two material tests, against the Optiland database and for water, pass on CI without
+  testing, because their data is not in the repository.
+- `cargo update` in `viewer/` breaks its Linux build until gpui drops an old dependency. CI
+  does not check the viewer on Rust 1.88, which it declares. A dependency of it,
+  `proc-macro-error2`, will be refused by a future Rust.
+- 16 plastics have no thermal coefficients, because the published ones are implausible.
 
 **Measurements and tests**
 
@@ -92,18 +133,18 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
 
 | Area | Left out |
 |---|---|
-| Laser gain | saturation in scenes, spontaneous emission, thermal lenses, rate equations, a document's scenario in a scene |
+| Laser gain | saturation in scenes, in single rays and in ghosts, spontaneous emission, pumping during the pulse, thermal lenses, rate equations, a document's scenario in a scene; gain in beams, re-weighting, control variates, spots, wavefronts and packets; pumped gradient-index parts, light that turns round inside a saturating part |
 | Coherence | sums on curved sensors, axicon, Powell and Fresnel detectors, merged and stochastic traces, tabulated spectra |
 | Sensors | demosaicing, response inversion, microlenses, crosstalk, quantum efficiency, noise, a surface past its equator, light scattered from one side of a bowl to the other |
 | Eye model | gradient-index lens, Stiles-Crawford weighting, dispersion of the media, cone density by field, decentred pupil and fovea |
-| Ghosts | beam splitters and pancake lenses, sixth order, light through a mirror, light that skips surfaces, `route_system` through gradients, a screen off axis, damage thresholds; no published doublet number was reproduced |
+| Ghosts | beam splitters and pancake lenses, reflection at a grating besides its orders, sixth order, light through a mirror, light that skips surfaces, `route_system` through gradients, a screen off axis, damage thresholds; no published doublet number was reproduced |
 | Mounting errors | image sensor and object, seating datum, other test areas, slope and wavefront callouts, lot variation, radius and power on toroids and freeforms |
 | Prisms | concave solids (P4), partial joints, collision checks, automatic placement, cement of finite thickness, tunnelling through air gaps, diffraction at the ridge in the tracer (the pupil bridge has it), a changing magnification in the pupil bridge, sequential wedge presets, erectors on `AssemblyBuilder` |
 | Coatings | protected metal mirrors, film data from production, a roof coating combined with a metal reflector, other bands for the metal presets, a grating in-coupler as a `Coupler` |
 | Light-level maps | differentials for other deflecting surfaces, scattering surfaces, KDE at sharp edges, UV and IR in the colour densities |
 | Beam tracer | merged beams for reflective arrays, cloud-in-cell Stokes |
 | Format 1 and export | the deferred ISO fields, STEP colours and glass names, PNG and PDF in the default wheel |
-| Speed and new methods | GPU, path guiding, differentiable tracing, Gaussian beamlets, one geometry trace for all wavelengths where glass dispersion plays no part, and the hero ideas ranked in the [hero report](hero-cutoff-and-width-report.md) |
+| Speed and new methods | the Sobol trace on the branch `experiment/j2-rqmc` (no clear gain), GPU, vectorised elementary functions, tabulated freeform sags, path guiding, differentiable tracing, Gaussian beamlets, one geometry trace for all wavelengths where glass dispersion plays no part, and the hero ideas ranked in the [hero report](hero-cutoff-and-width-report.md) |
 | Python | `ProjectingSensor.expose`, compensators written in Python, `ToleranceModel.perturbations`, `IrradianceAnalysis`, complex coating amplitudes; the reasons are in the reports on [detectors](f6-python-detectors-coatings-report.md) and [tolerancing](t5-python-tolerancing-report.md) |
-| Viewer | step V6 |
+| Viewer | step V6: direct drawing without a copy, editing with a live trace, spot and eyebox maps in a side panel |
 | Other | small ideas from the Opossum review |
