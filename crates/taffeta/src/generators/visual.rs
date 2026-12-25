@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use taffeta_core::material::lines;
 use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::paraxial::ParaxialSystem;
@@ -9,6 +10,7 @@ use taffeta_seq::{SequentialSystem, SurfaceRole};
 
 use super::design::{Design, Requirements, select};
 use super::library::DesignLibrary;
+use super::makers::use_preferred;
 use super::objective::{ObjectiveKind, ObjectiveSpec, objectives};
 use super::performance::{Probe, evaluate};
 use super::solve::{minimise, newton};
@@ -88,6 +90,8 @@ pub fn eyepieces(library: &DesignLibrary, spec: &EyepieceSpec) -> Result<Vec<Eye
     wanted.max_elements = spec.max_elements;
     wanted.recent_patents = spec.recent_patents;
     wanted.count = usize::MAX;
+    // Glasses are exchanged below, once the few eyepieces to return are known.
+    wanted.preferred_glasses = false;
     let mut found: Vec<Eyepiece> = select(library, &wanted)?
         .designs
         .into_iter()
@@ -102,6 +106,21 @@ pub fn eyepieces(library: &DesignLibrary, spec: &EyepieceSpec) -> Result<Vec<Eye
         })
         .collect();
     found.truncate(spec.count);
+    let limits = [wanted];
+    let mut found: Vec<Eyepiece> = found
+        .into_par_iter()
+        .filter_map(|eyepiece| {
+            let mut group = vec![eyepiece.design];
+            use_preferred(library, &mut group, &limits);
+            group.pop().map(|design| Eyepiece { design, ..eyepiece })
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        a.design
+            .performance
+            .mean_spot_mm()
+            .total_cmp(&b.design.performance.mean_spot_mm())
+    });
     Ok(found)
 }
 

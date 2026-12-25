@@ -299,10 +299,17 @@ fn with_field_lens(library: &DesignLibrary, tip: &Design, spec: &EndoscopeSpec, 
     };
     let power = tip.performance.chief_angle_deg().to_radians().tan() / (glass.nd - 1.0);
     let far = (tip.back_focus_mm() / image_radius - 1.0).max(0.1);
-    let (free, _) = [[0.5, -0.5], [0.0, -1.0], [1.0, 0.0]]
+    let mut starts: Vec<(f64, [f64; 3])> = [[0.5, -0.5], [0.0, -1.0], [1.0, 0.0]]
         .into_iter()
         .flat_map(|[front, back]| [far, 0.5 * far, 0.1].map(|gap| [front * power, back * power, gap]))
-        .map(|start| minimise(&start, 0.3, 120, cost))
+        .map(|start| (cost(&start), start))
+        .collect();
+    // Only the most promising shapes are worth refining.
+    starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (free, _) = starts
+        .iter()
+        .take(2)
+        .map(|(_, start)| minimise(start, 0.3, 80, cost))
         .min_by(|a, b| a.1.total_cmp(&b.1))?;
     let name = format!("{}, field lens of {}", tip.name, glass.label());
     let mut design = Design::measure(name, &build(&free)?, &probe).ok()?;
