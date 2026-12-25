@@ -82,6 +82,7 @@ impl Options {
                 rings: rings.unwrap_or(default.rings),
                 grid: grid.unwrap_or(default.grid),
                 surface_concentration_limit: surface_concentration_limit.unwrap_or(default.surface_concentration_limit),
+                ..default
             },
         }
     }

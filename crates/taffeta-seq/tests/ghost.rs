@@ -924,3 +924,33 @@ fn f7_ghost_screen_with_coated_surfaces() {
         .collect();
     interleave("ghost_analysis", 5, variants);
 }
+
+#[test]
+fn a_front_concave_to_the_object_keeps_the_rim_of_its_beam() {
+    // The rim stands 2.5 mm in front of the vertex, further than a launch starts.
+    // A concentric shell of zero power sends its ghost out like a mirror would, so
+    // all that counts here is that none of the light is lost.
+    let system = SystemBuilder::new()
+        .row(Row::new(-30.0, 4.0).index(1.6).semi_diameter(13.0).stop())
+        .row(Row::new(-34.0, 60.0).semi_diameter(20.0))
+        .build(&MaterialLibrary::new())
+        .unwrap()
+        .with_image_plane(60.0, None)
+        .unwrap();
+    let power = |radius: f64| {
+        let options = GhostOptions {
+            pupil_radius_mm: Some(radius),
+            ..GhostOptions::default()
+        };
+        let lens = GhostAnalysis::compute(&system, NM, &options).unwrap();
+        let routes = taffeta_seq::analysis::RouteAnalysis::compute(&system, NM, &options).unwrap();
+        let (lens, route) = (
+            lens.traced[0].image.unwrap().power,
+            routes.traced[0].image.unwrap().power,
+        );
+        assert!((lens / route - 1.0).abs() < 1e-12);
+        lens
+    };
+    let (narrow, wide) = (power(0.1), power(12.0));
+    assert!((wide / narrow - 1.0).abs() < 0.02, "{wide} against {narrow}");
+}

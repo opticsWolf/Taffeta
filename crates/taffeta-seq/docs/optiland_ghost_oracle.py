@@ -110,6 +110,90 @@ def trace(lens, path, ray, state):
     return rays.x[0], rays.y[0], rays.L[0], rays.M[0], rays.i[0] * flux
 
 
+# A catadioptric telescope and a Mangin mirror, each part once: vertex z, radius,
+# and the index on its -z and its +z side. A mirror has the index of a dense glass
+# behind it, so that it treats s and p apart. The last number is the image's z.
+MIRROR = 4.0
+TELESCOPE = (
+    [
+        (0.0, np.inf, 1.0, 1.5168),
+        (5.0, -4000.0, 1.5168, 1.0),
+        (100.0, -240.0, 1.0, MIRROR),
+        (15.0, -105.0, MIRROR, 1.0),
+        (105.0, np.inf, 1.0, 1.5168),
+        (108.0, np.inf, 1.5168, 1.0),
+    ],
+    {2, 3},
+    120.0,
+)
+MANGIN = ([(0.0, -150.0, 1.0, 1.5168), (8.0, -220.0, 1.5168, MIRROR)], {1}, -118.0)
+# The ghosts, as the parts the light meets. It reflects at a mirror, and wherever
+# the next part is on the side it came from: these are marked with a minus sign.
+WAYS = {
+    "telescope": (
+        TELESCOPE,
+        (18.0, 9.0, 0.004, -0.007),
+        [
+            ["0", "1", "-2", "-3", "4", "-5", "-4", "5"],
+            ["0", "-1", "-0", "1", "-2", "-3", "4", "5"],
+            ["0", "1", "-2", "-3", "-4", "-3", "4", "5"],
+            ["0", "1", "-2", "-3", "4", "-5", "4", "-3", "4", "5"],
+            ["0", "1", "-2", "-1", "-2", "-3", "4", "5"],
+        ],
+    ),
+    "Mangin mirror": (
+        MANGIN,
+        (12.0, 7.0, 0.004, -0.007),
+        [["-0"], ["0", "-1", "-0", "-1", "0"], ["0", "-1", "-0", "-1", "-0", "-1", "0"]],
+    ),
+}
+
+
+def trace_parts(system, way, ray, state):
+    parts, _, image = system
+    steps = [(int(name.strip("-")), name.startswith("-")) for name in way]
+    optic = Optic()
+    optic.surfaces.add(index=0, radius=np.inf, z=-np.inf)
+    sense, media = 1, []
+    for i, (k, reflects) in enumerate(steps):
+        z, radius, front, back = parts[k]
+        near, far = (front, back) if sense > 0 else (back, front)
+        media.append((near, far))
+        material = "mirror" if reflects else IdealMaterial(n=far)
+        optic.surfaces.add(index=i + 1, radius=radius, z=z, material=material, is_stop=i == 0)
+        sense = -sense if reflects else sense
+    optic.surfaces.add(index=len(steps) + 1, z=image)
+    for i, (near, far) in enumerate(media):
+        coating = FresnelCoating(IdealMaterial(n=near), IdealMaterial(n=far))
+        optic.surfaces.surfaces[i + 1].interaction_model.coating = coating
+    optic.wavelengths.add(value=WAVELENGTH_UM, is_primary=True)
+
+    x, y, l, m = ray
+    n = np.sqrt(1.0 - l * l - m * m)
+    start = -10.0
+    one = np.ones(1)
+    rays = PolarizedRays(
+        (x + start * l / n) * one, (y + start * m / n) * one, start * one,
+        l * one, m * one, n * one, one, WAVELENGTH_UM * one,
+    )
+    before = np.array([l, m, n])
+    flux = 1.0
+    for i, surface in enumerate(optic.surfaces.surfaces[1:]):
+        rays = surface.trace(rays)
+        after = np.array([rays.L[0], rays.M[0], rays.N[0]])
+        if i < len(steps) and not steps[i][1]:
+            z, radius, _, _ = parts[steps[i][0]]
+            normal = np.array([0.0, 0.0, 1.0])
+            if np.isfinite(radius):
+                normal = np.array([rays.x[0], rays.y[0], rays.z[0] - z - radius])
+                normal /= np.linalg.norm(normal)
+            near, far = media[i]
+            flux *= far * abs(after @ normal) / (near * abs(before @ normal))
+        before = after
+    rays.update_intensity(state)
+    return rays.x[0], rays.y[0], rays.L[0], rays.M[0], rays.i[0] * flux
+
+
 STATES = [
     PolarizationState(is_polarized=True, Ex=ex, Ey=ey, phase_x=0.0, phase_y=0.0)
     for ex, ey in [(1.0, 0.0), (0.0, 1.0)]
@@ -129,3 +213,10 @@ if __name__ == "__main__":
         for again in pairs:
             if again[0] > path[1]:
                 show(DOUBLET, RAYS["triplet"], path, again)
+    # Systems with mirrors.
+    for name, (system, ray, ways) in WAYS.items():
+        print(name, ray)
+        for way in ways:
+            along_x, along_y = (trace_parts(system, way, ray, s) for s in STATES)
+            numbers = ", ".join(f"{v:.12e}" for v in (*along_x, along_y[4]))
+            print(f'    ("{" ".join(way)}", [{numbers}]),')
