@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use taffeta::document::assembly_system;
 use taffeta::generators::{
     AnamorphicSpec, CameraSpec, Design, DesignLibrary, EndoscopeKind, EndoscopeSpec, EyepieceSpec, Format,
-    ObjectiveKind, ObjectiveSpec, PREFERRED_MAKERS, PatentAge, Probe, ProjectionSpec, Purpose, RelaySpec,
+    ObjectiveKind, ObjectiveSpec, PREFERRED_MAKERS, PatentAge, Patents, Probe, ProjectionSpec, Purpose, RelaySpec,
     TelescopeKind, TelescopeSpec, ZoomSpec, anamorphic_lenses, camera_lenses, endoscope, evaluate, eyepieces,
     objectives, projection_lenses, relays, scale_assembly, telescope, zoom_lenses,
 };
@@ -48,6 +48,17 @@ fn assert_meets(design: &Design, focal_mm: f64, f_number: f64, most_blur_mm: f64
     assert_blur(design, most_blur_mm);
 }
 
+/// The numbers printed on a camera lens: the real ones are up to 5 % larger.
+fn assert_marked(design: &Design, focal_mm: f64, f_number: f64) {
+    for (value, marked) in [(design.efl_mm, focal_mm), (design.f_number, f_number)] {
+        assert!(
+            (0.98 * marked..=1.06 * marked).contains(&value),
+            "{} has {value} for a marked {marked}",
+            design.name
+        );
+    }
+}
+
 fn assert_blur(design: &Design, most_mm: f64) {
     let blur = design.performance.mean_spot_mm();
     assert!(
@@ -63,6 +74,7 @@ fn camera(focal_length_mm: f64, f_number: f64, purpose: Purpose) -> CameraSpec {
         f_number,
         format: Format::FullFrame,
         purpose,
+        patents: Patents::Expired,
     }
 }
 
@@ -175,8 +187,9 @@ fn a_camera_lens_meets_its_limits_and_lists_new_glasses() {
     assert!(!found.designs.is_empty(), "{:?}", found.nearest);
     let mut replaced = 0;
     for design in &found.designs {
-        assert_meets(design, 35.0, 2.8, 0.03);
-        assert!(design.back_focus_mm() >= 38.0, "no room for the mirror");
+        assert_marked(design, 35.0, 2.8);
+        assert_blur(design, 0.03);
+        assert!(design.rear_space_mm() >= 38.0, "no room for the mirror");
         assert!(design.performance.distortion_percent() <= 5.0);
         // Every exchange in the notes is in the lens file too.
         let document = design.document(&library().materials).expect("the lens exports");
@@ -207,12 +220,73 @@ fn recent_patents_stay_out_unless_allowed() {
     assert!(old.rejected["patent may still be in force"] > 0);
 
     let mut wanted = spec.requirements();
-    wanted.recent_patents = true;
+    wanted.patents = Patents::Any;
     let all = taffeta::generators::select(library(), &wanted).expect("the search runs");
     assert!(!all.rejected.contains_key("patent may still be in force"));
     for design in all.designs.iter().filter(|design| age(design) == PatentAge::Recent) {
         assert!(design.notes.iter().any(|note| note.starts_with("patent may still")));
     }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow without optimisation: use --release")]
+fn modern_designs_come_from_modern_patents() {
+    let spec = CameraSpec {
+        patents: Patents::Modern,
+        ..camera(35.0, 2.0, Purpose::Mirrorless)
+    };
+    let found = camera_lenses(library(), &spec).expect("the search runs");
+    assert!(!found.designs.is_empty(), "{:?}", found.nearest);
+    assert!(found.rejected["no patent from 2002 or later"] > 0);
+    let entries = library().lenses.entries();
+    let ages: Vec<PatentAge> = found
+        .designs
+        .iter()
+        .map(|design| {
+            assert_marked(design, 35.0, 2.0);
+            assert_blur(design, 0.03);
+            let file = &design.origin.as_ref().expect("a scaled lens").file;
+            let entry = entries.iter().find(|entry| entry.file == *file);
+            entry.expect("a catalogue lens").design_age()
+        })
+        .collect();
+    assert!(ages.iter().all(|age| *age >= PatentAge::Early2000s));
+    // The newest come first.
+    assert!(ages.windows(2).all(|pair| pair[0] >= pair[1]), "{ages:?}");
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow without optimisation: use --release")]
+fn a_modern_professional_zoom_is_found_by_its_marking() {
+    let spec = ZoomSpec {
+        short_mm: 24.0,
+        f_numbers: [2.8, 2.8],
+        patents: Patents::Modern,
+        // The exchange of glasses has its own test.
+        preferred_glasses: false,
+        ..zoom()
+    };
+    let found = zoom_lenses(library(), &spec).expect("the search runs");
+    for position in &found.designs.first().expect("a zoom").positions {
+        assert_blur(position, 0.04);
+    }
+}
+
+#[test]
+fn a_cover_glass_is_no_lens() {
+    let mut entries = library().lenses.entries().iter();
+    let entry = entries
+        .find(|entry| entry.name.contains("Nikkor Z 35mm f/1.8"))
+        .expect("the lens");
+    let built = assembly_system(&entry.document, &|_| None, &library().materials).expect("the lens builds");
+    let design = Design::measure(
+        &entry.name,
+        &built.system,
+        &Probe::new(vec![taffeta_seq::Field::on_axis()]),
+    )
+    .expect("traces");
+    assert!(design.back_focus_mm() < 2.0, "{}", design.back_focus_mm());
+    assert!(design.rear_space_mm() > 10.0, "{}", design.rear_space_mm());
 }
 
 #[test]
@@ -235,7 +309,7 @@ fn zoom() -> ZoomSpec {
         long_mm: 70.0,
         f_numbers: [4.0, 4.0],
         format: Format::FullFrame,
-        recent_patents: true,
+        patents: Patents::Any,
         max_length_mm: None,
         preferred_glasses: true,
         count: 1,
@@ -247,11 +321,12 @@ fn zoom() -> ZoomSpec {
 fn a_zoom_covers_its_range() {
     let found = zoom_lenses(library(), &zoom()).expect("the search runs");
     let positions = &found.designs.first().expect("a zoom").positions;
+    // 5 % for the marking, and a little for the exchange of glasses.
     assert!(positions.len() >= 2);
-    assert_near(positions[0].efl_mm, 28.0, 0.02, "short end");
-    assert!(positions.last().expect("a long end").efl_mm >= 0.96 * 70.0);
+    assert!((0.98 * 28.0..=1.055 * 28.0).contains(&positions[0].efl_mm));
+    assert!(positions.last().expect("a long end").efl_mm >= 0.945 * 70.0);
     for position in positions {
-        assert_near(position.f_number, 4.0, 0.02, "f-number");
+        assert!((0.98 * 4.0..=1.06 * 4.0).contains(&position.f_number));
         assert_blur(position, 0.02);
     }
 }
@@ -281,7 +356,7 @@ fn a_rigid_endoscope_is_complete() {
                 working_length_mm: 300.0,
                 ocular_half_field_deg: None,
             },
-            recent_patents: false,
+            patents: Patents::Expired,
             vendors: vec!["SCHOTT".to_string()],
             count: 1,
         },
@@ -310,7 +385,7 @@ fn a_projection_lens_meets_its_limits() {
         shift: 0.5,
         prism_mm: 0.0,
         max_chief_angle_deg: None,
-        recent_patents: false,
+        patents: Patents::Expired,
         count: 1,
     };
     let wanted = spec.requirements().expect("a sensible lens");
@@ -330,7 +405,7 @@ fn anamorphic_lenses_come_in_both_kinds() {
             squeeze: 1.33,
             f_number: 2.8,
             format: Format::Super35,
-            recent_patents: true,
+            patents: Patents::Any,
             count: 1,
         },
     )

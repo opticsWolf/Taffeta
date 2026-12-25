@@ -11,21 +11,8 @@ use taffeta_io::document::{AssemblyDocument, ComponentRef, GeometrySpec};
 use taffeta_materials::glass_record::{GlassRecord, GlassStatus};
 use taffeta_materials::{load_glass_dir, optical_material_library};
 
+use super::patents::{self, PatentAge};
 use crate::error::{Error, Result};
-
-/// How old the patents behind a lens are, judged from their numbers alone.
-///
-/// A patent lasts 20 years from its filing date, with extensions in some countries. The number only
-/// tells roughly when it was filed, so this is a first sorting and not legal advice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PatentAge {
-    /// Every listed patent was filed before 2007.
-    Old,
-    /// At least one listed patent is newer and may still be in force.
-    Recent,
-    /// No patent is listed, or its number does not tell its age.
-    Unknown,
-}
 
 /// A lens of the library.
 #[derive(Debug, Clone)]
@@ -57,62 +44,16 @@ pub struct LensEntry {
 }
 
 impl LensEntry {
-    /// How old the listed patents are.
+    /// How old the newest listed patent is: whether the lens may be protected.
     #[must_use]
     pub fn patent_age(&self) -> PatentAge {
-        let ages: Vec<PatentAge> = self.patents.iter().map(|number| patent_age(number)).collect();
-        if ages.contains(&PatentAge::Recent) {
-            PatentAge::Recent
-        } else if ages.is_empty() || ages.contains(&PatentAge::Unknown) {
-            PatentAge::Unknown
-        } else {
-            PatentAge::Old
-        }
+        patents::latest(&self.patents)
     }
-}
 
-/// The age of one patent number, such as `US 2,645,156` or `JP2011-123456A`.
-fn patent_age(number: &str) -> PatentAge {
-    // The first US patent of 2007 is 7,155,746; its number says when it was granted, which is later
-    // than when it was filed.
-    const FIRST_US_OF_2007: u64 = 7_155_746;
-    // The old number series of these offices ended before 1980.
-    const OLD_SERIES: u64 = 1_600_000;
-    let of_year = |year: u64| if year < 2007 { PatentAge::Old } else { PatentAge::Recent };
-    let number = number.trim().to_ascii_uppercase();
-    let office: String = number.chars().take_while(char::is_ascii_alphabetic).collect();
-    let rest = &number[office.len()..];
-    // A kind code at the end, such as `B2`, is not part of the number.
-    let digits: String = rest
-        .trim_start()
-        .chars()
-        .take_while(|c| !c.is_ascii_alphabetic())
-        .filter(char::is_ascii_digit)
-        .collect();
-    let Ok(value) = digits.parse::<u64>() else {
-        return PatentAge::Unknown;
-    };
-    let year = digits
-        .get(..4)
-        .and_then(|year| year.parse::<u64>().ok())
-        .filter(|year| (1950..2100).contains(year));
-    match office.as_str() {
-        "US" if digits.len() >= 10 => year.map_or(PatentAge::Unknown, of_year),
-        "US" if value < FIRST_US_OF_2007 => PatentAge::Old,
-        "US" => PatentAge::Recent,
-        // Japanese years of the Showa and Heisei eras; Heisei 18 is 2006.
-        "JPS" => PatentAge::Old,
-        "JPH" => digits
-            .get(..2)
-            .and_then(|heisei| heisei.parse::<u64>().ok())
-            .map_or(PatentAge::Unknown, |heisei| of_year(1988 + heisei)),
-        "JP" | "WO" if digits.len() >= 9 => year.map_or(PatentAge::Unknown, of_year),
-        "DE" if digits.len() == 12 => digits
-            .get(2..6)
-            .and_then(|year| year.parse::<u64>().ok())
-            .map_or(PatentAge::Unknown, of_year),
-        "DE" | "GB" | "FR" | "CH" if value < OLD_SERIES => PatentAge::Old,
-        _ => PatentAge::Unknown,
+    /// How old the first listed patent is: about when the lens was designed.
+    #[must_use]
+    pub fn design_age(&self) -> PatentAge {
+        patents::first(&self.patents)
     }
 }
 

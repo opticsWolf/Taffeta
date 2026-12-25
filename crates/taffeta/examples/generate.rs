@@ -13,15 +13,16 @@
 //! ```
 //!
 //! Every option has a default. `out=<directory>` also writes each design as a lens file, and
-//! `recent=yes` allows lenses whose patents may still be in force.
+//! `patents=any` or `patents=modern` allows lenses whose patents may still be in force; `modern` takes only
+//! designs first patented in 2002 or later.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use taffeta::generators::{
     AnamorphicSpec, CameraSpec, Design, DesignLibrary, EndoscopeKind, EndoscopeSpec, Eyepiece, EyepieceSpec, Format,
-    ObjectiveKind, ObjectiveSpec, ProjectionSpec, Purpose, Selection, TelescopeKind, TelescopeSpec, Viewing, ZoomSpec,
-    anamorphic_lenses, endoscope, eyepieces, objectives, projection_lenses, select, telescope, zoom_lenses,
+    ObjectiveKind, ObjectiveSpec, Patents, ProjectionSpec, Purpose, Selection, TelescopeKind, TelescopeSpec, Viewing,
+    ZoomSpec, anamorphic_lenses, endoscope, eyepieces, objectives, projection_lenses, select, telescope, zoom_lenses,
 };
 
 type Failure = Box<dyn std::error::Error>;
@@ -108,7 +109,7 @@ impl Printer<'_> {
         let performance = &design.performance;
         println!("\n{}", design.name);
         println!(
-            "  {}, f/{:.2}, {} elements, length {:.2} mm, widest {:.2} mm, back focus {:.2} mm",
+            "  {}, f/{:.2}, {} elements, length {:.2} mm, widest {:.2} mm, {:.2} mm behind the last lens",
             if design.efl_mm.is_finite() {
                 format!("f = {:.3} mm", design.efl_mm)
             } else {
@@ -118,7 +119,7 @@ impl Printer<'_> {
             design.elements,
             design.length_mm,
             design.diameter_mm,
-            design.back_focus_mm()
+            design.rear_space_mm()
         );
         let spots: Vec<String> = performance
             .fields
@@ -202,7 +203,12 @@ fn main() -> Result<(), Failure> {
         &repository.join("data/lenses"),
         &repository.join("crates/taffeta-materials/data/glass"),
     )?;
-    let recent_patents = options.yes("recent", false);
+    let patents = match options.text("patents").as_deref() {
+        None | Some("expired") => Patents::Expired,
+        Some("any") => Patents::Any,
+        Some("modern") => Patents::Modern,
+        Some(other) => return Err(format!("unknown patents {other}").into()),
+    };
     let count = options.number("count", 3.0)? as usize;
     let mut print = Printer {
         library: &library,
@@ -217,9 +223,9 @@ fn main() -> Result<(), Failure> {
                 f_number: options.number("n", 2.0)?,
                 format: options.format("format", Format::FullFrame)?,
                 purpose: options.purpose()?,
+                patents,
             };
             let mut wanted = spec.requirements();
-            wanted.recent_patents = recent_patents;
             wanted.count = count;
             wanted.max_elements = options
                 .optional("elements")?
@@ -236,7 +242,7 @@ fn main() -> Result<(), Failure> {
                 long_mm: options.number("long", 70.0)?,
                 f_numbers: [n, options.number("n-long", n)?],
                 format: options.format("format", Format::FullFrame)?,
-                recent_patents,
+                patents,
                 max_length_mm: options.optional("length")?,
                 preferred_glasses: true,
                 count,
@@ -263,7 +269,7 @@ fn main() -> Result<(), Failure> {
             );
             spec.min_eye_relief_mm = options.optional("relief")?;
             spec.outer_image = options.yes("outer-image", false);
-            spec.recent_patents = recent_patents;
+            spec.patents = patents;
             spec.count = count;
             for eyepiece in eyepieces(&library, &spec)? {
                 print.eyepiece(&eyepiece)?;
@@ -335,7 +341,7 @@ fn main() -> Result<(), Failure> {
                     f_number: options.number("n", 6.0)?,
                     diameter_mm: options.number("d", 5.0)?,
                     kind,
-                    recent_patents,
+                    patents,
                     vendors: options.list("vendors"),
                     count,
                 },
@@ -368,7 +374,7 @@ fn main() -> Result<(), Failure> {
                 shift: options.number("shift", 0.0)?,
                 prism_mm: options.number("prism", 0.0)?,
                 max_chief_angle_deg: options.optional("telecentric")?,
-                recent_patents,
+                patents,
                 count,
             };
             print.selection(&projection_lenses(&library, &spec)?)?;
@@ -381,7 +387,7 @@ fn main() -> Result<(), Failure> {
                     squeeze: options.number("squeeze", 1.33)?,
                     f_number: options.number("n", 2.8)?,
                     format: options.format("format", Format::Super35)?,
-                    recent_patents,
+                    patents,
                     count,
                 },
             )?;

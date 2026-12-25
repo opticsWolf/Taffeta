@@ -34,11 +34,17 @@
 //!
 //! The blur of every design comes from real rays; diffraction, tolerances and coatings are not in it.
 //!
+//! # Patents
+//!
+//! Every generator that starts from the catalogue has a [`Patents`] choice. [`Patents::Expired`] leaves
+//! out lenses that may still be protected, [`Patents::Modern`] takes only designs first patented in 2002
+//! or later and prefers those from 2007 on. Calculated designs come from no patent and ignore it.
+//!
 //! # Example
 //!
 //! ```no_run
 //! use std::path::Path;
-//! use taffeta::generators::{CameraSpec, DesignLibrary, Format, Purpose, camera_lenses};
+//! use taffeta::generators::{CameraSpec, DesignLibrary, Format, Patents, Purpose, camera_lenses};
 //!
 //! # fn main() -> Result<(), taffeta::Error> {
 //! let library = DesignLibrary::open(Path::new("data/lenses"), Path::new("crates/taffeta-materials/data/glass"))?;
@@ -49,6 +55,7 @@
 //!         f_number: 2.8,
 //!         format: Format::FullFrame,
 //!         purpose: Purpose::Reflex,
+//!         patents: Patents::Expired,
 //!     },
 //! )?;
 //! for design in &found.designs {
@@ -66,6 +73,7 @@ mod endoscope;
 mod library;
 mod makers;
 mod objective;
+mod patents;
 mod performance;
 mod scale;
 mod solve;
@@ -75,9 +83,10 @@ pub use camera::{CameraSpec, Format, Purpose, ZoomDesign, ZoomSelection, ZoomSpe
 pub use cinema::{AnamorphicDesigns, AnamorphicSpec, ProjectionSpec, anamorphic_lenses, projection_lenses};
 pub use design::{Design, ObjectAt, Origin, Requirements, Selection, select};
 pub use endoscope::{EndoscopeDesign, EndoscopeKind, EndoscopeSpec, Relay, RelaySpec, endoscope, relays};
-pub use library::{DesignLibrary, Glass, LensEntry, LensLibrary, PatentAge};
+pub use library::{DesignLibrary, Glass, LensEntry, LensLibrary};
 pub use makers::PREFERRED_MAKERS;
 pub use objective::{ObjectiveKind, ObjectiveSpec, objectives};
+pub use patents::{PatentAge, Patents};
 pub use performance::{FieldPerformance, Mapping, Performance, Probe, evaluate};
 pub use scale::scale_assembly;
 pub use visual::{

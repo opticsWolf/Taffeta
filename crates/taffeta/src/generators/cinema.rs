@@ -8,10 +8,11 @@ use taffeta_core::material::lines;
 use taffeta_seq::{Field, SequentialSystem};
 
 use super::camera::Format;
-use super::design::{Design, ObjectAt, Reason, Requirements, Selection, adapt_scaled, join, select};
-use super::library::{DesignLibrary, Glass, PatentAge};
+use super::design::{Design, ObjectAt, Reason, Requirements, Selection, adapt_scaled, by_age_and_blur, join, select};
+use super::library::{DesignLibrary, Glass};
 use super::makers::{PREFERRED_MAKERS, use_preferred};
 use super::objective::{Group, distinct, pairs, solve, thin_bends};
+use super::patents::Patents;
 use super::performance::{Probe, evaluate};
 use super::solve::{Stack, minimise};
 use crate::error::{Error, Result};
@@ -36,8 +37,8 @@ pub struct ProjectionSpec {
     pub prism_mm: f64,
     /// Largest angle of the chief ray at the panel, in degrees; `None` for no limit.
     pub max_chief_angle_deg: Option<f64>,
-    /// Whether lenses with patents that may still be in force are allowed.
-    pub recent_patents: bool,
+    /// Which lenses are taken, by the age of their patents.
+    pub patents: Patents,
     /// Most designs to return.
     pub count: usize,
 }
@@ -67,7 +68,7 @@ impl ProjectionSpec {
         wanted.categories.push("projection".to_string());
         wanted.max_distortion_percent = Some(2.0);
         wanted.max_chief_angle_deg = self.max_chief_angle_deg;
-        wanted.recent_patents = self.recent_patents;
+        wanted.patents = self.patents;
         wanted.count = self.count;
         // Glass shortens the way to the image; an index of 1.52 is typical of prisms.
         wanted.min_back_focus_mm = (self.prism_mm > 0.0).then_some(self.prism_mm / 1.52 + 1.0);
@@ -102,8 +103,8 @@ pub struct AnamorphicSpec {
     pub f_number: f64,
     /// Sensor or film frame.
     pub format: Format,
-    /// Whether lenses with patents that may still be in force are allowed.
-    pub recent_patents: bool,
+    /// Which lenses are taken, by the age of their patents.
+    pub patents: Patents,
     /// Most designs to return, of each kind.
     pub count: usize,
 }
@@ -148,7 +149,7 @@ pub fn anamorphic_lenses(library: &DesignLibrary, spec: &AnamorphicSpec) -> Resu
         .atan()
         .to_degrees();
     let mut wanted = Requirements::new(spec.focal_length_mm, spec.f_number, half_field);
-    wanted.recent_patents = spec.recent_patents;
+    wanted.patents = spec.patents;
     wanted.max_distortion_percent = Some(5.0);
     wanted.count = 3;
     let primes = select(library, &wanted)?;
@@ -160,9 +161,7 @@ pub fn anamorphic_lenses(library: &DesignLibrary, spec: &AnamorphicSpec) -> Resu
         .par_iter()
         .filter(|entry| entry.category == "anamorphic")
         .map(|entry| {
-            if !spec.recent_patents && entry.patent_age() == PatentAge::Recent {
-                return Err("patent may still be in force");
-            }
+            spec.patents.admit(&entry.patents)?;
             let [across, up] = entry.efl_xy_mm.ok_or("no focal lengths")?;
             // Rounded values such as 1.33 stand for 4/3.
             if ((up / across).abs() / spec.squeeze - 1.0).abs() > 0.03 {
@@ -198,7 +197,7 @@ pub fn anamorphic_lenses(library: &DesignLibrary, spec: &AnamorphicSpec) -> Resu
         .filter_map(|prime| attach(library, spec, prime, &fields))
         .collect();
     for designs in [&mut integrated, &mut attached] {
-        designs.sort_by(|a, b| a.performance.mean_spot_mm().total_cmp(&b.performance.mean_spot_mm()));
+        designs.sort_by(|a, b| by_age_and_blur(spec.patents, a, b));
         designs.truncate(spec.count);
     }
     Ok(AnamorphicDesigns {

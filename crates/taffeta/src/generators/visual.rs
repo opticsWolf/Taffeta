@@ -8,10 +8,11 @@ use taffeta_seq::builder::{Row, SystemBuilder};
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::{SequentialSystem, SurfaceRole};
 
-use super::design::{Design, Requirements, select};
+use super::design::{Design, Requirements, by_age_and_blur, select};
 use super::library::DesignLibrary;
 use super::makers::use_preferred;
 use super::objective::{ObjectiveKind, ObjectiveSpec, objectives};
+use super::patents::Patents;
 use super::performance::{Probe, evaluate};
 use super::solve::{minimise, newton};
 use crate::error::{Error, Result};
@@ -32,8 +33,8 @@ pub struct EyepieceSpec {
     pub outer_image: bool,
     /// Most lens elements.
     pub max_elements: Option<usize>,
-    /// Whether lenses with patents that may still be in force are allowed.
-    pub recent_patents: bool,
+    /// Which lenses are taken, by the age of their patents.
+    pub patents: Patents,
     /// Most designs to return.
     pub count: usize,
 }
@@ -49,7 +50,7 @@ impl EyepieceSpec {
             min_eye_relief_mm: None,
             outer_image: false,
             max_elements: None,
-            recent_patents: false,
+            patents: Patents::Expired,
             count: 5,
         }
     }
@@ -88,7 +89,7 @@ pub fn eyepieces(library: &DesignLibrary, spec: &EyepieceSpec) -> Result<Vec<Eye
     wanted.categories = vec!["eyepiece".to_string()];
     wanted.min_back_focus_mm = spec.outer_image.then_some(0.0);
     wanted.max_elements = spec.max_elements;
-    wanted.recent_patents = spec.recent_patents;
+    wanted.patents = spec.patents;
     wanted.count = usize::MAX;
     // Glasses are exchanged below, once the few eyepieces to return are known.
     wanted.preferred_glasses = false;
@@ -115,12 +116,7 @@ pub fn eyepieces(library: &DesignLibrary, spec: &EyepieceSpec) -> Result<Vec<Eye
             group.pop().map(|design| Eyepiece { design, ..eyepiece })
         })
         .collect();
-    found.sort_by(|a, b| {
-        a.design
-            .performance
-            .mean_spot_mm()
-            .total_cmp(&b.design.performance.mean_spot_mm())
-    });
+    found.sort_by(|a, b| by_age_and_blur(spec.patents, &a.design, &b.design));
     Ok(found)
 }
 

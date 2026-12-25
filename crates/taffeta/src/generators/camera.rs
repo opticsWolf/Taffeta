@@ -4,9 +4,12 @@ use std::collections::BTreeMap;
 
 use rayon::prelude::*;
 
-use super::design::{Design, ObjectAt, Reason, Requirements, Selection, adapt_scaled, select, suits, within_limits};
+use super::design::{
+    Design, ObjectAt, Reason, Requirements, Selection, adapt_scaled, select, stated_f_number, suits, within_limits,
+};
 use super::library::DesignLibrary;
 use super::makers::use_preferred;
+use super::patents::Patents;
 use super::performance::Mapping;
 use crate::error::{Error, Result};
 
@@ -96,6 +99,9 @@ pub enum Purpose {
 }
 
 /// A camera lens of fixed focal length.
+///
+/// The focal length and f-number are the ones printed on a lens. Where a lens needs it to cover the
+/// format, the real ones are up to 5 % larger, as makers do it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraSpec {
     /// Focal length in mm.
@@ -106,7 +112,12 @@ pub struct CameraSpec {
     pub format: Format,
     /// What it is for.
     pub purpose: Purpose,
+    /// Which lenses are taken, by the age of their patents.
+    pub patents: Patents,
 }
+
+/// How far makers round the focal length and f-number they print on a camera lens.
+const MARKING_TOLERANCE: f64 = 0.05;
 
 impl CameraSpec {
     /// The requirements this lens has to meet, for a call of [`select`].
@@ -119,6 +130,8 @@ impl CameraSpec {
             _ => slope.atan().to_degrees(),
         };
         let mut wanted = Requirements::new(self.focal_length_mm, self.f_number, field_deg);
+        wanted.marking_tolerance = MARKING_TOLERANCE;
+        wanted.patents = self.patents;
         wanted.max_distortion_percent = Some(5.0);
         match self.purpose {
             Purpose::General => {}
@@ -158,6 +171,9 @@ pub fn camera_lenses(library: &DesignLibrary, spec: &CameraSpec) -> Result<Selec
 }
 
 /// A zoom lens.
+///
+/// The range and f-numbers are the ones printed on a lens. Where a zoom needs it, the real range starts
+/// up to 5 % later and ends up to 5 % earlier, and the f-numbers are up to 5 % larger, as makers do it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ZoomSpec {
     /// Shortest focal length in mm.
@@ -168,8 +184,8 @@ pub struct ZoomSpec {
     pub f_numbers: [f64; 2],
     /// Picture format.
     pub format: Format,
-    /// Whether lenses with patents that may still be in force are allowed.
-    pub recent_patents: bool,
+    /// Which lenses are taken, by the age of their patents.
+    pub patents: Patents,
     /// Greatest length from the first surface to the image at any position, in mm.
     pub max_length_mm: Option<f64>,
     /// Whether glasses are exchanged for close ones of Schott and Hoya where the blur allows it.
@@ -205,14 +221,14 @@ impl ZoomDesign {
 /// The zooms a search found, best first, and what became of the others.
 #[derive(Debug, Clone, Default)]
 pub struct ZoomSelection {
-    /// Zooms that cover the wanted range, smallest blur first.
+    /// Zooms that cover the wanted range, smallest blur first; see also [`Patents::Modern`].
     pub designs: Vec<ZoomDesign>,
     /// How many zooms of the catalogue failed, by reason.
     pub rejected: BTreeMap<String, usize>,
 }
 
-/// Family, zoom, and the requirements of each position.
-type Found = (Option<String>, ZoomDesign, Vec<Requirements>);
+/// Rank by patent age, family, zoom, and the requirements of each position.
+type Found = (u8, Option<String>, ZoomDesign, Vec<Requirements>);
 
 /// Designs zooms that cover the wanted range.
 ///
@@ -240,10 +256,24 @@ pub fn zoom_lenses(library: &DesignLibrary, spec: &ZoomSpec) -> Result<ZoomSelec
             const NO_FOCAL: Reason = "no positive focal length";
             let short = entries.first().and_then(|entry| entry.efl_mm).ok_or(NO_FOCAL)?;
             let long = entries.last().and_then(|entry| entry.efl_mm).ok_or(NO_FOCAL)?;
-            // The short end is met exactly, the long end has to be reached.
-            let scale = spec.short_mm / short;
+            // The short end is met exactly unless the long end or the picture needs a longer lens.
+            let exact = spec.short_mm / short;
+            let most = exact * (1.0 + MARKING_TOLERANCE);
+            let mut scale = exact;
             if scale * long < 0.98 * spec.long_mm {
+                scale = scale.max((1.0 - MARKING_TOLERANCE) * spec.long_mm / long);
+            }
+            if scale > most {
                 return Err("zoom range too small");
+            }
+            let half_field = |focal: f64| (spec.format.half_diagonal_mm() / focal).atan().to_degrees();
+            for entry in &entries {
+                let focal = exact * entry.efl_mm.ok_or(NO_FOCAL)?;
+                let mut wanted = Requirements::new(focal, spec.f_numbers[0], half_field(focal));
+                wanted.marking_tolerance = MARKING_TOLERANCE;
+                let field = entry.half_field_deg.ok_or("source states no field")?;
+                let real = wanted.focal_for(field).ok_or("field too small")?;
+                scale = scale.max(exact * real / focal);
             }
             let (positions, wanted) = entries
                 .iter()
@@ -251,9 +281,13 @@ pub fn zoom_lenses(library: &DesignLibrary, spec: &ZoomSpec) -> Result<ZoomSelec
                     let focal = scale * entry.efl_mm.ok_or(NO_FOCAL)?;
                     let along = ((focal - spec.short_mm) / (spec.long_mm - spec.short_mm)).clamp(0.0, 1.0);
                     let f_number = spec.f_numbers[0] + along * (spec.f_numbers[1] - spec.f_numbers[0]);
-                    let field = (spec.format.half_diagonal_mm() / focal).atan().to_degrees();
-                    let mut wanted = Requirements::new(focal, f_number, field);
-                    wanted.recent_patents = spec.recent_patents;
+                    // A hair less than the field the scale was chosen for, against rounding.
+                    let mut wanted = Requirements::new(focal, f_number, half_field(focal) * (1.0 - 1e-9));
+                    wanted.marking_tolerance = MARKING_TOLERANCE;
+                    let stated = stated_f_number(entry).ok_or("source states no f-number")?;
+                    wanted.f_number = wanted.f_number_for(stated).ok_or("too slow")?;
+                    wanted.marking_tolerance = 0.0;
+                    wanted.patents = spec.patents;
                     wanted.zoom_positions = true;
                     wanted.max_length_mm = spec.max_length_mm;
                     suits(entry, &wanted)?;
@@ -264,7 +298,8 @@ pub fn zoom_lenses(library: &DesignLibrary, spec: &ZoomSpec) -> Result<ZoomSelec
                 .collect::<std::result::Result<Vec<_>, Reason>>()?
                 .into_iter()
                 .unzip();
-            Ok((entries[0].family.clone(), ZoomDesign { positions }, wanted))
+            let rank = spec.patents.rank(&entries[0].patents);
+            Ok((rank, entries[0].family.clone(), ZoomDesign { positions }, wanted))
         })
         .collect();
     let mut selection = ZoomSelection::default();
@@ -275,21 +310,21 @@ pub fn zoom_lenses(library: &DesignLibrary, spec: &ZoomSpec) -> Result<ZoomSelec
             Err(reason) => *selection.rejected.entry(reason.to_string()).or_default() += 1,
         }
     }
-    found.sort_by(|a, b| a.1.mean_spot_mm().total_cmp(&b.1.mean_spot_mm()));
+    let order = |a: &(u8, f64), b: &(u8, f64)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1));
+    found.sort_by(|a, b| order(&(a.0, a.2.mean_spot_mm()), &(b.0, b.2.mean_spot_mm())));
     let mut families = std::collections::BTreeSet::new();
-    found.retain(|(family, ..)| families.insert(family.clone()));
+    found.retain(|(_, family, ..)| families.insert(family.clone()));
     found.truncate(spec.count);
-    selection.designs = found
+    let mut designs: Vec<(u8, ZoomDesign)> = found
         .into_par_iter()
-        .map(|(_, mut zoom, wanted)| {
+        .map(|(rank, _, mut zoom, wanted)| {
             if spec.preferred_glasses {
                 use_preferred(library, &mut zoom.positions, &wanted);
             }
-            zoom
+            (rank, zoom)
         })
         .collect();
-    selection
-        .designs
-        .sort_by(|a, b| a.mean_spot_mm().total_cmp(&b.mean_spot_mm()));
+    designs.sort_by(|a, b| order(&(a.0, a.1.mean_spot_mm()), &(b.0, b.1.mean_spot_mm())));
+    selection.designs = designs.into_iter().map(|(_, zoom)| zoom).collect();
     Ok(selection)
 }

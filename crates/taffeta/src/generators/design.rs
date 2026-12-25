@@ -1,5 +1,6 @@
 //! A finished design, and the search that makes designs out of catalogue lenses.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rayon::prelude::*;
@@ -10,8 +11,9 @@ use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::{Conjugate, Field, SequentialSystem};
 
 use super::clear::{fits_axis_only, needed};
-use super::library::{DesignLibrary, LensEntry, PatentAge};
+use super::library::{DesignLibrary, LensEntry};
 use super::makers::use_preferred;
+use super::patents::{PatentAge, Patents};
 use super::performance::{Mapping, Performance, Probe, evaluate, without_image};
 use super::scale::scale_assembly;
 use crate::document::assembly_system;
@@ -51,12 +53,14 @@ pub struct Design {
     pub length_mm: f64,
     /// Largest clear diameter, in mm.
     pub diameter_mm: f64,
-    /// Number of lens elements.
+    /// Number of lens elements, without a flat cover glass in front of the image.
     pub elements: usize,
     /// Traced performance.
     pub performance: Performance,
     /// Remarks, such as a patent that may still be in force.
     pub notes: Vec<String>,
+    /// Last lens surface to the last surface of a cover glass behind it, in mm.
+    cover_mm: f64,
     document: Option<AssemblyDocument>,
     probe: Probe,
 }
@@ -75,8 +79,12 @@ impl Design {
         let efl_mm = paraxial.efl_y().map_or(f64::INFINITY, f64::abs);
         let f_number = entrance_radius(&paraxial).map_or(f64::INFINITY, |radius| efl_mm / (2.0 * radius));
         let diameter_mm = 2.0 * system.semi_diameters_mm().into_iter().flatten().fold(0.0, f64::max);
-        let elements = system
-            .surfaces
+        let cover = cover_glass(&system);
+        let cover_mm = system.surfaces[cover - 1..]
+            .iter()
+            .map(|surface| surface.thickness_mm)
+            .sum();
+        let elements = system.surfaces[..cover]
             .iter()
             .filter(|surface| surface.medium_after.n(lines::D) > 1.01)
             .count();
@@ -99,6 +107,7 @@ impl Design {
             elements,
             performance,
             notes: Vec::new(),
+            cover_mm,
             document: None,
             probe: probe.clone(),
         })
@@ -128,6 +137,15 @@ impl Design {
         self.performance.focus_mm
     }
 
+    /// Distance from the last lens to the image, in mm: the room for a mount, a mirror or a prism.
+    ///
+    /// Many patents list the flat cover glass of the sensor as the last surfaces. It is not counted as
+    /// a lens here, whereas [`Self::back_focus_mm`] starts behind it.
+    #[must_use]
+    pub fn rear_space_mm(&self) -> f64 {
+        self.cover_mm + self.back_focus_mm()
+    }
+
     /// The design as a `taffeta.assembly/1` document with its parts embedded.
     ///
     /// # Errors
@@ -151,6 +169,28 @@ impl Design {
         }
         Ok(document)
     }
+}
+
+/// Index of the first surface of the flat plates behind the last lens; the number of surfaces if there
+/// are none, and never 0.
+fn cover_glass(system: &SequentialSystem) -> usize {
+    let radii = system.semi_diameters_mm();
+    let surfaces = &system.surfaces;
+    let flat = |index: usize| {
+        let radius = radii.get(index).copied().flatten().unwrap_or(1.0);
+        let shape = &surfaces[index].surface.geometry;
+        [(radius, 0.0), (0.0, radius)]
+            .iter()
+            .all(|&(x, y)| shape.sag(x, y).is_some_and(|sag| sag.abs() < 1e-9))
+    };
+    let mut cover = surfaces.len();
+    for index in (1..surfaces.len()).rev().take_while(|&index| flat(index)) {
+        // A flat behind glass is the back of a lens or of the plate itself.
+        if surfaces[index - 1].medium_after.n(lines::D) < 1.01 {
+            cover = index;
+        }
+    }
+    cover.max(1)
 }
 
 /// The semi-diameter of the beam that enters, along the vertical meridian if the two differ.
@@ -187,6 +227,10 @@ pub struct Requirements {
     pub focal_length_mm: f64,
     /// F-number for an object at infinity.
     pub f_number: f64,
+    /// By which fraction the real focal length and f-number may exceed the wanted ones where a lens
+    /// needs it to cover the picture. Makers round what they print on a lens: a 24 mm f/2.8 often is a
+    /// 24.7 mm f/2.9.
+    pub marking_tolerance: f64,
     /// Half of the picture's diagonal field, in degrees.
     pub half_field_deg: f64,
     /// Where the object is.
@@ -195,7 +239,7 @@ pub struct Requirements {
     pub mapping: Mapping,
     /// Categories of the catalogue to start from.
     pub categories: Vec<String>,
-    /// Smallest distance from the last surface to the image, in mm.
+    /// Smallest distance from the last lens to the image, in mm; a cover glass may lie between.
     pub min_back_focus_mm: Option<f64>,
     /// Greatest length from the first surface to the image, in mm.
     pub max_length_mm: Option<f64>,
@@ -211,8 +255,8 @@ pub struct Requirements {
     pub max_chief_angle_deg: Option<f64>,
     /// Smallest fraction of the light that must reach the corner of the picture.
     pub min_transmitted: f64,
-    /// Whether lenses with patents that may still be in force are allowed.
-    pub recent_patents: bool,
+    /// Which lenses are taken, by the age of their patents.
+    pub patents: Patents,
     /// Whether a single position of a zoom may serve as a lens of fixed focal length.
     pub zoom_positions: bool,
     /// Whether glasses of other makers than Schott and Hoya, and glasses known only by their
@@ -231,6 +275,7 @@ impl Requirements {
         Self {
             focal_length_mm,
             f_number,
+            marking_tolerance: 0.0,
             half_field_deg,
             object: ObjectAt::Infinity,
             mapping: Mapping::Rectilinear,
@@ -243,12 +288,52 @@ impl Requirements {
             max_distortion_percent: None,
             max_chief_angle_deg: None,
             min_transmitted: 0.3,
-            recent_patents: false,
+            patents: Patents::Expired,
             zoom_positions: false,
             preferred_glasses: true,
             wavelengths_nm: vec![lines::D, lines::F, lines::C],
             count: 5,
         }
+    }
+
+    /// The focal length at which a lens with this half field covers the picture: the wanted one if
+    /// possible, a longer one within the tolerance, or none.
+    pub(super) fn focal_for(&self, stated_field_deg: f64) -> Option<f64> {
+        let reach = stated_field_deg / (1.0 - ROUNDING);
+        if reach >= self.half_field_deg {
+            return Some(self.focal_length_mm);
+        }
+        let height = |degrees: f64| match self.mapping {
+            Mapping::Rectilinear => degrees.to_radians().tan(),
+            Mapping::Equidistant => degrees.to_radians(),
+        };
+        let factor = height(self.half_field_deg) / height(reach);
+        (factor <= 1.0 + self.marking_tolerance).then_some(factor * self.focal_length_mm)
+    }
+
+    /// The f-number for a lens that reaches `stated`: the wanted one if possible, `stated` within the
+    /// tolerance, or none.
+    pub(super) fn f_number_for(&self, stated: f64) -> Option<f64> {
+        if stated <= self.f_number * (1.0 + ROUNDING) {
+            return Some(self.f_number);
+        }
+        (stated <= self.f_number * (1.0 + self.marking_tolerance)).then_some(stated)
+    }
+
+    /// The same requirements with the focal length and f-number `entry` can really have.
+    fn for_lens(&self, entry: &LensEntry) -> std::result::Result<Self, Reason> {
+        let field = entry.half_field_deg.ok_or("source states no field")?;
+        let mut real = self.clone();
+        real.focal_length_mm = self.focal_for(field).ok_or("field too small")?;
+        real.f_number = stated_f_number(entry)
+            .and_then(|stated| self.f_number_for(stated))
+            .ok_or("too slow")?;
+        let shorter = self.focal_length_mm / real.focal_length_mm;
+        real.half_field_deg = match self.mapping {
+            Mapping::Rectilinear => (self.half_field_deg.to_radians().tan() * shorter).atan().to_degrees(),
+            Mapping::Equidistant => self.half_field_deg * shorter,
+        };
+        Ok(real)
     }
 
     fn check(&self) -> Result<()> {
@@ -264,6 +349,12 @@ impl Requirements {
         positive(self.focal_length_mm, "focal length")?;
         positive(self.f_number, "f-number")?;
         positive(self.half_field_deg, "half field")?;
+        if !(0.0..0.5).contains(&self.marking_tolerance) {
+            return Err(Error::InvalidParameter(format!(
+                "the marking tolerance must lie between 0 and 0.5, got {}",
+                self.marking_tolerance
+            )));
+        }
         if self.half_field_deg >= 90.0 {
             return Err(Error::InvalidParameter(format!(
                 "a half field of {}° reaches behind the lens; the ray launch covers less than 90°",
@@ -280,7 +371,7 @@ impl Requirements {
 /// The designs a search found, best first, and what became of the other lenses.
 #[derive(Debug, Clone, Default)]
 pub struct Selection {
-    /// Designs that meet every requirement, smallest mean blur first.
+    /// Designs that meet every requirement, smallest mean blur first; see also [`Patents::Modern`].
     pub designs: Vec<Design>,
     /// How many lenses failed, by reason.
     pub rejected: BTreeMap<String, usize>,
@@ -332,11 +423,7 @@ pub fn select(library: &DesignLibrary, requirements: &Requirements) -> Result<Se
             Err(reason) => selection.reject(reason),
         }
     }
-    found.sort_by(|a, b| {
-        a.1.performance
-            .mean_spot_mm()
-            .total_cmp(&b.1.performance.mean_spot_mm())
-    });
+    found.sort_by(|a, b| by_age_and_blur(requirements.patents, &a.1, &b.1));
     // The best member speaks for its family.
     let mut families = BTreeSet::new();
     for (family, design) in found {
@@ -359,7 +446,7 @@ pub fn select(library: &DesignLibrary, requirements: &Requirements) -> Result<Se
             .collect();
         selection
             .designs
-            .sort_by(|a, b| a.performance.mean_spot_mm().total_cmp(&b.performance.mean_spot_mm()));
+            .sort_by(|a, b| by_age_and_blur(requirements.patents, a, b));
     }
     if selection.designs.is_empty() {
         selection.nearest = nearest(&pool, requirements);
@@ -367,13 +454,18 @@ pub fn select(library: &DesignLibrary, requirements: &Requirements) -> Result<Se
     Ok(selection)
 }
 
+/// The order of a result: the smallest blur first, but modern designs from 2007 on before older ones.
+pub(super) fn by_age_and_blur(patents: Patents, a: &Design, b: &Design) -> Ordering {
+    let rank = |design: &Design| design.origin.as_ref().map_or(0, |origin| patents.rank(&origin.patents));
+    let blur = |design: &Design| design.performance.mean_spot_mm();
+    rank(a).cmp(&rank(b)).then(blur(a).total_cmp(&blur(b)))
+}
+
 pub(super) type Reason = &'static str;
 
 /// What the catalogue's own statements already rule out.
 pub(super) fn suits(entry: &LensEntry, requirements: &Requirements) -> std::result::Result<(), Reason> {
-    if !requirements.recent_patents && entry.patent_age() == PatentAge::Recent {
-        return Err("patent may still be in force");
-    }
+    requirements.patents.admit(&entry.patents)?;
     if !requirements.zoom_positions && (entry.zoom.is_some() || entry.name.to_lowercase().contains("zoom")) {
         return Err("one position of a zoom");
     }
@@ -384,18 +476,18 @@ pub(super) fn suits(entry: &LensEntry, requirements: &Requirements) -> std::resu
         return Err("no positive focal length");
     }
     let field = entry.half_field_deg.ok_or("source states no field")?;
-    if field < requirements.half_field_deg * (1.0 - ROUNDING) {
+    if requirements.focal_for(field).is_none() {
         return Err("field too small");
     }
     let f_number = stated_f_number(entry).ok_or("source states no f-number")?;
-    if f_number > requirements.f_number * (1.0 + ROUNDING) {
+    if requirements.f_number_for(f_number).is_none() {
         return Err("too slow");
     }
     Ok(())
 }
 
 /// The f-number of the source, or for an eyepiece the one of its exit pupil.
-fn stated_f_number(entry: &LensEntry) -> Option<f64> {
+pub(super) fn stated_f_number(entry: &LensEntry) -> Option<f64> {
     entry.f_number.or_else(|| {
         // An eyepiece is stored from the eye: its first surface is the pupil.
         if entry.category != "eyepiece" {
@@ -419,7 +511,8 @@ fn adapt(
     requirements: &Requirements,
 ) -> std::result::Result<Design, Reason> {
     let efl = entry.efl_mm.ok_or("no positive focal length")?;
-    adapt_scaled(library, entry, requirements, requirements.focal_length_mm / efl, None)
+    let real = requirements.for_lens(entry)?;
+    adapt_scaled(library, entry, &real, real.focal_length_mm / efl, None)
 }
 
 /// [`adapt`] with a given scale, and with given fields instead of the half field if there are any.
@@ -488,6 +581,11 @@ pub(super) fn adapt_scaled(
     let mut design = Design::measure(name, &system, &probe).map_err(|_| "no light at the edge of the field")?;
 
     place_image(&mut document, &system, &design).ok_or(UNUSABLE)?;
+    if cover_glass(&system) < system.surfaces.len() {
+        design
+            .notes
+            .push("the flat cover glass in front of the image was scaled with the lens".to_string());
+    }
     if undersized {
         design
             .notes
@@ -614,7 +712,7 @@ pub(super) fn within_limits(design: &Design, requirements: &Requirements) -> std
     }
     if requirements
         .min_back_focus_mm
-        .is_some_and(|limit| design.back_focus_mm() < limit)
+        .is_some_and(|limit| design.rear_space_mm() < limit)
     {
         return Err("back focus too short");
     }
@@ -643,22 +741,21 @@ pub(super) fn within_limits(design: &Design, requirements: &Requirements) -> std
 fn nearest(pool: &[&LensEntry], requirements: &Requirements) -> Option<String> {
     let known: Vec<(f64, f64)> = pool
         .iter()
-        .filter(|entry| requirements.recent_patents || entry.patent_age() != PatentAge::Recent)
+        .filter(|entry| requirements.patents.admit(&entry.patents).is_ok())
         .filter(|entry| requirements.zoom_positions || entry.zoom.is_none())
         .filter_map(|entry| Some((stated_f_number(entry)?, entry.half_field_deg?)))
         .collect();
     let fastest = known
         .iter()
-        .filter(|(_, field)| *field >= requirements.half_field_deg * (1.0 - ROUNDING))
+        .filter(|(_, field)| requirements.focal_for(*field).is_some())
         .map(|(f_number, _)| *f_number)
         .fold(f64::INFINITY, f64::min);
     let widest = known
         .iter()
-        .filter(|(f_number, _)| *f_number <= requirements.f_number * (1.0 + ROUNDING))
+        .filter(|(f_number, _)| requirements.f_number_for(*f_number).is_some())
         .map(|(_, field)| *field)
         .fold(0.0, f64::max);
-    let reaches = |value: f64, target: f64| value <= target * (1.0 + ROUNDING);
-    if reaches(fastest, requirements.f_number) {
+    if requirements.f_number_for(fastest).is_some() {
         return Some("lenses with this aperture and field exist, but none stays within the other limits".to_string());
     }
     let mut parts = Vec::new();

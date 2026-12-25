@@ -18,6 +18,7 @@ use super::design::{Design, Requirements, Selection, join, select};
 use super::library::{DesignLibrary, Glass};
 use super::makers::{PREFERRED_MAKERS, diffraction_mm, preferred_first};
 use super::objective::{distinct, pairs};
+use super::patents::Patents;
 use super::performance::{Mapping, Probe, evaluate};
 use super::solve::{Stack, minimise, newton, sag, thickness};
 use super::visual::{Eyepiece, EyepieceSpec, eyepieces};
@@ -227,8 +228,8 @@ pub struct EndoscopeSpec {
     pub diameter_mm: f64,
     /// Where the image goes.
     pub kind: EndoscopeKind,
-    /// Whether objectives with patents that may still be in force are allowed.
-    pub recent_patents: bool,
+    /// Which objectives are taken, by the age of their patents.
+    pub patents: Patents,
     /// Makers to take the glass of the relays from. Empty for Schott and Hoya, and others if those are
     /// not good enough.
     pub vendors: Vec<String>,
@@ -345,7 +346,7 @@ pub fn endoscope(library: &DesignLibrary, spec: &EndoscopeSpec) -> Result<Endosc
     wanted.mapping = Mapping::Equidistant;
     wanted.categories = ["endoscope", "camera", "machine-vision"].map(str::to_string).to_vec();
     wanted.max_diameter_mm = Some(spec.diameter_mm);
-    wanted.recent_patents = spec.recent_patents;
+    wanted.patents = spec.patents;
     wanted.count = spec.count;
     // Straight lines bend in an endoscope, but not as in a lens that was made to keep them straight.
     wanted.max_distortion_percent = Some(20.0);
