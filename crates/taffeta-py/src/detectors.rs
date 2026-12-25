@@ -1,5 +1,5 @@
-//! What a detector reads: interference of polygon beams, and a flat sensor that
-//! sees only the field in its own plane.
+//! What a detector reads: interference of polygon beams, and a flat or curved
+//! sensor that sees only the field in its own plane.
 //!
 //! Every number comes from `taffeta::waveguide`: `CoherenceDetector` sums the
 //! fields of the beams that `BeamTracer.trace_field_with_phase` delivers, and
@@ -18,11 +18,13 @@ use numpy::{
 use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyIterator;
+use taffeta::coatings::EntranceLut;
 use taffeta::core::coating::FresnelCoating;
 use taffeta::core::nalgebra::Complex;
 use taffeta::core::polarization::{JonesMatrix, Stokes};
 use taffeta::waveguide as engine;
 
+use crate::coatings::{Registry, Stack};
 use crate::convert::{array1, array1_i64, array2, array2_flat, complex2};
 use crate::error;
 use crate::irradiance::{MapGrid, SubBin};
@@ -309,6 +311,43 @@ impl SensorResponse {
         }
     }
 
+    /// The film `stack` on `medium`, tabulated once instead of solved for every
+    /// new angle.
+    ///
+    /// `outside` is the scene's medium in front of the detector. Light may arrive
+    /// from either side, and `medium` may absorb. A hit outside the wavelength
+    /// range is an error.
+    ///
+    /// # Errors
+    /// [`CoatingError`][crate::error::CoatingError] if the grid is unusable or the
+    /// film cannot be solved.
+    #[staticmethod]
+    #[pyo3(signature = (stack, registry, outside, medium, wavelength_range_nm, angle_intervals = 128))]
+    fn tabulated(
+        py: Python<'_>,
+        stack: &Stack,
+        registry: &Registry,
+        outside: &Material,
+        medium: &Material,
+        wavelength_range_nm: (f64, f64, f64),
+        angle_intervals: usize,
+    ) -> PyResult<Self> {
+        let (stack, registry) = (stack.inner().clone(), registry.inner().clone());
+        let (outside, medium) = (outside.handle(), medium.handle());
+        let (first, last, step) = wavelength_range_nm;
+        let table = py
+            .detach(|| {
+                EntranceLut::build(stack, registry, &*outside, &*medium, |grid| {
+                    grid.wavelength_range_nm(first, last, step)
+                        .angle_intervals(angle_intervals)
+                })
+            })
+            .map_err(error::coating)?;
+        Ok(Self {
+            inner: engine::SensorResponse::new(Arc::new(table), medium),
+        })
+    }
+
     fn __repr__(&self) -> String {
         format!("<SensorResponse into {:?}>", self.inner.medium.name())
     }
@@ -555,9 +594,113 @@ impl SensorLedger {
     }
 }
 
+/// What the two axes of a sensor's cell grid measure.
+///
+/// The arc length and the field angle need a surface of revolution. They draw a
+/// point at its azimuth around the detector's axis, at a radius that depends on
+/// the mapping.
+#[pyclass(module = "taffeta", name = "SensorCoordinates", frozen)]
+#[derive(Clone, Copy)]
+pub struct SensorCoordinates {
+    /// The engine's coordinates.
+    inner: engine::SensorCoordinates,
+}
+
+#[pymethods]
+impl SensorCoordinates {
+    /// The detector's own `(x, y)` in mm, seen along its axis; the default.
+    #[staticmethod]
+    fn projected() -> Self {
+        Self {
+            inner: engine::SensorCoordinates::Projected,
+        }
+    }
+
+    /// The radius is the arc length in mm from the vertex along the surface.
+    #[staticmethod]
+    fn arc_length() -> Self {
+        Self {
+            inner: engine::SensorCoordinates::ArcLength,
+        }
+    }
+
+    /// The radius is the angle in degrees between the vertex and the hit, seen
+    /// from the point `(0, 0, from_z_mm)` of the detector's frame.
+    ///
+    /// The nodal point of an eye gives the visual angle. For light along the
+    /// detector's `+z` a point in front of the detector is negative. The value is
+    /// checked when a map uses it.
+    #[staticmethod]
+    fn field_angle(from_z_mm: f64) -> Self {
+        Self {
+            inner: engine::SensorCoordinates::FieldAngle { from_z_mm },
+        }
+    }
+
+    /// `"projected"`, `"arc_length"` or `"field_angle"`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.inner {
+            engine::SensorCoordinates::Projected => "projected",
+            engine::SensorCoordinates::ArcLength => "arc_length",
+            engine::SensorCoordinates::FieldAngle { .. } => "field_angle",
+        }
+    }
+
+    /// The place a field angle is seen from, or `None`.
+    #[getter]
+    #[allow(clippy::wrong_self_convention)]
+    fn from_z_mm(&self) -> Option<f64> {
+        match self.inner {
+            engine::SensorCoordinates::FieldAngle { from_z_mm } => Some(from_z_mm),
+            _ => None,
+        }
+    }
+
+    fn __eq__(&self, other: PyRef<'_, Self>) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        match self.from_z_mm() {
+            Some(z) => format!("<SensorCoordinates field_angle from z={z} mm>"),
+            None => format!("<SensorCoordinates {}>", self.kind()),
+        }
+    }
+}
+
+/// The true area of every cell of `grid` on the surface `detector`, in mm²,
+/// shape `(ny, nx)`.
+///
+/// On a curved detector a cell covers more surface than its size in the
+/// detector's `(x, y)`. Dividing a power map by these areas gives the irradiance
+/// of the surface. A cell past the edge of the surface counts only the part on
+/// it, and is zero outside. The clear window of the detector is not considered.
+///
+/// # Errors
+/// [`WaveguideError`][crate::error::WaveguideError] for a surface without a
+/// normal everywhere, or coordinates that do not fit it.
+#[pyfunction]
+#[pyo3(signature = (plate, detector, grid, coordinates = None))]
+fn sensor_cell_areas_mm2(
+    py: Python<'_>,
+    plate: &Bound<'_, PyAny>,
+    detector: usize,
+    grid: &MapGrid,
+    coordinates: Option<&SensorCoordinates>,
+) -> PyResult<Py<PyArray2<f64>>> {
+    let coordinates = coordinates.map_or_else(Default::default, |c| c.inner);
+    let areas = with_scene(plate, |scene| {
+        engine::sensor_cell_areas_mm2(scene, detector, &grid.inner, coordinates)
+    })?
+    .map_err(error::waveguide)?;
+    cells(py, areas, grid.inner.ny, grid.inner.nx)
+}
+
 /// A grid of sensor cells that adds up the ray hits of polarized traces.
 ///
-/// Every hit adds its power, so no two hits interfere.
+/// Every hit adds its power, so no two hits interfere. The detector may be curved
+/// (`Detector.with_curvature`): each hit is then read in the tangent plane there.
 #[pyclass(module = "taffeta", name = "SensorMap")]
 pub struct SensorMap {
     /// The engine's map.
@@ -569,21 +712,25 @@ impl SensorMap {
     /// An empty map over `grid` on the scene surface `detector`.
     ///
     /// Without a `sensor` it is the bare projection. `sub_bin` says how a hit is
-    /// spread over the cells; the default is the nearest one.
+    /// spread over the cells; the default is the nearest one. `coordinates` says
+    /// what the axes of the grid measure; the default is the detector's `(x, y)`.
     ///
     /// # Errors
     /// [`WaveguideError`][crate::error::WaveguideError] for a grid with too many
-    /// cells.
+    /// cells, or a field angle seen from no usable place.
     #[new]
-    #[pyo3(signature = (detector, grid, sensor = None, sub_bin = None))]
+    #[pyo3(signature = (detector, grid, sensor = None, sub_bin = None, coordinates = None))]
     fn new(
         detector: usize,
         grid: &MapGrid,
         sensor: Option<&ProjectingSensor>,
         sub_bin: Option<&SubBin>,
+        coordinates: Option<&SensorCoordinates>,
     ) -> PyResult<Self> {
         let sensor = sensor.map_or_else(Default::default, |sensor| sensor.inner.clone());
-        let map = engine::SensorMap::new(detector, grid.inner, sensor).map_err(error::waveguide)?;
+        let map = engine::SensorMap::new(detector, grid.inner, sensor)
+            .and_then(|map| map.with_coordinates(coordinates.map_or_else(Default::default, |c| c.inner)))
+            .map_err(error::waveguide)?;
         Ok(Self {
             inner: match sub_bin {
                 Some(rule) => map.with_sub_bin(rule.inner),
@@ -601,7 +748,8 @@ impl SensorMap {
     /// # Errors
     /// `ValueError` if the wavelength is missing, or given for a batch that has
     /// its own. [`WaveguideError`][crate::error::WaveguideError] if the surface is
-    /// not a plain planar detector, or the sensor refuses a field.
+    /// not a plain smooth detector, its shape does not fit the coordinates, or the
+    /// sensor refuses a field.
     #[pyo3(signature = (plate, batch, wavelength_nm = None))]
     fn accumulate(
         &mut self,
@@ -655,6 +803,36 @@ impl SensorMap {
         ProjectingSensor {
             inner: self.inner.sensor().clone(),
         }
+    }
+
+    /// What the axes of the grid measure.
+    #[getter]
+    fn coordinates(&self) -> SensorCoordinates {
+        SensorCoordinates {
+            inner: self.inner.coordinates(),
+        }
+    }
+
+    /// The true area of every cell on the detector in mm², shape `(ny, nx)`; see
+    /// `sensor_cell_areas_mm2`.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] as `accumulate`.
+    fn cell_areas_mm2(&self, py: Python<'_>, plate: &Bound<'_, PyAny>) -> PyResult<Py<PyArray2<f64>>> {
+        let grid = self.inner.grid();
+        let areas = with_scene(plate, |scene| self.inner.cell_areas_mm2(scene))?.map_err(error::waveguide)?;
+        cells(py, areas, grid.ny, grid.nx)
+    }
+
+    /// `signal_map` per true area of the surface, in power per mm², shape
+    /// `(ny, nx)`. A cell off the surface is zero.
+    ///
+    /// # Errors
+    /// [`WaveguideError`][crate::error::WaveguideError] as `accumulate`.
+    fn irradiance_map(&self, py: Python<'_>, plate: &Bound<'_, PyAny>) -> PyResult<Py<PyArray2<f64>>> {
+        let grid = self.inner.grid();
+        let values = with_scene(plate, |scene| self.inner.irradiance_map(scene))?.map_err(error::waveguide)?;
+        cells(py, values, grid.ny, grid.nx)
     }
 
     /// What each cell reads behind its analyzer, shape `(ny, nx)`.
@@ -1127,10 +1305,12 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Analyzer>()?;
     m.add_class::<ProjectingSensor>()?;
     m.add_class::<SensorLedger>()?;
+    m.add_class::<SensorCoordinates>()?;
     m.add_class::<SensorMap>()?;
     m.add_class::<CoherenceMode>()?;
     m.add_class::<CoherenceLedger>()?;
     m.add_class::<CoherenceDetector>()?;
+    m.add_function(wrap_pyfunction!(sensor_cell_areas_mm2, m)?)?;
     m.add_function(wrap_pyfunction!(recover_linear_stokes, m)?)?;
     m.add_function(wrap_pyfunction!(recover_stokes, m)?)?;
     m.add_function(wrap_pyfunction!(gaussian_coherence_length_mm, m)?)?;

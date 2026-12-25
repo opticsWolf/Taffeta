@@ -256,6 +256,7 @@ from ._taffeta import (
     Obliquity,
     PhasedBeamResult,
     ProjectingSensor,
+    SensorCoordinates,
     SensorLedger,
     SensorMap,
     SensorResponse,
@@ -263,6 +264,7 @@ from ._taffeta import (
     gaussian_coherence_weight,
     recover_linear_stokes,
     recover_stokes,
+    sensor_cell_areas_mm2,
 )
 from ._taffeta import (
     JonesPupil,
@@ -582,10 +584,12 @@ __all__ = [
     "SensorResponse",
     "Obliquity",
     "Analyzer",
+    "SensorCoordinates",
     "SensorMap",
     "SensorLedger",
     "recover_linear_stokes",
     "recover_stokes",
+    "sensor_cell_areas_mm2",
     "gaussian_coherence_length_mm",
     "gaussian_coherence_weight",
     # Prism coatings: metals, phase design, coated roofs, and the image they give.

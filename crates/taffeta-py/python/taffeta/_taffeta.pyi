@@ -1431,6 +1431,24 @@ class Detector:
         an Amici prism.
         """
 
+    def with_curvature(self, radius_mm: float, conic_constant: float = 0.0) -> Detector:
+        """The same detector curved to a conic of revolution about its axis.
+
+        The vertex stays where the plane's centre was. ``radius_mm`` is positive
+        when the centre of curvature lies on the detector's ``+z`` side, so light
+        along ``+z`` meets a concave detector for a negative radius, as in an eye.
+        A sphere is at most a hemisphere. The window is measured in the plane of the
+        vertex. :class:`CoherenceDetector` and :class:`BeamTracer` need a flat one.
+        """
+
+    @property
+    def radius_mm(self) -> float:
+        """The radius of curvature at the vertex; infinite for a plane."""
+
+    @property
+    def conic_constant(self) -> float:
+        """The conic constant; 0 for a sphere and for a plane."""
+
     @property
     def origin_mm(self) -> tuple[float, float, float]:
         """The centre the plane is turned about, ``(x_mm, y_mm, z_mm)``."""
@@ -5595,6 +5613,25 @@ class SensorResponse:
     def uncoated(medium: Material) -> SensorResponse:
         """The bare surface of ``medium``, by the Fresnel equations."""
 
+    @staticmethod
+    def tabulated(
+        stack: LayerStack,
+        registry: MaterialRegistry,
+        outside: Material,
+        medium: Material,
+        wavelength_range_nm: tuple[float, float, float],
+        angle_intervals: int = 128,
+    ) -> SensorResponse:
+        """The film ``stack`` on ``medium``, tabulated once.
+
+        Prefer this to a :class:`Coating` when the light has many directions: a
+        ``Coating`` is solved again for every new angle. ``outside`` is the scene's
+        medium at the detector. Light may arrive from either side, and ``medium``
+        may absorb. ``wavelength_range_nm`` is first, last and step; 2 nm steps with
+        the default angles keep a hit within about 1e-4 of the solved film on a 30°
+        cone. A hit outside the range is a :class:`WaveguideError`.
+        """
+
 class Analyzer:
     """A passive polarization filter fixed in the detector's own ``(x, y)``."""
 
@@ -5713,10 +5750,59 @@ class SensorLedger:
         It equals :attr:`incident` to round-off in a :class:`SensorMap`.
         """
 
+class SensorCoordinates:
+    """What the two axes of a sensor's cell grid measure.
+
+    The arc length and the field angle need a surface of revolution. They draw a
+    point at its azimuth around the detector's axis.
+    """
+
+    @staticmethod
+    def projected() -> SensorCoordinates:
+        """The detector's own ``(x, y)`` in mm, seen along its axis; the default."""
+
+    @staticmethod
+    def arc_length() -> SensorCoordinates:
+        """The radius is the arc length in mm from the vertex along the surface."""
+
+    @staticmethod
+    def field_angle(from_z_mm: float) -> SensorCoordinates:
+        """The radius is the angle in degrees between the vertex and the hit.
+
+        It is seen from ``(0, 0, from_z_mm)`` of the detector's frame. The nodal
+        point of an eye gives the visual angle. For light along the detector's
+        ``+z`` a point in front of the detector is negative.
+        """
+
+    @property
+    def kind(self) -> str:
+        """``"projected"``, ``"arc_length"`` or ``"field_angle"``."""
+
+    @property
+    def from_z_mm(self) -> float | None:
+        """The place a field angle is seen from, or ``None``."""
+
+    def __eq__(self, other: object) -> bool: ...
+
+def sensor_cell_areas_mm2(
+    plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism,
+    detector: int,
+    grid: MapGrid,
+    coordinates: SensorCoordinates | None = None,
+) -> npt.NDArray[np.float64]:
+    """The true area of every cell on the surface ``detector`` in mm², shape ``(ny, nx)``.
+
+    Dividing a power map by these areas gives the irradiance of a curved surface. A
+    cell past the edge of the surface counts only the part on it, and is zero
+    outside. The clear window of the detector is not considered.
+    """
+
 class SensorMap:
     """A grid of sensor cells that adds up the ray hits of polarized traces.
 
-    Every hit adds its power, so no two hits interfere.
+    Every hit adds its power, so no two hits interfere. The detector may be curved
+    (:meth:`Detector.with_curvature`): each hit is then read in the tangent plane
+    there.
     """
 
     def __init__(
@@ -5725,11 +5811,14 @@ class SensorMap:
         grid: MapGrid,
         sensor: ProjectingSensor | None = None,
         sub_bin: SubBin | None = None,
+        coordinates: SensorCoordinates | None = None,
     ) -> None:
         """An empty map over ``grid`` on the scene surface ``detector``.
 
         Without a ``sensor`` it is the bare projection. ``sub_bin`` says how a hit
-        is spread over the cells; the default is the nearest one.
+        is spread over the cells; the default is the nearest one. ``coordinates``
+        says what the axes of the grid measure; the default is the detector's
+        ``(x, y)``.
         """
 
     def accumulate(
@@ -5753,6 +5842,23 @@ class SensorMap:
     @property
     def sensor(self) -> ProjectingSensor:
         """The sensor model."""
+
+    @property
+    def coordinates(self) -> SensorCoordinates:
+        """What the axes of the grid measure."""
+
+    def cell_areas_mm2(
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism
+    ) -> npt.NDArray[np.float64]:
+        """The true area of every cell on the detector in mm², shape ``(ny, nx)``."""
+
+    def irradiance_map(
+        self, plate: Plate | Cascade | FacetArray | Prism | Pentaprism | RoofPrism
+    ) -> npt.NDArray[np.float64]:
+        """:meth:`signal_map` per true area of the surface, in power per mm².
+
+        The shape is ``(ny, nx)``. A cell off the surface is zero.
+        """
 
     def signal_map(self) -> npt.NDArray[np.float64]:
         """What each cell reads behind its analyzer, shape ``(ny, nx)``."""

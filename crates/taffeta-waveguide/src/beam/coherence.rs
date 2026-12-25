@@ -41,6 +41,13 @@
 //! same energy as the incoherent polygon deposit and leaves interference
 //! energy conserved on average over a fringe.
 //!
+//! # Flat detectors only
+//!
+//! A footprint is a polygon in the detector's plane, and its optical path is linear
+//! there. On a curved detector neither holds: the border is a curve, and the path
+//! follows the sag, which bends the phase by many turns within one cell. Such a
+//! detector is refused in every mode.
+//!
 //! # Projecting sensor
 //!
 //! By default a beam's field is *rotated* into the detector plane and keeps all
@@ -93,7 +100,7 @@ use crate::beam::PhasedBeamResult;
 use crate::beam::poly::{MIN_AREA, Poly2, intersect_shapes};
 use crate::error::{Error, Result, positive};
 use crate::eyebox::detector_axes;
-use crate::scene::Scene;
+use crate::scene::{Rehit, Scene};
 use crate::sensor::{Analyzer, ProjectingSensor, SensorLedger, plain_detector};
 
 #[cfg(test)]
@@ -482,7 +489,7 @@ impl CoherenceDetector {
     ///
     /// # Errors
     /// [`Error::InvalidParameter`] if the detector surface id is not in the
-    /// scene, if a coherent/partially coherent deposit receives a beam
+    /// scene or is curved, if a coherent/partially coherent deposit receives a beam
     /// without a complex field, or if the key belongs to a completed group.
     /// With a sensor, also if the surface is not a plain planar detector, a beam
     /// has no field, or [`ProjectingSensor::expose`] refuses it.
@@ -625,6 +632,11 @@ impl CoherenceDetector {
         };
         if self.sensor.is_some() {
             plain_detector(scene, self.detector)?;
+        } else if Rehit::of(&detector_surface.surface) != Rehit::Never {
+            return Err(Error::InvalidParameter(format!(
+                "detector {} is curved; polygon beams can only be summed on a flat one",
+                self.detector
+            )));
         }
         let frame = &detector_surface.surface.frame;
         for (beam, phase) in trace.detector_beams() {
