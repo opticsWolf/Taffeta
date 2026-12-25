@@ -270,6 +270,44 @@ def test_the_sensor_maps_equal_rust(
     assert same(mine, reference["maps"]) > 600
 
 
+@pytest.mark.parametrize("front", [True, False])
+def test_a_tabulated_film_reads_like_the_solved_one(
+    expander: tuple[taffeta.Plate, int, int], front: bool
+) -> None:
+    """A cone from either side on an absorbing sensor; outside the table is an error."""
+    plate, _, tilted = expander
+    registry = taffeta.MaterialRegistry()
+    registry.insert(taffeta.Material.constant("SiO2", 1.46))
+    registry.insert(taffeta.Material.constant("TiO2", 2.35))
+    stack = taffeta.LayerStack([taffeta.Layer("SiO2", 90.0), taffeta.Layer("TiO2", 45.0)])
+    silicon = taffeta.Material.constant("silicon", 4.1, 0.05)
+    solved = taffeta.SensorResponse(taffeta.Coating(stack, registry), silicon)
+    table = taffeta.SensorResponse.tabulated(stack, registry, AIR, silicon, (600.0, 620.0, 2.0))
+
+    lean = np.linspace(-0.5, 0.5, 40)
+    side = 1.0 if front else -1.0
+    directions = np.stack([lean, 0.2 * lean, np.full(40, side)], axis=1)
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    origins = np.array([0.0, 0.0, 9.0]) - directions
+    batch = taffeta.Tracer(taffeta.TraceConfig.deterministic()).trace_polarized(
+        plate, origins, directions, 611.0, 0.5, (0.6, 0.8)
+    )
+
+    def read(response: taffeta.SensorResponse, wavelength_nm: float) -> taffeta.SensorMap:
+        sensor = taffeta.ProjectingSensor().with_response(response)
+        cells = taffeta.SensorMap(tilted, taffeta.MapGrid((-3.0, 3.0), (-3.0, 3.0), 2, 2), sensor)
+        cells.accumulate(plate, batch, wavelength_nm)
+        return cells
+
+    want, got = read(solved, 611.0), read(table, 611.0)
+    assert want.ledger.recorded > 0.1 * want.ledger.incident > 0.0
+    scale = want.ledger.incident
+    assert np.abs(got.stokes_map() - want.stokes_map()).max() < 6e-5 * scale
+    assert got.ledger.response_loss == pytest.approx(want.ledger.response_loss, abs=6e-5 * scale)
+    with pytest.raises(taffeta.WaveguideError, match="outside the tabulated grid"):
+        read(table, 599.0)
+
+
 def test_the_small_functions_equal_rust(reference: dict[str, Any]) -> None:
     """Stokes recovery, the analyzers and the coherence functions."""
     six = [0.31, 0.22, 0.17, 0.26, 0.4, 0.08]

@@ -92,6 +92,26 @@ impl Obliquity {
 /// The stack is listed as every [`Coating`] is, from the detector's local `−z`
 /// side; light arriving along local `+z` meets its front. The incident medium
 /// is the scene's medium on the side the hit came from.
+///
+/// # Use a table for a film
+///
+/// A solved film (`taffeta_coatings::NavetteCoating`) is solved again for every
+/// new angle. On light with many directions, give the sensor a
+/// `taffeta_coatings::EntranceLut` instead: the same film, tabulated once.
+///
+/// - **Resolution.** 128 angle intervals and 2 nm steps are recommended. On a
+///   30° cone the plane field of a single hit is then within `1.2e-4` of the solved
+///   film's, and signal, Stokes map and ledger within `6e-5` of the incident power
+///   (`tests/sensor_film_table.rs`). Halving both steps divides the error by about
+///   four.
+/// - **Media.** Tabulate from the scene's medium into [`Self::medium`]. The same
+///   two media serve light from both sides.
+/// - **Outside the table.** Another angle, wavelength or medium is an error, and
+///   the map stays as it was. Nothing is clamped or solved silently.
+///
+/// A plain `CoatingLut` works only for light arriving on the front and only on a
+/// medium that does not absorb. Its back side is light that *leaves* the sensor
+/// medium, which is not what a sensor asks, so it refuses.
 #[derive(Debug, Clone)]
 pub struct SensorResponse {
     /// The interface: [`FresnelCoating`](taffeta_core::coating::FresnelCoating)

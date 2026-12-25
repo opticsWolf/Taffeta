@@ -18,11 +18,13 @@ use numpy::{
 use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyIterator;
+use taffeta::coatings::EntranceLut;
 use taffeta::core::coating::FresnelCoating;
 use taffeta::core::nalgebra::Complex;
 use taffeta::core::polarization::{JonesMatrix, Stokes};
 use taffeta::waveguide as engine;
 
+use crate::coatings::{Registry, Stack};
 use crate::convert::{array1, array1_i64, array2, array2_flat, complex2};
 use crate::error;
 use crate::irradiance::{MapGrid, SubBin};
@@ -307,6 +309,43 @@ impl SensorResponse {
         Self {
             inner: engine::SensorResponse::new(Arc::new(FresnelCoating), medium.handle()),
         }
+    }
+
+    /// The film `stack` on `medium`, tabulated once instead of solved for every
+    /// new angle.
+    ///
+    /// `outside` is the scene's medium in front of the detector. Light may arrive
+    /// from either side, and `medium` may absorb. A hit outside the wavelength
+    /// range is an error.
+    ///
+    /// # Errors
+    /// [`CoatingError`][crate::error::CoatingError] if the grid is unusable or the
+    /// film cannot be solved.
+    #[staticmethod]
+    #[pyo3(signature = (stack, registry, outside, medium, wavelength_range_nm, angle_intervals = 128))]
+    fn tabulated(
+        py: Python<'_>,
+        stack: &Stack,
+        registry: &Registry,
+        outside: &Material,
+        medium: &Material,
+        wavelength_range_nm: (f64, f64, f64),
+        angle_intervals: usize,
+    ) -> PyResult<Self> {
+        let (stack, registry) = (stack.inner().clone(), registry.inner().clone());
+        let (outside, medium) = (outside.handle(), medium.handle());
+        let (first, last, step) = wavelength_range_nm;
+        let table = py
+            .detach(|| {
+                EntranceLut::build(stack, registry, &*outside, &*medium, |grid| {
+                    grid.wavelength_range_nm(first, last, step)
+                        .angle_intervals(angle_intervals)
+                })
+            })
+            .map_err(error::coating)?;
+        Ok(Self {
+            inner: engine::SensorResponse::new(Arc::new(table), medium),
+        })
     }
 
     fn __repr__(&self) -> String {

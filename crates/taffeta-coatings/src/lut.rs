@@ -619,6 +619,7 @@ pub struct CoatingLutBuilder<'a> {
     target_error: Option<f64>,
     target_phase_error: Option<f64>,
     max_nodes: usize,
+    front_only: bool,
 }
 
 impl<'a> CoatingLutBuilder<'a> {
@@ -738,6 +739,23 @@ impl<'a> CoatingLutBuilder<'a> {
         self
     }
 
+    /// Tabulates the front side alone: light from the front medium into the back
+    /// one.
+    ///
+    /// The back medium may then absorb. A two-sided table cannot be built on an
+    /// absorbing medium, because its back side is light that starts there. A
+    /// query from the back is outside this table.
+    #[must_use]
+    pub fn front_only(mut self) -> Self {
+        self.front_only = true;
+        self
+    }
+
+    /// The sides this table solves.
+    fn sides(&self) -> &'static [usize] {
+        if self.front_only { &[FRONT] } else { &[FRONT, BACK] }
+    }
+
     /// Solves the grid, measures the interpolation error and returns the table.
     ///
     /// Two solves per side per round: one over the nodes, one over the cell
@@ -769,7 +787,11 @@ impl<'a> CoatingLutBuilder<'a> {
             // solves `n_front → n_back` and side 1 the other way round.
             let critical = [
                 critical_band(&media[FRONT], &media[BACK]),
-                critical_band(&media[BACK], &media[FRONT]),
+                if self.front_only {
+                    None
+                } else {
+                    critical_band(&media[BACK], &media[FRONT])
+                },
             ];
             // Idempotent: the critical nodes of an earlier round are kept, and
             // a round that widens the band adds the new ones.
@@ -815,6 +837,7 @@ impl<'a> CoatingLutBuilder<'a> {
                         target_phase_error: self.target_phase_error,
                         target_met: met,
                         refinements: rounds,
+                        sides: self.sides().len(),
                         fallbacks: AtomicU64::new(0),
                         exact: NavetteCoating::new(self.stack.clone(), self.registry.clone()),
                     };
@@ -934,14 +957,14 @@ impl<'a> CoatingLutBuilder<'a> {
         let n_cos = cos_values.len();
         let n_wav = wavelengths.len();
         let n_nodes = n_cos * n_wav;
-        let mut amplitudes = vec![Index::new(0.0, 0.0); n_nodes * CHANNELS * 2];
-        let mut powers = vec![0.0_f64; n_nodes * CHANNELS * 2];
+        let mut amplitudes = vec![Index::new(0.0, 0.0); n_nodes * CHANNELS * self.sides().len()];
+        let mut powers = vec![0.0_f64; n_nodes * CHANNELS * self.sides().len()];
         // cos θ = 0 is the endpoint the solver takes as sin θ = 1, and it
         // answers the limit there (`r_s = −1`, `r_p = +1`); no offset is needed.
         let sin_theta: Vec<f64> = cos_values.iter().map(|c| (1.0 - c * c).max(0.0).sqrt()).collect();
         let chunk_wavs = (CHUNK_POINTS / n_cos.max(1)).max(1);
 
-        for side in [FRONT, BACK] {
+        for &side in self.sides() {
             let (incident, exit) = if side == FRONT {
                 (&media[FRONT], &media[BACK])
             } else {
@@ -1044,7 +1067,7 @@ impl<'a> CoatingLutBuilder<'a> {
         let mut missed = vec![false; n_mid_cos * n_mid_wav];
         let mut cell_error = vec![0.0_f64; n_mid_cos * n_mid_wav];
 
-        for side in [FRONT, BACK] {
+        for &side in self.sides() {
             let (incident, exit) = if side == FRONT {
                 (&mid_media[FRONT], &mid_media[BACK])
             } else {
@@ -1384,6 +1407,8 @@ struct LutTable {
     target_met: bool,
     /// Refinement rounds the builder ran.
     refinements: usize,
+    /// Tabulated sides: both, or the front alone.
+    sides: usize,
     /// Queries the table could not serve, shared by every clone.
     fallbacks: AtomicU64,
     /// The exact path, for the queries the table does not cover.
@@ -1401,11 +1426,15 @@ impl LutTable {
     /// [`Self::place`], which needs the media to compute it.
     #[inline]
     fn locate(&self, cos_i: f64, wavelength_nm: f64, front: bool) -> Option<Cell> {
+        let side = if front { FRONT } else { BACK };
+        if side >= self.sides {
+            return None;
+        }
         let cos_i = cos_i.abs().clamp(0.0, 1.0);
         let (i, _) = self.cos.cell(cos_i)?;
         let (j, fy) = self.wav_nm.cell(wavelength_nm)?;
         Some(Cell {
-            side: if front { FRONT } else { BACK },
+            side,
             i,
             j,
             fx: 0.0,
@@ -1658,6 +1687,7 @@ impl CoatingLut {
             target_error: None,
             target_phase_error: None,
             max_nodes: DEFAULT_MAX_NODES,
+            front_only: false,
         }
     }
 

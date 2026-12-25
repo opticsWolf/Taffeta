@@ -93,6 +93,7 @@
 
 mod catalogue;
 mod coating;
+mod entrance;
 mod error;
 mod lut;
 mod metal;
@@ -109,6 +110,7 @@ mod tests;
 
 pub use catalogue::CoatingCatalogue;
 pub use coating::{DEFAULT_CACHE_CAPACITY, NavetteCoating, NavetteSample};
+pub use entrance::EntranceLut;
 pub use error::CoatingError;
 pub use lut::{
     CoatingLut, CoatingLutBuilder, CriticalBand, DEFAULT_ANGLE_INTERVALS, DEFAULT_CRITICAL_NODES,

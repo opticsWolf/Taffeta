@@ -5578,6 +5578,25 @@ class SensorResponse:
     def uncoated(medium: Material) -> SensorResponse:
         """The bare surface of ``medium``, by the Fresnel equations."""
 
+    @staticmethod
+    def tabulated(
+        stack: LayerStack,
+        registry: MaterialRegistry,
+        outside: Material,
+        medium: Material,
+        wavelength_range_nm: tuple[float, float, float],
+        angle_intervals: int = 128,
+    ) -> SensorResponse:
+        """The film ``stack`` on ``medium``, tabulated once.
+
+        Prefer this to a :class:`Coating` when the light has many directions: a
+        ``Coating`` is solved again for every new angle. ``outside`` is the scene's
+        medium at the detector. Light may arrive from either side, and ``medium``
+        may absorb. ``wavelength_range_nm`` is first, last and step; 2 nm steps with
+        the default angles keep a hit within about 1e-4 of the solved film on a 30°
+        cone. A hit outside the range is a :class:`WaveguideError`.
+        """
+
 class Analyzer:
     """A passive polarization filter fixed in the detector's own ``(x, y)``."""
 
