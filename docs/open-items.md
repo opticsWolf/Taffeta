@@ -3,10 +3,6 @@
 As of 2026-12-25. Collected from the reports of all work since 0.2.0, which are all kept
 in this directory. The reports have the details; this list says what is still open.
 
-## Planned next
-
-- Merge `dev` and `dev_catalogue` when the generator work there is committed.
-
 ## Waiting for a quiet machine
 
 | Timing | Commands in |
@@ -34,8 +30,6 @@ in this directory. The reports have the details; this list says what is still op
 
 - `fresnel::power` ignores the extinction of the first medium: 2.5e-11 at `k = 3e-6`.
 - Paraxial aiming ignores a decentered stop, about 9 %. Real aiming is right.
-- The launch fix for rays at the rim of a concave front surface is only on
-  `dev_catalogue` (`40ef41b6`). The ghost analyses on `dev` work around it.
 - Crossing parts are found at their vertices only.
 
 **Tolerancing**
