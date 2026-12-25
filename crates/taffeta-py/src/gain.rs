@@ -630,7 +630,7 @@ impl AmplifiedPass {
     }
 }
 
-/// What came out of [`amplify`]. Energies in J.
+/// What came out of `amplify`. Energies in J.
 #[pyclass(module = "taffeta", name = "AmplifiedPulse", frozen)]
 pub struct AmplifiedPulse {
     inner: seq::AmplifiedPulse,
