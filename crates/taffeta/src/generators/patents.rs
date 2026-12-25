@@ -13,7 +13,8 @@ pub struct Patent {
     pub priority: Option<String>,
     /// When it was filed, in the same form.
     pub filed: Option<String>,
-    /// When it was published, in the same form.
+    /// When it was published, in the same form, or as a range such as `1957-12-12/1958-01-30` if only
+    /// the earliest and the latest possible date are known.
     pub published: Option<String>,
 }
 
@@ -43,13 +44,14 @@ impl Patent {
         (!dates.is_empty()).then_some(Value::Object(dates))
     }
 
-    /// How old it is: by its filing date, else its publication date, else its number.
+    /// How old it is: by its filing date, else its publication date, else its number. A range counts
+    /// by its latest date.
     #[must_use]
     pub fn age(&self) -> PatentAge {
         // A patent is published a year or more after its filing, so both fit the same limits.
-        let filed = year(self.filed.as_ref()).map(|year| year + 1);
+        let filed = years(self.filed.as_ref()).map(|(_, year)| year + 1);
         filed
-            .or_else(|| year(self.published.as_ref()))
+            .or_else(|| years(self.published.as_ref()).map(|(_, latest)| latest))
             .map_or_else(|| age(&self.number), of_year)
     }
 }
@@ -58,16 +60,21 @@ impl Patent {
 impl fmt::Display for Patent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.number)?;
-        match (year(self.published.as_ref()), year(self.filed.as_ref())) {
-            (Some(year), _) => write!(f, " ({year})"),
-            (None, Some(year)) => write!(f, " (filed {year})"),
+        match (years(self.published.as_ref()), years(self.filed.as_ref())) {
+            (Some((first, last)), _) if first < last => write!(f, " ({first}–{last})"),
+            (Some((year, _)), _) => write!(f, " ({year})"),
+            (None, Some((year, _))) => write!(f, " (filed {year})"),
             (None, None) => Ok(()),
         }
     }
 }
 
-fn year(date: Option<&String>) -> Option<u64> {
-    date?.get(..4)?.parse().ok()
+/// The first and the last year of a date or a range of dates.
+fn years(date: Option<&String>) -> Option<(u64, u64)> {
+    let date = date?;
+    let (first, last) = date.split_once('/').unwrap_or((date, date));
+    let year = |date: &str| date.get(..4)?.parse().ok();
+    Some((year(first)?, year(last)?))
 }
 
 /// The patents as text for a reader.
@@ -266,6 +273,16 @@ mod tests {
                 "US7218454 (2007)",
             ),
             (json!({"published": "2005"}), PatentAge::Early2000s, "US7218454 (2005)"),
+            (
+                json!({"published": "2001-12-12/2002-01-30"}),
+                PatentAge::Early2000s,
+                "US7218454 (2001–2002)",
+            ),
+            (
+                json!({"published": "1964-06-25/1964"}),
+                PatentAge::Classic,
+                "US7218454 (1964)",
+            ),
             (json!({"filed": "1999"}), PatentAge::Classic, "US7218454 (filed 1999)"),
             (Value::Null, PatentAge::Recent, "US7218454"),
         ] {
