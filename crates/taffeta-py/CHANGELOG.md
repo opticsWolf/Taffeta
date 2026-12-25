@@ -46,6 +46,9 @@ owner to take.
 - **A model glass is exported with its stated `nd` and `Vd`**, not with values computed from the
   fit, which differed in the last digits.
 
+- **Polarized re-weighting tables** keep total reflection total on a face with an ideal coating.
+  They applied the reflectance of the coating there and lost the rest.
+
 ### Tracing
 
 - **`TraceConfig.with_relative_cutoff()`** measures `energy_cutoff` against the launch weight,
@@ -54,7 +57,9 @@ owner to take.
 - **Glass can absorb along the path.** `System.with_bulk_absorption()` and
   `TraceConfig.with_bulk_absorption()` switch it on; it is off by default. Catalogue glasses use
   their measured internal transmittance, see `Material.bulk_extinction(wavelength_nm)`.
-  `BeamTracer` and the re-weighting do not include it yet, and control variates refuse it.
+  `BeamConfig(bulk_absorption=True)` does it for `BeamTracer`, its re-weighting tables and the
+  coherent detector; `PhasedBeamResult.slopes_per_mm()` tells how a footprint falls off. Control
+  variates follow the `TraceConfig`.
 
 ### Laser gain
 

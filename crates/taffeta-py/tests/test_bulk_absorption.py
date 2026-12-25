@@ -1,8 +1,9 @@
 """Glass that absorbs along the path, off by default.
 
 The physics is checked in Rust (`tests/bulk_absorption.rs` of the crates
-`taffeta`, `taffeta-seq` and `taffeta-waveguide`). Here the setting is shown to
-reach both tracers from Python, with the loss the data sheet states.
+`taffeta`, `taffeta-seq` and `taffeta-waveguide`, and `tests/beam_absorption.rs`
+of the last). Here the setting is shown to reach the tracers from Python, with
+the loss the data sheet states.
 """
 
 import math
@@ -94,3 +95,40 @@ def test_a_scene_absorbs_when_asked() -> None:
     tau = math.exp(-4.0 * math.pi * glass().bulk_extinction(NM) * LENGTH * 1e6 / NM)
     expected = (1.0 - r) * (1.0 - tau) / (1.0 - r * tau)
     assert batch.absorbed[0] == pytest.approx(expected, rel=1e-9)
+
+
+def test_beams_absorb_like_rays_and_fall_off_behind_a_wedge() -> None:
+    """A block whose exit face leans: the glass is thicker on one side."""
+    section = taffeta.PrismSection([(0.0, -10.0), (8.0, -10.0), (12.0, 10.0), (0.0, 10.0)])
+    air = taffeta.Material.constant("air", 1.0)
+    prism = taffeta.PrismBuilder(glass(), air, section).length_mm(20.0).build()
+    prism.add_detector(taffeta.Detector.at("eye", (30.0, 0.0, 0.0), 40.0, 40.0, (0.0, 90.0, 0.0)))
+
+    corners = [(-1.0, -2.0, -1.0), (-1.0, 2.0, -1.0), (-1.0, 2.0, 1.0), (-1.0, -2.0, 1.0)]
+    launch = taffeta.BeamLaunch(corners, (1.0, 0.0, 0.0), 300.0)
+    dark = taffeta.BeamConfig(bulk_absorption=True)
+    assert dark.bulk_absorption
+    assert not taffeta.BeamConfig().bulk_absorption
+    beams = taffeta.BeamTracer(dark).trace_field(prism, launch)
+
+    # Rays at Gauss points across the beam give its mean loss.
+    nodes, weights = np.polynomial.legendre.leggauss(12)
+    origins = np.column_stack([np.full(12, -1.0), 2.0 * nodes, np.full(12, 0.1)])
+    directions = np.tile([1.0, 0.0, 0.0], (12, 1))
+    config = taffeta.TraceConfig.deterministic().with_bulk_absorption()
+    rays = taffeta.Tracer(config).trace(prism, origins, directions, 300.0)
+    assert beams.absorbed > 0.5
+    for got, each in ((beams.delivered, rays.delivered), (beams.absorbed, rays.absorbed)):
+        assert got == pytest.approx(float(np.dot(weights, each)) / 2.0, rel=1e-6)
+
+    def slopes(bulk_absorption: bool) -> npt.NDArray[np.float64]:
+        config = taffeta.BeamConfig(
+            merge="none", polarized=True, bulk_absorption=bulk_absorption
+        )
+        lit = launch.with_field((0.0, 1.0, 0.0))
+        return taffeta.BeamTracer(config).trace_field_with_phase(prism, lit).slopes_per_mm()
+
+    # Fewer footprints than without: the faintest fall below the cutoff.
+    assert slopes(True).shape[1] == slopes(False).shape[1] == 2
+    assert np.all(slopes(False) == 0.0)
+    assert np.abs(slopes(True)).max() > 1e-3

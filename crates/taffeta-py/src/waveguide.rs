@@ -2406,8 +2406,9 @@ impl Config {
     /// Lets the media absorb along the path.
     ///
     /// The loss comes from `Material.bulk_extinction` and is booked as absorbed.
-    /// Scalar, polarized and hero traces follow it. `BeamTracer` and the
-    /// re-weighting do not take this setting, and control variates refuse it.
+    /// Scalar, polarized and hero traces follow it, and so do control variates,
+    /// whose control map must then absorb as well. `BeamTracer` and its
+    /// re-weighting take `BeamConfig(bulk_absorption=True)`.
     #[must_use]
     fn with_bulk_absorption(&self) -> Self {
         Self {

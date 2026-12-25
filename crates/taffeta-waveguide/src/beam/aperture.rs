@@ -67,6 +67,12 @@ fn ellipse_contour(cx: f64, cy: f64, rx: f64, ry: f64, n: usize) -> Vec<[f64; 2]
         .collect()
 }
 
+/// The regular polygon that stands for a disc, with the disc's area.
+pub(crate) fn circle_polygon(cx: f64, cy: f64, radius_mm: f64) -> Option<Poly2> {
+    let n = curve_vertex_count(radius_mm);
+    Poly2::from_outer(ellipse_contour(cx, cy, radius_mm, radius_mm, n))
+}
+
 /// Converts a clear (non-obscuration) [`Aperture`] into a local-frame [`Poly2`].
 ///
 /// Returns `None` if the aperture has zero or non-finite area. Note that this
@@ -109,8 +115,7 @@ pub(crate) fn aperture_to_poly(aperture: &Aperture) -> Option<Poly2> {
             if !(radius_mm.is_finite() && *radius_mm > 0.0) {
                 return None;
             }
-            let n = curve_vertex_count(*radius_mm);
-            Poly2::from_outer(ellipse_contour(cx, cy, *radius_mm, *radius_mm, n))
+            circle_polygon(cx, cy, *radius_mm)
         }
         ApertureShape::Elliptical {
             semi_axis_x_mm,

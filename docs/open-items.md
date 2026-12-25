@@ -5,8 +5,6 @@ in this directory. The reports have the details; this list says what is still op
 
 ## Planned next
 
-- Absorption inside glass for the beam tracer, then re-weighting, then control variates
-  ([report](bulk-absorption-report.md), section 6).
 - Merge `dev` and `dev_catalogue` when the generator work there is committed.
 
 ## Waiting for a quiet machine
@@ -18,7 +16,7 @@ in this directory. The reports have the details; this list says what is still op
 | Ghost routes through mirrors and gratings | [ghost report](ghost-analysis-report.md) |
 | Tolerancing with mounting errors | [mounting report](mounting-tolerances-report.md) |
 | Traces without gain against `ff8eed8f` | [laser gain report](laser-gain-report.md), section 9 |
-| Packets with absorption against packets without | [absorption report](bulk-absorption-report.md), section 3 |
+| Packets and beams with absorption against those without | [absorption report](bulk-absorption-report.md), section 3 |
 | `tests/test_overhead.py` of the Python binding | the test itself |
 
 ## Waiting for the owner or for data

@@ -3006,8 +3006,9 @@ class TraceConfig:
         """Lets the media absorb along the path.
 
         The loss comes from ``Material.bulk_extinction`` and is booked as absorbed.
-        Scalar, polarized and hero traces follow it. ``BeamTracer`` and the
-        re-weighting do not take this setting, and control variates refuse it."""
+        Scalar, polarized and hero traces follow it, and so do control variates,
+        whose control map must then absorb as well. ``BeamTracer`` and its
+        re-weighting take ``BeamConfig(bulk_absorption=True)``."""
 
     @property
     def bulk_absorption(self) -> bool:
@@ -6113,6 +6114,15 @@ class PhasedBeamResult:
         The shape is ``(vertices, 2)``.
         """
 
+    def slopes_per_mm(self) -> npt.NDArray[np.float64]:
+        """How fast the density of each footprint falls along the detector's x
+        and y, per mm, shape ``(n, 2)``.
+
+        The density is proportional to ``exp(-(sx * x + sy * y))``. It is uniform,
+        and the row zero, unless light crossed absorbing media between tilted
+        faces.
+        """
+
     def holes(self, index: int) -> list[npt.NDArray[np.float64]]:
         """The holes of one footprint, each as :meth:`polygon` gives the outline."""
 
@@ -7281,7 +7291,11 @@ class ColourMap:
 # =============================================================================
 
 class BeamConfig:
-    """Configuration for :class:`BeamTracer`."""
+    """Configuration for :class:`BeamTracer`.
+
+    With ``bulk_absorption`` the media absorb along the path, as
+    :meth:`TraceConfig.with_bulk_absorption` does for rays. The loss is booked as
+    absorbed, and the re-weighting tables of the tracer include it."""
     def __init__(
         self,
         energy_cutoff: float = 1e-12,
@@ -7291,6 +7305,7 @@ class BeamConfig:
         merge: str = "auto_geometry",
         polarized: bool = False,
         use_slab_fast_path: bool = True,
+        bulk_absorption: bool = False,
     ) -> None: ...
     @property
     def energy_cutoff(self) -> float: ...
@@ -7298,6 +7313,9 @@ class BeamConfig:
     def max_depth(self) -> int: ...
     @property
     def polarized(self) -> bool: ...
+    @property
+    def bulk_absorption(self) -> bool:
+        """Whether the media absorb along the path."""
 
 class BeamLaunch:
     """Plane-wave launch polygon for :class:`BeamTracer`."""

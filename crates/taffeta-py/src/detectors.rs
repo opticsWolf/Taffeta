@@ -173,6 +173,20 @@ impl PhasedBeamResult {
         ring(py, &self.footprint(index)?.0.polygon)
     }
 
+    /// How fast the density of each footprint falls along the detector's x and
+    /// y, per mm, shape `(n, 2)`.
+    ///
+    /// The density is proportional to `exp(−(sx·x + sy·y))`. It is uniform, and
+    /// the row zero, unless light crossed absorbing media between tilted faces.
+    fn slopes_per_mm(&self, py: Python<'_>) -> PyResult<Py<PyArray2<f64>>> {
+        let rows: Vec<Vec<f64>> = self
+            .inner
+            .detector_beams()
+            .map(|(beam, _)| beam.slope.to_vec())
+            .collect();
+        array2(py, &rows, 2)
+    }
+
     /// The holes of one footprint, each as `polygon` gives the outline.
     ///
     /// # Errors

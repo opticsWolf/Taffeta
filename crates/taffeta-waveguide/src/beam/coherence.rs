@@ -97,6 +97,7 @@ use taffeta_core::polarization::{Stokes, dot_real};
 
 use crate::beam::DetectorBeamPhase;
 use crate::beam::PhasedBeamResult;
+use crate::beam::decay::Decay;
 use crate::beam::poly::{MIN_AREA, Poly2, intersect_shapes};
 use crate::error::{Error, Result, positive};
 use crate::eyebox::detector_axes;
@@ -224,8 +225,11 @@ enum Group {
 #[derive(Debug, Clone)]
 struct FieldBeam {
     polygon: Poly2,
-    /// Complex field density in the detector frame, `E / sqrt(A)`.
+    /// Complex field density in the detector frame, `E / sqrt(A)`; where the
+    /// power falls off, its value at the brightest point.
     density: [Index; 2],
+    /// How the power falls off across the beam.
+    decay: Decay,
     phase: DetectorBeamPhase,
 }
 
@@ -233,8 +237,11 @@ struct FieldBeam {
 #[derive(Debug, Clone)]
 struct PowerBeam {
     polygon: Poly2,
-    area: f64,
-    /// Power per area.
+    /// How the power falls off across the beam.
+    decay: Decay,
+    /// The integral of `decay`; the area of a uniform beam.
+    measure: f64,
+    /// Power per area, where the beam is brightest.
     density: f64,
     /// Stokes vector of the whole beam in the detector frame.
     stokes: Option<Stokes>,
@@ -650,6 +657,11 @@ impl CoherenceDetector {
             if area <= MIN_AREA {
                 continue;
             }
+            let decay = Decay::on(&polygon, beam.slope);
+            let measure = decay.measure(&polygon);
+            if measure <= 0.0 {
+                continue;
+            }
             // The whole beam's field in the detector axes and its power: rotated
             // into the detector frame, or as the sensor is exposed to it.
             let (plane, power) = if let Some(sensor) = &self.sensor {
@@ -670,7 +682,7 @@ impl CoherenceDetector {
                 let exposed = exposure.field.intensity() * share;
                 let [x0, x1] = [self.extent_x_mm.0, self.extent_x_mm.1];
                 let [y0, y1] = [self.extent_y_mm.0, self.extent_y_mm.1];
-                let missed = (area - polygon.rect_overlap_area(x0, x1, y0, y1)).max(0.0) / area;
+                let missed = (measure - decay.rect_measure(&polygon, x0, x1, y0, y1)).max(0.0) / measure;
                 let booked = &mut out.booked;
                 booked.incident += beam.power;
                 booked.response_loss += exposure.response_loss * share;
@@ -692,8 +704,9 @@ impl CoherenceDetector {
             match &mut out.beams {
                 PreparedBeams::Power(beams) => beams.push(PowerBeam {
                     polygon,
-                    area,
-                    density: power / area,
+                    decay,
+                    measure,
+                    density: power / measure,
                     stokes: plane.map(|[x, y]| Stokes::from_sp(x, y)),
                 }),
                 PreparedBeams::Field(beams) => {
@@ -705,10 +718,11 @@ impl CoherenceDetector {
                     let Some([x, y]) = plane else {
                         continue;
                     };
-                    let per_area = 1.0 / area.sqrt();
+                    let per_area = 1.0 / measure.sqrt();
                     beams.push(FieldBeam {
                         polygon,
                         density: [x * per_area, y * per_area],
+                        decay,
                         phase: *phase,
                     });
                 }
@@ -775,12 +789,12 @@ impl CoherenceDetector {
                     #[allow(clippy::cast_precision_loss)]
                     let cx0 = self.extent_x_mm.0 + ix as f64 * dx;
                     let cx1 = cx0 + dx;
-                    let overlap = beam.polygon.rect_overlap_area(cx0, cx1, cy0, cy1);
+                    let overlap = beam.decay.rect_measure(&beam.polygon, cx0, cx1, cy0, cy1);
                     if overlap > 0.0 {
                         let idx = row + ix;
                         self.energy[idx] += beam.density * overlap;
                         if let Some(stokes) = beam.stokes {
-                            let weight = overlap / beam.area;
+                            let weight = overlap / beam.measure;
                             self.stokes[idx].s0 += stokes.s0 * weight;
                             self.stokes[idx].s1 += stokes.s1 * weight;
                             self.stokes[idx].s2 += stokes.s2 * weight;
@@ -845,7 +859,7 @@ impl CoherenceDetector {
                 let mut new_clips: Vec<(&FieldBeam, Vec<Poly2>)> = Vec::new();
                 for (index, _) in new_in_row.iter().filter(|(_, xs)| xs.contains(&ix)) {
                     let beam = &new[*index];
-                    let overlap = beam.polygon.rect_overlap_area(x0, x1, y0, y1);
+                    let overlap = beam.decay.rect_measure(&beam.polygon, x0, x1, y0, y1);
                     if overlap <= 0.0 {
                         continue;
                     }
@@ -894,9 +908,16 @@ impl CoherenceDetector {
             CoherenceMode::PartiallyCoherent { spectral_width_nm } => Some(spectral_width_nm),
             CoherenceMode::Coherent | CoherenceMode::Incoherent => None,
         };
-        a.phase
-            .path_difference(&b.phase)
-            .mutual_coherence(polygon, centroid, wavelength_nm, spectral_width_nm)
+        let path = a.phase.path_difference(&b.phase);
+        // Fields fall off half as fast as powers.
+        let (fall_a, fall_b) = (a.decay.slope(), b.decay.slope());
+        let damping = [0.5 * (fall_a[0] + fall_b[0]), 0.5 * (fall_a[1] + fall_b[1])];
+        let coherence = path.mutual_coherence(polygon, centroid, wavelength_nm, spectral_width_nm, damping);
+        if damping == [0.0; 2] && a.decay.is_uniform() {
+            coherence
+        } else {
+            coherence * (-0.5 * (a.decay.exponent(centroid) + b.decay.exponent(centroid))).exp()
+        }
     }
 
     /// Delivered energy per detector cell, row-major `[iy * bins_x + ix]`.

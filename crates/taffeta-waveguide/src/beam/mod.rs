@@ -55,6 +55,14 @@
 //! [`Interaction::interact`](taffeta_core::Interaction::interact) with the
 //! exact [`Context`] the ray tracer builds.
 //!
+//! # Absorption
+//!
+//! With [`BeamConfig::with_bulk_absorption`] a beam loses light on its way
+//! through the media. The length of its rays is linear across it, so its
+//! density on a surface becomes an exponential of a linear function, and stays
+//! one. The beam carries the two numbers of that slope, and all powers and maps
+//! integrate it in closed form. Parallel faces do not change the slope.
+//!
 //! # The one approximation
 //!
 //! Rectangular and polygonal apertures are represented **exactly**. Curved
@@ -67,6 +75,7 @@
 
 mod aperture;
 pub mod coherence;
+mod decay;
 pub mod eyebox;
 mod merge;
 mod phase_integral;
@@ -95,6 +104,7 @@ use taffeta_core::polarization::{BeamFrame, ComplexField, JonesVector, Stokes, b
 use taffeta_core::snell::Side;
 use taffeta_core::{Hit, Surface, Vec3};
 
+use crate::beam::decay::{Arrival, BulkLoss, Run, measure_from_origin, slope_bins};
 use crate::beam::merge::{
     ArrPiece, Arrangement, DirectionClass, MediumTable, MergeKey, NormalClasses, basis_rotation_2x2, branch_jones_2x2,
     scale_stokes, transform_stokes,
@@ -297,7 +307,8 @@ pub struct PathSignature {
     /// Sparse `(event, count)` exponent vector, sorted by [`EventKey`].
     pub exponents: Vec<(EventKey, u32)>,
     /// Product of geometric area fractions across all aperture and region
-    /// splits along this path (independent of interaction efficiencies).
+    /// splits along this path (independent of interaction efficiencies). With
+    /// bulk absorption it includes the share of light the media let through.
     pub area_factor: f64,
     query_exponents: Vec<(SignatureEvent, u32)>,
     /// Whether this signature represents an exact monomial path (`false` when
@@ -437,6 +448,10 @@ pub struct Beam {
     pub wavelength_nm: f64,
     /// Total optical power carried by the beam.
     pub power: f64,
+    /// Slope of the density on the surface the beam leaves, in its local
+    /// coordinates and per mm: it falls as `exp(−slope·r)`. Zero for a uniform
+    /// beam; only bulk absorption changes it.
+    pub slope: [f64; 2],
     /// Polarization state when tracing in polarized mode.
     pub polarization: Option<BeamPolarization>,
     /// Number of interactions behind this beam.
@@ -481,7 +496,7 @@ impl Beam {
         Poly2::with_holes(outer, holes).map_or(0.0, |p| p.area())
     }
 
-    /// Power per unit cross-section area normal to [`Self::direction`].
+    /// Mean power per unit cross-section area normal to [`Self::direction`].
     #[must_use]
     pub fn power_density(&self) -> f64 {
         let area = self.cross_section_area();
@@ -519,6 +534,9 @@ pub struct BeamConfig {
     /// [`MergePolicy::None`]'s per-beam cutoff) instead of only to whole popped
     /// arrangements. Defaults to `true`.
     pub piece_cutoff: bool,
+    /// Whether the media absorb along the path; see
+    /// [`Self::with_bulk_absorption`]. Off by default.
+    pub bulk_absorption: bool,
 }
 
 impl Default for BeamConfig {
@@ -533,6 +551,7 @@ impl Default for BeamConfig {
             merge: MergePolicy::default(),
             union_equal_density: true,
             piece_cutoff: true,
+            bulk_absorption: false,
         }
     }
 }
@@ -604,6 +623,21 @@ impl BeamConfig {
     #[must_use]
     pub fn with_piece_cutoff(mut self, enabled: bool) -> Self {
         self.piece_cutoff = enabled;
+        self
+    }
+
+    /// Lets the media absorb along the path, as
+    /// [`TraceConfig::with_bulk_absorption`](crate::TraceConfig::with_bulk_absorption)
+    /// does for rays, from the launch plane on.
+    ///
+    /// The loss is exact, also where a tilted facet makes the path longer on
+    /// one side of the beam than on the other, and it is booked in
+    /// [`BeamResult::absorbed`]. The re-weighting tables of this tracer include
+    /// it. Light that leaves the scene pays nothing for its last run, and
+    /// neither does light that an absorbing rim takes in the slab fast path.
+    #[must_use]
+    pub fn with_bulk_absorption(mut self) -> Self {
+        self.bulk_absorption = true;
         self
     }
 }
@@ -736,6 +770,10 @@ pub struct DetectorBeam {
     pub holes: Vec<Vec<[f64; 2]>>,
     /// Optical power delivered by this beam footprint.
     pub power: f64,
+    /// Slope of its density in local coordinates, per mm: the density falls as
+    /// `exp(−slope·r)`. Zero for a uniform footprint; only bulk absorption
+    /// changes it.
+    pub slope: [f64; 2],
     /// World-frame electric field removed at the detector in polarized mode.
     pub field: Option<ComplexField>,
     /// Stokes vector in the detector hit's `(ŝ, p̂_in)` pair in polarized mode.
@@ -849,7 +887,8 @@ pub struct BeamResult {
     pub input: f64,
     /// Power removed at [`SurfaceRole::Detector`] surfaces.
     pub delivered: f64,
-    /// Power removed at [`SurfaceRole::Optical`] surfaces.
+    /// Power removed at [`SurfaceRole::Optical`] surfaces, and in the media with
+    /// [`BeamConfig::with_bulk_absorption`].
     pub absorbed: f64,
     /// Power removed at [`SurfaceRole::Edge`] side walls.
     pub edge: f64,
@@ -1022,6 +1061,51 @@ impl<'a> BeamTracer<'a> {
         self.slab_fast.is_some()
     }
 
+    /// The absorption of the media at a wavelength, if it is switched on and
+    /// there is any.
+    fn bulk_loss(&self, wavelength_nm: f64) -> Result<Option<BulkLoss>> {
+        if self.config.bulk_absorption {
+            BulkLoss::of(self.scene, wavelength_nm)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// A beam on its way from surface `from`, or from the launch polygon.
+    fn run<'l>(
+        &self,
+        loss: &'l BulkLoss,
+        from: Option<usize>,
+        polygon: &[Vec3],
+        slope: [f64; 2],
+        direction: Vec3,
+    ) -> Option<Run<'l>> {
+        if let Some(id) = from {
+            let frame = &self.scene.surfaces()[id].surface.frame;
+            return Some(Run::leaving(loss, frame, slope, direction));
+        }
+        if polygon.len() < 3 {
+            return None;
+        }
+        let (start, normal) = polygon_plane(polygon, &direction);
+        Some(Run::launch(loss, start, normal, direction))
+    }
+
+    /// A world polygon in the coordinates of the surface it lies on.
+    fn on_surface(&self, from: Option<usize>, outer: &[Vec3], holes: &[Vec<Vec3>]) -> Option<Poly2> {
+        let frame = &self.scene.surfaces()[from?].surface.frame;
+        let local = |contour: &[Vec3]| -> Vec<[f64; 2]> {
+            contour
+                .iter()
+                .map(|p| {
+                    let p = frame.to_local_point(*p);
+                    [p.x, p.y]
+                })
+                .collect()
+        };
+        Poly2::with_holes(local(outer), holes.iter().map(|hole| local(hole)).collect())
+    }
+
     /// Traces a single plane-wave field launch through the planar scene.
     ///
     /// # Errors
@@ -1067,6 +1151,7 @@ impl<'a> BeamTracer<'a> {
     ) -> Result<BeamResult> {
         let cfg = self.config;
         let abs_cutoff = cfg.energy_cutoff * launch.power;
+        let loss = self.bulk_loss(launch.wavelength_nm)?;
 
         let init_pol = if cfg.polarized {
             match launch.polarization {
@@ -1097,6 +1182,7 @@ impl<'a> BeamTracer<'a> {
                 direction: launch.direction,
                 wavelength_nm: launch.wavelength_nm,
                 power: launch.power,
+                slope: [0.0; 2],
                 polarization: init_pol,
                 depth: 0,
                 tir_count: 0,
@@ -1120,7 +1206,10 @@ impl<'a> BeamTracer<'a> {
             }
             out.beams_traced += 1;
 
-            let prop = self
+            let run = loss
+                .as_ref()
+                .and_then(|loss| self.run(loss, beam.from, &beam.polygon, beam.slope, beam.direction));
+            let mut prop = self
                 .slab_fast
                 .as_ref()
                 .and_then(|fast| {
@@ -1136,6 +1225,15 @@ impl<'a> BeamTracer<'a> {
                         beam.from,
                     )
                 });
+            if let Some(run) = &run {
+                run.share_out(
+                    self.scene,
+                    &self.planes,
+                    beam.slope,
+                    || self.on_surface(beam.from, &beam.polygon, &beam.holes),
+                    &mut prop,
+                );
+            }
             if prop.escaped_fraction > 0.0 {
                 out.escaped += beam.power * prop.escaped_fraction;
             }
@@ -1147,7 +1245,7 @@ impl<'a> BeamTracer<'a> {
             }
 
             for piece in prop.pieces {
-                let piece_power = beam.power * piece.area_fraction;
+                let mut piece_power = beam.power * piece.area_fraction;
                 if piece_power <= 0.0 {
                     continue;
                 }
@@ -1165,6 +1263,19 @@ impl<'a> BeamTracer<'a> {
                     out.escaped += piece_power;
                     continue;
                 };
+                let arrival = run
+                    .as_ref()
+                    .map_or(Arrival::CLEAR, |run| run.arrive(self.scene, &piece));
+                if run.is_some() {
+                    let left = piece_power * arrival.kept;
+                    out.absorbed += piece_power - left;
+                    piece_power = left;
+                    if piece_power <= 0.0 {
+                        continue;
+                    }
+                }
+                // Share of the beam's power that reaches the surface here.
+                let piece_share = piece.area_fraction * arrival.kept;
                 let local_dir = surface.frame.to_local_direction(beam.direction).normalize();
                 let front_face = local_dir.z > 0.0;
                 let local_normal = if front_face {
@@ -1203,7 +1314,7 @@ impl<'a> BeamTracer<'a> {
                 out.max_depth = out.max_depth.max(beam.depth + 1);
 
                 let mut piece_sig = beam.signature.clone();
-                piece_sig.record_area_fraction(piece.area_fraction);
+                piece_sig.record_area_fraction(piece_share);
 
                 let world_outer: Vec<Vec3> = piece
                     .local_poly
@@ -1239,7 +1350,7 @@ impl<'a> BeamTracer<'a> {
                         f
                     } else {
                         let mut f = pol.field.unwrap_or_else(ComplexField::zeros);
-                        let scale = piece.area_fraction.max(0.0).sqrt();
+                        let scale = piece_share.max(0.0).sqrt();
                         for z in f.iter_mut() {
                             *z *= scale;
                         }
@@ -1285,6 +1396,7 @@ impl<'a> BeamTracer<'a> {
                                 direction: out_dir,
                                 wavelength_nm: beam.wavelength_nm,
                                 power: child_power,
+                                slope: arrival.slope,
                                 polarization: Some(BeamPolarization {
                                     field: Some(child_field),
                                     pending_jones: None,
@@ -1317,6 +1429,7 @@ impl<'a> BeamTracer<'a> {
                                     polygon: piece.local_poly.outer,
                                     holes: piece.local_poly.holes,
                                     power: removed,
+                                    slope: arrival.slope,
                                     field: Some(incident),
                                     stokes: Some(stokes),
                                     signature: piece_sig,
@@ -1368,6 +1481,7 @@ impl<'a> BeamTracer<'a> {
                                 direction: out_dir,
                                 wavelength_nm: beam.wavelength_nm,
                                 power: child_power,
+                                slope: arrival.slope,
                                 polarization: None,
                                 depth: beam.depth + 1,
                                 tir_count: beam.tir_count + u32::from(is_tir),
@@ -1388,6 +1502,7 @@ impl<'a> BeamTracer<'a> {
                                     polygon: piece.local_poly.outer,
                                     holes: piece.local_poly.holes,
                                     power: removed,
+                                    slope: arrival.slope,
                                     field: None,
                                     stokes: None,
                                     signature: piece_sig,
@@ -1658,6 +1773,7 @@ impl<'a> BeamTracer<'a> {
         let track_sig = policy.tracks_signature();
         let is_auto = policy.is_auto();
         let abs_cutoff = cfg.energy_cutoff * launch.power;
+        let loss = self.bulk_loss(launch.wavelength_nm)?;
 
         let launch_pol = if cfg.polarized {
             match launch.polarization {
@@ -1707,6 +1823,9 @@ impl<'a> BeamTracer<'a> {
             out.beams_split += launch_prop.pieces.len() - 1;
         }
 
+        let launch_run = loss
+            .as_ref()
+            .and_then(|loss| self.run(loss, None, &launch.polygon, [0.0; 2], launch.direction));
         let launch_dir_class = DirectionClass::launch();
         let launch_canon = cross_section_basis(&launch.direction);
         let launch_field_pow = match launch_pol {
@@ -1755,6 +1874,7 @@ impl<'a> BeamTracer<'a> {
             let hit_af = if track_sig { hit.area_fraction } else { 0.0 };
             self.process_merged_hit(
                 hit,
+                launch_run.as_ref(),
                 launch.direction,
                 launch_canon,
                 &launch_dir_class,
@@ -1851,6 +1971,11 @@ impl<'a> BeamTracer<'a> {
             }
 
             let in_canon = cross_section_basis(&direction);
+            // All pieces of an arrangement have the slope of its key.
+            let slope = pieces[0].slope;
+            let run = loss
+                .as_ref()
+                .and_then(|loss| self.run(loss, Some(from_id), &[], slope, direction));
 
             if let Some(fast) = &self.slab_fast {
                 let t_vis = std::time::Instant::now();
@@ -1899,10 +2024,13 @@ impl<'a> BeamTracer<'a> {
                 let t_hits = std::time::Instant::now();
                 for (piece, prop_opt) in pieces.into_iter().zip(props) {
                     let piece_total_power = piece.power();
-                    let Some(prop) = prop_opt else {
+                    let Some(mut prop) = prop_opt else {
                         out.escaped += piece_total_power;
                         continue;
                     };
+                    if let Some(run) = &run {
+                        run.share_out(self.scene, &self.planes, slope, || Some(piece.poly.clone()), &mut prop);
+                    }
                     if prop.escaped_fraction > 0.0 {
                         out.escaped += piece_total_power * prop.escaped_fraction;
                     }
@@ -1924,14 +2052,15 @@ impl<'a> BeamTracer<'a> {
                         }
                         let hit_stokes = piece
                             .stokes_density
-                            .map(|sd| scale_stokes(sd, piece.area * hit.area_fraction));
+                            .map(|sd| scale_stokes(sd, piece.measure * hit.area_fraction));
                         let hit_af = if track_sig {
-                            piece.area_factor_density * piece.area * hit.area_fraction
+                            piece.area_factor_density * piece.measure * hit.area_fraction
                         } else {
                             0.0
                         };
                         self.process_merged_hit(
                             hit,
+                            run.as_ref(),
                             direction,
                             in_canon,
                             &dir_class,
@@ -1976,10 +2105,13 @@ impl<'a> BeamTracer<'a> {
                         continue;
                     };
                     let t_v = std::time::Instant::now();
-                    let prop = vis.propagate_uv(&uv);
+                    let mut prop = vis.propagate_uv(&uv);
                     #[allow(clippy::cast_possible_truncation)]
                     {
                         out.visibility_ns += t_v.elapsed().as_nanos() as u64;
+                    }
+                    if let Some(run) = &run {
+                        run.share_out(self.scene, &self.planes, slope, || Some(piece.poly.clone()), &mut prop);
                     }
                     if prop.escaped_fraction > 0.0 {
                         out.escaped += piece_total_power * prop.escaped_fraction;
@@ -2003,14 +2135,15 @@ impl<'a> BeamTracer<'a> {
                         }
                         let hit_stokes = piece
                             .stokes_density
-                            .map(|sd| scale_stokes(sd, piece.area * hit.area_fraction));
+                            .map(|sd| scale_stokes(sd, piece.measure * hit.area_fraction));
                         let hit_af = if track_sig {
-                            piece.area_factor_density * piece.area * hit.area_fraction
+                            piece.area_factor_density * piece.measure * hit.area_fraction
                         } else {
                             0.0
                         };
                         self.process_merged_hit(
                             hit,
+                            run.as_ref(),
                             direction,
                             in_canon,
                             &dir_class,
@@ -2043,13 +2176,14 @@ impl<'a> BeamTracer<'a> {
     fn process_merged_hit(
         &self,
         hit: crate::beam::visibility::HitPiece,
+        run: Option<&Run<'_>>,
         in_dir: Vec3,
         in_canon: (Vec3, Vec3),
         in_dir_class: &DirectionClass,
         wavelength_nm: f64,
-        piece_power: f64,
-        piece_stokes_canon: Option<Stokes>,
-        piece_area_factor: f64,
+        mut piece_power: f64,
+        mut piece_stokes_canon: Option<Stokes>,
+        mut piece_area_factor: f64,
         in_sig_exps: Option<&[(SignatureEvent, u32)]>,
         depth: u32,
         tir_count: u32,
@@ -2068,6 +2202,19 @@ impl<'a> BeamTracer<'a> {
             out.escaped += piece_power;
             return Ok(());
         };
+        let mut slope = [0.0; 2];
+        if let Some(run) = run {
+            let arrival = run.arrive(self.scene, &hit);
+            let left = piece_power * arrival.kept;
+            out.absorbed += piece_power - left;
+            piece_power = left;
+            piece_stokes_canon = piece_stokes_canon.map(|stokes| scale_stokes(stokes, arrival.kept));
+            piece_area_factor *= arrival.kept;
+            slope = arrival.slope;
+            if piece_power <= 0.0 {
+                return Ok(());
+            }
+        }
         let local_dir = surface.frame.to_local_direction(in_dir).normalize();
         let front_face = local_dir.z > 0.0;
         let local_normal = if front_face {
@@ -2102,7 +2249,13 @@ impl<'a> BeamTracer<'a> {
             out.escaped += piece_power;
             return Ok(());
         }
-        let inv_hit_area = 1.0 / hit_area;
+        let hit_measure = measure_from_origin(&hit.local_poly, slope);
+        if !hit_measure.is_normal() {
+            out.cutoff += piece_power;
+            out.beams_culled += 1;
+            return Ok(());
+        }
+        let inv_hit_area = 1.0 / hit_measure;
 
         if branches.len() > 1 {
             out.beams_split += branches.len() - 1;
@@ -2151,11 +2304,13 @@ impl<'a> BeamTracer<'a> {
                     outgoing_side,
                     direction_class: child_dir_class,
                     signature_exponents: child_sig_exps,
+                    slope: slope_bins(slope),
                 };
                 let child_stokes_density = scale_stokes(child_stokes, inv_hit_area);
                 let is_tir = branch.kind == BranchKind::TotalInternalReflection;
                 if let Some(arr_piece) = ArrPiece::new(
                     hit.local_poly.clone(),
+                    slope,
                     child_power * inv_hit_area,
                     Some(child_stokes_density),
                     piece_area_factor * inv_hit_area,
@@ -2182,6 +2337,7 @@ impl<'a> BeamTracer<'a> {
                             polygon: hit.local_poly.outer,
                             holes: hit.local_poly.holes,
                             power: removed,
+                            slope,
                             field: None,
                             stokes: Some(det_stokes),
                             signature,
@@ -2228,10 +2384,12 @@ impl<'a> BeamTracer<'a> {
                     outgoing_side,
                     direction_class: child_dir_class,
                     signature_exponents: child_sig_exps,
+                    slope: slope_bins(slope),
                 };
                 let is_tir = branch.kind == BranchKind::TotalInternalReflection;
                 if let Some(arr_piece) = ArrPiece::new(
                     hit.local_poly.clone(),
+                    slope,
                     child_power * inv_hit_area,
                     None,
                     piece_area_factor * inv_hit_area,
@@ -2253,6 +2411,7 @@ impl<'a> BeamTracer<'a> {
                             polygon: hit.local_poly.outer,
                             holes: hit.local_poly.holes,
                             power: removed,
+                            slope,
                             field: None,
                             stokes: None,
                             signature,
@@ -2626,12 +2785,14 @@ mod tests {
             outgoing_side: true,
             direction_class: DirectionClass::launch(),
             signature_exponents: None,
+            slope: [0; 2],
         };
         let piece = |width: f64, power: f64| {
             let poly = aperture_to_poly(&Aperture::rectangular(width / 2.0, 1.0))
                 .ok_or_else(|| Error::InvalidParameter("rectangle".into()))?;
             let density = power / poly.area();
-            ArrPiece::new(poly, density, None, 0.0).ok_or_else(|| Error::InvalidParameter("empty piece".into()))
+            ArrPiece::new(poly, [0.0; 2], density, None, 0.0)
+                .ok_or_else(|| Error::InvalidParameter("empty piece".into()))
         };
         let (width, tiny) = (3.6e-14, 1e-28);
 
@@ -2666,6 +2827,7 @@ mod tests {
             polygon: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
             holes: Vec::new(),
             power,
+            slope: [0.0; 2],
             field: None,
             stokes: None,
             signature: PathSignature::new(),
@@ -2730,6 +2892,7 @@ mod tests {
             polygon: verts,
             holes: Vec::new(),
             power: ngon_area,
+            slope: [0.0; 2],
             field: None,
             stokes: None,
             signature: PathSignature::new(),
@@ -2913,11 +3076,15 @@ mod tests {
         let r1 = Poly2::rect(0.0, 2.0, 0.0, 1.0).ok_or_else(|| Error::InvalidParameter("r1".into()))?;
         let r2 = Poly2::rect(1.0, 3.0, 0.0, 1.0).ok_or_else(|| Error::InvalidParameter("r2".into()))?;
         assert_eq!(
-            arr.deposit(ArrPiece::new(r1, 2.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("p1".into()))?),
+            arr.deposit(
+                ArrPiece::new(r1, [0.0; 2], 2.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("p1".into()))?
+            ),
             0.0
         );
         assert_eq!(
-            arr.deposit(ArrPiece::new(r2, 3.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("p2".into()))?),
+            arr.deposit(
+                ArrPiece::new(r2, [0.0; 2], 3.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("p2".into()))?
+            ),
             0.0
         );
         // Total power = 2.0 * 2.0 + 3.0 * 2.0 = 10.0 across 3 disjoint strips:
@@ -2931,8 +3098,8 @@ mod tests {
         let mut arr2 = Arrangement::default();
         let a = Poly2::rect(0.0, 1.0, 0.0, 2.0).ok_or_else(|| Error::InvalidParameter("a".into()))?;
         let b = Poly2::rect(1.0, 2.0, 0.0, 2.0).ok_or_else(|| Error::InvalidParameter("b".into()))?;
-        arr2.deposit(ArrPiece::new(a, 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("pa".into()))?);
-        arr2.deposit(ArrPiece::new(b, 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("pb".into()))?);
+        arr2.deposit(ArrPiece::new(a, [0.0; 2], 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("pa".into()))?);
+        arr2.deposit(ArrPiece::new(b, [0.0; 2], 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("pb".into()))?);
         assert_eq!(arr2.len(), 2);
         let saved = arr2.union_equal_density(true);
         assert_eq!(saved, 1);
@@ -2988,8 +3155,12 @@ mod tests {
             .ok_or_else(|| Error::InvalidParameter("p1".into()))?;
         let p2 = Poly2::from_outer(vec![[2.0, 1.0], [0.0, 1.0], [0.0, 0.0], [2.0 + 1e-13, 0.0]])
             .ok_or_else(|| Error::InvalidParameter("p2".into()))?;
-        arr.deposit_raw(ArrPiece::new(p1, 2.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("a1".into()))?);
-        arr.deposit_raw(ArrPiece::new(p2, 3.0, None, 0.25).ok_or_else(|| Error::InvalidParameter("a2".into()))?);
+        arr.deposit_raw(
+            ArrPiece::new(p1, [0.0; 2], 2.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("a1".into()))?,
+        );
+        arr.deposit_raw(
+            ArrPiece::new(p2, [0.0; 2], 3.0, None, 0.25).ok_or_else(|| Error::InvalidParameter("a2".into()))?,
+        );
         let stats = arr.auto_merge(true, true);
         assert_eq!(stats.exact_coincidence_merges, 1);
         assert_eq!(stats.overlays_accepted, 0);
@@ -3001,8 +3172,12 @@ mod tests {
         let mut arr2 = Arrangement::default();
         let r1 = Poly2::rect(0.0, 2.0, 0.0, 1.0).ok_or_else(|| Error::InvalidParameter("r1".into()))?;
         let r2 = Poly2::rect(1.0, 3.0, 0.0, 1.0).ok_or_else(|| Error::InvalidParameter("r2".into()))?;
-        arr2.deposit_raw(ArrPiece::new(r1, 2.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("b1".into()))?);
-        arr2.deposit_raw(ArrPiece::new(r2, 5.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("b2".into()))?);
+        arr2.deposit_raw(
+            ArrPiece::new(r1, [0.0; 2], 2.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("b1".into()))?,
+        );
+        arr2.deposit_raw(
+            ArrPiece::new(r2, [0.0; 2], 5.0, None, 0.5).ok_or_else(|| Error::InvalidParameter("b2".into()))?,
+        );
         let stats2 = arr2.auto_merge(false, true);
         assert_eq!(stats2.exact_coincidence_merges, 0);
         assert_eq!(stats2.overlays_accepted, 0);
@@ -3014,8 +3189,12 @@ mod tests {
         let mut arr3 = Arrangement::default();
         let t1 = Poly2::rect(0.0, 1.0, 0.0, 2.0).ok_or_else(|| Error::InvalidParameter("t1".into()))?;
         let t2 = Poly2::rect(1.0, 2.0, 0.0, 2.0).ok_or_else(|| Error::InvalidParameter("t2".into()))?;
-        arr3.deposit_raw(ArrPiece::new(t1, 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("c1".into()))?);
-        arr3.deposit_raw(ArrPiece::new(t2, 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("c2".into()))?);
+        arr3.deposit_raw(
+            ArrPiece::new(t1, [0.0; 2], 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("c1".into()))?,
+        );
+        arr3.deposit_raw(
+            ArrPiece::new(t2, [0.0; 2], 1.5, None, 0.25).ok_or_else(|| Error::InvalidParameter("c2".into()))?,
+        );
         let stats3 = arr3.auto_merge(true, true);
         assert_eq!(stats3.overlays_accepted, 1);
         assert_eq!(stats3.overlays_rejected, 0);

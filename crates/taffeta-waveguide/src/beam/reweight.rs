@@ -46,6 +46,7 @@ use taffeta_core::polarization::{
 use taffeta_core::snell::Side;
 use taffeta_core::{Coating, Hit, Vec3};
 
+use crate::beam::decay::{Arrival, Decay};
 use crate::beam::merge::{scale_stokes, transform_stokes};
 use crate::beam::poly::{MIN_AREA, Poly2};
 use crate::beam::visibility::propagate_beam;
@@ -608,7 +609,8 @@ impl ScalarReweightTable {
                         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                         let iy_end = (((by1 - extent_y.0) * inv_dy).ceil().max(0.0) as usize).min(ny);
 
-                        let factor_per_area = af / area;
+                        let decay = Decay::on(&poly, beam.slope);
+                        let factor_per_area = af / decay.measure(&poly);
                         let cell_map = &mut mono_cells[m_idx];
                         for iy in iy_start..iy_end {
                             #[allow(clippy::cast_precision_loss)]
@@ -619,7 +621,7 @@ impl ScalarReweightTable {
                                 #[allow(clippy::cast_precision_loss)]
                                 let cx0 = extent_x.0 + ix as f64 * dx;
                                 let cx1 = cx0 + dx;
-                                let overlap = poly.rect_overlap_area(cx0, cx1, cy0, cy1);
+                                let overlap = decay.rect_measure(&poly, cx0, cx1, cy0, cy1);
                                 if overlap > 0.0 {
                                     #[allow(clippy::cast_possible_truncation)]
                                     let cid = (row + ix) as u32;
@@ -1250,8 +1252,10 @@ impl PolarizedReweightTable {
                 } else {
                     // Coating with no complex amplitudes (e.g. IdealCoating):
                     // scalar sqrt(weight) on both s and p channels, matching
-                    // `branch_amplitudes`.
-                    let r_amp = Index::new(power.r().max(0.0).sqrt(), 0.0);
+                    // `branch_amplitudes`. Total reflection has the weight one
+                    // whatever power split the coating states.
+                    let r = if q.has_tir { 1.0 } else { power.r().max(0.0) };
+                    let r_amp = Index::new(r.sqrt(), 0.0);
                     let t_amp = Index::new(power.t().max(0.0).sqrt(), 0.0);
                     ((r_amp, r_amp), (t_amp, t_amp))
                 }
@@ -1277,6 +1281,12 @@ impl PolarizedReweightTable {
     /// Uses the prefix-deduplicated tree (one 2×2 diagonal-times-rotation
     /// multiply per tree edge) and 2×2 coherency-matrix transport `C' = J C J†`
     /// at the detector leaves.
+    ///
+    /// `wavelength_nm` is that of the coatings. Directions, and the absorption of
+    /// the media if the trace had it, stay those of
+    /// [`Self::base_wavelength_nm`]; where they differ between wavelengths,
+    /// [`Self::is_dispersive`] is set and [`SpectralPolarizedReweightTable`] is
+    /// the one to use.
     ///
     /// # Errors
     /// [`Error::InvalidParameter`] if `source` is invalid, `wavelength_nm` is
@@ -1735,7 +1745,9 @@ impl BeamTracer<'_> {
         let cfg = self.config;
         let abs_cutoff = cfg.energy_cutoff * launch.power;
 
-        let is_dispersive = scene_is_dispersive(self.scene, &[launch.wavelength_nm, 450.0, 650.0]);
+        let loss = self.bulk_loss(launch.wavelength_nm)?;
+        // The loss is part of the table and belongs to one wavelength.
+        let is_dispersive = loss.is_some() || scene_is_dispersive(self.scene, &[launch.wavelength_nm, 450.0, 650.0]);
         let (target_default, target_regions) = scene_coatability(self.scene);
 
         #[allow(clippy::cast_precision_loss)]
@@ -1751,6 +1763,7 @@ impl BeamTracer<'_> {
             direction: Vec3,
             wavelength_nm: f64,
             power: f64,
+            slope: [f64; 2],
             area_factor: f64,
             depth: u32,
             from: Option<usize>,
@@ -1804,6 +1817,7 @@ impl BeamTracer<'_> {
             direction: launch.direction,
             wavelength_nm: launch.wavelength_nm,
             power: launch.power,
+            slope: [0.0; 2],
             area_factor: 1.0,
             depth: 0,
             from: None,
@@ -1817,7 +1831,10 @@ impl BeamTracer<'_> {
                 continue;
             }
 
-            let prop = self
+            let run = loss
+                .as_ref()
+                .and_then(|loss| self.run(loss, beam.from, &beam.polygon, beam.slope, beam.direction));
+            let mut prop = self
                 .slab_fast
                 .as_ref()
                 .and_then(|fast| {
@@ -1833,13 +1850,26 @@ impl BeamTracer<'_> {
                         beam.from,
                     )
                 });
+            if let Some(run) = &run {
+                run.share_out(
+                    self.scene,
+                    &self.planes,
+                    beam.slope,
+                    || self.on_surface(beam.from, &beam.polygon, &beam.holes),
+                    &mut prop,
+                );
+            }
 
             for piece in prop.pieces {
-                let piece_power = beam.power * piece.area_fraction;
+                let arrival = run
+                    .as_ref()
+                    .map_or(Arrival::CLEAR, |run| run.arrive(self.scene, &piece));
+                let piece_share = piece.area_fraction * arrival.kept;
+                let piece_power = beam.power * piece_share;
                 if piece_power <= 0.0 {
                     continue;
                 }
-                let piece_af = beam.area_factor * piece.area_fraction;
+                let piece_af = beam.area_factor * piece_share;
                 if interactions >= cfg.max_interactions {
                     record_cut(beam.node_id, piece_af);
                     continue;
@@ -2027,6 +2057,7 @@ impl BeamTracer<'_> {
                             direction: out_dir,
                             wavelength_nm: beam.wavelength_nm,
                             power: child_power,
+                            slope: arrival.slope,
                             area_factor: piece_af,
                             depth: beam.depth + 1,
                             from: Some(id),
@@ -2082,7 +2113,8 @@ impl BeamTracer<'_> {
                             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                             let iy_end = (((by1 - extent_y.0) * inv_dy).ceil().max(0.0) as usize).min(ny);
 
-                            let factor_per_area = eff_af / area;
+                            let decay = Decay::on(&poly, arrival.slope);
+                            let factor_per_area = eff_af / decay.measure(&poly);
                             let cmap = &mut leaf_cells[l_idx];
                             for iy in iy_start..iy_end {
                                 #[allow(clippy::cast_precision_loss)]
@@ -2093,7 +2125,7 @@ impl BeamTracer<'_> {
                                     #[allow(clippy::cast_precision_loss)]
                                     let cx0 = extent_x.0 + ix as f64 * dx;
                                     let cx1 = cx0 + dx;
-                                    let overlap = poly.rect_overlap_area(cx0, cx1, cy0, cy1);
+                                    let overlap = decay.rect_measure(&poly, cx0, cx1, cy0, cy1);
                                     if overlap > 0.0 {
                                         #[allow(clippy::cast_possible_truncation)]
                                         let cid = (row + ix) as u32;
@@ -2216,7 +2248,11 @@ impl BeamTracer<'_> {
         }
         validate_grid(extent_x, extent_y, nx, ny)?;
         let wls: Vec<f64> = samples.iter().map(|&(wl, _)| wl).collect();
-        let dispersive = scene_is_dispersive(self.scene, &wls);
+        // Absorption differs between wavelengths even where the indices do not.
+        let mut dispersive = scene_is_dispersive(self.scene, &wls);
+        for &wl in &wls {
+            dispersive |= self.bulk_loss(wl)?.is_some();
+        }
 
         let inner = if dispersive {
             let tables: Vec<PolarizedReweightTable> = samples

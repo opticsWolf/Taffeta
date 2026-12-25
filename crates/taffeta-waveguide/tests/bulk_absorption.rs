@@ -23,10 +23,8 @@ use taffeta_core::interaction::{Absorbing, Refractive};
 use taffeta_core::polarization::JonesVector;
 use taffeta_core::sampling::HeroWavelengths;
 use taffeta_core::{Aperture, Frame, Material, Ray, Surface, Vec3};
-use taffeta_gain::{GainError, GainMedium, HostLoss, PlacedGain};
-use taffeta_waveguide::{
-    Error, HeroConfig, HeroRay, Scene, SceneGain, SceneSurface, Side, TraceConfig, TraceResult, Tracer,
-};
+use taffeta_gain::{GainMedium, HostLoss, PlacedGain};
+use taffeta_waveguide::{HeroConfig, HeroRay, Scene, SceneGain, SceneSurface, Side, TraceConfig, TraceResult, Tracer};
 
 const N: f64 = 1.5;
 const LENGTH: f64 = 4.0;
@@ -223,12 +221,4 @@ fn a_pumped_element_loses_its_host_loss_once() {
         near(result.delivered, series(factor).0, "transmitted");
         near(result.imbalance(), 0.0, "ledger");
     }
-}
-
-#[test]
-fn control_variates_refuse_absorption() {
-    let scene = plate(1e-5);
-    let cfg = deterministic().with_bulk_absorption();
-    let result = Tracer::new(&scene, &cfg).trace_cv(&[ray(0.0)], &JonesVector::linear_horizontal());
-    assert!(matches!(result, Err(Error::Gain(GainError::Unsupported(_)))));
 }

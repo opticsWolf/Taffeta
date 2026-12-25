@@ -409,7 +409,7 @@ right column to become work.
 | | damage thresholds | material data is available |
 | Speed | PGO for Linux arm64 and macOS wheels | native training machines are available |
 | | cloud-in-cell Stokes deposit, M1b for reflective arrays | it becomes the bottleneck |
-| Bulk absorption | built as an option for both tracers, see the [report](bulk-absorption-report.md). The beam tracer, re-weighting and control variates do not include it | planned next, in that order |
+| Bulk absorption | built as an option for every tracer, see the [report](bulk-absorption-report.md). A re-weighting table keeps the absorption it was traced with | a design study that varies the glass or its thickness without a new trace |
 | | `fresnel::power` drops the extinction coefficient of the first medium; 2.5e-11 at `k = 3e-6` | an absorbing first medium |
 | Laser gain | saturation in the non-sequential tracer, a document's scenario in a scene | a pumped scene that needs them |
 | | timing of the passive traces against `ff8eed8f` (commands in the report, section 9) | the machine is quiet |

@@ -391,8 +391,10 @@ impl TraceConfig {
     ///
     /// Scalar, polarized and hero traces follow it, with or without
     /// differentials. A ray that leaves the scene through no surface has no
-    /// length for its last run and pays nothing there. The beam tracer and the
-    /// re-weighting do not take this setting, and control variates refuse it.
+    /// length for its last run and pays nothing there. Control variates follow it
+    /// too; their control map must then come from a trace that absorbs as well.
+    /// The beam tracer and its re-weighting tables have their own switch,
+    /// [`BeamConfig::with_bulk_absorption`](crate::BeamConfig::with_bulk_absorption).
     #[must_use]
     pub fn with_bulk_absorption(mut self) -> Self {
         self.bulk_absorption = true;

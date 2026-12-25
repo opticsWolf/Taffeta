@@ -8,6 +8,10 @@
 //! - [`gaussian_phase`] gives `∫ exp(-ΔL²/2L_c²) exp(i k·r) dA` by quadrature
 //!   along the gradient.
 //!
+//! Behind media that absorb, both beams can fall off across the polygon. The
+//! integrand then has a further factor `exp(-d·r)`, which makes the wave vector
+//! of the first form complex and the chords of the second one weighted.
+//!
 //! Both take the polygon relative to a local origin, and leave the constant
 //! phase of `L₀` to the caller. Polygons may be concave and may have holes.
 
@@ -78,12 +82,13 @@ impl LinearPath {
         origin: [f64; 2],
         wavelength_nm: f64,
         spectral_width_nm: Option<f64>,
+        damping: [f64; 2],
     ) -> Index {
         let lambda_mm = wavelength_nm * 1e-6;
         let k = self.gradient.map(|slope| TAU * slope / lambda_mm);
         let carrier = Index::from_polar(1.0, self.carrier_phase(origin, lambda_mm));
         let Some(width) = spectral_width_nm else {
-            return carrier * linear_phase(polygon, origin, k);
+            return carrier * damped_phase(polygon, origin, k, damping);
         };
         let offset = self.at(origin);
         // Largest path variation from the origin.
@@ -96,10 +101,20 @@ impl LinearPath {
         // is a constant; that includes parallel beams.
         if reach == 0.0 || (offset.abs() + 0.5 * reach) * reach <= f64::EPSILON * length * length {
             let weight = gaussian_coherence_weight(offset, wavelength_nm, width);
-            return carrier * weight * linear_phase(polygon, origin, k);
+            return carrier * weight * damped_phase(polygon, origin, k, damping);
         }
         let weight = |path: f64| gaussian_coherence_weight(path, wavelength_nm, width);
-        carrier * gaussian_phase(polygon, origin, self.gradient, offset, lambda_mm, length, weight)
+        carrier
+            * gaussian_phase(
+                polygon,
+                origin,
+                self.gradient,
+                offset,
+                lambda_mm,
+                length,
+                damping,
+                weight,
+            )
     }
 }
 
@@ -129,6 +144,59 @@ fn linear_phase(polygon: &Poly2, origin: [f64; 2], k: [f64; 2]) -> Index {
     } else {
         edge_series(polygon, origin, k, kappa)
     }
+}
+
+/// `∫ exp((i k − damping)·(r − origin)) dA` over `polygon`: [`linear_phase`] with
+/// the complex wave vector `k + i·damping`, by the same two forms.
+fn damped_phase(polygon: &Poly2, origin: [f64; 2], k: [f64; 2], damping: [f64; 2]) -> Index {
+    if damping == [0.0; 2] {
+        return linear_phase(polygon, origin, k);
+    }
+    let q = [Index::new(k[0], damping[0]), Index::new(k[1], damping[1])];
+    let phase = |r: [f64; 2]| q[0] * r[0] + q[1] * r[1];
+    let turn = |r: [f64; 2]| q[0] * r[1] - q[1] * r[0];
+    let square = q[0] * q[0] + q[1] * q[1];
+    let (mut kappa, mut fan, mut flux, mut brightest) = (0.0_f64, 0.0, 0.0, 0.0_f64);
+    for edge in edges(polygon, origin) {
+        kappa = kappa.max(phase(edge.a).norm());
+        fan += 0.5 * cross(edge.a, edge.b).abs();
+        flux += turn(edge.delta).norm();
+        brightest = brightest.max(-dot(damping, edge.a));
+    }
+    let i = Index::new(0.0, 1.0);
+    if fan * kappa.exp() > flux * brightest.exp() / square.norm() {
+        let mut sum = Index::new(0.0, 0.0);
+        for edge in edges(polygon, origin) {
+            let half = phase(edge.delta) * 0.5;
+            let sinc = if half.norm() < 1e-4 {
+                Index::new(1.0, 0.0) - half * half / 6.0
+            } else {
+                half.sin() / half
+            };
+            sum += (i * (phase(edge.a) + phase(edge.b)) * 0.5).exp() * turn(edge.delta) * sinc;
+        }
+        return -i * sum / square;
+    }
+    let mut terms = 1_u32;
+    let mut size = 1.0;
+    while size > 0.01 * f64::EPSILON {
+        size *= kappa / f64::from(terms);
+        terms += 1;
+    }
+    let mut total = Index::new(0.0, 0.0);
+    for edge in edges(polygon, origin) {
+        let (a, b) = (i * phase(edge.a), i * phase(edge.b));
+        let (mut homogeneous, mut power) = (Index::new(1.0, 0.0), Index::new(1.0, 0.0));
+        let (mut factorial, mut sum) = (0.5, Index::new(0.0, 0.0));
+        for n in 0..terms {
+            sum += homogeneous * factorial;
+            power *= b;
+            homogeneous = a * homogeneous + power;
+            factorial /= f64::from(n + 3);
+        }
+        total += sum * cross(edge.a, edge.b);
+    }
+    total
 }
 
 /// `-i/|k|² Σ (k × Δ) exp(i k·m) sinc(k·Δ/2)` over the edges `Δ` with midpoints
@@ -182,11 +250,13 @@ fn edge_series(polygon: &Poly2, origin: [f64; 2], k: [f64; 2], kappa: f64) -> In
 }
 
 /// `∫ weight(offset + g·s) exp(i 2π g·s/λ) dA` over `polygon`, `s = r − origin`,
-/// for a Gaussian `weight` of coherence length `length`.
+/// for a Gaussian `weight` of coherence length `length`, times
+/// `exp(−damping·s)`.
 ///
 /// Lines of equal path cross the polygon along chords. The chord length is
 /// linear between neighbouring vertices along the gradient, so each such piece
 /// is a smooth integral in one dimension.
+#[allow(clippy::too_many_arguments)]
 fn gaussian_phase(
     polygon: &Poly2,
     origin: [f64; 2],
@@ -194,12 +264,15 @@ fn gaussian_phase(
     offset: f64,
     lambda_mm: f64,
     length: f64,
+    damping: [f64; 2],
     weight: impl Fn(f64) -> f64,
 ) -> Index {
     let slope = gradient[0].hypot(gradient[1]);
     let along = gradient.map(|g| g / slope);
     let across = [-along[1], along[0]];
     let wave_number = TAU * slope / lambda_mm;
+    let damped = damping != [0.0; 2];
+    let (fall_along, fall_across) = (dot(along, damping), dot(across, damping));
     // The stretch where the weight matters.
     let window = [(-offset - WINDOW * length) / slope, (-offset + WINDOW * length) / slope];
 
@@ -241,6 +314,19 @@ fn gaussian_phase(
                 .map(|(a, b, sign)| sign * (a[1] + (b[1] - a[1]) * ((s - a[0]) / (b[0] - a[0]))))
                 .sum()
         };
+        // The same chord, weighted with the damping: ∫ exp(−fall·t) dt up to
+        // each side in place of t.
+        let damped_chord = |s: f64| -> f64 {
+            let sum: f64 = active
+                .iter()
+                .map(|(a, b, sign)| {
+                    let t = a[1] + (b[1] - a[1]) * ((s - a[0]) / (b[0] - a[0]));
+                    let x = -fall_across * t;
+                    sign * if x == 0.0 { t } else { t * x.exp_m1() / x }
+                })
+                .sum();
+            sum * (-fall_along * s).exp()
+        };
         let (chord_start, chord_end) = (chord(start), chord(end));
         let path = (to - from) * slope;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -254,7 +340,11 @@ fn gaussian_phase(
             for (node, node_weight) in GAUSS_16 {
                 for s in [middle - half * node, middle + half * node] {
                     let share = (s - start) / (end - start);
-                    let height = chord_start + (chord_end - chord_start) * share;
+                    let height = if damped {
+                        damped_chord(s)
+                    } else {
+                        chord_start + (chord_end - chord_start) * share
+                    };
                     sum += Index::from_polar(node_weight * height * weight(offset + slope * s), wave_number * s);
                 }
             }

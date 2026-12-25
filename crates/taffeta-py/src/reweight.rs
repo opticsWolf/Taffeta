@@ -122,7 +122,9 @@ impl BeamConfig {
         merge="auto_geometry",
         polarized=false,
         use_slab_fast_path=true,
+        bulk_absorption=false,
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         energy_cutoff: f64,
         max_depth: u32,
@@ -131,6 +133,7 @@ impl BeamConfig {
         merge: &str,
         polarized: bool,
         use_slab_fast_path: bool,
+        bulk_absorption: bool,
     ) -> PyResult<Self> {
         let policy = parse_merge_policy(merge)?;
         let mut cfg = SeqBeamConfig::default()
@@ -142,6 +145,9 @@ impl BeamConfig {
             .with_slab_fast_path(use_slab_fast_path);
         if let Some(id) = eyebox {
             cfg = cfg.with_eyebox(id);
+        }
+        if bulk_absorption {
+            cfg = cfg.with_bulk_absorption();
         }
         Ok(Self { inner: cfg })
     }
@@ -159,6 +165,12 @@ impl BeamConfig {
     #[getter]
     fn polarized(&self) -> bool {
         self.inner.polarized
+    }
+
+    /// Whether the media absorb along the path.
+    #[getter]
+    fn bulk_absorption(&self) -> bool {
+        self.inner.bulk_absorption
     }
 }
 

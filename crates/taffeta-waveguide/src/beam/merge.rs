@@ -19,6 +19,7 @@ use taffeta_core::polarization::Stokes;
 use taffeta_core::snell::Side;
 
 use crate::beam::SignatureEvent;
+use crate::beam::decay::measure_from_origin;
 use crate::beam::poly::{MIN_AREA, Poly2, bbox_overlaps, difference_shapes, intersect_shapes, union_shapes};
 use crate::beam::visibility::{PlanarSurface, shapes_bbox};
 
@@ -326,6 +327,9 @@ pub(crate) struct MergeKey {
     /// Sorted `PathSignature` exponent vector when `MergePolicy::Signature` is
     /// active, or `None` under `MergePolicy::Geometry`.
     pub(super) signature_exponents: Option<Rc<Vec<(SignatureEvent, u32)>>>,
+    /// Slope of the density on the surface after absorption, binned: zero for
+    /// a uniform beam. Beams of different slopes cannot be added to one.
+    pub(crate) slope: [i64; 2],
 }
 
 /// One disjoint polygon piece inside a pending [`Arrangement`], stored in the
@@ -338,6 +342,11 @@ pub(crate) struct ArrPiece {
     pub(crate) bbox: [f64; 4],
     /// Cached polygon area in mm².
     pub(crate) area: f64,
+    /// Slope of all densities on the surface: they fall as `exp(−slope·r)`,
+    /// with `r` from the surface's origin, where their values are taken.
+    pub(crate) slope: [f64; 2],
+    /// Integral of that exponential over the polygon; the area without a slope.
+    pub(crate) measure: f64,
     /// Optical power per unit local surface area (W/mm²).
     pub(crate) power_density: f64,
     /// Optional Stokes density (Stokes/mm²) in the canonical `(u_d, v_d)`
@@ -381,12 +390,14 @@ impl ArrPiece {
     /// [`MIN_AREA`].
     pub(crate) fn new(
         poly: Poly2,
+        slope: [f64; 2],
         power_density: f64,
         stokes_density: Option<Stokes>,
         area_factor_density: f64,
     ) -> Option<Self> {
         let area = poly.area();
-        if area <= MIN_AREA {
+        let measure = measure_from_origin(&poly, slope);
+        if area <= MIN_AREA || !measure.is_normal() {
             return None;
         }
         let bbox = poly.bbox();
@@ -394,6 +405,8 @@ impl ArrPiece {
             poly,
             bbox,
             area,
+            slope,
+            measure,
             power_density,
             stokes_density,
             area_factor_density,
@@ -404,13 +417,15 @@ impl ArrPiece {
     /// relative to `ref_area`.
     fn new_non_sliver(
         poly: Poly2,
+        slope: [f64; 2],
         ref_area: f64,
         power_density: f64,
         stokes_density: Option<Stokes>,
         area_factor_density: f64,
     ) -> Option<Self> {
         let area = poly.area();
-        if is_sliver(&poly, area, ref_area) {
+        let measure = measure_from_origin(&poly, slope);
+        if is_sliver(&poly, area, ref_area) || !measure.is_normal() {
             return None;
         }
         let bbox = poly.bbox();
@@ -418,6 +433,8 @@ impl ArrPiece {
             poly,
             bbox,
             area,
+            slope,
+            measure,
             power_density,
             stokes_density,
             area_factor_density,
@@ -433,7 +450,7 @@ impl ArrPiece {
     /// Total power carried by this piece.
     #[inline]
     pub(crate) fn power(&self) -> f64 {
-        self.power_density * self.area
+        self.power_density * self.measure
     }
 
     /// Scales all carried densities by `factor` (used for machine-precision
@@ -565,16 +582,16 @@ impl Arrangement {
             }
             if let Some(idx) = merged_into {
                 let dst = &mut exact_pieces[idx];
-                let inv_area = 1.0 / dst.area;
-                dst.power_density = (dst.power() + inc.power()) * inv_area;
+                let inv_measure = 1.0 / dst.measure;
+                dst.power_density = (dst.power() + inc.power()) * inv_measure;
                 dst.area_factor_density =
-                    (dst.area_factor_density * dst.area + inc.area_factor_density * inc.area) * inv_area;
+                    (dst.area_factor_density * dst.measure + inc.area_factor_density * inc.measure) * inv_measure;
                 if let (Some(ds), Some(is)) = (&mut dst.stokes_density, inc.stokes_density) {
-                    let s_dst = scale_stokes(*ds, dst.area);
-                    let s_inc = scale_stokes(is, inc.area);
+                    let s_dst = scale_stokes(*ds, dst.measure);
+                    let s_inc = scale_stokes(is, inc.measure);
                     let mut sum = s_dst;
                     sum.add(&s_inc);
-                    *ds = scale_stokes(sum, inv_area);
+                    *ds = scale_stokes(sum, inv_measure);
                 }
                 stats.exact_coincidence_merges += 1;
             } else {
@@ -736,9 +753,14 @@ impl Arrangement {
 
             let ref_area = p.area.max(inc.area);
             for poly in p_only {
-                if let Some(ap) =
-                    ArrPiece::new_non_sliver(poly, ref_area, p.power_density, p.stokes_density, p.area_factor_density)
-                {
+                if let Some(ap) = ArrPiece::new_non_sliver(
+                    poly,
+                    p.slope,
+                    ref_area,
+                    p.power_density,
+                    p.stokes_density,
+                    p.area_factor_density,
+                ) {
                     touched_new.push(ap);
                 }
             }
@@ -746,7 +768,7 @@ impl Arrangement {
             let sum_stokes = add_opt_stokes(p.stokes_density, inc.stokes_density);
             let sum_af = p.area_factor_density + inc.area_factor_density;
             for poly in inter {
-                if let Some(ap) = ArrPiece::new_non_sliver(poly, ref_area, sum_density, sum_stokes, sum_af) {
+                if let Some(ap) = ArrPiece::new_non_sliver(poly, p.slope, ref_area, sum_density, sum_stokes, sum_af) {
                     touched_new.push(ap);
                 }
             }
@@ -762,6 +784,7 @@ impl Arrangement {
         for poly in remaining {
             if let Some(ap) = ArrPiece::new_non_sliver(
                 poly,
+                inc.slope,
                 inc.area,
                 inc.power_density,
                 inc.stokes_density,
@@ -869,21 +892,23 @@ impl Arrangement {
                 let mut total_stokes: Option<Stokes> = None;
                 for &i in &comp {
                     let p = &self.pieces[i];
-                    total_p += p.power_density * p.area;
-                    total_af += p.area_factor_density * p.area;
+                    total_p += p.power_density * p.measure;
+                    total_af += p.area_factor_density * p.measure;
                     if let Some(s) = p.stokes_density {
-                        let scaled = scale_stokes(s, p.area);
+                        let scaled = scale_stokes(s, p.measure);
                         total_stokes = add_opt_stokes(total_stokes, Some(scaled));
                     }
                 }
+                let slope = self.pieces[comp[0]].slope;
                 let union_area: f64 = unioned.iter().map(Poly2::area).sum();
-                if union_area > MIN_AREA {
-                    let avg_rho = total_p / union_area;
-                    let avg_af = total_af / union_area;
-                    let avg_stokes = total_stokes.map(|s| scale_stokes(s, 1.0 / union_area));
+                let union_measure: f64 = unioned.iter().map(|poly| measure_from_origin(poly, slope)).sum();
+                if union_area > MIN_AREA && union_measure.is_normal() {
+                    let avg_rho = total_p / union_measure;
+                    let avg_af = total_af / union_measure;
+                    let avg_stokes = total_stokes.map(|s| scale_stokes(s, 1.0 / union_measure));
                     let mut created = Vec::with_capacity(unioned.len());
                     for poly in unioned {
-                        if let Some(ap) = ArrPiece::new(poly, avg_rho, avg_stokes, avg_af) {
+                        if let Some(ap) = ArrPiece::new(poly, slope, avg_rho, avg_stokes, avg_af) {
                             created.push(ap);
                         }
                     }

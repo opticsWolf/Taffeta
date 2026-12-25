@@ -68,16 +68,30 @@ fn by_triangles(polygon: &Poly2, origin: [f64; 2], k: [f64; 2]) -> Index {
 
 /// The same with a weight on the path, by quadrature in both directions.
 fn weighted_by_triangles(polygon: &Poly2, origin: [f64; 2], path: &LinearPath, width_nm: f64, panels: u32) -> Index {
+    damped_by_triangles(polygon, origin, path, Some(width_nm), [0.0; 2], panels)
+}
+
+/// The same with the factor `exp(−damping·s)` as well.
+fn damped_by_triangles(
+    polygon: &Poly2,
+    origin: [f64; 2],
+    path: &LinearPath,
+    width_nm: Option<f64>,
+    damping: [f64; 2],
+    panels: u32,
+) -> Index {
     let rule = legendre_rule(24);
     let mut sum = Index::new(0.0, 0.0);
     let offset = path.at(origin);
     for edge in edges(polygon, origin) {
         let (p, q) = (dot(path.gradient, edge.a), dot(path.gradient, edge.b));
+        let (fall_p, fall_q) = (dot(damping, edge.a), dot(damping, edge.b));
         let inner = quadrature(panels, &rule, |x| {
             quadrature(panels, &rule, |y| {
                 let s = p * x + q * (1.0 - x) * y;
-                let weight = gaussian_coherence_weight(offset + s, LAMBDA_NM, width_nm);
-                Index::from_polar((1.0 - x) * weight, TAU * s / LAMBDA_MM)
+                let weight = width_nm.map_or(1.0, |width| gaussian_coherence_weight(offset + s, LAMBDA_NM, width));
+                let left = (-(fall_p * x + fall_q * (1.0 - x) * y)).exp();
+                Index::from_polar((1.0 - x) * weight * left, TAU * s / LAMBDA_MM)
             })
         });
         sum += inner * cross(edge.a, edge.b);
@@ -247,7 +261,7 @@ fn worst_partial_error(name: &str, polygon: &Poly2, origin: [f64; 2]) -> f64 {
                         constant: offset - dot(gradient, origin),
                         gradient,
                     };
-                    let got = path.mutual_coherence(polygon, origin, LAMBDA_NM, Some(width_nm));
+                    let got = path.mutual_coherence(polygon, origin, LAMBDA_NM, Some(width_nm), [0.0; 2]);
                     let carrier = Index::from_polar(1.0, TAU * offset / LAMBDA_MM);
                     let want = carrier * weighted_by_triangles(polygon, origin, &path, width_nm, 6);
                     let error = (got - want).norm() / polygon.area();
@@ -274,6 +288,44 @@ fn partial_coherence_matches_independent_quadrature() {
 }
 
 #[test]
+fn damped_fields_match_independent_quadrature() {
+    // From round-off up to a fall of e² across the shape, along the fringes,
+    // across them and in between.
+    std::thread::scope(|scope| {
+        for (name, polygon, origin) in shapes() {
+            scope.spawn(move || {
+                let mut worst = 0.0_f64;
+                for fall in [1e-12, 1e-6, 1e-3, 0.3, 2.0] {
+                    for angle in [0.0, 1.1, 1.1 + 0.5 * core::f64::consts::PI, 4.0] {
+                        let damping = [fall / SIDE * f64::cos(angle), fall / SIDE * f64::sin(angle)];
+                        for fringes in [0.0, 1e-7, 1e-3, 0.1, 0.4, 3.0, 12.0] {
+                            for width_nm in [None, Some(1e-12), Some(0.5), Some(20.0), Some(500.0)] {
+                                let offset = 0.3 * LAMBDA_MM;
+                                let gradient = wave_vector(fringes, 1.1).map(|k| k * LAMBDA_MM / TAU);
+                                let path = LinearPath {
+                                    constant: offset - dot(gradient, origin),
+                                    gradient,
+                                };
+                                let got = path.mutual_coherence(&polygon, origin, LAMBDA_NM, width_nm, damping);
+                                let carrier = Index::from_polar(1.0, TAU * offset / LAMBDA_MM);
+                                let want = carrier * damped_by_triangles(&polygon, origin, &path, width_nm, damping, 6);
+                                let error = (got - want).norm() / polygon.area();
+                                assert!(
+                                    error < 1e-12,
+                                    "{name}, fall {fall} at {angle}, {fringes} fringes, {width_nm:?} nm: {error:.3e}"
+                                );
+                                worst = worst.max(error);
+                            }
+                        }
+                    }
+                }
+                println!("{name}: {worst:.1e}");
+            });
+        }
+    });
+}
+
+#[test]
 fn partial_coherence_has_the_right_limits() {
     for (name, polygon, origin) in shapes() {
         let area = polygon.area();
@@ -283,7 +335,7 @@ fn partial_coherence_has_the_right_limits() {
                 constant: 0.4 - dot(gradient, origin),
                 gradient,
             };
-            let at = |width| path.mutual_coherence(&polygon, origin, LAMBDA_NM, width);
+            let at = |width| path.mutual_coherence(&polygon, origin, LAMBDA_NM, width, [0.0; 2]);
             let coherent = at(None);
             // A line so narrow that the weight is constant takes the closed form;
             // the next one is still integrated numerically.

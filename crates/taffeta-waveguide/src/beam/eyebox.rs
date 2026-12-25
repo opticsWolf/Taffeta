@@ -13,13 +13,15 @@
 use rayon::prelude::*;
 
 use crate::beam::DetectorBeam;
+use crate::beam::decay::Decay;
 use crate::beam::poly::{MIN_AREA, Poly2};
 
 /// Exact power collected by a circular eye pupil of `radius` (mm) centred at
 /// `centre = (cx, cy)` (mm) in the detector surface's local coordinates.
 ///
 /// Computes `Σ_b power_b · area(F_b ∩ disc(centre, radius)) / area(F_b)`
-/// using the exact closed-form circle–polygon intersection area.
+/// using the exact closed-form circle–polygon intersection area. A footprint
+/// with a slope is integrated over an equal-area polygon in place of the disc.
 #[must_use]
 pub fn pupil_power(detector_beams: &[DetectorBeam], centre: (f64, f64), radius: f64) -> f64 {
     if !(radius > 0.0 && radius.is_finite() && centre.0.is_finite() && centre.1.is_finite()) {
@@ -37,9 +39,10 @@ pub fn pupil_power(detector_beams: &[DetectorBeam], centre: (f64, f64), radius: 
         if area <= MIN_AREA {
             continue;
         }
-        let overlap = poly.circle_overlap_area(centre.0, centre.1, radius);
+        let decay = Decay::on(&poly, beam.slope);
+        let overlap = decay.circle_measure(&poly, centre.0, centre.1, radius);
         if overlap > 0.0 {
-            total += beam.power * (overlap / area).min(1.0);
+            total += beam.power * (overlap / decay.measure(&poly)).min(1.0);
         }
     }
     total
@@ -107,7 +110,8 @@ pub fn cell_map(
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let iy_end = (((by1 - extent_y.0) * inv_dy).ceil().max(0.0) as usize).min(ny);
 
-        let density = beam.power / area;
+        let decay = Decay::on(&poly, beam.slope);
+        let density = beam.power / decay.measure(&poly);
         for iy in iy_start..iy_end {
             #[allow(clippy::cast_precision_loss)]
             let cy0 = extent_y.0 + iy as f64 * dy;
@@ -117,7 +121,7 @@ pub fn cell_map(
                 #[allow(clippy::cast_precision_loss)]
                 let cx0 = extent_x.0 + ix as f64 * dx;
                 let cx1 = cx0 + dx;
-                let overlap = poly.rect_overlap_area(cx0, cx1, cy0, cy1);
+                let overlap = decay.rect_measure(&poly, cx0, cx1, cy0, cy1);
                 if overlap > 0.0 {
                     map[row + ix] += density * overlap;
                 }

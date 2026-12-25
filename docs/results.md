@@ -3761,4 +3761,10 @@ Things a later revision should pick up:
   off by default. Catalogue glasses use their measured internal transmittance: 10 mm of N-BK7
   transmit Schott's printed 0.292, 0.967 and 0.998 at 300, 350 and 546 nm within 1.5e-3.
   The packets carry it and agree with the scalar loop to 1e-12; their speed with it is not
-  measured. The beam tracer and the re-weighting do not include it.
+  measured.
+- The beam tracer includes that absorption exactly, also behind tilted facets, where a beam
+  leaves the glass brighter on one side. Its density agrees with single rays to 1e-10 or
+  better at every hit in a plate, two wedges and a block with tilted mirrors. Merging, the
+  coherent detector, the re-weighting tables and the control variates carry it. Not timed.
+- Polarized re-weighting tables applied the reflectance of an ideal coating where light is
+  totally reflected. They now keep the full reflection, as the traces do.

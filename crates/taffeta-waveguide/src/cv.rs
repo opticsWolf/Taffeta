@@ -838,19 +838,14 @@ impl Tracer<'_> {
             .collect()
     }
 
-    /// Refuses a pumped scene and bulk absorption. The expectation of the control
-    /// comes from a beam trace or a map that knows nothing of either, so the
-    /// corrected estimate would be biased.
+    /// Refuses a pumped scene. The expectation of the control comes from a beam
+    /// trace or a map that knows nothing of gain, so the corrected estimate would
+    /// be biased. Bulk absorption acts on the target and the control alike; the
+    /// control map must then come from a trace with absorption as well.
     fn refuse_gain(&self) -> Result<()> {
         if self.gain.is_some() {
             return Err(taffeta_gain::GainError::Unsupported(
                 "control variates do not carry gain; use the plain or polarized trace".into(),
-            )
-            .into());
-        }
-        if self.config.bulk_absorption {
-            return Err(taffeta_gain::GainError::Unsupported(
-                "control variates do not carry bulk absorption; use the plain or polarized trace".into(),
             )
             .into());
         }
@@ -986,6 +981,22 @@ impl Tracer<'_> {
                 out.target_escaped += f_energy;
                 continue;
             };
+            if cfg.bulk_absorption
+                && let Some((pass, _)) = self.medium_pass(
+                    id,
+                    hit.global.front_face,
+                    (&item.ray.origin, &hit.global.point),
+                    item.ray.wavelength_nm,
+                    0.0,
+                )?
+            {
+                // The arithmetic of the polarized loop, so that both draw alike.
+                let booked = pass.apply(f_energy);
+                out.target_absorbed += booked.absorbed;
+                f_energy = booked.energy;
+                g_energy *= pass.factor();
+                field *= taffeta_core::fresnel::Index::new(pass.factor().sqrt(), 0.0);
+            }
             let scene_surface = &self.scene.surfaces()[id];
             let (n1, n2) = scene_surface.media(hit.global.front_face, item.ray.wavelength_nm);
             check_indices(n1, n2)?;
@@ -1069,7 +1080,12 @@ impl Tracer<'_> {
                                 direction: child.direction,
                                 ..item.ray
                             };
-                            plan_roulette(self.scene, cfg, &probe, id, candidates, None)?
+                            let plan = plan_roulette(self.scene, cfg, &probe, id, candidates, None)?;
+                            if cfg.bulk_absorption {
+                                plan.with_gain::<true>()
+                            } else {
+                                plan
+                            }
                         } else {
                             Worth::Draw
                         };
