@@ -82,6 +82,14 @@ pub enum BlockReason {
         /// Index of the absorbing surface.
         surface: usize,
     },
+    /// Real aiming found no ray to this pupil point on the stop. Usually none
+    /// exists (because of a miss or total internal reflection in front of the
+    /// stop), though in extreme fisheyes the search can miss a ray that does
+    /// exist.
+    Unreachable {
+        /// Index of the stop surface.
+        surface: usize,
+    },
 }
 
 impl BlockReason {
@@ -92,7 +100,8 @@ impl BlockReason {
             Self::Miss { surface }
             | Self::Aperture { surface }
             | Self::Evanescent { surface }
-            | Self::Absorbed { surface } => *surface,
+            | Self::Absorbed { surface }
+            | Self::Unreachable { surface } => *surface,
         }
     }
 
@@ -104,6 +113,7 @@ impl BlockReason {
             Self::Aperture { .. } => "aperture",
             Self::Evanescent { .. } => "evanescent",
             Self::Absorbed { .. } => "absorbed",
+            Self::Unreachable { .. } => "unreachable",
         }
     }
 }
@@ -973,6 +983,8 @@ mod tests {
         assert_eq!(BlockReason::Aperture { surface: 1 }.name(), "aperture");
         assert_eq!(BlockReason::Evanescent { surface: 2 }.name(), "evanescent");
         assert_eq!(BlockReason::Absorbed { surface: 0 }.surface(), 0);
+        assert_eq!(BlockReason::Unreachable { surface: 4 }.surface(), 4);
+        assert_eq!(BlockReason::Unreachable { surface: 4 }.name(), "unreachable");
     }
 
     #[test]

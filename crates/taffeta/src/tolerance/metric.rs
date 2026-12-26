@@ -7,7 +7,7 @@ use taffeta_core::types::Vec2;
 use taffeta_seq::aiming::{AimingMode, Launcher};
 use taffeta_seq::analysis::{Mtf, PupilPattern, SampledMtf, Sequence, SpotDiagram, Wavefront, statistics};
 use taffeta_seq::paraxial::ParaxialSystem;
-use taffeta_seq::{Field, Pupil, ResolvedSystem, SequentialSystem, SurfacePerturbation};
+use taffeta_seq::{BlockReason, Field, Pupil, ResolvedSystem, SequentialSystem, SurfacePerturbation};
 
 use crate::{Error, Result};
 
@@ -121,6 +121,11 @@ impl MetricRays {
         };
         let launcher = Launcher::new(system, *wavelength_nm)?.with_mode(self.aiming);
         let result = launcher.trace(*field, Pupil::on_axis())?;
+        if matches!(result.blocked, Some(BlockReason::Unreachable { .. })) {
+            return Err(Error::InvalidParameter(
+                "the chief ray is unreachable: real aiming found no ray through the centre of the stop".into(),
+            ));
+        }
         let point = result
             .record_at_image(system)
             .filter(|_| result.blocked.is_none())

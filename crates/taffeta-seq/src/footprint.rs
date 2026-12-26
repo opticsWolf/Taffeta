@@ -201,10 +201,15 @@ impl SequentialSystem {
                 .with_pupil_radius(entrance_pupil.semi_diameter_mm);
             for &field in fields {
                 field.check_conjugate(working_resolved.conjugate())?;
+                let launches = launcher.for_field(field)?;
                 for &pupil in &samples {
                     rays += 1;
-                    let ray = launcher.launch(field, pupil)?;
-                    let result = crate::trace::trace(&working_resolved, &ray)?;
+                    let aim = launches.aim(pupil)?;
+                    if launcher.unreachable_reason(&aim).is_some() {
+                        blocked += 1;
+                        continue;
+                    }
+                    let result = crate::trace::trace(&working_resolved, &aim.ray)?;
                     if result.blocked.is_some() {
                         blocked += 1;
                     }

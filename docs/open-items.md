@@ -56,10 +56,10 @@ Performance targets that are not met are in [results, section 6](results.md#6-op
   out of its box and be missed. The linear search has no such limit.
 - Real aiming needs a size for the stop. Its fallback for extreme fisheyes tries fixed steps, so
   a very narrow range of rays that reach the stop could be missed; the ray is then reported
-  as not converged.
-- Real aiming still gives a pupil point that no ray can reach (a miss or total reflection) a
-  substitute ray, which can reach the image and be counted. The analyses would have to treat
-  an unconverged aim as blocked. See issue #3.
+  as not converged (and blocked as `unreachable` in bundle analyses). This happens for the
+  chief ray of `fisheye-zoom-9-23-mm-f-2-8-yan-2017` and `fisheye-zoom-10-8-mm-f-3-yan-2017`
+  at 75° and 80°, and `fisheye-zoom-16-1-mm-f-3-5-yan-2017` and `us8638507-ex1-d34db834` at
+  80°, even though a chief ray exists inside all rims and 85° and 87° converge.
 - In some fisheyes two rays cross the same point of the stop, one of them outside a rim. Real
   aiming looks for the one that passes only for the centre of the pupil. At a few angles other
   points take the wrong ray and count as blocked: 4 of about 290,000 rays in the lens catalogue.

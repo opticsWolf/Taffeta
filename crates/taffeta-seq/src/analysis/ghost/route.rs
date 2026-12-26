@@ -805,7 +805,10 @@ fn send(beam: &Beam, route: &[Placed<'_>], gain: Option<&WayGain<'_>>) -> Result
     let mut furthest = None;
     let mut dead_end = None;
     for (index, (ray, &power)) in beam.rays.iter().zip(&beam.powers).enumerate() {
-        let field = beam.fields.as_ref().map(|fields| fields[index]);
+        let Some(ray) = ray else {
+            continue;
+        };
+        let field = beam.fields.as_ref().and_then(|fields| fields[index]);
         let mut last = 0;
         let ending = follow_route(route, ray, (power, field, way.as_ref()), |step, arrival| {
             arrivals[step][index] = Some(arrival);

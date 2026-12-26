@@ -189,8 +189,12 @@ impl IrradianceSamples {
             if !active {
                 continue;
             }
+            let aim = launches.aim(pupil)?;
+            if launcher.unreachable_reason(&aim).is_some() {
+                continue;
+            }
             active_indices.push(idx);
-            active_rays.push(launches.launch(pupil)?);
+            active_rays.push(aim.ray);
         }
 
         // Trace active rays consuming TraceResult directly (no hot-path changes).
@@ -375,7 +379,11 @@ impl DifferentialSamples {
             if !active {
                 continue;
             }
-            let ray = launches.launch(pupil)?;
+            let aim = launches.aim(pupil)?;
+            if launcher.unreachable_reason(&aim).is_some() {
+                continue;
+            }
+            let ray = aim.ray;
             let h = source_areas[idx].max(0.0).sqrt();
             // Collimated launch: pupil-plane cell vectors (h, 0, 0) and (0, h, 0)
             // project onto any entrance surface with area h² = source_areas[idx].

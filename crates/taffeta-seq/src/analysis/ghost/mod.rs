@@ -726,7 +726,13 @@ fn launch_state(launcher: &Launcher<'_>) -> Result<Vector2<f64>> {
         crate::system::Conjugate::Infinite => Field::on_axis(),
         crate::system::Conjugate::Finite { .. } => Field::height(0.0, 0.0),
     };
-    let ray = launcher.launch(field, Pupil { px: 0.0, py: 1.0 })?;
+    let aim = launcher.aim(field, Pupil { px: 0.0, py: 1.0 })?;
+    if launcher.unreachable_reason(&aim).is_some() {
+        return Err(SeqError::Analysis(
+            "the marginal ray is unreachable: real aiming found no ray through the edge of the stop".into(),
+        ));
+    }
+    let ray = aim.ray;
     let frame = launcher.system().surfaces()[0].frame();
     let point = frame.to_local_point(ray.origin);
     let direction = frame.to_local_direction(ray.direction);
@@ -1190,9 +1196,9 @@ struct Beam {
     grid: usize,
     sources: Vec<Vec2>,
     mesh: TubeMesh,
-    rays: Vec<Ray>,
+    rays: Vec<Option<Ray>>,
     /// The unit field on each ray in global coordinates, for a polarized beam.
-    fields: Option<Vec<ComplexField>>,
+    fields: Option<Vec<Option<ComplexField>>>,
     /// Launched power per ray; the sum is 1 for a beam that fills the pupil.
     powers: Vec<f64>,
     /// Area of the source cells over the beam's. The outermost cells reach half a
@@ -1250,7 +1256,14 @@ impl Beam {
         let launches = launcher.for_field(field)?;
         let rays = pupils
             .iter()
-            .map(|&pupil| before_the_glass(resolved, launches.launch(pupil)?, beam_radius_mm))
+            .map(|&pupil| {
+                let aim = launches.aim(pupil)?;
+                if launcher.unreachable_reason(&aim).is_some() {
+                    Ok(None)
+                } else {
+                    before_the_glass(resolved, aim.ray, beam_radius_mm).map(Some)
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
         let fields = options
             .polarization
@@ -1307,7 +1320,10 @@ impl Beam {
         // arrivals[step][ray]
         let mut arrivals = vec![vec![None; self.rays.len()]; steps.len()];
         for (index, (ray, &power)) in self.rays.iter().zip(&self.powers).enumerate() {
-            let field = self.fields.as_ref().map(|fields| fields[index]);
+            let Some(ray) = ray else {
+                continue;
+            };
+            let field = self.fields.as_ref().and_then(|fields| fields[index]);
             follow(&resolved, &media, ray, (power, field, way.as_ref()), |step, arrival| {
                 arrivals[step][index] = Some(arrival);
             })?;
@@ -1551,7 +1567,11 @@ fn interact_polarized(
 
 /// `state` on every ray, as a unit field in global coordinates. See
 /// [`GhostOptions::polarization`] for its axes.
-fn launch_fields(system: &ResolvedSystem, rays: &[Ray], state: &JonesVector) -> Result<Vec<ComplexField>> {
+fn launch_fields(
+    system: &ResolvedSystem,
+    rays: &[Option<Ray>],
+    state: &JonesVector,
+) -> Result<Vec<Option<ComplexField>>> {
     let length = state.intensity().sqrt();
     if !(length.is_finite() && length > 0.0) {
         return Err(SeqError::Analysis(
@@ -1562,11 +1582,14 @@ fn launch_fields(system: &ResolvedSystem, rays: &[Ray], state: &JonesVector) -> 
     let x = system.surfaces()[0].frame().to_global_direction(Vec3::x());
     rays.iter()
         .map(|ray| {
+            let Some(ray) = ray else {
+                return Ok(None);
+            };
             let k = ray.direction;
             let along = (x - k * x.dot(&k))
                 .try_normalize(1e-6)
                 .ok_or_else(|| SeqError::Analysis("a ray along x has no polarization axis x".into()))?;
-            Ok(state.to_field(&along, &k.cross(&along)))
+            Ok(Some(state.to_field(&along, &k.cross(&along))))
         })
         .collect()
 }

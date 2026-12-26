@@ -649,27 +649,50 @@ impl MtfIntegration<'_, '_> {
         let fixed = self.launcher.for_field(self.field)?;
         let mut rays = Vec::with_capacity(CHUNK.min(count));
         let mut chiefs = Vec::new();
+        let mut chief_slots = Vec::new();
         let mut traces = Vec::new();
         let mut chief_traces = Vec::new();
         while count > 0 {
             let chunk = count.min(CHUNK);
             rays.clear();
             chiefs.clear();
+            chief_slots.clear();
             for u in run.samples.by_ref().take(chunk) {
                 let pupil = disc_pupil(u[0], u[1]);
                 let mut field = self.field;
                 if let Some(patch) = self.domain.field_patch {
                     field = patch.sample(field, u[D - 2], u[D - 1]);
-                    chiefs.push(self.launcher.launch(field, Pupil::on_axis())?);
                 }
                 let ray = if polychromatic {
                     let wavelength = self.domain.wavelengths.sample(u[2], self.launcher.wavelength_nm());
-                    self.launcher.at_wavelength(wavelength)?.launch(field, pupil)?
+                    let at = self.launcher.at_wavelength(wavelength)?;
+                    let aim = at.aim(field, pupil)?;
+                    if at.unreachable_reason(&aim).is_some() {
+                        continue;
+                    }
+                    aim.ray
                 } else if self.domain.field_patch.is_some() {
-                    self.launcher.launch(field, pupil)?
+                    let aim = self.launcher.aim(field, pupil)?;
+                    if self.launcher.unreachable_reason(&aim).is_some() {
+                        continue;
+                    }
+                    aim.ray
                 } else {
-                    fixed.launch(pupil)?
+                    let aim = fixed.aim(pupil)?;
+                    if self.launcher.unreachable_reason(&aim).is_some() {
+                        continue;
+                    }
+                    aim.ray
                 };
+                if self.domain.field_patch.is_some() {
+                    let chief_aim = self.launcher.aim(field, Pupil::on_axis())?;
+                    if self.launcher.unreachable_reason(&chief_aim).is_some() {
+                        chief_slots.push(None);
+                    } else {
+                        chief_slots.push(Some(chiefs.len()));
+                        chiefs.push(chief_aim.ray);
+                    }
+                }
                 rays.push(ray);
             }
             trace_bundle(self.launcher.system(), &rays, options, &mut traces)?;
@@ -678,7 +701,14 @@ impl MtfIntegration<'_, '_> {
                 let Some(image) = trace.image.filter(|_| trace.summary.blocked.is_none()) else {
                     continue;
                 };
-                let origin = if let Some(chief) = chief_traces.get(i) {
+                let origin = if self.domain.field_patch.is_some() {
+                    let Some(chief_index) = chief_slots[i] else {
+                        return Err(SeqError::Analysis(
+                            "a sampled field has an unreachable chief ray: real aiming found no ray through the centre of the stop"
+                                .into(),
+                        ));
+                    };
+                    let chief = &chief_traces[chief_index];
                     let image = chief.image.filter(|_| chief.summary.blocked.is_none()).ok_or_else(|| {
                         SeqError::Analysis("a sampled field has no chief-ray image for registration".into())
                     })?;
