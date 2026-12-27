@@ -1,8 +1,9 @@
 //! Clear diameters for lenses whose source prints none.
 //!
 //! Patents rarely give diameters, and a large part of the catalogue therefore carries diameters that
-//! fit the beam on the axis exactly. No light of the field gets through those. This gives such a lens
-//! the diameters its field needs, as far as the glass allows.
+//! fit the beam on the axis exactly, or none at all. No light of the field gets through the former, and
+//! a lens without diameters has no size. This gives such a lens the diameters its field needs, as far as
+//! the glass allows.
 
 use taffeta_core::material::lines;
 use taffeta_seq::paraxial::ParaxialSystem;
@@ -19,10 +20,10 @@ const EDGE_NARROWING: f64 = 0.3;
 /// Room around the outermost ray.
 const MARGIN: f64 = 1.02;
 
-/// Whether most of the diameters are just those of the beam on the axis.
+/// Whether most of the diameters are missing or just those of the beam on the axis.
 ///
 /// `system` must have its object at infinity and its stop as the source gives it.
-pub(super) fn fits_axis_only(system: &SequentialSystem, paraxial: &ParaxialSystem) -> Result<bool> {
+pub(super) fn lacks_diameters(system: &SequentialSystem, paraxial: &ParaxialSystem) -> Result<bool> {
     let entrance = entrance_radius(paraxial)?;
     let stop = system.stop_index();
     let (mut tight, mut counted) = (0, 0);
@@ -33,11 +34,9 @@ pub(super) fn fits_axis_only(system: &SequentialSystem, paraxial: &ParaxialSyste
         .enumerate()
     {
         let beam = entrance * state.0.abs();
-        if let Some(semi) = semi
-            && Some(index) != stop
-        {
+        if Some(index) != stop {
             counted += 1;
-            tight += usize::from(semi < 1.02 * beam);
+            tight += usize::from(semi.is_none_or(|semi| semi < 1.02 * beam));
         }
     }
     Ok(5 * tight > 3 * counted)

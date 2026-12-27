@@ -10,7 +10,7 @@ use taffeta_io::document::{ApertureSpec, AssemblyDocument, ComponentRef, FrameSp
 use taffeta_seq::paraxial::ParaxialSystem;
 use taffeta_seq::{Conjugate, Field, SequentialSystem};
 
-use super::clear::{fits_axis_only, needed};
+use super::clear::{lacks_diameters, needed};
 use super::library::{DesignLibrary, LensEntry};
 use super::makers::use_preferred;
 use super::patents::{Patent, PatentAge, Patents, listed};
@@ -544,7 +544,7 @@ pub(super) fn adapt_scaled(
     let entrance = entrance_radius(&paraxial).map_err(|_| UNUSABLE)?;
     let stop_radius = paraxial.stop_radius().map_err(|_| UNUSABLE)?;
     let stop_radius = stop_radius * efl.abs() / (2.0 * requirements.f_number * entrance);
-    let undersized = fits_axis_only(&system, &paraxial).map_err(|_| UNUSABLE)?;
+    let undersized = lacks_diameters(&system, &paraxial).map_err(|_| UNUSABLE)?;
     set_stop(&mut document, stop_radius)?;
 
     // Even steps in the image.

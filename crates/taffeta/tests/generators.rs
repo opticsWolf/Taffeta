@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 use taffeta::document::assembly_system;
 use taffeta::generators::{
-    AnamorphicSpec, CameraSpec, Design, DesignLibrary, EndoscopeKind, EndoscopeSpec, EyepieceSpec, Format,
+    AnamorphicSpec, CameraSpec, Design, DesignLibrary, EndoscopeKind, EndoscopeSpec, Eyepiece, EyepieceSpec, Format,
     ObjectiveKind, ObjectiveSpec, PREFERRED_MAKERS, PatentAge, Patents, Probe, ProjectionSpec, Purpose, RelaySpec,
     TelescopeKind, TelescopeSpec, ZoomSpec, anamorphic_lenses, camera_lenses, endoscope, evaluate, eyepieces,
     objectives, projection_lenses, relays, scale_assembly, telescope, zoom_lenses,
@@ -270,6 +270,23 @@ fn a_modern_professional_zoom_is_found_by_its_marking() {
     for position in &found.designs.first().expect("a zoom").positions {
         assert_blur(position, 0.04);
     }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "slow without optimisation: use --release")]
+fn a_lens_without_printed_diameters_gets_them() {
+    let mut spec = EyepieceSpec::new(21.0, 15.0, 4.0);
+    spec.patents = Patents::Modern;
+    let found = eyepieces(library(), &spec).expect("the search runs");
+    // These patents print no diameters.
+    let bare = |eyepiece: &&Eyepiece| {
+        let origin = eyepiece.design.origin.as_ref().expect("a scaled lens");
+        origin.patents.iter().any(|patent| patent.number == "US9042025")
+    };
+    let eyepiece = found.iter().find(bare).expect("a modern eyepiece");
+    // The first lens has to pass the light to the edge of the field, seen from the eye.
+    let needed = 2.0 * eyepiece.eye_relief_mm * 15.0_f64.to_radians().tan();
+    assert!(eyepiece.design.diameter_mm > needed, "{}", eyepiece.design.diameter_mm);
 }
 
 #[test]
