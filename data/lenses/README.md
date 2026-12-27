@@ -1,18 +1,18 @@
 # Lens catalogue
 
-1,999 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
+2,061 lens designs in Taffeta's format, one file per lens. Most are numerical examples from published patents;
 159 are catalogue achromats of Edmund Optics.
 
 | Folder | Lenses | |
 |---|---:|---|
 | `camera` | 1,651 | photographic, cine and phone lenses, primes and zoom positions |
 | `achromat` | 159 | catalogue lenses of Edmund Optics, by stock number |
-| `eyepiece` | 58 | |
+| `eyepiece` | 68 | most are stored with the eye in front: the exit pupil is the first surface |
 | `microscope` | 35 | objectives |
 | `anamorphic` | 11 | lenses with cylindrical surfaces |
 | `machine-vision` | 8 | |
-| `projection` | 7 | |
-| `endoscope` | 10 | objectives |
+| `projection` | 24 | |
+| `endoscope` | 70 | objectives |
 | `telescope` | 12 | |
 | `spectrometer` | 13 | complete instruments with prisms or gratings; some use ideal lenses |
 | `other` | 10 | designs without a clear type |
@@ -82,20 +82,23 @@ aspheres, and designs whose origin does not allow redistribution.
 ## Limits
 
 - Clear apertures and stop sizes are often derived from the f-number and field, because patents rarely state them.
-- `image` is in the 80 files whose source states it, and need not be the best focus. `bfl_mm` always gives the
+- `image` is in the 133 files whose source states it, and need not be the best focus. `bfl_mm` always gives the
   paraxial focus for an infinite object.
-- `object` is in the 23 files whose source states a finite object distance.
-- The stop is the surface with `"stop": true`; 40 lenses have none.
+- `object` is in the 51 files whose source states a finite object distance.
+- Many projection and endoscope patents scale all lengths to a focal length of 1; their files do the same and say so
+  in `description`. So do they for a stop that was derived because the patent prints none.
+- The stop is the surface with `"stop": true`; 41 lenses have none.
 - A patent example is not necessarily the lens that was sold.
 
 ## Sources and licences
 
 | Collection | Lenses | Licence |
 |---|---:|---|
-| [os-optics-lens](https://github.com/JunLin615/os-optics-lens) | 1,686 | MIT; 300 of them come from [lens-designs.com](https://www.lens-designs.com/) (MIT) |
+| [os-optics-lens](https://github.com/JunLin615/os-optics-lens) | 1,716 | MIT; 308 of them come from [lens-designs.com](https://www.lens-designs.com/) (MIT) |
 | [OpticsDatabase](https://github.com/amegahed/OpticsDatabase) | 177 | MIT; 159 of them are Edmund Optics catalogue lenses |
 | [LensLibrary](https://github.com/nzhagen/LensLibrary) | 77 | MIT |
 | [lensed](https://github.com/sethgjosephson/lensed) | 29 | Apache-2.0 |
+| `patents` | 62 | transcribed for Taffeta from the printed tables of 14 US patents; Taffeta's own licence |
 
 The files were changed from their originals: converted to Taffeta's format, glasses renamed to Taffeta's
 catalogues, focal lengths recomputed. The licence texts are in [licenses/](licenses/) and must stay with the
